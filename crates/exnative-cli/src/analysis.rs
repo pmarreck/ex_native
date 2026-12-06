@@ -29,6 +29,7 @@ mod regex_raw;
 pub use process_info::{ProcessInfoCall, ProcessInfoItem};
 mod erlang_error;
 mod exception;
+mod file_info;
 mod filename;
 mod wildcard;
 pub use wildcard::WildcardCall;
@@ -76,6 +77,7 @@ mod udp;
 mod unicode_adapter;
 mod unicode_codepoint;
 mod unicode_conversion;
+pub use file_info::FileInfoCall;
 pub use unicode_codepoint::{
     FlatCodepointCall, GraphemeLengthCall, ImproperCodepointCall, NestedCodepointCall,
     NestedGraphemeCall,
@@ -477,6 +479,8 @@ pub enum Adapter {
     UnicodeTitlecase,
     PosixCalendar(PosixCalendar),
     CalendarUnixFunction(&'static str),
+    FileInfo,
+    FileInfoFunction(&'static str),
     JaroSimilarity {
         public: bool,
     },
@@ -660,6 +664,7 @@ pub enum Adapter {
     BifOnError,
     BifCollectableOpen,
     BifCollectablePrepend,
+    CollectableInto,
     BitSize,
     ByteSize,
     BinaryPart,
@@ -802,10 +807,13 @@ impl Adapter {
             ("IO", "puts", 2) => Some(Self::Puts { device: true }),
             ("file", "write", 2) => Some(Self::StandardFileWrite),
             ("file", "open", 2) => Some(Self::FileHandle(FileHandleOp::Open)),
-            ("exnative_bif", "cooked_file_descriptor", 2) => {
+            ("exnative_bif", "cooked_file_descriptor", 3) => {
                 Some(Self::FileHandle(FileHandleOp::CookedDescriptor))
             }
-            ("exnative_bif", "raw_list_file_descriptor", 2) => {
+            ("exnative_bif", "raw_binary_file_descriptor", 3) => {
+                Some(Self::FileHandle(FileHandleOp::BinaryDescriptor))
+            }
+            ("exnative_bif", "raw_list_file_descriptor", 3) => {
                 Some(Self::FileHandle(FileHandleOp::ListDescriptor))
             }
             ("exnative_bif", "cooked_file_read_utf8", 2) => {
@@ -1254,6 +1262,23 @@ impl Adapter {
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
             ("String", "myers_difference", 2) => Some(Self::StringMyersDifference),
             ("string", "titlecase", 1) => Some(Self::UnicodeTitlecase),
+            ("exnative_bif", "file_info", 3) => Some(Self::FileInfo),
+            ("file", "read_file_info", 1) => Some(Self::FileInfoFunction("file.read_file_info/1")),
+            ("file", "read_file_info", 2) => Some(Self::FileInfoFunction("file.read_file_info/2")),
+            ("file", "read_link_info", 1) => Some(Self::FileInfoFunction("file.read_link_info/1")),
+            ("file", "read_link_info", 2) => Some(Self::FileInfoFunction("file.read_link_info/2")),
+            ("File", "stat", 1) => Some(Self::FileInfoFunction("File.stat/1")),
+            ("File", "stat", 2) => Some(Self::FileInfoFunction("File.stat/2")),
+            ("File", "stat!", 1) => Some(Self::FileInfoFunction("File.stat!/1")),
+            ("File", "stat!", 2) => Some(Self::FileInfoFunction("File.stat!/2")),
+            ("File", "lstat", 1) => Some(Self::FileInfoFunction("File.lstat/1")),
+            ("File", "lstat", 2) => Some(Self::FileInfoFunction("File.lstat/2")),
+            ("File", "lstat!", 1) => Some(Self::FileInfoFunction("File.lstat!/1")),
+            ("File", "lstat!", 2) => Some(Self::FileInfoFunction("File.lstat!/2")),
+            ("File.Stat", "from_record", 1) => {
+                Some(Self::FileInfoFunction("File.Stat.from_record/1"))
+            }
+            ("File.Stat", "to_record", 1) => Some(Self::FileInfoFunction("File.Stat.to_record/1")),
             ("erlang", "posixtime_to_universaltime", 1) => {
                 Some(Self::PosixCalendar(PosixCalendar::ToUtc))
             }
@@ -1839,6 +1864,7 @@ impl Adapter {
             ("exnative_bif", "map_update", 4) => Some(Self::BifMapUpdate),
             ("exnative_bif", "map_update_path", 4) => Some(Self::BifMapPathUpdate),
             ("exnative_bif", "on_error", 2) => Some(Self::BifOnError),
+            ("Collectable", "into", 1) => Some(Self::CollectableInto),
             ("exnative_bif", "collectable_open", 1) => Some(Self::BifCollectableOpen),
             ("exnative_bif", "collectable_prepend", 2) => Some(Self::BifCollectablePrepend),
             ("exnative_bif", "enumerable_function_reduce", 6) => {
@@ -2002,6 +2028,8 @@ impl Adapter {
             Self::PosixCalendar(PosixCalendar::FromUtc) => "erlang.universaltime_to_posixtime/1",
             Self::PosixCalendar(PosixCalendar::ToLocal) => "erlang.universaltime_to_localtime/1",
             Self::CalendarUnixFunction(label) => label,
+            Self::FileInfo => "exnative_bif.file_info/3",
+            Self::FileInfoFunction(label) => label,
             Self::JaroSimilarity { public: true } => "String.jaro_distance/2",
             Self::JaroSimilarity { public: false } => "string.jaro_similarity/2",
             Self::GraphemeRange(operation) => operation.name(),
@@ -2507,6 +2535,7 @@ impl Adapter {
             Self::BifOnError => "exnative_bif.on_error/2",
             Self::BifCollectableOpen => "exnative_bif.collectable_open/1",
             Self::BifCollectablePrepend => "exnative_bif.collectable_prepend/2",
+            Self::CollectableInto => "Collectable.into/1",
             Self::Enumerable(callback) => callback.intrinsic(),
             Self::EnumerableFunctionReduce => "exnative_bif.enumerable_function_reduce/6",
             Self::BitSize => "Kernel.bit_size/1",
@@ -2610,6 +2639,8 @@ impl Adapter {
             Self::PosixCalendar(PosixCalendar::ToLocal) => "local-calendar",
             Self::PosixCalendar(_) => "posix-calendar",
             Self::CalendarUnixFunction(_) => "stdlib-calendar-unix",
+            Self::FileInfo => "file-info",
+            Self::FileInfoFunction(_) => "stdlib-file-info",
             Self::TrimPattern(_) => "trim-pattern",
             Self::Iterate(Iteration::ListMap) => "map-list",
             Self::Iterate(Iteration::ListKeyMap(_)) | Self::ListKeyMap => "list-keymap",
@@ -2762,6 +2793,7 @@ impl Adapter {
             Self::BifOnError => "cleanup-on-error",
             Self::BifCollectableOpen => "collectable-open",
             Self::BifCollectablePrepend => "collectable-prepend",
+            Self::CollectableInto => "collectable-open",
             Self::Enumerable(_) => "enumerable-dispatch",
             Self::EnumerableFunctionReduce => "enumerable-function-reduction",
             Self::BitSize | Self::ByteSize => "bit-segments",
@@ -3007,6 +3039,8 @@ pub enum Target {
 
 pub struct Program {
     pub static_atoms: Vec<String>,
+    /// Modules a BEAM node running the project could load.
+    pub available_modules: Vec<String>,
     pub target: Target,
     pub entry: FunctionId,
     /// Runs before the entry: the config/runtime.exs loader.
@@ -3361,6 +3395,7 @@ impl TypedExpr {
                 operands: items, ..
             } => (items, &[], None),
             ExprKind::WriteBinaryFile { operands, .. } => (operands.as_slice(), &[], None),
+            ExprKind::FileInfo(call) => (call.operands.as_slice(), &[], None),
             ExprKind::FilesystemPairOperation { paths, .. }
             | ExprKind::SafeRelativePath { paths, .. }
             | ExprKind::WildcardFiles(WildcardCall {
@@ -3439,6 +3474,9 @@ impl TypedExpr {
             | ExprKind::RecursiveMapReturn { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)
             | ExprKind::FunctionClauseMessage {
+                exception: value, ..
+            }
+            | ExprKind::UndefinedFunctionMessage {
                 exception: value, ..
             }
             | ExprKind::IntegerUnary(_, value)
@@ -4770,6 +4808,7 @@ pub enum ExprKind {
         ok: Type,
         error: Type,
     },
+    FileInfo(FileInfoCall),
     ReadFileLink {
         path: Box<TypedExpr>,
         ok: Type,
@@ -5321,6 +5360,12 @@ pub enum ExprKind {
         exception: Box<TypedExpr>,
         fields: [usize; 4],
     },
+    /// Exception.message/1 for an UndefinedFunctionError with its module,
+    /// function, arity, reason, and message fields, which says whether the module is available.
+    UndefinedFunctionMessage {
+        exception: Box<TypedExpr>,
+        fields: [usize; 5],
+    },
     Argv,
     /// Reads an application environment cell. `present` sees the stored
     /// value as `EnvValue`; `absent` runs when nothing is stored.
@@ -5586,6 +5631,7 @@ pub fn analyze(
     let application_lifecycle = analyzer.application_lifecycle_specs();
     let mut program = Program {
         static_atoms: project.static_atoms.clone(),
+        available_modules: project.available_modules.clone(),
         target,
         entry,
         prelude,
@@ -7552,18 +7598,31 @@ impl Analyzer<'_> {
             Node::Try { .. } => self.try_expression(expr, caller, params)?,
             Node::Raise { message } => {
                 let message = self.expression(message, caller, params)?;
-                if message.ty != Type::Binary {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "native raise requires a binary RuntimeError message",
-                        &message.span,
-                    ));
+                if message.ty == Type::Binary {
+                    self.record_capability("raise", "raise RuntimeError");
+                    (
+                        Type::Atom,
+                        ExprKind::Raise(
+                            RaiseKind::Runtime,
+                            Box::new(message),
+                            self.source_origin(),
+                        ),
+                    )
+                } else {
+                    // raise/1 with an exception struct, such as raise %Overdrawn{},
+                    // raises that struct through Kernel.Utils.raise/1.
+                    let span = message.span.clone();
+                    match self.exception_struct_raise(message, &span)? {
+                        Ok(lowered) => lowered,
+                        Err(message) => {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                "native raise requires a binary RuntimeError message or an exception struct",
+                                &message.span,
+                            ));
+                        }
+                    }
                 }
-                self.record_capability("raise", "raise RuntimeError");
-                (
-                    Type::Atom,
-                    ExprKind::Raise(RaiseKind::Runtime, Box::new(message), self.source_origin()),
-                )
             }
             Node::EnumerableDelegate { source, domain } => {
                 let source = self.expression(source, caller, params)?;
@@ -9561,6 +9620,10 @@ impl Analyzer<'_> {
                 return self.lower_enumerable_function(args.collect(), span);
             }
             Adapter::BifOnError => return self.cleanup_on_error(args.collect(), span),
+            Adapter::CollectableInto => {
+                let seed = args.next().expect("resolved Collectable destination");
+                return self.collectable_into(seed, span).map(|(_, call)| call);
+            }
             Adapter::BifCollectableOpen => {
                 let seed = args.next().expect("resolved Collectable destination");
                 return self.collectable_open(seed, span);
@@ -9792,142 +9855,7 @@ impl Analyzer<'_> {
             }
             Adapter::ExceptionMessage => {
                 let value = args.next().expect("resolved Exception.message arity");
-                let unsupported = || {
-                    self.reject(
-                        "EXN-TYPE",
-                        "Exception.message/1 requires a supported exception struct",
-                        &value.span,
-                    )
-                };
-                if let Some(Shape::Union(members)) = self.shapes.get(value.ty) {
-                    let Some(Shape::Struct { module, .. }) = self.shapes.get(members[0]) else {
-                        return Err(unsupported());
-                    };
-                    if !members.iter().all(|&member| {
-                        matches!(
-                            self.shapes.get(member),
-                            Some(Shape::Struct { module: variant, fields, .. })
-                                if variant == module
-                                    && fields.iter().any(|(field, _)| field == "__exception__")
-                        )
-                    }) {
-                        return Err(unsupported());
-                    }
-                    let module = module.clone();
-                    let members = members.clone();
-                    return self.exception_message_variants(&module, value, &members, span);
-                }
-                let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(value.ty) else {
-                    return Err(unsupported());
-                };
-                if module == "Elixir.CondClauseError" {
-                    let message = TypedExpr {
-                        id: format!("{}.message", value.id),
-                        span: value.span.clone(),
-                        ty: Type::Binary,
-                        kind: ExprKind::Binary(
-                            b"no cond clause evaluated to a truthy value".to_vec(),
-                        ),
-                    };
-                    return Ok((Type::Binary, ExprKind::Block(vec![value, message])));
-                }
-                if module == "Elixir.FunctionClauseError" {
-                    let positions: Option<Vec<_>> = [
-                        ("module", Type::Atom),
-                        ("function", Type::Atom),
-                        ("arity", Type::Integer),
-                        ("args", Type::Atom),
-                    ]
-                    .into_iter()
-                    .map(|(name, ty)| {
-                        fields
-                            .iter()
-                            .position(|(field, actual)| field == name && *actual == ty)
-                    })
-                    .collect();
-                    let fields: [usize; 4] = positions
-                        .ok_or_else(unsupported)?
-                        .try_into()
-                        .expect("function clause message uses four fields");
-                    self.record_capability("function-clause-message", adapter.name());
-                    return Ok((
-                        Type::Binary,
-                        ExprKind::FunctionClauseMessage {
-                            exception: Box::new(value),
-                            fields,
-                        },
-                    ));
-                }
-                if module == "Elixir.BadArityError" {
-                    let message = FunctionId::new("BadArityError", "message", 1);
-                    if self.definitions.contains_key(&message) {
-                        return self.lower_call(message, None, vec![value], span);
-                    }
-                    return Err(unsupported());
-                }
-                if module == "Elixir.KeyError" {
-                    let field = |name| {
-                        fields.iter().enumerate().find_map(|(index, (field, ty))| {
-                            (field == name).then_some((index, *ty))
-                        })
-                    };
-                    let key = field("key").ok_or_else(unsupported)?;
-                    let term = field("term").ok_or_else(unsupported)?;
-                    let message = field("message").ok_or_else(unsupported)?;
-                    return Ok((
-                        Type::Binary,
-                        ExprKind::KeyExceptionMessage {
-                            exception: Box::new(value),
-                            key,
-                            term,
-                            message,
-                        },
-                    ));
-                }
-                let exception = module
-                    .strip_prefix("Elixir.")
-                    .and_then(MatchException::from_class);
-                let builtin_field = match module.as_str() {
-                    _ if exception.is_some() => Some("term"),
-                    "Elixir.RuntimeError"
-                    | "Elixir.ArithmeticError"
-                    | "Elixir.ArgumentError"
-                    | "Elixir.Enum.EmptyError"
-                    | "Elixir.SystemLimitError"
-                    | "Elixir.Regex.CompileError" => Some("message"),
-                    _ => None,
-                };
-                if builtin_field.is_none()
-                    && fields.iter().any(|(field, _)| field == "__exception__")
-                {
-                    let module = module.clone();
-                    return self.exception_message_call(&module, value, span);
-                }
-                let field = builtin_field.ok_or_else(unsupported)?;
-                let (_, ty) = fields
-                    .iter()
-                    .find(|(name, _)| name == field)
-                    .ok_or_else(unsupported)?;
-                if field == "message" && *ty != Type::Binary {
-                    return Err(unsupported());
-                }
-                let projected = TypedExpr {
-                    id: format!("{}.exception-{field}", value.id),
-                    span: value.span.clone(),
-                    ty: *ty,
-                    kind: ExprKind::Project {
-                        value: Box::new(value),
-                        projection: Projection::StructField(field.into()),
-                    },
-                };
-                if let Some(exception) = exception {
-                    (
-                        Type::Binary,
-                        ExprKind::MatchExceptionMessage(exception, Box::new(projected)),
-                    )
-                } else {
-                    (*ty, projected.kind)
-                }
+                return self.exception_message_adapter(value, span, adapter.name());
             }
             Adapter::AtomToCharlist => {
                 let value = args.next().expect("resolved atom_to_list arity");
@@ -10080,6 +10008,17 @@ impl Analyzer<'_> {
                 args.next().expect("resolved file type arity"),
                 args.next(),
             )?,
+            Adapter::FileInfo => {
+                let operands =
+                    std::array::from_fn(|_| args.next().expect("resolved file info arity"));
+                self.file_info(operands)?
+            }
+            Adapter::FileInfoFunction(label) => {
+                let (_, signature) = label.rsplit_once('.').expect("file info adapter module");
+                let (function, _) = signature.split_once('/').expect("file info adapter arity");
+                let helper = FunctionId::new("ExNative.Native.FileInfo", function, args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
             Adapter::ReadFileLink => {
                 self.read_link(args.next().expect("resolved read link arity"))?
             }
@@ -13156,7 +13095,7 @@ impl Analyzer<'_> {
                         let take = FunctionId::new("ExNative.Native.CalendarDateRange", "take", 2);
                         return self.lower_call(take, None, vec![list, amount], span);
                     }
-                    if matches!(self.shapes.get(list.ty), Some(Shape::Struct { module, .. }) if matches!(module.as_str(), "Elixir.Stream" | "Elixir.IO.Stream"))
+                    if matches!(self.shapes.get(list.ty), Some(Shape::Struct { module, .. }) if matches!(module.as_str(), "Elixir.Stream" | "Elixir.IO.Stream" | "Elixir.File.Stream"))
                     {
                         let take = FunctionId::new("ExNative.Native.EnumTake", "take", 2);
                         return self.lower_call(take, None, vec![list, amount], span);

@@ -35,6 +35,17 @@ impl Order {
                 {
                     order.require(left.ty, right.ty, representation);
                 }
+                // Long list subtraction sorts the right list and searches it.
+                if let ExprKind::ListSubtract {
+                    left_element: Some(item),
+                    right_element: Some(removed),
+                    ..
+                } = &expr.kind
+                    && sorted_subtraction(*item, *removed, representation.shapes)
+                {
+                    order.require(*item, *removed, representation);
+                    order.require(*removed, *removed, representation);
+                }
             });
         }
         order
@@ -139,6 +150,11 @@ impl Order {
             "std::cmp::Ordering::Greater".into()
         }
     }
+}
+
+/// Whether `--` can sort its right list: both element types have a term order.
+pub(super) fn sorted_subtraction(item: Type, removed: Type, shapes: &Shapes) -> bool {
+    shapes.is_orderable(item) && shapes.is_orderable(removed)
 }
 
 pub(super) fn function_name(left: Type, right: Type) -> String {

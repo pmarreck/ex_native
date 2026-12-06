@@ -210,7 +210,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                     "\"#PID<0.0.0>\""
                 };
                 format!(
-                    "let (owner, id) = value.inspection_identity(); out.raw_file_descriptor({binary}, {owner}, id);"
+                    "let (owner, id, read_ahead) = value.inspection_identity(); out.raw_file_descriptor({binary}, {owner}, id, read_ahead);"
                 )
             }
             Shape::Function { remote: true, .. } => {

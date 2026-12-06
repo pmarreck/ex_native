@@ -16,7 +16,8 @@
 
 use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
 use super::{
-    Analyzer, ChardataMode, ExprKind, FunctionId, RescueMessage, Shape, Target, Type, TypedExpr,
+    Analyzer, ChardataMode, ExprKind, FunctionId, MatchException, Projection, RescueMessage, Shape,
+    Target, Type, TypedExpr,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeSet;
@@ -69,6 +70,174 @@ impl Analyzer<'_> {
             });
         }
         Ok(self.case_expression(vec![value], clauses, true, MatchFailure::Unreachable))
+    }
+
+    /// Lowers Exception.message/1 for the exception structs native programs
+    /// support. Kept out of lower_adapter to bound its stack frame.
+    pub(super) fn exception_message_adapter(
+        &mut self,
+        value: TypedExpr,
+        span: &Span,
+        adapter_name: &'static str,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let unsupported = || {
+            self.reject(
+                "EXN-TYPE",
+                "Exception.message/1 requires a supported exception struct",
+                &value.span,
+            )
+        };
+        if let Some(Shape::Union(members)) = self.shapes.get(value.ty) {
+            let Some(Shape::Struct { module, .. }) = self.shapes.get(members[0]) else {
+                return Err(unsupported());
+            };
+            if !members.iter().all(|&member| {
+                matches!(
+                    self.shapes.get(member),
+                    Some(Shape::Struct { module: variant, fields, .. })
+                        if variant == module
+                            && fields.iter().any(|(field, _)| field == "__exception__")
+                )
+            }) {
+                return Err(unsupported());
+            }
+            let module = module.clone();
+            let members = members.clone();
+            return self.exception_message_variants(&module, value, &members, span);
+        }
+        let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(value.ty) else {
+            return Err(unsupported());
+        };
+        if module == "Elixir.CondClauseError" {
+            let message = TypedExpr {
+                id: format!("{}.message", value.id),
+                span: value.span.clone(),
+                ty: Type::Binary,
+                kind: ExprKind::Binary(b"no cond clause evaluated to a truthy value".to_vec()),
+            };
+            return Ok((Type::Binary, ExprKind::Block(vec![value, message])));
+        }
+        if module == "Elixir.FunctionClauseError" {
+            let positions: Option<Vec<_>> = [
+                ("module", Type::Atom),
+                ("function", Type::Atom),
+                ("arity", Type::Integer),
+                ("args", Type::Atom),
+            ]
+            .into_iter()
+            .map(|(name, ty)| {
+                fields
+                    .iter()
+                    .position(|(field, actual)| field == name && *actual == ty)
+            })
+            .collect();
+            let fields: [usize; 4] = positions
+                .ok_or_else(unsupported)?
+                .try_into()
+                .expect("function clause message uses four fields");
+            self.record_capability("function-clause-message", adapter_name);
+            return Ok((
+                Type::Binary,
+                ExprKind::FunctionClauseMessage {
+                    exception: Box::new(value),
+                    fields,
+                },
+            ));
+        }
+        // A set message field would be returned as it is; the native
+        // struct leaves it nil, so only that case is lowered here.
+        if module == "Elixir.UndefinedFunctionError"
+            && let Some(positions) = undefined_function_fields(fields)
+        {
+            return Ok(self.undefined_function_message(value, positions, adapter_name));
+        }
+        if module == "Elixir.BadArityError" {
+            let message = FunctionId::new("BadArityError", "message", 1);
+            if self.definitions.contains_key(&message) {
+                return self.lower_call(message, None, vec![value], span);
+            }
+            return Err(unsupported());
+        }
+        if module == "Elixir.KeyError" {
+            let field = |name| {
+                fields
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, (field, ty))| (field == name).then_some((index, *ty)))
+            };
+            let key = field("key").ok_or_else(unsupported)?;
+            let term = field("term").ok_or_else(unsupported)?;
+            let message = field("message").ok_or_else(unsupported)?;
+            return Ok((
+                Type::Binary,
+                ExprKind::KeyExceptionMessage {
+                    exception: Box::new(value),
+                    key,
+                    term,
+                    message,
+                },
+            ));
+        }
+        let exception = module
+            .strip_prefix("Elixir.")
+            .and_then(MatchException::from_class);
+        let builtin_field = match module.as_str() {
+            _ if exception.is_some() => Some("term"),
+            "Elixir.RuntimeError"
+            | "Elixir.ArithmeticError"
+            | "Elixir.ArgumentError"
+            | "Elixir.Enum.EmptyError"
+            | "Elixir.SystemLimitError"
+            | "Elixir.Regex.CompileError" => Some("message"),
+            _ => None,
+        };
+        if builtin_field.is_none() && fields.iter().any(|(field, _)| field == "__exception__") {
+            let module = module.clone();
+            return self.exception_message_call(&module, value, span);
+        }
+        let field = builtin_field.ok_or_else(unsupported)?;
+        let (_, ty) = fields
+            .iter()
+            .find(|(name, _)| name == field)
+            .ok_or_else(unsupported)?;
+        if field == "message" && *ty != Type::Binary {
+            return Err(unsupported());
+        }
+        let projected = TypedExpr {
+            id: format!("{}.exception-{field}", value.id),
+            span: value.span.clone(),
+            ty: *ty,
+            kind: ExprKind::Project {
+                value: Box::new(value),
+                projection: Projection::StructField(field.into()),
+            },
+        };
+        Ok(if let Some(exception) = exception {
+            (
+                Type::Binary,
+                ExprKind::MatchExceptionMessage(exception, Box::new(projected)),
+            )
+        } else {
+            (*ty, projected.kind)
+        })
+    }
+
+    /// Exception.message/1 for an UndefinedFunctionError whose message field
+    /// is nil, from the field positions undefined_function_fields found.
+    pub(super) fn undefined_function_message(
+        &mut self,
+        value: TypedExpr,
+        fields: [usize; 5],
+        adapter: &str,
+    ) -> (Type, ExprKind) {
+        self.record_capability("undefined-function-message", adapter);
+        (
+            Type::Binary,
+            ExprKind::UndefinedFunctionMessage {
+                exception: Box::new(value),
+                fields,
+            },
+        )
     }
 
     pub(super) fn exception_message_call(
@@ -537,4 +706,25 @@ impl Analyzer<'_> {
         }
         Ok(())
     }
+}
+
+/// The positions of an UndefinedFunctionError's module, function, arity,
+/// reason, and message fields, when the message field is the nil atom. A set
+/// message would be returned as it is, which this lowering does not handle.
+pub(super) fn undefined_function_fields(fields: &[(String, Type)]) -> Option<[usize; 5]> {
+    let positions: Option<Vec<_>> = [
+        ("module", Type::Atom),
+        ("function", Type::Atom),
+        ("arity", Type::Integer),
+        ("reason", Type::Atom),
+        ("message", Type::Atom),
+    ]
+    .into_iter()
+    .map(|(name, ty)| {
+        fields
+            .iter()
+            .position(|(field, actual)| field == name && *actual == ty)
+    })
+    .collect();
+    positions?.try_into().ok()
 }

@@ -38,7 +38,7 @@ run 0 env -i PATH=/unavailable "$work/reuse-build/erl-built/target/x86_64-unknow
 expect_bytes "$stdout" "$built_expected"
 mkdir -p "$out" && cp "$work/reuse-bind.tsv" "$out/reuse-bind.tsv" || exit
 
-for entry in missing_key near_keyword near_map overdrawn overdrawn_message keyword_match; do
+for entry in missing_key near_keyword near_map overdrawn overdrawn_message overdrawn_struct keyword_match; do
     erl_build "raise-$entry" --entry "Raising.$entry/0"
     run 1 env -i PATH=/unavailable "$work/raise-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"
     error_report > "$work/raise-$entry.native.err" || exit
@@ -52,7 +52,7 @@ for entry in missing_key near_keyword near_map overdrawn overdrawn_message keywo
 done
 grep -Fqx 'Did you mean:' "$work/raise-near_keyword.native.err" || die 'the keyword KeyError report lacks its hint'
 grep -Fqx '    * :maple' "$work/raise-near_map.native.err" || die 'the map KeyError report lacks its hint'
-rescues_expected=$'{:b, [a: 1]}\n7\n%Overdrawn{amount: nil, message: "custom"}\n:caught\noverdrawn\n'
+rescues_expected=$'{:b, [a: 1]}\n7\n%Overdrawn{amount: nil, message: "custom"}\n:caught\noverdrawn\n{4, "overdrawn"}\n'
 erl_build erl-rescues --entry Raising.rescues/0
 run 0 env -i PATH=/unavailable "$work/erl-rescues/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$rescues_expected"

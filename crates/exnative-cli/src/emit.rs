@@ -13,6 +13,7 @@ mod ets;
 mod ets_projection;
 mod exception;
 mod file_handle;
+mod file_info;
 mod filelib_name;
 mod flat_codepoint;
 mod gen_server;
@@ -192,6 +193,10 @@ pub fn package(
         .collect();
     let indices = &indices;
     let mut rust = String::new();
+    let file_info = program.reachability.capabilities.contains_key("file-info");
+    if file_info {
+        rust.push_str("#![cfg_attr(windows, feature(windows_by_handle))]\n\n");
+    }
     if program
         .reachability
         .capabilities
@@ -475,6 +480,7 @@ pub fn package(
             || nested_graphemes
             || improper_codepoints
             || capabilities.contains_key("raw-file")
+            || file_info
             || capabilities.contains_key("iodata")
             || program
                 .reachability
@@ -658,7 +664,11 @@ pub fn package(
     let checked_graphemes = capabilities.contains_key("checked-graphemes");
     let binary_graphemes = checked_graphemes || capabilities.contains_key("raw-grapheme");
     let charlist_graphemes = capabilities.contains_key("raw-charlist-grapheme");
+    // A raised exception struct is reported through the structured runtime
+    // errors even when nothing else in the program needs them.
     let structured_errors = regex
+        || capabilities.contains_key("raise-exception")
+        || capabilities.contains_key("raise-key-error")
         || capabilities.contains_key("raw-file")
         || etf_worker
         || !program.foreign.is_empty()
@@ -760,7 +770,7 @@ pub fn package(
         rust.push_str(include_str!("runtime/working_directory.rs"));
         rust.push('\n');
     }
-    if posix_calendar || local_calendar {
+    if posix_calendar || local_calendar || file_info {
         rust.push_str(include_str!("runtime/posix_time.rs"));
         rust.push('\n');
     }
@@ -775,7 +785,7 @@ pub fn package(
     let filesystem_mutation = capabilities.contains_key("filesystem-mutation");
     let write_file = capabilities.contains_key("write-file");
     let copy_file = capabilities.contains_key("copy-file");
-    let filesystem_type = capabilities.contains_key("filesystem-type");
+    let filesystem_type = capabilities.contains_key("filesystem-type") || file_info;
     let read_link = capabilities.contains_key("filesystem-read-link") || safe_relative;
     let create_link = capabilities.contains_key("filesystem-create-link");
     let raw_file = capabilities.contains_key("raw-file");
@@ -839,6 +849,13 @@ pub fn package(
     }
     if filesystem_type {
         rust.push_str(include_str!("runtime/file_type.rs"));
+        rust.push('\n');
+    }
+    if file_info {
+        rust.push_str(include_str!("runtime/file_info.rs"));
+        rust.push_str(include_str!("runtime/unix_file_info.rs"));
+        rust.push_str(include_str!("runtime/windows_file_info.rs"));
+        rust.push_str(include_str!("runtime/windows_file_time.rs"));
         rust.push('\n');
     }
     if read_link {
@@ -1218,6 +1235,7 @@ pub fn package(
     }
     if runtime_errors {
         emit_error_runtime(&mut rust, representation, unicode_atom_inspection);
+        emit_undefined_function_message(&mut rust, program);
         // A root-only entry retains its error values on the caller thread.
         let send = if actor_context { "+ Send" } else { "" };
         rust.push_str(&include_str!("runtime/exception_report.rs").replace("/*exn:send*/", send));
@@ -1676,11 +1694,13 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     } else {
         format!("exn_{entry}()")
     };
-    let startup = if capabilities.contains_key("home-directory") {
-        "    initialize_home_directory();\n"
-    } else {
-        ""
-    };
+    let mut startup = String::new();
+    if capabilities.contains_key("home-directory") {
+        startup.push_str("    initialize_home_directory();\n");
+    }
+    if capabilities.contains_key("file-info") {
+        startup.push_str("    #[cfg(windows)]\n    initialize_file_time_zone();\n");
+    }
     if runtime_errors {
         writeln!(
             rust,
@@ -5438,6 +5458,17 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::FileInfo(call) => {
+            let [path, mode, follow] = call.operands.as_ref();
+            rust.push_str("{ let _path = ");
+            expression(path, indices, rust, line, mappings, representation);
+            rust.push_str("; let _mode = ");
+            expression(mode, indices, rust, line, mappings, representation);
+            rust.push_str("; let _follow = ");
+            expression(follow, indices, rust, line, mappings, representation);
+            let outcome = file_info::outcome(call, expr.ty, representation);
+            write!(rust, "; {outcome} }}").unwrap();
+        }
         ExprKind::FileTypeInfo {
             follow,
             path,
@@ -7118,6 +7149,41 @@ fn expression<'a>(
             expression(right, indices, rust, line, mappings, representation);
             let shapes = representation.shapes;
             match (left_element, right_element) {
+                (Some(item), Some(removed))
+                    if order::sorted_subtraction(*item, *removed, shapes) =>
+                {
+                    // Each removal takes the first exactly equal element still
+                    // present, so a value the right list holds n times removes
+                    // its first n exact occurrences on the left. Past BEAM's
+                    // threshold of 16 on both sides, the right list is sorted
+                    // in term order and each left element searches its range of
+                    // term-equal entries for an unused exactly equal one, as
+                    // 1 and 1.0 are equal in term order but not exactly.
+                    let compare = equality::function_name(true, *item, *removed);
+                    let search = order::function_name(*item, *removed);
+                    let sort = order::function_name(*removed, *removed);
+                    rust.push_str("; let mut _items: Vec<_> = ");
+                    list_iteration(rust, left.ty, left_domain, shapes);
+                    rust.push_str(
+                        ".collect(); let mut _removed: Vec<_> = { let _source = _right; ",
+                    );
+                    list_iteration(rust, right.ty, right_domain, shapes);
+                    write!(
+                        rust,
+                        ".collect() }}; if _items.len() > 16 && _removed.len() > 16 {{ \
+                         _removed.sort_by(|left, right| {sort}(left, right)); \
+                         let mut _used = vec![false; _removed.len()]; \
+                         _items.retain(|item| {{ \
+                         let _low = _removed.partition_point(|entry| {search}(item, entry) == std::cmp::Ordering::Greater); \
+                         let _high = _low + _removed[_low..].partition_point(|entry| {search}(item, entry) == std::cmp::Ordering::Equal); \
+                         match (_low.._high).find(|&index| !_used[index] && {compare}(item, &_removed[index])) {{ \
+                         Some(index) => {{ _used[index] = true; false }} None => true }} }}); \
+                         }} else {{ for _entry in _removed {{ \
+                         if let Some(_position) = _items.iter().position(|item| {compare}(item, &_entry)) {{ _items.remove(_position); }} }} }} \
+                         List::from_values(_items.into_iter()) }}"
+                    )
+                    .unwrap();
+                }
                 (Some(item), Some(removed)) => {
                     // Each removal takes the first exactly equal element
                     // still present, so duplicates are removed in order.
@@ -8724,6 +8790,18 @@ fn expression<'a>(
                 "; Binary::from_buffer(({message}).unwrap_or_else(|| key_error_message_in(&({key}), &({term})).into_bytes())) }}"
             )
             .unwrap();
+        }
+        ExprKind::UndefinedFunctionMessage {
+            exception,
+            fields: [module, name, arity, reason, message],
+        } => {
+            rust.push_str("{ let _exception = ");
+            expression(exception, indices, rust, line, mappings, representation);
+            write!(rust, r#"; if _exception.{message} != "nil" {{
+                return Err(RuntimeError::RaisedArgument(b"undefined function message requires a nil message field".to_vec()));
+            }}
+            Binary::from_buffer(undefined_function_message(_exception.{module}, _exception.{name},
+                &_exception.{arity}.to_string(), _exception.{reason}).into_bytes()) }}"#).unwrap();
         }
         ExprKind::FunctionClauseMessage {
             exception,
@@ -11510,4 +11588,51 @@ fn missing_key_error(
         let inspected = case::value_text("&_key", key.ty, representation);
         format!("RuntimeError::Key({inspected})")
     }
+}
+
+/// The UndefinedFunctionError message, which says whether the missing
+/// function's module is available. A module counts as available when a BEAM
+/// node running the project could load it; the table lists those modules only
+/// when the program can raise the error.
+fn emit_undefined_function_message(rust: &mut String, program: &Program) {
+    let mut needed = program
+        .reachability
+        .capabilities
+        .contains_key("undefined-function-message");
+    for function in program.functions.values() {
+        function.body.walk(&mut |expr| {
+            needed |= match &expr.kind {
+                ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => true,
+                ExprKind::ErlangAtomRaise { reason, .. } => {
+                    matches!(&reason.kind, ExprKind::Atom(name) if name == "undef")
+                }
+                _ => false,
+            };
+        });
+    }
+    let modules: &[String] = if needed {
+        &program.available_modules
+    } else {
+        &[]
+    };
+    writeln!(rust, "const AVAILABLE_MODULES: &[&str] = &{modules:?};").unwrap();
+    rust.push_str(
+        r#"fn undefined_function_message(module: &str, function: &str, arity: &str, reason: &str) -> String {
+    let formatted = format!("{}.{function}/{arity}", inspect_atom(module));
+    let private = || format!("function {formatted} is undefined or private");
+    let message = match reason {
+        "nil" if AVAILABLE_MODULES.binary_search(&module).is_ok() => return private(),
+        "function not exported" => return private(),
+        "nil" | "module could not be loaded" => format!("function {formatted} is undefined (module {} is not available)", inspect_atom(module)),
+        reason => format!("function {formatted} is undefined ({reason})"),
+    };
+    // Elixir suggests a missing alias for a single-segment Elixir module.
+    match module.strip_prefix("Elixir.") {
+        Some(rest) if !rest.contains('.') => message + ". Make sure the module name is correct and has been specified in full (or that an alias has been defined)",
+        _ => message,
+    }
+}
+
+"#,
+    );
 }

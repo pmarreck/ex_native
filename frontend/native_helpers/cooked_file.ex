@@ -3,22 +3,23 @@ Code.require_file("../kernel_conditionals.exs", __DIR__)
 defmodule ExNative.Native.CookedFile do
   @moduledoc false
 
-  import Kernel, except: [or: 2]
-  import ExNative.Frontend.KernelConditionals, only: [or: 2]
+  import Kernel, except: [and: 2, or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [and: 2, or: 2]
 
   alias ExNative.Native.IoRequest
 
-  @compile {:no_warn_undefined, {:exnative_bif, :cooked_file_descriptor, 2}}
-  @compile {:no_warn_undefined, {:exnative_bif, :raw_list_file_descriptor, 2}}
+  @compile {:no_warn_undefined, {:exnative_bif, :cooked_file_descriptor, 3}}
+  @compile {:no_warn_undefined, {:exnative_bif, :raw_binary_file_descriptor, 3}}
+  @compile {:no_warn_undefined, {:exnative_bif, :raw_list_file_descriptor, 3}}
   @compile {:no_warn_undefined, {:exnative_bif, :cooked_file_read_utf8, 2}}
 
   def open(path, options) do
-    case open_options(options, :list, :latin1, {false, false, false, false}) do
+    case open_options(options, :list, :latin1, default_flags()) do
       {:ok, mode, encoding, flags} ->
         start(IO.chardata_to_string(path), flags, mode, encoding)
 
-      {:error, _} = error ->
-        error
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -31,7 +32,7 @@ defmodule ExNative.Native.CookedFile do
 
   def open_dynamic(_path, _options), do: {:error, :badarg}
 
-  defp open_raw(path, options) do
+  def open_raw(path, options) do
     case {includes_mode?(options, :binary), includes_mode?(options, :list)} do
       {true, false} -> open_raw_binary(path, options)
       _ -> open_raw_list(path, options)
@@ -39,20 +40,20 @@ defmodule ExNative.Native.CookedFile do
   end
 
   def open_raw_binary(path, options) do
-    open_raw_with(path, options, &:exnative_bif.cooked_file_descriptor/2)
+    open_raw_with(path, options, &:exnative_bif.raw_binary_file_descriptor/3)
   end
 
   def open_raw_list(path, options) do
-    open_raw_with(path, options, &:exnative_bif.raw_list_file_descriptor/2)
+    open_raw_with(path, options, &:exnative_bif.raw_list_file_descriptor/3)
   end
 
   defp open_raw_with(path, options, backend) do
-    case open_options(without_raw(options), :list, :latin1, {false, false, false, false}) do
+    case open_options(without_raw(options), :list, :latin1, default_flags()) do
       {:ok, _mode, _encoding, flags} ->
-        backend.(IO.chardata_to_string(path), descriptor_modes(flags))
+        backend.(IO.chardata_to_string(path), descriptor_modes(flags), raw_read_ahead(flags))
 
-      {:error, _} = error ->
-        error
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -105,7 +106,7 @@ defmodule ExNative.Native.CookedFile do
   end
 
   defp launch(path, flags, opener, token, mode, encoding) do
-    case :exnative_bif.cooked_file_descriptor(path, descriptor_modes(flags)) do
+    case :exnative_bif.cooked_file_descriptor(path, descriptor_modes(flags), cooked_read_ahead(flags, mode)) do
       {:ok, handle} ->
         owner_monitor = Process.monitor(opener)
         send(opener, {:file_open_reply, token, :ok})
@@ -117,7 +118,7 @@ defmodule ExNative.Native.CookedFile do
     end
   end
 
-  defp descriptor_modes({read, write, append, exclusive}) do
+  defp descriptor_modes({read, write, append, exclusive, _read_ahead}) do
     [
       include_flag(read, :read),
       include_flag(write, :write),
@@ -128,6 +129,12 @@ defmodule ExNative.Native.CookedFile do
 
   defp include_flag(true, flag), do: flag
   defp include_flag(false, _flag), do: nil
+
+  defp cooked_read_ahead({_, false, false, false, :default}, :list), do: 4096
+  defp cooked_read_ahead(flags, _mode), do: raw_read_ahead(flags)
+
+  defp raw_read_ahead({_, _, _, _, :default}), do: 0
+  defp raw_read_ahead({_, _, _, _, size}) when is_integer(size), do: size
 
   defp serve(handle, owner_monitor, mode, encoding) do
     next =
@@ -286,6 +293,9 @@ defmodule ExNative.Native.CookedFile do
     end
   end
 
+  defp default_flags, do: {false, false, false, false, :default}
+
+  defp open_options([], _mode, _encoding, {_, _, _, _, :invalid_size}), do: {:error, :badarg}
   defp open_options([], mode, encoding, flags), do: {:ok, mode, encoding, flags}
   defp open_options([:binary | rest], _mode, encoding, flags), do: open_options(rest, :binary, encoding, flags)
   defp open_options([:latin1 | rest], mode, _encoding, flags), do: open_options(rest, mode, :latin1, flags)
@@ -298,6 +308,19 @@ defmodule ExNative.Native.CookedFile do
     end
   end
 
+  defp open_options([:read_ahead | rest], mode, encoding, flags) do
+    open_options(rest, mode, encoding, set_read_ahead(flags, 65536))
+  end
+
+  defp open_options([{:read_ahead, size} | rest], mode, encoding, flags)
+       when is_integer(size) and size >= 0 do
+    open_options(rest, mode, encoding, set_read_ahead(flags, size))
+  end
+
+  defp open_options([{:read_ahead, _} | rest], mode, encoding, flags) do
+    open_options(rest, mode, encoding, set_read_ahead(flags, :invalid_size))
+  end
+
   defp open_options([flag | rest], mode, encoding, flags)
        when flag === :read or flag === :write or flag === :append or flag === :exclusive do
     open_options(rest, mode, encoding, access_flag(flag, flags))
@@ -305,16 +328,18 @@ defmodule ExNative.Native.CookedFile do
 
   defp open_options([flag | _rest], _mode, _encoding, _flags)
        when flag === :raw or flag === :ram or flag === :compressed or flag === :compressed_one or
-              flag === :delayed_write or flag === :read_ahead or flag === :sync or flag === :directory,
+              flag === :delayed_write or flag === :sync or flag === :directory,
        do: {:error, :enotsup}
 
   defp open_options([_ignored | rest], mode, encoding, flags), do: open_options(rest, mode, encoding, flags)
   defp open_options(_other, _mode, _encoding, _flags), do: {:error, :badarg}
 
-  defp access_flag(:read, {_, write, append, exclusive}), do: {true, write, append, exclusive}
-  defp access_flag(:write, {read, _, append, exclusive}), do: {read, true, append, exclusive}
-  defp access_flag(:append, {read, write, _, exclusive}), do: {read, write, true, exclusive}
-  defp access_flag(:exclusive, {read, write, append, _}), do: {read, write, append, true}
+  defp access_flag(:read, {_, write, append, exclusive, size}), do: {true, write, append, exclusive, size}
+  defp access_flag(:write, {read, _, append, exclusive, size}), do: {read, true, append, exclusive, size}
+  defp access_flag(:append, {read, write, _, exclusive, size}), do: {read, write, true, exclusive, size}
+  defp access_flag(:exclusive, {read, write, append, _, size}), do: {read, write, append, true, size}
+
+  defp set_read_ahead({read, write, append, exclusive, _}, size), do: {read, write, append, exclusive, size}
 
   defp set_options([], mode, input), do: {:ok, mode, input}
   defp set_options([:binary | rest], mode, input), do: set_options(rest, keep_or_replace(mode, :binary), input)

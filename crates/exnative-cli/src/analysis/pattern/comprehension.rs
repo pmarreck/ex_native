@@ -1459,27 +1459,13 @@ impl Analyzer<'_> {
         body: Rc<TypedExpr>,
         unique: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let Some(Shape::Struct { module, .. }) = self.shapes.get(seed.ty) else {
-            unreachable!("custom collector requires a struct seed");
-        };
-        let module = module.strip_prefix("Elixir.").unwrap_or(module);
-        let implementation = FunctionId::new(&format!("Collectable.{module}"), "into", 1);
-        if !self.definitions.contains_key(&implementation) {
-            return Err(self.reject(
-                "EXN-PROTOCOL",
-                format!("no native Collectable implementation for {module}"),
-                &seed.span,
-            ));
-        }
         let local = |suffix: &str, ty, kind| TypedExpr {
             id: format!("{}.collector.{suffix}", origin.id),
             span: origin.span.clone(),
             ty,
             kind,
         };
-        let adapter = self.resolve_call(&implementation, true, &seed.span)?;
-        let (ty, kind) =
-            self.lower_call(implementation.clone(), adapter, vec![seed], &origin.span)?;
+        let (implementation, (ty, kind)) = self.collectable_into(seed, &origin.span)?;
         let into = local("into", ty, kind);
         let Some(fields) = tuple_pair_layouts(&self.shapes, into.ty) else {
             return Err(self.reject(

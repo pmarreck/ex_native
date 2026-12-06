@@ -408,13 +408,10 @@ check_clean bound-rescue-shadowed bound-rescue-list NativeBoundRescueList.shadow
     $'café\nshadow cleanup\n' runtime café
 check_clean bound-rescue-shadowed bound-rescue-list NativeBoundRescueList.shadowed \
     $'term body\nreturned\nshadow cleanup\n' ordinary café
-run 0 elixir -r "$sources/bound-rescue-list.ex" -e 'NativeBoundRescueList.unadmitted()'
-expect_bytes "$stdout" $'body\nbad argument in arithmetic expression\n'
-run 1 exn check "$sources/bound-rescue-list.ex" --native --entry NativeBoundRescueList.unadmitted/0 --diagnostics json
-tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-list.ex" '
-    .code == "EXN-UNSUPPORTED" and (.message | contains("UndefinedFunctionError"))
-    and .span.file == $file and (.span.line > 0) and .path == ["NativeBoundRescueList.unadmitted/0"]
-' >/dev/null || die 'wrong unsupported bound rescue list diagnostic'
+# A rescue list naming UndefinedFunctionError binds natively, since its
+# message/1 is native.
+check_clean bound-rescue-unadmitted bound-rescue-list NativeBoundRescueList.unadmitted \
+    $'body\nbad argument in arithmetic expression\n'
 check_clean bound-catch-all bound-catch-all NativeBoundCatchAll.main $'returned\ncleanup\n' ordinary
 check_clean bound-catch-all bound-catch-all NativeBoundCatchAll.main \
     $'%RuntimeError{message: "runtime café"}\nruntime café\ncleanup\n' runtime

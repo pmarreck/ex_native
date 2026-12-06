@@ -957,18 +957,20 @@ fn capture(
 fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failure> {
     let packet = wire::decode(fs::File::open(frame).map_err(internal)?).map_err(internal)?;
     match packet {
-        wire::Packet::Ok {
-            functions,
-            diagnostics,
-            script_entry,
-            applications,
-            application_specs,
-            application_env,
-            runtime_config,
-            runtime_config_error,
-            runtime_loader,
-            static_atoms,
-        } => {
+        wire::Packet::Ok(packet) => {
+            let wire::OkPacket {
+                functions,
+                diagnostics,
+                script_entry,
+                applications,
+                application_specs,
+                application_env,
+                runtime_config,
+                runtime_config_error,
+                runtime_loader,
+                static_atoms,
+                available_modules,
+            } = *packet;
             for diagnostic in diagnostics {
                 diagnostic.source_excerpt(source, json).print(json);
             }
@@ -980,6 +982,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 runtime_config_error,
                 runtime_loader,
                 static_atoms,
+                available_modules,
             };
             Ok((functions, script_entry.map(|entry| *entry), project))
         }

@@ -40,6 +40,7 @@ defmodule ExNative.Frontend.Exchange do
           packet = add_project(packet, project, source_path)
           packet = add_bootstrap_application_metadata(packet, source_path)
           packet = add_atom_seeds(packet)
+          packet = add_available_modules(packet)
 
           case entry do
             {module, name} -> Map.put(packet, :script_entry, %{module: module_name(module), name: Atom.to_string(name)})
@@ -72,13 +73,39 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   # Runtime interning can observe existing atoms even when their definitions
-  # are unreachable from the native entry. Keep symbols and literals from
-  # the captured source if the program uses a charlist atom conversion.
+  # are unreachable from the native entry. An embedded BEAM release knows every
+  # atom of every loaded module, so keep the symbols and literals of all
+  # captured source when the program converts text to atoms (decision 0011).
+  # Calls are matched both as written and as the BIFs Elixir inlines them to.
+  @atom_conversions [
+    {"erlang", "list_to_atom", 1},
+    {"erlang", "list_to_existing_atom", 1},
+    {"erlang", "binary_to_atom", 1},
+    {"erlang", "binary_to_atom", 2},
+    {"erlang", "binary_to_existing_atom", 1},
+    {"erlang", "binary_to_existing_atom", 2},
+    {"List", "to_atom", 1},
+    {"List", "to_existing_atom", 1},
+    {"String", "to_atom", 1},
+    {"String", "to_existing_atom", 1}
+  ]
+
+  # The modules a BEAM node running this project could load: the project, its
+  # dependencies, and the pinned Elixir and OTP applications. UndefinedFunctionError
+  # messages say whether a missing function's module is available.
+  # A single-file program's own modules are compiled in memory, not on the
+  # code path, so the packet's modules join the list.
+  defp add_available_modules(%{functions: functions} = packet) do
+    path = for {name, _file, _loaded} <- :code.all_available(), do: List.to_string(name)
+    own = for definition <- functions, do: definition.module_atom
+    Map.put(packet, :available_modules, (path ++ own) |> Enum.uniq() |> Enum.sort())
+  end
+
   defp add_atom_seeds(%{functions: functions} = packet) do
     needed =
       Enum.any?(functions, fn definition ->
-        Enum.any?(["list_to_atom", "list_to_existing_atom"], fn name ->
-          function_reference?(definition.implementation, "erlang", name, 1)
+        Enum.any?(@atom_conversions, fn {module, name, arity} ->
+          function_reference?(definition.implementation, module, name, arity)
         end)
       end)
 

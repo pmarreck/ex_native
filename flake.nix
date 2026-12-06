@@ -1999,7 +1999,8 @@
         cp ${dynamicFileModesApp.src}/reachability.json "$out/reachability.json"
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.adapters | has("exnative_bif.cooked_file_descriptor/2") and has("exnative_bif.raw_list_file_descriptor/2") and
+          (.adapters | has("exnative_bif.cooked_file_descriptor/3") and has("exnative_bif.raw_binary_file_descriptor/3") and
+           has("exnative_bif.raw_list_file_descriptor/3") and
             has("file.open/2") and has("file.close/1") and has("file.position/2") and has("file.pread/3") and
             has("file.read/2") and has("file.read_line/1") and has("file.write/2"))
         ' "$out/reachability.json"
@@ -2054,7 +2055,7 @@
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.functions | has("ExNative.Native.CookedFile.open/2") and has("ExNative.Native.IoRequest.file/2")) and
-          (.adapters | has("exnative_bif.cooked_file_descriptor/2") and has("exnative_bif.cooked_file_read_utf8/2") and
+          (.adapters | has("exnative_bif.cooked_file_descriptor/3") and has("exnative_bif.cooked_file_read_utf8/2") and
             has("file.open/2") and has("file.close/1") and has("file.position/2") and has("file.pread/3"))
         ' "$out/reachability.json"
       '';
@@ -2100,7 +2101,7 @@
         modules="$PWD/beam_modules"
         (cd beam_work; timeout 120 elixir -pa "$modules" -e 'FileDescriptorInspection.main()') \
           > "$out/beam.stdout" 2> "$out/beam.stderr"
-        test "$(wc -l < "$out/beam.stdout")" = 4
+        test "$(wc -l < "$out/beam.stdout")" = 5
         test "$(tail -n 1 "$out/beam.stdout")" = completed
         test ! -s "$out/beam.stderr"
         normalize() {
@@ -2160,6 +2161,57 @@
           exit 1
         }
       '';
+      fileStreamEvidenceFor = name: fixture: entry: expectedFunctions:
+      let
+        app = applicationTargetWith "actor" ./tests/stdlib/prerequisites fixture
+          entry { actorVendor = actorBigintVendor; };
+        reference = ./tests/stdlib/prerequisites + "/${fixture}.ex";
+      in pkgs.runCommand "exnative-${name}-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+        expected = builtins.toJSON expectedFunctions;
+        beamCall = builtins.replaceStrings [".main/0"] [".main()"] entry;
+      } ''
+        mkdir -p "$out/beam" "$PWD/home" "$PWD/runtime"
+        export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/home/config" XDG_DATA_HOME="$PWD/home/data"
+        export XDG_CACHE_HOME="$PWD/home/cache" XDG_STATE_HOME="$PWD/home/state" XDG_RUNTIME_DIR="$PWD/runtime"
+        ERL_FLAGS="+S 2:2 -no_dot_erlang" timeout 120 elixirc -o "$out/beam" ${reference}
+        for workers in 1 4; do
+          mkdir "$workers-beam" "$workers-native"
+          if ! (cd "$workers-beam"; ERL_FLAGS="+S $workers:$workers -no_dot_erlang" timeout 120 elixir \
+            -pa "$out/beam" -e "$beamCall") > "$out/$workers.beam" 2> "$out/$workers.beam.stderr"; then
+            cat "$out/$workers.beam" "$out/$workers.beam.stderr" >&2
+            exit 1
+          fi
+          if ! (cd "$workers-native"; timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${app}) \
+            > "$out/$workers.native" 2> "$out/$workers.native.stderr"; then
+            cat "$out/$workers.native" "$out/$workers.native.stderr" >&2
+            exit 1
+          fi
+          if [[ $(tail -n1 "$out/$workers.beam") != completed || -s "$out/$workers.beam.stderr" ]]; then
+            cat "$out/$workers.beam" "$out/$workers.beam.stderr" >&2
+            exit 1
+          fi
+          diff -u "$out/$workers.beam" "$out/$workers.native"
+          diff -u "$out/$workers.beam.stderr" "$out/$workers.native.stderr"
+        done
+        diff -u "$out/1.native" "$out/4.native"
+        cp ${app.src}/reachability.json "$out/"
+        jq -e --argjson expected "$expected" '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions as $functions | all($expected[]; . as $function | $functions | has($function)))
+        ' "$out/reachability.json" || {
+          jq '{original, original_macro_expansions, unmeasured_macro_functions, functions}' "$out/reachability.json" >&2
+          exit 1
+        }
+      '';
+      fileStreamEvidence = fileStreamEvidenceFor "file-stream" "file_stream" "FileStreamContract.main/0" [
+        "File.stream!/1" "File.stream!/2" "File.stream!/3"
+        "Enumerable.File.Stream.reduce/3" "Collectable.File.Stream.into/1"
+      ];
+      fileStreamCountEvidence = fileStreamEvidenceFor "file-stream-count" "file_stream_count"
+        "FileStreamCountContract.main/0" [ "Enumerable.File.Stream.count/1" ];
       calendarPublicShiftsEvidence = pkgs.runCommand "exnative-calendar-public-shifts-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3301,6 +3353,48 @@
            has("IO.write/1") and has("IO.write/2") and has("IO.puts/1") and has("IO.puts/2"))
         ' "$report"
         cp "$report" "$out/actor/reachability.json"
+      '';
+      fileInfoApp = applicationFor ./tests/stdlib/prerequisites "file_info"
+        "NativeFileInfoContract.main/0" bigintVendor;
+      bareFileInfoApp = applicationFor ./tests/stdlib/prerequisites "file_info"
+        "NativeFileInfoContract.bare/0" bigintVendor;
+      fileInfoEvidence = pkgs.runCommand "exnative-file-info-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" fixture/subdir
+        cd fixture
+        printf '%s' 'payload' > leaf
+        touch -t 200007011230.40 leaf
+        touch -d @-3000000000 ancient
+        touch -d @300000000000 future
+        ln leaf leaf-hard
+        ln -s leaf leaf-link
+        ln -s missing broken
+        ln -s subdir dir-link
+        for zone in UTC0 'EST5EDT,M3.2.0,M11.1.0'; do
+          timeout 120 env TZ="$zone" elixir -r ${./tests/stdlib/prerequisites/file_info.ex} \
+            -e 'NativeFileInfoContract.main()' > "$out/$zone.beam.out"
+          timeout 120 env -i TZ="$zone" PATH=/unavailable ${fileInfoApp} \
+            > "$out/$zone.native.out" 2> "$out/$zone.native.stderr"
+          diff -u "$out/$zone.beam.out" "$out/$zone.native.out"
+          test ! -s "$out/$zone.native.stderr"
+        done
+        timeout 120 env -i TZ=UTC0 PATH=/unavailable ${bareFileInfoApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stdout" && test ! -s "$out/bare.stderr"
+        report=${fileInfoApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("exnative_bif.file_info/3") and has("file.read_file_info/1") and
+           has("file.read_file_info/2") and has("file.read_link_info/1") and has("file.read_link_info/2") and
+           has("File.stat/1") and has("File.stat/2") and has("File.stat!/1") and has("File.stat!/2") and
+           has("File.lstat/1") and has("File.lstat/2") and has("File.lstat!/1") and has("File.lstat!/2") and
+           has("File.Stat.from_record/1") and has("File.Stat.to_record/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
       '';
       systemHomeApp = applicationFor ./tests/stdlib/prerequisites "system_home"
         "NativeSystemHomeContract.main/0" bigintVendor;
@@ -6704,6 +6798,7 @@
         bound-rescue-mixed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.mixed/0" bigintVendor;
         bound-rescue-typed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.typed/0" bigintVendor;
         bound-rescue-shadowed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.shadowed/0" bigintVendor;
+        bound-rescue-unadmitted = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.unadmitted/0" bigintVendor;
         bound-catch-all = applicationFor patternFixtures "bound-catch-all" "NativeBoundCatchAll.main/0" null;
         bound-catch-all-ordered = applicationFor patternFixtures "bound-catch-all" "NativeBoundCatchAll.ordered/0" null;
         bound-catch-all-without-error = applicationFor patternFixtures "bound-catch-all" "NativeBoundCatchAll.without_error/0" null;
@@ -8324,7 +8419,8 @@
         inherit calendarDurationInputsEvidence;
         inherit calendarPublicShiftsEvidence;
         inherit calendarDateRangeEvidence;
-        inherit calendarStrftimeEvidence rawFileEvidence cookedFileEvidence actorExceptionMessageEvidence dynamicFileModesEvidence publicFileOpenEvidence rawFileAliasEvidence fileDescriptorInspectionEvidence;
+        inherit calendarStrftimeEvidence rawFileEvidence cookedFileEvidence actorExceptionMessageEvidence dynamicFileModesEvidence publicFileOpenEvidence rawFileAliasEvidence fileDescriptorInspectionEvidence fileStreamEvidence;
+        inherit fileInfoEvidence fileStreamCountEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

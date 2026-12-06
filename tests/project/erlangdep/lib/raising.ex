@@ -26,6 +26,7 @@ defmodule Raising do
 
   def overdrawn, do: raise(Overdrawn, amount: 5)
   def overdrawn_message, do: raise(Overdrawn, "custom")
+  def overdrawn_struct, do: raise(%Overdrawn{amount: 9})
   def keyword_match do
     Process.put(:fixture_key, :a)
     matched(Process.get(:fixture_key))
@@ -42,6 +43,7 @@ defmodule Raising do
     IO.inspect(rescue_any())
     IO.inspect(rescue_unbound())
     IO.puts(rescue_message())
+    IO.inspect(rescue_struct())
   end
 
   def caught_error do
@@ -100,6 +102,14 @@ defmodule Raising do
       raise Overdrawn, amount: 7
     rescue
       error in Overdrawn -> Exception.message(error)
+    end
+  end
+
+  defp rescue_struct do
+    try do
+      raise %Overdrawn{amount: 4}
+    rescue
+      error in Overdrawn -> {error.amount, Exception.message(error)}
     end
   end
 

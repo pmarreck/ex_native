@@ -8,7 +8,7 @@ defmodule NativeStaticApplyContract do
     {elapsed, value} = :timer.tc(__MODULE__, :increment, [41], :microsecond)
     IO.inspect({elapsed >= 0, value})
     # A module selected at run time dispatches among the compiled definitions.
-    names = ["Elixir.NativeStaticApplyContract", "Elixir.Enum", "erlang"]
+    names = ["Elixir.NativeStaticApplyContract", "Elixir.Enum", "erlang", "Elixir.NoSuchNativeApplyModule"]
     IO.inspect(Enum.map(names, &runtime_increment/1))
   end
 
@@ -29,7 +29,8 @@ defmodule NativeStaticApplyContract do
   defp runtime_increment(name) do
     :erlang.apply(String.to_atom(name), :increment, [41])
   rescue
-    error in UndefinedFunctionError -> {:undefined, error.module, error.function, error.arity}
+    error in UndefinedFunctionError ->
+      {:undefined, error.module, error.function, error.arity, Exception.message(error)}
   end
 
   defp dispatch(module, function, args) do

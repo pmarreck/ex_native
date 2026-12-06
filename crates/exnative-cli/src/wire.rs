@@ -12,29 +12,34 @@ const MAX_FRAME: usize = 512 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Packet {
-    Ok {
-        functions: Vec<Function>,
-        diagnostics: Vec<Diagnostic>,
-        #[serde(default)]
-        script_entry: Option<Box<ScriptEntry>>,
-        #[serde(default)]
-        applications: Vec<String>,
-        #[serde(default)]
-        application_specs: Vec<ApplicationSpec>,
-        #[serde(default)]
-        application_env: Vec<ApplicationEnv>,
-        #[serde(default)]
-        runtime_config: Option<String>,
-        #[serde(default)]
-        runtime_config_error: Option<String>,
-        #[serde(default)]
-        runtime_loader: Option<String>,
-        #[serde(default)]
-        static_atoms: Vec<String>,
-    },
-    SourceError {
-        diagnostics: Vec<Diagnostic>,
-    },
+    // Boxed so the frontend's large success payload does not size the enum.
+    Ok(Box<OkPacket>),
+    SourceError { diagnostics: Vec<Diagnostic> },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OkPacket {
+    pub functions: Vec<Function>,
+    pub diagnostics: Vec<Diagnostic>,
+    #[serde(default)]
+    pub script_entry: Option<Box<ScriptEntry>>,
+    #[serde(default)]
+    pub applications: Vec<String>,
+    #[serde(default)]
+    pub application_specs: Vec<ApplicationSpec>,
+    #[serde(default)]
+    pub application_env: Vec<ApplicationEnv>,
+    #[serde(default)]
+    pub runtime_config: Option<String>,
+    #[serde(default)]
+    pub runtime_config_error: Option<String>,
+    #[serde(default)]
+    pub runtime_loader: Option<String>,
+    #[serde(default)]
+    pub static_atoms: Vec<String>,
+    #[serde(default)]
+    pub available_modules: Vec<String>,
 }
 
 /// A Mix project's applications and the environment a release starts with.
@@ -49,6 +54,9 @@ pub struct Project {
     /// The module whose load/0 evaluates config/runtime.exs before the entry.
     pub runtime_loader: Option<String>,
     pub static_atoms: Vec<String>,
+    /// Modules a BEAM node running the project could load, for
+    /// UndefinedFunctionError messages.
+    pub available_modules: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -804,7 +812,7 @@ mod tests {
         let size = bytes.len() as u32;
         assert!(matches!(
             decode(&frame(2, size, bytes)[..]),
-            Ok(Packet::Ok { .. })
+            Ok(Packet::Ok(_))
         ));
         for bad in [
             frame(1, size, bytes),
@@ -825,11 +833,12 @@ mod tests {
             )
         };
         let indexed = packet("0");
-        let Ok(Packet::Ok { diagnostics, .. }) =
+        let Ok(Packet::Ok(decoded)) =
             decode(&frame(2, indexed.len() as u32, indexed.as_bytes())[..])
         else {
             panic!("an indexed span decodes");
         };
+        let diagnostics = decoded.diagnostics;
         let span = diagnostics[0].span.as_ref().expect("span");
         assert_eq!(
             (span.file.as_str(), span.line, span.end_line),

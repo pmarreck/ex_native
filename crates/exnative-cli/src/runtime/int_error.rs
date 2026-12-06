@@ -666,8 +666,8 @@ impl std::fmt::Display for RuntimeError {
             Self::BadFunction(value) => write!(formatter, "** (BadFunctionError) {}", bad_function_message(value)),
             Self::UndefinedMfa { module, function, arity } => write!(
                 formatter,
-                "** (UndefinedFunctionError) function {}.{function}/{arity} is undefined or private",
-                inspect_atom(module),
+                "** (UndefinedFunctionError) {}",
+                undefined_function_message(module, function, &arity.to_string(), "nil"),
             ),
             Self::BadArity(error) => {
                 let BadArityFailure { function, arity, count, arguments, .. } = error.as_ref();

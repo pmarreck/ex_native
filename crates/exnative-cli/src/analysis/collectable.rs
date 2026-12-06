@@ -3,6 +3,32 @@ use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 
 impl Analyzer<'_> {
+    pub(super) fn collectable_into(
+        &mut self,
+        seed: TypedExpr,
+        span: &Span,
+    ) -> Result<(FunctionId, (Type, ExprKind)), Diagnostic> {
+        let Some(Shape::Struct { module, .. }) = self.shapes.get(seed.ty) else {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                "native Collectable.into/1 requires a known Collectable struct",
+                &seed.span,
+            ));
+        };
+        let module = module.strip_prefix("Elixir.").unwrap_or(module);
+        let target = FunctionId::new(&format!("Collectable.{module}"), "into", 1);
+        if !self.definitions.contains_key(&target) {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!("no native Collectable implementation for {module}"),
+                &seed.span,
+            ));
+        }
+        let adapter = self.resolve_call(&target, true, &seed.span)?;
+        let call = self.lower_call(target.clone(), adapter, vec![seed], span)?;
+        Ok((target, call))
+    }
+
     pub(super) fn collectable_prepend(
         &mut self,
         item: TypedExpr,
@@ -35,9 +61,17 @@ impl Analyzer<'_> {
             Some(Shape::Struct { module, .. }) if module == "Elixir.MapSet" => {
                 FunctionId::new(builtin, "open_set", 1)
             }
-            Some(Shape::Struct { module, .. }) => {
-                let module = module.strip_prefix("Elixir.").unwrap_or(module);
-                FunctionId::new(&format!("Collectable.{module}"), "into", 1)
+            Some(Shape::Struct { .. }) => {
+                let id = format!("{}.collectable", seed.id);
+                let (_, (ty, kind)) = self.collectable_into(seed, span)?;
+                let protocol = TypedExpr {
+                    id,
+                    span: span.clone(),
+                    ty,
+                    kind,
+                };
+                let wrap = FunctionId::new(builtin, "open_custom", 1);
+                return self.lower_call(wrap, None, vec![protocol], span);
             }
             Some(Shape::Map(..)) => FunctionId::new(builtin, "open_map", 1),
             _ if self.shapes.is_list_domain(seed.ty) => FunctionId::new(builtin, "open_list", 1),
@@ -50,20 +84,7 @@ impl Analyzer<'_> {
                 ));
             }
         };
-        let custom = target.module != builtin;
-        let id = format!("{}.collectable", seed.id);
         let adapter = self.resolve_call(&target, true, span)?;
-        let (ty, kind) = self.lower_call(target, adapter, vec![seed], span)?;
-        if !custom {
-            return Ok((ty, kind));
-        }
-        let protocol = TypedExpr {
-            id,
-            span: span.clone(),
-            ty,
-            kind,
-        };
-        let wrap = FunctionId::new(builtin, "open_custom", 1);
-        self.lower_call(wrap, None, vec![protocol], span)
+        self.lower_call(target, adapter, vec![seed], span)
     }
 }

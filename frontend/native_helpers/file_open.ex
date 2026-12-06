@@ -8,6 +8,8 @@ defmodule ExNative.Std.File do
 
   alias ExNative.Native.FileOpen
 
+  @compile {:no_warn_undefined, {ExNative.Native.FileStream, :build, 3}}
+
   def open(path), do: open(path, [])
 
   def open(path, callback) when is_function(callback, 1), do: open(path, [], callback)
@@ -25,6 +27,24 @@ defmodule ExNative.Std.File do
   def open!(path, modes, callback), do: FileOpen.require_open(open(path, modes, callback), path)
 
   def close(device), do: :file.close(device)
+
+  def stream!(path), do: stream!(path, :line, [])
+  def stream!(path, modes) when is_list(modes), do: stream!(path, :line, modes)
+  def stream!(path, :line), do: stream!(path, :line, [])
+  def stream!(path, width) when is_integer(width), do: stream!(path, width, [])
+
+  def stream!(path, modes, width) when is_list(modes) do
+    :io.put_chars(
+      :standard_error,
+      "warning: File.stream!(path, modes, line_or_byte) is deprecated, invoke File.stream!(path, line_or_bytes, modes) instead\n"
+    )
+
+    stream!(path, width, modes)
+  end
+
+  def stream!(path, width, modes) do
+    ExNative.Native.FileStream.build(IO.chardata_to_string(path), width, FileOpen.file_modes(modes))
+  end
 end
 
 defmodule ExNative.Native.FileOpen do
@@ -56,7 +76,7 @@ defmodule ExNative.Native.FileOpen do
     :erlang.error(%File.Error{reason: reason, action: "open", path: IO.chardata_to_string(path)})
   end
 
-  defp file_modes(modes) do
+  def file_modes(modes) do
     {reversed, binary} = Enum.reduce(modes, {[], true}, &file_mode/2)
     tail =
       case binary do

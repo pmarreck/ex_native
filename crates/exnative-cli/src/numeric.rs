@@ -492,6 +492,9 @@ impl Proof<'_> {
             | ExprKind::FunctionClauseMessage {
                 exception: value, ..
             }
+            | ExprKind::UndefinedFunctionMessage {
+                exception: value, ..
+            }
             | ExprKind::Raise(_, value, _)
             | ExprKind::Transfer(_, value, _) => {
                 self.expression(value, bindings)?;
@@ -676,6 +679,7 @@ impl Proof<'_> {
             | ExprKind::WriteBinaryFile { .. }
             | ExprKind::CopyFile { .. }
             | ExprKind::FileTypeInfo { .. }
+            | ExprKind::FileInfo(..)
             | ExprKind::ReadFileLink { .. }
             | ExprKind::WildcardFiles(_)
             | ExprKind::SafeRelativePath { .. }

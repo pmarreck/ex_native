@@ -6,6 +6,7 @@ use crate::diagnostic::{Diagnostic, Span};
 pub enum FileHandleOp {
     Open,
     CookedDescriptor,
+    BinaryDescriptor,
     ListDescriptor,
     Close,
     Sync { data_only: bool },
@@ -29,8 +30,9 @@ impl FileHandleOp {
     pub fn name(self) -> &'static str {
         match self {
             Self::Open => "file.open/2",
-            Self::CookedDescriptor => "exnative_bif.cooked_file_descriptor/2",
-            Self::ListDescriptor => "exnative_bif.raw_list_file_descriptor/2",
+            Self::CookedDescriptor => "exnative_bif.cooked_file_descriptor/3",
+            Self::BinaryDescriptor => "exnative_bif.raw_binary_file_descriptor/3",
+            Self::ListDescriptor => "exnative_bif.raw_list_file_descriptor/3",
             Self::Close => "file.close/1",
             Self::Sync { data_only: false } => "file.sync/1",
             Self::Sync { data_only: true } => "file.datasync/1",
@@ -91,15 +93,8 @@ impl Analyzer<'_> {
             });
         }
         let options = &arguments[1];
-        let backend = if literal_raw_modes(options) {
-            let list = has_file_mode(options, "list")
-                || (!has_file_mode(options, "binary")
-                    && (has_file_mode(options, "charlist") || has_file_mode(options, "char_list")));
-            let name = if list {
-                "open_raw_list"
-            } else {
-                "open_raw_binary"
-            };
+        let backend = if has_file_mode(options, "raw") {
+            let name = raw_opener(options, true);
             FunctionId::new("ExNative.Native.CookedFile", name, 2)
         } else if literal_cooked_modes(options) {
             if self.target != Target::Actor {
@@ -137,7 +132,13 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         use FileHandleOp::*;
 
-        if operation == Open && !literal_raw_modes(&arguments[1]) {
+        if operation == Open
+            && (arguments[0].ty != Type::Binary || !literal_raw_modes(&arguments[1]))
+        {
+            let options = &arguments[1];
+            if has_file_mode(options, "raw") {
+                return self.cooked_file_call(raw_opener(options, false), arguments);
+            }
             if self.target != Target::Actor {
                 return Err(self.actor_error("cooked file.open/2", &arguments[0].span));
             }
@@ -150,7 +151,7 @@ impl Analyzer<'_> {
         }
         if matches!(
             operation,
-            Close | Sync { .. } | Read | ReadLine | Write | Position | Pread
+            Close | Sync { .. } | Read | ReadLine | Write | Position | Pread | CheckOwner
         ) {
             let alternatives = self.shapes.alternatives(&arguments[0].ty);
             let raw = alternatives
@@ -174,7 +175,7 @@ impl Analyzer<'_> {
                     &span,
                 );
             }
-            if !raw {
+            if !raw && operation != CheckOwner {
                 if matches!(operation, Read | ReadLine) {
                     let name = if operation == Read {
                         "read"
@@ -205,7 +206,7 @@ impl Analyzer<'_> {
         let mut seek = None;
         let binary;
         let success = match operation {
-            Open | CookedDescriptor | ListDescriptor => {
+            Open | CookedDescriptor | BinaryDescriptor | ListDescriptor => {
                 if arguments[0].ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -237,7 +238,14 @@ impl Analyzer<'_> {
                         ));
                     }
                     mode_list = Some(self.shapes.list(Some(Type::Atom)));
-                    binary = operation == CookedDescriptor;
+                    if arguments[2].ty != Type::Integer {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "expected an integer file read-ahead size",
+                            &arguments[2].span,
+                        ));
+                    }
+                    binary = operation != ListDescriptor;
                 }
                 let descriptor = self.shapes.raw_file(binary);
                 self.shapes.tagged_tuple(vec![Type::Atom, descriptor], "ok")
@@ -294,7 +302,7 @@ impl Analyzer<'_> {
                             .tagged_tuple(vec![Type::Atom, Type::Integer], "ok")
                     }
                     Close | Sync { .. } | Write | CheckOwner => Type::Atom,
-                    Open | CookedDescriptor | ListDescriptor => {
+                    Open | CookedDescriptor | BinaryDescriptor | ListDescriptor => {
                         unreachable!("handle creation was already checked")
                     }
                 }
@@ -407,13 +415,7 @@ impl Analyzer<'_> {
             };
             if matches!(
                 mode.as_str(),
-                "compressed"
-                    | "compressed_one"
-                    | "delayed_write"
-                    | "read_ahead"
-                    | "ram"
-                    | "sync"
-                    | "directory"
+                "compressed" | "compressed_one" | "delayed_write" | "ram" | "sync" | "directory"
             ) {
                 return Err(self.reject(
                     "EXN-TYPE",
@@ -486,8 +488,23 @@ fn literal_raw_modes(options: &TypedExpr) -> bool {
 }
 
 fn has_file_mode(options: &TypedExpr, name: &str) -> bool {
-    matches!(&options.kind, ExprKind::List { items, tail: None }
+    matches!(&options.kind, ExprKind::List { items, .. }
         if items.iter().any(|item| matches!(&item.kind, ExprKind::Atom(mode) if mode == name)))
+}
+
+fn raw_opener(options: &TypedExpr, public: bool) -> &'static str {
+    if !matches!(&options.kind, ExprKind::List { items, tail: None }
+        if items.iter().all(|item| matches!(&item.kind, ExprKind::Atom(_) | ExprKind::Tuple(_))))
+    {
+        return "open_raw";
+    }
+    let public_binary =
+        public && !has_file_mode(options, "charlist") && !has_file_mode(options, "char_list");
+    if !has_file_mode(options, "list") && (has_file_mode(options, "binary") || public_binary) {
+        "open_raw_binary"
+    } else {
+        "open_raw_list"
+    }
 }
 
 fn literal_cooked_modes(options: &TypedExpr) -> bool {

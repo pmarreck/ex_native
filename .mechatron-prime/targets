@@ -152,6 +152,9 @@ checks.x86_64-linux.dynamicFileModesEvidence
 checks.x86_64-linux.publicFileOpenEvidence
 checks.x86_64-linux.rawFileAliasEvidence
 checks.x86_64-linux.fileDescriptorInspectionEvidence
+checks.x86_64-linux.fileInfoEvidence
+checks.x86_64-linux.fileStreamEvidence
+checks.x86_64-linux.fileStreamCountEvidence
 checks.x86_64-linux.pureActorExceptionEvidence
 checks.x86_64-linux.functionMfaEvidence
 checks.x86_64-linux.stringBagDistanceEvidence
@@ -335,6 +338,9 @@ checks.x86_64-linux.preferSafe-dynamicFileModesEvidence
 checks.x86_64-linux.preferSafe-publicFileOpenEvidence
 checks.x86_64-linux.preferSafe-rawFileAliasEvidence
 checks.x86_64-linux.preferSafe-fileDescriptorInspectionEvidence
+checks.x86_64-linux.preferSafe-fileInfoEvidence
+checks.x86_64-linux.preferSafe-fileStreamEvidence
+checks.x86_64-linux.preferSafe-fileStreamCountEvidence
 checks.x86_64-linux.preferSafe-pureActorExceptionEvidence
 checks.x86_64-linux.preferSafe-functionMfaEvidence
 checks.x86_64-linux.preferSafe-stringBagDistanceEvidence

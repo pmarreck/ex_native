@@ -40,10 +40,54 @@ defmodule NativeRawFileHandleContract do
     end
 
     lines()
+    read_ahead()
     IO.puts("completed")
   end
 
   defp write_iodata(file, byte), do: :file.write(file, ["!", [byte]])
+
+  defp read_ahead do
+    :ok = File.write("read_ahead", "abcdef")
+    {:ok, unbuffered} = :file.open("read_ahead", [:raw, :binary])
+    observe_read_ahead(unbuffered)
+
+    :ok = File.write("read_ahead", "abcdef")
+    {:ok, buffered} = :file.open("read_ahead", [:raw, :binary, :read_ahead])
+    observe_read_ahead(buffered)
+
+    :ok = File.write("read_ahead", "abcdef")
+    {:ok, limited} = :file.open("read_ahead", [:raw, :binary, {:read_ahead, 2}])
+    observe_read_ahead(limited)
+
+    :ok = File.write("read_ahead", "abcdef")
+    {:ok, overridden} = :file.open("read_ahead", [:raw, :binary, :read_ahead, {:read_ahead, 0}])
+    observe_read_ahead(overridden)
+
+    :ok = File.write("read_ahead", "abcdef")
+    :ok = File.write("read_ahead_size", "xx")
+    size = byte_size(File.read!("read_ahead_size"))
+    {:ok, runtime} = :file.open("read_ahead", [:raw, :binary, {:read_ahead, size}])
+    observe_read_ahead(runtime)
+
+    :ok = File.write("read_ahead", "abcdef")
+    {:ok, facade} = File.open("read_ahead", [:raw, {:read_ahead, 0}, {:read_ahead, size}])
+    observe_read_ahead(facade)
+  end
+
+  defp observe_read_ahead(reader) do
+    {:ok, writer} = :file.open("read_ahead", [:raw, :binary, :read, :write])
+    first = :file.read(reader, 1)
+    {:ok, 1} = :file.position(writer, 1)
+    :ok = :file.write(writer, "ZYG")
+    positioned = :file.pread(reader, 1, 3)
+    sequential = :file.read(reader, 3)
+    cursor = :file.position(reader, :cur)
+    :ok = :file.write(writer, "W")
+    after_seek = :file.read(reader, 2)
+    IO.inspect({first, positioned, sequential, cursor, after_seek})
+    :ok = :file.close(writer)
+    :ok = :file.close(reader)
+  end
 
   defp lines do
     :ok = File.write("lines", "one\r\nrest\rbroken\ntrailing")

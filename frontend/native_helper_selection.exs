@@ -8,6 +8,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @file_writes [{"write", 2}, {"write", 3}, {"write!", 2}, {"write!", 3}]
   @file_devices [{"open", 2}, {"close", 1}, {"position", 2}, {"pread", 3}, {"sync", 1}, {"datasync", 1}]
   @file_open [{"open", 1}, {"open", 2}, {"open", 3}, {"open!", 1}, {"open!", 2}, {"open!", 3}, {"close", 1}]
+  @file_stream [{"stream!", 1}, {"stream!", 2}, {"stream!", 3}]
   @file_links [{"read_link", 1}, {"read_link!", 1}, {"ln", 2}, {"ln!", 2}, {"ln_s", 2}, {"ln_s!", 2}]
   @file_cd [{"cd", 1}, {"cd!", 1}, {"cd!", 2}]
   @file_type_queries [{"exists?", 1}, {"exists?", 2}, {"dir?", 1}, {"dir?", 2}, {"regular?", 1}, {"regular?", 2}]
@@ -87,6 +88,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"NaiveDateTime", [{"shift", 2}]}, {"DateTime", @datetime_duration_shift}
   ], file <- ["calendar_duration.ex", "kernel_struct.ex", "calendar_iso_days.ex",
               "calendar_iso_shift.ex", "system_time.ex"], do: {file, module, methods}
+  @file_stat [{"stat", 1}, {"stat", 2}, {"stat!", 1}, {"stat!", 2},
+              {"lstat", 1}, {"lstat", 2}, {"lstat!", 1}, {"lstat!", 2}]
   @helpers [
     {"io_lib_printable.ex", "io_lib",
       [{"printable_unicode_list", 1}, {"printable_latin1_list", 1}, {"scan_format", 2},
@@ -313,6 +316,12 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"io_chardata.ex", "File", @file_rename},
     {"file_error.ex", "File", [{"rename!", 2}]},
     {"file_error.ex", "File.RenameError", [{"message", 1}]},
+    {"file_info.ex", "File", @file_stat},
+    {"file_info.ex", "file", [{"read_file_info", 1}, {"read_file_info", 2},
+                             {"read_link_info", 1}, {"read_link_info", 2}]},
+    {"file_info.ex", "File.Stat", [{"from_record", 1}, {"to_record", 1}]},
+    {"io_chardata.ex", "File", @file_stat},
+    {"file_error.ex", "File", [{"stat!", 1}, {"stat!", 2}, {"lstat!", 1}, {"lstat!", 2}]},
     {"io_chardata.ex", "File", [{"read", 1}, {"read", 2}, {"ls", 0}, {"ls", 1}]},
     {"io_chardata.ex", "File", [{"read!", 1}, {"read!", 2}, {"ls!", 0}, {"ls!", 1}]},
     {"io_chardata.ex", "IO", [{"chardata_to_string", 1}]},
@@ -337,6 +346,18 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"erlang_binary.ex", "File", @file_open},
     {"standard_output.ex", "File", @file_open},
     {"io_chardata.ex", "File", @file_open},
+    {"file_open.ex", "File", @file_stream},
+    {"file_error.ex", "File", @file_stream},
+    {"file_info.ex", "File", @file_stream},
+    {"file_stream.ex", "File", @file_stream},
+    {"standard_input.ex", "File", @file_stream},
+    {"cooked_file.ex", "File", @file_stream},
+    {"binary_device.ex", "File", @file_stream},
+    {"erlang_binary.ex", "File", @file_stream},
+    {"standard_binary_input.ex", "File", @file_stream},
+    {"standard_output.ex", "File", @file_stream},
+    {"io_stream.ex", "File", @file_stream},
+    {"io_chardata.ex", "File", @file_stream},
     {"standard_binary_input.ex", "IO", [{"binread", 1}, {"binread", 2}]},
     {"binary_device.ex", "IO", [{"binread", 1}, {"binread", 2}]},
     {"standard_input.ex", "io", [{"get_line", 1}, {"get_line", 2}, {"get_chars", 2}, {"get_chars", 3}]},

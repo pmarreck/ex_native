@@ -23,5 +23,12 @@ defmodule NativeListSubtract do
     IO.inspect([1, 2, 3] -- [2] -- [2])
     evens = subtract(:lists.seq(1, 2000), :lists.seq(1, 2000, 2))
     IO.inspect({length(evens), :lists.sum(evens), hd(evens), :lists.last(evens)})
+    # Long lists take the sorted path, where 1 and 1.0 are equal in term order
+    # but not exactly equal, and duplicates still go in order.
+    mixed = :lists.flatmap(fn n -> [n, n * 1.0, n] end, :lists.seq(1, 40))
+    removed = :lists.seq(40, 1, -1) ++ :lists.map(fn n -> n * 1.0 end, :lists.seq(1, 20)) ++ :lists.seq(1, 10)
+    IO.inspect(subtract(mixed, removed), limit: :infinity)
+    pairs = :lists.map(fn n -> {rem(n, 7), rem(n, 3) == 0} end, :lists.seq(1, 60))
+    IO.inspect(subtract(pairs, :lists.sublist(pairs, 10, 30)), limit: :infinity)
   end
 end

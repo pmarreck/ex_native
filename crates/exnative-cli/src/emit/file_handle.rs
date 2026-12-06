@@ -33,18 +33,20 @@ pub(super) fn emit<'a>(
     let length = |arg| integer_option(arg, "usize", representation);
     let operation = match call.operation {
         Open => format!(
-            "file_handle::RawFile::open(_file_arg0.as_bytes(), {:?}, {owner})",
+            "file_handle::RawFile::open(_file_arg0.as_bytes(), {:?}, None, false, {owner})",
             call.modes
         ),
-        CookedDescriptor | ListDescriptor => {
+        CookedDescriptor | BinaryDescriptor | ListDescriptor => {
             let options = coerce(
                 "_file_arg1",
                 call.arguments[1].ty,
                 call.mode_list.expect("cooked descriptor option list"),
                 representation.shapes,
             );
+            let read_ahead = integer_option("_file_arg2", "usize", representation);
+            let cooked = call.operation == CookedDescriptor;
             format!(
-                "file_handle::RawFile::open(_file_arg0.as_bytes(), ({options}).iter().copied(), {owner})"
+                "({read_ahead}).ok_or(file_handle::Error::File(\"einval\")).and_then(|read_ahead| file_handle::RawFile::open(_file_arg0.as_bytes(), ({options}).iter().copied(), Some(read_ahead), {cooked}, {owner}))"
             )
         }
         Close => format!("_file_arg0.close(&{owner})"),
@@ -113,7 +115,9 @@ pub(super) fn emit<'a>(
         "List::from_values(_value.into_iter().map(i64::from))"
     };
     let success = match call.operation {
-        Open | CookedDescriptor | ListDescriptor => r#"ExnShared::new(("ok", _value))"#.into(),
+        Open | CookedDescriptor | BinaryDescriptor | ListDescriptor => {
+            r#"ExnShared::new(("ok", _value))"#.into()
+        }
         Close | Sync { .. } | Write => r#""ok""#.into(),
         Read | ReadLine | ReadUtf8 | Pread => format!(r#"ExnShared::new(("ok", {data}))"#),
         Position if representation.bigint => {
@@ -137,8 +141,10 @@ pub(super) fn emit<'a>(
         write!(rust, "Ok(None) => {eof}, Ok(Some(_value)) => {success}, ").unwrap();
     } else {
         let retain = if representation.actor_context
-            && matches!(call.operation, Open | CookedDescriptor | ListDescriptor)
-        {
+            && matches!(
+                call.operation,
+                Open | CookedDescriptor | BinaryDescriptor | ListDescriptor
+            ) {
             "_actor.retain_raw_file(&_value); "
         } else {
             ""
