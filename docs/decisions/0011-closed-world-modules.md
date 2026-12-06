@@ -17,7 +17,15 @@ rejected with `EXN-TYPE-UNRESOLVED`.
 
 A module named in configuration must resolve at build time to a module
 compiled into the executable. Otherwise the build fails, so the omission is
-reported when the program is built rather than when it runs. The error names
+reported when the program is built rather than when it runs. This covers
+`config/runtime.exs` too, which ExNative compiles into code that runs before the
+entry point: a module it selects at boot must be one the executable contains.
+When the build can see the choices, such as literal modules in each branch, it
+checks them. When `runtime.exs` computes a module the build cannot bound, such
+as one named by an environment variable, the build reports that a module chosen
+at run time must come from a set compiled into the executable (owner, 2026-12-06:
+required before Phoenix applications are qualified, since `runtime.exs` is common
+in them). The error names
 the module and the configuration entry, explains why the module cannot be
 loaded later, and lists the ways to fix the build:
 
