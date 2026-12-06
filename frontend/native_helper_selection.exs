@@ -14,7 +14,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @file_copy [{"copy", 2}, {"copy", 3}, {"copy!", 2}, {"copy!", 3}]
   @file_rename [{"rename", 2}, {"rename!", 2}]
   @io_stream_methods [{"stream", 0}, {"stream", 1}, {"stream", 2}, {"binstream", 0}, {"binstream", 1}, {"binstream", 2}]
-  @io_character_writes [{"write", 1}, {"write", 2}, {"puts", 1}, {"puts", 2}]
+  @io_character_writes [{"write", 1}, {"write", 2}, {"puts", 1}, {"puts", 2}, {"inspect", 3}]
   @datetime_from_unix [{"from_unix", 1}, {"from_unix", 2}, {"from_unix", 3},
                        {"from_unix!", 1}, {"from_unix!", 2}, {"from_unix!", 3}]
   @datetime_unix @datetime_from_unix ++ [{"to_unix", 1}, {"to_unix", 2}]
@@ -84,6 +84,29 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   ], file <- ["calendar_duration.ex", "kernel_struct.ex", "calendar_iso_days.ex",
               "calendar_iso_shift.ex", "system_time.ex"], do: {file, module, methods}
   @helpers [
+    {"task.ex", "logger", [{"add_handler", 3}, {"remove_handler", 1}]},
+    {"logger_metadata.ex", "logger",
+      [{"get_handler_config", 0}, {"get_handler_config", 1}, {"get_handler_ids", 0},
+       {"add_handler", 3}, {"remove_handler", 1},
+       {"log", 2}, {"log", 3}, {"log", 4}]},
+    {"logger_metadata.ex", "logger",
+      [{"get_primary_config", 0}, {"set_primary_config", 1}, {"set_primary_config", 2},
+       {"update_primary_config", 1}, {"add_primary_filter", 2}, {"remove_primary_filter", 1},
+       {"compare_levels", 2}, {"allow", 2}, {"set_module_level", 2},
+       {"unset_module_level", 0}, {"unset_module_level", 1},
+       {"get_module_level", 0}, {"get_module_level", 1}]},
+    {"logger_metadata.ex", "Logger", [{"level", 0}]},
+    {"logger_metadata.ex", "Logger",
+      [{"levels", 0}, {"get_process_level", 1}, {"delete_process_level", 1},
+       {"put_module_level", 2}, {"get_module_level", 1}, {"delete_module_level", 1},
+       {"delete_all_module_levels", 0}]},
+    {"logger_utils.ex", "Logger.Utils", [{"process_level", 2}]},
+    {"logger_formatter_clock.ex", "Logger.Formatter", [{"format_date", 1}, {"format_time", 1}]},
+    {"logger_metadata.ex", "logger",
+      [{"get_process_metadata", 0}, {"set_process_metadata", 1},
+       {"update_process_metadata", 1}, {"unset_process_metadata", 0}]},
+    {"logger_metadata.ex", "Logger", [{"metadata", 0}, {"metadata", 1},
+                                        {"reset_metadata", 0}, {"reset_metadata", 1}]},
     {"datetime.ex", "Calendar",
       [{"compatible_calendars?", 2}, {"get_time_zone_database", 0}, {"put_time_zone_database", 1}] ++ @truncate},
     {"datetime.ex", "Calendar", @strftime},
@@ -147,7 +170,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"calendar_unix.ex", "NaiveDateTime", @utc_now},
     {"calendar_unix.ex", "Date", @utc_today},
     {"calendar_unix.ex", "erlang", [{"universaltime", 0}]},
-    {"calendar_unix.ex", "calendar", [{"universal_time", 0}]},
+    {"calendar_unix.ex", "calendar", [{"universal_time", 0}, {"system_time_to_universal_time", 2}]},
     {"calendar_unix.ex", "Calendar.ISO", [{"from_unix", 2}]},
     {"system_time.ex", "Calendar.ISO", [{"from_unix", 2}, {"iso_days_to_unit", 2}, {"shift_time_unit", 3}] ++ @iso_shifts},
     {"calendar_iso_days.ex", "Calendar.ISO", @iso_date_parts ++
@@ -260,6 +283,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"standard_input.ex", "file", [{"write", 2}]},
     {"standard_input.ex", "file", [{"read", 2}, {"read_line", 1}]},
     {"standard_input.ex", "IO", [{"binread", 1}, {"binread", 2}]},
+    {"standard_input.ex", "IO", [{"binwrite", 1}, {"binwrite", 2}]},
     {"standard_binary_input.ex", "file", [{"read", 2}, {"read_line", 1}]},
     {"standard_input.ex", "file", @file_devices},
     {"cooked_file.ex", "file", @file_devices},
@@ -278,6 +302,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"binary_device.ex", "IO", [{"binread", 1}, {"binread", 2}]},
     {"standard_input.ex", "io", [{"get_line", 1}, {"get_line", 2}, {"get_chars", 2}, {"get_chars", 3}]},
     {"standard_input.ex", "io", [{"getopts", 0}, {"getopts", 1}]},
+    {"standard_input.ex", "io", [{"get_password", 1}]},
+    {"standard_input.ex", "io", [{"setopts", 1}, {"setopts", 2}, {"request", 1}, {"request", 2}]},
     {"standard_input.ex", "io", [{"put_chars", 1}, {"put_chars", 2}]},
     {"standard_output.ex", "io", [{"put_chars", 1}, {"put_chars", 2}]},
     {"standard_input.ex", "IO", @io_character_writes},
@@ -291,6 +317,9 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"standard_output.ex", "IO", @io_stream_methods},
     {"io_stream.ex", "IO", @io_stream_methods},
     {"io_stream.ex", "IO.StreamError", [{"message", 1}]},
+    {"string_io.ex", "StringIO", :any},
+    {"io_chardata.ex", "StringIO", :any},
+    {"erlang_binary.ex", "StringIO", :any},
     {"registry_startup.ex", "Registry", [{"start_link", 1}, {"child_spec", 1}]},
     {"registry.ex", "Registry",
      [{"start_link", 1}, {"register", 3}, {"lookup", 2}, {"unregister", 2},
@@ -299,6 +328,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"update_value", 3}, {"meta", 2}, {"put_meta", 3}, {"delete_meta", 2},
       {"dispatch", 3}, {"dispatch", 4}, {"count_select", 2}, {"select", 2}, {"lock", 3}]},
     {"registry_lock.ex", "Registry", [{"lock", 3}]},
+    {"task.ex", "Registry", [{"dispatch", 3}, {"dispatch", 4}]},
     {"task.ex", "Task", [{"await_many", 1}, {"await_many", 2}, {"shutdown", 1}, {"shutdown", 2}]},
     {"task.ex", "Task", [{"yield_many", 1}, {"yield_many", 2}]},
     {"task.ex", "Task", [{"child_spec", 1}, {"start", 1}, {"start", 3}, {"start_link", 1}, {"start_link", 3}]},
@@ -370,12 +400,34 @@ defmodule ExNative.Frontend.NativeHelperSelection do
           uniq: true,
           do: file
 
-    # The IO helper delegates list input to List.to_string/1.
-    if "io_chardata.ex" in files and "unicode_error.ex" not in files do
-      files ++ ["unicode_error.ex"]
-    else
-      files
-    end
+    dependencies = [{"io_chardata.ex", "unicode_error.ex"},
+                    {"logger_utils.ex", "logger_metadata.ex"},
+                    {"logger_metadata.ex", "logger_events.ex"}]
+    Enum.reduce(dependencies, files, fn {owner, helper}, selected ->
+      case owner in selected and helper not in selected do
+        true -> selected ++ [helper]
+        false -> selected
+      end
+    end)
+  end
+
+  defp collect(
+         %{kind: "call", module: caller, name: operation,
+           args: [%{node: %{kind: "atom", value: atom}}, %{node: %{kind: "atom", value: name}},
+                  %{node: %{kind: "integer", decimal: decimal}}]} = node,
+         references
+       ) when {caller, operation} in [{"erlang", "function_exported"}, {"Kernel", "function_exported?"}] do
+    module = String.replace_prefix(atom, "Elixir.", "")
+
+    references =
+      with true <- module in @modules,
+           {arity, ""} when arity in 0..255 <- Integer.parse(decimal) do
+        note(references, module, name, arity)
+      else
+        _ -> references
+      end
+
+    collect_children(node, references)
   end
 
   defp collect(%{kind: "call", module: module, name: name, args: args} = node, references)

@@ -146,7 +146,7 @@ pub(super) fn missing_key(
     let key_text = case::value_text("&_key", key, representation);
     let map_text = case::value_text(&format!("&({original})"), map, representation);
     format!(
-        "RuntimeError::MapLookup {{ key: {key_text}, map: {map_text}, payload: {payload}, hint: {hint} }}"
+        "RuntimeError::MapLookup {{ key: {key_text}, map: {map_text}, map_is_valid: true, explicit: false, payload: {payload}, hint: {hint} }}"
     )
 }
 

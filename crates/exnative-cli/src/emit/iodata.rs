@@ -1,20 +1,33 @@
 use super::{Representation, Shape, Type, references};
+use crate::analysis::IodataOperation;
 
 const INVALID: &str = r#"RuntimeError::BifArgument("  * 1st argument: not an iodata term\n")"#;
+const INVALID_LIST: &str = r#"RuntimeError::BifArgument("  * 1st argument: not an iolist term\n")"#;
 
-pub(super) fn result(ty: Type, length: bool, rep: Representation<'_>) -> String {
+pub(super) fn result(ty: Type, operation: IodataOperation, rep: Representation<'_>) -> String {
+    let length = operation == IodataOperation::Length;
     let initialize = if length { "0i64" } else { "Vec::<u8>::new()" };
     let result = match (length, rep.bigint) {
         (true, true) => "Integer::Small(_iodata)",
         (true, false) => "_iodata",
         (false, _) => "Binary::from_buffer(_iodata)",
     };
-    let copy = visit("&_source", ty, false, length, rep);
+    let copy = if operation == IodataOperation::ListToBinary {
+        references::variants("&_source", ty, "_root", rep.shapes, |root, layout| {
+            if rep.shapes.is_elixir_list(layout) {
+                visit(root, layout, false, false, INVALID_LIST, rep)
+            } else {
+                format!("return Err({INVALID_LIST})")
+            }
+        })
+    } else {
+        visit("&_source", ty, false, length, INVALID, rep)
+    };
     format!("let mut _iodata = {initialize}; {copy}; {result}")
 }
 
 pub(super) fn append_element(ty: Type, rep: Representation<'_>) -> String {
-    visit("&_source", ty, true, false, rep)
+    visit("&_source", ty, true, false, INVALID, rep)
 }
 
 fn visit(
@@ -22,6 +35,7 @@ fn visit(
     ty: Type,
     byte_allowed: bool,
     length: bool,
+    invalid: &str,
     rep: Representation<'_>,
 ) -> String {
     references::variants(value, ty, "_part", rep.shapes, |part, ty| {
@@ -40,23 +54,30 @@ fn visit(
                 };
                 format!(
                     "{{ let _view = ({part}).bit_view(); let _bits = _view.bit_length();
-                       if !_bits.is_multiple_of(8) {{ return Err({INVALID}); }}
+                       if !_bits.is_multiple_of(8) {{ return Err({invalid}); }}
                        {packed} {consume} }}"
                 )
             }
-            (Type::Integer, _) if byte_allowed => byte(part, length, rep.bigint),
+            (Type::Integer, _) if byte_allowed => byte(part, length, rep.bigint, invalid),
             (_, Some(Shape::ImproperCons { head, tail })) => {
-                let head = visit(&format!("&({part}).0"), *head, true, length, rep);
-                let tail = visit(&format!("&({part}).1"), *tail, false, length, rep);
+                let head = visit(&format!("&({part}).0"), *head, true, length, invalid, rep);
+                let tail = visit(&format!("&({part}).1"), *tail, false, length, invalid, rep);
                 format!("{{ {head}; {tail}; }}")
             }
             (_, Some(Shape::ImproperList { item, terminal })) => {
-                let items = list(&format!("&({part}).0"), *item, length, rep);
-                let tail = visit(&format!("&({part}).1"), *terminal, false, length, rep);
+                let items = list(&format!("&({part}).0"), *item, length, invalid, rep);
+                let tail = visit(
+                    &format!("&({part}).1"),
+                    *terminal,
+                    false,
+                    length,
+                    invalid,
+                    rep,
+                );
                 format!("{{ {items}; {tail}; }}")
             }
             (_, Some(Shape::RecursiveList(leaf))) => {
-                let leaf = visit("_leaf", *leaf, true, length, rep);
+                let leaf = visit("_leaf", *leaf, true, length, invalid, rep);
                 format!(
                     "{{ let mut _frames = vec![({part}).iter()];
                        while let Some(_frame) = _frames.last_mut() {{
@@ -70,19 +91,25 @@ fn visit(
             }
             _ => match rep.shapes.list_element(ty) {
                 Some(None) => "()".into(),
-                Some(Some(element)) => list(part, element, length, rep),
-                None => format!("return Err({INVALID})"),
+                Some(Some(element)) => list(part, element, length, invalid, rep),
+                None => format!("return Err({invalid})"),
             },
         }
     })
 }
 
-fn list(value: &str, element: Type, length: bool, rep: Representation<'_>) -> String {
-    let item = visit("_item", element, true, length, rep);
+fn list(
+    value: &str,
+    element: Type,
+    length: bool,
+    invalid: &str,
+    rep: Representation<'_>,
+) -> String {
+    let item = visit("_item", element, true, length, invalid, rep);
     format!("for _item in ({value}).iter() {{ {item}; }}")
 }
 
-fn byte(value: &str, length: bool, bigint: bool) -> String {
+fn byte(value: &str, length: bool, bigint: bool, invalid: &str) -> String {
     let checked = if bigint {
         format!("match {value} {{ Integer::Small(value) => u8::try_from(*value).ok(), _ => None }}")
     } else {
@@ -93,7 +120,7 @@ fn byte(value: &str, length: bool, bigint: bool) -> String {
     } else {
         "_iodata.push(_byte)".into()
     };
-    format!("{{ let _byte = ({checked}).ok_or({INVALID})?; {consume} }}")
+    format!("{{ let _byte = ({checked}).ok_or({invalid})?; {consume} }}")
 }
 
 fn bytes(value: &str, length: bool) -> String {

@@ -7,6 +7,7 @@ mod bit_build;
 mod case;
 mod comprehension;
 mod equality;
+mod erlang_error;
 mod etf;
 mod ets;
 mod ets_projection;
@@ -27,6 +28,7 @@ mod nested_codepoint;
 mod nested_grapheme;
 mod order;
 mod path_chardata;
+mod persistent_term;
 mod portable_term_hash;
 mod posix_time;
 mod process_info;
@@ -129,6 +131,8 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "actor-ets",
     "actor-raw-file",
     "actor-group-leader",
+    "actor-application-groups",
+    "actor-kernel-group-leader",
 ];
 
 #[derive(Clone, Copy)]
@@ -1064,6 +1068,8 @@ pub fn package(
     if nested_unicode {
         rust.push_str(include_str!("runtime/unicode_nested.rs"));
         rust.push('\n');
+        rust.push_str(include_str!("runtime/unicode_latin1_nested.rs"));
+        rust.push('\n');
     }
     if myers_difference {
         rust.push_str(include_str!("runtime/myers_difference.rs"));
@@ -1590,6 +1596,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str("\n}\n");
         }
         if application_start {
+            rust.push_str("\nmod application_group {\n");
+            rust.push_str(include_str!("runtime/application_group.rs"));
+            rust.push_str("\n}\n");
             rust.push_str("\npub mod application {\n");
             rust.push_str(include_str!("runtime/application.rs"));
             rust.push_str("\n}\n");
@@ -1606,7 +1615,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
         rust.push_str("\n}\n");
         if application_start {
-            rust.push_str("static NATIVE_APPLICATIONS: actor_runtime::application::Applications = actor_runtime::application::Applications::new();\n");
+            rust.push_str("static NATIVE_APPLICATIONS: actor_runtime::application::Applications<ActorExitReason> = actor_runtime::application::Applications::new();\n");
         }
         if representation.environment_controller {
             rust.push_str("static APPLICATION_ENVIRONMENT_CONTROLLER: actor_runtime::application_controller::Controller = actor_runtime::application_controller::Controller::new();\n");
@@ -1706,8 +1715,14 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if capabilities.contains_key("process-timers") {
         runtime_features.push("actor-timers");
     }
-    if capabilities.contains_key("process-group-leader") {
+    if representation.application_start {
+        runtime_features.push("actor-application-groups");
+    }
+    if representation.application_start || capabilities.contains_key("process-group-leader") {
         runtime_features.push("actor-group-leader");
+    }
+    if capabilities.contains_key("kernel-group-leader") {
+        runtime_features.push("actor-kernel-group-leader");
     }
     if capabilities.contains_key("ets") {
         runtime_features.push("actor-ets");
@@ -2148,6 +2163,14 @@ fn reachable_declarations(
 fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Representation<'_>) {
     if let Some(body) = representation
         .shapes
+        .recursive_source_stack_body(Type::Shape(id))
+    {
+        let text = case::value_text("value", body, representation);
+        writeln!(rust, "type Shape{id} = {};\nfn inspect_recursive_source_stack(value: &Shape{id}) -> String {{ {text} }}\n", type_name(body, representation)).unwrap();
+        return;
+    }
+    if let Some(body) = representation
+        .shapes
         .recursive_actor_exit_body(Type::Shape(id))
     {
         let text = case::value_text("value", body, representation);
@@ -2462,6 +2485,7 @@ fn match_term_error(
         let variant = match exception {
             MatchException::BadMap => "BadMap",
             MatchException::BadFunction => "BadFunction",
+            MatchException::Assignment => "Match",
             MatchException::Case => "CaseClause",
             MatchException::Try => "TryClause",
             MatchException::With => "WithClause",
@@ -3800,7 +3824,10 @@ fn expression<'a>(
             rust.push_str("})?; \"ok\" }");
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
-        ExprKind::ActorGroupLeader => rust.push_str("_actor.group_leader()"),
+        ExprKind::ActorGroupLeader { kernel: false } => rust.push_str("_actor.group_leader()"),
+        ExprKind::ActorGroupLeader { kernel: true } => {
+            rust.push_str("_actor.kernel_group_leader()")
+        }
         ExprKind::ActorIoInputDevice { value, pid } => {
             rust.push_str("{ let _device = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -3809,9 +3836,19 @@ fn expression<'a>(
             let standard_error = coerce(r#""standard_error""#, Type::Atom, expr.ty, shapes);
             let missing = coerce(r#""undefined""#, Type::Atom, expr.ty, shapes);
             let endpoint = coerce("_endpoint", *pid, expr.ty, shapes);
+            let group = if representation.application_start {
+                "let _endpoint = _actor.route_application_io(_endpoint); "
+            } else {
+                ""
+            };
             let by_pid = format!(
-                "if _actor.is_standard_io(_endpoint) {{ {standard_io} }} else {{ {endpoint} }}"
+                "{group}if _actor.is_standard_io(_endpoint) {{ {standard_io} }} else {{ {endpoint} }}"
             );
+            let named = if representation.application_start {
+                format!("{{ {by_pid} }}")
+            } else {
+                endpoint
+            };
             let resolved =
                 references::variants("&_device", value.ty, "_candidate", shapes, |device, ty| {
                     if ty == Type::Atom {
@@ -3820,7 +3857,7 @@ fn expression<'a>(
                             "standard_io" => {{ let _endpoint = _actor.group_leader(); {by_pid} }},
                             "standard_error" => {standard_error},
                             name => match _actor.whereis(name) {{
-                                Some(_endpoint) => {endpoint},
+                                Some(_endpoint) => {named},
                                 None => {missing},
                             }},
                         }}"#
@@ -3875,6 +3912,20 @@ fn expression<'a>(
         }
         ExprKind::ApplicationStart(plan) => {
             application::start(plan, expr.ty, indices, rust, line, mappings, representation)
+        }
+        ExprKind::ApplicationStop { app, not_started } => {
+            application::stop(app, *not_started, expr.ty, rust, representation)
+        }
+        ExprKind::ApplicationProcessOwner { value, found } => {
+            application::process_owner(
+                value.as_deref(),
+                (*found, expr.ty),
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
         }
         ExprKind::SupervisorStart(plan) => {
             supervisor::start(plan, expr.ty, indices, rust, line, mappings, representation)
@@ -4308,7 +4359,7 @@ fn expression<'a>(
             write!(rust, "{separator}{spawn}(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
-            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(false, false); }} }} }}").unwrap();
+            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(error.source_error(), RuntimeError::Exited(_)) {{ error.report(false, false); }} }} }}").unwrap();
             match (settings, signal) {
                 (Some(settings), _) => {
                     rust.push_str(&process_spawn::finish(settings, expr.ty, representation));
@@ -4715,6 +4766,16 @@ fn expression<'a>(
             rust.push_str("{ let _unicode_input = ");
             expression(&call.value, indices, rust, line, mappings, representation);
             rust.push_str("; ");
+            for (encoding, name) in [
+                (&call.input_encoding, "_unicode_source"),
+                (&call.output_encoding, "_unicode_destination"),
+            ] {
+                if let Some(operand) = encoding.dynamic() {
+                    write!(rust, "let {name} = ").unwrap();
+                    expression(operand, indices, rust, line, mappings, representation);
+                    rust.push_str("; ");
+                }
+            }
             rust.push_str(&unicode_conversion::conversion(
                 call,
                 expr.ty,
@@ -4776,6 +4837,17 @@ fn expression<'a>(
         }
         ExprKind::TryValue => rust.push_str("_try_value"),
         ExprKind::TryReason => rust.push_str("_try_reason"),
+        ExprKind::TryStacktrace { stop_before } => {
+            let module = stop_before
+                .as_ref()
+                .map(|module| format!("Some({module:?})"));
+            let boundary = module.as_deref().unwrap_or("None");
+            write!(
+                rust,
+                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; actor_source_stack(failure, matches!(failure.cause, RuntimeError::Raised(_)), {boundary}) }}"
+            )
+            .unwrap();
+        }
         ExprKind::Transfer(kind, value, origin) => {
             write!(
                 rust,
@@ -5477,11 +5549,11 @@ fn expression<'a>(
             rust.push_str(&local_nodes::list(selector, representation));
             rust.push_str(" }");
         }
-        ExprKind::Iodata { value, length } => {
+        ExprKind::Iodata { value, operation } => {
             rust.push_str("{ let _source = ");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("; ");
-            rust.push_str(&iodata::result(value.ty, *length, representation));
+            rust.push_str(&iodata::result(value.ty, *operation, representation));
             rust.push_str(" }");
         }
         ExprKind::UniqueInteger(options) => {
@@ -6591,19 +6663,20 @@ fn expression<'a>(
             value,
             origin,
         } => {
-            rust.push_str("{ let _bad_value = ");
+            rust.push_str("{ let _operator = ");
+            expression(operation, indices, rust, line, mappings, representation);
+            rust.push_str("; let _bad_value = ");
             expression(value, indices, rust, line, mappings, representation);
-            let operation = operation.name();
             let error = match representation
                 .match_exception_terms
                 .binary_search(&value.ty)
             {
                 Ok(member) => format!(
-                    "RuntimeError::TypedBadBoolean({operation:?}, Box::new(MatchExceptionTerm::V{member}(_bad_value)))"
+                    "RuntimeError::TypedBadBoolean(_operator, Box::new(MatchExceptionTerm::V{member}(_bad_value)))"
                 ),
                 Err(_) => {
                     let inspected = case::value_text("&_bad_value", value.ty, representation);
-                    format!("RuntimeError::BadBoolean({operation:?}, {inspected})")
+                    format!("RuntimeError::BadBoolean(_operator, {inspected})")
                 }
             };
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
@@ -6702,7 +6775,11 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _term = ");
             expression(value, indices, rust, line, mappings, representation);
-            let error = match_term_error(*exception, "&_term", value.ty, value.ty, representation);
+            let error = match exception {
+                MatchException::ExplicitMapKey => erlang_error::bad_key(value.ty, representation),
+                MatchException::BadArity => erlang_error::bad_arity(value.ty, representation),
+                _ => match_term_error(*exception, "&_term", value.ty, value.ty, representation),
+            };
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
@@ -8604,6 +8681,23 @@ fn expression<'a>(
             }
         }
         ExprKind::Argv => rust.push_str("system_argv()"),
+        ExprKind::PersistentTermErase(cell) => {
+            write!(rust, "exn_persistent_term_erase_{cell}()").unwrap()
+        }
+        ExprKind::LoggerPrimaryTransaction(operation) => {
+            let result = type_name(expr.ty, representation);
+            write!(rust, "(|| -> Result<{result}, RuntimeError> {{ let _logger_writer = EXN_LOGGER_PRIMARY_WRITER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()); Ok(").unwrap();
+            expression(operation, indices, rust, line, mappings, representation);
+            rust.push_str(") })()?");
+        }
+        ExprKind::PersistentTermSnapshot(snapshot) => {
+            rust.push_str("{ ");
+            if representation.actor_context {
+                persistent_term::lock(rust);
+            }
+            expression(snapshot, indices, rust, line, mappings, representation);
+            rust.push_str(" }");
+        }
         ExprKind::EnvValue => rust.push_str("_env_value.clone()"),
         ExprKind::EnvRead {
             cell,
@@ -9529,18 +9623,25 @@ fn list_sequence(
         ListOperation::Uniq => {
             let kept = match element {
                 Type::Integer if representation.bigint => {
-                    "match &item { Integer::Small(value) => _seen_small.insert(*value), Integer::Big(_) => { let fresh = !_seen_big.iter().any(|seen: &Integer| seen.as_big() == item.as_big()); if fresh { _seen_big.push(item.clone()); } fresh } }"
+                    "match &item { Integer::Small(value) => _seen_small.insert(*value), Integer::Big(_) => { let fresh = !_seen_big.iter().any(|seen: &Integer| seen.as_big() == item.as_big()); if fresh { _seen_big.push(item.clone()); } fresh } }".into()
                 }
-                Type::Integer => "_seen_small.insert(item)",
-                Type::Binary => "_seen_text.insert(item.clone())",
-                _ => "_seen_text.insert(item)",
+                Type::Integer => "_seen_small.insert(item)".into(),
+                Type::Binary => "_seen.insert(item.clone())".into(),
+                Type::Atom => "_seen.insert(item)".into(),
+                _ if matches!(shapes.get(element), Some(Shape::ActorPid)) => {
+                    "_seen.insert((item.runtime, item.process))".into()
+                }
+                _ if matches!(shapes.get(element), Some(Shape::ActorReference)) => {
+                    "_seen.insert(item.identity())".into()
+                }
+                _ => format!("_seen.insert({})", map_keys::identity("&item", element, representation)),
             };
             let seen = match element {
                 Type::Integer if representation.bigint => {
                     "let mut _seen_small = std::collections::HashSet::new(); let mut _seen_big: Vec<Integer> = Vec::new();"
                 }
                 Type::Integer => "let mut _seen_small = std::collections::HashSet::new();",
-                _ => "let mut _seen_text = std::collections::HashSet::new();",
+                _ => "let mut _seen = std::collections::HashSet::new();",
             };
             format!(
                 "{seen} let mut _unique = Vec::new(); for item in {items} {{ if {kept} {{ _unique.push(item); }} }} List::from_values(_unique.into_iter())"
@@ -10174,7 +10275,7 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
         fallback.clone()
     };
     format!(
-        "ActorExitReason(match &({error}) {{ RuntimeError::Exited(TransferReason(reason)) => {value}, _ => {fallback} }})"
+        "ActorExitReason(match ({error}).source_error() {{ RuntimeError::Exited(TransferReason(reason)) => {value}, _ => {fallback} }})"
     )
 }
 
@@ -10358,6 +10459,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let mut raised_unicode = String::new();
     let mut map_keys = String::new();
     let mut map_lookups = String::new();
+    let mut explicit_map_keys = String::new();
     for (&variant, &source) in &layout.variants {
         match variant {
             RawErrorKind::Raised(kind) => {
@@ -10408,6 +10510,8 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                 } else if exception.has_map_context() {
                     let arms = if exception == MatchException::MapKey {
                         &mut map_keys
+                    } else if exception == MatchException::ExplicitMapKey {
+                        &mut explicit_map_keys
                     } else {
                         &mut map_lookups
                     };
@@ -10480,7 +10584,10 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         write!(reason, "RuntimeError::MapKey {{ payload, .. }} => match payload.as_deref() {{ {map_keys} _ => None, }}, ").unwrap();
     }
     if !map_lookups.is_empty() {
-        write!(reason, "RuntimeError::MapLookup {{ payload, .. }} => match payload.as_deref() {{ {map_lookups} _ => None, }}, ").unwrap();
+        write!(reason, "RuntimeError::MapLookup {{ payload, explicit: false, .. }} => match payload.as_deref() {{ {map_lookups} _ => None, }}, ").unwrap();
+    }
+    if !explicit_map_keys.is_empty() {
+        write!(reason, "RuntimeError::MapLookup {{ payload, explicit: true, .. }} => match payload.as_deref() {{ {explicit_map_keys} _ => None, }}, ").unwrap();
     }
     reason.push_str("_ => None, }");
     reason
@@ -10489,8 +10596,8 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
 fn tagged_failure_payload(exception: MatchException, value: &str) -> String {
     let tag = exception.erlang_tag();
     match exception {
-        MatchException::MapKey => {
-            format!("crate::ExnShared::new(({tag:?}, ({value}).0, ({value}).1.clone()))")
+        MatchException::MapKey | MatchException::ExplicitMapKey => {
+            format!("crate::ExnShared::new(({tag:?}, ({value}).0.clone(), ({value}).1.clone()))")
         }
         MatchException::MapLookup => {
             format!("crate::ExnShared::new(({tag:?}, ({value}).0.clone()))")
@@ -10664,7 +10771,7 @@ fn emit_actor_failures(
             "if depth == 0 {{ match failure.origin_arguments.as_deref() {{ {cases} _ => {source_argument}, }} }} else {{ {arity} }}"
         )
     };
-    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
+    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool, stop_before: Option<&str>) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        if stop_before == Some(origin.module) {{ break; }}\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
 
     let target = representation.actor_exit;
     let generic = actor_exit_reason(
@@ -10675,7 +10782,7 @@ fn emit_actor_failures(
         },
     );
     let fallback = coerce("\"error\"", Type::Atom, target, shapes);
-    rust.push_str("fn actor_failure_reason(error: &RuntimeError) -> ActorExitReason {\n    if let RuntimeError::Source(failure) = error { return ActorExitReason(match &failure.cause {\n");
+    rust.push_str("fn actor_failure_reason(error: &RuntimeError) -> ActorExitReason {\n    if let RuntimeError::Source(failure) = error && !matches!(&failure.cause, RuntimeError::Exited(_)) { return ActorExitReason(match &failure.cause {\n");
     for (&kind, layout) in &failures.raised {
         let (variant, metadata) = match kind {
             RaiseKind::Runtime => ("Raised", true),
@@ -10683,40 +10790,41 @@ fn emit_actor_failures(
         };
         let payload = type_name(layout.payload, representation);
         let reason = coerce("reason", layout.reason, target, shapes);
-        writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, actor_source_stack(failure, {metadata}))); {reason} }},").unwrap();
+        writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, actor_source_stack(failure, {metadata}, None))); {reason} }},").unwrap();
     }
     if let Some(layout) = &failures.arithmetic {
         let reason = coerce("reason", layout.reason, target, shapes);
-        writeln!(rust, r#"        RuntimeError::ArithmeticCall(..) => {{ let reason = crate::ExnShared::new(("badarith", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::ArithmeticCall(..) => {{ let reason = crate::ExnShared::new(("badarith", actor_source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.raised_arithmetic {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::Arithmetic => {{ let reason = crate::ExnShared::new(("badarith", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::Arithmetic => {{ let reason = crate::ExnShared::new(("badarith", actor_source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.cond_clause {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::CondClause => {{ let reason = crate::ExnShared::new(("cond_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::CondClause => {{ let reason = crate::ExnShared::new(("cond_clause", actor_source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.timeout_value {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidTimeout => {{ let reason = crate::ExnShared::new(("timeout_value", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidTimeout => {{ let reason = crate::ExnShared::new(("timeout_value", actor_source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.erlang_atom {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::ErlangAtom {{ reason, .. }} => {{ let reason = crate::ExnShared::new((*reason, actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::ErlangAtom {{ reason, .. }} => {{ let reason = crate::ExnShared::new((*reason, actor_source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);
-        writeln!(rust, r#"        RuntimeError::TypedFunctionClause {{ .. }} => {{ let reason = crate::ExnShared::new(("function_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::TypedFunctionClause {{ .. }} => {{ let reason = crate::ExnShared::new(("function_clause", actor_source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if !failures.matched.is_empty() {
         let mut arities = String::new();
         let mut map_keys = String::new();
         let mut map_lookups = String::new();
+        let mut explicit_map_keys = String::new();
         rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");
         for (&(exception, ty), layout) in &failures.matched {
             let member = representation
@@ -10728,7 +10836,7 @@ fn emit_actor_failures(
             let value = tagged_failure_payload(exception, "term");
             let reason = coerce("reason", layout.reason, target, shapes);
             let outcome = format!(
-                "{{ let payload: {payload} = {value}; let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }}"
+                "{{ let payload: {payload} = {value}; let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false, None))); {reason} }}"
             );
             if exception == MatchException::BadArity {
                 writeln!(
@@ -10739,6 +10847,8 @@ fn emit_actor_failures(
             } else if exception.has_map_context() {
                 let arms = if exception == MatchException::MapKey {
                     &mut map_keys
+                } else if exception == MatchException::ExplicitMapKey {
+                    &mut explicit_map_keys
                 } else {
                     &mut map_lookups
                 };
@@ -10763,7 +10873,10 @@ fn emit_actor_failures(
             writeln!(rust, "        RuntimeError::MapKey {{ payload, .. }} => match payload.as_deref() {{\n{map_keys}            _ => {fallback},\n        }},").unwrap();
         }
         if !map_lookups.is_empty() {
-            writeln!(rust, "        RuntimeError::MapLookup {{ payload, .. }} => match payload.as_deref() {{\n{map_lookups}            _ => {fallback},\n        }},").unwrap();
+            writeln!(rust, "        RuntimeError::MapLookup {{ payload, explicit: false, .. }} => match payload.as_deref() {{\n{map_lookups}            _ => {fallback},\n        }},").unwrap();
+        }
+        if !explicit_map_keys.is_empty() {
+            writeln!(rust, "        RuntimeError::MapLookup {{ payload, explicit: true, .. }} => match payload.as_deref() {{\n{explicit_map_keys}            _ => {fallback},\n        }},").unwrap();
         }
     }
     if !failures.bad_boolean.is_empty() {
@@ -10777,7 +10890,7 @@ fn emit_actor_failures(
                 .expect("actor boolean error payload retained");
             let payload = type_name(layout.payload, representation);
             let reason = coerce("reason", layout.reason, target, shapes);
-            writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let payload: {payload} = crate::ExnShared::new((\"badbool\", *operation, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }},").unwrap();
+            writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let payload: {payload} = crate::ExnShared::new((\"badbool\", *operation, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false, None))); {reason} }},").unwrap();
         }
         writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
     }
@@ -10786,7 +10899,7 @@ fn emit_actor_failures(
             let name = type_name(ty, representation);
             let reason = coerce("reason", layout.reason, target, shapes);
             format!(
-                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), actor_source_stack(failure, false))); {reason} }} else "
+                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), actor_source_stack(failure, false, None))); {reason} }} else "
             )
         };
         let arms: String = failures
@@ -10803,7 +10916,7 @@ fn emit_actor_failures(
             failures.thrown.get(&ty).map_or(fallback.clone(), |layout| {
                 let payload = type_name(layout.payload, representation);
                 let reason = coerce("reason", layout.reason, target, shapes);
-                format!("{{ let payload: {payload} = crate::ExnShared::new((\"nocatch\", ({value}).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }}")
+                format!("{{ let payload: {payload} = crate::ExnShared::new((\"nocatch\", ({value}).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false, None))); {reason} }}")
             })
         };
         rust.push_str("        RuntimeError::Thrown(TransferReason(value)) => ");

@@ -296,6 +296,7 @@ pub struct Expr {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Node {
+    Stacktrace,
     AtomWords {
         value: Box<Expr>,
     },

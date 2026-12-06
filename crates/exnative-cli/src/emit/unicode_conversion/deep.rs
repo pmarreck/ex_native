@@ -1,4 +1,4 @@
-use super::{INVALID_CHARDATA, improper_input};
+use super::{INVALID_CHARDATA, improper_input, integer_fragment, nested_runtime};
 use crate::analysis::{DeepUnicodeLayout, UnicodeConversionCall};
 use crate::emit::{Representation, Shape, Type, coerce, references, type_name};
 use std::fmt::Write;
@@ -8,13 +8,14 @@ const INVALID: &str = "unreachable!(\"conversion validated the chardata structur
 
 pub(super) fn conversion(
     call: &UnicodeConversionCall,
-    layout: &DeepUnicodeLayout,
     source: (&str, Type),
     scalar: &str,
     rep: Representation<'_>,
     ok: &str,
     failure: impl Fn(&str, Type) -> String,
+    latin1: (bool, bool),
 ) -> String {
+    let layout = call.deep_remainder.as_ref().expect("deep Unicode layout");
     let (input, input_type) = source;
     let input = format!("&({input})");
     let (head, tail) = if let Some(head) = source_proper(&input, input_type, layout.scalar, rep) {
@@ -33,14 +34,7 @@ pub(super) fn conversion(
         if ty == Type::Binary {
             format!("UnicodeFragment::Binary({value})")
         } else {
-            let point = if rep.bigint {
-                format!(
-                    "match {value} {{ Integer::Small(number) => u32::try_from(*number).ok(), Integer::Big(_) => None }}"
-                )
-            } else {
-                format!("u32::try_from(*{value}).ok()")
-            };
-            format!("UnicodeFragment::Integer({point})")
+            integer_fragment(value, rep.bigint, latin1.1)
         }
     });
     let binary = coerce("bytes", Type::Binary, layout.scalar, rep.shapes);
@@ -54,17 +48,12 @@ pub(super) fn conversion(
     let without_pending = failure("_rest", improper);
     let binary_failure = failure("rest", Type::Binary);
     let proper_failure = failure("rest", top.proper);
-    let converted = if call.output == Type::Binary {
-        "Binary::from_buffer(_prefix.into_bytes())".to_owned()
-    } else {
-        format!("List::from_values(_prefix.chars().map({scalar}).collect::<Vec<_>>().into_iter())")
-    };
-    let latin1 = call.latin1_input;
+    let (runtime, encodings, converted) = nested_runtime(latin1, true, call.output, scalar);
     format!(
         "{{ {packers}
             let _source = {head};
-            let (_prefix, _failure) = unicode_nested(
-                &_source, {tail}, {latin1}, true,
+            let (_prefix, _failure) = {runtime}(
+                &_source, {tail}, {encodings},
                 |item| match item {{
                     DeepUnicodeItem::Scalar(part) => UnicodeInput::Fragment({fragment}),
                     DeepUnicodeItem::Improper(list) => UnicodeInput::Improper(&list.0, &list.1),

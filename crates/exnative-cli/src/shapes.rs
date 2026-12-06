@@ -93,6 +93,7 @@ pub struct Shapes {
     ids: BTreeMap<ShapeLayout, usize>,
     recursive_maps: BTreeMap<Type, Type>,
     recursive_actor_exit: Option<(Type, Type)>,
+    recursive_source_stack: Option<(Type, Type)>,
     struct_inspections: BTreeMap<String, StructInspection>,
     function_metadata: BTreeMap<Type, FunctionMetadata>,
 }
@@ -110,6 +111,7 @@ struct ShapeLayout {
     // A union alternative may have a known set of first tuple elements.
     // These facts constrain the alternative without changing its storage.
     tuple_tags: BTreeMap<Type, BTreeSet<String>>,
+    io_scan_callback: Option<(String, String)>,
     recursive_map: Option<Box<RecursiveMapKey>>,
     // Retain the ISO inspection proof without changing the runtime struct fields.
     iso_inspection: bool,
@@ -125,7 +127,10 @@ struct RecursiveMapKey {
 
 impl Shapes {
     pub fn get(&self, ty: Type) -> Option<&Shape> {
-        if let Some(body) = self.recursive_actor_exit_body(ty) {
+        if let Some(body) = self
+            .recursive_actor_exit_body(ty)
+            .or_else(|| self.recursive_source_stack_body(ty))
+        {
             return self.get(body);
         }
         match ty {
@@ -161,6 +166,30 @@ impl Shapes {
             .and_then(|(slot, body)| (slot == ty).then_some(body))
     }
 
+    pub fn reserve_recursive_source_stack(&mut self, body: Type) -> Type {
+        let Type::Shape(index) = body else {
+            unreachable!("a source stack has a list shape");
+        };
+        let slot = Type::Shape(self.shapes.len());
+        // Give the recursive stack a distinct identity from the interned list.
+        self.shapes.push(self.shapes[index].clone());
+        self.bind_recursive_source_stack(slot, body);
+        slot
+    }
+
+    pub fn bind_recursive_source_stack(&mut self, slot: Type, body: Type) {
+        assert_ne!(
+            slot, body,
+            "a recursive source stack needs its concrete list body"
+        );
+        self.recursive_source_stack = Some((slot, body));
+    }
+
+    pub fn recursive_source_stack_body(&self, ty: Type) -> Option<Type> {
+        self.recursive_source_stack
+            .and_then(|(slot, body)| (slot == ty).then_some(body))
+    }
+
     pub fn layout_contains(&self, root: Type, field: Type) -> bool {
         self.layout_reaches(root, |ty| ty == field)
     }
@@ -192,6 +221,7 @@ impl Shapes {
             shape: Shape::Map(None, None),
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
+            io_scan_callback: None,
             recursive_map: Some(Box::new(RecursiveMapKey {
                 source,
                 arguments,
@@ -823,7 +853,9 @@ impl Shapes {
     pub fn has_exact_hash(&self, ty: Type) -> bool {
         if self
             .recursive_actor_exit
-            .is_some_and(|(slot, _)| self.layout_contains(ty, slot))
+            .into_iter()
+            .chain(self.recursive_source_stack)
+            .any(|(slot, _)| self.layout_contains(ty, slot))
         {
             return false;
         }
@@ -868,7 +900,7 @@ impl Shapes {
     }
 
     pub fn is_sendable(&self, ty: Type) -> bool {
-        if self.recursive_actor_exit.is_some() {
+        if self.recursive_actor_exit.is_some() || self.recursive_source_stack.is_some() {
             return !self.layout_reaches(ty, |member| {
                 matches!(
                     self.get(member),
@@ -936,7 +968,13 @@ impl Shapes {
                     _ if left.is_bit_sequence() || right.is_bit_sequence() => {
                         left.is_bit_sequence() && right.is_bit_sequence()
                     }
-                    _ => true,
+                    _ => match (self.get(left), self.get(right)) {
+                        // A PID in an EXIT message cannot match the reference
+                        // pinned in a reply pattern, even if the tag is unknown.
+                        (Some(Shape::ActorPid | Shape::ActorReference), _)
+                        | (_, Some(Shape::ActorPid | Shape::ActorReference)) => left == right,
+                        _ => true,
+                    },
                 })
         })
     }
@@ -1015,6 +1053,7 @@ impl Shapes {
                     .into_iter()
                     .filter_map(|(ty, tags)| tags.map(|tags| (ty, tags)))
                     .collect(),
+                io_scan_callback: None,
                 recursive_map: None,
                 iso_inspection: false,
                 distinct_float_keys: false,
@@ -1031,6 +1070,17 @@ impl Shapes {
             && self
                 .tuple_tags(union, member)
                 .is_none_or(|tags| tags.contains(tag))
+    }
+
+    pub fn tuple_tags_covered(&self, union: Type, member: Type, handled: &[&str]) -> bool {
+        let Type::Shape(id) = member else {
+            return false;
+        };
+        if let Some(tag) = self.shapes[id].first_tuple_atom.as_deref() {
+            return handled.contains(&tag);
+        }
+        self.tuple_tags(union, member)
+            .is_some_and(|tags| tags.iter().all(|tag| handled.contains(&tag.as_str())))
     }
 
     pub fn restrict_union(&mut self, source: Type, members: Vec<Type>) -> Type {
@@ -1084,6 +1134,7 @@ impl Shapes {
             shape: Shape::Map(fields, facts),
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
+            io_scan_callback: None,
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys,
@@ -1100,10 +1151,31 @@ impl Shapes {
             shape: Shape::Tuple(fields),
             first_tuple_atom: Some(tag.to_owned()),
             tuple_tags: BTreeMap::new(),
+            io_scan_callback: None,
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
         })
+    }
+
+    pub fn io_scan_request(&mut self, fields: Vec<Type>, module: String, function: String) -> Type {
+        debug_assert!(matches!(fields.len(), 5 | 6) && fields[0] == Type::Atom);
+        self.intern_layout(ShapeLayout {
+            shape: Shape::Tuple(fields),
+            first_tuple_atom: Some("get_until".into()),
+            tuple_tags: BTreeMap::new(),
+            io_scan_callback: Some((module, function)),
+            recursive_map: None,
+            iso_inspection: false,
+            distinct_float_keys: false,
+        })
+    }
+
+    pub fn io_scan_callback(&self, ty: Type) -> Option<&(String, String)> {
+        let Type::Shape(id) = ty else {
+            return None;
+        };
+        self.shapes[id].io_scan_callback.as_ref()
     }
 
     pub fn list(&mut self, element: Option<Type>) -> Type {
@@ -1225,6 +1297,7 @@ impl Shapes {
             },
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
+            io_scan_callback: None,
             recursive_map: None,
             iso_inspection,
             distinct_float_keys: false,
@@ -1310,6 +1383,7 @@ impl Shapes {
             shape,
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
+            io_scan_callback: None,
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,

@@ -29,6 +29,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum EnvKey {
     Application(String, String),
     Dictionary(DictionaryKey),
+    PersistentTerm(DictionaryKey),
+    LoggerPrimary,
+    LoggerModuleLevels,
+    LoggerHandlers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

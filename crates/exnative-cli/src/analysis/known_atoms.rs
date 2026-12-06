@@ -17,6 +17,9 @@ impl Analyzer<'_> {
         let without_atoms = |ty: Type| !self.shapes.alternatives(&ty).contains(&Type::Atom);
         match &expr.kind {
             ExprKind::Atom(atom) => Some(BTreeSet::from([atom.clone()])),
+            ExprKind::Block(expressions) => {
+                expressions.last().and_then(|last| self.known_atoms(last))
+            }
             ExprKind::Variable(_) if expr.ty == Type::Atom => {
                 self.literal_module(expr).map(|atom| BTreeSet::from([atom]))
             }

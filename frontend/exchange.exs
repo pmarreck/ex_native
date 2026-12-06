@@ -375,6 +375,8 @@ defmodule ExNative.Frontend.Exchange do
   # `module.function(...)`, directly or by passing it on to such a position
   # of another function. This also includes the module and function atoms
   # passed to apply/3 and make_fun/3. Known atoms specialize the resulting calls and captures.
+  # Scanner callbacks distinguish :eof from a character list. Preserve that
+  # atom through calls that forward the input to a scanner clause.
   # A known replacement key similarly specializes the resulting map layout.
   defp module_params_table(modules) do
     facts =
@@ -412,9 +414,15 @@ defmodule ExNative.Frontend.Exchange do
   defp module_param_facts(module, clauses) do
     Enum.reduce(clauses, {MapSet.new(), []}, fn {_meta, args, _guards, body}, {direct, edges} ->
       positions = for {arg, index} <- Enum.with_index(args), version <- root_versions(arg), into: %{}, do: {version, index}
+      direct = for {:eof, index} <- Enum.with_index(args), into: direct, do: index
 
       {_, {receivers, calls}} =
         Macro.prewalk(body, {[], []}, fn
+          {:{}, _, [:get_until | fields]} = node, {receivers, calls}
+          when length(fields) in [4, 5] ->
+            [target, operation, _arguments] = Enum.take(fields, -3)
+            {node, {root_versions(target) ++ root_versions(operation) ++ receivers, calls}}
+
           {{:., _, [target, operation]}, _, [argument | _]} = node, {receivers, calls}
           when {target, operation} in [
                  {Kernel, :struct!},
@@ -1010,6 +1018,8 @@ defmodule ExNative.Frontend.Exchange do
 
   # Variables come first: with, for, case, cond, receive, try and super are
   # also valid variable names, and a variable carries an atom context.
+  defp node({:__STACKTRACE__, _, _}, _id, _file, _origin), do: %{kind: "stacktrace"}
+
   defp node({name, meta, context}, _id, _file, _origin)
        when is_atom(name) and is_atom(context) do
     case meta[:version] do

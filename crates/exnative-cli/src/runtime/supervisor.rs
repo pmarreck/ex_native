@@ -1,4 +1,4 @@
-use super::{Actor, ActorId, ActorReference, Deadline, ExitReason};
+use super::{Actor, ActorId, ActorReference, Deadline, ExitReason, RegisterError};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
@@ -26,6 +26,7 @@ pub enum Shutdown {
 }
 
 pub struct Options {
+    pub name: Option<&'static str>,
     pub strategy: Strategy,
     pub max_restarts: usize,
     pub max_seconds: u64,
@@ -40,19 +41,20 @@ pub struct Signals<M, R> {
     pub is_shutdown: fn(&R) -> bool,
 }
 
-type Starting<'a, R> = Pin<Box<dyn Future<Output = Result<Option<ActorId>, R>> + Send + 'a>>;
-type Factory<M, R, D, E> = Box<dyn for<'a> Fn(&'a Actor<M, R, D>) -> Starting<'a, E> + Send + Sync>;
+type Starting<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
+type Factory<M, R, D, T, E> =
+    Box<dyn for<'a> Fn(&'a Actor<M, R, D>) -> Starting<'a, T, E> + Send + Sync>;
 
-pub struct ChildSpec<M, R: ExitReason, D, E = R> {
+pub struct ChildSpec<M, R: ExitReason, D, E = R, T = Option<ActorId>> {
     pub id: &'static str,
     pub restart: Restart,
     pub shutdown: Shutdown,
-    pub start: Factory<M, R, D, E>,
+    pub start: Factory<M, R, D, T, E>,
 }
 
-pub struct StartFailure<R> {
-    pub id: &'static str,
-    pub reason: R,
+pub enum StartFailure<R> {
+    Child { id: &'static str, reason: R },
+    AlreadyStarted(Option<ActorId>),
 }
 
 struct Child<M, R: ExitReason, D> {
@@ -91,10 +93,13 @@ where
     R: ExitReason,
     D: Default + Send + Sync + 'static,
 {
+    if options.name == Some("undefined") {
+        return Ok(Err(StartFailure::AlreadyStarted(None)));
+    }
     let parent_id = parent.pid();
     let (report, started) = oneshot::channel();
     let exit = signals.exit;
-    let pid = parent.spawn_link(
+    let (pid, completed) = parent.spawn_confirmed(
         move |supervisor| {
             run(
                 supervisor,
@@ -105,10 +110,17 @@ where
                 report,
             )
         },
-        exit,
+        Some(exit),
     )?;
-    match started.await {
-        Ok(result) => Ok(result.map(|()| pid)),
+    let startup = started.await;
+    if matches!(startup, Ok(Ok(()))) {
+        return Ok(Ok(pid));
+    }
+    // A failed startup can still own the registration until it completes.
+    completed.await.map_err(io::Error::other)?;
+    match startup {
+        Ok(Err(failure)) => Ok(Err(failure)),
+        Ok(Ok(())) => unreachable!("successful startup already returned"),
         Err(_) => Err(io::Error::other(
             "supervisor exited before startup acknowledgment",
         )),
@@ -128,6 +140,15 @@ async fn run<M, R, D>(
     D: Default + Send + Sync + 'static,
 {
     actor.trap_exit(true);
+    if let Some(name) = options.name.filter(|&name| name != "nil")
+        && let Err(error) = actor.register_server(name)
+    {
+        actor.unlink(parent);
+        if let RegisterError::Taken(owner) = error {
+            let _ = report.send(Err(StartFailure::AlreadyStarted(Some(owner))));
+        }
+        return;
+    }
     let mut children: Vec<_> = specifications
         .into_iter()
         .map(|spec| Some(Child { spec, pid: None }))
@@ -142,7 +163,7 @@ async fn run<M, R, D>(
         stop_range(&actor, &mut children, group, &signals).await;
         actor.unlink(parent);
         actor.mark_exit(R::atom("shutdown"));
-        let _ = report.send(Err(StartFailure { id, reason }));
+        let _ = report.send(Err(StartFailure::Child { id, reason }));
         return;
     }
     let _ = report.send(Ok(()));

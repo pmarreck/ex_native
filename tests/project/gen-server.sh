@@ -43,6 +43,7 @@ check_case startup NativeGenServerStartup quiet
 check_case deferred NativeGenServerRequests quiet
 check_case actions NativeGenServerActions quiet
 check_case termination NativeGenServerTermination quiet
+check_case reply-layout GenServerReplyLayout quiet
 check_case crash-report NativeGenServerService crash
 
 finish_part 'Public GenServer lifecycle and crash report match pinned BEAM with one and two native workers'

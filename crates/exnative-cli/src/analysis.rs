@@ -27,6 +27,7 @@ mod process_info;
 mod regex_metadata;
 mod regex_raw;
 pub use process_info::{ProcessInfoCall, ProcessInfoItem};
+mod erlang_error;
 mod exception;
 mod filename;
 mod wildcard;
@@ -37,13 +38,17 @@ pub use filesystem_mutation::{FilesystemMutation, FilesystemPairOperation};
 mod calendar;
 mod gen_server;
 mod inspection;
+mod io_scan;
 mod iodata;
+pub use iodata::IodataOperation;
 mod known_atoms;
 mod list_convert;
 mod list_keymap;
 pub(crate) mod list_myers;
 mod list_sort;
+mod logger_primary;
 mod make_fun;
+mod map_access;
 pub(crate) mod map_replacement;
 pub(crate) mod map_update;
 mod maps;
@@ -63,6 +68,7 @@ mod file_handle;
 mod tail;
 mod tcp;
 pub use file_handle::{FileHandleCall, FileHandleOp, SeekOrigin};
+mod persistent_term;
 mod time_units;
 mod tuple_set;
 mod udp;
@@ -73,7 +79,9 @@ pub use unicode_codepoint::{
     FlatCodepointCall, GraphemeLengthCall, ImproperCodepointCall, NestedCodepointCall,
     NestedGraphemeCall,
 };
-pub use unicode_conversion::{DeepUnicodeLayout, UnicodeConversion, UnicodeConversionCall};
+pub use unicode_conversion::{
+    DeepUnicodeLayout, UnicodeConversion, UnicodeConversionCall, UnicodeEncoding,
+};
 
 use crate::compare::Comparison;
 use crate::contracts::Contract;
@@ -98,7 +106,7 @@ pub use app_env::{
     EnvCell, EnvKey, EnvironmentCall, EnvironmentFailures, EnvironmentOption,
     EnvironmentPersistence,
 };
-pub use application::{ApplicationMode, ApplicationPlan};
+pub use application::{ApplicationMode, ApplicationPlan, ApplicationStateCase};
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
 pub use gen_server::{GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest};
@@ -250,8 +258,12 @@ pub enum Adapter {
         argument: bool,
     },
     ActorSelf,
-    ActorGroupLeader,
+    ActorGroupLeader {
+        kernel: bool,
+    },
     IoInputDevice,
+    IoScanCallback,
+    IoScanDispatch,
     ActorSetGroupLeader {
         elixir: bool,
     },
@@ -329,6 +341,7 @@ pub enum Adapter {
     IoInspect {
         options: bool,
     },
+    IoInspectDevice,
     Inspect {
         options: bool,
     },
@@ -343,16 +356,25 @@ pub enum Adapter {
     ExceptionMessage,
     Argv,
     ApplicationStart {
-        mode: bool,
+        arity: usize,
+        call: application::StartCall,
+        erlang: bool,
+    },
+    ApplicationStop {
+        erlang: bool,
     },
     ApplicationEnv(app_env::EnvOp),
     ApplicationMetadata(application::MetadataQuery),
     Dictionary(dictionary::DictOp),
+    PersistentTerm(persistent_term::Op),
+    LoggerPrimary(logger_primary::Op),
+    CaughtStackPrefix,
     Join {
         separator: bool,
     },
     IodataToBinary,
     IodataLength,
+    ListToBinary,
     IoChardataToString,
     FileErrorFunction(&'static str),
     FilesystemMutation(FilesystemMutation),
@@ -494,6 +516,7 @@ pub enum Adapter {
         elixir: bool,
     },
     FunctionMfa,
+    FunctionExported,
     FunctionCapture {
         elixir: bool,
     },
@@ -813,6 +836,7 @@ impl Adapter {
             }),
             ("IO", "inspect", 1) => Some(Self::IoInspect { options: false }),
             ("IO", "inspect", 2) => Some(Self::IoInspect { options: true }),
+            ("IO", "inspect", 3) => Some(Self::IoInspectDevice),
             ("Kernel", "inspect", arity @ (1 | 2)) => Some(Self::Inspect {
                 options: arity == 2,
             }),
@@ -826,9 +850,23 @@ impl Adapter {
             }),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
-            ("Application", "ensure_all_started", arity @ (1 | 2)) => {
-                Some(Self::ApplicationStart { mode: arity == 2 })
-            }
+            (
+                module @ ("Application" | "application"),
+                name @ ("start" | "ensure_started" | "ensure_all_started"),
+                arity @ (1 | 2),
+            ) => Some(Self::ApplicationStart {
+                arity,
+                call: application::StartCall::resolve(name),
+                erlang: module == "application",
+            }),
+            ("application", "ensure_all_started", 3) => Some(Self::ApplicationStart {
+                arity: 3,
+                call: application::StartCall::Dependencies,
+                erlang: true,
+            }),
+            (module @ ("Application" | "application"), "stop", 1) => Some(Self::ApplicationStop {
+                erlang: module == "application",
+            }),
             ("Application", "spec", 2) => {
                 Some(Self::ApplicationMetadata(application::MetadataQuery::Spec))
             }
@@ -849,6 +887,9 @@ impl Adapter {
             )),
             ("application", "get_application", 1) => Some(Self::ApplicationMetadata(
                 application::MetadataQuery::ErlangOwner,
+            )),
+            ("application", "get_application", 0) => Some(Self::ApplicationMetadata(
+                application::MetadataQuery::ErlangCurrentOwner,
             )),
             ("application", "get_env", 2) => Some(Self::ApplicationEnv(app_env::EnvOp::ErlangGet)),
             ("application", "get_all_env", 1) => {
@@ -881,6 +922,21 @@ impl Adapter {
             ("application", "unload", 1) => Some(Self::ApplicationEnv(app_env::EnvOp::Unload {
                 erlang: true,
             })),
+            (
+                "exnative_bif",
+                name @ ("logger_primary_read"
+                | "logger_primary_write"
+                | "logger_primary_transaction"
+                | "logger_module_levels_read"
+                | "logger_module_levels_write"
+                | "logger_handlers_read"
+                | "logger_handlers_write"),
+                1,
+            ) => logger_primary::Op::resolve(name).map(Self::LoggerPrimary),
+            ("exnative_bif", "caught_stack_prefix", 2) => Some(Self::CaughtStackPrefix),
+            ("persistent_term", name, arity) => {
+                persistent_term::Op::resolve(name, arity).map(Self::PersistentTerm)
+            }
             ("sys", "suspend", 1) => Some(Self::ApplicationEnv(app_env::EnvOp::Suspend)),
             ("sys", "resume", 1) => Some(Self::ApplicationEnv(app_env::EnvOp::Resume)),
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
@@ -889,8 +945,13 @@ impl Adapter {
             }
             ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
-            ("erlang", "group_leader", 0) => Some(Self::ActorGroupLeader),
+            ("erlang", "group_leader", 0) => Some(Self::ActorGroupLeader { kernel: false }),
+            ("exnative_bif", "kernel_group_leader", 0) => {
+                Some(Self::ActorGroupLeader { kernel: true })
+            }
             ("exnative_bif", "io_input_device", 1) => Some(Self::IoInputDevice),
+            ("exnative_bif", "io_scan_callback", 3) => Some(Self::IoScanCallback),
+            ("exnative_bif", "io_scan_dispatch", 4) => Some(Self::IoScanDispatch),
             ("erlang", "group_leader", 2) => Some(Self::ActorSetGroupLeader { elixir: false }),
             ("Process", "group_leader", 2) => Some(Self::ActorSetGroupLeader { elixir: true }),
             ("erlang" | "Kernel", "node", 0) => Some(Self::Node { argument: false }),
@@ -980,6 +1041,7 @@ impl Adapter {
                 Some(Self::IodataToBinary)
             }
             ("erlang", "iolist_size", 1) | ("IO", "iodata_length", 1) => Some(Self::IodataLength),
+            ("erlang", "list_to_binary", 1) => Some(Self::ListToBinary),
             ("IO", "chardata_to_string", 1) => Some(Self::IoChardataToString),
             ("Range", "new", 2) => Some(Self::RangeNew { step: false }),
             ("Range", "new", 3) => Some(Self::RangeNew { step: true }),
@@ -1158,8 +1220,8 @@ impl Adapter {
             ("unicode", function, 1) => unicode_normalization::Form::for_erlang(function)
                 .map(Self::UnicodeNormalization)
                 .or_else(|| UnicodeConversion::resolve(function, 1).map(Self::UnicodeConversion)),
-            ("unicode", function, 3) => {
-                UnicodeConversion::resolve(function, 3).map(Self::UnicodeConversion)
+            ("unicode", function, arity @ (2 | 3)) => {
+                UnicodeConversion::resolve(function, arity).map(Self::UnicodeConversion)
             }
             ("binary", "compile_pattern", 1) => Some(Self::CompileBinaryPattern),
             ("exnative_bif", "binary_pattern_needles", 2) => Some(Self::BinaryPatternNeedles),
@@ -1178,6 +1240,9 @@ impl Adapter {
             ("calendar", "universal_time", 0) => {
                 Some(Self::CalendarUnixFunction("calendar.universal_time/0"))
             }
+            ("calendar", "system_time_to_universal_time", 2) => Some(Self::CalendarUnixFunction(
+                "calendar.system_time_to_universal_time/2",
+            )),
             ("Calendar.ISO", "from_unix", 2) => {
                 Some(Self::CalendarUnixFunction("Calendar.ISO.from_unix/2"))
             }
@@ -1387,6 +1452,9 @@ impl Adapter {
             ("erlang", "fun_info", 2) => Some(Self::FunctionInfo { elixir: false }),
             ("Function", "info", 2) => Some(Self::FunctionInfo { elixir: true }),
             ("erlang", "fun_info_mfa", 1) => Some(Self::FunctionMfa),
+            ("erlang", "function_exported", 3) | ("Kernel", "function_exported?", 3) => {
+                Some(Self::FunctionExported)
+            }
             ("erlang", "make_fun", 3) => Some(Self::FunctionCapture { elixir: false }),
             ("Function", "capture", 3) => Some(Self::FunctionCapture { elixir: true }),
             ("erlang" | "Kernel", "is_function", 2) => Some(Self::HasFunctionArity),
@@ -1830,6 +1898,7 @@ impl Adapter {
             },
             Self::IoInspect { options: false } => "IO.inspect/1",
             Self::IoInspect { options: true } => "IO.inspect/2",
+            Self::IoInspectDevice => "IO.inspect/3",
             Self::Inspect { options: false } => "Kernel.inspect/1",
             Self::Inspect { options: true } => "Kernel.inspect/2",
             Self::InspectConcat => "Inspect.Algebra.concat/2",
@@ -2025,6 +2094,7 @@ impl Adapter {
             Self::FunctionInfo { elixir: false } => "erlang.fun_info/2",
             Self::FunctionInfo { elixir: true } => "Function.info/2",
             Self::FunctionMfa => "erlang.fun_info_mfa/1",
+            Self::FunctionExported => "erlang.function_exported/3",
             Self::FunctionCapture { elixir: false } => "erlang.make_fun/3",
             Self::FunctionCapture { elixir: true } => "Function.capture/3",
             Self::HasFunctionArity => "Kernel.is_function/2",
@@ -2045,11 +2115,19 @@ impl Adapter {
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
-            Self::ApplicationStart { mode: false } => "Application.ensure_all_started/1",
-            Self::ApplicationStart { mode: true } => "Application.ensure_all_started/2",
+            Self::ApplicationStart {
+                arity,
+                call,
+                erlang,
+            } => call.name(arity, erlang),
+            Self::ApplicationStop { erlang: false } => "Application.stop/1",
+            Self::ApplicationStop { erlang: true } => "application.stop/1",
             Self::ApplicationEnv(op) => op.name(),
             Self::ApplicationMetadata(query) => query.name(),
             Self::Dictionary(op) => op.name(),
+            Self::PersistentTerm(op) => op.name(),
+            Self::LoggerPrimary(op) => op.name(),
+            Self::CaughtStackPrefix => "exnative_bif.caught_stack_prefix/2",
             Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
             Self::EtfServe(EtfPayload::Integer) => "ExNative.ETF.serve_integer/1",
             Self::EtfServe(EtfPayload::Binary) => "ExNative.ETF.serve_binary/1",
@@ -2067,8 +2145,11 @@ impl Adapter {
             Self::ForeignSharedCall => "ExNative.FFI.call_shared/3",
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
-            Self::ActorGroupLeader => "erlang.group_leader/0",
+            Self::ActorGroupLeader { kernel: false } => "erlang.group_leader/0",
+            Self::ActorGroupLeader { kernel: true } => "exnative_bif.kernel_group_leader/0",
             Self::IoInputDevice => "exnative_bif.io_input_device/1",
+            Self::IoScanCallback => "exnative_bif.io_scan_callback/3",
+            Self::IoScanDispatch => "exnative_bif.io_scan_dispatch/4",
             Self::ActorSetGroupLeader { elixir: false } => "erlang.group_leader/2",
             Self::ActorSetGroupLeader { elixir: true } => "Process.group_leader/2",
             Self::Node { argument: false } => "erlang.node/0",
@@ -2192,6 +2273,7 @@ impl Adapter {
             Self::Join { separator: true } => "Enum.join/2",
             Self::IodataToBinary => "IO.iodata_to_binary/1",
             Self::IodataLength => "erlang.iolist_size/1",
+            Self::ListToBinary => "erlang.list_to_binary/1",
             Self::IoChardataToString => "IO.chardata_to_string/1",
             Self::FileErrorFunction(label) => label,
             Self::FilesystemMutation(operation) => operation.name(),
@@ -2411,7 +2493,7 @@ impl Adapter {
             Self::Puts { device: true } | Self::WriteChars { device: true, .. } => {
                 "explicit-io-device"
             }
-            Self::IoInspect { .. } => "io-inspection",
+            Self::IoInspect { .. } | Self::IoInspectDevice => "io-inspection",
             Self::KeywordGet { .. } => "keyword-lookup",
             Self::Inspect { .. } => "scalar-inspection",
             Self::InspectConcat
@@ -2422,6 +2504,9 @@ impl Adapter {
             Self::ApplicationEnv(_) => "application-env",
             Self::ApplicationMetadata(_) => "application-metadata",
             Self::Dictionary(_) => "process-dictionary",
+            Self::PersistentTerm(_) => "persistent-term",
+            Self::LoggerPrimary(_) => "logger-primary-configuration",
+            Self::CaughtStackPrefix => "caught-stacktrace",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::OsGetenv(_) | Self::SystemEnv(_) => "os-environment",
             Self::OsEnvironmentList(_) => "os-environment-list",
@@ -2511,9 +2596,10 @@ impl Adapter {
             Self::ForeignCall | Self::ForeignSharedCall | Self::ForeignWithHandle => "c-ffi",
             Self::Node { .. } => "node",
             Self::IoInputDevice => "io-input-device",
+            Self::IoScanCallback | Self::IoScanDispatch => "function-apply",
             Self::Ets(_)
             | Self::ActorSelf
-            | Self::ActorGroupLeader
+            | Self::ActorGroupLeader { .. }
             | Self::ActorSetGroupLeader { .. }
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
@@ -2535,13 +2621,14 @@ impl Adapter {
             | Self::ActorTimer(_)
             | Self::SupervisorStart
             | Self::ApplicationStart { .. }
+            | Self::ApplicationStop { .. }
             | Self::GenServerStart { .. }
             | Self::GenServerRequest { .. }
             | Self::GenServerReply
             | Self::GenServerStop(_) => "actor-context",
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
-            Self::Join { .. } | Self::IodataToBinary => "binary-assembly",
+            Self::Join { .. } | Self::IodataToBinary | Self::ListToBinary => "binary-assembly",
             Self::IodataLength => "iodata",
             Self::RangeNew { step: false } => "range-construction",
             Self::RangeNew { step: true } => "range-step",
@@ -2574,7 +2661,9 @@ impl Adapter {
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::ErlangErrorArgs => "raise",
             Self::ArgumentException | Self::UnicodeConversionException => "typed-struct",
-            Self::FunctionInfo { .. } | Self::FunctionMfa => "function-introspection",
+            Self::FunctionInfo { .. } | Self::FunctionMfa | Self::FunctionExported => {
+                "function-introspection"
+            }
             Self::FunctionCapture { .. } => "function-capture",
             Self::HasFunctionArity => "function-arity-test",
             Self::FunctionApply | Self::MfaApply | Self::CalendarCallback(_) => "function-apply",
@@ -2898,6 +2987,7 @@ pub struct Program {
 
 pub struct ActorFailures {
     pub stack: Type,
+    stack_body: Type,
     pub frame_argument: Type,
     pub location_value: Type,
     pub file: Type,
@@ -3109,6 +3199,14 @@ pub struct TypedExpr {
 }
 
 impl TypedExpr {
+    fn uses_caught_stack(&self) -> bool {
+        let mut used = false;
+        self.walk(&mut |expression| {
+            used |= matches!(expression.kind, ExprKind::TryStacktrace { .. });
+        });
+        used
+    }
+
     pub fn bad_argument_payload(&self) -> Option<&TypedExpr> {
         match &self.kind {
             ExprKind::Tuple(fields) if self.first_tuple_atom() == Some("badarg") => {
@@ -3161,6 +3259,7 @@ impl TypedExpr {
             }
             | ExprKind::SupervisorStart(_)
             | ExprKind::ApplicationStart(_)
+            | ExprKind::ApplicationStop { .. }
             | ExprKind::GenServerStart(_) => true,
             ExprKind::GenServerRequest(request) if request.call.is_some() => true,
             ExprKind::EnvironmentCall(call) if call.queued => true,
@@ -3276,6 +3375,9 @@ impl TypedExpr {
             | ExprKind::ActorTrapExit(value)
             | ExprKind::ActorAlias(Some(value))
             | ExprKind::UniqueInteger(Some(value))
+            | ExprKind::ApplicationProcessOwner {
+                value: Some(value), ..
+            }
             | ExprKind::ActorDemonitor {
                 reference: value, ..
             }
@@ -3335,7 +3437,6 @@ impl TypedExpr {
             | ExprKind::ErlangStringLength(GraphemeLengthCall { value, .. })
             | ExprKind::CompileBinaryPattern(value)
             | ExprKind::UnicodeNormalization { value, .. }
-            | ExprKind::UnicodeConversion(UnicodeConversionCall { value, .. })
             | ExprKind::LegacyRandomSeed(value, _)
             | ExprKind::LegacyRandomUniform(value)
             | ExprKind::BoundedRandom(value)
@@ -3352,7 +3453,6 @@ impl TypedExpr {
             }
             | ExprKind::UndefinedCalendarCallback { module: value, .. }
             | ExprKind::BadFunction(value)
-            | ExprKind::BadBoolean { value, .. }
             | ExprKind::BifArgumentError {
                 details: BifArgumentDetails::Computed(value),
                 ..
@@ -3377,6 +3477,14 @@ impl TypedExpr {
             | ExprKind::KeyExceptionMessage {
                 exception: value, ..
             } => (from_ref(value.as_ref()), &[], None),
+            ExprKind::UnicodeConversion(call) => (
+                from_ref(call.value.as_ref()),
+                call.input_encoding.dynamic().map_or(&[], from_ref),
+                call.output_encoding.dynamic(),
+            ),
+            ExprKind::BadBoolean {
+                operation, value, ..
+            } => (from_ref(operation.as_ref()), from_ref(value.as_ref()), None),
             ExprKind::ExceptionMessage { exception, call } => {
                 (from_ref(exception.as_ref()), from_ref(call.as_ref()), None)
             }
@@ -3388,6 +3496,10 @@ impl TypedExpr {
                 present, absent, ..
             } => (from_ref(present.as_ref()), &[], absent.as_deref()),
             ExprKind::EnvWrite { value, .. } => (&[], &[], value.as_deref()),
+            ExprKind::PersistentTermSnapshot(snapshot)
+            | ExprKind::LoggerPrimaryTransaction(snapshot) => {
+                (from_ref(snapshot.as_ref()), &[], None)
+            }
             ExprKind::EnvBatchWrite { values, .. } => (values, &[], None),
             ExprKind::EnvironmentCall(call) => (&call.arguments, &[], Some(call.action.as_ref())),
             ExprKind::EnvIfLoaded {
@@ -3769,9 +3881,10 @@ impl TypedExpr {
             | ExprKind::FunctionRef
             | ExprKind::TryValue
             | ExprKind::TryReason
+            | ExprKind::TryStacktrace { .. }
             | ExprKind::CaseValue { .. }
             | ExprKind::ActorSelf
-            | ExprKind::ActorGroupLeader
+            | ExprKind::ActorGroupLeader { .. }
             | ExprKind::ActorList { .. }
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)
@@ -3783,6 +3896,8 @@ impl TypedExpr {
             | ExprKind::SupervisorArgument(_)
             | ExprKind::SupervisorStart(_)
             | ExprKind::ApplicationStart(_)
+            | ExprKind::ApplicationStop { .. }
+            | ExprKind::ApplicationProcessOwner { value: None, .. }
             | ExprKind::EnvTransition { .. }
             | ExprKind::EnvironmentArgument { .. }
             | ExprKind::EnvironmentSuspend(_)
@@ -3795,6 +3910,7 @@ impl TypedExpr {
             | ExprKind::RegexReplacement
             | ExprKind::RegexReplacementCapture(_)
             | ExprKind::Argv
+            | ExprKind::PersistentTermErase(_)
             | ExprKind::EnvValue
             | ExprKind::RandomUniform
             | ExprKind::ForItem { .. }
@@ -3854,6 +3970,10 @@ impl TypedExpr {
         let supervised = match &self.kind {
             ExprKind::SupervisorStart(plan) => plan.children.as_slice(),
             _ => &[],
+        };
+        let supervisor_name = match &self.kind {
+            ExprKind::SupervisorStart(plan) => plan.name.as_ref(),
+            _ => None,
         };
         let applications = match &self.kind {
             ExprKind::ApplicationStart(plan) => plan.applications.as_slice(),
@@ -3929,6 +4049,14 @@ impl TypedExpr {
                     )
                     .flat_map(|child| child.arguments.iter().chain([&child.start])),
             )
+            .chain(
+                applications
+                    .iter()
+                    .filter_map(|app| app.callback.as_ref())
+                    .flat_map(|callback| &callback.shutdown)
+                    .flat_map(|state| state.prepare.iter().chain(&state.stop)),
+            )
+            .chain(supervisor_name)
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
             .chain(rescues.iter().map(|rescue| &rescue.body))
@@ -4308,7 +4436,7 @@ pub enum ExprKind {
     LocalNodes(Box<TypedExpr>),
     Iodata {
         value: Box<TypedExpr>,
-        length: bool,
+        operation: IodataOperation,
     },
     ForeignCall {
         prototype: Prototype,
@@ -4337,7 +4465,9 @@ pub enum ExprKind {
         schema: Option<EtfSchema>,
     },
     ActorSelf,
-    ActorGroupLeader,
+    ActorGroupLeader {
+        kernel: bool,
+    },
     ActorIoInputDevice {
         value: Box<TypedExpr>,
         pid: Type,
@@ -4397,6 +4527,14 @@ pub enum ExprKind {
     SupervisorArgument(usize),
     SupervisorStart(Box<SupervisorPlan>),
     ApplicationStart(Box<ApplicationPlan>),
+    ApplicationStop {
+        app: String,
+        not_started: Type,
+    },
+    ApplicationProcessOwner {
+        value: Option<Box<TypedExpr>>,
+        found: Type,
+    },
     GenServerStart(Box<GenServerStartPlan>),
     GenServerRequest(Box<ServerRequest>),
     GenServerReply(Box<ServerReply>),
@@ -4491,6 +4629,9 @@ pub enum ExprKind {
         path_len: usize,
     },
     TryReason,
+    TryStacktrace {
+        stop_before: Option<String>,
+    },
     Raise(RaiseKind, Box<TypedExpr>, Option<FunctionId>),
     Transfer(TransferKind, Box<TypedExpr>, Option<FunctionId>),
     Binary(Vec<u8>),
@@ -4720,7 +4861,7 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         error_tuple: Type,
     },
-    UnicodeConversion(UnicodeConversionCall),
+    UnicodeConversion(Box<UnicodeConversionCall>),
     StringMyersDifference(Box<TypedExpr>, Box<TypedExpr>),
     JaroSimilarity {
         left: Box<TypedExpr>,
@@ -4769,7 +4910,7 @@ pub enum ExprKind {
     ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
     BooleanNot(Box<TypedExpr>),
     BadBoolean {
-        operation: BooleanOp,
+        operation: Box<TypedExpr>,
         value: Box<TypedExpr>,
         origin: Option<FunctionId>,
     },
@@ -5119,6 +5260,9 @@ pub enum ExprKind {
         present: Box<TypedExpr>,
         absent: Option<Box<TypedExpr>>,
     },
+    PersistentTermErase(usize),
+    PersistentTermSnapshot(Box<TypedExpr>),
+    LoggerPrimaryTransaction(Box<TypedExpr>),
     EnvValue,
     EnvWrite {
         cell: usize,
@@ -5574,6 +5718,7 @@ fn lower_functions<'a>(
     let mut env_controller = false;
     let mut return_layouts = ReturnLayouts::new();
     let mut actor_message = None;
+    let mut caught_stack_layout = None;
     let mut mailbox_exit = None;
     let mut ets_row = None;
     let mut actor_exit = Type::Atom;
@@ -5585,11 +5730,13 @@ fn lower_functions<'a>(
     // Some functions grow a fresh structural layout on every recursive call.
     // Bound refinement before those layouts reach native code generation.
     let mut remaining = 16;
+    let actor_tuple_tags = io_scan::actor_tuple_tags(target, definitions);
     let mut analyzer = loop {
         shapes.clear_recursive_maps();
         let mut analyzer = Analyzer {
             target,
             definitions,
+            actor_tuple_tags: Rc::clone(&actor_tuple_tags),
             project,
             env: app_env::EnvState::default(),
             env_layouts: env_layouts.clone(),
@@ -5607,6 +5754,9 @@ fn lower_functions<'a>(
             shapes,
             return_layouts,
             actor_message,
+            caught_stack_layout,
+            caught_stack_depth: None,
+            stacktrace_requested: false,
             ets_row,
             actor_exit,
             actor_failures: None,
@@ -5643,26 +5793,15 @@ fn lower_functions<'a>(
             roots.push(loader);
         }
         analyzer.retain_reached_functions(&roots);
-        if analyzer.servers.observed != server_requests
+        // All observations come from the same lowered program. Advance the
+        // approximations together before rebuilding their consumers.
+        let mut unstable = None;
+        let server_changed = analyzer.servers.observed != server_requests
             || analyzer.servers.observed_states != server_states
             || analyzer.servers.observed_replies != server_replies
-            || analyzer.servers.observed_continuations != server_continuations
-        {
-            remaining -= 1;
-            if remaining == 0 {
-                return Err(Diagnostic::error(
-                    "EXN-TYPE-UNRESOLVED",
-                    "GenServer request layouts did not stabilize",
-                )
-                .at(span));
-            }
-            shapes = analyzer.shapes;
-            server_requests = analyzer.servers.observed;
-            server_states = analyzer.servers.observed_states;
-            server_replies = analyzer.servers.observed_replies;
-            server_continuations = analyzer.servers.observed_continuations;
-            return_layouts = ReturnLayouts::new();
-            continue;
+            || analyzer.servers.observed_continuations != server_continuations;
+        if server_changed {
+            unstable = Some("GenServer request layouts did not stabilize");
         }
         // Refine the layouts and possible absence of mutated environment cells.
         let refined_env = analyzer.refined_environment();
@@ -5671,21 +5810,11 @@ fn lower_functions<'a>(
             || analyzer.env.lifecycle != env_lifecycle
             || analyzer.env.controller != env_controller
         {
-            remaining -= 1;
-            if remaining == 0 {
-                return Err(Diagnostic::error(
-                    "EXN-TYPE-UNRESOLVED",
-                    "application environment layouts did not stabilize",
-                )
-                .at(span));
-            }
-            shapes = analyzer.shapes;
+            unstable.get_or_insert("application environment layouts did not stabilize");
             env_layouts = refined_env;
-            env_deletions = analyzer.env.deletions;
-            env_lifecycle = analyzer.env.lifecycle;
+            env_deletions.clone_from(&analyzer.env.deletions);
+            env_lifecycle.clone_from(&analyzer.env.lifecycle);
             env_controller = analyzer.env.controller;
-            return_layouts = ReturnLayouts::new();
-            continue;
         }
         if analyzer.reachability.capabilities.contains_key("ets") {
             let mut rows = BTreeSet::new();
@@ -5698,18 +5827,8 @@ fn lower_functions<'a>(
             }
             let refined = (!rows.is_empty()).then(|| analyzer.shapes.union(rows));
             if refined != ets_row {
-                remaining -= 1;
-                if remaining == 0 {
-                    return Err(Diagnostic::error(
-                        "EXN-TYPE-UNRESOLVED",
-                        "ETS object layout did not stabilize",
-                    )
-                    .at(span));
-                }
-                shapes = analyzer.shapes;
+                unstable.get_or_insert("ETS object layout did not stabilize");
                 ets_row = refined;
-                return_layouts = ReturnLayouts::new();
-                continue;
             }
         }
         if target == Target::Actor {
@@ -5781,7 +5900,11 @@ fn lower_functions<'a>(
                     _ => {}
                 });
             }
+            let mut refined_stack = None;
             if let Some(failures) = analyzer.actor_failures() {
+                if analyzer.stacktrace_requested {
+                    refined_stack = Some(failures.stack_body);
+                }
                 reasons.extend(
                     failures
                         .raised
@@ -5858,32 +5981,56 @@ fn lower_functions<'a>(
                     std::iter::once(refined_exit).chain(actor_exit_additions.iter().copied()),
                 )
             };
-            if refined != actor_message || refined_exit != previous_exit {
-                remaining -= 1;
-                if remaining == 0 {
-                    return Err(Diagnostic::error(
-                        "EXN-TYPE-UNRESOLVED",
-                        "actor message layouts did not stabilize",
-                    )
-                    .at(span));
-                }
-                shapes = analyzer.shapes;
+            let bound_stack = caught_stack_layout
+                .and_then(|slot| analyzer.shapes.recursive_source_stack_body(slot));
+            if refined != actor_message
+                || refined_exit != previous_exit
+                || refined_stack != bound_stack.or(caught_stack_layout)
+            {
+                caught_stack_layout = match (caught_stack_layout, refined_stack) {
+                    (Some(slot), Some(body)) if bound_stack.is_some() => {
+                        analyzer.shapes.bind_recursive_source_stack(slot, body);
+                        Some(slot)
+                    }
+                    (Some(previous), Some(body))
+                        if previous != body && analyzer.shapes.layout_contains(body, previous) =>
+                    {
+                        Some(analyzer.shapes.reserve_recursive_source_stack(body))
+                    }
+                    (_, layout) => layout,
+                };
+                unstable.get_or_insert("actor message layouts did not stabilize");
                 if introduces_exit_cycle {
-                    actor_exit = shapes.reserve_recursive_actor_exit(refined_exit);
+                    actor_exit = analyzer.shapes.reserve_recursive_actor_exit(refined_exit);
                     actor_message = None;
                     mailbox_exit = None;
                 } else {
                     actor_message = refined;
                     mailbox_exit = actor_message.map(|_| actor_exit);
                     if bound_exit.is_some() {
-                        shapes.bind_recursive_actor_exit(actor_exit, refined_exit);
+                        analyzer
+                            .shapes
+                            .bind_recursive_actor_exit(actor_exit, refined_exit);
                     } else {
                         actor_exit = refined_exit;
                     }
                 }
-                return_layouts = ReturnLayouts::new();
-                continue;
             }
+        }
+        if let Some(message) = unstable {
+            remaining -= 1;
+            if remaining == 0 {
+                return Err(Diagnostic::error("EXN-TYPE-UNRESOLVED", message).at(span));
+            }
+            if server_changed {
+                server_requests = analyzer.servers.observed;
+                server_states = analyzer.servers.observed_states;
+                server_replies = analyzer.servers.observed_replies;
+                server_continuations = analyzer.servers.observed_continuations;
+            }
+            shapes = analyzer.shapes;
+            return_layouts = ReturnLayouts::new();
+            continue;
         }
         if analyzer.recursive.is_empty() {
             break analyzer;
@@ -5986,6 +6133,7 @@ type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<InstanceKey, Type>>;
 struct Analyzer<'a> {
     target: Target,
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
+    actor_tuple_tags: Rc<BTreeMap<usize, BTreeSet<String>>>,
     project: &'a Project,
     env: app_env::EnvState,
     env_layouts: BTreeMap<app_env::EnvKey, Type>,
@@ -6004,6 +6152,9 @@ struct Analyzer<'a> {
     shapes: Shapes,
     return_layouts: ReturnLayouts,
     actor_message: Option<Type>,
+    caught_stack_layout: Option<Type>,
+    caught_stack_depth: Option<usize>,
+    stacktrace_requested: bool,
     ets_row: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<ActorFailures>,
@@ -6018,10 +6169,24 @@ impl Analyzer<'_> {
     fn actor_failures(&mut self) -> Option<ActorFailures> {
         let mut pending = Vec::new();
         for function in self.lowered.values() {
-            function.body.walk(&mut |expr| {
-                if let ExprKind::ActorSpawn { body, .. } = &expr.kind {
+            function.body.walk(&mut |expr| match &expr.kind {
+                ExprKind::ActorSpawn { body, .. } => pending.push(body.as_ref()),
+                ExprKind::TryHandle {
+                    body,
+                    caught,
+                    rescues,
+                    ..
+                } if self.stacktrace_requested
+                    && (caught
+                        .iter()
+                        .any(|(_, handler)| handler.uses_caught_stack())
+                        || rescues
+                            .iter()
+                            .any(|handler| handler.body.uses_caught_stack())) =>
+                {
                     pending.push(body.as_ref());
                 }
+                _ => {}
             });
         }
 
@@ -6201,19 +6366,11 @@ impl Analyzer<'_> {
             && !has_cond_clause
             && !has_timeout_value
             && function_arguments.is_empty()
+            && !self.stacktrace_requested
         {
             return None;
         }
 
-        let file = self.shapes.list(Some(Type::Integer));
-        let error_info = self.shapes.map_literal(
-            Some((Type::Atom, Type::Atom)),
-            Some(BTreeMap::from([("module".into(), Type::Atom)])),
-            false,
-        );
-        let location_value = self.shapes.union([file, Type::Integer, error_info]);
-        let property = self.shapes.tuple(vec![Type::Atom, location_value]);
-        let location = self.shapes.list(Some(property));
         let operands = has_arithmetic.then(|| self.shapes.list(Some(Type::Integer)));
         let frame_argument = self.shapes.union(
             [Type::Integer]
@@ -6223,10 +6380,12 @@ impl Analyzer<'_> {
                 .chain(source_arguments.iter().copied())
                 .chain(function_arguments.iter().copied()),
         );
-        let frame = self
-            .shapes
-            .tuple(vec![Type::Atom, Type::Atom, frame_argument, location]);
-        let stack = self.shapes.list(Some(frame));
+        let (stack_body, location_value, file, error_info) =
+            self.source_stack_layout(frame_argument);
+        let stack = self
+            .caught_stack_layout
+            .filter(|&slot| self.shapes.recursive_source_stack_body(slot).is_some())
+            .unwrap_or(stack_body);
         let raised_arithmetic =
             has_raised_arithmetic.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let badarg = has_badarg.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
@@ -6295,6 +6454,7 @@ impl Analyzer<'_> {
             .collect();
         Some(ActorFailures {
             stack,
+            stack_body,
             frame_argument,
             location_value,
             file,
@@ -6314,6 +6474,33 @@ impl Analyzer<'_> {
             timeout_value,
             function_clause,
         })
+    }
+
+    fn source_stack_layout(&mut self, frame_argument: Type) -> (Type, Type, Type, Type) {
+        let file = self.shapes.list(Some(Type::Integer));
+        let error_info = self.shapes.map_literal(
+            Some((Type::Atom, Type::Atom)),
+            Some(BTreeMap::from([("module".into(), Type::Atom)])),
+            false,
+        );
+        let location_value = self.shapes.union([file, Type::Integer, error_info]);
+        let property = self.shapes.tuple(vec![Type::Atom, location_value]);
+        let location = self.shapes.list(Some(property));
+        let frame = self
+            .shapes
+            .tuple(vec![Type::Atom, Type::Atom, frame_argument, location]);
+        let stack = self.shapes.list(Some(frame));
+        (stack, location_value, file, error_info)
+    }
+
+    fn with_caught_stack<T>(
+        &mut self,
+        lower: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        let saved = self.caught_stack_depth.replace(self.stack.len());
+        let lowered = lower(self);
+        self.caught_stack_depth = saved;
+        lowered
     }
 
     pub(super) fn source_origin(&self) -> Option<FunctionId> {
@@ -6494,8 +6681,8 @@ impl Analyzer<'_> {
                 .map_err(with_call_path)?;
         }
         let args: Vec<_> = inputs.iter().map(|argument| argument.ty).collect();
-        // Receiver parameters and literals kept by lifted closures specialize
-        // the instance so named calls can resolve statically.
+        // Preserve literals that affect named calls, lifted captures, or
+        // atom patterns in function heads.
         let capture_count = match &function.implementation {
             Some(Implementation::Clauses { captures, .. }) if function.lifted => captures.len(),
             _ => 0,
@@ -7268,6 +7455,21 @@ impl Analyzer<'_> {
                 (ty, ExprKind::Cond(clauses))
             }
             Node::With { .. } => self.with_expression(expr, caller, params)?,
+            Node::Stacktrace => {
+                if self.target != Target::Actor || self.caught_stack_depth != Some(self.stack.len())
+                {
+                    return Err(self.reject(
+                        "EXN-UNSUPPORTED",
+                        "__STACKTRACE__ needs a catch or rescue in the current actor function",
+                        &expr.span,
+                    ));
+                }
+                self.stacktrace_requested = true;
+                let layout = self
+                    .caught_stack_layout
+                    .unwrap_or_else(|| self.source_stack_layout(Type::Integer).0);
+                (layout, ExprKind::TryStacktrace { stop_before: None })
+            }
             Node::Try { .. } => self.try_expression(expr, caller, params)?,
             Node::Raise { message } => {
                 let message = self.expression(message, caller, params)?;
@@ -7382,11 +7584,8 @@ impl Analyzer<'_> {
             Node::Tuple { items } => {
                 let items = self.collection_items(items, caller, params)?;
                 self.record_capability("typed-tuple", "tuple literal");
-                (
-                    self.shapes
-                        .tuple(items.iter().map(|item| item.ty).collect()),
-                    ExprKind::Tuple(items),
-                )
+                let ty = self.tuple_literal_layout(caller, &items);
+                (ty, ExprKind::Tuple(items))
             }
             Node::Map { entries } => {
                 let mut typed = Vec::with_capacity(entries.len());
@@ -7899,6 +8098,31 @@ impl Analyzer<'_> {
         })
     }
 
+    fn lower_caught_stack_prefix(
+        &self,
+        operands: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let [module, trace] = operands.as_slice() else {
+            unreachable!("caught_stack_prefix has two operands");
+        };
+        let (ExprKind::Atom(module), ExprKind::TryStacktrace { stop_before: None }) =
+            (&module.kind, &trace.kind)
+        else {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "caught stack prefix requires a literal module and __STACKTRACE__",
+                span,
+            ));
+        };
+        Ok((
+            trace.ty,
+            ExprKind::TryStacktrace {
+                stop_before: Some(module.clone()),
+            },
+        ))
+    }
+
     fn try_expression(
         &mut self,
         expression: &Expr,
@@ -7945,13 +8169,15 @@ impl Analyzer<'_> {
                 TransferKind::Throw => "throw",
                 TransferKind::Exit => "exit",
             };
-            let (ty, kind) = self.match_clauses(
-                catch_subjects(&id, &span, tag, reason_type),
-                clauses,
-                caller,
-                params,
-                MatchFailure::TryCatch,
-            )?;
+            let (ty, kind) = self.with_caught_stack(|analyzer| {
+                analyzer.match_clauses(
+                    catch_subjects(&id, &span, tag, reason_type),
+                    clauses,
+                    caller,
+                    params,
+                    MatchFailure::TryCatch,
+                )
+            })?;
             caught.push((
                 CatchReason::Transfer(transfer),
                 Box::new(TypedExpr { id, span, ty, kind }),
@@ -7961,13 +8187,15 @@ impl Analyzer<'_> {
             let layout = self.catch_error_layout(&body)?;
             let id = format!("{}.caught.error", body.id);
             let span = body.span.clone();
-            let (ty, kind) = self.match_clauses(
-                catch_subjects(&id, &span, "error", layout.reason),
-                errors,
-                caller,
-                params,
-                MatchFailure::TryCatch,
-            )?;
+            let (ty, kind) = self.with_caught_stack(|analyzer| {
+                analyzer.match_clauses(
+                    catch_subjects(&id, &span, "error", layout.reason),
+                    errors,
+                    caller,
+                    params,
+                    MatchFailure::TryCatch,
+                )
+            })?;
             caught.push((
                 CatchReason::Error(layout),
                 Box::new(TypedExpr { id, span, ty, kind }),
@@ -8214,7 +8442,9 @@ impl Analyzer<'_> {
                 handlers.push(RescueHandler {
                     classes: classes.map(<[String]>::to_vec),
                     binding,
-                    body: self.expression(&rescue.body, caller, &scope)?,
+                    body: self.with_caught_stack(|analyzer| {
+                        analyzer.expression(&rescue.body, caller, &scope)
+                    })?,
                 });
                 if classes.is_none() {
                     break;
@@ -8556,7 +8786,10 @@ impl Analyzer<'_> {
                 unreachable!("the lookup retains the key and original map");
             };
             let mut payload = vec![Type::Atom, fields[0]];
-            if exception == MatchException::MapKey {
+            if matches!(
+                exception,
+                MatchException::MapKey | MatchException::ExplicitMapKey
+            ) {
                 payload.push(fields[1]);
             }
             return self.shapes.tuple(payload);
@@ -9068,6 +9301,10 @@ impl Analyzer<'_> {
         Ok(match adapter {
             Some(adapter) => self.lower_adapter(adapter, args, span)?,
             None => {
+                let mut args = args;
+                if self.target == Target::Native {
+                    self.refine_call_tuple_arguments(&id, &mut args);
+                }
                 let (instance, ty) = self.visit(&id, &args, span)?;
                 (ty, ExprKind::Call(instance, args))
             }
@@ -9442,9 +9679,11 @@ impl Analyzer<'_> {
                     ExprKind::Puts(Box::new(argument), channel, newline),
                 )
             }
-            Adapter::IoInspect { .. } => {
+            Adapter::IoInspect { .. } | Adapter::IoInspectDevice => {
+                let device = (adapter == Adapter::IoInspectDevice)
+                    .then(|| args.next().expect("resolved IO.inspect device"));
                 let value = args.next().expect("resolved IO.inspect arity");
-                return self.inspect_to_stdout(value, args.next().as_ref(), adapter.name());
+                return self.inspect_to_output(device, value, args.next().as_ref(), adapter.name());
             }
             Adapter::Inspect { .. } => {
                 let value = args.next().expect("resolved inspect arity");
@@ -11122,6 +11361,9 @@ impl Analyzer<'_> {
                 return self.lower_callable_info(function, function_info::CallableInfo::Mfa, span);
             }
             Adapter::FunctionCapture { .. } => return self.lower_make_fun(args.collect(), span),
+            Adapter::FunctionExported => {
+                return self.lower_function_exported(args.collect(), span);
+            }
             Adapter::CalendarCallback(callback) => {
                 return self.lower_calendar_callback(callback, args.collect(), span);
             }
@@ -11290,11 +11532,7 @@ impl Analyzer<'_> {
                     if !self.reported_as_erlang_error(&reason)
                         && !matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith")
                     {
-                        return Err(self.reject(
-                            "EXN-UNSUPPORTED",
-                            "this erlang.error reason may be one that Elixir converts to another exception",
-                            span,
-                        ));
+                        return Ok(self.dynamic_erlang_error(reason));
                     }
                     self.record_capability("erlang-error", adapter.name());
                     return Ok((
@@ -11315,15 +11553,13 @@ impl Analyzer<'_> {
                 if !matches!(tag.kind, ExprKind::Atom(tag) if tag == "badbool") {
                     return Err(unsupported());
                 }
-                let operation = match operation.kind {
-                    ExprKind::Atom(name) if name == "and" => BooleanOp::And,
-                    ExprKind::Atom(name) if name == "or" => BooleanOp::Or,
-                    _ => return Err(unsupported()),
-                };
+                if operation.ty != Type::Atom {
+                    return Err(unsupported());
+                }
                 (
                     Type::Atom,
                     ExprKind::BadBoolean {
-                        operation,
+                        operation: Box::new(operation),
                         value: Box::new(value),
                         origin: self.source_origin(),
                     },
@@ -11342,7 +11578,7 @@ impl Analyzer<'_> {
                     self.require_sendable(&value)?;
                     self.observed_exits.insert(value.ty);
                 }
-                let origin = if kind == TransferKind::Throw {
+                let origin = if kind == TransferKind::Throw || self.caught_stack_layout.is_some() {
                     self.source_origin()
                 } else {
                     None
@@ -11353,14 +11589,29 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
-            Adapter::ApplicationStart { .. } => {
-                return self.ensure_all_started(args.collect(), span);
+            Adapter::ApplicationStart { call, erlang, .. } => {
+                return self.start_application(args.collect(), call, erlang, adapter.name(), span);
+            }
+            Adapter::ApplicationStop { .. } => {
+                return self.stop_application(
+                    args.next().expect("resolved application stop arity"),
+                    adapter.name(),
+                );
             }
             Adapter::ApplicationEnv(op) => {
                 return self.lower_application_env(op, args.collect(), span);
             }
             Adapter::ApplicationMetadata(query) => {
                 return self.application_metadata(query, args.collect(), span);
+            }
+            Adapter::LoggerPrimary(op) => {
+                return self.lower_logger_primary(op, args.collect(), span);
+            }
+            Adapter::CaughtStackPrefix => {
+                return self.lower_caught_stack_prefix(args.collect(), span);
+            }
+            Adapter::PersistentTerm(op) => {
+                return self.lower_persistent_term(op, args.collect(), span);
             }
             Adapter::Dictionary(op) => {
                 return self.lower_dictionary(op, args.collect(), span);
@@ -11540,9 +11791,24 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
-            Adapter::ActorGroupLeader => {
+            Adapter::ActorGroupLeader { kernel } => {
+                if kernel {
+                    self.record_capability("kernel-group-leader", adapter.name());
+                }
                 self.record_capability("process-group-leader", adapter.name());
-                (self.shapes.actor_pid(), ExprKind::ActorGroupLeader)
+                (
+                    self.shapes.actor_pid(),
+                    ExprKind::ActorGroupLeader { kernel },
+                )
+            }
+            Adapter::IoScanDispatch => {
+                return self.dispatch_scan(args.collect(), span);
+            }
+            Adapter::IoScanCallback => {
+                let request = args.next().expect("resolved scan request");
+                let continuation = args.next().expect("resolved scan continuation");
+                let input = args.next().expect("resolved scan input");
+                return self.call_scan_callback(request, continuation, input, span);
             }
             Adapter::IoInputDevice => {
                 let value = args.next().expect("resolved input device");
@@ -12232,7 +12498,7 @@ impl Analyzer<'_> {
                         self.list_domain(items.ty),
                         Some((_, None | Some(Type::Binary)))
                     ) {
-                        return Ok(self.iodata(items, false));
+                        return Ok(self.iodata(items, IodataOperation::Flatten));
                     }
                 }
                 let separator = args.next().unwrap_or_else(|| TypedExpr {
@@ -12287,9 +12553,14 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::IodataLength => {
-                self.iodata(args.next().expect("resolved iolist size arity"), true)
-            }
+            Adapter::IodataLength => self.iodata(
+                args.next().expect("resolved iolist size arity"),
+                IodataOperation::Length,
+            ),
+            Adapter::ListToBinary => self.iodata(
+                args.next().expect("resolved iolist conversion arity"),
+                IodataOperation::ListToBinary,
+            ),
             Adapter::RangeNew { step } => {
                 let first = args.next().expect("resolved Range.new arity");
                 let last = args.next().expect("resolved Range.new arity");
@@ -12551,46 +12822,10 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::MapFetch { key_first } => {
-                let first = args.next().expect("resolved map fetch arity");
-                let second = args.next().expect("resolved map fetch arity");
-                let (map, key) = if key_first {
-                    (second, first)
-                } else {
-                    (first, second)
-                };
-                let entries = self.map_members(&map)?;
-                self.require_map_key(key.ty, "map lookup keys", &key.span)?;
-                let values: Vec<_> = entries
-                    .into_iter()
-                    .flatten()
-                    .filter(|(domain, _)| self.shapes.map_keys_overlap(*domain, key.ty))
-                    .map(|(_, value)| value)
-                    .collect();
-                let hit = (!values.is_empty()).then(|| {
-                    let value = self.shapes.union(values);
-                    self.shapes.tuple(vec![Type::Atom, value])
-                });
-                let ty = self.shapes.union(hit.into_iter().chain([Type::Atom]));
-                (
-                    ty,
-                    ExprKind::MapFetch {
-                        map: Box::new(map),
-                        key: Box::new(key),
-                        hit,
-                        key_first,
-                    },
-                )
+                return self.lower_map_fetch(args, key_first);
             }
             Adapter::MapPut { map_first } => {
-                let first = args.next().expect("resolved map insert arity");
-                let second = args.next().expect("resolved map insert arity");
-                let third = args.next().expect("resolved map insert arity");
-                let (map, key, value) = if map_first {
-                    (first, second, third)
-                } else {
-                    (third, first, second)
-                };
-                self.map_insert(map, key, value, map_first, false)?
+                return self.lower_map_put(args, map_first);
             }
             Adapter::MapReplace {
                 preserve_struct_tag,
@@ -12599,34 +12834,7 @@ impl Analyzer<'_> {
             }
             Adapter::ValidateStructResult => return self.lower_struct_result(args.collect()),
             Adapter::MapSize => {
-                let value = args.next().expect("resolved map_size arity");
-                let alternatives = self.shapes.alternatives(&value.ty);
-                let is_map = |ty| TypePredicate::Map.result_for(ty, &self.shapes) == Some(true);
-                if !alternatives.iter().copied().any(is_map) {
-                    return Err(self.reject("EXN-TYPE", "expected a typed map", &value.span));
-                }
-                let rejected: Vec<_> = alternatives
-                    .iter()
-                    .copied()
-                    .filter(|&ty| !is_map(ty))
-                    .collect();
-                let bad_map = if rejected.is_empty() {
-                    None
-                } else {
-                    self.record_capability("map-size-type-check", adapter.name());
-                    Some(self.shapes.union(rejected))
-                };
-                let actor_arguments = bad_map
-                    .filter(|&term| self.target == Target::Actor && self.shapes.is_sendable(term))
-                    .map(|term| self.shapes.list(Some(term)));
-                (
-                    Type::Integer,
-                    ExprKind::MapSize {
-                        value: Box::new(value),
-                        bad_map,
-                        actor_arguments,
-                    },
-                )
+                return self.lower_map_size(args.next().expect("resolved map_size arity"));
             }
             Adapter::MapsFromList => {
                 let list = args.next().expect("resolved maps.from_list arity");
@@ -12884,18 +13092,7 @@ impl Analyzer<'_> {
                         Type::Integer
                     }
                     ListOperation::Sort | ListOperation::Uniq => {
-                        if element.is_some_and(|ty| {
-                            !matches!(ty, Type::Integer | Type::Atom | Type::Binary)
-                        }) {
-                            return Err(self.reject(
-                                "EXN-TYPE",
-                                format!(
-                                    "{} requires a list of integers, atoms or binaries",
-                                    adapter.name()
-                                ),
-                                &list.span,
-                            ));
-                        }
+                        self.check_list_sequence_key(operation, element, &list.span)?;
                         self.shapes.list(element)
                     }
                     ListOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),
@@ -13621,6 +13818,29 @@ impl Analyzer<'_> {
                 format!("{role} currently require scalar alternatives"),
                 span,
             ))
+        }
+    }
+
+    fn check_list_sequence_key(
+        &self,
+        operation: ListOperation,
+        element: Option<Type>,
+        span: &Span,
+    ) -> Result<(), Diagnostic> {
+        let Some(element) = element else {
+            return Ok(());
+        };
+        match operation {
+            ListOperation::Uniq => self.require_map_key(element, "Enum.uniq/1 items", span),
+            ListOperation::Sort if matches!(element, Type::Integer | Type::Atom | Type::Binary) => {
+                Ok(())
+            }
+            ListOperation::Sort => Err(self.reject(
+                "EXN-TYPE",
+                "Enum.sort/1 requires a list of integers, atoms or binaries",
+                span,
+            )),
+            _ => unreachable!("only sorting and uniqueness check their list keys here"),
         }
     }
 

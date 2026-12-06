@@ -1,8 +1,62 @@
-use super::{Mapping, Representation, coerce, expression, supervisor};
-use crate::analysis::{ApplicationMode, ApplicationPlan, FunctionId, Type};
+use super::{
+    Mapping, Representation, caught_value, coerce, emit_protected, expression, supervisor,
+    type_name,
+};
+use crate::analysis::{
+    ApplicationMode, ApplicationPlan, ApplicationStateCase, FunctionId, Type, TypedExpr,
+};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write;
+
+pub(super) fn process_owner<'a>(
+    pid: Option<&'a TypedExpr>,
+    (found, result): (Type, Type),
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    rust.push_str("match _actor.process_application(");
+    if let Some(pid) = pid {
+        expression(pid, indices, rust, line, mappings, representation);
+    } else {
+        rust.push_str("_actor.pid()");
+    }
+    let success = coerce(
+        "crate::ExnShared::new((\"ok\", app))",
+        found,
+        result,
+        representation.shapes,
+    );
+    let missing = coerce("\"undefined\"", Type::Atom, result, representation.shapes);
+    write!(rust, ") {{ Some(app) => {success}, None => {missing} }}").unwrap();
+}
+
+pub(super) fn stop(
+    app: &str,
+    not_started: Type,
+    result: Type,
+    rust: &mut String,
+    representation: Representation<'_>,
+) {
+    let success = coerce("\"ok\"", Type::Atom, result, representation.shapes);
+    let failure = coerce(
+        &format!(
+            "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"not_started\", {app:?}))))"
+        ),
+        not_started,
+        result,
+        representation.shapes,
+    );
+    let controller = if representation.environment_controller {
+        ", &APPLICATION_ENVIRONMENT_CONTROLLER"
+    } else {
+        ""
+    };
+    write!(rust, "if NATIVE_APPLICATIONS.stop(_actor, {app:?}{controller}).await? {{ {success} }} else {{ {failure} }}").unwrap();
+}
 
 pub(super) fn start<'a>(
     plan: &'a ApplicationPlan,
@@ -21,9 +75,10 @@ pub(super) fn start<'a>(
         } else {
             &[]
         };
+        let required_running = &app.required_running;
         write!(
             rust,
-            "application::Spec {{ app: {:?}, load_before: &{load_before:?}, tree: ",
+            "application::Spec {{ app: {:?}, load_before: &{load_before:?}, required_running: &{required_running:?}, tree: ",
             app.app
         )
         .unwrap();
@@ -31,7 +86,7 @@ pub(super) fn start<'a>(
             rust.push_str("Some(");
             supervisor::emit_child(
                 &callback.tree,
-                supervisor::FactoryKind::Application,
+                supervisor::FactoryKind::Application(&callback.shutdown),
                 indices,
                 rust,
                 line,
@@ -50,12 +105,34 @@ pub(super) fn start<'a>(
         ApplicationMode::Transient => "Transient",
         ApplicationMode::Permanent => "Permanent",
     };
-    let success = coerce(
-        "crate::ExnShared::new((\"ok\", List::from_values(started.into_iter())))",
-        plan.success,
-        result,
-        shapes,
-    );
+    let (success, missing_dependency) = if let Some(status) = plan.start_status {
+        let ready = coerce("\"ok\"", Type::Atom, result, shapes);
+        let success = if let Some(app) = &plan.already_started {
+            let taken = startup_status(
+                "already_started",
+                &format!("{app:?}"),
+                status,
+                result,
+                representation,
+            );
+            format!("if started.is_empty() {{ {taken} }} else {{ {ready} }}")
+        } else {
+            ready
+        };
+        let missing = startup_status("not_started", "dependency", status, result, representation);
+        (success, missing)
+    } else {
+        let ready = coerce(
+            "crate::ExnShared::new((\"ok\", List::from_values(started.into_iter())))",
+            plan.success,
+            result,
+            shapes,
+        );
+        (
+            ready,
+            "unreachable!(\"startup resolves all required dependencies\")".into(),
+        )
+    };
     let prepare = if representation.application_lifecycle {
         "exn_app_prepare"
     } else {
@@ -66,14 +143,8 @@ pub(super) fn start<'a>(
     } else {
         ""
     };
-    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {signals}, {prepare}{controller}).await? {{ Ok(started) => {success}, Err(failure) => match failure.app {{ ").unwrap();
-    let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
-        unreachable!()
-    };
-    let Some(Shape::Tuple(application)) = shapes.get(failure[1]) else {
-        unreachable!()
-    };
-    let Some(Shape::Tuple(failed)) = shapes.get(application[1]) else {
+    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {signals}, {prepare}{controller}).await? {{ Ok(started) => {success}, Err(application::StartFailure::MissingDependency(dependency)) => {missing_dependency}, Err(application::StartFailure::Callback {{ app, error }}) => match app {{ ").unwrap();
+    let Some(Shape::Tuple(failed)) = shapes.get(plan.callback_error) else {
         unreachable!()
     };
     let Some(Shape::Tuple(mfa)) = shapes.get(failed[1]) else {
@@ -83,11 +154,7 @@ pub(super) fn start<'a>(
         .list_element(mfa[2])
         .flatten()
         .expect("nonempty callback argument list");
-    let raw = supervisor::startup_error_reason(
-        "failure.error.reason.0",
-        plan.start_reason,
-        representation,
-    );
+    let raw = supervisor::startup_error_reason("error.reason.0", plan.start_reason, representation);
     let exited = coerce(
         "crate::ExnShared::new((\"EXIT\", _reason))",
         plan.exited,
@@ -95,13 +162,16 @@ pub(super) fn start<'a>(
         shapes,
     );
     let rejected = coerce("_reason", plan.start_reason, failed[0], shapes);
-    let reason = format!(
-        "{{ let _reason = {raw}; if failure.error.exited {{ {exited} }} else {{ {rejected} }} }}"
-    );
+    let reason =
+        format!("{{ let _reason = {raw}; if error.exited {{ {exited} }} else {{ {rejected} }} }}");
+    let callback = format!("crate::ExnShared::new(({reason}, _mfa))");
+    let failure = if plan.start_status.is_some() {
+        callback
+    } else {
+        format!("crate::ExnShared::new((app, {callback}))")
+    };
     let error = coerce(
-        &format!(
-            "crate::ExnShared::new((\"error\", crate::ExnShared::new((failure.app, crate::ExnShared::new(({reason}, _mfa))))))"
-        ),
+        &format!("crate::ExnShared::new((\"error\", {failure}))"),
         plan.failure,
         result,
         shapes,
@@ -128,4 +198,82 @@ pub(super) fn start<'a>(
     rust.push_str(
         "_ => unreachable!(\"only callback applications can report startup failure\"), } } }",
     );
+}
+
+fn startup_status(
+    tag: &str,
+    app: &str,
+    status: Type,
+    result: Type,
+    representation: Representation<'_>,
+) -> String {
+    coerce(
+        &format!("crate::ExnShared::new((\"error\", crate::ExnShared::new(({tag:?}, {app}))))"),
+        status,
+        result,
+        representation.shapes,
+    )
+}
+
+pub(super) fn emit_shutdown<'a>(
+    states: &'a [ApplicationStateCase],
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let shapes = representation.shapes;
+    for (index, state) in states.iter().enumerate() {
+        let ty = type_name(state.state, representation);
+        write!(rust, "let _prepare_shutdown{index} = |_state: {ty}| -> application::Prepare<ActorMessage, ActorExitReason, ActorDictionary> {{ Box::new(move |_actor| Box::pin(async move {{ ").unwrap();
+        if let Some(prepare) = &state.prepare {
+            rust.push_str("let _start_arg0 = _state.clone(); let _prepared = match ");
+            emit_protected(prepare, indices, rust, line, mappings, representation);
+            let success = coerce("new_state", prepare.ty, state.prepared, shapes);
+            let fallback = coerce("_state", state.state, state.prepared, shapes);
+            if let Some(thrown) = state.thrown {
+                let projection = caught_value(thrown, representation);
+                let projected = coerce("thrown", thrown, state.prepared, shapes);
+                let result = type_name(state.prepared, representation);
+                write!(rust, " {{ Ok(new_state) => {success}, Err(_try_error) => (|| -> Result<{result}, RuntimeError> {{ if let RuntimeError::Thrown(TransferReason(_reason)) = _try_error.source_error() {{ let thrown = {projection}; Ok({projected}) }} else {{ Err(_try_error) }} }})().unwrap_or_else(|_| {fallback}) }}; ").unwrap();
+            } else {
+                write!(
+                    rust,
+                    " {{ Ok(new_state) => {success}, Err(_) => {fallback} }}; "
+                )
+                .unwrap();
+            }
+        } else {
+            rust.push_str("let _prepared = _state; ");
+        }
+        if let Some(stop) = &state.stop {
+            rust.push_str("let _stop: application::Stop<ActorMessage, ActorExitReason, ActorDictionary> = Box::new(move |_actor| Box::pin(async move { let _start_arg0 = _prepared; let _ = ");
+            emit_protected(stop, indices, rust, line, mappings, representation);
+            rust.push_str("; })); Some(_stop)");
+        } else {
+            rust.push_str("None");
+        }
+        rust.push_str(" })) }; ");
+    }
+}
+
+pub(super) fn started_tree(
+    value: &str,
+    state: Option<Type>,
+    states: &[ApplicationStateCase],
+    representation: Representation<'_>,
+) -> String {
+    let prepare = match states.iter().position(|case| case.initial == state) {
+        Some(index) => {
+            let input = match state {
+                Some(ty) if super::needs_clone(ty, representation) => format!("{value}.2.clone()"),
+                Some(_) => format!("{value}.2"),
+                None => "List::from_array([])".into(),
+            };
+            format!("Some(_prepare_shutdown{index}({input}))")
+        }
+        None => "None".into(),
+    };
+    format!("application::Started {{ root: {value}.1, prepare: {prepare} }}")
 }

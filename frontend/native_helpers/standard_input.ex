@@ -13,6 +13,29 @@ defmodule ExNative.Std.Erlang.Io do
 
   def getopts, do: getopts(:standard_io)
 
+  def setopts(options), do: setopts(:standard_io, options)
+  def setopts(device, options), do: request(device, {:setopts, options})
+
+  def request(message), do: request(:standard_io, message)
+
+  def request(device, message) when is_atom(device) or is_pid(device) do
+    case :exnative_bif.io_input_device(device) do
+      pid when is_pid(pid) -> IoRequest.request(pid, prepare_request(message))
+      _ -> {:error, :arguments}
+    end
+  end
+
+  defp prepare_request({:put_chars, encoding, chars} = request) when is_list(chars) do
+    case :unicode.characters_to_binary(chars, encoding) do
+      bytes when is_binary(bytes) -> {:put_chars, encoding, bytes}
+      _ -> request
+    end
+  rescue
+    ArgumentError -> request
+  end
+
+  defp prepare_request(message), do: message
+
   def getopts(device) when is_atom(device) or is_pid(device) do
     case :exnative_bif.io_input_device(device) do
       :standard_io -> standard_options()
@@ -38,6 +61,8 @@ defmodule ExNative.Std.Erlang.Io do
       stdin: :exnative_bif.stdio_is_terminal(:stdin)
     ]
   end
+
+  def get_password(device), do: request(device, {:get_password, :unicode})
 
   def get_line(prompt), do: get_line(:standard_io, prompt)
 

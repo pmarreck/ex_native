@@ -1,5 +1,5 @@
 use super::{Representation, Shape, Type, coerce, recursive_list, references, typed_operand};
-use crate::analysis::UnicodeConversionCall;
+use crate::analysis::{UnicodeConversionCall, UnicodeEncoding};
 
 pub(super) mod deep;
 
@@ -9,6 +9,49 @@ pub(super) fn conversion(
     call: &UnicodeConversionCall,
     result: Type,
     rep: Representation<'_>,
+) -> String {
+    let source = &call.input_encoding;
+    let destination = &call.output_encoding;
+    if source.dynamic().is_none() && destination.dynamic().is_none() {
+        return convert(
+            call,
+            result,
+            rep,
+            matches!(source, UnicodeEncoding::Latin1),
+            matches!(destination, UnicodeEncoding::Latin1),
+        );
+    }
+    let modes = |encoding: &UnicodeEncoding| -> &[(bool, &str)] {
+        match encoding {
+            UnicodeEncoding::Utf8 => &[(false, "_")],
+            UnicodeEncoding::Latin1 => &[(true, "_")],
+            UnicodeEncoding::Dynamic(_) => &[(false, "false"), (true, "true")],
+        }
+    };
+    let argument = |encoding: &UnicodeEncoding, variable: &'static str| match encoding {
+        UnicodeEncoding::Utf8 => "\"utf8\"",
+        UnicodeEncoding::Latin1 => "\"latin1\"",
+        UnicodeEncoding::Dynamic(_) => variable,
+    };
+    let input = argument(source, "_unicode_source");
+    let output = argument(destination, "_unicode_destination");
+    let mut branches = String::new();
+    use std::fmt::Write;
+    for &(latin1_input, from_pattern) in modes(source) {
+        for &(latin1_output, to_pattern) in modes(destination) {
+            let body = convert(call, result, rep, latin1_input, latin1_output);
+            write!(branches, "({from_pattern}, {to_pattern}) => {body}, ").unwrap();
+        }
+    }
+    format!("match unicode_encodings({input}, {output})? {{ {branches} }}")
+}
+
+fn convert(
+    call: &UnicodeConversionCall,
+    result: Type,
+    rep: Representation<'_>,
+    latin1_input: bool,
+    latin1_output: bool,
 ) -> String {
     let scalar = if rep.bigint {
         "|character| Integer::Small(character as i64)"
@@ -29,8 +72,10 @@ pub(super) fn conversion(
         |input, ty| {
             let ok = success("_converted", call.output);
             if ty == Type::Binary {
-                if call.latin1_input {
-                    let converted = if call.latin1_output {
+                if latin1_input {
+                    let converted = if call.output != Type::Binary {
+                        format!("latin1_to_charlist({input}, {scalar})")
+                    } else if latin1_output {
                         input.to_owned()
                     } else {
                         format!("latin1_to_utf8({input})")
@@ -48,13 +93,23 @@ pub(super) fn conversion(
                         }}"
                     );
                 }
-                let convert = if call.latin1_output {
-                    "utf8_to_latin1"
-                } else {
-                    "unicode_binary_prefix"
-                };
+                if latin1_output {
+                    let chunks = call
+                        .latin1_chunk_remainder
+                        .expect("Latin-1 chunk remainder list");
+                    let chunk_error = failure("_rest", chunks);
+                    return format!(
+                        "{{ let (_converted, _failure) = utf8_to_latin1({input});
+                            match _failure {{
+                                Some((_kind, Latin1BinaryRemainder::Binary(_rest))) => {error},
+                                Some((_kind, Latin1BinaryRemainder::Chunks(_rest))) => {chunk_error},
+                                None => {ok},
+                            }}
+                        }}"
+                    );
+                }
                 return format!(
-                    "{{ let (_converted, _failure) = {convert}({input});
+                    "{{ let (_converted, _failure) = unicode_binary_prefix({input});
                 match _failure {{
                     Some((_kind, _rest)) => {error},
                     None => {ok},
@@ -62,10 +117,9 @@ pub(super) fn conversion(
             }}"
                 );
             }
-            if let Some(layout) = &call.deep_remainder
-                && rep.shapes.is_elixir_list(ty)
-            {
-                return deep::conversion(call, layout, (input, ty), scalar, rep, &ok, failure);
+            let latin1 = (latin1_input, latin1_output);
+            if call.deep_remainder.is_some() && rep.shapes.is_elixir_list(ty) {
+                return deep::conversion(call, (input, ty), scalar, rep, &ok, failure, latin1);
             }
             match rep.shapes.list_element(ty) {
                 Some(None) => {
@@ -82,13 +136,13 @@ pub(super) fn conversion(
                     } else {
                         "|point| u32::try_from(*point).ok()"
                     };
-                    let max = if call.latin1_input || call.latin1_output {
+                    let max = if latin1_input || latin1_output {
                         0xff
                     } else {
                         0x10ffff
                     };
                     let converted = if call.output == Type::Binary {
-                        if call.latin1_output {
+                        if latin1_output {
                             "Binary::from_buffer(_prefix.chars().map(|codepoint| codepoint as u8).collect())".to_owned()
                         } else {
                             "Binary::from_buffer(_prefix.into_bytes())".to_owned()
@@ -98,8 +152,13 @@ pub(super) fn conversion(
                             "List::from_values(_prefix.chars().map({scalar}).collect::<Vec<_>>().into_iter())"
                         )
                     };
-                    let error = failure("_rest", call.integer_remainder);
-                    let rest = if call.latin1_output {
+                    let rest_type = if latin1_output {
+                        call.integer_remainder
+                    } else {
+                        ty
+                    };
+                    let error = failure("_rest", rest_type);
+                    let rest = if latin1_output {
                         latin1_integer_remainder(call, ty, rep)
                     } else {
                         String::new()
@@ -112,9 +171,11 @@ pub(super) fn conversion(
                     }}
                 }}")
                 }
-                Some(Some(_)) => nested_conversion(call, input, ty, scalar, rep, &ok, failure),
+                Some(Some(_)) => {
+                    nested_conversion(call, (input, ty), scalar, rep, &ok, failure, latin1)
+                }
                 None if matches!(rep.shapes.get(ty), Some(Shape::RecursiveList(_))) => {
-                    nested_conversion(call, input, ty, scalar, rep, &ok, failure)
+                    nested_conversion(call, (input, ty), scalar, rep, &ok, failure, latin1)
                 }
                 None if matches!(
                     rep.shapes.get(ty),
@@ -122,7 +183,7 @@ pub(super) fn conversion(
                 ) =>
                 {
                     if call.improper_remainder.is_some() {
-                        nested_conversion(call, input, ty, scalar, rep, &ok, failure)
+                        nested_conversion(call, (input, ty), scalar, rep, &ok, failure, latin1)
                     } else {
                         INVALID_CHARDATA.into()
                     }
@@ -135,13 +196,14 @@ pub(super) fn conversion(
 
 fn nested_conversion(
     call: &UnicodeConversionCall,
-    input: &str,
-    input_type: Type,
+    source: (&str, Type),
     scalar: &str,
     rep: Representation<'_>,
     ok: &str,
     failure: impl Fn(&str, Type) -> String,
+    latin1: (bool, bool),
 ) -> String {
+    let (input, input_type) = source;
     let nested = call.nested_remainder.expect("nested Unicode result layout");
     let Some(Shape::RecursiveList(leaf)) = rep.shapes.get(nested) else {
         unreachable!("nested Unicode list shape")
@@ -170,24 +232,14 @@ fn nested_conversion(
         if ty == Type::Binary {
             format!("UnicodeFragment::Binary({value})")
         } else if ty == Type::Integer {
-            let integer = if rep.bigint {
-                format!(
-                    "match {value} {{ Integer::Small(value) => u32::try_from(*value).ok(), Integer::Big(_) => None }}"
-                )
-            } else {
-                format!("u32::try_from(*{value}).ok()")
-            };
-            format!("UnicodeFragment::Integer({integer})")
+            integer_fragment(value, rep.bigint, latin1.1)
         } else {
             "UnicodeFragment::Invalid".to_owned()
         }
     });
     let binary = coerce("bytes", Type::Binary, *leaf, rep.shapes);
-    let converted = if call.output == Type::Binary {
-        "Binary::from_buffer(_prefix.into_bytes())".to_owned()
-    } else {
-        format!("List::from_values(_prefix.chars().map({scalar}).collect::<Vec<_>>().into_iter())")
-    };
+    let (runtime, encodings, converted) =
+        nested_runtime(latin1, call.check_nested_leaves, call.output, scalar);
     let binary_failure = failure("rest", Type::Binary);
     let list_failure = failure("rest", nested);
     let improper_failure = if improper {
@@ -195,11 +247,9 @@ fn nested_conversion(
     } else {
         "unreachable!(\"proper chardata cannot yield an improper remainder\")".into()
     };
-    let latin1 = call.latin1_input;
-    let check = call.check_nested_leaves;
     format!(
         "{{ let _list = {list};
-            let (_prefix, _failure) = unicode_nested(&_list, {tail}, {latin1}, {check}, |_part| UnicodeInput::Fragment({fragment}), |bytes| {binary}, |_, _| unreachable!(\"the input has no nested improper lists\"))?;
+            let (_prefix, _failure) = {runtime}(&_list, {tail}, {encodings}, |_part| UnicodeInput::Fragment({fragment}), |bytes| {binary}, |_, _| unreachable!(\"the input has no nested improper lists\"))?;
             let _converted = {converted};
             match _failure {{
                 Some((_kind, UnicodeRemainder::Binary(rest))) => {binary_failure},
@@ -208,6 +258,51 @@ fn nested_conversion(
                 None => {ok},
             }}
         }}"
+    )
+}
+
+fn integer_fragment(value: &str, bigint: bool, latin1_output: bool) -> String {
+    let point = if bigint {
+        format!(
+            "match {value} {{ Integer::Small(value) => u32::try_from(*value).ok(), Integer::Big(_) => None }}"
+        )
+    } else {
+        format!("u32::try_from(*{value}).ok()")
+    };
+    let negative = if !latin1_output {
+        "false".to_owned()
+    } else if bigint {
+        format!(
+            "match {value} {{ Integer::Small(value) => *value < 0, Integer::Big(value) => value.as_ref() < &IBig::from(0) }}"
+        )
+    } else {
+        format!("*{value} < 0")
+    };
+    format!("UnicodeFragment::Integer {{ point: {point}, negative: {negative} }}")
+}
+
+fn nested_runtime(
+    (latin1_input, latin1_output): (bool, bool),
+    check: bool,
+    output: Type,
+    scalar: &str,
+) -> (&'static str, String, String) {
+    if latin1_output {
+        return (
+            "unicode_nested_to_latin1",
+            latin1_input.to_string(),
+            "_prefix".into(),
+        );
+    }
+    let converted = if output == Type::Binary {
+        "Binary::from_buffer(_prefix.into_bytes())".to_owned()
+    } else {
+        format!("List::from_values(_prefix.chars().map({scalar}).collect::<Vec<_>>().into_iter())")
+    };
+    (
+        "unicode_nested",
+        format!("{latin1_input}, {check}"),
+        converted,
     )
 }
 

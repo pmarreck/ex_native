@@ -7,19 +7,23 @@
 # being listed here.
 # Usage: aggregate.sh OUT MEASURE PART_OUTPUT...
 set -uo pipefail
+shopt -s nullglob
 out=$1
 measure=$2
 shift 2
 programs=()
-mkdir -p "$out" || exit
+mkdir -p "$out/native-output" || exit
 for part in "$@"; do
     for program in "$part"/programs/*/; do
         [[ -d $program ]] && programs+=("${program%/}")
     done
-    for output in "$part"/*.native.out; do
-        [[ -e $output ]] || continue
-        cp "$output" "$out/" || exit
-    done
+    outputs=("$part"/*.native.out)
+    if (( ${#outputs[@]} )); then
+        name=${part##*/}
+        destination="$out/native-output/${name#*-exnative-project-loading-}"
+        mkdir -- "$destination" || exit
+        cp -- "${outputs[@]}" "$destination/" || exit
+    fi
 done
 (( ${#programs[@]} >= 20 )) ||
     { printf 'expected at least 20 emitted programs to measure, found %d\n' "${#programs[@]}" >&2; exit 1; }

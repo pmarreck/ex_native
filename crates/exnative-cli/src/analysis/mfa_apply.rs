@@ -66,11 +66,20 @@ impl Analyzer<'_> {
         }
 
         let lists = self.shapes.alternatives(&arguments.ty).to_vec();
+        let literal_prefix = match &arguments.kind {
+            ExprKind::List { items, .. } => items.as_slice(),
+            _ => &[],
+        };
+        let literal_target = matches!(&module.kind, ExprKind::Atom(_))
+            && matches!(&function.kind, ExprKind::Atom(_));
         let input = |ty, steps: Vec<MatchStep>| TypedExpr {
             id: format!("{}.mfa", arguments.id),
             span: arguments.span.clone(),
             ty,
-            kind: ExprKind::CaseValue { subject: 2, steps },
+            kind: ExprKind::CaseValue {
+                subject: if literal_target { 0 } else { 2 },
+                steps,
+            },
         };
         let mut clauses = Vec::new();
         for (index, list) in lists.iter().copied().enumerate() {
@@ -104,19 +113,7 @@ impl Analyzer<'_> {
                         continue;
                     }
                     let prefix = lists.len();
-                    let args = (0..arity)
-                        .map(|index| {
-                            let ty = facts
-                                .as_ref()
-                                .and_then(|facts| facts.field(index))
-                                .or(element)
-                                .expect("nonempty argument list");
-                            input(ty, vec![MatchStep::ListItem { prefix, index }])
-                        })
-                        .collect();
-                    let target = FunctionId::new(module_name, &name, arity);
-                    let adapter = self.resolve_call(&target, true, span)?;
-                    let (ty, kind) = self.lower_call(target, adapter, args, span)?;
+                    let mut next_slot = prefix + 1;
                     let mut checks = variant();
                     checks.push(MatchCheck::ListPrefix {
                         value: input(list, list_steps.clone()),
@@ -124,6 +121,38 @@ impl Analyzer<'_> {
                         len: arity,
                         exact: true,
                     });
+                    let args = (0..arity)
+                        .map(|index| {
+                            if let Some(TypedExpr {
+                                kind: ExprKind::Atom(atom),
+                                id,
+                                span,
+                                ..
+                            }) = literal_prefix.get(index)
+                            {
+                                return TypedExpr {
+                                    id: id.clone(),
+                                    span: span.clone(),
+                                    ty: Type::Atom,
+                                    kind: ExprKind::Atom(atom.clone()),
+                                };
+                            }
+                            let stored = element.expect("nonempty argument list");
+                            let ty = facts
+                                .as_ref()
+                                .and_then(|facts| facts.field(index))
+                                .unwrap_or(stored);
+                            self.narrow_list_item(
+                                input(stored, vec![MatchStep::ListItem { prefix, index }]),
+                                ty,
+                                &mut checks,
+                                &mut next_slot,
+                            )
+                        })
+                        .collect();
+                    let target = FunctionId::new(module_name, &name, arity);
+                    let adapter = self.resolve_call(&target, true, span)?;
+                    let (ty, kind) = self.lower_call(target, adapter, args, span)?;
                     clauses.push(CaseClause {
                         checks,
                         bindings: Vec::new(),
@@ -167,11 +196,11 @@ impl Analyzer<'_> {
                 },
             });
         }
-        Ok(self.case_expression(
-            vec![module, function, arguments],
-            clauses,
-            false,
-            MatchFailure::Unreachable,
-        ))
+        let subjects = if literal_target {
+            vec![arguments]
+        } else {
+            vec![module, function, arguments]
+        };
+        Ok(self.case_expression(subjects, clauses, false, MatchFailure::Unreachable))
     }
 }

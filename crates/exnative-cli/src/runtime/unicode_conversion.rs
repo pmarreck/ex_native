@@ -33,6 +33,15 @@ fn unicode_binary_charlist<T>(
     (list, remainder)
 }
 
+fn latin1_to_charlist<T>(value: Binary, codepoint: impl Fn(char) -> T) -> List<T> {
+    List::from_values(
+        value
+            .as_bytes()
+            .iter()
+            .map(|&byte| codepoint(char::from(byte))),
+    )
+}
+
 fn latin1_to_utf8(value: Binary) -> Binary {
     if value.as_bytes().is_ascii() {
         return value;
@@ -45,7 +54,102 @@ fn latin1_to_utf8(value: Binary) -> Binary {
     Binary::from_buffer(text.into_bytes())
 }
 
-fn utf8_to_latin1(value: Binary) -> (Binary, Option<(&'static str, Binary)>) {
+enum Latin1BinaryRemainder {
+    Binary(Binary),
+    Chunks(List<Binary>),
+}
+
+const LATIN1_CHUNK_BYTES: usize = 8192;
+
+fn utf8_to_latin1(value: Binary) -> (Binary, Option<(&'static str, Latin1BinaryRemainder)>) {
+    if value.byte_length() <= LATIN1_CHUNK_BYTES {
+        let (prefix, failure) = utf8_to_latin1_fragment(value);
+        return (
+            prefix,
+            failure.map(|(kind, rest)| (kind, Latin1BinaryRemainder::Binary(rest))),
+        );
+    }
+    if value.as_bytes().is_ascii() {
+        return (value, None);
+    }
+
+    let mut conversion = Latin1Output::default();
+    let failure = conversion
+        .append_utf8(&value)
+        .map(|rest| ("error", rest))
+        .or_else(|| {
+            conversion
+                .take_pending()
+                .map(|rest| ("incomplete", Latin1BinaryRemainder::Binary(rest)))
+        });
+    (Binary::from_buffer(conversion.bytes), failure)
+}
+
+#[derive(Default)]
+struct Latin1Output {
+    bytes: Vec<u8>,
+    pending: Vec<u8>,
+}
+
+impl Latin1Output {
+    fn take_pending(&mut self) -> Option<Binary> {
+        (!self.pending.is_empty()).then(|| Binary::from_buffer(std::mem::take(&mut self.pending)))
+    }
+
+    fn append_utf8(&mut self, source: &Binary) -> Option<Latin1BinaryRemainder> {
+        let length = source.byte_length();
+        let mut start = 0;
+        let mut split = false;
+        loop {
+            if !self.pending.is_empty() {
+                let missing = utf8_sequence_width(self.pending[0]) - self.pending.len();
+                let fill = missing.min(length - start);
+                self.pending
+                    .extend_from_slice(&source.as_bytes()[start..start + fill]);
+                if fill < missing {
+                    return None;
+                }
+                start += fill;
+                let joined = Binary::from_buffer(std::mem::take(&mut self.pending));
+                let (prefix, failure) = utf8_to_latin1_fragment(joined);
+                self.bytes.extend_from_slice(prefix.as_bytes());
+                if let Some((_, rest)) = failure {
+                    // Completion creates a tail item even when it is empty.
+                    let tail = source.byte_slice(start, length - start);
+                    return Some(Latin1BinaryRemainder::Chunks(List::from_array([
+                        rest, tail,
+                    ])));
+                }
+                split = true;
+            }
+            if start == length {
+                return None;
+            }
+
+            let end = start + LATIN1_CHUNK_BYTES.min(length - start);
+            split |= end < length;
+            let (prefix, failure) = utf8_to_latin1_fragment(source.byte_slice(start, end - start));
+            self.bytes.extend_from_slice(prefix.as_bytes());
+            match failure {
+                Some(("incomplete", rest)) => self.pending.extend_from_slice(rest.as_bytes()),
+                Some((_, rest)) => {
+                    return Some(if end < length {
+                        let tail = source.byte_slice(end, length - end);
+                        Latin1BinaryRemainder::Chunks(List::from_array([rest, tail]))
+                    } else if split {
+                        Latin1BinaryRemainder::Chunks(List::from_array([rest]))
+                    } else {
+                        Latin1BinaryRemainder::Binary(rest)
+                    });
+                }
+                None => (),
+            }
+            start = end;
+        }
+    }
+}
+
+fn utf8_to_latin1_fragment(value: Binary) -> (Binary, Option<(&'static str, Binary)>) {
     let (valid, failure) = unicode_binary_prefix(value.clone());
     if valid.as_bytes().is_ascii() {
         return (valid, failure);
@@ -78,4 +182,35 @@ fn unicode_integer_prefix<T>(
         text.push(character);
     }
     (text, None)
+}
+fn unicode_encodings(
+    input: &'static str,
+    output: &'static str,
+) -> Result<(bool, bool), RuntimeError> {
+    let mode = |encoding| match encoding {
+        "latin1" => Some(true),
+        "unicode" | "utf8" => Some(false),
+        _ => None,
+    };
+    let source = mode(input);
+    let destination = mode(output);
+    if let (Some(source), Some(destination)) = (source, destination) {
+        return Ok((source, destination));
+    }
+
+    let invalid = |encoding| !matches!(encoding, "latin1" | "unicode" | "utf8" | "utf16" | "utf32");
+    match (invalid(input), invalid(output)) {
+        (true, true) => Err(RuntimeError::BifArgument(
+            "  * 2nd argument: not a valid encoding\n  * 3rd argument: not a valid encoding\n",
+        )),
+        (true, false) => Err(RuntimeError::BifArgument(
+            "  * 2nd argument: not a valid encoding\n",
+        )),
+        (false, true) => Err(RuntimeError::BifArgument(
+            "  * 3rd argument: not a valid encoding\n",
+        )),
+        (false, false) => Err(RuntimeError::UnsupportedUnicodeEncoding(
+            if source.is_none() { input } else { output },
+        )),
+    }
 }

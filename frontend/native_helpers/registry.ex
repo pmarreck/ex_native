@@ -137,8 +137,10 @@ defmodule ExNative.Native.Registry do
     case registry_mode(registry) do
       :duplicate_pid ->
         case Keyword.get(options, :parallel, false) do
-          true when partitions > 1 ->
-            :erlang.error(ArgumentError.exception("native parallel Registry dispatch is unsupported"))
+          parallel when parallel !== false and parallel !== nil and partitions > 1 ->
+            tasks = dispatch_tasks(registry, key, function, partitions)
+            Enum.each(tasks, fn task -> Task.await(task, :infinity) end)
+
           _ ->
             dispatch_partitions(registry, key, function, partitions)
         end
@@ -153,9 +155,26 @@ defmodule ExNative.Native.Registry do
   defp dispatch_partitions(_, _, _, 0), do: :ok
   defp dispatch_partitions(registry, key, function, remaining) when is_integer(remaining) do
     index = remaining - 1
+    dispatch_partition(registry, key, function, index)
+    dispatch_partitions(registry, key, function, index)
+  end
+
+  defp dispatch_tasks(_, _, _, 0), do: []
+
+  defp dispatch_tasks(registry, key, function, remaining) when is_integer(remaining) do
+    index = remaining - 1
+    caller = self()
+    task = Task.async(fn ->
+      dispatch_partition(registry, key, function, index)
+      Process.unlink(caller)
+      :ok
+    end)
+    [task | dispatch_tasks(registry, key, function, index)]
+  end
+
+  defp dispatch_partition(registry, key, function, index) do
     {_, table, _} = route(registry, index)
     dispatch_table(table, key, function)
-    dispatch_partitions(registry, key, function, index)
   end
 
   defp dispatch_table(table, key, function) do

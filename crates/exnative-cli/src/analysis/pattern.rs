@@ -4,8 +4,8 @@ use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{
-    BitEncoding, BitOrder, BitSegment, Clause, ClauseHead, Expr, Node, NumericBitSize, Pattern,
-    PatternNode,
+    BitEncoding, BitOrder, BitSegment, Clause, ClauseHead, Expr, Function, Implementation, Node,
+    NumericBitSize, Pattern, PatternNode,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -361,6 +361,63 @@ fn pattern_atom(pattern: &Pattern) -> Option<&str> {
     Some(value)
 }
 
+fn tuple_head_tag(pattern: &Pattern) -> Option<(usize, &str)> {
+    let PatternNode::Tuple { items } = &pattern.node else {
+        return None;
+    };
+    Some((items.len(), pattern_atom(items.first()?)?))
+}
+
+pub(super) fn tuple_tags_in_heads<'a>(
+    functions: impl Iterator<Item = &'a Function>,
+) -> BTreeMap<usize, BTreeSet<String>> {
+    let mut tags = BTreeMap::<usize, BTreeSet<String>>::new();
+    for function in functions {
+        let Some(Implementation::Clauses { clauses, .. }) = &function.implementation else {
+            continue;
+        };
+        for argument in clauses.iter().flat_map(|clause| &clause.patterns) {
+            if let Some((arity, tag)) = tuple_head_tag(argument) {
+                tags.entry(arity).or_default().insert(tag.to_owned());
+            }
+        }
+    }
+    tags
+}
+
+impl Analyzer<'_> {
+    pub(super) fn refine_call_tuple_arguments(
+        &mut self,
+        target: &FunctionId,
+        args: &mut [TypedExpr],
+    ) {
+        let Some(&function) = self.definitions.get(target) else {
+            return;
+        };
+        let Some(Implementation::Clauses { captures, clauses }) = &function.implementation else {
+            return;
+        };
+        // A literal at this call can select a tuple head without tagging
+        // tuples that flow through unrelated recursive library code.
+        for (index, argument) in args.iter_mut().skip(captures.len()).enumerate() {
+            let ExprKind::Tuple(fields) = &argument.kind else {
+                continue;
+            };
+            let Some(tag) = fields.first().and_then(|field| self.literal_module(field)) else {
+                continue;
+            };
+            if clauses.iter().any(|clause| {
+                clause.patterns.get(index).and_then(tuple_head_tag)
+                    == Some((fields.len(), tag.as_str()))
+            }) {
+                argument.ty = self
+                    .shapes
+                    .tagged_tuple(fields.iter().map(|field| field.ty).collect(), &tag);
+            }
+        }
+    }
+}
+
 pub enum MatchCheck {
     Predicate(TypedExpr),
     BitExtent {
@@ -650,6 +707,7 @@ pub enum MatchException {
     Key,
     MapKey,
     MapLookup,
+    ExplicitMapKey,
     BadMap,
     BadFunction,
     BadArity,
@@ -657,11 +715,12 @@ pub enum MatchException {
 
 impl MatchException {
     pub fn has_map_context(self) -> bool {
-        matches!(self, Self::MapKey | Self::MapLookup)
+        matches!(self, Self::MapKey | Self::MapLookup | Self::ExplicitMapKey)
     }
 
     pub(super) fn explicit_error(tag: &str) -> Option<Self> {
         Some(match tag {
+            "badmatch" => Self::Assignment,
             "badmap" => Self::BadMap,
             "badkey" => Self::Key,
             "case_clause" => Self::Case,
@@ -692,7 +751,7 @@ impl MatchException {
             Self::Assignment => "MatchError",
             Self::With => "WithClauseError",
             Self::Try => "TryClauseError",
-            Self::Key | Self::MapKey | Self::MapLookup => "KeyError",
+            Self::Key | Self::MapKey | Self::MapLookup | Self::ExplicitMapKey => "KeyError",
             Self::BadMap => "BadMapError",
             Self::BadFunction => "BadFunctionError",
             Self::BadArity => "BadArityError",
@@ -705,7 +764,7 @@ impl MatchException {
             Self::Assignment => "rescue-match-error",
             Self::With => "rescue-with-clause-error",
             Self::Try => "rescue-try-clause-error",
-            Self::Key | Self::MapKey | Self::MapLookup => "rescue-key-error",
+            Self::Key | Self::MapKey | Self::MapLookup | Self::ExplicitMapKey => "rescue-key-error",
             Self::BadMap => "rescue-bad-map-error",
             Self::BadFunction => "rescue-bad-function-error",
             Self::BadArity => "rescue-bad-arity-error",
@@ -718,7 +777,7 @@ impl MatchException {
             Self::Assignment => "badmatch",
             Self::Try => "try_clause",
             Self::With => "else_clause",
-            Self::Key | Self::MapKey | Self::MapLookup => "badkey",
+            Self::Key | Self::MapKey | Self::MapLookup | Self::ExplicitMapKey => "badkey",
             Self::BadMap => "badmap",
             Self::BadFunction => "badfun",
             Self::BadArity => "badarity",
@@ -734,6 +793,7 @@ impl MatchException {
             Self::Key
             | Self::MapKey
             | Self::MapLookup
+            | Self::ExplicitMapKey
             | Self::BadMap
             | Self::BadFunction
             | Self::BadArity => {
@@ -984,12 +1044,19 @@ impl Analyzer<'_> {
                 } else {
                     subject.clone()
                 };
-                if !self.pattern(
-                    pattern,
-                    &narrowed,
-                    &mut plan,
-                    PatternScope { caller, outer },
-                )? {
+                let matched = if let Some(expected) = pattern_atom(pattern)
+                    && let Some(actual) = self.literal_module(value)
+                {
+                    expected == actual
+                } else {
+                    self.pattern(
+                        pattern,
+                        &narrowed,
+                        &mut plan,
+                        PatternScope { caller, outer },
+                    )?
+                };
+                if !matched {
                     failure.record_attempt(
                         clause,
                         ClauseChecks::Rejected {
@@ -1189,10 +1256,15 @@ impl Analyzer<'_> {
                 plan.exact(subject, literal, span);
             }
             PatternNode::Tuple { items } => {
-                let Some(fields) = self.tuple_items(subject, plan, span, items, outer) else {
+                let Some((fields, tag_proven)) =
+                    self.tuple_items(subject, plan, span, items, outer)
+                else {
                     return Ok(false);
                 };
-                for (item, field) in items.iter().zip(fields) {
+                for (index, (item, field)) in items.iter().zip(fields).enumerate() {
+                    if index == 0 && tag_proven {
+                        continue;
+                    }
                     if !self.pattern(item, &field, plan, scope)? {
                         return Ok(false);
                     }
@@ -1244,7 +1316,7 @@ impl Analyzer<'_> {
         span: &Span,
         items: &[Pattern],
         outer: &[(u32, Type)],
-    ) -> Option<Vec<Subject>> {
+    ) -> Option<(Vec<Subject>, bool)> {
         let arity = items.len();
         let tag = items.first().and_then(pattern_atom);
         // Discard incompatible tuple alternatives before joining their fields.
@@ -1283,6 +1355,13 @@ impl Analyzer<'_> {
                 Some((index, fields.clone()))
             })
             .collect();
+        let tag_proven = tag.is_some_and(|tag| {
+            let alternatives = self.shapes.alternatives(&subject.ty);
+            members.iter().all(|(index, _)| {
+                self.shapes
+                    .tuple_tags_covered(subject.ty, alternatives[*index], &[tag])
+            })
+        });
         let (steps, fields) = match members.as_slice() {
             [] => return None,
             [(_, fields)] => {
@@ -1309,7 +1388,7 @@ impl Analyzer<'_> {
                 (vec![MatchStep::TupleFields(id)], output)
             }
         };
-        Some(
+        Some((
             fields
                 .into_iter()
                 .enumerate()
@@ -1323,7 +1402,8 @@ impl Analyzer<'_> {
                     }
                 })
                 .collect(),
-        )
+            tag_proven,
+        ))
     }
 
     fn narrow_subject(
@@ -1377,6 +1457,38 @@ impl Analyzer<'_> {
             ty,
             steps: vec![step],
         })
+    }
+
+    pub(super) fn narrow_list_item(
+        &mut self,
+        item: TypedExpr,
+        layout: Type,
+        checks: &mut Vec<MatchCheck>,
+        next_slot: &mut usize,
+    ) -> TypedExpr {
+        if layout == item.ty {
+            return item;
+        }
+        let ExprKind::CaseValue { subject, steps } = item.kind else {
+            unreachable!("a list prefix item comes from the matched list");
+        };
+        let field = Subject {
+            index: subject,
+            ty: item.ty,
+            steps,
+        };
+        let mut plan = PatternPlan {
+            next_slot: *next_slot,
+            ..PatternPlan::default()
+        };
+        let narrowed = self
+            .narrow_subject(&field, &mut plan, &item.span, |candidate, shapes| {
+                shapes.alternatives(&layout).contains(&candidate)
+            })
+            .expect("list facts agree with their storage type");
+        *next_slot = plan.next_slot;
+        checks.extend(plan.checks);
+        narrowed.expression(&item.id, &item.span)
     }
 
     fn refine_guard(&mut self, guards: &[Expr], plan: &mut PatternPlan) -> bool {

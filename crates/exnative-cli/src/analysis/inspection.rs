@@ -1,6 +1,6 @@
 use super::{
-    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, InspectionDispatch, MatchFailure,
-    OutputChannel, Projection, Target, Type, TypedExpr,
+    Adapter, Analyzer, CaseClause, ChardataMode, ExprKind, FunctionId, InspectionDispatch,
+    MatchFailure, OutputChannel, Projection, Target, Type, TypedExpr,
 };
 use crate::diagnostic::Diagnostic;
 use crate::inspect_modes::{
@@ -79,6 +79,7 @@ fn literal_nesting_mode(value: &TypedExpr) -> Option<&str> {
 
 #[derive(Clone)]
 pub(super) struct InspectionOptions {
+    label: Option<Rc<TypedExpr>>,
     sorted_maps: bool,
     limit: usize,
     printable_limit: usize,
@@ -93,6 +94,7 @@ pub(super) struct InspectionOptions {
 impl Default for InspectionOptions {
     fn default() -> Self {
         Self {
+            label: None,
             sorted_maps: false,
             limit: DEFAULT_INSPECT_LIMIT,
             printable_limit: DEFAULT_INSPECT_PRINTABLE_LIMIT,
@@ -324,8 +326,9 @@ impl Analyzer<'_> {
         self.inspect_document(value, options, name, width)
     }
 
-    pub(super) fn inspect_to_stdout(
+    pub(super) fn inspect_to_output(
         &mut self,
+        device: Option<TypedExpr>,
         value: TypedExpr,
         options: Option<&TypedExpr>,
         name: &str,
@@ -333,31 +336,68 @@ impl Analyzer<'_> {
         let mut settings = self.inspect_options(options)?;
         let width = (settings.width != usize::MAX).then_some(settings.width);
         settings.sorted_maps |= self.ordered_map_literal(&value);
-        // A one-subject case already keeps a value live while rendering and
-        // returning it. Both reads are projections of that one evaluation.
+        let label = settings.label.clone();
+        let evaluate_device = device
+            .as_ref()
+            .is_some_and(|device| !matches!(&device.kind, ExprKind::Atom(_)));
+        // Keep the device and item in call argument order. Rendering and the
+        // return value both read the item from the same evaluation.
         let subject = || TypedExpr {
             id: format!("{}.inspected", value.id),
             span: value.span.clone(),
             ty: value.ty,
             kind: ExprKind::CaseValue {
-                subject: 0,
+                subject: usize::from(evaluate_device),
                 steps: Vec::new(),
             },
         };
         let (ty, kind) = self.inspect_document(subject(), settings, name, width)?;
-        let rendered = TypedExpr {
+        let mut rendered = TypedExpr {
             id: format!("{}.rendered", value.id),
             span: value.span.clone(),
             ty,
             kind,
         };
-        self.record_adapter(Adapter::Puts { device: false });
+        if let Some(label) = label.as_deref()
+            && !matches!(&label.kind, ExprKind::Atom(name) if matches!(name.as_str(), "nil" | "false"))
+        {
+            rendered = self.label_inspection(label, rendered)?;
+        }
+        let mut subjects = Vec::new();
+        let (print_type, print_kind) = if let Some(device) = device {
+            let device = if evaluate_device {
+                let projected = TypedExpr {
+                    id: format!("{}.inspect-device", device.id),
+                    span: device.span.clone(),
+                    ty: device.ty,
+                    kind: ExprKind::CaseValue {
+                        subject: 0,
+                        steps: Vec::new(),
+                    },
+                };
+                subjects.push(device);
+                projected
+            } else {
+                device
+            };
+            self.lower_adapter(
+                Adapter::Puts { device: true },
+                vec![device, rendered],
+                &value.span,
+            )?
+        } else {
+            self.record_adapter(Adapter::Puts { device: false });
+            (
+                Type::Atom,
+                ExprKind::Puts(Box::new(rendered), OutputChannel::Stdout, true),
+            )
+        };
         self.record_capability("scalar-inspection", name);
         let print = TypedExpr {
             id: format!("{}.print", value.id),
             span: value.span.clone(),
-            ty: Type::Atom,
-            kind: ExprKind::Puts(Box::new(rendered), OutputChannel::Stdout, true),
+            ty: print_type,
+            kind: print_kind,
         };
         let clause = CaseClause {
             checks: Vec::new(),
@@ -370,7 +410,37 @@ impl Analyzer<'_> {
                 kind: ExprKind::Block(vec![print, subject()]),
             },
         };
-        Ok(self.case_expression(vec![value], vec![clause], true, MatchFailure::Unreachable))
+        subjects.push(value);
+        Ok(self.case_expression(subjects, vec![clause], true, MatchFailure::Unreachable))
+    }
+
+    fn label_inspection(
+        &mut self,
+        label: &TypedExpr,
+        rendered: TypedExpr,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let label = copy_option_literal(label).expect("inspection label is a literal");
+        let span = label.span.clone();
+        let (ty, kind) = if self.shapes.is_list_domain(label.ty) {
+            (label.ty, label.kind)
+        } else {
+            self.lower_adapter(Adapter::StringChars, vec![label], &span)?
+        };
+        let label = TypedExpr {
+            id: format!("{}.label", rendered.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let separator = TypedExpr {
+            id: format!("{}.label-separator", rendered.id),
+            span: span.clone(),
+            ty: Type::Binary,
+            kind: ExprKind::Binary(b": ".to_vec()),
+        };
+        let id = format!("{}.labeled", rendered.id);
+        let (ty, kind) = self.list_literal(vec![label, separator, rendered], None)?;
+        self.chardata_value(TypedExpr { id, span, ty, kind }, ChardataMode::Io)
     }
 
     fn ordered_map_literal(&self, value: &TypedExpr) -> bool {
@@ -644,7 +714,7 @@ impl Analyzer<'_> {
         let unsupported = || {
             self.reject(
                 "EXN-UNSUPPORTED",
-                "native inspection supports literal limit, printable_limit, pretty, width, base, binaries, charlists, syntax_colors, and sort_maps options",
+                "native inspection supports literal label, limit, printable_limit, pretty, width, base, binaries, charlists, syntax_colors, and sort_maps options",
                 &expression.span,
             )
         };
@@ -662,6 +732,11 @@ impl Analyzer<'_> {
         for item in items {
             let (key, value) = keyword_value(item).ok_or_else(unsupported)?;
             match (key, &value.kind) {
+                ("label", _) => {
+                    let literal = copy_option_literal(value).ok_or_else(unsupported)?;
+                    options.label.get_or_insert_with(|| Rc::new(literal));
+                    continue;
+                }
                 ("base", ExprKind::Atom(value)) => {
                     options.modes.radix = match value.as_str() {
                         "decimal" => InspectRadix::Decimal,

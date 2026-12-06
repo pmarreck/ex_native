@@ -1,6 +1,6 @@
 enum UnicodeFragment<'a> {
     Binary(&'a Binary),
-    Integer(Option<u32>),
+    Integer { point: Option<u32>, negative: bool },
     Invalid,
 }
 
@@ -114,7 +114,7 @@ impl<'a, T> UnicodeCursor<'a, T> {
         let frame = frames
             .next()
             .expect("the cursor is on the first unconverted leaf");
-        let (mut rest, mut tail) = if let UnicodeTail::Current(tail) = frame.tail {
+        let (rest, tail) = if let UnicodeTail::Current(tail) = frame.tail {
             let bytes = replace.unwrap_or_else(|| tail.clone());
             let Some(parent) = frames.next() else {
                 return UnicodeRemainder::Binary(bytes);
@@ -136,7 +136,17 @@ impl<'a, T> UnicodeCursor<'a, T> {
             };
             (rest, frame.remaining_tail())
         };
-        for parent in frames {
+        self.wrap_remainder(rest, tail, frames.len(), improper_leaf)
+    }
+
+    fn wrap_remainder(
+        &self,
+        mut rest: List<RecursiveItem<T>>,
+        mut tail: Option<Binary>,
+        ancestors: usize,
+        improper_leaf: &impl Fn(List<RecursiveItem<T>>, Binary) -> T,
+    ) -> UnicodeRemainder<T> {
+        for parent in self.frames[..ancestors].iter().rev() {
             let item = if let Some(tail) = tail {
                 RecursiveItem::Leaf(improper_leaf(rest, tail))
             } else {
@@ -228,7 +238,7 @@ fn unicode_nested<T>(
                     }
                 }
             }
-            UnicodeFragment::Integer(_) if !pending.is_empty() => {
+            UnicodeFragment::Integer { .. } if !pending.is_empty() => {
                 let rest = unicode_pending_remainder(
                     pending,
                     cursor.remainder(None, &binary_leaf, &improper_leaf),
@@ -236,7 +246,7 @@ fn unicode_nested<T>(
                 );
                 return Ok((encoded, Some(("error", rest))));
             }
-            UnicodeFragment::Integer(point) => {
+            UnicodeFragment::Integer { point, .. } => {
                 let max = if latin1 { 0xff } else { 0x10ffff };
                 let character = point.filter(|&point| point <= max).and_then(char::from_u32);
                 let Some(character) = character else {

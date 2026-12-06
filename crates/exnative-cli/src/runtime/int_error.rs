@@ -76,6 +76,8 @@ enum RuntimeError {
     MapLookup {
         key: String,
         map: String,
+        map_is_valid: bool,
+        explicit: bool,
         payload: Option<Box<MatchExceptionTerm>>,
         hint: Option<(&'static str, Box<[&'static str]>)>,
     },
@@ -110,6 +112,8 @@ enum RuntimeError {
     UnsupportedEtsMatchExpression,
     UnsupportedActorOption(&'static str),
     UnsupportedRuntimeInformation,
+    UnsupportedStacktrace,
+    UnsupportedUnicodeEncoding(&'static str),
     // erlang:error/1 with a reason Elixir does not convert: the inspected
     // term, or the term itself when a catch site needs it.
     Erlang(String),
@@ -355,6 +359,8 @@ impl RuntimeError {
             | Self::UnsupportedEtsMatchExpression
             | Self::UnsupportedActorOption(_)
             | Self::UnsupportedRuntimeInformation
+            | Self::UnsupportedStacktrace
+            | Self::UnsupportedUnicodeEncoding(_)
             | Self::IntegerInvariant
             | Self::AtomWordInvariant
             | Self::Thrown(_)
@@ -626,8 +632,12 @@ impl std::fmt::Display for RuntimeError {
             Self::MapKey { key, map, .. } => {
                 write!(formatter, "** (KeyError) {}", key_error_message_in(&inspect_atom(key), map))
             }
-            Self::MapLookup { key, map, .. } => {
-                write!(formatter, "** (KeyError) {}", key_error_message_in(key, map))
+            Self::MapLookup { key, map, map_is_valid, .. } => {
+                write!(formatter, "** (KeyError) {}", key_error_message_in(key, map))?;
+                if !map_is_valid {
+                    formatter.write_str("\n\nIf you are using the dot syntax, such as map.field, make sure the left-hand side of the dot is a map")?;
+                }
+                Ok(())
             }
             Self::KeyStruct(error) => error.fmt_banner(formatter),
             Self::Exception(exception) => exception.fmt_banner(formatter),
@@ -690,6 +700,8 @@ impl std::fmt::Display for RuntimeError {
             Self::UnsupportedEtsMatchExpression => formatter.write_str("error[EXN-UNSUPPORTED]: ETS match specification expression is outside the supported native subset"),
             Self::UnsupportedActorOption(detail) => write!(formatter, "error[EXN-ACTOR-UNSUPPORTED]: {detail}"),
             Self::UnsupportedRuntimeInformation => formatter.write_str("error[EXN-ERTS-UNSUPPORTED]: system information item has no native adapter"),
+            Self::UnsupportedStacktrace => formatter.write_str("error[EXN-ERTS-UNSUPPORTED]: failure has no native source stacktrace"),
+            Self::UnsupportedUnicodeEncoding(encoding) => write!(formatter, "error[EXN-UNICODE-UNSUPPORTED]: native conversion for :{encoding} is unavailable"),
             Self::Erlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason}"),
             Self::TypedErlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason:?}"),
             Self::ErlangAtom { reason, function } => match Self::normalize_atom(reason, function) {

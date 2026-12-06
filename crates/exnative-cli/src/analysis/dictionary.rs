@@ -228,7 +228,7 @@ impl Analyzer<'_> {
             .chain(self.env.writes.keys())
             .filter_map(|key| match key {
                 EnvKey::Dictionary(key) => Some(key.clone()),
-                EnvKey::Application(..) => None,
+                _ => None,
             })
             .collect();
         let keys_only = matches!(
@@ -356,7 +356,7 @@ impl Analyzer<'_> {
         snapshot
     }
 
-    fn dictionary_layout(&mut self, key: &EnvKey, cell: usize) -> Type {
+    pub(super) fn dictionary_layout(&mut self, key: &EnvKey, cell: usize) -> Type {
         if let Some(&layout) = self.env_layouts.get(key) {
             return layout;
         }
@@ -369,7 +369,12 @@ impl Analyzer<'_> {
         }
     }
 
-    fn dictionary_key_value(&mut self, key: DictionaryKey, span: &Span, id: String) -> TypedExpr {
+    pub(super) fn dictionary_key_value(
+        &mut self,
+        key: DictionaryKey,
+        span: &Span,
+        id: String,
+    ) -> TypedExpr {
         let (ty, kind) = match key {
             DictionaryKey::Atom(atom) => (Type::Atom, ExprKind::Atom(atom)),
             DictionaryKey::Integer(number) => (Type::Integer, ExprKind::Integer(number)),
@@ -397,7 +402,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn dictionary_cell(&mut self, key: EnvKey) -> usize {
+    pub(super) fn dictionary_cell(&mut self, key: EnvKey) -> usize {
         if let Some(&cell) = self.env.index.get(&key) {
             return cell;
         }
@@ -417,7 +422,7 @@ impl Analyzer<'_> {
 }
 
 impl DictionaryKey {
-    fn from_literal(expr: &TypedExpr) -> Option<Self> {
+    pub(super) fn from_literal(expr: &TypedExpr) -> Option<Self> {
         Some(match &expr.kind {
             ExprKind::Atom(name) => Self::Atom(name.clone()),
             ExprKind::Integer(value) => Self::Integer(*value),

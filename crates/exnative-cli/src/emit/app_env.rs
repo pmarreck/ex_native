@@ -36,17 +36,48 @@ pub(super) fn cells<'a>(
     if writer {
         rust.push_str("static EXN_APPLICATION_ENV_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());\n");
     }
+    if program
+        .reachability
+        .adapters
+        .contains_key("exnative_bif.logger_primary_transaction/1")
+    {
+        rust.push_str(
+            "static EXN_LOGGER_PRIMARY_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());\n",
+        );
+    }
     let error = if runtime_errors {
         "RuntimeError"
     } else {
         "std::io::Error"
     };
+    if representation.actor_context
+        && program
+            .application_env
+            .iter()
+            .any(|cell| matches!(cell.name, EnvKey::PersistentTerm(_)))
+    {
+        rust.push_str("static EXN_PERSISTENT_TERM_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());\n");
+    }
     for (index, cell) in program.application_env.iter().enumerate() {
         let layout = type_name(cell.layout, representation);
         match &cell.name {
             EnvKey::Application(app, key) => {
                 writeln!(rust, "// Application environment :{app} :{key}").unwrap();
             }
+            EnvKey::PersistentTerm(key) => {
+                writeln!(rust, "// Persistent term {key:?}").unwrap();
+                super::persistent_term::cell(
+                    index,
+                    &layout,
+                    representation.actor_context,
+                    error,
+                    rust,
+                );
+                continue;
+            }
+            EnvKey::LoggerPrimary => writeln!(rust, "// Logger primary configuration").unwrap(),
+            EnvKey::LoggerModuleLevels => writeln!(rust, "// Logger module levels").unwrap(),
+            EnvKey::LoggerHandlers => writeln!(rust, "// Logger handlers").unwrap(),
             EnvKey::Dictionary(_) if representation.actor_context => continue,
             EnvKey::Dictionary(key) => writeln!(rust, "// Process dictionary {key:?}").unwrap(),
         }
@@ -85,13 +116,14 @@ pub(super) fn cells<'a>(
             String::new()
         };
         if representation.actor_context {
-            let store = if writer { "store" } else { "write" };
+            let coordinated = writer && matches!(cell.name, EnvKey::Application(..));
+            let store = if coordinated { "store" } else { "write" };
             writeln!(
                 rust,
                 "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    let mut _cell = EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner());\n    if _cell.is_none() {{ *_cell = Some(exn_env_initial_{index}()?); }}\n    Ok(_cell.clone().flatten())\n}}\nfn exn_env_{store}_{index}(value: Option<{layout}>, _persistent: bool) {{\n    {persist_write}*EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(value);\n}}\n"
             )
             .unwrap();
-            if writer {
+            if coordinated {
                 write!(
                     rust,
                     "fn exn_env_write_{index}(value: Option<{layout}>, persistent: bool) {{ "

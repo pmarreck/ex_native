@@ -67,6 +67,66 @@ impl Analyzer<'_> {
         ))
     }
 
+    pub(super) fn lower_function_exported(
+        &mut self,
+        arguments: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let [module, name, arity] = arguments.as_slice() else {
+            unreachable!("resolved function_exported arity")
+        };
+        let invalid = self.invalid_capture_argument(module, Type::Atom)
+            || self.invalid_capture_argument(name, Type::Atom)
+            || self.invalid_capture_argument(arity, Type::Integer)
+            || matches!(arity.kind, ExprKind::LargeInteger(_));
+        let (ty, kind) = if invalid {
+            self.bad_capture_argument(span)?
+        } else {
+            let unresolved = |part, span| {
+                self.reject(
+                    "EXN-TYPE-UNRESOLVED",
+                    format!("native function_exported/3 requires a statically resolved {part}"),
+                    span,
+                )
+            };
+            let arity = self
+                .capture_arity(arity)
+                .ok_or_else(|| unresolved("arity", &arity.span))?;
+            // The supported BEAM targets use 60-bit signed immediate integers.
+            const SMALL_LIMIT: i64 = 1 << 59;
+            if !(-SMALL_LIMIT..SMALL_LIMIT).contains(&arity) {
+                self.bad_capture_argument(span)?
+            } else {
+                let module = self
+                    .literal_module(module)
+                    .ok_or_else(|| unresolved("module", &module.span))?;
+                let name = self
+                    .literal_module(name)
+                    .ok_or_else(|| unresolved("function", &name.span))?;
+                let exported = u8::try_from(arity).is_ok_and(|arity| {
+                    let id = FunctionId::new(
+                        module.strip_prefix("Elixir.").unwrap_or(&module),
+                        &name,
+                        usize::from(arity),
+                    );
+                    self.definitions.get(&id).is_some_and(|def| def.public)
+                        || (module == "erlang" && Adapter::from_call(&id).is_some())
+                });
+                (Type::Atom, ExprKind::Atom(exported.to_string()))
+            }
+        };
+        let result = TypedExpr {
+            id: format!("{}.is_exported", arity.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        Ok((
+            ty,
+            ExprKind::Block(arguments.into_iter().chain([result]).collect()),
+        ))
+    }
+
     fn invalid_capture_argument(&self, argument: &TypedExpr, domain: Type) -> bool {
         !self.shapes.alternatives(&argument.ty).contains(&domain)
     }

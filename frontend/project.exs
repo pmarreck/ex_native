@@ -131,8 +131,9 @@ defmodule ExNative.Frontend.Project do
       for dependency <- Mix.Dep.cached(), dependency.app not in roots,
         do: {dependency.app, Mix.Dep.load_paths(dependency)}
     applications = root_paths ++ dependency_paths
-    app_names = Enum.uniq(Keyword.keys(Stdlib.bootstrap_application_env()) ++ Keyword.keys(applications))
     application_specs = application_specs(applications)
+    bundled = Enum.map(application_specs, &elem(&1, 0))
+    app_names = Enum.uniq(Keyword.keys(Stdlib.bootstrap_application_env()) ++ Keyword.keys(applications) ++ bundled)
 
     loaded =
       for {app, paths} <- applications,
@@ -208,8 +209,10 @@ defmodule ExNative.Frontend.Project do
   defp application_specs(applications) do
     files =
       applications
-      |> Enum.flat_map(fn {_app, paths} -> paths end)
-      |> Enum.flat_map(&Path.wildcard(Path.join(&1, "*.app")))
+      |> Enum.flat_map(fn {_app, paths} ->
+        Enum.flat_map(paths, &Path.wildcard(Path.join(&1, "*.app")))
+      end)
+      |> Kernel.++(pinned_application_resources(applications))
       |> Enum.uniq()
 
     for file <- files,
@@ -224,6 +227,15 @@ defmodule ExNative.Frontend.Project do
       {app, file, Keyword.get(properties, :applications, []), Keyword.get(properties, :mod),
        metadata, Keyword.get(properties, :env, [])}
     end
+  end
+
+  defp pinned_application_resources(applications) do
+    # Mix can list Logger as an application dependency without a Mix.Dep.
+    # Capture its resource before separately resolving any reachable code.
+    for app <- [:logger],
+        not Keyword.has_key?(applications, app),
+        path when is_list(path) <- [:code.lib_dir(app, :ebin)],
+        do: Path.join(List.to_string(path), Atom.to_string(app) <> ".app")
   end
 
   # The module that evaluates config/runtime.exs, compiled as part of the

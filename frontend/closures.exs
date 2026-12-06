@@ -18,6 +18,8 @@ defmodule ExNative.Frontend.Closures do
         lifted = assign_origins(lifted, origins, function.implementation, slots, tags)
         {lifted, replays} = resolve_replayed_origins(lifted, origins, function.module_atom, state.replays)
         lifted = lifted ++ Enum.map(for_reducers, &Map.drop(&1, [:for_reducer, :origin_site]))
+        lifted = if Map.get(function, :native_helper, false),
+          do: Enum.map(lifted, &Map.put(&1, :native_helper, true)), else: lifted
         {%{function | implementation: implementation}, %{state | lifted: lifted ++ previous, replays: replays}}
       end)
 

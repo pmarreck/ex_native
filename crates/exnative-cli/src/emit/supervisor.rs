@@ -1,10 +1,10 @@
 use super::{
-    Mapping, Representation, actor_exit_reason, coerce, down_message, emit_protected, exit_message,
-    expression, monitor_message_matches, tuple_exit_status,
+    Mapping, Representation, actor_exit_reason, application, coerce, down_message, emit_protected,
+    exit_message, expression, monitor_message_matches, tuple_exit_status,
 };
 use crate::analysis::{
-    ChildRestart, ChildShutdown, FunctionId, SupervisorChild, SupervisorPlan, SupervisorStrategy,
-    Type,
+    ApplicationStateCase, ChildRestart, ChildShutdown, FunctionId, SupervisorChild, SupervisorPlan,
+    SupervisorStrategy, Type,
 };
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
@@ -39,7 +39,15 @@ pub(super) fn start<'a>(
         SupervisorStrategy::RestForOne => "RestForOne",
     };
     let signals = signals(plan.exit_message, plan.down_message, representation);
-    write!(rust, "]; let _settings = supervisor::Options {{ strategy: supervisor::Strategy::{strategy}, max_restarts: {}, max_seconds: {} }}; let _signals = {signals}; ", plan.max_restarts, plan.max_seconds).unwrap();
+    rust.push_str("]; let _name = ");
+    if let Some(name) = &plan.name {
+        rust.push_str("Some(");
+        expression(name, indices, rust, line, mappings, representation);
+        rust.push(')');
+    } else {
+        rust.push_str("None");
+    }
+    write!(rust, "; let _settings = supervisor::Options {{ name: _name, strategy: supervisor::Strategy::{strategy}, max_restarts: {}, max_seconds: {} }}; let _signals = {signals}; ", plan.max_restarts, plan.max_seconds).unwrap();
 
     let success = coerce(
         "crate::ExnShared::new((\"ok\", pid))",
@@ -56,16 +64,47 @@ pub(super) fn start<'a>(
     let Some(Shape::Tuple(detail)) = shapes.get(shutdown[1]) else {
         unreachable!()
     };
-    let reason = startup_error_reason("failure.reason.0", detail[2], representation);
+    let reason = startup_error_reason("reason.0", detail[2], representation);
     let failure = coerce(
         &format!(
-            "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"shutdown\", crate::ExnShared::new((\"failed_to_start_child\", failure.id, {reason}))))))"
+            "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"shutdown\", crate::ExnShared::new((\"failed_to_start_child\", id, {reason}))))))"
         ),
         plan.failure,
         result,
         shapes,
     );
-    write!(rust, "match supervisor::start_link(_actor, _children, _settings, _signals).await? {{ Ok(pid) => {success}, Err(failure) => {failure} }} }}").unwrap();
+    let taken = already_started(plan, result, representation);
+    write!(rust, "match supervisor::start_link(_actor, _children, _settings, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
+}
+
+fn already_started(
+    plan: &SupervisorPlan,
+    result: Type,
+    representation: Representation<'_>,
+) -> String {
+    let Some(taken) = plan.already_started else {
+        return "unreachable!(\"unnamed supervisors have no registration conflict\")".into();
+    };
+    let shapes = representation.shapes;
+    let Some(Shape::Tuple(fields)) = shapes.get(taken) else {
+        unreachable!()
+    };
+    let Some(Shape::Tuple(reason)) = shapes.get(fields[1]) else {
+        unreachable!()
+    };
+    let Some(Shape::Tuple(success)) = shapes.get(plan.success) else {
+        unreachable!()
+    };
+    let pid = coerce("pid", success[1], reason[1], shapes);
+    let undefined = coerce("\"undefined\"", Type::Atom, reason[1], shapes);
+    coerce(
+        &format!(
+            "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"already_started\", match owner {{ Some(pid) => {pid}, None => {undefined} }}))))"
+        ),
+        taken,
+        result,
+        shapes,
+    )
 }
 
 pub(super) fn signals(
@@ -90,14 +129,15 @@ pub(super) fn signals(
     )
 }
 
-pub(super) enum FactoryKind {
+#[derive(Clone, Copy)]
+pub(super) enum FactoryKind<'a> {
     Supervisor,
-    Application,
+    Application(&'a [ApplicationStateCase]),
 }
 
 pub(super) fn emit_child<'a>(
     child: &'a SupervisorChild,
-    factory: FactoryKind,
+    factory: FactoryKind<'a>,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
@@ -123,13 +163,17 @@ pub(super) fn emit_child<'a>(
     for index in 0..child.arguments.len() {
         write!(rust, "let _start_arg{index} = _child_arg{index}.clone(); ").unwrap();
     }
-    rust.push_str("Box::pin(async move { match ");
+    rust.push_str("Box::pin(async move { ");
+    if let FactoryKind::Application(states) = factory {
+        application::emit_shutdown(states, indices, rust, line, mappings, representation);
+    }
+    rust.push_str("match ");
     emit_protected(&child.start, indices, rust, line, mappings, representation);
-    let mut decoded = startup_result("_value", child.start.ty, representation);
+    let mut decoded = startup_result("_value", child.start.ty, factory, representation);
     let raised = actor_exit_reason("_error", representation);
     let error = match factory {
         FactoryKind::Supervisor => raised,
-        FactoryKind::Application => {
+        FactoryKind::Application(_) => {
             decoded = format!("({decoded}).map_err(application::StartError::rejected)");
             format!("application::StartError {{ reason: {raised}, exited: true }}")
         }
@@ -169,7 +213,12 @@ pub(super) fn startup_error_reason(
     branches
 }
 
-fn startup_result(value: &str, ty: Type, representation: Representation<'_>) -> String {
+fn startup_result(
+    value: &str,
+    ty: Type,
+    factory: FactoryKind<'_>,
+    representation: Representation<'_>,
+) -> String {
     let invalid = "Err(<ActorExitReason as actor_runtime::ExitReason>::atom(\"bad_child_start\"))";
     let shapes = representation.shapes;
     match (ty, shapes.get(ty)) {
@@ -177,7 +226,7 @@ fn startup_result(value: &str, ty: Type, representation: Representation<'_>) -> 
         (Type::Shape(id), Some(Shape::Union(members))) => {
             let mut branches = format!("match {value} {{ ");
             for (index, &ty) in members.iter().enumerate() {
-                let member = startup_result("member", ty, representation);
+                let member = startup_result("member", ty, factory, representation);
                 write!(branches, "Shape{id}::V{index}(member) => {member}, ").unwrap();
             }
             branches.push('}');
@@ -186,7 +235,13 @@ fn startup_result(value: &str, ty: Type, representation: Representation<'_>) -> 
         (_, Some(Shape::Tuple(fields)))
             if matches!(shapes.get(fields[1]), Some(Shape::ActorPid)) =>
         {
-            format!("if {value}.0 == \"ok\" {{ Ok(Some({value}.1)) }} else {{ {invalid} }}")
+            let started = match factory {
+                FactoryKind::Supervisor => format!("{value}.1"),
+                FactoryKind::Application(states) => {
+                    application::started_tree(value, fields.get(2).copied(), states, representation)
+                }
+            };
+            format!("if {value}.0 == \"ok\" {{ Ok(Some({started})) }} else {{ {invalid} }}")
         }
         (_, Some(Shape::Tuple(fields))) => {
             let reason = coerce(

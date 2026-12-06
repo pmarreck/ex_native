@@ -232,6 +232,8 @@ impl Proof<'_> {
             }
             ExprKind::SupervisorStart(_)
             | ExprKind::ApplicationStart(_)
+            | ExprKind::ApplicationStop { .. }
+            | ExprKind::ApplicationProcessOwner { .. }
             | ExprKind::GenServerStart(_)
             | ExprKind::GenServerRequest(_)
             | ExprKind::GenServerReply(_) => {
@@ -644,6 +646,8 @@ impl Proof<'_> {
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)
             | ExprKind::ListEndpoint { .. }
+            | ExprKind::PersistentTermSnapshot(_)
+            | ExprKind::LoggerPrimaryTransaction(_)
             | ExprKind::EnvRead { .. }
             | ExprKind::EnvWrite { .. }
             | ExprKind::EnvBatchWrite { .. }
@@ -701,6 +705,7 @@ impl Proof<'_> {
             | ExprKind::ListMyersInput(_)
             | ExprKind::TryValue
             | ExprKind::TryReason
+            | ExprKind::TryStacktrace { .. }
             | ExprKind::Bitstring { .. }
             | ExprKind::Atom(_)
             | ExprKind::Float(_)
@@ -715,6 +720,7 @@ impl Proof<'_> {
             | ExprKind::CollectorValue(_)
             | ExprKind::ForTakeResult
             | ExprKind::BitOffset(_)
+            | ExprKind::PersistentTermErase(_)
             | ExprKind::EnvValue
             | ExprKind::Argv => Ok(None),
             ExprKind::BadArity {
@@ -780,7 +786,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::ActorSelf
-            | ExprKind::ActorGroupLeader
+            | ExprKind::ActorGroupLeader { .. }
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)
             | ExprKind::UniqueInteger(None)

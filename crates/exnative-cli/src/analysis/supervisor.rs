@@ -33,6 +33,7 @@ pub struct SupervisorChild {
 
 pub struct SupervisorPlan {
     pub children: Vec<SupervisorChild>,
+    pub name: Option<TypedExpr>,
     pub strategy: SupervisorStrategy,
     pub max_restarts: usize,
     pub max_seconds: u64,
@@ -41,6 +42,7 @@ pub struct SupervisorPlan {
     pub start_errors: BTreeSet<Type>,
     pub success: Type,
     pub failure: Type,
+    pub already_started: Option<Type>,
 }
 
 impl Analyzer<'_> {
@@ -50,30 +52,34 @@ impl Analyzer<'_> {
         options: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let invalid = |text: &'static str, span| self.reject("EXN-SUPERVISOR", text, span);
-        let ExprKind::List { items, tail: None } = &options.kind else {
+        let ExprKind::List { items, tail: None } = options.kind else {
             return Err(invalid(
                 "supervision options must be a literal keyword list",
                 &options.span,
             ));
         };
         let mut strategy = None;
+        let mut registered_name = None;
         let mut max_restarts = 3;
         let mut max_seconds = 5;
         let mut names = BTreeSet::new();
         for item in items {
-            let ExprKind::Tuple(fields) = &item.kind else {
+            let ExprKind::Tuple(fields) = item.kind else {
                 return Err(invalid("expected a supervisor option", &item.span));
             };
-            let [key, value] = fields.as_slice() else {
+            let Ok([key, value]) = <[TypedExpr; 2]>::try_from(fields) else {
                 return Err(invalid("expected a supervisor option pair", &item.span));
             };
-            let ExprKind::Atom(name) = &key.kind else {
+            let ExprKind::Atom(name) = key.kind else {
                 return Err(invalid("supervisor option names must be atoms", &key.span));
             };
-            if !names.insert(name) {
+            if !names.insert(name.clone()) {
                 return Err(invalid("duplicate supervisor option", &key.span));
             }
             match (name.as_str(), &value.kind) {
+                ("name", _) if value.ty == Type::Atom => {
+                    registered_name = Some(value);
+                }
                 ("strategy", ExprKind::Atom(name)) => {
                     strategy = match name.as_str() {
                         "one_for_one" => Some(SupervisorStrategy::OneForOne),
@@ -128,12 +134,21 @@ impl Analyzer<'_> {
         let shutdown = self.shapes.tuple(vec![Type::Atom, detail]);
         let failure = self.shapes.tuple(vec![Type::Atom, shutdown]);
         let success = self.shapes.tuple(vec![Type::Atom, pid]);
+        let already_started = registered_name.as_ref().map(|_| {
+            let owner = self.shapes.union([Type::Atom, pid]);
+            let reason = self.shapes.tuple(vec![Type::Atom, owner]);
+            self.shapes.tuple(vec![Type::Atom, reason])
+        });
         self.record_capability("supervisor", "Supervisor.start_link/2");
         Ok((
-            self.shapes
-                .union_with_tags([(success, Some("ok")), (failure, Some("error"))]),
+            self.shapes.union_with_tags(
+                [(success, Some("ok")), (failure, Some("error"))]
+                    .into_iter()
+                    .chain(already_started.map(|ty| (ty, Some("error")))),
+            ),
             ExprKind::SupervisorStart(Box::new(SupervisorPlan {
                 children: specifications,
+                name: registered_name,
                 strategy,
                 max_restarts,
                 max_seconds,
@@ -142,6 +157,7 @@ impl Analyzer<'_> {
                 start_errors,
                 success,
                 failure,
+                already_started,
             })),
         ))
     }

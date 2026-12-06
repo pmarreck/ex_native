@@ -268,7 +268,7 @@ pub(super) fn run<'a>(
                 representation,
             );
             let checked = callback_result(
-                callback.invocation.ty,
+                (callback.invocation.ty, callback.invocation.ty),
                 "value",
                 state,
                 is_call,
@@ -352,7 +352,7 @@ fn emit_event<'a>(
         .as_ref()
         .and_then(|actions| actions.continuation);
     let checked = callback_result(
-        event.invocation.ty,
+        (event.invocation.ty, event.invocation.ty),
         "value",
         plan.state.expect("event runs in an initialized server"),
         false,
@@ -393,7 +393,7 @@ fn callback_next(
 }
 
 fn callback_result(
-    returned: Type,
+    (result, returned): (Type, Type),
     value: &str,
     state: Type,
     is_call: bool,
@@ -403,10 +403,11 @@ fn callback_result(
 ) -> String {
     let shapes = representation.shapes;
     if let (Type::Shape(id), Some(Shape::Union(members))) = (returned, shapes.get(returned)) {
+        // The complete result retains the possible callback tags for each variant.
         let mut cases = format!("match {value} {{ ");
         for (index, &member) in members.iter().enumerate() {
             let decoded = callback_result(
-                member,
+                (result, member),
                 "member",
                 state,
                 is_call,
@@ -432,7 +433,7 @@ fn callback_result(
     };
     let tagged = |wanted| {
         tag.is_none_or(|known| known == wanted)
-            && shapes.may_have_tuple_tag(returned, returned, wanted)
+            && shapes.may_have_tuple_tag(result, returned, wanted)
     };
     let mut branches = format!("match {value}.0 {{ ");
     if is_call

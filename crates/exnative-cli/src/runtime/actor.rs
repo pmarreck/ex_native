@@ -90,6 +90,9 @@ impl ApplicationMode {
 const ROOT_PROCESS: u64 = 1;
 #[cfg(feature = "actor-group-leader")]
 const STANDARD_GROUP_LEADER: u64 = 0;
+// The process allocator rejects its last value before it can issue it.
+#[cfg(feature = "actor-kernel-group-leader")]
+const KERNEL_GROUP_LEADER: u64 = u64::MAX;
 
 fn parse_worker_count(name: &str, value: &OsStr) -> io::Result<NonZeroUsize> {
     value
@@ -288,25 +291,34 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
             names: BTreeMap::new(),
             monitors: BTreeMap::new(),
             application_failure: None,
+            #[cfg(feature = "actor-application-groups")]
+            application_groups: BTreeMap::new(),
             #[cfg(feature = "actor-timers")]
             timers: ActorTimers::new(),
             #[cfg(feature = "actor-ets")]
             tables: ActorTables::new(),
         }),
         completed: Notify::new(),
+        #[cfg(feature = "actor-application-groups")]
+        application_group_changed: Notify::new(),
     });
     let root = Actor::new(system.clone())?;
     #[cfg(feature = "actor-group-leader")]
-    let _standard_group = {
-        let service = Actor::<M, R, D>::with_id(system.clone(), STANDARD_GROUP_LEADER);
+    let _group_leaders = [
+        STANDARD_GROUP_LEADER,
+        #[cfg(feature = "actor-kernel-group-leader")]
+        KERNEL_GROUP_LEADER,
+    ]
+    .map(|id| {
+        let service = Actor::<M, R, D>::with_id(system.clone(), id);
         system
             .tasks
             .lock()
             .unwrap()
             .endpoints
-            .insert(STANDARD_GROUP_LEADER, service.record());
+            .insert(id, service.record());
         service
-    };
+    });
     let process = root.completion(false);
     system
         .tasks
@@ -384,6 +396,8 @@ struct ActorSystem<M, R: ExitReason> {
     aliases: Arc<Mutex<AliasRegistry<M>>>,
     tasks: Mutex<ActorTasks<M, R>>,
     completed: Notify,
+    #[cfg(feature = "actor-application-groups")]
+    application_group_changed: Notify,
 }
 
 struct ActorTasks<M, R: ExitReason> {
@@ -393,6 +407,8 @@ struct ActorTasks<M, R: ExitReason> {
     names: BTreeMap<&'static str, ActorId>,
     monitors: BTreeMap<u64, Monitor<M, R>>,
     application_failure: Option<(&'static str, &'static str, R)>,
+    #[cfg(feature = "actor-application-groups")]
+    application_groups: BTreeMap<u64, application_group::Group>,
     #[cfg(feature = "actor-timers")]
     timers: ActorTimers<M>,
     #[cfg(feature = "actor-ets")]
@@ -784,6 +800,14 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             .expect("a running process has a group leader")
     }
 
+    #[cfg(feature = "actor-kernel-group-leader")]
+    pub fn kernel_group_leader(&self) -> ActorId {
+        ActorId {
+            runtime: self.system.identity,
+            process: KERNEL_GROUP_LEADER,
+        }
+    }
+
     #[cfg(feature = "actor-group-leader")]
     pub fn process_group_leader(&self, pid: ActorId) -> Option<ActorId> {
         if pid.runtime != self.system.identity {
@@ -798,7 +822,12 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
 
     #[cfg(feature = "actor-group-leader")]
     pub fn is_standard_io(&self, pid: ActorId) -> bool {
-        pid.runtime == self.system.identity && pid.process == STANDARD_GROUP_LEADER
+        let leaders = [
+            STANDARD_GROUP_LEADER,
+            #[cfg(feature = "actor-kernel-group-leader")]
+            KERNEL_GROUP_LEADER,
+        ];
+        pid.runtime == self.system.identity && leaders.contains(&pid.process)
     }
 
     #[cfg(feature = "actor-group-leader")]
@@ -807,10 +836,24 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             return false;
         }
         let mut tasks = self.system.tasks.lock().unwrap();
+        #[cfg(feature = "actor-application-groups")]
+        if tasks
+            .application_groups
+            .get(&leader.process)
+            .is_some_and(application_group::Group::is_closing)
+        {
+            return false;
+        }
         let Some(record) = tasks.endpoints.get_mut(&target.process) else {
             return false;
         };
+        #[cfg(feature = "actor-application-groups")]
+        let previous = record.group_leader;
         record.group_leader = leader;
+        #[cfg(feature = "actor-application-groups")]
+        if previous != leader && tasks.application_groups.contains_key(&previous.process) {
+            self.system.application_group_changed.notify_waiters();
+        }
         true
     }
 
@@ -1133,6 +1176,10 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
         process.raw_files.close_all();
         if let Some(name) = process.name {
             tasks.names.remove(name);
+        }
+        #[cfg(feature = "actor-application-groups")]
+        if tasks.departed_application_group(pid, process.group_leader) {
+            self.system.application_group_changed.notify_waiters();
         }
         for id in process.watching {
             tasks.remove_monitor(id);
