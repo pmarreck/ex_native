@@ -546,3 +546,17 @@ cheap reversal of unique lists, but prepending onto a shared tail that is not
 at the buffer's growth end needs a new chunk, and every list operation pays a
 representation check. Like the map representation experiments, it needs matched
 benchmarks across workloads before adoption.
+
+## Collecting unreferenced runtime atoms (owner question, 2026-12-06)
+
+BEAM never frees atoms, so `String.to_atom/1` on untrusted input can exhaust the
+1,048,576-atom table and stop the node. An LRU window over the table would be
+unsafe: evicting a referenced atom breaks identity or leaves a dangling name.
+The sound alternative keeps compile-time atoms static and reference-counts
+atoms created at run time, with weak entries in the intern table. Interning
+still gives one live allocation per name, so equality remains a pointer
+comparison; a dead entry is swept, and only live atoms count against the limit.
+Observable differences: `to_existing_atom` fails for a runtime atom after its
+last reference is gone, and `:erlang.system_info(:atom_count)` reports live
+atoms. The cost is an atomic increment when a dynamic atom is copied, which
+needs matched benchmarks on atom-heavy workloads.

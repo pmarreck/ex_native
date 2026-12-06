@@ -48,6 +48,12 @@ error[EXN-CONFIG-MODULE]: configuration names module MyApp.Handler
   See docs/decisions/0011-closed-world-modules.md.
 ```
 
+Existing atoms follow the same closed world: the runtime atom table starts with
+the atoms of every module the compiler receives, so `String.to_existing_atom/1`
+succeeds for any atom an embedded BEAM release would know (owner, 2026-12-06).
+This decision replaces the current seed, which holds only atoms from reached
+code; its implementation is open work in PLAN.md.
+
 Status (2026-12-05): runtime dispatch among compiled modules is implemented
 and tested (`tests/stdlib/native/static_apply.ex`,
 `tests/project/dynamic-module-apply/fixture.ex`). The build-time check for
