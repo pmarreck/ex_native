@@ -54,7 +54,11 @@ is replaced:
   is logged for review in [decided-out-of-scope.md](../decided-out-of-scope.md).
 - **Reading source.** Elixir's and OTP's source may be read for
   optimization ideas. Behavior is taken from documentation and test
-  suites.
+  suites. For ExNative's own parser (owner direction, 2026-12-06), Elixir's
+  tokenizer and parser source may also serve as a specification: establish
+  what each piece is trying to do, then rebuild that intent in Rust rather
+  than translating its logic. The fixtures and expected results of Elixir's
+  parser tests are a specification too.
 - **Dead code stays out.** Reachability decides what is compiled, as now,
   so a program carries only the library code it can call.
 - **Shared libraries were considered and rejected.** A prebuilt

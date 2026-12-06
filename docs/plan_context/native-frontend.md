@@ -25,10 +25,17 @@ it.
    check compares our parser's output with the recording and reports each
    mismatch by file, line, and first differing node. Pinned Elixir runs only
    in tests and never ships.
-2. **Tokenizer and parser.** Reproduce those trees exactly, including the
-   metadata that macros can observe. Behavior comes from Elixir's syntax
-   documentation, its test suites, and the oracle. Elixir's parser source may
-   be read for optimization ideas only, as decision 0010 requires.
+2. **Tokenizer and parser.** Reproduce those trees exactly in both option
+   sets: plain (line numbers only) and detailed (columns and token metadata
+   such as `closing`, `do`, `end` and `end_of_expression`), which the current
+   frontend uses and macros can observe. Behavior comes from Elixir's syntax
+   documentation, its test suites, and the oracle. Under the owner direction
+   of 2026-12-06 recorded in decision 0010, Elixir's tokenizer and parser
+   source may serve as a specification of intent, rebuilt rather than
+   translated, and the snippets and expected trees of Elixir's parser tests
+   (`kernel/parser_test.exs`, `kernel/string_tokenizer_test.exs`, the Erlang
+   `tokenizer_test.erl`, and the `string_to_quoted` tests in `code_test.exs`) are a specification and a
+   second, snippet-level corpus for the oracle.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
