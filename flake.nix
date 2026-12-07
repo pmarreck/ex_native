@@ -7717,8 +7717,10 @@
       # of four, five and six core tokens drawn from a fixed seed with a joiner
       # chosen at each gap; every sequence of two tokens from the full
       # vocabulary with each joiner; every pair of operators (grid); every
-      # operator and reserved word as a name (spellings); and 200,000
-      # sequences of three tokens from the full vocabulary.
+      # operator and reserved word as a name (spellings); 200,000 sequences of
+      # three tokens from the full vocabulary; and every sequence of three
+      # tokens from the full vocabulary with each joiner (6,899,904). Each run
+      # is one bundle file rather than a file per input.
       parserEnumerationRuns = [
         "2space sequences core 2 space" "2none sequences core 2 none" "2newline sequences core 2 newline"
         "3space sequences core 3 space" "3none sequences core 3 none" "3newline sequences core 3 newline"
@@ -7728,8 +7730,11 @@
         "full2newline sequences full 2 newline"
         "grid grid" "spellings spellings"
         "full3-sampled sequences full 3 mixed 200000 1"
+        "full3space sequences full 3 space" "full3none sequences full 3 none"
+        "full3newline sequences full 3 newline"
       ];
-      # Writes run "$1" (mode "$2", its arguments after) to $TMPDIR/$1.
+      # Writes run "$1" (mode "$2", its arguments after) to the bundle
+      # $TMPDIR/$1.bundle.
       parserEnumerationGenerate = ''
         generate() {
           local run=$1 mode=$2
@@ -7739,8 +7744,8 @@
               local name=$1
               shift
               elixir ${./tests/parser/enumerate.exs} sequences ${parserVocabulary}/vocabulary.etf \
-                "$name" "$TMPDIR/$run" "$@" ;;
-            *) elixir ${./tests/parser/enumerate.exs} "$mode" ${parserVocabulary}/vocabulary.etf "$TMPDIR/$run" ;;
+                "$name" "$TMPDIR/$run.bundle" "$@" ;;
+            *) elixir ${./tests/parser/enumerate.exs} "$mode" ${parserVocabulary}/vocabulary.etf "$TMPDIR/$run.bundle" ;;
           esac
         }
         runs=( ${pkgs.lib.concatMapStringsSep " " pkgs.lib.escapeShellArg parserEnumerationRuns} )
@@ -7758,8 +7763,8 @@
           read -r -a args <<< "$spec"
           run=''${args[0]}
           generate "''${args[@]}"
-          elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run"
-          rm -rf "$TMPDIR/$run"
+          elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run.bundle"
+          rm -f "$TMPDIR/$run.bundle"
         done
       '';
       # The parser on every enumerated input, in both option sets: a tree
@@ -7777,11 +7782,11 @@
           generate "''${args[@]}"
           for set in tokens plain; do
             parser-compare --frames ${parserEnumerationOracle}/$run/$set.frames \
-              --set "$set" --require-accepted enum="$TMPDIR/$run" \
+              --set "$set" --require-accepted enum="$TMPDIR/$run.bundle" \
               | sed "s/^/$run $set: /" | tee -a "$out"
             test "''${PIPESTATUS[0]}" = 0
           done
-          rm -rf "$TMPDIR/$run"
+          rm -f "$TMPDIR/$run.bundle"
         done
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {

@@ -37,7 +37,11 @@
 # writes every operator and reserved word as a name: captured, called after
 # a `.`, as an atom, as a keyword key and called with parentheses.
 #
-# The output depends only on the arguments.
+# An OUT ending in `.bundle` is one file instead of a directory: for each
+# input, a u32 length and the relative path it would have as a file
+# (`0/0.exs`), then a u32 length and its text, lengths big-endian, which
+# tests/parser/oracle.exs and parser-compare read as a corpus. The output
+# depends only on the arguments.
 
 defmodule Enumerate do
   # The core vocabulary, which the check enumerates to three tokens.
@@ -289,6 +293,24 @@ defmodule Enumerate do
   end
 
   defp write(out, texts) do
+    if String.ends_with?(out, ".bundle"), do: write_bundle(out, texts), else: write_files(out, texts)
+  end
+
+  defp write_bundle(out, texts) do
+    File.mkdir_p!(Path.dirname(out))
+
+    File.open!(out, [:write, :binary, :raw, :delayed_write], fn device ->
+      texts
+      |> Stream.with_index()
+      |> Enum.each(fn {text, index} ->
+        path = "#{div(index, 4000)}/#{index}.exs"
+        content = text <> "\n"
+        :ok = :file.write(device, [<<byte_size(path)::32>>, path, <<byte_size(content)::32>>, content])
+      end)
+    end)
+  end
+
+  defp write_files(out, texts) do
     texts
     |> Stream.with_index()
     |> Enum.each(fn {text, index} ->

@@ -2,7 +2,13 @@
 //!
 //!   parser-compare --frames FILE --set tokens|plain [--matching FILE]
 //!                  [--write-matching FILE] [--context N] [--list-unsupported]
-//!                  [--require-accepted] NAME=DIR...
+//!                  [--require-accepted] NAME=DIR|NAME=FILE.bundle...
+//!
+//! A corpus is a directory, or a bundle (a name ending in `.bundle`): one
+//! file of records as tests/parser/enumerate.exs writes them, each a u32
+//! length and the relative path the input would have as a file, then a u32
+//! length and its text, lengths big-endian. Every record of a bundle must
+//! have a frame.
 //!
 //! `--context N` also prints, for each wrong tree, both subtrees N levels
 //! above the first difference, and `--list-unsupported` prints each file the
@@ -23,7 +29,7 @@ use exnative_syntax::parse::{
 };
 use exnative_syntax::term::Term;
 use exnative_syntax::{etf, frames};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::ExitCode;
 
 struct Arguments {
@@ -91,6 +97,36 @@ fn arguments() -> Result<Arguments, String> {
     })
 }
 
+/// A corpus's inputs: files under a directory, or a bundle's records.
+enum Corpus {
+    Dir(String),
+    Bundle(HashMap<String, Vec<u8>>),
+}
+
+/// The records of the bundle at `path`, by relative path.
+fn read_bundle(path: &str) -> Result<HashMap<String, Vec<u8>>, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+    let mut records = HashMap::new();
+    let mut at = 0usize;
+    let field = |at: &mut usize| -> Result<Vec<u8>, String> {
+        let malformed = || format!("{path}: a bundle ends inside a record");
+        let size = bytes.get(*at..*at + 4).ok_or_else(malformed)?;
+        let size = u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize;
+        let value = bytes.get(*at + 4..*at + 4 + size).ok_or_else(malformed)?;
+        *at += 4 + size;
+        Ok(value.to_vec())
+    };
+    while at < bytes.len() {
+        let name = String::from_utf8(field(&mut at)?)
+            .map_err(|_| format!("{path}: a record path that is not UTF-8"))?;
+        let text = field(&mut at)?;
+        if records.insert(name.clone(), text).is_some() {
+            return Err(format!("{path}: {name} appears twice"));
+        }
+    }
+    Ok(records)
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(true) => ExitCode::SUCCESS,
@@ -104,6 +140,16 @@ fn main() -> ExitCode {
 
 fn run() -> Result<bool, String> {
     let args = arguments()?;
+    let mut corpora = BTreeMap::new();
+    for (name, location) in &args.corpora {
+        let corpus = match location.ends_with(".bundle") {
+            true => Corpus::Bundle(read_bundle(location)?),
+            false => Corpus::Dir(location.clone()),
+        };
+        corpora.insert(name.clone(), corpus);
+    }
+    // How many frames each corpus has, which must cover a bundle.
+    let mut framed: BTreeMap<String, usize> = BTreeMap::new();
     let bytes = std::fs::read(&args.frames).map_err(|error| format!("{}: {error}", args.frames))?;
     let recorded = frames::read(&bytes)?;
     let mut ok = true;
@@ -114,6 +160,9 @@ fn run() -> Result<bool, String> {
     // Files Elixir parses that the parser reports as unsupported.
     let mut unparsed = Vec::new();
     for frame in &recorded {
+        if let Some((corpus, _)) = frame.name.split_once('/') {
+            *framed.entry(corpus.to_owned()).or_default() += 1;
+        }
         let expected = etf::decode(&frame.payload).map_err(|error| {
             format!(
                 "{}: recorded payload does not decode: {error:?}",
@@ -134,12 +183,17 @@ fn run() -> Result<bool, String> {
             .name
             .split_once('/')
             .ok_or_else(|| format!("frame name {} has no corpus", frame.name))?;
-        let dir = args
-            .corpora
-            .get(corpus)
-            .ok_or_else(|| format!("no directory given for corpus {corpus}"))?;
-        let path = format!("{dir}/{relative}");
-        let source = std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?;
+        let source = match corpora.get(corpus) {
+            Some(Corpus::Dir(dir)) => {
+                let path = format!("{dir}/{relative}");
+                std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?
+            }
+            Some(Corpus::Bundle(records)) => records
+                .get(relative)
+                .cloned()
+                .ok_or_else(|| format!("{}: not in the bundle", frame.name))?,
+            None => return Err(format!("no directory given for corpus {corpus}")),
+        };
         let Ok(source) = String::from_utf8(source) else {
             unsupported += 1;
             if frame.status == 0 {
@@ -216,6 +270,19 @@ fn run() -> Result<bool, String> {
     }
     if encoder_mismatches > 0 || wrong > 0 {
         ok = false;
+    }
+    // Every record of a bundle must have been compared.
+    for (name, corpus) in &corpora {
+        if let Corpus::Bundle(records) = corpus {
+            let covered = framed.get(name).copied().unwrap_or(0);
+            if covered != records.len() {
+                eprintln!(
+                    "BUNDLE {name}: {} records, {covered} with frames",
+                    records.len()
+                );
+                ok = false;
+            }
+        }
     }
     if args.require_accepted {
         for file in &unparsed {

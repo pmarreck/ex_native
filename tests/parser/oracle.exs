@@ -4,6 +4,9 @@
 #
 #   elixir oracle.exs OUT NAME=DIR [NAME=DIR ...]
 #
+# A corpus may also be NAME=FILE.bundle, the inputs tests/parser/enumerate.exs
+# writes into one file, each recorded under the path it would have as a file.
+#
 # For each option set it writes OUT/<set>.frames, one frame per file in sorted
 # corpus path order:
 #
@@ -50,6 +53,15 @@ defmodule ParserOracle do
 
   defp corpus_files(spec) do
     case String.split(spec, "=", parts: 2) do
+      [name, bundle] when name != "" and binary_part(bundle, byte_size(bundle), -7) == ".bundle" ->
+        unless File.regular?(bundle), do: fail("corpus #{name}: #{bundle} is not a file")
+
+        bundle
+        |> File.read!()
+        |> bundle_records([])
+        |> Enum.map(fn {path, text} -> {name <> "/" <> path, {:text, text}} end)
+        |> Enum.sort()
+
       [name, dir] when name != "" and dir != "" ->
         unless File.dir?(dir), do: fail("corpus #{name}: #{dir} is not a directory")
 
@@ -62,6 +74,14 @@ defmodule ParserOracle do
         fail("corpus must be NAME=DIR, got #{inspect(spec)}")
     end
   end
+
+  # A bundle's records: a u32 length and a path, a u32 length and a text.
+  defp bundle_records(<<>>, records), do: Enum.reverse(records)
+
+  defp bundle_records(<<n::32, path::binary-size(n), m::32, text::binary-size(m), rest::binary>>, records),
+    do: bundle_records(rest, [{path, text} | records])
+
+  defp bundle_records(_, _), do: fail("a bundle ends inside a record")
 
   defp corpus_counts(files) do
     files
@@ -92,7 +112,12 @@ defmodule ParserOracle do
   end
 
   defp parse({name, file}, options) do
-    source = File.read!(file)
+    source =
+      case file do
+        {:text, text} -> text
+        path -> File.read!(path)
+      end
+
     # The corpus path, not the store path, so recordings do not depend on
     # where the corpus lives.
     options = [file: name, emit_warnings: false] ++ options
