@@ -21,6 +21,7 @@
 #   alias PATH LINE COLUMN MODULE  a traced reference (meta with a column)
 #   call PATH LINE COLUMN MODULE   a remote call, at the called name
 #   struct PATH LINE COLUMN MODULE a struct expansion, at its `%`
+#   module PATH LINE 0 MODULE      a module defined, at its defmodule's line
 #   skipped PATH REASON
 
 defmodule AliasOracle do
@@ -55,7 +56,7 @@ defmodule AliasOracle do
   end
 
   def trace(event, env) do
-    with {kind, meta, module} <- site(event),
+    with {kind, meta, module} <- site(event, env),
          true <- env.file == :persistent_term.get(@table),
          true <- meta[:column] && !meta[:file] && !meta[:keep] do
       :ets.insert(@table, {{kind, meta[:line], meta[:column]}, module})
@@ -64,11 +65,13 @@ defmodule AliasOracle do
     :ok
   end
 
-  defp site({:alias_reference, meta, module}), do: {"alias", meta, module}
-  defp site({:remote_function, meta, module, _, _}), do: {"call", meta, module}
-  defp site({:remote_macro, meta, module, _, _}), do: {"call", meta, module}
-  defp site({:struct_expansion, meta, module, _}), do: {"struct", meta, module}
-  defp site(_event), do: nil
+  defp site({:alias_reference, meta, module}, _env), do: {"alias", meta, module}
+  defp site({:remote_function, meta, module, _, _}, _env), do: {"call", meta, module}
+  defp site({:remote_macro, meta, module, _, _}, _env), do: {"call", meta, module}
+  defp site({:struct_expansion, meta, module, _}, _env), do: {"struct", meta, module}
+  # A module defined, at the line of its defmodule (no column is known).
+  defp site({:on_module, _, _}, env), do: {"module", [line: env.line, column: 0], env.module}
+  defp site(_event, _env), do: nil
 
   defp record(corpus, root, relative) do
     name = Path.join(corpus, relative)

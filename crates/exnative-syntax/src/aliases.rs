@@ -15,7 +15,7 @@ use crate::term::Term;
 use std::collections::HashMap;
 
 mod forms;
-use forms::{config, defimpl, defmodule, directive, imported};
+use forms::{config, defimpl, defmodule, defstruct, derives, directive, imported};
 
 /// An alias written in the source, by the position of its `__aliases__` node.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,7 +38,8 @@ pub struct Reference {
 /// How an alias is used where it is written.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Role {
-    /// `defmodule` or `defprotocol` defines the module.
+    /// `defmodule` or `defprotocol` defines the module; for `defimpl`, at the
+    /// `defimpl`, the implementation's module.
     Definition,
     /// The module of a remote call.
     Call,
@@ -84,6 +85,8 @@ struct Scope {
     typespec: bool,
     /// Inside a `config` call of a configuration file: the key path so far.
     config: Option<Vec<String>>,
+    /// The protocols `@derive` names, which the next `defstruct` implements.
+    derives: Vec<Option<String>>,
     config_file: bool,
 }
 
@@ -252,9 +255,20 @@ fn form(name: &str, meta: &Term, args: &[Term], scope: &mut Scope, out: &mut Vec
             config(app, rest, scope, out)
         }
         ("defmodule" | "defprotocol", [module_name, body]) => {
-            defmodule(module_name, body, scope, out)
+            defmodule(meta, module_name, body, scope, out)
         }
-        ("defimpl", [protocol, rest @ ..]) => defimpl(protocol, rest, scope, out),
+        ("@", [attribute]) if matches!(call(attribute), Some(("derive", _, [_]))) => {
+            if let Some((_, _, [value])) = call(attribute) {
+                let protocols = derives(value, scope);
+                scope.derives.extend(protocols);
+                walk(value, scope, out);
+            }
+        }
+        ("defstruct", args) => {
+            defstruct(meta, scope, out);
+            walk_list(args, scope, out);
+        }
+        ("defimpl", [protocol, rest @ ..]) => defimpl(meta, protocol, rest, scope, out),
         ("alias", [target, rest @ ..]) => directive(target, rest.first(), true, scope, out),
         ("require", [target, rest @ ..]) => directive(target, rest.first(), false, scope, out),
         ("import", [target, rest @ ..]) => {

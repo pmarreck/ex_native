@@ -23,7 +23,11 @@
 //! calls the module of a remote call must be among the modules called at that
 //! call (the compiler traces remote calls at the called name), and the module
 //! of a struct among those expanded at its `%`. A role that names another
-//! module fails; one at a site the compiler did not trace is counted.
+//! module fails; one at a site the compiler did not trace is counted. So
+//! does a definition: the module a `defmodule`, `defprotocol` or `defimpl`
+//! defines must be among those the compiler defined at its line; one at a
+//! line where it defined none, and a module it defined there that no
+//! definition names (one a macro defines, say), are counted.
 //! `--list` prints each such difference.
 
 use exnative_syntax::aliases::{Reference, Role, references};
@@ -39,6 +43,8 @@ struct Record {
     traced: BTreeMap<(usize, usize), BTreeSet<String>>,
     /// Traced remote calls and struct expansions, by kind and site.
     sites: BTreeMap<(&'static str, usize, usize), BTreeSet<String>>,
+    /// The modules the compiler defined, by the line of their definition.
+    definitions: BTreeMap<usize, BTreeSet<String>>,
 }
 
 #[derive(Default)]
@@ -59,6 +65,10 @@ struct Totals {
     roles_confirmed: usize,
     roles_wrong: usize,
     roles_untraced: usize,
+    definitions_confirmed: usize,
+    definitions_wrong: usize,
+    definitions_untraced: usize,
+    definitions_missing: usize,
 }
 
 fn read_oracle(path: &str) -> Result<BTreeMap<String, Record>, String> {
@@ -104,6 +114,18 @@ fn read_oracle(path: &str) -> Result<BTreeMap<String, Record>, String> {
                     .or_default()
                     .sites
                     .entry((kind, number(line_number)?, number(column)?))
+                    .or_default()
+                    .insert((*module).to_owned());
+            }
+            ["module", file, line_number, _, module] => {
+                let line_number = line_number
+                    .parse()
+                    .map_err(|_| format!("bad line in {line}"))?;
+                records
+                    .entry((*file).to_owned())
+                    .or_default()
+                    .definitions
+                    .entry(line_number)
                     .or_default()
                     .insert((*module).to_owned());
             }
@@ -193,6 +215,54 @@ fn newlines(term: &Term) -> usize {
     }
 }
 
+/// Checks the modules definitions name against those the compiler defined at
+/// their lines; false when a definition names a module it did not define
+/// there although it defined others.
+fn check_definitions(
+    file: &str,
+    record: &Record,
+    references: &[Reference],
+    list: bool,
+    totals: &mut Totals,
+) -> bool {
+    let mut defined: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+    for reference in references {
+        if let (Role::Definition, Ok(module)) = (&reference.role, &reference.module) {
+            defined.entry(reference.line).or_default().insert(module);
+        }
+    }
+    let mut agrees = true;
+    for (line, modules) in &defined {
+        let Some(traced) = record.definitions.get(line) else {
+            totals.definitions_untraced += modules.len();
+            continue;
+        };
+        for module in modules {
+            if traced.contains(*module) {
+                totals.definitions_confirmed += 1;
+            } else {
+                totals.definitions_wrong += 1;
+                agrees = false;
+                println!("WRONG DEFINITION {file}:{line}: {module}, traced {traced:?}");
+            }
+        }
+    }
+    for (line, traced) in &record.definitions {
+        for module in traced {
+            if !defined
+                .get(line)
+                .is_some_and(|names| names.contains(module.as_str()))
+            {
+                totals.definitions_missing += 1;
+                if list {
+                    println!("UNDEFINED {file}:{line}: the compiler defined {module}");
+                }
+            }
+        }
+    }
+    agrees
+}
+
 /// Checks a Call or Struct role against the sites the compiler traced;
 /// false when the site names other modules.
 fn check_role(file: &str, record: &Record, reference: &Reference, totals: &mut Totals) -> bool {
@@ -239,12 +309,13 @@ fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Tot
             .any(|&(first, last)| first <= line && line <= last)
     };
     let mut resolved = BTreeMap::new();
-    for reference in references(&selected(tree, record.indices.as_deref())) {
+    let all = references(&selected(tree, record.indices.as_deref()));
+    let mut matching = check_definitions(file, record, &all, list, totals);
+    for reference in all {
         if reference.role.traced() {
             resolved.insert((reference.line, reference.column), reference);
         }
     }
-    let mut matching = true;
     for (position, modules) in &record.traced {
         totals.references += 1;
         let found = resolved.get(position);
@@ -349,7 +420,7 @@ fn run() -> Result<bool, String> {
             matching.insert(file.clone());
         }
     }
-    let mut ok = totals.wrong == 0 && totals.roles_wrong == 0;
+    let mut ok = totals.wrong == 0 && totals.roles_wrong == 0 && totals.definitions_wrong == 0;
     if let Some(path) = matching_path {
         let expected =
             std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
@@ -383,6 +454,13 @@ fn run() -> Result<bool, String> {
     println!(
         "roles: {} calls and structs confirmed by traced sites, {} naming another module, {} at untraced sites",
         totals.roles_confirmed, totals.roles_wrong, totals.roles_untraced
+    );
+    println!(
+        "definitions: {} confirmed by the modules the compiler defined, {} naming another module, {} at lines it defined none, {} modules it defined that no definition names",
+        totals.definitions_confirmed,
+        totals.definitions_wrong,
+        totals.definitions_untraced,
+        totals.definitions_missing
     );
     for (reason, count) in &totals.unresolved {
         println!("unresolved {count:5} {reason}");

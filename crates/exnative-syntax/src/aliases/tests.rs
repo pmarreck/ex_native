@@ -222,3 +222,24 @@ fn records_import_targets_as_directives_only() {
         ]
     );
 }
+
+#[test]
+fn records_derived_listed_and_atom_named_definitions() {
+    let source = "defmodule K do\n  @derive [Inspect, {Jason.Encoder, only: [:a]}]\n  defstruct [:a]\n  defimpl String.Chars, for: [Date, Time] do\n    def to_string(_), do: \"\"\n  end\nend\ndefmodule :atom_named do\nend\n";
+    let definitions: Vec<_> = roles(source, false)
+        .into_iter()
+        .filter(|(_, _, role, _)| *role == Role::Definition)
+        .map(|(line, _, _, module)| (line, module))
+        .collect();
+    assert_eq!(
+        definitions,
+        vec![
+            (1, "Elixir.K".to_owned()),
+            (3, "Elixir.Inspect.K".to_owned()),
+            (3, "Elixir.Jason.Encoder.K".to_owned()),
+            (4, "Elixir.String.Chars.Date".to_owned()),
+            (4, "Elixir.String.Chars.Time".to_owned()),
+            (8, "atom_named".to_owned()),
+        ]
+    );
+}

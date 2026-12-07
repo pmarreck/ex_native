@@ -59,7 +59,7 @@ defmodule AliasTracer do
 
       # Quoted code kept with `location: :keep` carries the position of the
       # quote, in another file.
-      with {kind, meta, module} <- site(event),
+      with {kind, meta, module} <- site(event, env),
            true <- meta[:column] && !meta[:file] && !meta[:keep] do
         :ets.insert(@references, {kind, name, meta[:line], meta[:column], Atom.to_string(module)})
       end
@@ -68,11 +68,13 @@ defmodule AliasTracer do
     :ok
   end
 
-  defp site({:alias_reference, meta, module}), do: {"alias", meta, module}
-  defp site({:remote_function, meta, module, _, _}), do: {"call", meta, module}
-  defp site({:remote_macro, meta, module, _, _}), do: {"call", meta, module}
-  defp site({:struct_expansion, meta, module, _}), do: {"struct", meta, module}
-  defp site(_event), do: nil
+  defp site({:alias_reference, meta, module}, _env), do: {"alias", meta, module}
+  defp site({:remote_function, meta, module, _, _}, _env), do: {"call", meta, module}
+  defp site({:remote_macro, meta, module, _, _}, _env), do: {"call", meta, module}
+  defp site({:struct_expansion, meta, module, _}, _env), do: {"struct", meta, module}
+  # A module defined, at the line of its defmodule (no column is known).
+  defp site({:on_module, _, _}, env), do: {"module", [line: env.line, column: 0], env.module}
+  defp site(_event, _env), do: nil
 
   defp name(file) when is_binary(file) do
     Enum.find_value(:persistent_term.get(__MODULE__), fn {name, dir} ->

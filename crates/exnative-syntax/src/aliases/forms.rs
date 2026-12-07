@@ -11,7 +11,73 @@ use crate::term::Term;
 /// `defmodule Name do ... end` (and `defprotocol`): nested under the current
 /// module when the name is an alias whose first segment is not itself an
 /// alias, which then aliases that first segment in the enclosing scope.
-pub(super) fn defmodule(name: &Term, body: &Term, scope: &mut Scope, out: &mut Vec<Reference>) {
+/// The module implementing `protocol` for `implementor`.
+fn implementation(protocol: &str, implementor: &str) -> Option<String> {
+    let suffix = implementor.strip_prefix("Elixir.").unwrap_or(implementor);
+    Some(format!("{protocol}.{suffix}"))
+}
+
+pub(super) fn definition(module: &str, line: usize, column: usize) -> Reference {
+    Reference {
+        line,
+        column,
+        module: Ok(module.to_owned()),
+        assumed: false,
+        typespec: false,
+        role: Role::Definition,
+        site: None,
+    }
+}
+
+/// `@derive Protocol`, `@derive [Protocol, {Other, options}]`: the protocols
+/// whose implementations the next `defstruct` derives.
+pub(super) fn derives(value: &Term, scope: &Scope) -> Vec<Option<String>> {
+    let items = match value {
+        Term::List { items, .. } => items.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    items
+        .iter()
+        .map(|item| {
+            let protocol = match item {
+                Term::Tuple(pair) if pair.len() == 2 => &pair[0],
+                other => other,
+            };
+            Some(resolve(segments_of(protocol)?, scope).ok()?.module)
+        })
+        .collect()
+}
+
+/// `defstruct`: the implementations of the protocols pending in `@derive`,
+/// defined at the `defstruct` (where the compiler defines them).
+pub(super) fn defstruct(meta: &Term, scope: &mut Scope, out: &mut Vec<Reference>) {
+    let pending = std::mem::take(&mut scope.derives);
+    let (Some(module), Some((line, column))) = (scope.module.clone(), position(meta)) else {
+        return;
+    };
+    for protocol in pending.into_iter().flatten() {
+        if let Some(implementation) = implementation(&protocol, &module) {
+            out.push(definition(&implementation, line, column));
+        }
+    }
+}
+
+pub(super) fn defmodule(
+    meta: &Term,
+    name: &Term,
+    body: &Term,
+    scope: &mut Scope,
+    out: &mut Vec<Reference>,
+) {
+    // `defmodule :name`: an atom names the module as it is; `__MODULE__.X`
+    // inside it is not resolved here.
+    if let (Term::Atom(atom), Some((line, column))) = (name, position(meta)) {
+        out.push(definition(atom, line, column));
+        let mut inner = scope.clone();
+        inner.module = None;
+        inner.derives.clear();
+        return walk(body, &mut inner, out);
+    }
     let module = match segments_of(name).and_then(atom_names) {
         Some(written) if written[0] == "Elixir" || scope.aliases.contains_key(written[0]) => {
             resolve(segments_of(name).unwrap(), scope)
@@ -50,6 +116,7 @@ pub(super) fn defmodule(name: &Term, body: &Term, scope: &mut Scope, out: &mut V
     }
     let mut inner = scope.clone();
     inner.module = module;
+    inner.derives.clear();
     walk(body, &mut inner, out);
 }
 
@@ -76,24 +143,41 @@ pub(super) fn config(app: &str, rest: &[Term], scope: &mut Scope, out: &mut Vec<
 /// `defimpl Protocol, for: Type do ... end` defines `Protocol.Type` (with the
 /// current module for a missing `for:`), not nested and setting up no alias.
 /// Its options are read in the enclosing scope, its body in the new module.
-pub(super) fn defimpl(protocol: &Term, rest: &[Term], scope: &mut Scope, out: &mut Vec<Reference>) {
+pub(super) fn defimpl(
+    meta: &Term,
+    protocol: &Term,
+    rest: &[Term],
+    scope: &mut Scope,
+    out: &mut Vec<Reference>,
+) {
     aliased(protocol, Role::Behaviour, None, scope, out);
     let named = |term: &Term| {
         let resolved = resolve(segments_of(term)?, scope).ok()?;
         Some(resolved.module)
     };
-    let implementor = match rest.iter().find_map(|arg| keyword(arg, "for")) {
-        Some(target) => named(target),
-        None => scope.module.clone(),
+    // `for:` names one type or a list of them, one implementation each.
+    let implementors: Vec<Option<String>> = match rest.iter().find_map(|arg| keyword(arg, "for")) {
+        Some(Term::List { items, tail: None }) => items.iter().map(named).collect(),
+        Some(target) => vec![named(target)],
+        None => vec![scope.module.clone()],
     };
-    let module = named(protocol)
-        .zip(implementor)
-        .map(|(protocol, implementor)| {
-            let suffix = implementor.strip_prefix("Elixir.").unwrap_or(&implementor);
-            format!("{protocol}.{suffix}")
-        });
+    let protocol = named(protocol);
+    let modules: Vec<Option<String>> = implementors
+        .into_iter()
+        .map(|implementor| implementation(protocol.as_deref()?, &implementor?))
+        .collect();
+    if let Some((line, column)) = position(meta) {
+        for module in modules.iter().flatten() {
+            out.push(definition(module, line, column));
+        }
+    }
     let mut inner = scope.clone();
-    inner.module = module;
+    // The body is the module of each implementation; `__MODULE__` is known
+    // only when there is one.
+    inner.module = match modules.as_slice() {
+        [Some(module)] => Some(module.clone()),
+        _ => None,
+    };
     for arg in rest {
         let Term::List { items, .. } = arg else {
             walk(arg, scope, out);
