@@ -37,6 +37,7 @@ checks.x86_64-linux.parserAliases
 checks.x86_64-linux.parserMutations
 checks.x86_64-linux.parserEnumeration
 checks.x86_64-linux.parserNormalization
+checks.x86_64-linux.parserTables
 checks.x86_64-linux.projectLoading
 checks.x86_64-linux.erlangTranslation
 checks.x86_64-linux.erlangNative
@@ -231,6 +232,7 @@ checks.x86_64-linux.preferSafe-parserAliases
 checks.x86_64-linux.preferSafe-parserMutations
 checks.x86_64-linux.preferSafe-parserEnumeration
 checks.x86_64-linux.preferSafe-parserNormalization
+checks.x86_64-linux.preferSafe-parserTables
 checks.x86_64-linux.preferSafe-projectLoading
 checks.x86_64-linux.preferSafe-erlangTranslation
 checks.x86_64-linux.preferSafe-erlangNative

@@ -172,8 +172,12 @@
         root = ./.;
         fileset = pkgs.lib.fileset.unions [
           ./Cargo.toml ./Cargo.lock ./frontend/native_helpers/list_to_string_argument.txt
-          # The parser workspace joins once the compiler depends on it.
-          (pkgs.lib.fileset.difference ./crates (pkgs.lib.fileset.maybeMissing ./crates/exnative-syntax))
+          # The parser's workspaces, the parser and the generator of its
+          # tables, join once the compiler depends on them.
+          (pkgs.lib.fileset.difference ./crates (pkgs.lib.fileset.unions [
+            (pkgs.lib.fileset.maybeMissing ./crates/exnative-syntax)
+            (pkgs.lib.fileset.maybeMissing ./crates/exnative-lalr)
+          ]))
         ];
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
@@ -7574,6 +7578,44 @@
           install -Dm755 target/release/nfc-check "$out/bin/nfc-check"
         '';
       };
+      # ExNative's LALR(1) table generator (decision 0013), its own workspace
+      # like the parser's.
+      parserLalr = pkgs.stdenv.mkDerivation {
+        pname = "exnative-lalr";
+        version = "0.1.0";
+        src = ./crates/exnative-lalr;
+        nativeBuildInputs = [ rust ];
+        buildPhase = ''
+          export CARGO_HOME="$TMPDIR/cargo"
+          cargo build --offline --frozen --release
+        '';
+        doCheck = true;
+        checkPhase = ''
+          cargo fmt --check
+          cargo clippy --offline --frozen --all-targets -- -D warnings
+          cargo test --offline --frozen
+        '';
+        installPhase = ''
+          install -Dm755 target/release/lalr-tables "$out/bin/lalr-tables"
+        '';
+      };
+      # The parser's automaton against yecc's (decision 0013). For pinned
+      # Elixir's grammar, and for a grammar with what that one leaves unused
+      # (nonassociative operators, a conflict resolved by shifting), the
+      # generator's tables equal, state by state, those of the parser pinned
+      # OTP's yecc generates, run unmodified.
+      parserTables = pkgs.runCommand "exnative-parser-tables" {
+        nativeBuildInputs = [ parserLalr elixir beam.erlang ];
+        LANG = "C.UTF-8";
+      } ''
+        export HOME="$TMPDIR"
+        grammar=${elixir.src}/lib/elixir/src/elixir_parser.yrl
+        for g in "$grammar" ${./crates/exnative-lalr/grammars/coverage.yrl}; do
+          elixir ${./tests/parser/yecc-tables.exs} "$g" yecc.tables
+          lalr-tables "$g" yecc.tables 2>&1 | tee -a "$out"
+          test "''${PIPESTATUS[0]}" = 0
+        done
+      '';
       # The parser against the oracle: the encoder reproduces every recorded
       # tree, every tree the parser returns equals Elixir's, the files listed
       # in tests/parser/matching-SET.txt keep matching, and those in
@@ -8813,7 +8855,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserEnumeration;
+        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserEnumeration parserTables;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

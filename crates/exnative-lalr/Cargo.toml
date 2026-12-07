@@ -1,0 +1,21 @@
+[package]
+name = "exnative-lalr"
+version = "0.1.0"
+edition = "2024"
+description = "ExNative's LALR(1) table generator for grammars in yecc's notation, checked against yecc"
+license = "MIT"
+publish = false
+
+[dependencies]
+
+[[bin]]
+name = "lalr-tables"
+path = "src/bin/lalr-tables.rs"
+
+[[bin]]
+name = "lalr-measure"
+path = "src/bin/lalr-measure.rs"
+
+# Its own workspace, outside the compiler's, like the parser's, so it builds
+# alone and changes nothing the compiler's checks depend on.
+[workspace]
