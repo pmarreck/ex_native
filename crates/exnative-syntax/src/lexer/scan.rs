@@ -5,6 +5,7 @@ mod operator;
 mod sigil;
 mod text;
 
+use super::word::{self, Word, WordError, WordKind};
 use super::{Kind, Token};
 use crate::parse::ParseError;
 use operator::WORD_OPERATORS;
@@ -221,12 +222,9 @@ impl<'a> Scanner<'a> {
             '~' if self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()) => {
                 self.sigil(line, column)
             }
-            ':' if self
-                .peek(1)
-                .is_some_and(|c| identifier_start(c) || c.is_ascii_uppercase()) =>
-            {
+            ':' if self.peek(1).is_some_and(word::starts) => {
                 self.advance();
-                let name = self.word();
+                let name = self.word(line, column + 1)?.name;
                 if self.peek(0) == Some(':') && self.peek(1) != Some(':') {
                     return unsupported("unusual atom", line, column);
                 }
@@ -234,17 +232,19 @@ impl<'a> Scanner<'a> {
             }
             '.' if !self.starts_with("..") => single(Kind::Dot, self),
             c if c.is_ascii_digit() => self.number(line, column),
-            c if identifier_start(c) => self.identifier(line, column),
+            c if identifier_start(c) || (!c.is_ascii() && word::starts(c)) => {
+                self.identifier(line, column)
+            }
             c if c.is_ascii_uppercase() => {
-                let name = self.word();
+                let word = self.word(line, column)?;
                 if self.keyword_colon() {
-                    return Ok(Kind::KeywordKey(name));
+                    return Ok(Kind::KeywordKey(word.name));
                 }
                 // An alias holds only ASCII letters, digits and underscores.
-                if name.contains('@') || name.ends_with(['?', '!']) {
+                if word.at || word.punctuation || !word.ascii {
                     return syntax("an invalid character in an alias", line, column);
                 }
-                Ok(Kind::Alias(name))
+                Ok(Kind::Alias(word.name))
             }
             '<' if self.starts_with("<<")
                 && !self.starts_with("<<<")
@@ -285,19 +285,26 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    /// Letters, digits and underscores, with a trailing `?` or `!`, and `@`
-    /// for atoms; the caller checks what it accepts.
-    fn word(&mut self) -> String {
-        let mut name = String::new();
-        while let Some(c) = self.peek(0).filter(|&c| identifier_continue(c) || c == '@') {
-            name.push(c);
-            self.advance();
+    /// The word at the current position, read as Elixir's String.Tokenizer
+    /// reads it (see `word.rs`): letters, digits and underscores, `@`, and a
+    /// final `?` or `!`; the caller checks what it accepts.
+    fn word(&mut self, line: usize, column: usize) -> Result<Word, ParseError> {
+        match word::word(&self.chars[self.position..]) {
+            Ok(word) => {
+                for _ in 0..word.length {
+                    self.advance();
+                }
+                Ok(word)
+            }
+            Err(WordError::Empty) => unsupported("this character", line, column),
+            Err(WordError::Unexpected(offset)) => {
+                syntax("an unexpected character in a word", line, column + offset)
+            }
+            Err(WordError::MixedScript) => syntax("a mixed-script identifier", line, column),
+            Err(WordError::Normalization) => {
+                unsupported("a word whose NFC may differ from its text", line, column)
+            }
         }
-        if let Some(c) = self.peek(0).filter(|&c| c == '?' || c == '!') {
-            name.push(c);
-            self.advance();
-        }
-        name
     }
 
     /// Whether `:` and whitespace follow, making the previous word a keyword key.
@@ -314,12 +321,21 @@ impl<'a> Scanner<'a> {
     }
 
     fn identifier(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
-        let name = self.word();
+        let word = self.word(line, column)?;
+        let name = word.name;
         if self.keyword_colon() {
             return Ok(Kind::KeywordKey(name));
         }
-        if name.contains('@') {
+        if word.at {
             return syntax("an invalid character @ in an identifier", line, column);
+        }
+        // An uppercase letter beyond ASCII starts only atom names.
+        if word.kind == WordKind::Atom {
+            return syntax(
+                "an identifier that starts with an uppercase letter",
+                line,
+                column,
+            );
         }
         // Names the quoted form reserves for its own nodes.
         if name == "__aliases__" || name == "__block__" {

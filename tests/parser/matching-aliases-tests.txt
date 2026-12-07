@@ -6,6 +6,7 @@ tests/erlang/stdlib_coverage.exs
 tests/erlang/stdlib_inventory.exs
 tests/erlang/stdlib_module_coverage.exs
 tests/etf/job-runner.exs
+tests/etf/peer.exs
 tests/ffi/callbacks.ex
 tests/ffi/nif.ex
 tests/ffi/scalars.ex
@@ -109,6 +110,7 @@ tests/m5/graphemes.ex
 tests/m5/population.ex
 tests/m5/raw-bytes.ex
 tests/m5/regex-replace.ex
+tests/m5/regex.ex
 tests/m5/segments.ex
 tests/m5/slices.ex
 tests/m5/wide-integers.ex
@@ -150,6 +152,7 @@ tests/m8/pid.ex
 tests/m8/processes.ex
 tests/m8/selective.ex
 tests/m8/wait.ex
+tests/m9/atom-binary.ex
 tests/m9/bad-boolean.ex
 tests/m9/bad-function.ex
 tests/m9/binary-branch-closure.ex
@@ -192,6 +195,7 @@ tests/networking/shutdown-tcp.ex
 tests/networking/windows-passive-udp.ex
 tests/parser/alias_tracer.exs
 tests/parser/grapheme_tables.exs
+tests/parser/identifier_tables.exs
 tests/parser/oracle.exs
 tests/parser/snippets.exs
 tests/phoenix/inventory.exs
@@ -240,6 +244,7 @@ tests/project/erlangdep/lib/unreachable.ex
 tests/project/erlangdep/lib/uses_macros.ex
 tests/project/exception-explicit-stacktrace/fixture.ex
 tests/project/exception-file-location/fixture.ex
+tests/project/exception-format-mfa/fixture.ex
 tests/project/file-helper-overlay/lib/main.ex
 tests/project/file-sync-descriptors/fixture.ex
 tests/project/gen-server/actions.ex
@@ -284,6 +289,7 @@ tests/project/logger-standard-device/fixture.ex
 tests/project/logger-standard-handler-config/fixture.ex
 tests/project/logger-template-rendering/fixture.ex
 tests/project/logger-text-format/fixture.ex
+tests/project/macro-atom-spelling/fixture.ex
 tests/project/named-supervisor/fixture.ex
 tests/project/persistent-term/storage.ex
 tests/project/registry-parallel/dispatch.ex
@@ -310,6 +316,7 @@ tests/project/unicode-recursive-empty/fixture.ex
 tests/project/unicode-runtime-encodings/encodings.ex
 tests/snippets/additional.ex
 tests/snippets/closure-pin.ex
+tests/snippets/do-block.ex
 tests/snippets/find-deep-values.ex
 tests/snippets/for-syntax.ex
 tests/snippets/functional-fizzbuzz.ex
@@ -406,11 +413,13 @@ tests/stdlib/native/map_path.ex
 tests/stdlib/native/map_set.ex
 tests/stdlib/native/mapset_enumerable.ex
 tests/stdlib/native/module_info.ex
+tests/stdlib/native/option_parser.ex
 tests/stdlib/native/orddict.ex
 tests/stdlib/native/ordsets.ex
 tests/stdlib/native/os_clock.ex
 tests/stdlib/native/os_process_id.ex
 tests/stdlib/native/pinned_message_payload.ex
+tests/stdlib/native/portable_term_hash.ex
 tests/stdlib/native/probe.exs
 tests/stdlib/native/process.ex
 tests/stdlib/native/process_actor.ex
@@ -616,6 +625,7 @@ tests/stdlib/unicode_grapheme/rule_corpus.exs
 tests/stdlib/unicode_normalization/ordering_corpus.exs
 tests/stdlib/unicode_normalization/public_cases.exs
 tests/stdlib/unicode_normalization/string_conformance.ex
+tests/upstream/atom-binary.ex
 tests/upstream/extract.exs
 tests/upstream/floor-div.ex
 tests/upstream/grapheme-range.ex
@@ -633,6 +643,7 @@ tests/upstream/inspect-iso-utc-datetime.ex
 tests/upstream/inspect-nested-protocol.ex
 tests/upstream/inspect-options.ex
 tests/upstream/inspect-protocol-options.ex
+tests/upstream/inspect-scalars.ex
 tests/upstream/inspect-sorted-float-maps.ex
 tests/upstream/inspect-sorted-keys.ex
 tests/upstream/inspect-styles.ex

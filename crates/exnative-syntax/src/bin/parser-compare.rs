@@ -16,7 +16,10 @@
 //! unsupported is counted, never failed.
 
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
-use exnative_syntax::parse::{Options, ParseError, UNICODE_VERSION, string_to_quoted};
+use exnative_syntax::parse::{
+    IDENTIFIER_UNICODE_VERSION, NFC_UNICODE_VERSION, Options, ParseError, UNICODE_VERSION,
+    string_to_quoted,
+};
 use exnative_syntax::term::Term;
 use exnative_syntax::{etf, frames};
 use std::collections::{BTreeMap, BTreeSet};
@@ -215,14 +218,16 @@ fn run() -> Result<bool, String> {
         std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
     }
     println!(
-        "{} files: {} match ({} rejected as Elixir rejects them), {} unsupported, {} wrong, {} encoder mismatches (Unicode {})",
+        "{} files: {} match ({} rejected as Elixir rejects them), {} unsupported, {} wrong, {} encoder mismatches (Unicode {} graphemes, {} identifiers, {} normalization)",
         recorded.len(),
         matched.len(),
         rejected,
         unsupported,
         wrong,
         encoder_mismatches,
-        UNICODE_VERSION
+        UNICODE_VERSION,
+        IDENTIFIER_UNICODE_VERSION,
+        NFC_UNICODE_VERSION
     );
     Ok(ok)
 }

@@ -6,6 +6,12 @@ use crate::{lexer, parser};
 /// The Unicode version of the grapheme rules, which follow pinned OTP.
 pub const UNICODE_VERSION: &str = crate::lexer::UNICODE_VERSION;
 
+/// The Unicode version of the identifier rules, which follow pinned Elixir.
+pub const IDENTIFIER_UNICODE_VERSION: &str = crate::lexer::IDENTIFIER_UNICODE_VERSION;
+
+/// The Unicode version of the normalization data, which is pinned OTP's.
+pub const NFC_UNICODE_VERSION: &str = crate::lexer::NFC_UNICODE_VERSION;
+
 /// The options of `Code.string_to_quoted/2` the frontend uses.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {

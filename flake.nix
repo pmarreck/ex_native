@@ -7532,6 +7532,25 @@
           echo "parser oracle: OTP implements Unicode $otp_unicode, the grapheme tables another version" >&2
           exit 1
         }
+        # The identifier tables follow pinned Elixir's String.Tokenizer, from
+        # its own Unicode data, and NFC follows pinned OTP's; the generator
+        # checks them against String.Tokenizer and NFC for every code point.
+        elixir ${./tests/parser/identifier_tables.exs} ${elixir.src}/lib/elixir/unicode \
+          ${beam.erlang.src}/lib/stdlib/uc_spec identifier_tables.rs
+        if ! cmp -s identifier_tables.rs ${./crates/exnative-syntax/src/lexer/identifier_tables.rs}; then
+          diff -u ${./crates/exnative-syntax/src/lexer/identifier_tables.rs} identifier_tables.rs >&2 || true
+          echo "parser oracle: the identifier tables differ from pinned Elixir's and OTP's Unicode data" >&2
+          exit 1
+        fi
+        elixir_unicode=$(elixir -e 'IO.write(String.Unicode.version() |> Tuple.to_list() |> Enum.join("."))')
+        grep -q "^pub const UNICODE_VERSION: &str = \"$elixir_unicode\";" identifier_tables.rs || {
+          echo "parser oracle: Elixir implements Unicode $elixir_unicode, the identifier tables another version" >&2
+          exit 1
+        }
+        grep -q "^pub const NFC_UNICODE_VERSION: &str = \"$otp_unicode\." identifier_tables.rs || {
+          echo "parser oracle: OTP implements Unicode $otp_unicode, the normalization tables another version" >&2
+          exit 1
+        }
       '';
       # ExNative's own parser, a separate workspace until the compiler uses it.
       parserSyntax = pkgs.stdenv.mkDerivation {
