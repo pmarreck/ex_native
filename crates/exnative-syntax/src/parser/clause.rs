@@ -42,6 +42,15 @@ impl Parser {
                 } if depth == 0
                     && matches!(self.peek_at(offset + 1).kind, Kind::Operator(operator) if continues_line(operator)) =>
                     {}
+                // So does a line ending with an operator or a comma.
+                Kind::Separator {
+                    semicolon: false, ..
+                } if depth == 0
+                    && offset > 0
+                    && matches!(
+                        self.peek_at(offset - 1).kind,
+                        Kind::Operator(_) | Kind::Comma
+                    ) => {}
                 Kind::Separator { .. } | Kind::BlockKeyword(_) if depth == 0 => return false,
                 Kind::Eof => return false,
                 _ => {}

@@ -1,79 +1,13 @@
 //! Character-level scanning into tokens.
 
 mod number;
+mod operator;
 mod sigil;
 mod text;
 
 use super::{Kind, Token};
 use crate::parse::ParseError;
-
-/// Operators by spelling, longest first so the first prefix match wins.
-const OPERATORS: &[&str] = &[
-    "^^^", "===", "!==", "<<<", ">>>", "<<~", "~>>", "<~>", "|||", "&&&", "+++", "---", "...",
-    "<|>", "==", "!=", "=~", "<=", ">=", "&&", "||", "|>", "<>", "++", "--", "..", "::", "->",
-    "<-", "=>", "\\\\", "**", "<~", "~>", "//", "+", "-", "*", "/", "=", "<", ">", "!", "^", "&",
-    "|", "@",
-];
-
-/// The operator names an atom may take after `:` without quotes, longest
-/// first as Elixir's tokenizer tries them: the special forms, then three-,
-/// two- and one-character operators. `:::` is the atom `::`.
-const ATOM_OPERATORS: &[(&str, &str)] = &[
-    ("<<>>", "<<>>"),
-    ("..//", "..//"),
-    ("%{}", "%{}"),
-    ("{}", "{}"),
-    ("%", "%"),
-    ("~~~", "~~~"),
-    ("===", "==="),
-    ("!==", "!=="),
-    ("&&&", "&&&"),
-    ("|||", "|||"),
-    ("<<<", "<<<"),
-    (">>>", ">>>"),
-    ("~>>", "~>>"),
-    ("<<~", "<<~"),
-    ("<~>", "<~>"),
-    ("<|>", "<|>"),
-    ("^^^", "^^^"),
-    ("+++", "+++"),
-    ("---", "---"),
-    ("...", "..."),
-    ("==", "=="),
-    ("=~", "=~"),
-    ("!=", "!="),
-    ("<=", "<="),
-    (">=", ">="),
-    ("&&", "&&"),
-    ("||", "||"),
-    ("|>", "|>"),
-    ("~>", "~>"),
-    ("<~", "<~"),
-    ("<-", "<-"),
-    ("\\\\", "\\\\"),
-    ("++", "++"),
-    ("--", "--"),
-    ("<>", "<>"),
-    ("**", "**"),
-    ("->", "->"),
-    ("..", ".."),
-    ("@", "@"),
-    ("!", "!"),
-    ("^", "^"),
-    ("&", "&"),
-    ("+", "+"),
-    ("-", "-"),
-    ("*", "*"),
-    ("/", "/"),
-    ("<", "<"),
-    (">", ">"),
-    ("=", "="),
-    ("|", "|"),
-    (".", "."),
-];
-
-/// Reserved words that are operators.
-const WORD_OPERATORS: &[&str] = &["when", "and", "or", "not", "in"];
+use operator::WORD_OPERATORS;
 
 pub struct Scanner<'a> {
     chars: Vec<char>,
@@ -83,8 +17,8 @@ pub struct Scanner<'a> {
     _source: &'a str,
     /// Set when a comment is skipped; the tokenizer clears it.
     pub comment: bool,
-    /// Set when a string-like literal may hold a grapheme cluster of several
-    /// code points before a recorded column (see `columns_need_graphemes`).
+    /// Set when a string-like literal holds a Prepend character, whose
+    /// cluster Elixir may extend past the closing delimiter.
     pub graphemes: bool,
 }
 
@@ -103,25 +37,6 @@ fn forbidden(text: &[char], index: usize) -> bool {
         '\r' => text.get(index + 1) != Some(&'\n'),
         _ => false,
     }
-}
-
-/// Whether a string-like literal's columns may depend on grapheme clusters.
-/// Inside such literals Elixir advances the column once per extended
-/// grapheme cluster, and every code point that can join a cluster is at
-/// U+0300 or above, so counting code points is exact unless such a code
-/// point sits on a line where a later column is recorded: before an
-/// interpolation, or on the literal's last line (its end, and what follows).
-pub fn columns_need_graphemes(text: &[char]) -> bool {
-    let mut wide = false;
-    for (index, &c) in text.iter().enumerate() {
-        match c {
-            '\n' => wide = false,
-            '#' if wide && text.get(index + 1) == Some(&'{') => return true,
-            c if c as u32 >= 0x300 => wide = true,
-            _ => {}
-        }
-    }
-    wide
 }
 
 fn unsupported<T>(what: &str, line: usize, column: usize) -> Result<T, ParseError> {
@@ -180,6 +95,21 @@ impl<'a> Scanner<'a> {
         Some(c)
     }
 
+    /// Appends the grapheme cluster at the current position to `text`; inside
+    /// strings Elixir advances the column once per cluster.
+    fn text_cluster(&mut self, text: &mut String) {
+        let length = crate::lexer::grapheme::cluster_len(&self.chars[self.position..]);
+        if length <= 1 || matches!(self.peek(0), Some('\r' | '\n')) {
+            text.extend(self.advance());
+            return;
+        }
+        let column = self.column;
+        for _ in 0..length {
+            text.extend(self.advance());
+        }
+        self.column = column + 1;
+    }
+
     fn starts_with(&self, text: &str) -> bool {
         text.chars()
             .enumerate()
@@ -212,6 +142,17 @@ impl<'a> Scanner<'a> {
                         self.advance();
                     }
                 }
+                // A backslash before a newline continues the line: it is
+                // whitespace, as long as more source follows.
+                Some('\\')
+                    if (self.peek(1) == Some('\n') && self.peek(2).is_some())
+                        || (self.peek(1) == Some('\r')
+                            && self.peek(2) == Some('\n')
+                            && self.peek(3).is_some()) =>
+                {
+                    while self.advance() != Some('\n') {}
+                    space_before = true;
+                }
                 // A CRLF newline is positioned at its CR.
                 Some('\r') if self.peek(1) == Some('\n') => {
                     crlf_column = Some(self.column);
@@ -234,7 +175,7 @@ impl<'a> Scanner<'a> {
         if string_like && (0..text.len()).any(|index| forbidden(text, index)) {
             return syntax("a forbidden character in a string", line, column);
         }
-        if string_like && columns_need_graphemes(text) {
+        if string_like && text.iter().any(|&c| crate::lexer::grapheme::is_prepend(c)) {
             self.graphemes = true;
         }
         Ok(Token {
@@ -342,39 +283,8 @@ impl<'a> Scanner<'a> {
                     _ => unsupported("interpolated or keyword atom", line, column),
                 }
             }
-            _ => {
-                for operator in OPERATORS {
-                    if self.starts_with(operator) {
-                        for _ in 0..operator.chars().count() {
-                            self.advance();
-                        }
-                        // `==: x` is a keyword pair; `&+/2` names the operator.
-                        if self.keyword_colon() {
-                            return Ok(Kind::KeywordKey(operator.to_string()));
-                        }
-                        if self.slash_follows() {
-                            return Ok(Kind::Identifier(operator.to_string()));
-                        }
-                        return Ok(Kind::Operator(operator));
-                    }
-                }
-                unsupported(&format!("character {c:?}"), line, column)
-            }
+            _ => self.operator(c, line, column),
         }
-    }
-
-    /// The operator atom after the `:` at the current position: how it is
-    /// written (without the `:`) and the atom's name.
-    fn operator_atom(&self) -> Option<(&'static str, &'static str)> {
-        if self.starts_with(":::") {
-            return Some(("::", "::"));
-        }
-        ATOM_OPERATORS.iter().copied().find(|(written, _)| {
-            written
-                .chars()
-                .enumerate()
-                .all(|(index, c)| self.peek(index + 1) == Some(c))
-        })
     }
 
     /// Letters, digits and underscores, with a trailing `?` or `!`, and `@`
@@ -390,16 +300,6 @@ impl<'a> Scanner<'a> {
             self.advance();
         }
         name
-    }
-
-    /// Whether `/` follows, after any spaces: an operator there is named, as
-    /// in a capture (`&+/2`), not applied.
-    fn slash_follows(&self) -> bool {
-        let mut index = 0;
-        while matches!(self.peek(index), Some(' ' | '\t')) {
-            index += 1;
-        }
-        self.peek(index) == Some('/')
     }
 
     /// Whether `:` and whitespace follow, making the previous word a keyword key.

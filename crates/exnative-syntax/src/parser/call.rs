@@ -94,8 +94,9 @@ impl Parser {
         if next.space_before && self.starts_argument() {
             // `foo -1` (space before the sign, none after) is ambiguous with
             // subtraction; a single such argument marks the call.
-            let ambiguous =
-                matches!(next.kind, Kind::Operator("-" | "+")) && !self.peek_at(1).space_before;
+            let ambiguous = matches!(next.kind, Kind::Operator("-" | "+"))
+                && !self.peek_at(1).space_before
+                && !matches!(self.peek_at(1).kind, Kind::Separator { .. } | Kind::Eof);
             self.no_do_block += 1;
             let args = self.no_parens_arguments();
             self.no_do_block -= 1;
@@ -176,7 +177,10 @@ impl Parser {
             // `foo (x)`: with a space, parentheses start an argument.
             Kind::OpenParen => token.space_before,
             // `foo -1` passes -1; `foo - 1` subtracts.
-            Kind::Operator("-" | "+") => !self.peek_at(1).space_before,
+            Kind::Operator("-" | "+") => {
+                let after = self.peek_at(1);
+                !after.space_before && !matches!(after.kind, Kind::Separator { .. } | Kind::Eof)
+            }
             // `not in` is one operator, which never starts an argument.
             Kind::Operator("not") => self.peek_at(1).kind != Kind::Operator("in"),
             Kind::Operator("!" | "@") => true,

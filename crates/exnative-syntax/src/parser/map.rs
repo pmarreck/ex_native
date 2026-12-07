@@ -16,12 +16,7 @@ impl Parser {
         if self.at(&Kind::OpenBrace) && !self.peek().space_before {
             return self.map_literal(Some(percent));
         }
-        if !matches!(self.peek().kind, Kind::Alias(_) | Kind::Identifier(_))
-            || self.peek().space_before
-        {
-            return unsupported("struct name", self.peek());
-        }
-        let name = self.postfix_expression()?;
+        let name = self.struct_name()?;
         if !self.at(&Kind::OpenBrace) || self.peek().space_before {
             return unsupported("struct without braces", self.peek());
         }
@@ -31,6 +26,33 @@ impl Parser {
             self.place(percent),
             Term::list(vec![name, map]),
         ))
+    }
+
+    /// A struct's name: an alias, variable, atom, module attribute or call,
+    /// with any `.` access, under any unary prefixes (`%^name{}`), and no
+    /// binary operators, as Elixir's `map_base_expr` allows.
+    fn struct_name(&mut self) -> Result<Term, ParseError> {
+        let token = self.peek().clone();
+        if token.space_before {
+            return unsupported("struct name", &token);
+        }
+        match token.kind {
+            Kind::Operator(operator @ ("^" | "!" | "+" | "-")) => {
+                self.advance();
+                let inner = self.struct_name()?;
+                Ok(Term::call(
+                    Term::atom(operator),
+                    self.place(&token),
+                    Term::list(vec![inner]),
+                ))
+            }
+            Kind::Operator("@")
+            | Kind::Alias(_)
+            | Kind::Identifier(_)
+            | Kind::Atom(_)
+            | Kind::InterpolatedAtom(_) => self.postfix_expression(),
+            _ => unsupported("struct name", &token),
+        }
     }
 
     /// `{...}` after `%` or a struct name. `%{` is one token in Elixir, so a
@@ -92,8 +114,13 @@ impl Parser {
 
     /// `=> value` after a key; with token metadata a call or variable key
     /// records the arrow as `assoc:`.
+    /// Without `=>`, the item is the expression alone, as Elixir allows for
+    /// macros (`%{unquote_splicing(pairs)}`).
     fn assoc_pair(&mut self, key: Term) -> Result<Term, ParseError> {
         self.skip_newlines();
+        if !self.at(&Kind::Operator("=>")) {
+            return Ok(key);
+        }
         let arrow = self.expect(&Kind::Operator("=>"), "`=>`")?;
         self.skip_newlines();
         let value = self.expression()?;

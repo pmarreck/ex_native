@@ -78,10 +78,7 @@ impl Scanner<'_> {
                     }
                     parts.push(self.interpolation(line, column)?);
                 }
-                Some(c) => {
-                    self.advance();
-                    text.push(c);
-                }
+                Some(_) => self.text_cluster(&mut text),
             }
         }
         let parts = contents(text, parts);

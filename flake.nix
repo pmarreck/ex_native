@@ -7519,6 +7519,19 @@
           echo "parser oracle: the corpus files Elixir fails to parse changed" >&2
           exit 1
         fi
+        # The parser's grapheme tables are generated from pinned OTP's own
+        # Unicode data, at the version its unicode_util implements.
+        elixir ${./tests/parser/grapheme_tables.exs} ${beam.erlang.src}/lib/stdlib/uc_spec grapheme_tables.rs
+        if ! cmp -s grapheme_tables.rs ${./crates/exnative-syntax/src/lexer/grapheme_tables.rs}; then
+          diff -u ${./crates/exnative-syntax/src/lexer/grapheme_tables.rs} grapheme_tables.rs >&2 || true
+          echo "parser oracle: the grapheme tables differ from pinned OTP's Unicode data" >&2
+          exit 1
+        fi
+        otp_unicode=$(erl -noshell -eval 'io:format("~s", [lists:join(".", [integer_to_list(N) || N <- tuple_to_list(unicode_util:spec_version())])]), halt().')
+        grep -q "UNICODE_VERSION: &str = \"$otp_unicode\." grapheme_tables.rs || {
+          echo "parser oracle: OTP implements Unicode $otp_unicode, the grapheme tables another version" >&2
+          exit 1
+        }
       '';
       # ExNative's own parser, a separate workspace until the compiler uses it.
       parserSyntax = pkgs.stdenv.mkDerivation {

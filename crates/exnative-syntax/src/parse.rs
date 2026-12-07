@@ -3,6 +3,9 @@
 use crate::term::Term;
 use crate::{lexer, parser};
 
+/// The Unicode version of the grapheme rules, which follow pinned OTP.
+pub const UNICODE_VERSION: &str = crate::lexer::UNICODE_VERSION;
+
 /// The options of `Code.string_to_quoted/2` the frontend uses.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -24,7 +27,7 @@ pub fn string_to_quoted(source: &str, _file: &str, options: Options) -> Result<T
     let (tokens, graphemes) = lexer::tokenize_noting_graphemes(source)?;
     if graphemes && options.columns {
         return Err(ParseError::Unsupported(
-            "columns after a grapheme cluster in a string at 1:1".into(),
+            "columns after a Prepend character in a string at 1:1".into(),
         ));
     }
     parser::Parser::new(tokens, options).file()

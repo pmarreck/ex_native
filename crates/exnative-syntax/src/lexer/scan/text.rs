@@ -39,10 +39,9 @@ impl Scanner<'_> {
                         text.push(c);
                     }
                 }
-                Some(c) => {
-                    self.advance();
+                Some(_) => {
                     pending = true;
-                    text.push(c);
+                    self.text_cluster(&mut text);
                 }
             }
         }
@@ -188,7 +187,8 @@ impl Scanner<'_> {
                         let mut inner = Scanner::at(
                             content[start..].to_vec(),
                             *raw_line,
-                            1 + spaces.min(indent) + start,
+                            1 + spaces.min(indent)
+                                + crate::lexer::grapheme::count(&content[..start]),
                         );
                         let part = inner.interpolation(line, column).map_err(|_| {
                             crate::parse::ParseError::Unsupported(format!(

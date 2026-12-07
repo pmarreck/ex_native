@@ -4,7 +4,7 @@
 //! comparisons, equality, `&& &&& and`, `|| ||| or`, `=` (right), unary `&`,
 //! `=>` (right), `|` (right), `::` (right), `when` (right), `<- \\`.
 
-use super::{Parser, unsupported};
+use super::{Parser, syntax, unsupported};
 use crate::lexer::Kind;
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -32,10 +32,11 @@ fn binary(operator: &str) -> Option<(u8, Associativity)> {
         "|>" | "<<<" | ">>>" | "<<~" | "~>>" | "<~" | "~>" | "<~>" => (12, Left),
         "in" => (13, Left),
         "^^^" => (14, Left),
-        "++" | "--" | "+++" | "---" | ".." | "<>" => (15, Right),
-        "+" | "-" => (16, Left),
-        "*" | "/" => (17, Left),
-        "**" => (18, Left),
+        "//" => (15, Right),
+        "++" | "--" | "+++" | "---" | ".." | "<>" => (16, Right),
+        "+" | "-" => (17, Left),
+        "*" | "/" => (18, Left),
+        "**" => (19, Left),
         _ => return None,
     })
 }
@@ -44,7 +45,7 @@ fn binary(operator: &str) -> Option<(u8, Associativity)> {
 fn unary(operator: &str) -> Option<u8> {
     match operator {
         "&" => Some(6),
-        "+" | "-" | "!" | "^" | "not" => Some(19),
+        "+" | "-" | "!" | "^" | "not" => Some(20),
         _ => None,
     }
 }
@@ -152,6 +153,33 @@ impl Parser {
                 left = Term::call(unary, unary_meta, Term::list(vec![test]));
                 continue;
             }
+            // `a..b//c` is one node, `:..//`, with the metadata of `..`; any
+            // other left side of `//` is an error.
+            if operator == "//" {
+                let Term::Tuple(parts) = &left else {
+                    return syntax(
+                        "the range step operator (//) without a range before it",
+                        &token,
+                    );
+                };
+                let range_args = match &parts[2] {
+                    Term::List { items, tail: None }
+                        if parts[0] == Term::atom("..") && items.len() == 2 =>
+                    {
+                        items.clone()
+                    }
+                    _ => {
+                        return syntax(
+                            "the range step operator (//) without a range before it",
+                            &token,
+                        );
+                    }
+                };
+                let mut args = range_args;
+                args.push(right);
+                left = Term::call(Term::atom("..//"), parts[1].clone(), Term::list(args));
+                continue;
+            }
             let mut meta = self.newlines(after);
             meta.extend(self.position(&token));
             left = Term::call(
@@ -167,6 +195,25 @@ impl Parser {
         if let Kind::Operator(operator) = token.kind {
             if operator == "@" {
                 return self.postfix_expression();
+            }
+            // `..` alone is the full range, `{:.., m, []}`; `...` is nullary
+            // too unless an operand follows (as `[pid(), ...]` and `(... -> t)`
+            // in typespecs), when it is a prefix at the level of `&`.
+            if operator == ".." || operator == "..." {
+                self.advance();
+                if operator == "..." && starts_operand(&self.peek().kind) {
+                    let operand = self.binary_expression(6)?;
+                    return Ok(Term::call(
+                        Term::atom(operator),
+                        self.place(&token),
+                        Term::list(vec![operand]),
+                    ));
+                }
+                return Ok(Term::call(
+                    Term::atom(operator),
+                    self.place(&token),
+                    Term::list(Vec::new()),
+                ));
             }
             let Some(power) = unary(operator) else {
                 return unsupported(&format!("operator {operator} in operand position"), &token);
@@ -192,5 +239,33 @@ impl Parser {
             ));
         }
         self.postfix_expression()
+    }
+}
+
+/// Whether a token of `kind` can begin an operand.
+fn starts_operand(kind: &Kind) -> bool {
+    match kind {
+        Kind::Identifier(_)
+        | Kind::Alias(_)
+        | Kind::Atom(_)
+        | Kind::Integer(_)
+        | Kind::Float(_)
+        | Kind::String(_)
+        | Kind::Interpolated { .. }
+        | Kind::InterpolatedAtom(_)
+        | Kind::Sigil { .. }
+        | Kind::True
+        | Kind::False
+        | Kind::Nil
+        | Kind::OpenBracket
+        | Kind::OpenBrace
+        | Kind::OpenParen
+        | Kind::Percent
+        | Kind::OpenBits
+        | Kind::Fn => true,
+        Kind::Operator(operator) => {
+            unary(operator).is_some() || matches!(*operator, "@" | ".." | "...")
+        }
+        _ => false,
     }
 }
