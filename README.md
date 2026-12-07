@@ -280,9 +280,16 @@ implementations and documentation make this experiment possible.
 Original ExNative code is [MIT licensed](LICENSE). Adapted upstream files
 retain their license notices. ExNative's own parser runs on tables generated
 from Elixir's grammar, `lib/elixir/src/elixir_parser.yrl`
-([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md)), so
-the generated file, `crates/exnative-syntax/src/lalr/tables.rs`, is under
-Elixir's [Apache 2.0 license](LICENSES/Apache-2.0.txt) and keeps its
-copyright notices. The packaged toolchains and application
-dependencies carry their own notices.
+([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md)),
+with the grammar's actions and helper functions adapted from the Erlang code
+in that file. The generated tables and the adapted modules, `tables.rs`,
+`actions.rs`, `build.rs`, `meta.rs`, `stab.rs` and `strings.rs` in
+`crates/exnative-syntax/src/lalr/`, are under Elixir's
+[Apache 2.0 license](LICENSES/Apache-2.0.txt) and keep its copyright
+notices. Two functions of the table generator, in
+`crates/exnative-lalr/src/table.rs`, are adapted from OTP's `yecc.erl` and
+are marked as an Apache 2.0 snippet with its copyright notice.
+[tests/notices/adapted.txt](tests/notices/adapted.txt) lists the adapted
+source files, and a check holds their notices. The packaged toolchains and
+application dependencies carry their own notices.
 [Dependency and notice inventory](docs/dependencies.md)

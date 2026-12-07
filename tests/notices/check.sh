@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Checks that source adapted from upstream code keeps the upstream's license
+# notices, as tests/notices/adapted.txt lists it, and that code named after
+# the upstream functions it follows is in the code that list marks.
+#
+# Usage: check.sh SOURCE ELIXIR_SRC OTP_SRC
+# SOURCE holds tests/notices/adapted.txt and the Rust sources it scans,
+# crates/exnative-syntax/src and crates/exnative-lalr/src; ELIXIR_SRC and
+# OTP_SRC are the pinned upstream source trees.
+#
+# It fails when
+# - a listed file, or the snippet of a listed file, does not open with the
+#   upstream file's notice lines;
+# - a listed snippet function is outside its snippet;
+# - a function in crates/exnative-syntax/src has the name of a function in
+#   the Erlang code of Elixir's grammar, outside the files listed as adapted
+#   from that grammar;
+# - a function in either crate is named, or a doc comment cites in
+#   backquotes, a function of OTP's yecc.erl, outside code listed as adapted
+#   from yecc.erl (only names with an underscore: yecc also has short
+#   generic names, such as line and tokens, that ExNative's code uses for its
+#   own purposes);
+# - a Rust file in either crate declares an SPDX-License-Identifier in a
+#   comment and is not listed.
+set -euo pipefail
+src=$1 elixir=$2 otp=$3
+manifest=$src/tests/notices/adapted.txt
+scanned=("$src/crates/exnative-syntax/src" "$src/crates/exnative-lalr/src")
+grammar=lib/elixir/src/elixir_parser.yrl
+yecc=lib/parsetools/src/yecc.erl
+failures=0
+fail() {
+    printf 'upstream notices: %s\n' "$*" >&2
+    failures=$((failures + 1))
+}
+
+# The notice of an upstream file as a Rust comment: the SPDX lines of its
+# opening comments, and OTP's "Copyright ... All Rights Reserved." line as
+# SPDX-FileCopyrightText.
+notice() {
+    awk '
+        /^[[:space:]]*$/ { next }
+        !/^[[:space:]]*(%|#|\/\/)/ { exit }
+        /SPDX-(License-Identifier|FileCopyrightText):/ {
+            print "// " substr($0, index($0, "SPDX-")); next
+        }
+        /Copyright .*All Rights Reserved/ {
+            print "// SPDX-FileCopyrightText: " substr($0, index($0, "Copyright"))
+        }
+    ' "$1"
+}
+
+upstream_path() {
+    case $1 in
+        elixir:*) printf '%s\n' "$elixir/${1#elixir:}" ;;
+        otp:*) printf '%s\n' "$otp/${1#otp:}" ;;
+        *) return 1 ;;
+    esac
+}
+
+declare -A upstream_of=() whole=() snippet_from=() snippet_to=()
+entries=0
+while read -r path upstream functions; do
+    [[ -z $path || $path == \#* ]] && continue
+    entries=$((entries + 1))
+    file=$src/$path
+    if ! up=$(upstream_path "$upstream"); then
+        fail "$path: unknown upstream $upstream"
+        continue
+    fi
+    [[ -f $file ]] || { fail "$path: listed in tests/notices/adapted.txt but missing"; continue; }
+    [[ -f $up ]] || { fail "$path: no upstream file $upstream"; continue; }
+    expected=$(notice "$up")
+    if ! grep -q 'SPDX-License-Identifier:' <<<"$expected" || ! grep -q 'SPDX-FileCopyrightText:' <<<"$expected"; then
+        fail "$path: no license and copyright lines found in $upstream"
+        continue
+    fi
+    count=$(wc -l <<<"$expected")
+    upstream_of[$path]=${upstream#*:}
+    if [[ -z ${functions:-} ]]; then
+        whole[$path]=1
+        if [[ $(head -n "$count" "$file") != "$expected" ]]; then
+            fail "$path: does not open with the notice of $upstream:"
+            printf '%s\n' "$expected" >&2
+        fi
+        continue
+    fi
+    begins=$(grep -n '^[[:space:]]*// SPDX-SnippetBegin$' "$file" | cut -d: -f1 || true)
+    ends=$(grep -n '^[[:space:]]*// SPDX-SnippetEnd$' "$file" | cut -d: -f1 || true)
+    if [[ $(wc -w <<<"$begins") != 1 || $(wc -w <<<"$ends") != 1 ]] || ((ends <= begins)); then
+        fail "$path: needs one // SPDX-SnippetBegin line, then one // SPDX-SnippetEnd line"
+        continue
+    fi
+    snippet_from[$path]=$begins
+    snippet_to[$path]=$ends
+    wanted=$(sed 's/SPDX-FileCopyrightText:/SPDX-SnippetCopyrightText:/' <<<"$expected")
+    actual=$(sed -n "$((begins + 1)),$((begins + count))p" "$file" | sed 's/^[[:space:]]*//')
+    if [[ $actual != "$wanted" ]]; then
+        fail "$path: the snippet does not open with the notice of $upstream:"
+        printf '%s\n' "$wanted" >&2
+    fi
+    IFS=, read -ra names <<<"$functions"
+    for name in "${names[@]}"; do
+        if ! sed -n "${begins},${ends}p" "$file" | grep -qE "^[[:space:]]*(pub(\([a-z]+\))? )?fn $name[(<]"; then
+            fail "$path: fn $name is not between its SPDX-SnippetBegin and SPDX-SnippetEnd"
+        fi
+    done
+done <"$manifest"
+
+# Names of upstream functions, and occurrences in the scanned Rust of those
+# names as file:line:name.
+helpers=$(awk 'found && /^[a-z_][a-z0-9_]*\(/ { sub(/\(.*/, ""); print } /^Erlang code\./ { found = 1 }' "$elixir/$grammar" | sort -u)
+yecc_names=$(grep -oE '^[a-z_][a-z0-9_]*\(' "$otp/$yecc" | tr -d '(' | grep _ | sort -u || true)
+[[ -n $helpers ]] || fail "no functions found in the Erlang code of $grammar"
+[[ -n $yecc_names ]] || fail "no functions with an underscore found in $yecc"
+occurrences() { # NAMES PATTERN ROOT...
+    local names=$1 pattern=$2
+    shift 2
+    grep -rnoE --include='*.rs' "$pattern" "$@" |
+        sed -E 's/:fn /:/; s/:`([a-z0-9_]*)(\/[0-9]+)?`$/:\1/' |
+        awk -F: 'NR == FNR { wanted[$1]; next } ($3 in wanted)' <(printf '%s\n' "$names") - || true
+}
+
+helper_hits=0
+while IFS=: read -r file line name; do
+    path=${file#"$src"/}
+    if [[ -n ${whole[$path]:-} && ${upstream_of[$path]:-} == "$grammar" ]]; then
+        helper_hits=$((helper_hits + 1))
+        continue
+    fi
+    fail "$path:$line: fn $name has the name of a function in the Erlang code of Elixir's $grammar; code adapted from it keeps Elixir's notice and is listed in tests/notices/adapted.txt"
+done < <(occurrences "$helpers" '\bfn [a-z_][a-z0-9_]*' "$src/crates/exnative-syntax/src")
+
+yecc_hits=0
+while IFS=: read -r file line name; do
+    path=${file#"$src"/}
+    if [[ ${upstream_of[$path]:-} == "$yecc" ]] &&
+        { [[ -n ${whole[$path]:-} ]] || ((line > ${snippet_from[$path]:-0} && line < ${snippet_to[$path]:-0})); }; then
+        yecc_hits=$((yecc_hits + 1))
+        continue
+    fi
+    fail "$path:$line: $name is a function of OTP's $yecc; code adapted from it keeps OTP's notice and is listed in tests/notices/adapted.txt"
+done < <(occurrences "$yecc_names" '(\bfn [a-z_][a-z0-9_]*|`[a-z_][a-z0-9_]*(/[0-9]+)?`)' "${scanned[@]}")
+
+while IFS= read -r file; do
+    path=${file#"$src"/}
+    [[ -n ${upstream_of[$path]+listed} ]] ||
+        fail "$path: declares an SPDX-License-Identifier but is not listed in tests/notices/adapted.txt"
+done < <(grep -rlE --include='*.rs' '^[[:space:]]*// SPDX-License-Identifier:' "${scanned[@]}" || true)
+
+# Matches that a broken pattern would lose: today's adapted code has both.
+((helper_hits > 0)) || fail "found no function named after the grammar's Erlang code, where the adapted files have many"
+((yecc_hits > 0)) || fail "found no citation of yecc.erl's functions, where table.rs has two"
+
+if ((failures > 0)); then
+    exit 1
+fi
+printf 'upstream notices: %d adapted files keep their notices; %d functions named after the Erlang code of Elixir'"'"'s grammar and %d citations of yecc.erl'"'"'s functions are in code marked as adapted\n' \
+    "$entries" "$helper_hits" "$yecc_hits"

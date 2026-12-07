@@ -74,6 +74,12 @@ Unicode 17.0 release source and its database readme.
   [Upstream change](https://github.com/elixir-lang/elixir/commit/b703302cd1fc91dd1b2df51659daf9b8d6053776)
   The Myers string diff runtime adapts the pinned Elixir list search and
   edit compaction, with the upstream Apache-2.0 attribution in the source.
+  ExNative's parser adapts the grammar actions and helper functions of
+  Elixir's `elixir_parser.yrl` and runs on tables generated from it, and
+  its table generator adapts the conflict resolution of OTP's `yecc.erl`;
+  those files and functions keep the upstream Apache-2.0 notices in the
+  source, as [the list of adapted files](../tests/notices/adapted.txt)
+  records and the `upstreamNotices` check verifies.
   The native case tables are generated from Elixir's Unicode 17.0 casing
   implementation. The atom inspection tables come from the Unicode 17.0
   identifier and script properties in the same source distribution. It

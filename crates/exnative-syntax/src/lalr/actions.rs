@@ -1,4 +1,11 @@
-//! The action of every production of Elixir's grammar, rebuilt in Rust:
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_parser.yrl (decision 0013).
+
+//! The action of every production of Elixir's grammar, adapted to Rust:
 //! one arm per group of productions with the same action, matched without
 //! a wildcard, so a production without an action does not compile. Each
 //! arm does what its Erlang action does (`'$1'` is `a[0]`); the literal

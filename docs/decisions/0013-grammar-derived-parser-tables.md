@@ -30,8 +30,9 @@ same specification may drive a generator that writes a parser in Rust.
   default reductions. It reproduces the table construction of yecc, the
   OTP tool that builds Elixir's parser, whose source and documentation
   serve as the specification of that construction.
-- **Rebuilt:** the actions, the helper functions and the tokenizer remain
-  code and are rebuilt from their intent in Rust, as decision 0010 says.
+- **Rebuilt:** the tokenizer remains code and is rebuilt from its intent in
+  Rust, as decision 0010 says. The actions and the helper functions were to
+  be rebuilt too; they were adapted instead (see Adapted code below).
 - **No dependency:** the generator is ExNative's own code. No parser
   generator crate is added.
 - **Verified against the original:** a check compares the generated
@@ -43,7 +44,8 @@ same specification may drive a generator that writes a parser in Rust.
   `SPDX-FileCopyrightText` lines and its `SPDX-License-Identifier`, states
   that it was generated from that file and from which Elixir version, and
   the repository carries the license text the file refers to. ExNative's
-  own code stays under its MIT license.
+  own code stays under its MIT license. Code adapted from the grammar's
+  Erlang code or from yecc is licensed like the tables (see Adapted code).
 - **Measured before adoption:** a trial runs the generated automaton
   beside the current parser, in tests only, and measures how many inputs
   it accepts and rejects as Elixir does and how many error positions it
@@ -72,3 +74,41 @@ The generated tables file and the module of the grammar's actions stay
 single files above the 500-line source limit, with the owner's approval:
 one is generated, and the other is one exhaustive match over the grammar's
 productions.
+
+## Adapted code
+
+The actions and helper functions came out as adaptations, not rebuilds.
+`actions.rs` does what each production's Erlang action does, and
+`build.rs`, `meta.rs`, `stab.rs` and `strings.rs` follow the functions of
+the grammar's `Erlang code.` section one by one, 46 of them under the same
+names. The generator's conflict resolution, `resolve` and `reduce_reduce`
+in `crates/exnative-lalr/src/table.rs`, follows `find_action_conflicts2`
+and `find_reduce_reduce` in OTP's `lib/parsetools/src/yecc.erl` clause by
+clause. On 2026-12-07 the owner chose to mark this code as adapted rather
+than rewrite it:
+
+- The five modules are under Apache 2.0, like the tables. Each opens with
+  the grammar's `SPDX-License-Identifier` and `SPDX-FileCopyrightText`
+  lines and a line saying ExNative adapted it into Rust.
+- The two generator functions sit in a snippet, between
+  `SPDX-SnippetBegin` and `SPDX-SnippetEnd`, under Apache 2.0 with the
+  copyright line of `yecc.erl`. The rest of the generator is ExNative's
+  own code under MIT.
+- The rest of the parser is ExNative's own code under MIT: the driver
+  (`lalr.rs`), the term helpers (`terms.rs`), the token conversion
+  (`elixir_tokens`) and the tokenizer. None of them defines a function
+  named after one in the grammar's Erlang code, and the tokenizer shares
+  only the generic names `error` and `tokenize` with `elixir_tokenizer.erl`.
+- Neither Elixir nor OTP ships a NOTICE file, so the license text, the
+  copyright lines and the statement of change are what Apache 2.0 asks of
+  these files.
+
+The `upstreamNotices` check holds this. `tests/notices/adapted.txt` lists
+the adapted files. Each must open with its upstream file's notice lines, or
+for a snippet, the snippet must, with its functions inside it. A function
+in `crates/exnative-syntax/src` named like one in the grammar's Erlang code
+must be in a file listed as adapted from the grammar. A function of either
+parser crate named like a function of `yecc.erl`, or a doc comment citing
+one, must be in code listed as adapted from `yecc.erl`; only names with an
+underscore count, since `yecc.erl` also has generic names such as `line`
+and `tokens`. A file not listed may not declare an SPDX license.

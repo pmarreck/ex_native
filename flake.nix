@@ -7628,6 +7628,20 @@
           exit 1
         fi
       '';
+      # Code adapted from upstream keeps the upstream's license notices, and
+      # code named after the upstream functions it follows is marked as
+      # adapted (tests/notices/check.sh, tests/notices/adapted.txt).
+      upstreamNotices = pkgs.runCommand "exnative-upstream-notices" {
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./tests/notices ./crates/exnative-syntax/src ./crates/exnative-lalr/src
+          ];
+        };
+      } ''
+        bash "$src/tests/notices/check.sh" "$src" ${elixir.src} ${beam.erlang.src} | tee "$out"
+        test "''${PIPESTATUS[0]}" = 0
+      '';
       # The parser against the oracle: the encoder reproduces every recorded
       # tree, every tree the parser returns equals Elixir's, the files listed
       # in tests/parser/matching-SET.txt keep matching, and those in
@@ -8867,7 +8881,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserEnumeration parserTables;
+        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserEnumeration parserTables upstreamNotices;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

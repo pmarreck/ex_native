@@ -1,4 +1,11 @@
-//! The metadata helpers of Elixir's grammar, rebuilt: positions, newline
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_parser.yrl (decision 0013).
+
+//! The metadata helpers of Elixir's grammar, adapted: positions, newline
 //! counts, closing tokens, the end of an expression, delimiters. Columns
 //! appear only with the `columns` option; most other entries only with
 //! `token_metadata`.

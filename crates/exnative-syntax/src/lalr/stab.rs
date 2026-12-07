@@ -1,5 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_parser.yrl (decision 0013).
+
 //! Clauses (`->`), blocks and anonymous functions, and the errors the
-//! grammar's actions report, rebuilt from Elixir's grammar. A list of
+//! grammar's actions report, adapted from Elixir's grammar. A list of
 //! clauses arrives reversed, as the grammar collects it.
 
 use super::terms::{append, el, into_items, is_atom, items, keyfind, location, node};

@@ -1,4 +1,11 @@
-//! The builders of Elixir's grammar, rebuilt: operators, containers,
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_parser.yrl (decision 0013).
+
+//! The builders of Elixir's grammar, adapted: operators, containers,
 //! blocks, aliases and dots, calls and access. Each takes the terms the
 //! grammar's action passes and returns the quoted form its Erlang
 //! counterpart returns.

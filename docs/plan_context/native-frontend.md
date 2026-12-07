@@ -59,7 +59,8 @@ it.
    and weighted toward valid code come next.
    Since 2026-12-07 the parser runs on LALR(1) tables generated from
    Elixir's grammar ([decision 0013](../decisions/0013-grammar-derived-parser-tables.md)),
-   with the grammar's actions rebuilt in Rust behind one exhaustive match,
+   with the grammar's actions adapted to Rust behind one exhaustive match
+   (under Elixir's Apache 2.0 license, like the tables),
    so it stops where Elixir's automaton stops. It places 191 of the 222
    corpus files both reject, and 7,568,117 of the 7,586,588 enumerated
    inputs both reject in each option set, with none elsewhere. The

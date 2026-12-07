@@ -1,0 +1,16 @@
+# Source files adapted from upstream code, which keep its license notices
+# (README, License). Each line is PATH UPSTREAM [FUNCTIONS]. UPSTREAM is
+# elixir:PATH in pinned Elixir's source or otp:PATH in pinned Erlang/OTP's.
+# A listed file opens with the upstream file's SPDX lines, OTP's copyright
+# line written as SPDX-FileCopyrightText. With FUNCTIONS, a comma-separated
+# list, only those functions are adapted: they sit between the lines
+# `// SPDX-SnippetBegin` and `// SPDX-SnippetEnd`, and the same lines follow
+# SnippetBegin, with SPDX-SnippetCopyrightText for the copyright.
+# tests/notices/check.sh checks this list in the upstreamNotices check.
+crates/exnative-syntax/src/lalr/actions.rs elixir:lib/elixir/src/elixir_parser.yrl
+crates/exnative-syntax/src/lalr/build.rs elixir:lib/elixir/src/elixir_parser.yrl
+crates/exnative-syntax/src/lalr/meta.rs elixir:lib/elixir/src/elixir_parser.yrl
+crates/exnative-syntax/src/lalr/stab.rs elixir:lib/elixir/src/elixir_parser.yrl
+crates/exnative-syntax/src/lalr/strings.rs elixir:lib/elixir/src/elixir_parser.yrl
+crates/exnative-syntax/src/lalr/tables.rs elixir:lib/elixir/src/elixir_parser.yrl
+crates/exnative-lalr/src/table.rs otp:lib/parsetools/src/yecc.erl resolve,reduce_reduce

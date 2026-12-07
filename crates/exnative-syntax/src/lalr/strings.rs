@@ -1,4 +1,11 @@
-//! Strings, charlists, sigils and quoted atoms, rebuilt from Elixir's
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_parser.yrl (decision 0013).
+
+//! Strings, charlists, sigils and quoted atoms, adapted from Elixir's
 //! grammar: a literal without interpolation is its value; one with
 //! interpolation is a `<<>>` (or a call building a charlist or an atom)
 //! whose interpolated parts are parsed on their own, as

@@ -185,7 +185,7 @@ fn template_lines(term: &Term, out: &mut Vec<(usize, usize)>) {
                 && matches!(&parts[0], Term::Atom(name) if TEMPLATES.contains(&name.as_str()))
                 && let Some(line) = meta_line(&parts[1])
             {
-                out.push((line, line + newlines(&parts[2]) + 1));
+                out.push((line, line + newline_count(&parts[2]) + 1));
             }
             parts.iter().for_each(|part| template_lines(part, out));
         }
@@ -209,11 +209,11 @@ fn meta_line(meta: &Term) -> Option<usize> {
     })
 }
 
-fn newlines(term: &Term) -> usize {
+fn newline_count(term: &Term) -> usize {
     match term {
         Term::Binary(bytes) => bytes.iter().filter(|&&byte| byte == b'\n').count(),
-        Term::Tuple(parts) => parts.iter().map(newlines).sum(),
-        Term::List { items, .. } => items.iter().map(newlines).sum(),
+        Term::Tuple(parts) => parts.iter().map(newline_count).sum(),
+        Term::List { items, .. } => items.iter().map(newline_count).sum(),
         _ => 0,
     }
 }

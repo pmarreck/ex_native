@@ -159,6 +159,14 @@ impl Tables {
         tables
     }
 
+    // SPDX-SnippetBegin
+    // SPDX-License-Identifier: Apache-2.0
+    // SPDX-SnippetCopyrightText: Copyright Ericsson AB 1996-2025. All Rights Reserved.
+    //
+    // `resolve` and `reduce_reduce` are adapted into Rust by ExNative from
+    // `find_action_conflicts2` and `find_reduce_reduce` in OTP's
+    // lib/parsetools/src/yecc.erl (decision 0013).
+
     /// yecc's `find_action_conflicts2` over one terminal's sorted actions.
     fn resolve(&mut self, list: &[Candidate], context: &dyn Fn() -> String) -> Resolved {
         match list {
@@ -243,6 +251,7 @@ impl Tables {
         }
         chosen
     }
+    // SPDX-SnippetEnd
 }
 
 #[cfg(test)]
