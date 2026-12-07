@@ -2,6 +2,7 @@
 //! A clause quotes as `{:->, meta, [args, body]}`; a guard folds every
 //! argument into one `when` node: `[{:when, meta, args ++ [guard]}]`.
 
+use super::expr::continues_line;
 use super::{Meta, Parser, block, unsupported};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
@@ -34,6 +35,13 @@ impl Parser {
                     }
                     depth -= 1;
                 }
+                // A line starting with a binary operator (such as a guard's
+                // `when`) continues the clause head.
+                Kind::Separator {
+                    semicolon: false, ..
+                } if depth == 0
+                    && matches!(self.peek_at(offset + 1).kind, Kind::Operator(operator) if continues_line(operator)) =>
+                    {}
                 Kind::Separator { .. } | Kind::BlockKeyword(_) if depth == 0 => return false,
                 Kind::Eof => return false,
                 _ => {}
@@ -58,7 +66,7 @@ impl Parser {
             self.skip_separators();
             if matches!(
                 self.peek().kind,
-                Kind::End | Kind::BlockKeyword(_) | Kind::Eof
+                Kind::End | Kind::BlockKeyword(_) | Kind::Eof | Kind::CloseParen
             ) {
                 return Ok(clauses);
             }
@@ -78,7 +86,7 @@ impl Parser {
             self.skip_separators();
             if matches!(
                 self.peek().kind,
-                Kind::End | Kind::BlockKeyword(_) | Kind::Eof
+                Kind::End | Kind::BlockKeyword(_) | Kind::Eof | Kind::CloseParen
             ) || self.clause_ahead()
             {
                 break;
@@ -87,7 +95,11 @@ impl Parser {
             body.push(self.annotate_end_of_expression(expression));
             if !matches!(
                 self.peek().kind,
-                Kind::Separator { .. } | Kind::End | Kind::BlockKeyword(_) | Kind::Eof
+                Kind::Separator { .. }
+                    | Kind::End
+                    | Kind::BlockKeyword(_)
+                    | Kind::Eof
+                    | Kind::CloseParen
             ) {
                 return unsupported("expected the end of a clause expression", self.peek());
             }
@@ -132,9 +144,12 @@ impl Parser {
             }
             return Ok((Vec::new(), parens));
         }
+        if self.parenthesized_head() {
+            return self.parenthesized_clause_head();
+        }
         let mut args = Vec::new();
         while !self.at(&Kind::Operator("->")) && !self.at(&Kind::Operator("when")) {
-            if matches!(self.peek().kind, Kind::KeywordKey(_)) {
+            if self.at_keyword() {
                 return unsupported("keyword arguments in a clause head", self.peek());
             }
             args.push(self.binary_expression(AT_WHEN)?);
@@ -144,9 +159,24 @@ impl Parser {
             self.advance();
             self.skip_newlines();
         }
+        // A guard may start the next line; its `when` records those newlines
+        // unless newlines follow it.
+        let before = match self.peek().kind {
+            Kind::Separator {
+                semicolon: false, ..
+            } if self.peek_at(1).kind == Kind::Operator("when") => {
+                let count = self.separator_newlines();
+                self.advance();
+                count
+            }
+            _ => 0,
+        };
         if self.at(&Kind::Operator("when")) {
             let when = self.advance();
-            let after = self.skip_newlines();
+            let after = match self.skip_newlines() {
+                0 => before,
+                after => after,
+            };
             let guard = self.binary_expression(AT_WHEN - 1)?;
             args.push(guard);
             let mut meta = self.newlines(after);
@@ -161,6 +191,74 @@ impl Parser {
             ));
         }
         Ok((args, Vec::new()))
+    }
+
+    /// Whether the head is `(args) ->` or `(args) when guard ->` with several
+    /// arguments or keyword pairs in the parentheses. A single argument in
+    /// parentheses is a parenthesized expression instead.
+    fn parenthesized_head(&self) -> bool {
+        if !self.at(&Kind::OpenParen) {
+            return false;
+        }
+        let (mut depth, mut offset, mut many) = (0usize, 0, false);
+        loop {
+            match &self.peek_at(offset).kind {
+                Kind::OpenParen
+                | Kind::OpenBracket
+                | Kind::OpenBrace
+                | Kind::OpenBits
+                | Kind::Do
+                | Kind::Fn => depth += 1,
+                Kind::CloseParen if depth == 1 => break,
+                Kind::CloseParen
+                | Kind::CloseBracket
+                | Kind::CloseBrace
+                | Kind::CloseBits
+                | Kind::End => depth = depth.saturating_sub(1),
+                Kind::Comma if depth == 1 => many = true,
+                Kind::KeywordKey(_) | Kind::InterpolatedKey(_) if depth == 1 && offset == 1 => {
+                    many = true
+                }
+                Kind::Eof => return false,
+                _ => {}
+            }
+            offset += 1;
+        }
+        many && matches!(
+            &self.peek_at(offset + 1).kind,
+            Kind::Operator("->" | "when")
+        )
+    }
+
+    /// `(args) ->`, with the parentheses recorded as `parens:` on the clause
+    /// under token metadata, and a guard folded into one `when`.
+    fn parenthesized_clause_head(&mut self) -> Result<(Vec<Term>, Meta), ParseError> {
+        let open = self.peek().clone();
+        self.advance();
+        let (mut args, pair) = self.call_arguments(&Kind::CloseParen, "`)`", false)?;
+        let mut parens = Vec::new();
+        if self.token_metadata() {
+            let mut entry: Meta = pair
+                .into_iter()
+                .filter(|(key, _)| *key == "closing")
+                .collect();
+            entry.extend(self.position(&open));
+            parens.push(("parens", Term::keywords(entry)));
+        }
+        if self.at(&Kind::Operator("when")) {
+            let when = self.advance();
+            self.skip_newlines();
+            args.push(self.binary_expression(AT_WHEN - 1)?);
+            return Ok((
+                vec![Term::call(
+                    Term::atom("when"),
+                    self.place(&when),
+                    Term::list(args),
+                )],
+                parens,
+            ));
+        }
+        Ok((args, parens))
     }
 
     /// `fn clauses end`: with token metadata, the newlines after `fn` and

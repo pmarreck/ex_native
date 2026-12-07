@@ -54,7 +54,7 @@ impl Parser {
         self.bracketed(|parser| {
             let newlines = parser.skip_newlines();
             let mut pairs = Vec::new();
-            if !parser.at(&Kind::CloseBrace) && !matches!(parser.peek().kind, Kind::KeywordKey(_)) {
+            if !parser.at(&Kind::CloseBrace) && !parser.at_keyword() {
                 let first = parser.binary_expression(ABOVE_PIPE)?;
                 let before = parser.skip_newlines();
                 if parser.at(&Kind::Operator("|")) {
@@ -114,12 +114,12 @@ impl Parser {
             if self.at(&Kind::CloseBrace) {
                 return Ok(pairs);
             }
-            if let Kind::KeywordKey(key) = self.peek().kind.clone() {
+            if self.at_keyword() {
                 keywords = true;
-                self.advance();
+                let key = self.keyword_key()?;
                 self.skip_newlines();
                 let value = self.expression()?;
-                pairs.push(Term::tuple(vec![Term::Atom(key), value]));
+                pairs.push(Term::tuple(vec![key, value]));
             } else if keywords {
                 return unsupported("a pair after keyword pairs", self.peek());
             } else {

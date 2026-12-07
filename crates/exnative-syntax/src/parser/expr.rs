@@ -49,6 +49,12 @@ fn unary(operator: &str) -> Option<u8> {
     }
 }
 
+/// Whether a line starting with `operator` continues the previous line: a
+/// binary operator that cannot be unary.
+pub(super) fn continues_line(operator: &str) -> bool {
+    binary(operator).is_some() && unary(operator).is_none()
+}
+
 impl Parser {
     pub fn expression(&mut self) -> Result<Term, ParseError> {
         self.binary_expression(0)
@@ -121,7 +127,12 @@ impl Parser {
             } else {
                 power
             };
-            let right = self.binary_expression(next)?;
+            // In a typespec, keyword pairs may follow `when` (`when t: term()`).
+            let right = if operator == "when" && self.at_keyword() {
+                self.keyword_list()?
+            } else {
+                self.binary_expression(next)?
+            };
             // The deprecated `!a in b` and `not a in b` mean `!(a in b)`: an
             // unparenthesized unary `!` or `not` moves outside the `in`.
             if operator == "in"
@@ -168,11 +179,10 @@ impl Parser {
             {
                 self.advance();
                 let index = Term::Integer(index);
-                return Ok(Term::call(
-                    Term::atom("&"),
-                    self.place(&token),
-                    Term::list(vec![index]),
-                ));
+                let capture =
+                    Term::call(Term::atom("&"), self.place(&token), Term::list(vec![index]));
+                // Like any term, `&1` takes `.` and bracket access (`&1.field`).
+                return self.postfix(capture);
             }
             let operand = self.binary_expression(power)?;
             return Ok(Term::call(

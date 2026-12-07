@@ -32,7 +32,7 @@ impl Scanner<'_> {
             let quote = self.peek(0).unwrap();
             let (text, parts, indent) =
                 self.heredoc_body(quote, true, interpolate, line, column)?;
-            let parts = contents(text, parts, line, column)?;
+            let parts = contents(text, parts);
             let modifiers = self.modifiers();
             let delimiter = quote.to_string().repeat(3);
             return Ok(Kind::Sigil {
@@ -84,7 +84,7 @@ impl Scanner<'_> {
                 }
             }
         }
-        let parts = contents(text, parts, line, column)?;
+        let parts = contents(text, parts);
         let modifiers = self.modifiers();
         let delimiter = open.unwrap().to_string();
         Ok(Kind::Sigil {
@@ -107,20 +107,13 @@ impl Scanner<'_> {
 }
 
 /// The parts inside the sigil's `<<>>`: always at least the text.
-fn contents(
-    text: String,
-    mut parts: Vec<Part>,
-    line: usize,
-    column: usize,
-) -> Result<Vec<Part>, ParseError> {
+fn contents(text: String, mut parts: Vec<Part>) -> Vec<Part> {
+    // Empty contents are one empty segment, as in Elixir.
     if parts.is_empty() {
-        if text.is_empty() {
-            return unsupported("empty sigil", line, column);
-        }
-        return Ok(vec![Part::Text(text)]);
+        return vec![Part::Text(text)];
     }
     if !text.is_empty() {
         parts.push(Part::Text(text));
     }
-    Ok(parts)
+    parts
 }

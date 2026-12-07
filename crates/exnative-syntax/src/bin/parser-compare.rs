@@ -1,10 +1,12 @@
 //! Compares ExNative's parser with pinned Elixir's recorded parser output.
 //!
 //!   parser-compare --frames FILE --set tokens|plain [--matching FILE]
-//!                  [--write-matching FILE] [--context N] NAME=DIR...
+//!                  [--write-matching FILE] [--context N] [--list-unsupported]
+//!                  NAME=DIR...
 //!
 //! `--context N` also prints, for each wrong tree, both subtrees N levels
-//! above the first difference.
+//! above the first difference, and `--list-unsupported` prints each file the
+//! parser reports as unsupported, with the reason and position.
 //!
 //! It fails when the encoder does not reproduce a recorded tree byte for byte,
 //! when the parser returns a tree that differs from Elixir's, when it returns
@@ -15,6 +17,7 @@
 
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
+use exnative_syntax::term::Term;
 use exnative_syntax::{etf, frames};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
@@ -25,6 +28,7 @@ struct Arguments {
     matching: Option<String>,
     write_matching: Option<String>,
     context: Option<usize>,
+    list_unsupported: bool,
     corpora: BTreeMap<String, String>,
 }
 
@@ -32,6 +36,7 @@ fn arguments() -> Result<Arguments, String> {
     let mut args = std::env::args().skip(1);
     let (mut frames, mut set, mut matching, mut write_matching) = (None, None, None, None);
     let mut context = None;
+    let mut list_unsupported = false;
     let mut corpora = BTreeMap::new();
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -40,6 +45,7 @@ fn arguments() -> Result<Arguments, String> {
             "--set" => set = Some(value()?),
             "--matching" => matching = Some(value()?),
             "--write-matching" => write_matching = Some(value()?),
+            "--list-unsupported" => list_unsupported = true,
             "--context" => {
                 let text = value()?;
                 context = Some(
@@ -72,6 +78,7 @@ fn arguments() -> Result<Arguments, String> {
         matching,
         write_matching,
         context,
+        list_unsupported,
         corpora,
     })
 }
@@ -145,6 +152,9 @@ fn run() -> Result<bool, String> {
                         brief(&left),
                         brief(&right)
                     );
+                    if let (Term::Binary(left), Term::Binary(right)) = (&left, &right) {
+                        eprintln!("{}", binary_difference(left, right));
+                    }
                     if let Some(up) = args.context {
                         let show = |term| {
                             ancestor(term, &at, up).map_or_else(|| "?".to_owned(), elixir_like)
@@ -172,6 +182,9 @@ fn run() -> Result<bool, String> {
             }
             Err(ParseError::Unsupported(reason)) => {
                 unsupported += 1;
+                if args.list_unsupported {
+                    eprintln!("UNSUPPORTED {}: {reason}", frame.name);
+                }
                 // The reason without its position, to show what to write next.
                 let kind = reason
                     .rsplit_once(" at ")
@@ -211,6 +224,21 @@ fn run() -> Result<bool, String> {
         encoder_mismatches
     );
     Ok(ok)
+}
+
+/// Where two binaries first differ, with the text around it on each side.
+fn binary_difference(left: &[u8], right: &[u8]) -> String {
+    let at = left.iter().zip(right).take_while(|(a, b)| a == b).count();
+    let around = |bytes: &[u8]| {
+        let start = at.saturating_sub(40);
+        let end = (at + 40).min(bytes.len());
+        format!("{:?}", String::from_utf8_lossy(&bytes[start..end]))
+    };
+    format!(
+        "  first difference at byte {at}:\n  Elixir: {}\n  parser: {}",
+        around(left),
+        around(right)
+    )
 }
 
 fn brief(term: &exnative_syntax::term::Term) -> String {

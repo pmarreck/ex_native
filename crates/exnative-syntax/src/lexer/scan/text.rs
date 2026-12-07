@@ -15,6 +15,9 @@ impl Scanner<'_> {
         self.advance();
         let mut text = String::new();
         let mut parts = Vec::new();
+        // Segments are cut from the source before escapes are applied, so a
+        // segment of only a backslash-newline still is a part, `""`.
+        let mut pending = false;
         loop {
             match self.peek(0) {
                 None => return unsupported("unterminated string", line, column),
@@ -23,25 +26,36 @@ impl Scanner<'_> {
                     break;
                 }
                 Some('#') if self.peek(1) == Some('{') => {
-                    if !text.is_empty() {
+                    if pending {
                         parts.push(Part::Text(std::mem::take(&mut text)));
                     }
+                    pending = false;
                     parts.push(self.interpolation(line, column)?);
                 }
                 Some('\\') => {
                     self.advance();
-                    text.push(self.escape(line, column)?);
+                    pending = true;
+                    if let Some(c) = self.escape(line, column)? {
+                        text.push(c);
+                    }
                 }
                 Some(c) => {
                     self.advance();
+                    pending = true;
                     text.push(c);
                 }
             }
         }
+        if pending && !parts.is_empty() {
+            parts.push(Part::Text(std::mem::take(&mut text)));
+        }
         // `"key": value`; a `:` without whitespace after it starts `::`.
         if self.peek(0) == Some(':') && self.peek(1) != Some(':') {
-            if !parts.is_empty() || !self.keyword_colon() {
+            if !self.keyword_colon() {
                 return unsupported("quoted keyword key", line, column);
+            }
+            if !parts.is_empty() {
+                return Ok(Kind::InterpolatedKey(parts));
             }
             return Ok(Kind::KeywordKey(text));
         }
@@ -85,7 +99,9 @@ impl Scanner<'_> {
     }
 
     /// The character an escape after `\` denotes.
-    fn escape(&mut self, line: usize, column: usize) -> Result<char, ParseError> {
+    /// The character an escape denotes, or `None` for a backslash-newline,
+    /// which joins the lines.
+    fn escape(&mut self, line: usize, column: usize) -> Result<Option<char>, ParseError> {
         let mut index = self.position;
         let c = escape_at(&self.chars, &mut index);
         for _ in self.position..index {
@@ -118,13 +134,17 @@ impl Scanner<'_> {
         while matches!(self.peek(0), Some(' ' | '\t')) {
             self.advance();
         }
+        if self.peek(0) == Some('\r') && self.peek(1) == Some('\n') {
+            self.advance();
+        }
         if self.advance() != Some('\n') {
             return unsupported("text after an opening heredoc delimiter", line, column);
         }
         let mut lines: Vec<(Vec<char>, usize)> = Vec::new();
         let indent = loop {
+            // The closing delimiter's indentation: spaces and tabs, one each.
             let mut spaces = 0;
-            while self.peek(spaces) == Some(' ') {
+            while matches!(self.peek(spaces), Some(' ' | '\t')) {
                 spaces += 1;
             }
             if (0..3).all(|offset| self.peek(spaces + offset) == Some(quote)) {
@@ -146,29 +166,24 @@ impl Scanner<'_> {
         };
         let mut text = String::new();
         let mut parts = Vec::new();
+        // As in strings, segments are cut before escapes apply; the first
+        // always counts, since Elixir reads the body after a newline.
+        let mut pending = true;
         for (raw, raw_line) in &lines {
-            let spaces = raw.iter().take_while(|&&c| c == ' ').count();
+            // Each line loses up to the closing indentation in spaces or tabs.
+            let spaces = raw.iter().take_while(|&&c| c == ' ' || c == '\t').count();
             let content = &raw[spaces.min(indent)..];
-            if raw.first() == Some(&'\t')
-                || content.last() == Some(&'\\')
-                || content.last() == Some(&'\r')
-            {
-                return unsupported(
-                    "heredoc with tabs, line continuation or carriage returns",
-                    line,
-                    column,
-                );
-            }
+            let mut joined = false;
             let mut index = 0;
             while index < content.len() {
                 let c = content[index];
                 index += 1;
                 match c {
                     '#' if interpolate && content.get(index) == Some(&'{') => {
-                        // A heredoc starting with code keeps an empty first segment.
-                        if !text.is_empty() || parts.is_empty() {
+                        if pending {
                             parts.push(Part::Text(std::mem::take(&mut text)));
                         }
+                        pending = false;
                         let start = index - 1;
                         let mut inner = Scanner::at(
                             content[start..].to_vec(),
@@ -183,6 +198,13 @@ impl Scanner<'_> {
                         parts.push(part);
                         index = start + inner.position;
                         self.graphemes |= inner.graphemes;
+                        continue;
+                    }
+                    // An escaped closing delimiter loses its backslash even
+                    // where other escapes stay as written.
+                    '\\' if raw_escapes && content[index..].starts_with(&[quote, quote, quote]) => {
+                        text.extend([quote, quote, quote]);
+                        index += 3;
                     }
                     '\\' if raw_escapes => {
                         text.push('\\');
@@ -191,14 +213,28 @@ impl Scanner<'_> {
                             index += 1;
                         }
                     }
+                    // A backslash ending the line (before LF or CRLF) joins the
+                    // next line, which is still trimmed.
+                    '\\' if index == content.len() || (content[index..] == ['\r']) => {
+                        joined = true;
+                        index = content.len();
+                    }
                     '\\' => match escape_at(content, &mut index) {
-                        Some(c) => text.push(c),
+                        Some(Some(c)) => text.push(c),
+                        Some(None) => {}
                         None => return unsupported("string escape", line, column),
                     },
                     c => text.push(c),
                 }
+                pending = true;
             }
-            text.push('\n');
+            pending = true;
+            if !joined {
+                text.push('\n');
+            }
+        }
+        if pending && !parts.is_empty() {
+            parts.push(Part::Text(std::mem::take(&mut text)));
         }
         Ok((text, parts, indent))
     }
@@ -207,7 +243,10 @@ impl Scanner<'_> {
     pub(super) fn character(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
         self.advance();
         let c = match self.advance() {
-            Some('\\') => self.escape(line, column)?,
+            Some('\\') => match self.escape(line, column)? {
+                Some(c) => c,
+                None => return unsupported("character literal", line, column),
+            },
             Some(c) if !c.is_whitespace() => c,
             _ => return unsupported("character literal", line, column),
         };
@@ -216,11 +255,26 @@ impl Scanner<'_> {
 }
 
 /// The character the escape at `index` (just after `\`) denotes, advancing
-/// `index` past it, or `None` for an escape not written yet.
-fn escape_at(chars: &[char], index: &mut usize) -> Option<char> {
+/// `index` past it: `Some(None)` for a backslash-newline, which joins the
+/// lines, and `None` for an escape not written yet.
+fn escape_at(chars: &[char], index: &mut usize) -> Option<Option<char>> {
     let c = *chars.get(*index)?;
     *index += 1;
-    Some(match c {
+    Some(Some(match c {
+        '\n' => return Some(None),
+        '\r' if chars.get(*index) == Some(&'\n') => {
+            *index += 1;
+            return Some(None);
+        }
+        // `\xHH` is a byte; above 0x7F it is not a character of a string here.
+        'x' => {
+            let digits: String = chars.get(*index..*index + 2)?.iter().collect();
+            let byte = u8::from_str_radix(&digits, 16)
+                .ok()
+                .filter(|byte| *byte < 0x80)?;
+            *index += 2;
+            char::from(byte)
+        }
         'n' => '\n',
         't' => '\t',
         'r' => '\r',
@@ -232,7 +286,6 @@ fn escape_at(chars: &[char], index: &mut usize) -> Option<char> {
         'v' => '\u{b}',
         'd' => '\u{7f}',
         '0' => '\0',
-        '"' | '\\' | '#' | '\'' => c,
         'u' => {
             let mut hex = String::new();
             if chars.get(*index) == Some(&'{') {
@@ -257,8 +310,9 @@ fn escape_at(chars: &[char], index: &mut usize) -> Option<char> {
             }
             char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
         }
-        _ => return None,
-    })
+        // Any other escaped character stands for itself.
+        c => c,
+    }))
 }
 
 /// A plain string, or an interpolated one ending with any remaining text;

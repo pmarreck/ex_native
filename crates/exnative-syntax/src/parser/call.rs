@@ -44,6 +44,9 @@ impl Parser {
             Kind::Interpolated { ref parts, heredoc } => {
                 return self.interpolated(&token, parts.clone(), heredoc);
             }
+            Kind::InterpolatedAtom(ref parts) => {
+                return self.quoted_atom(&token, parts.clone(), false);
+            }
             // `@name` and `@name value`: the call inside `@`, with any `.`
             // access applying to the attribute as a whole.
             Kind::Operator("@") => {
@@ -71,8 +74,21 @@ impl Parser {
         if next.kind == Kind::OpenParen && !next.space_before {
             self.advance();
             let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
+            let location: Meta = name_meta
+                .iter()
+                .filter(|(key, _)| *key == "line" || *key == "column")
+                .cloned()
+                .collect();
             meta.extend(name_meta);
-            let call = Term::call(callee, Term::keywords(meta), Term::list(args));
+            let mut call = Term::call(callee, Term::keywords(meta), Term::list(args));
+            // `unquote(name)(args)`: a second argument list calls the first
+            // call's result, positioned at the name.
+            if self.at(&Kind::OpenParen) && !self.peek().space_before {
+                self.advance();
+                let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
+                meta.extend(location);
+                call = Term::call(call, Term::keywords(meta), Term::list(args));
+            }
             return self.attach_do_block(call);
         }
         if next.space_before && self.starts_argument() {
@@ -147,6 +163,8 @@ impl Parser {
             | Kind::Interpolated { .. }
             | Kind::Sigil { .. }
             | Kind::KeywordKey(_)
+            | Kind::InterpolatedKey(_)
+            | Kind::InterpolatedAtom(_)
             | Kind::True
             | Kind::False
             | Kind::Nil
@@ -155,9 +173,13 @@ impl Parser {
             | Kind::Percent
             | Kind::OpenBits
             | Kind::Fn => true,
+            // `foo (x)`: with a space, parentheses start an argument.
+            Kind::OpenParen => token.space_before,
             // `foo -1` passes -1; `foo - 1` subtracts.
             Kind::Operator("-" | "+") => !self.peek_at(1).space_before,
-            Kind::Operator("!" | "not" | "@") => true,
+            // `not in` is one operator, which never starts an argument.
+            Kind::Operator("not") => self.peek_at(1).kind != Kind::Operator("in"),
+            Kind::Operator("!" | "@") => true,
             _ => false,
         }
     }
@@ -176,7 +198,7 @@ impl Parser {
     fn no_parens_argument_list(&mut self) -> Result<Vec<Term>, ParseError> {
         let mut args = Vec::new();
         loop {
-            if matches!(self.peek().kind, Kind::KeywordKey(_)) {
+            if self.at_keyword() {
                 args.push(self.keyword_list()?);
                 return Ok(args);
             }

@@ -13,6 +13,10 @@ pub enum Kind {
     Identifier(String),
     /// An identifier written directly before `:` and whitespace: a keyword key.
     KeywordKey(String),
+    /// A quoted keyword key with interpolation (`"a#{b}": value`).
+    InterpolatedKey(Vec<Part>),
+    /// A quoted atom with interpolation (`:"a#{b}"`).
+    InterpolatedAtom(Vec<Part>),
     /// An alias segment such as `Foo`.
     Alias(String),
     Atom(String),
@@ -120,6 +124,31 @@ pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), Par
 
 /// Appends a token, merging consecutive separators and counting newlines.
 pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) {
+    // Newlines around a `.` continue the expression: none after it, and a
+    // `.` that starts a line joins the previous one. A `;` still separates.
+    let last = tokens.last().map(|token| &token.kind);
+    if matches!(
+        token.kind,
+        Kind::Separator {
+            semicolon: false,
+            ..
+        }
+    ) && last == Some(&Kind::Dot)
+    {
+        return;
+    }
+    if token.kind == Kind::Dot
+        && matches!(
+            last,
+            Some(Kind::Separator {
+                eol: true,
+                semicolon: false,
+                ..
+            })
+        )
+    {
+        tokens.pop();
+    }
     if let (
         Kind::Separator {
             newlines,
@@ -237,7 +266,7 @@ mod tests {
     #[test]
     fn reports_unsupported_input() {
         assert!(matches!(
-            tokenize("\"\\x41\""),
+            tokenize("\"\\xFF\""),
             Err(ParseError::Unsupported(_))
         ));
     }

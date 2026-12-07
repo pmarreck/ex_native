@@ -55,12 +55,12 @@ impl Parser {
                 if parser.at(close) {
                     break;
                 }
-                if let Kind::KeywordKey(key) = parser.peek().kind.clone() {
+                if parser.at_keyword() {
                     plain.get_or_insert(items.len());
-                    parser.advance();
+                    let key = parser.keyword_key()?;
                     parser.skip_newlines();
                     let value = parser.expression()?;
-                    items.push(Term::tuple(vec![Term::Atom(key), value]));
+                    items.push(Term::tuple(vec![key, value]));
                 } else if plain.is_some() {
                     return syntax("an expression after keyword pairs", parser.peek());
                 } else {
@@ -113,10 +113,10 @@ impl Parser {
     pub fn keyword_list(&mut self) -> Result<Term, ParseError> {
         let mut pairs = Vec::new();
         loop {
-            let Kind::KeywordKey(key) = self.peek().kind.clone() else {
+            if !self.at_keyword() {
                 return syntax("an expression after keyword pairs", self.peek());
-            };
-            self.advance();
+            }
+            let key = self.keyword_key()?;
             self.skip_newlines();
             // Elixir's grammar lets a keyword value here be a call without
             // parentheses taking several arguments (it warns), even after
@@ -124,7 +124,7 @@ impl Parser {
             let strict = std::mem::replace(&mut self.strict, false);
             let value = self.expression();
             self.strict = strict;
-            pairs.push(Term::tuple(vec![Term::Atom(key), value?]));
+            pairs.push(Term::tuple(vec![key, value?]));
             if !self.at(&Kind::Comma) {
                 return Ok(Term::list(pairs));
             }
@@ -170,6 +170,12 @@ impl Parser {
     /// as a block; with token metadata another single call records them as
     /// `parens:`; several expressions, or none, form a block.
     pub fn parenthesized(&mut self, open: &Token) -> Result<Term, ParseError> {
+        // `(a -> b)`, as in a typespec: the clauses as a plain list.
+        if self.clause_ahead() {
+            let clauses = self.bracketed(|parser| parser.clauses())?;
+            self.expect(&Kind::CloseParen, "`)`")?;
+            return Ok(Term::list(clauses));
+        }
         let semicolon = matches!(
             self.peek().kind,
             Kind::Separator {

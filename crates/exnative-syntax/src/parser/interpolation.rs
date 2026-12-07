@@ -2,7 +2,7 @@
 //! `{:"::", m, [{{:., m, [Kernel, :to_string]}, [from_interpolation: true] ++ m,
 //! [expr]}, {:binary, m, nil}]}` with the line of its `#`.
 
-use super::{Meta, Parser, block, position};
+use super::{Meta, Parser, block, position, unsupported};
 use crate::lexer::{Kind, Part, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -71,6 +71,59 @@ impl Parser {
             Term::keywords(sigil_meta),
             Term::list(vec![contents, modifiers]),
         ))
+    }
+
+    /// A quoted atom with interpolation: `:erlang.binary_to_atom(<<parts>>,
+    /// :utf8)`, the call recording the delimiter (and `format: :keyword` for
+    /// a keyword key) with token metadata.
+    pub fn quoted_atom(
+        &mut self,
+        token: &Token,
+        parts: Vec<Part>,
+        keyword: bool,
+    ) -> Result<Term, ParseError> {
+        let at = self.place(token);
+        let binary = Term::call(
+            Term::atom("<<>>"),
+            at.clone(),
+            Term::list(self.parts(parts)?),
+        );
+        let dot = Term::call(
+            Term::atom("."),
+            at,
+            Term::list(vec![Term::atom("erlang"), Term::atom("binary_to_atom")]),
+        );
+        let mut meta = Vec::new();
+        if self.token_metadata() {
+            meta.push(("delimiter", Term::binary("\"")));
+            if keyword {
+                meta.push(("format", Term::atom("keyword")));
+            }
+        }
+        meta.extend(self.position(token));
+        Ok(Term::call(
+            dot,
+            Term::keywords(meta),
+            Term::list(vec![binary, Term::atom("utf8")]),
+        ))
+    }
+
+    /// Whether a keyword key is next.
+    pub fn at_keyword(&self) -> bool {
+        matches!(
+            self.peek().kind,
+            Kind::KeywordKey(_) | Kind::InterpolatedKey(_)
+        )
+    }
+
+    /// The keyword key at the current position, consumed, as its term.
+    pub fn keyword_key(&mut self) -> Result<Term, ParseError> {
+        let token = self.advance();
+        match token.kind.clone() {
+            Kind::KeywordKey(key) => Ok(Term::Atom(key)),
+            Kind::InterpolatedKey(parts) => self.quoted_atom(&token, parts, true),
+            _ => unsupported("a keyword key", &token),
+        }
     }
 
     /// Text parts as binaries, code parts as `Kernel.to_string/1` calls.

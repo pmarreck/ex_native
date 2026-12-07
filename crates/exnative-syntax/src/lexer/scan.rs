@@ -15,6 +15,63 @@ const OPERATORS: &[&str] = &[
     "|", "@",
 ];
 
+/// The operator names an atom may take after `:` without quotes, longest
+/// first as Elixir's tokenizer tries them: the special forms, then three-,
+/// two- and one-character operators. `:::` is the atom `::`.
+const ATOM_OPERATORS: &[(&str, &str)] = &[
+    ("<<>>", "<<>>"),
+    ("..//", "..//"),
+    ("%{}", "%{}"),
+    ("{}", "{}"),
+    ("%", "%"),
+    ("~~~", "~~~"),
+    ("===", "==="),
+    ("!==", "!=="),
+    ("&&&", "&&&"),
+    ("|||", "|||"),
+    ("<<<", "<<<"),
+    (">>>", ">>>"),
+    ("~>>", "~>>"),
+    ("<<~", "<<~"),
+    ("<~>", "<~>"),
+    ("<|>", "<|>"),
+    ("^^^", "^^^"),
+    ("+++", "+++"),
+    ("---", "---"),
+    ("...", "..."),
+    ("==", "=="),
+    ("=~", "=~"),
+    ("!=", "!="),
+    ("<=", "<="),
+    (">=", ">="),
+    ("&&", "&&"),
+    ("||", "||"),
+    ("|>", "|>"),
+    ("~>", "~>"),
+    ("<~", "<~"),
+    ("<-", "<-"),
+    ("\\\\", "\\\\"),
+    ("++", "++"),
+    ("--", "--"),
+    ("<>", "<>"),
+    ("**", "**"),
+    ("->", "->"),
+    ("..", ".."),
+    ("@", "@"),
+    ("!", "!"),
+    ("^", "^"),
+    ("&", "&"),
+    ("+", "+"),
+    ("-", "-"),
+    ("*", "*"),
+    ("/", "/"),
+    ("<", "<"),
+    (">", ">"),
+    ("=", "="),
+    ("|", "|"),
+    (".", "."),
+];
+
 /// Reserved words that are operators.
 const WORD_OPERATORS: &[&str] = &["when", "and", "or", "not", "in"];
 
@@ -266,10 +323,22 @@ impl<'a> Scanner<'a> {
                 self.advance();
                 Ok(Kind::CloseBits)
             }
+            // `:+`, `:==`, `:%{}` and the other operator atoms; `:::` is `::`.
+            ':' if self.operator_atom().is_some() => {
+                let (written, name) = self.operator_atom().unwrap();
+                for _ in 0..=written.chars().count() {
+                    self.advance();
+                }
+                Ok(Kind::Atom(name.to_owned()))
+            }
             ':' if self.peek(1) == Some('"') => {
                 self.advance();
                 match self.string(line, column)? {
                     Kind::String(name) => Ok(Kind::Atom(name)),
+                    Kind::Interpolated {
+                        parts,
+                        heredoc: None,
+                    } => Ok(Kind::InterpolatedAtom(parts)),
                     _ => unsupported("interpolated or keyword atom", line, column),
                 }
             }
@@ -279,12 +348,33 @@ impl<'a> Scanner<'a> {
                         for _ in 0..operator.chars().count() {
                             self.advance();
                         }
+                        // `==: x` is a keyword pair; `&+/2` names the operator.
+                        if self.keyword_colon() {
+                            return Ok(Kind::KeywordKey(operator.to_string()));
+                        }
+                        if self.slash_follows() {
+                            return Ok(Kind::Identifier(operator.to_string()));
+                        }
                         return Ok(Kind::Operator(operator));
                     }
                 }
                 unsupported(&format!("character {c:?}"), line, column)
             }
         }
+    }
+
+    /// The operator atom after the `:` at the current position: how it is
+    /// written (without the `:`) and the atom's name.
+    fn operator_atom(&self) -> Option<(&'static str, &'static str)> {
+        if self.starts_with(":::") {
+            return Some(("::", "::"));
+        }
+        ATOM_OPERATORS.iter().copied().find(|(written, _)| {
+            written
+                .chars()
+                .enumerate()
+                .all(|(index, c)| self.peek(index + 1) == Some(c))
+        })
     }
 
     /// Letters, digits and underscores, with a trailing `?` or `!`, and `@`
@@ -300,6 +390,16 @@ impl<'a> Scanner<'a> {
             self.advance();
         }
         name
+    }
+
+    /// Whether `/` follows, after any spaces: an operator there is named, as
+    /// in a capture (`&+/2`), not applied.
+    fn slash_follows(&self) -> bool {
+        let mut index = 0;
+        while matches!(self.peek(index), Some(' ' | '\t')) {
+            index += 1;
+        }
+        self.peek(index) == Some('/')
     }
 
     /// Whether `:` and whitespace follow, making the previous word a keyword key.
@@ -338,7 +438,9 @@ impl<'a> Scanner<'a> {
             "rescue" => Kind::BlockKeyword("rescue"),
             "catch" => Kind::BlockKeyword("catch"),
             "after" => Kind::BlockKeyword("after"),
+            // A word operator before `/` names the operator (`&in/2`).
             word => match WORD_OPERATORS.iter().find(|&&operator| operator == word) {
+                Some(_) if self.slash_follows() => Kind::Identifier(name),
                 Some(operator) => Kind::Operator(operator),
                 None => Kind::Identifier(name),
             },

@@ -8,10 +8,37 @@ use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
 
+/// The function name an operator or reserved word gives after a `.`, as
+/// Elixir's tokenizer treats them there (the operators it lists for `.`).
+fn dot_name(kind: &Kind) -> Option<String> {
+    const DOT_OPERATORS: &[&str] = &[
+        "~~~", "===", "!==", "&&&", "|||", "<<<", ">>>", "~>>", "<<~", "<~>", "<|>", "^^^", "+++",
+        "---", "==", "=~", "!=", "<=", ">=", "&&", "||", "|>", "~>", "<~", "<-", "\\\\", "++",
+        "--", "<>", "**", "::", "@", "!", "^", "&", "+", "-", "*", "/", "<", ">", "=", "|", "when",
+        "and", "or", "not", "in",
+    ];
+    Some(match kind {
+        Kind::Operator(operator) if DOT_OPERATORS.contains(operator) => (*operator).to_owned(),
+        Kind::Do => "do".to_owned(),
+        Kind::End => "end".to_owned(),
+        Kind::Fn => "fn".to_owned(),
+        Kind::True => "true".to_owned(),
+        Kind::False => "false".to_owned(),
+        Kind::Nil => "nil".to_owned(),
+        Kind::BlockKeyword(keyword) => (*keyword).to_owned(),
+        _ => return None,
+    })
+}
+
 impl Parser {
     /// A primary expression followed by any `.` accesses and bracket accesses.
     pub fn postfix_expression(&mut self) -> Result<Term, ParseError> {
-        let mut term = self.primary()?;
+        let term = self.primary()?;
+        self.postfix(term)
+    }
+
+    /// Any `.` accesses and bracket accesses after `term`.
+    pub fn postfix(&mut self, mut term: Term) -> Result<Term, ParseError> {
         loop {
             if self.at(&Kind::Dot) {
                 term = self.dot_access(term)?;
@@ -32,6 +59,16 @@ impl Parser {
                 syntax("an atom before an alias", &name)
             }
             Kind::Alias(segment) => Ok(self.dot_alias(term, &dot, &name, segment)),
+            // After a `.`, an operator or a reserved word is a function name.
+            kind if dot_name(&kind).is_some() => {
+                let function = dot_name(&kind).unwrap();
+                let callee = Term::call(
+                    Term::atom("."),
+                    self.place(&dot),
+                    Term::list(vec![term, Term::Atom(function)]),
+                );
+                self.call_after_name(callee, &name, true)
+            }
             Kind::Identifier(function) | Kind::String(function) => {
                 let callee = Term::call(
                     Term::atom("."),
