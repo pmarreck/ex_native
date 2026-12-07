@@ -2050,6 +2050,8 @@ tests/parser/cases/adjacent-attribute-argument.exs
 tests/parser/cases/adjacent-keyword-literals.exs
 tests/parser/cases/anonymous-call-with-do-block.exs
 tests/parser/cases/arrow-before-range-step.exs
+tests/parser/cases/arrow-named-call-before-newline.exs
+tests/parser/cases/attribute-binds-tighter-than-dot.exs
 tests/parser/cases/attribute-of-nullary-range.exs
 tests/parser/cases/bitstring-clause-head-across-lines.exs
 tests/parser/cases/capture-of-a-character.exs
@@ -2065,12 +2067,14 @@ tests/parser/cases/keyword-pairs-in-brackets.exs
 tests/parser/cases/loose-operators-in-clause-heads.exs
 tests/parser/cases/map-keys-through-loose-operators.exs
 tests/parser/cases/nested-struct-name-in-clause-head.exs
+tests/parser/cases/not-after-operator-name.exs
 tests/parser/cases/opening-bracket-newline-before-operator.exs
 tests/parser/cases/operator-joins-body-line-to-clause-head.exs
 tests/parser/cases/parenthesized-clauses-after-newline.exs
 tests/parser/cases/range-step-operand-on-next-line.exs
 tests/parser/cases/reject-access-after-call-arguments.exs
 tests/parser/cases/reject-attribute-before-range-step.exs
+tests/parser/cases/reject-bracket-after-attribute-range.exs
 tests/parser/cases/reject-bracket-after-do-block.exs
 tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
 tests/parser/cases/reject-capture-of-a-float.exs

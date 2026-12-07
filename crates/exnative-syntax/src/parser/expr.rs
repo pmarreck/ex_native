@@ -212,13 +212,7 @@ impl Parser {
         // `&1` is a capture placeholder: one integer, not `&` applied to an
         // expression, and like any term it takes `.` and bracket access.
         if token.kind == Kind::CaptureInt {
-            self.advance();
-            let Kind::Integer(index) = self.peek().kind.clone() else {
-                return syntax("a capture placeholder that is not an integer", self.peek());
-            };
-            self.advance();
-            let index = Term::Integer(index);
-            let capture = Term::call(Term::atom("&"), self.place(&token), Term::list(vec![index]));
+            let capture = self.capture_placeholder()?;
             return self.postfix(capture);
         }
         if let Kind::Operator(operator) = token.kind {
@@ -229,45 +223,26 @@ impl Parser {
             // too unless an operand follows (as `[pid(), ...]` and `(... -> t)`
             // in typespecs), when it is a prefix at the level of `&`.
             if operator == ".." || operator == "..." {
+                if let Some(nullary) = self.nullary_range() {
+                    // Nullary, `..` and `...` take `.` access (`....b` is
+                    // `(...).b`).
+                    if self.at(&Kind::Dot) {
+                        return self.postfix(nullary);
+                    }
+                    return Ok(nullary);
+                }
+                // `...` with an operand, which may be a `//` starting the
+                // next line.
                 self.advance();
-                // Before `..` it is that range's left side (`.....b`). A `//`
-                // starting the next line is its operand (Elixir's tokenizer
-                // drops the newline, and only a `/` on the same line makes
-                // `...` a name).
-                let next_line_slash = operator == "..."
-                    && matches!(
-                        self.peek().kind,
-                        Kind::Separator {
-                            semicolon: false,
-                            ..
-                        }
-                    )
-                    && self.peek_at(1).kind == Kind::Operator("//");
-                if next_line_slash {
+                if matches!(self.peek().kind, Kind::Separator { .. }) {
                     self.advance();
                 }
-                if operator == "..."
-                    && (next_line_slash
-                        || (starts_operand(&self.peek().kind)
-                            && self.peek().kind != Kind::Operator("..")))
-                {
-                    let operand = self.binary_expression(6)?;
-                    return Ok(Term::call(
-                        Term::atom(operator),
-                        self.place(&token),
-                        Term::list(vec![operand]),
-                    ));
-                }
-                let nullary = Term::call(
+                let operand = self.binary_expression(6)?;
+                return Ok(Term::call(
                     Term::atom(operator),
                     self.place(&token),
-                    Term::list(Vec::new()),
-                );
-                // Nullary, `..` and `...` take `.` access (`....b` is `(...).b`).
-                if self.at(&Kind::Dot) {
-                    return self.postfix(nullary);
-                }
-                return Ok(nullary);
+                    Term::list(vec![operand]),
+                ));
             }
             // `//` in operand position is unary at the level of `!`, as in
             // `&//2`, the capture of `/` with arity 2: Elixir builds `/`
@@ -300,6 +275,58 @@ impl Parser {
             ));
         }
         self.postfix_expression()
+    }
+}
+
+impl Parser {
+    /// The capture placeholder (`&1`) at the current `capture_int`, with no
+    /// access after it.
+    pub(super) fn capture_placeholder(&mut self) -> Result<Term, ParseError> {
+        let token = self.advance();
+        let Kind::Integer(index) = self.peek().kind.clone() else {
+            return syntax("a capture placeholder that is not an integer", self.peek());
+        };
+        self.advance();
+        Ok(Term::call(
+            Term::atom("&"),
+            self.place(&token),
+            Term::list(vec![Term::Integer(index)]),
+        ))
+    }
+
+    /// The nullary range at the current token, consumed: `..` always (`{:..,
+    /// m, []}`), `...` unless an operand follows (`[pid(), ...]`). `None`,
+    /// consuming nothing, otherwise.
+    pub(super) fn nullary_range(&mut self) -> Option<Term> {
+        let token = self.peek().clone();
+        let Kind::Operator(operator @ (".." | "...")) = token.kind else {
+            return None;
+        };
+        if operator == "..." && self.ellipsis_operand_follows() {
+            return None;
+        }
+        self.advance();
+        Some(Term::call(
+            Term::atom(operator),
+            self.place(&token),
+            Term::list(Vec::new()),
+        ))
+    }
+
+    /// Whether an operand follows the `...` at the current token: a term on
+    /// its line, though not `..` (`.....b` makes `...` that range's left
+    /// side), or a `//` starting the next line (Elixir's tokenizer drops the
+    /// newline, and only a `/` on the same line makes `...` a name).
+    fn ellipsis_operand_follows(&self) -> bool {
+        let next = &self.peek_at(1).kind;
+        let next_line_slash = matches!(
+            next,
+            Kind::Separator {
+                semicolon: false,
+                ..
+            }
+        ) && self.peek_at(2).kind == Kind::Operator("//");
+        next_line_slash || (starts_operand(next) && *next != Kind::Operator(".."))
     }
 }
 

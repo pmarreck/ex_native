@@ -157,6 +157,7 @@ tests/parser/cases/reject-arrow-before-three-slashes.exs
 tests/parser/cases/reject-arrow-capture.exs
 tests/parser/cases/reject-arrow-keyword-key.exs
 tests/parser/cases/reject-attribute-before-range-step.exs
+tests/parser/cases/reject-bracket-after-attribute-range.exs
 tests/parser/cases/reject-bracket-after-do-block.exs
 tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
 tests/parser/cases/reject-capture-of-a-float.exs

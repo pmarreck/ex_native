@@ -7695,10 +7695,11 @@
       '';
       # Every sequence of two and of three tokens from a vocabulary covering
       # the terminals of Elixir's grammar, joined by a space, by nothing and by
-      # a newline, as pinned Elixir's parser records them: a bounded
-      # exhaustive corpus (565,000 inputs). Only the recordings are kept;
-      # parserEnumeration writes the inputs again, as they depend only on the
-      # generator's arguments.
+      # a newline, and 200,000 sequences each of four, five and six tokens
+      # drawn from a fixed seed with a joiner chosen at each gap, as pinned
+      # Elixir's parser records them (1,165,179 inputs). Only the recordings
+      # are kept; parserEnumeration writes the inputs again, as they depend
+      # only on the generator's arguments.
       parserEnumerationOracle = pkgs.runCommand "exnative-parser-enumeration-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -7712,6 +7713,12 @@
             rm -rf "$TMPDIR/$run"
           done
         done
+        for length in 4 5 6; do
+          run=$length-sampled
+          elixir ${./tests/parser/enumerate.exs} "$TMPDIR/$run" "$length" mixed 200000 1
+          elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run"
+          rm -rf "$TMPDIR/$run"
+        done
       '';
       # The parser on every enumerated input, in both option sets: a tree
       # other than Elixir's, a tree where Elixir reports an error, a file
@@ -7721,10 +7728,18 @@
         nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
         LANG = "C.UTF-8";
       } ''
+        runs=""
         for length in 2 3; do
           for joiner in space none newline; do
-            run=$length$joiner
-            elixir ${./tests/parser/enumerate.exs} "$TMPDIR/$run" "$length" "$joiner"
+            runs="$runs $length$joiner:$length:$joiner"
+          done
+        done
+        for length in 4 5 6; do
+          runs="$runs $length-sampled:$length:mixed:200000:1"
+        done
+        for spec in $runs; do
+            run=''${spec%%:*}
+            elixir ${./tests/parser/enumerate.exs} "$TMPDIR/$run" $(echo "''${spec#*:}" | tr : ' ')
             for set in tokens plain; do
               parser-compare --frames ${parserEnumerationOracle}/$run/$set.frames \
                 --set "$set" --require-accepted enum="$TMPDIR/$run" \
@@ -7732,7 +7747,6 @@
               test "''${PIPESTATUS[0]}" = 0
             done
             rm -rf "$TMPDIR/$run"
-          done
         done
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {

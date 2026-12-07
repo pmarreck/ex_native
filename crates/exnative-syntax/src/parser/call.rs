@@ -69,6 +69,26 @@ impl Parser {
                     // `@Alias`, `@{...}`, `@[...]`: `@` applies to the primary
                     // term, which binds tighter than `.` (`@Foo.Bar` is
                     // `(@Foo).Bar`); `@!x` to the unary expression.
+                    // `@` binds tighter than `.`: after a capture placeholder
+                    // or a nullary range the caller's `.` access applies to
+                    // the attribute (`@&1.x` is `(@&1).x`).
+                    let bare = if self.at(&Kind::CaptureInt) {
+                        Some(self.capture_placeholder()?)
+                    } else {
+                        let range = self.nullary_range();
+                        // A nullary range is no access expression: no `[`.
+                        if range.is_some() && self.at(&Kind::OpenBracket) {
+                            return syntax("an access after `@` and a nullary range", self.peek());
+                        }
+                        range
+                    };
+                    if let Some(operand) = bare {
+                        return Ok(Term::call(
+                            Term::atom("@"),
+                            self.place(&token),
+                            Term::list(vec![operand]),
+                        ));
+                    }
                     let operand = match self.peek().kind {
                         // Nullary ranges too (`@ ..`).
                         Kind::Operator(
@@ -132,7 +152,7 @@ impl Parser {
                 | Kind::OpenBits
                 | Kind::KeywordKey(_)
                 | Kind::InterpolatedKey(_)
-                | Kind::Operator("&" | "^" | "!" | "~~~" | "..." | "@")
+                | Kind::Operator("&" | "^" | "!" | "~~~" | "..." | "@" | "not")
                 | Kind::CaptureInt
                 | Kind::True
                 | Kind::False

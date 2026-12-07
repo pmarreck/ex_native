@@ -227,8 +227,9 @@ impl Parser {
 
     /// With token metadata, marks the expression before a separator with
     /// `end_of_expression`: the separator's position, and its newline count
-    /// when it starts with a newline. Calls and variables carry it; a clause
-    /// carries it on its body.
+    /// when it starts with a newline. Calls and variables carry it, as in
+    /// Elixir's `annotate_eoe`: a `->` node never itself, but on its second
+    /// argument when it has exactly two (a clause's body).
     pub fn annotate_end_of_expression(&self, expression: Term) -> Term {
         let separator = self.peek();
         let Kind::Separator { count, .. } = separator.kind else {
@@ -239,7 +240,19 @@ impl Parser {
         }
         let mut meta = vec![("newlines", Term::int(count as i64))];
         meta.extend(self.position(separator));
-        with_front(expression, "end_of_expression", Term::keywords(meta))
+        let marker = Term::keywords(meta);
+        match expression {
+            Term::Tuple(mut parts) if parts.len() == 3 && parts[0] == Term::atom("->") => {
+                if let Term::List { items, tail: None } = &mut parts[2]
+                    && items.len() == 2
+                {
+                    let body = std::mem::replace(&mut items[1], Term::atom("nil"));
+                    items[1] = with_front(body, "end_of_expression", marker);
+                }
+                Term::Tuple(parts)
+            }
+            expression => with_front(expression, "end_of_expression", marker),
+        }
     }
 
     fn skip_separators(&mut self) {
