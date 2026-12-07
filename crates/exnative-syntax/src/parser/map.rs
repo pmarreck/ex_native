@@ -3,6 +3,7 @@
 //! as `{:|, meta, [map, pairs]}` inside it, and a struct as
 //! `{:%, meta, [name, {:%{}, meta, pairs}]}`.
 
+use super::expr::continues_line;
 use super::{Meta, Parser, syntax, unsupported, with_front};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
@@ -35,15 +36,26 @@ impl Parser {
     /// (`%Foo{}`, `%^name{}`, `%"a"{}`, `%&1{}`, even `%%{}{}`); `...` right
     /// before the braces is nullary.
     fn struct_name(&mut self) -> Result<Term, ParseError> {
-        // Spaces may follow `%` (`% Foo{}`); a newline may not, and `%[`
-        // and `%(` are no struct.
+        // Spaces may follow `%` (`% Foo{}`, and so `% [] {}` and `% (a) {}`,
+        // a list and a parenthesized name); a newline may not, and Elixir's
+        // tokenizer rejects `%[` and `%(`.
         let token = self.peek().clone();
         match token.kind {
-            Kind::Separator { .. }
-            | Kind::OpenBracket
-            | Kind::OpenParen
-            | Kind::OpenBrace
-            | Kind::Eof => return unsupported("struct name", &token),
+            Kind::OpenBracket | Kind::OpenParen if !token.space_before => {
+                return syntax("`%[` or `%(`, which no struct name starts", &token);
+            }
+            // Elixir's tokenizer drops a newline before an operator that
+            // continues a line, so `%\n..{}` is `%..{}`.
+            Kind::Separator {
+                semicolon: false, ..
+            } if matches!(self.peek_at(1).kind, Kind::Operator(operator) if continues_line(operator)) =>
+            {
+                self.advance();
+                return self.struct_name();
+            }
+            Kind::Separator { .. } | Kind::OpenBrace | Kind::Eof => {
+                return unsupported("struct name", &token);
+            }
             Kind::Operator("...") if self.peek_at(1).kind == Kind::OpenBrace => {
                 self.advance();
                 let meta = self.place(&token);

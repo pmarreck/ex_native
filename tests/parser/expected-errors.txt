@@ -174,6 +174,7 @@ tests/parser/cases/reject-map-comma-at-line-start.exs
 tests/parser/cases/reject-map-type-key-without-value.exs
 tests/parser/cases/reject-map-update-without-pairs.exs
 tests/parser/cases/reject-operator-after-semicolon.exs
+tests/parser/cases/reject-percent-bracket.exs
 tests/parser/cases/reject-positional-after-keyword-head.exs
 tests/parser/cases/reject-quoted-string-before-atom.exs
 tests/parser/cases/reject-range-step-after-tuple.exs
@@ -181,6 +182,8 @@ tests/parser/cases/reject-range-step-keyword-key.exs
 tests/parser/cases/reject-range-step-name-without-slash.exs
 tests/parser/cases/reject-semicolons-across-a-newline.exs
 tests/parser/cases/reject-slash-after-range-step.exs
+tests/parser/cases/reject-struct-name-after-newline.exs
+tests/parser/cases/reject-third-call-arguments.exs
 tests/parser/cases/reject-trailing-comma-in-clause-head.exs
 tests/parser/cases/reject-when-keywords-among-siblings.exs
 tests/parser/cases/reject-when-keywords-in-list.exs

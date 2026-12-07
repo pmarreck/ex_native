@@ -144,8 +144,9 @@ impl Parser {
             meta.extend(name_meta);
             let mut call = Term::call(callee, Term::keywords(meta), Term::list(args));
             // `unquote(name)(args)`: a second argument list calls the first
-            // call's result, positioned at the name.
-            if self.at(&Kind::OpenParen) && !self.peek().space_before {
+            // call's result, positioned at the name. Spacing does not matter
+            // after `)` (`f() (1)` is `f()(1)`); a third list is an error.
+            if self.at(&Kind::OpenParen) {
                 self.advance();
                 let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
                 meta.extend(location);

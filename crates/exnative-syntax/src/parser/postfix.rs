@@ -142,8 +142,17 @@ impl Parser {
                 let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
                 meta.extend(self.position(&dot));
                 let callee = Term::call(Term::atom("."), self.place(&dot), Term::list(vec![term]));
+                let mut call = Term::call(callee, Term::keywords(meta), Term::list(args));
+                // A second argument list calls its result, as after a named
+                // call (`x.()()`), positioned at the `.` too.
+                if self.at(&Kind::OpenParen) {
+                    self.advance();
+                    let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
+                    meta.extend(self.position(&dot));
+                    call = Term::call(call, Term::keywords(meta), Term::list(args));
+                }
                 // Like a named call with parentheses, it may take a `do` block.
-                self.attach_do_block(Term::call(callee, Term::keywords(meta), Term::list(args)))
+                self.attach_do_block(call)
             }
             Kind::OpenBrace => {
                 let (aliases, mut meta) = self.call_arguments(&Kind::CloseBrace, "`}`", false)?;
