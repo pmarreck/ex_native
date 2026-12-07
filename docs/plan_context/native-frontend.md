@@ -47,7 +47,12 @@ it.
    verifies reaches every terminal of the grammar and every operator and
    reserved word of the tokenizer, with every pair of operators and every
    operator and reserved word as a name; each run is one bundle file of
-   inputs rather than a file per input.
+   inputs rather than a file per input. An input both reject is placed
+   when the parser's syntax error sits at Elixir's line and column: the
+   placed corpus files are listed in `tests/parser/placed-SET.txt` and
+   must stay placed, and each enumeration run must place at least as many
+   inputs as `tests/parser/enumeration-placed.txt` records. Error messages
+   are not compared yet.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
