@@ -52,7 +52,11 @@ it.
    placed corpus files are listed in `tests/parser/placed-SET.txt` and
    must stay placed, and each enumeration run must place at least as many
    inputs as `tests/parser/enumeration-placed.txt` records. Error messages
-   are not compared yet.
+   are not compared yet. Trees are compared only for input Elixir
+   accepts: most of the corpus (2,541 of its 2,752 files) and of the
+   mutated files, but only 9% of the enumerated inputs (751,704 of
+   8,338,292); the rest test rejection, so inputs drawn from the grammar
+   and weighted toward valid code come next.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
