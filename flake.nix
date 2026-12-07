@@ -7603,18 +7603,30 @@
       # Elixir's grammar, and for a grammar with what that one leaves unused
       # (nonassociative operators, a conflict resolved by shifting), the
       # generator's tables equal, state by state, those of the parser pinned
-      # OTP's yecc generates, run unmodified.
+      # OTP's yecc generates, run unmodified. The parser's committed tables
+      # are what the generator writes for the pinned grammar, byte for byte,
+      # and the license they carry is pinned Elixir's text.
       parserTables = pkgs.runCommand "exnative-parser-tables" {
         nativeBuildInputs = [ parserLalr elixir beam.erlang ];
         LANG = "C.UTF-8";
       } ''
         export HOME="$TMPDIR"
+        if ! cmp -s ${./LICENSES/Apache-2.0.txt} ${elixir.src}/LICENSES/Apache-2.0.txt; then
+          echo "parser tables: LICENSES/Apache-2.0.txt differs from pinned Elixir's license text" >&2
+          exit 1
+        fi
         grammar=${elixir.src}/lib/elixir/src/elixir_parser.yrl
         for g in "$grammar" ${./crates/exnative-lalr/grammars/coverage.yrl}; do
           elixir ${./tests/parser/yecc-tables.exs} "$g" yecc.tables
           lalr-tables "$g" yecc.tables 2>&1 | tee -a "$out"
           test "''${PIPESTATUS[0]}" = 0
         done
+        lalr-tables "$grammar" --rust "Elixir ${elixir.version}'s lib/elixir/src/elixir_parser.yrl" > tables.rs
+        if ! cmp -s tables.rs ${./crates/exnative-syntax/src/lalr/tables.rs}; then
+          diff -u ${./crates/exnative-syntax/src/lalr/tables.rs} tables.rs | head -40 >&2 || true
+          echo "parser tables: crates/exnative-syntax/src/lalr/tables.rs differs from what lalr-tables generates for pinned Elixir's grammar" >&2
+          exit 1
+        fi
       '';
       # The parser against the oracle: the encoder reproduces every recorded
       # tree, every tree the parser returns equals Elixir's, the files listed

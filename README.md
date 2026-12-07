@@ -278,6 +278,11 @@ programs use [Rust](https://www.rust-lang.org/), with
 implementations and documentation make this experiment possible.
 
 Original ExNative code is [MIT licensed](LICENSE). Adapted upstream files
-retain their license notices. The packaged toolchains and application
+retain their license notices. ExNative's own parser runs on tables generated
+from Elixir's grammar, `lib/elixir/src/elixir_parser.yrl`
+([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md)), so
+the generated file, `crates/exnative-syntax/src/lalr/tables.rs`, is under
+Elixir's [Apache 2.0 license](LICENSES/Apache-2.0.txt) and keeps its
+copyright notices. The packaged toolchains and application
 dependencies carry their own notices.
 [Dependency and notice inventory](docs/dependencies.md)
