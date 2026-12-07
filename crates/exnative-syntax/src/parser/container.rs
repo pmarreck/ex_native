@@ -50,9 +50,15 @@ impl Parser {
             let newlines = parser.skip_newlines();
             let mut items = Vec::new();
             let mut plain = None;
+            let mut after_comma = false;
             loop {
                 parser.skip_newlines();
                 if parser.at(close) {
+                    // A trailing comma may end a list, tuple, map or keyword
+                    // arguments, but not a call's positional arguments.
+                    if after_comma && sole_call && plain.is_none() {
+                        return syntax("a trailing comma after a call's arguments", parser.peek());
+                    }
                     break;
                 }
                 if parser.at_keyword() {
@@ -69,11 +75,15 @@ impl Parser {
                     parser.strict = true;
                     items.push(item?);
                 }
-                parser.skip_newlines();
+                // A newline may follow a comma, never precede it.
+                if parser.skip_newlines() > 0 && parser.at(&Kind::Comma) {
+                    return syntax("a comma at the start of a line", parser.peek());
+                }
                 if !parser.at(&Kind::Comma) {
                     break;
                 }
                 parser.advance();
+                after_comma = true;
             }
             parser.skip_newlines();
             let close = parser.expect(close, what)?;

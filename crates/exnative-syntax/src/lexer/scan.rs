@@ -21,6 +21,9 @@ pub struct Scanner<'a> {
     /// Set when a string-like literal holds a Prepend character, whose
     /// cluster Elixir may extend past the closing delimiter.
     pub graphemes: bool,
+    /// Whether the last token other than a newline was a `.`, after which
+    /// quotes open no heredoc.
+    after_dot: bool,
 }
 
 /// Input Elixir's grammar rejects, at `line`:`column`.
@@ -64,6 +67,7 @@ impl<'a> Scanner<'a> {
             _source: source,
             comment: false,
             graphemes: false,
+            after_dot: false,
         }
     }
 
@@ -152,6 +156,15 @@ impl<'a> Scanner<'a> {
         let (line, mut column) = (self.line, self.column);
         let start = self.position;
         let kind = self.kind(line, column)?;
+        if !matches!(
+            kind,
+            Kind::Separator {
+                semicolon: false,
+                ..
+            }
+        ) {
+            self.after_dot = kind == Kind::Dot;
+        }
         if let (Kind::Separator { .. }, Some(at)) = (&kind, comment_column.or(crlf_column)) {
             column = at;
         }
@@ -243,8 +256,8 @@ impl<'a> Scanner<'a> {
             '}' => single(Kind::CloseBrace, self),
             ',' => single(Kind::Comma, self),
             '%' => single(Kind::Percent, self),
-            '"' => self.string(line, column),
-            '\'' => self.charlist(line, column),
+            '"' => self.string(!self.after_dot, line, column),
+            '\'' => self.charlist(!self.after_dot, line, column),
             '?' => self.character(line, column),
             '~' if self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()) => {
                 self.sigil(line, column)
@@ -301,9 +314,9 @@ impl<'a> Scanner<'a> {
             ':' if matches!(self.peek(1), Some('"' | '\'')) => {
                 self.advance();
                 let quoted = if self.peek(0) == Some('"') {
-                    self.string(line, column)?
+                    self.string(false, line, column)?
                 } else {
-                    self.charlist(line, column)?
+                    self.charlist(false, line, column)?
                 };
                 match quoted {
                     Kind::String(name) => match String::from_utf8(name) {

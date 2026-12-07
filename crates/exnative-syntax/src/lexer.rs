@@ -305,6 +305,24 @@ mod tests {
     }
 
     #[test]
+    fn opens_no_heredoc_after_a_dot_or_colon() {
+        // Elixir reads `"""` there as an empty name or atom and a quote.
+        let tokens = tokenize("foo.\n\"\"\"x\"").unwrap();
+        let first = tokens
+            .iter()
+            .find(|token| matches!(token.kind, Kind::String(_)));
+        assert_eq!(
+            first.map(|token| &token.kind),
+            Some(&Kind::String(Vec::new()))
+        );
+        let tokens = tokenize(":\"\"\"x\"").unwrap();
+        assert_eq!(tokens[0].kind, Kind::Atom(String::new()));
+        // Elsewhere three quotes open a heredoc.
+        let tokens = tokenize("\"\"\"\nx\n\"\"\"").unwrap();
+        assert!(matches!(tokens[0].kind, Kind::String(ref text) if text == b"x\n"));
+    }
+
+    #[test]
     fn reads_byte_escapes_as_bytes() {
         // `\xFF` is one byte, not a character: Elixir's `<<255>>`.
         let tokens = tokenize("\"a\\xFF\"").unwrap();

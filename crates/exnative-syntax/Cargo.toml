@@ -16,5 +16,9 @@ path = "src/bin/parser-compare.rs"
 name = "alias-compare"
 path = "src/bin/alias-compare.rs"
 
+[[bin]]
+name = "parse"
+path = "src/bin/parse.rs"
+
 # Its own workspace until the compiler depends on it (see the root Cargo.toml).
 [workspace]

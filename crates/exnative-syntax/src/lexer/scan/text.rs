@@ -9,17 +9,37 @@ use crate::lexer::{Kind, Part, push};
 use crate::parse::ParseError;
 
 impl Scanner<'_> {
-    pub(super) fn string(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
-        self.quoted('"', line, column)
+    /// A double-quoted string, or a heredoc where `heredoc` allows one.
+    pub(super) fn string(
+        &mut self,
+        heredoc: bool,
+        line: usize,
+        column: usize,
+    ) -> Result<Kind, ParseError> {
+        self.quoted('"', heredoc, line, column)
     }
 
-    pub(super) fn charlist(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
-        self.quoted('\'', line, column)
+    /// A charlist, or a heredoc where `heredoc` allows one.
+    pub(super) fn charlist(
+        &mut self,
+        heredoc: bool,
+        line: usize,
+        column: usize,
+    ) -> Result<Kind, ParseError> {
+        self.quoted('\'', heredoc, line, column)
     }
 
-    /// Text between `quote` characters (or a heredoc of three).
-    fn quoted(&mut self, quote: char, line: usize, column: usize) -> Result<Kind, ParseError> {
-        if (0..3).all(|offset| self.peek(offset) == Some(quote)) {
+    /// Text between `quote` characters, or a heredoc of three where
+    /// `heredoc` allows one: after `:` or `.`, Elixir reads `"""` as `""`
+    /// and a quote that opens the next text.
+    fn quoted(
+        &mut self,
+        quote: char,
+        heredoc: bool,
+        line: usize,
+        column: usize,
+    ) -> Result<Kind, ParseError> {
+        if heredoc && (0..3).all(|offset| self.peek(offset) == Some(quote)) {
             return self.heredoc(quote, line, column);
         }
         self.advance();

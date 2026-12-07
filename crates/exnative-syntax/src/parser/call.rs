@@ -289,7 +289,7 @@ impl Parser {
 
     /// A section's body; only the `do` section's block carries its line.
     fn block_body(&mut self, open: &Token, first: bool) -> Result<Term, ParseError> {
-        self.skip_separators();
+        self.skip_separators_to_arrow();
         if self.clause_ahead() {
             return Ok(Term::list(self.clauses()?));
         }

@@ -8,9 +8,6 @@ use super::{
 };
 use crate::term::Term;
 
-/// `defmodule Name do ... end` (and `defprotocol`): nested under the current
-/// module when the name is an alias whose first segment is not itself an
-/// alias, which then aliases that first segment in the enclosing scope.
 /// The module implementing `protocol` for `implementor`.
 fn implementation(protocol: &str, implementor: &str) -> Option<String> {
     let suffix = implementor.strip_prefix("Elixir.").unwrap_or(implementor);
@@ -62,6 +59,9 @@ pub(super) fn defstruct(meta: &Term, scope: &mut Scope, out: &mut Vec<Reference>
     }
 }
 
+/// `defmodule Name do ... end` (and `defprotocol`): nested under the current
+/// module when the name is an alias whose first segment is not itself an
+/// alias, which then aliases that first segment in the enclosing scope.
 pub(super) fn defmodule(
     meta: &Term,
     name: &Term,

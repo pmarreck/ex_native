@@ -7639,6 +7639,36 @@
           phoenix=${phoenixAcceptance.dependencies} | sed "s/^/phoenix: /" | tee -a "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
+      # Mutated copies of our test programs and the Phoenix corpus (a line
+      # deleted, duplicated, swapped, joined or split in each, for fixed
+      # seeds) recorded by pinned Elixir's parser: inputs the corpus as
+      # written never shows, many of them errors.
+      parserMutationOracle = pkgs.runCommand "exnative-parser-mutation-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        for seed in 1 2 3 4 5 6; do
+          elixir ${./tests/parser/mutate.exs} "$seed" 2 "$out/seed$seed/src" \
+            tests=${parserCorpusTests} phoenix=${phoenixAcceptance.dependencies}
+          elixir ${./tests/parser/oracle.exs} "$out/seed$seed/oracle" \
+            mutated="$out/seed$seed/src"
+        done
+      '';
+      # The parser on every mutated file, in both option sets: a tree other
+      # than Elixir's, or a tree where Elixir reports an error, fails.
+      parserMutations = pkgs.runCommand "exnative-parser-mutations" {
+        nativeBuildInputs = [ parserSyntax ];
+      } ''
+        for seed in 1 2 3 4 5 6; do
+          for set in tokens plain; do
+            parser-compare --frames ${parserMutationOracle}/seed$seed/oracle/$set.frames \
+              --set "$set" mutated=${parserMutationOracle}/seed$seed/src \
+              | sed "s/^/seed $seed $set: /" | tee -a "$out"
+            test "''${PIPESTATUS[0]}" = 0
+          done
+        done
+      '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8647,7 +8677,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases;
+        inherit parserOracle parserComparison parserAliases parserMutations;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

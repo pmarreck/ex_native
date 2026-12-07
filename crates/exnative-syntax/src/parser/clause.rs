@@ -3,7 +3,7 @@
 //! argument into one `when` node: `[{:when, meta, args ++ [guard]}]`.
 
 use super::expr::continues_line;
-use super::{Meta, Parser, block, unsupported};
+use super::{Meta, Parser, block, syntax, unsupported};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -36,11 +36,11 @@ impl Parser {
                     depth -= 1;
                 }
                 // A line starting with a binary operator (such as a guard's
-                // `when`) continues the clause head.
+                // `when`) or with `->` continues the clause head.
                 Kind::Separator {
                     semicolon: false, ..
                 } if depth == 0
-                    && matches!(self.peek_at(offset + 1).kind, Kind::Operator(operator) if continues_line(operator)) =>
+                    && matches!(self.peek_at(offset + 1).kind, Kind::Operator(operator) if continues_line(operator) || operator == "->") =>
                     {}
                 // So does a line ending with an operator or a comma.
                 Kind::Separator {
@@ -59,6 +59,36 @@ impl Parser {
         }
     }
 
+    /// Whether a newline directly precedes `->`: Elixir drops it, and the
+    /// arrow records its count.
+    fn newline_before_arrow(&self) -> bool {
+        matches!(
+            self.peek().kind,
+            Kind::Separator {
+                semicolon: false,
+                ..
+            }
+        ) && self.peek_at(1).kind == Kind::Operator("->")
+    }
+
+    /// Skips separators, keeping a newline that directly precedes `->`.
+    pub(super) fn skip_separators_to_arrow(&mut self) {
+        while matches!(self.peek().kind, Kind::Separator { .. }) && !self.newline_before_arrow() {
+            self.advance();
+        }
+    }
+
+    /// Consumes a newline that directly precedes `->`, returning its count
+    /// (0 when there is none).
+    fn arrow_newlines(&mut self) -> usize {
+        if !self.newline_before_arrow() {
+            return 0;
+        }
+        let count = self.separator_newlines();
+        self.advance();
+        count
+    }
+
     /// Clauses up to `end` or the next section keyword.
     pub fn clauses(&mut self) -> Result<Vec<Term>, ParseError> {
         let saved = std::mem::take(&mut self.no_do_block);
@@ -72,7 +102,7 @@ impl Parser {
     fn clause_list(&mut self) -> Result<Vec<Term>, ParseError> {
         let mut clauses = Vec::new();
         loop {
-            self.skip_separators();
+            self.skip_separators_to_arrow();
             if matches!(
                 self.peek().kind,
                 Kind::End | Kind::BlockKeyword(_) | Kind::Eof | Kind::CloseParen
@@ -87,9 +117,20 @@ impl Parser {
     }
 
     fn clause(&mut self) -> Result<Term, ParseError> {
+        // `fn\n -> ...`: a newline before an arrow with no arguments.
+        let leading = self.arrow_newlines();
         let (head, parens) = self.clause_head()?;
+        // Elixir drops a newline before `->`; the arrow records it unless
+        // newlines follow the arrow.
+        let before = match self.arrow_newlines() {
+            0 => leading,
+            before => before,
+        };
         let arrow = self.expect(&Kind::Operator("->"), "`->`")?;
-        let after = self.separator_newlines();
+        let after = match self.separator_newlines() {
+            0 => before,
+            after => after,
+        };
         let mut body = Vec::new();
         loop {
             self.skip_separators();
@@ -181,6 +222,10 @@ impl Parser {
             _ => 0,
         };
         if self.at(&Kind::Operator("when")) {
+            // A guard needs arguments before it, if only `()`.
+            if args.is_empty() {
+                return syntax("a guard with no arguments before it", self.peek());
+            }
             let when = self.advance();
             let after = match self.skip_newlines() {
                 0 => before,
@@ -273,7 +318,11 @@ impl Parser {
     /// `fn clauses end`: with token metadata, the newlines after `fn` and
     /// the `end` as `closing`.
     pub fn anonymous_function(&mut self, keyword: &Token) -> Result<Term, ParseError> {
-        let after = self.separator_newlines();
+        // A newline directly before `->` belongs to the arrow, not to `fn`.
+        let after = match self.newline_before_arrow() {
+            true => 0,
+            false => self.separator_newlines(),
+        };
         let clauses = self.clauses()?;
         let end = self.expect(&Kind::End, "`end`")?;
         if clauses.is_empty() {

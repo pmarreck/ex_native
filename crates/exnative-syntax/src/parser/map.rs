@@ -3,7 +3,7 @@
 //! as `{:|, meta, [map, pairs]}` inside it, and a struct as
 //! `{:%, meta, [name, {:%{}, meta, pairs}]}`.
 
-use super::{Parser, unsupported, with_front};
+use super::{Parser, syntax, unsupported, with_front};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -98,7 +98,10 @@ impl Parser {
                     return Ok((vec![update], newlines, close));
                 }
                 pairs.push(parser.assoc_pair(first)?);
-                parser.skip_newlines();
+                // A newline may follow a comma, never precede it.
+                if parser.skip_newlines() > 0 && parser.at(&Kind::Comma) {
+                    return syntax("a comma at the start of a line", parser.peek());
+                }
                 if parser.at(&Kind::Comma) {
                     parser.advance();
                 } else {
@@ -153,7 +156,9 @@ impl Parser {
                 let key = self.binary_expression(ABOVE_PIPE)?;
                 pairs.push(self.assoc_pair(key)?);
             }
-            self.skip_newlines();
+            if self.skip_newlines() > 0 && self.at(&Kind::Comma) {
+                return syntax("a comma at the start of a line", self.peek());
+            }
             if !self.at(&Kind::Comma) {
                 return Ok(pairs);
             }
