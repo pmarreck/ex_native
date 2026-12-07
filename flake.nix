@@ -7660,19 +7660,22 @@
         test "''${PIPESTATUS[0]}" = 0
       '';
       # Mutated copies of our test programs and the Phoenix corpus (a line
-      # deleted, duplicated, swapped, joined or split in each, for fixed
-      # seeds) recorded by pinned Elixir's parser: inputs the corpus as
-      # written never shows, many of them errors.
+      # deleted, duplicated, swapped, joined or split, or a character deleted,
+      # duplicated, swapped or inserted, for fixed seeds) recorded by pinned
+      # Elixir's parser: inputs the corpus as written never shows, many of
+      # them errors.
       parserMutationOracle = pkgs.runCommand "exnative-parser-mutation-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
-        for seed in 1 2 3 4 5 6; do
-          elixir ${./tests/parser/mutate.exs} "$seed" 2 "$out/seed$seed/src" \
-            tests=${parserCorpusTests} phoenix=${phoenixAcceptance.dependencies}
-          elixir ${./tests/parser/oracle.exs} "$out/seed$seed/oracle" \
-            mutated="$out/seed$seed/src"
+        for kind in lines chars; do
+          for seed in 1 2 3 4 5 6 7 8 9 10; do
+            elixir ${./tests/parser/mutate.exs} "$kind" "$seed" 2 "$out/$kind$seed/src" \
+              tests=${parserCorpusTests} phoenix=${phoenixAcceptance.dependencies}
+            elixir ${./tests/parser/oracle.exs} "$out/$kind$seed/oracle" \
+              mutated="$out/$kind$seed/src"
+          done
         done
       '';
       # The parser on every mutated file, in both option sets: a tree other
@@ -7681,14 +7684,14 @@
       parserMutations = pkgs.runCommand "exnative-parser-mutations" {
         nativeBuildInputs = [ parserSyntax ];
       } ''
-        for seed in 1 2 3 4 5 6; do
+        for kind in lines chars; do for seed in 1 2 3 4 5 6 7 8 9 10; do run=$kind$seed
           for set in tokens plain; do
-            parser-compare --frames ${parserMutationOracle}/seed$seed/oracle/$set.frames \
-              --set "$set" --require-accepted mutated=${parserMutationOracle}/seed$seed/src \
-              | sed "s/^/seed $seed $set: /" | tee -a "$out"
+            parser-compare --frames ${parserMutationOracle}/$run/oracle/$set.frames \
+              --set "$set" --require-accepted mutated=${parserMutationOracle}/$run/src \
+              | sed "s/^/$run $set: /" | tee -a "$out"
             test "''${PIPESTATUS[0]}" = 0
           done
-        done
+        done; done
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];

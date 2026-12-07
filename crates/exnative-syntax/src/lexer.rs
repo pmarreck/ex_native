@@ -17,6 +17,7 @@ pub(crate) mod nfc;
 #[rustfmt::skip]
 mod nfc_tables;
 mod scan;
+pub(crate) use scan::DOT_OPERATORS;
 mod word;
 
 use crate::parse::ParseError;
@@ -63,6 +64,10 @@ pub enum Kind {
     },
     /// An operator, by its spelling.
     Operator(&'static str),
+    /// `&` directly before a digit: Elixir's `capture_int`, which takes only
+    /// an integer (`&1`), where the capture operator `&` takes an expression
+    /// (`&?1[:k]` captures the access).
+    CaptureInt,
     OpenParen,
     CloseParen,
     OpenBracket,
@@ -138,7 +143,7 @@ pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), Par
             after_comment(&mut tokens);
         }
         let done = token.kind == Kind::Eof;
-        push(&mut tokens, token);
+        push(&mut tokens, token)?;
         if done {
             return Ok((tokens, scanner.graphemes));
         }
@@ -146,7 +151,9 @@ pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), Par
 }
 
 /// Appends a token, merging consecutive separators and counting newlines.
-pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) {
+/// A second `;` in one run of separators is an error: Elixir's grammar has
+/// no empty expression between two (`a;; b`, `a;\n;b`).
+pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) -> Result<(), ParseError> {
     // Newlines around a `.` continue the expression: none after it, and a
     // `.` that starts a line joins the previous one. A `;` still separates.
     let last = tokens.last().map(|token| &token.kind);
@@ -158,7 +165,7 @@ pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) {
         }
     ) && last == Some(&Kind::Dot)
     {
-        return;
+        return Ok(());
     }
     if token.kind == Kind::Dot
         && matches!(
@@ -190,6 +197,12 @@ pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) {
         }),
     ) = (&token.kind, tokens.last_mut())
     {
+        if *semicolon && *seen {
+            return Err(ParseError::Syntax(format!(
+                "a second `;` with no expression before it at {}:{}",
+                token.line, token.column
+            )));
+        }
         *total += newlines;
         // A newline-led separator stops counting at its first `;`; a
         // `;`-led one counts the newlines after it.
@@ -197,9 +210,10 @@ pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) {
             *count += newlines;
         }
         *seen |= semicolon;
-        return;
+        return Ok(());
     }
     tokens.push(token);
+    Ok(())
 }
 
 /// After a comment line, a newline-led separator before it counts its

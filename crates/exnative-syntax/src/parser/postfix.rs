@@ -11,14 +11,13 @@ use crate::term::Term;
 /// The function name an operator or reserved word gives after a `.`, as
 /// Elixir's tokenizer treats them there (the operators it lists for `.`).
 fn dot_name(kind: &Kind) -> Option<String> {
-    const DOT_OPERATORS: &[&str] = &[
-        "~~~", "===", "!==", "&&&", "|||", "<<<", ">>>", "~>>", "<<~", "<~>", "<|>", "^^^", "+++",
-        "---", "==", "=~", "!=", "<=", ">=", "&&", "||", "|>", "~>", "<~", "<-", "\\\\", "++",
-        "--", "<>", "**", "::", "@", "!", "^", "&", "+", "-", "*", "/", "<", ">", "=", "|", "when",
-        "and", "or", "not", "in",
-    ];
+    const WORDS: &[&str] = &["when", "and", "or", "not", "in"];
     Some(match kind {
-        Kind::Operator(operator) if DOT_OPERATORS.contains(operator) => (*operator).to_owned(),
+        Kind::Operator(operator)
+            if crate::lexer::DOT_OPERATORS.contains(operator) || WORDS.contains(operator) =>
+        {
+            (*operator).to_owned()
+        }
         Kind::Do => "do".to_owned(),
         Kind::End => "end".to_owned(),
         Kind::Fn => "fn".to_owned(),
@@ -40,6 +39,18 @@ impl Parser {
     /// Any `.` accesses and bracket accesses after `term`.
     pub fn postfix(&mut self, mut term: Term) -> Result<Term, ParseError> {
         loop {
+            // Elixir's grammar takes no access right after a `do` block's
+            // `end` (`foo do 1 end.bar`), though it does after `fn ... end`,
+            // nor after a call's arguments without parentheses, which reach
+            // here only when the last one takes none (`f a, ..[y]`).
+            if (self.index == self.do_block_end || self.index == self.no_parens_end)
+                && (self.at(&Kind::Dot) || self.at(&Kind::OpenBracket))
+            {
+                return syntax(
+                    "an access after a `do` block or call arguments",
+                    self.peek(),
+                );
+            }
             if self.at(&Kind::Dot) {
                 term = self.dot_access(term)?;
             } else if self.at(&Kind::OpenBracket) && self.bracket_access_ahead(&term) {
@@ -117,7 +128,8 @@ impl Parser {
                 let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
                 meta.extend(self.position(&dot));
                 let callee = Term::call(Term::atom("."), self.place(&dot), Term::list(vec![term]));
-                Ok(Term::call(callee, Term::keywords(meta), Term::list(args)))
+                // Like a named call with parentheses, it may take a `do` block.
+                self.attach_do_block(Term::call(callee, Term::keywords(meta), Term::list(args)))
             }
             Kind::OpenBrace => {
                 let (aliases, mut meta) = self.call_arguments(&Kind::CloseBrace, "`}`", false)?;
@@ -177,13 +189,15 @@ impl Parser {
 
     fn bracket_access(&mut self, term: Term) -> Result<Term, ParseError> {
         let open = self.advance();
-        let (key, newlines) = self.bracketed(|parser| {
-            let newlines = parser.skip_newlines();
-            let key = parser.expression()?;
-            parser.skip_newlines();
-            Ok((key, newlines))
-        })?;
-        let close = self.expect(&Kind::CloseBracket, "`]`")?;
+        // One key, or keyword pairs as one keyword-list key (`k[a: 1]`).
+        let contents = self.items(&Kind::CloseBracket, "`]`")?;
+        let (newlines, close) = (contents.newlines, contents.close);
+        let key = match (contents.plain, contents.items.len()) {
+            (0, 0) => return syntax("brackets with no key", &open),
+            (0, _) => Term::list(contents.items),
+            (1, 1) => contents.items.into_iter().next().unwrap(),
+            _ => return syntax("brackets with several keys", &open),
+        };
         let mut meta = vec![("from_brackets", Term::atom("true"))];
         meta.extend(self.pair(newlines, &close));
         meta.extend(self.position(&open));

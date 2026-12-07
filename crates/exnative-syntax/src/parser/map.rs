@@ -3,7 +3,7 @@
 //! as `{:|, meta, [map, pairs]}` inside it, and a struct as
 //! `{:%, meta, [name, {:%{}, meta, pairs}]}`.
 
-use super::{Parser, syntax, unsupported, with_front};
+use super::{Meta, Parser, syntax, unsupported, with_front};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -30,31 +30,33 @@ impl Parser {
         ))
     }
 
-    /// A struct's name: an alias, variable, atom, module attribute or call,
-    /// with any `.` access, under any unary prefixes (`%^name{}`), and no
-    /// binary operators, as Elixir's `map_base_expr` allows.
+    /// A struct's name: Elixir's `map_base_expr`, any term under unary
+    /// prefixes with no binary operator and no arguments without parentheses
+    /// (`%Foo{}`, `%^name{}`, `%"a"{}`, `%&1{}`, even `%%{}{}`); `...` right
+    /// before the braces is nullary.
     fn struct_name(&mut self) -> Result<Term, ParseError> {
+        // Spaces may follow `%` (`% Foo{}`); a newline may not, and `%[`
+        // and `%(` are no struct.
         let token = self.peek().clone();
-        if token.space_before {
-            return unsupported("struct name", &token);
-        }
         match token.kind {
-            Kind::Operator(operator @ ("^" | "!" | "+" | "-")) => {
+            Kind::Separator { .. }
+            | Kind::OpenBracket
+            | Kind::OpenParen
+            | Kind::OpenBrace
+            | Kind::Eof => return unsupported("struct name", &token),
+            Kind::Operator("...") if self.peek_at(1).kind == Kind::OpenBrace => {
                 self.advance();
-                let inner = self.struct_name()?;
-                Ok(Term::call(
-                    Term::atom(operator),
-                    self.place(&token),
-                    Term::list(vec![inner]),
-                ))
+                let meta = self.place(&token);
+                return Ok(Term::call(Term::atom("..."), meta, Term::list(Vec::new())));
             }
-            Kind::Operator("@")
-            | Kind::Alias(_)
-            | Kind::Identifier(_)
-            | Kind::Atom(_)
-            | Kind::InterpolatedAtom(_) => self.postfix_expression(),
-            _ => unsupported("struct name", &token),
+            _ => {}
         }
+        let saved = (self.no_call_arguments, self.no_do_block);
+        self.no_call_arguments = true;
+        self.no_do_block += 1;
+        let name = self.map_base();
+        (self.no_call_arguments, self.no_do_block) = saved;
+        name
     }
 
     /// `{...}` after `%` or a struct name. `%{` is one token in Elixir, so a
@@ -76,30 +78,37 @@ impl Parser {
     /// newlines after `{` and the closing `}`.
     fn map_body(&mut self) -> Result<(Vec<Term>, usize, Token), ParseError> {
         self.bracketed(|parser| {
-            let newlines = parser.skip_newlines();
+            let newlines = parser.kept_newlines();
             let mut pairs = Vec::new();
             if !parser.at(&Kind::CloseBrace) && !parser.at_keyword() {
+                let start = parser.index;
                 let first = parser.binary_expression(ABOVE_PIPE)?;
                 let before = parser.skip_newlines();
-                if parser.at(&Kind::Operator("|")) {
+                let pair = if parser.at(&Kind::Operator("|")) {
                     let pipe = parser.advance();
                     // Newlines after `|`, or else those before it.
                     let after = match parser.skip_newlines() {
                         0 => before,
                         after => after,
                     };
-                    let updates = parser.map_pairs(Vec::new())?;
                     let mut meta = parser.newlines(after);
                     meta.extend(parser.position(&pipe));
-                    let update = Term::call(
-                        Term::atom("|"),
-                        Term::keywords(meta),
-                        Term::list(vec![first, Term::list(updates)]),
-                    );
-                    let close = parser.expect(&Kind::CloseBrace, "`}`")?;
-                    return Ok((vec![update], newlines, close));
-                }
-                pairs.push(parser.assoc_pair(first)?);
+                    if let Some(key) = parser.key_through_pipe(&first, &meta)? {
+                        parser.assoc_pair(start, key)?
+                    } else {
+                        let updates = parser.map_pairs(Vec::new())?;
+                        let update = Term::call(
+                            Term::atom("|"),
+                            Term::keywords(meta),
+                            Term::list(vec![first, Term::list(updates)]),
+                        );
+                        let close = parser.expect(&Kind::CloseBrace, "`}`")?;
+                        return Ok((vec![update], newlines, close));
+                    }
+                } else {
+                    parser.assoc_pair(start, first)?
+                };
+                pairs.push(pair);
                 // A newline may follow a comma, never precede it.
                 if parser.skip_newlines() > 0 && parser.at(&Kind::Comma) {
                     return syntax("a comma at the start of a line", parser.peek());
@@ -117,13 +126,42 @@ impl Parser {
         })
     }
 
-    /// `=> value` after a key; with token metadata a call or variable key
-    /// records the arrow as `assoc:`.
+    /// `=> value` after a key read from `start`; with token metadata a call
+    /// or variable key records the arrow as `assoc:`.
     /// Without `=>`, the item is the expression alone, as Elixir allows for
-    /// macros (`%{unquote_splicing(pairs)}`).
-    fn assoc_pair(&mut self, key: Term) -> Result<Term, ParseError> {
+    /// macros (`%{unquote_splicing(pairs)}`), if it is a single term: what
+    /// `map_base` reads from `start` must end where the key does.
+    fn assoc_pair(&mut self, start: usize, key: Term) -> Result<Term, ParseError> {
+        // A key may go on through the operators looser than `|` and `=>`
+        // (`%{k :: t => v}`); the arrow then marks the outermost of them.
+        let key = if self.at_loose_key_operator() {
+            self.binary_after(key, 0)?
+        } else {
+            key
+        };
         self.skip_newlines();
         if !self.at(&Kind::Operator("=>")) {
+            // Both readings are compared after any newlines that follow.
+            let after = self.index;
+            self.index = start;
+            let saved = (self.no_call_arguments, self.no_do_block);
+            self.no_call_arguments = true;
+            self.no_do_block += 1;
+            let base = self.map_base();
+            if base.is_ok() {
+                self.skip_newlines();
+            }
+            (self.no_call_arguments, self.no_do_block) = saved;
+            let reached = self.index;
+            self.index = after;
+            base?;
+            if reached != after {
+                let token = self.tokens[start].clone();
+                return syntax(
+                    "a map item that is neither a pair nor a single term",
+                    &token,
+                );
+            }
             return Ok(key);
         }
         let arrow = self.expect(&Kind::Operator("=>"), "`=>`")?;
@@ -135,6 +173,59 @@ impl Parser {
             key
         };
         Ok(Term::tuple(vec![key, value]))
+    }
+
+    /// Whether an operator looser than `|` follows a map key.
+    fn at_loose_key_operator(&self) -> bool {
+        matches!(
+            self.peek().kind,
+            Kind::Operator("::" | "when" | "<-" | "\\\\")
+        )
+    }
+
+    /// `%{x | a :: t => v}`: a key going on through an operator looser than
+    /// `|` takes `x | a` (`|` with `meta`) as its left side, and the map is
+    /// no update. `None`, with nothing consumed, for an update.
+    fn key_through_pipe(&mut self, first: &Term, meta: &Meta) -> Result<Option<Term>, ParseError> {
+        let start = self.index;
+        if !self.at_keyword() && !self.at(&Kind::CloseBrace) {
+            let key = self.binary_expression(ABOVE_PIPE)?;
+            if self.at_loose_key_operator() {
+                let left = Term::call(
+                    Term::atom("|"),
+                    Term::keywords(meta.clone()),
+                    Term::list(vec![first.clone(), key]),
+                );
+                return self.binary_after(left, 0).map(Some);
+            }
+        }
+        self.index = start;
+        Ok(None)
+    }
+
+    /// Elixir's `map_base_expr`: a term under any unary prefixes, with no
+    /// binary operator (`&` only as `&1`). The caller turns off arguments
+    /// without parentheses and `do` blocks.
+    fn map_base(&mut self) -> Result<Term, ParseError> {
+        let token = self.peek().clone();
+        match token.kind {
+            Kind::Operator(operator @ ("!" | "^" | "not" | "~~~" | "-" | "+" | "...")) => {
+                self.advance();
+                self.skip_newlines();
+                if operator == "..." && matches!(self.peek().kind, Kind::Comma | Kind::CloseBrace) {
+                    let meta = self.place(&token);
+                    return Ok(Term::call(Term::atom("..."), meta, Term::list(Vec::new())));
+                }
+                let operand = self.map_base()?;
+                Ok(Term::call(
+                    Term::atom(operator),
+                    self.place(&token),
+                    Term::list(vec![operand]),
+                ))
+            }
+            Kind::Operator("&") => syntax("a capture other than `&N` as a map item", &token),
+            _ => self.unary_expression(),
+        }
     }
 
     /// Comma-separated `key => value` and `key: value` pairs up to `}`,
@@ -155,8 +246,9 @@ impl Parser {
             } else if keywords {
                 return unsupported("a pair after keyword pairs", self.peek());
             } else {
+                let start = self.index;
                 let key = self.binary_expression(ABOVE_PIPE)?;
-                pairs.push(self.assoc_pair(key)?);
+                pairs.push(self.assoc_pair(start, key)?);
             }
             if self.skip_newlines() > 0 && self.at(&Kind::Comma) {
                 return syntax("a comma at the start of a line", self.peek());

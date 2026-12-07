@@ -29,7 +29,7 @@ fn binary(operator: &str) -> Option<(u8, Associativity)> {
         "&&" | "&&&" | "and" => (9, Left),
         "==" | "!=" | "=~" | "===" | "!==" => (10, Left),
         "<" | ">" | "<=" | ">=" => (11, Left),
-        "|>" | "<<<" | ">>>" | "<<~" | "~>>" | "<~" | "~>" | "<~>" => (12, Left),
+        "|>" | "<<<" | ">>>" | "<<~" | "~>>" | "<~" | "~>" | "<~>" | "<|>" => (12, Left),
         "in" => (13, Left),
         "^^^" => (14, Left),
         "//" => (15, Right),
@@ -63,12 +63,19 @@ impl Parser {
 
     /// Operators that bind tighter than `minimum`, applied to an operand.
     pub fn binary_expression(&mut self, minimum: u8) -> Result<Term, ParseError> {
-        let mut left = self.unary_expression()?;
+        let left = self.unary_expression()?;
+        self.binary_after(left, minimum)
+    }
+
+    /// Operators that bind tighter than `minimum` after the operand `left`.
+    pub(super) fn binary_after(&mut self, mut left: Term, minimum: u8) -> Result<Term, ParseError> {
         loop {
             // A binary operator may continue an expression on the next line.
             let mut lookahead = 0;
             let before = self.separator_newlines();
-            if matches!(self.peek().kind, Kind::Separator { newlines, .. } if newlines > 0) {
+            // Only newlines join: after a `;` an operator starts nothing.
+            if matches!(self.peek().kind, Kind::Separator { newlines, semicolon: false, .. } if newlines > 0)
+            {
                 lookahead = 1;
             }
             let token = self.peek_at(lookahead).clone();
@@ -86,7 +93,7 @@ impl Parser {
                 }
                 let within = self.advance();
                 // Newlines after `not in`, or else those before `not`.
-                let after = match self.skip_newlines() {
+                let after = match self.kept_newlines() {
                     0 => before,
                     after => after,
                 };
@@ -121,7 +128,7 @@ impl Parser {
             }
             // Newlines after the operator are recorded; without them, those
             // before it (the operator continuing an expression on a new line).
-            let after = match self.skip_newlines() {
+            let after = match self.kept_newlines() {
                 0 => before,
                 after => after,
             };
@@ -132,6 +139,11 @@ impl Parser {
             };
             // In a typespec, keyword pairs may follow `when` (`when t: term()`).
             let right = if operator == "when" && self.at_keyword() {
+                // Not where commas separate siblings (`[x when a: 1]`,
+                // `g y, x when a: 1`), whose commas the pairs would take.
+                if self.strict {
+                    return syntax("keyword pairs after `when` among siblings", self.peek());
+                }
                 self.keyword_list()?
             } else {
                 self.binary_expression(next)?
@@ -158,18 +170,22 @@ impl Parser {
             // `a..b//c` is one node, `:..//`, with the metadata of `..`; any
             // other left side of `//` is an error.
             if operator == "//" {
-                let Term::Tuple(parts) = &left else {
-                    return syntax(
-                        "the range step operator (//) without a range before it",
-                        &token,
-                    );
-                };
-                let range_args = match &parts[2] {
-                    Term::List { items, tail: None }
-                        if parts[0] == Term::atom("..") && items.len() == 2 =>
-                    {
-                        items.clone()
-                    }
+                // A 2-tuple literal (`{a, b} // c`) is a tuple too: match the
+                // whole shape of a call.
+                let (meta, mut args) = match &left {
+                    Term::Tuple(parts) => match parts.as_slice() {
+                        [name, meta, Term::List { items, tail: None }]
+                            if *name == Term::atom("..") && items.len() == 2 =>
+                        {
+                            (meta.clone(), items.clone())
+                        }
+                        _ => {
+                            return syntax(
+                                "the range step operator (//) without a range before it",
+                                &token,
+                            );
+                        }
+                    },
                     _ => {
                         return syntax(
                             "the range step operator (//) without a range before it",
@@ -177,9 +193,8 @@ impl Parser {
                         );
                     }
                 };
-                let mut args = range_args;
                 args.push(right);
-                left = Term::call(Term::atom("..//"), parts[1].clone(), Term::list(args));
+                left = Term::call(Term::atom("..//"), meta, Term::list(args));
                 continue;
             }
             let mut meta = self.newlines(after);
@@ -192,8 +207,20 @@ impl Parser {
         }
     }
 
-    fn unary_expression(&mut self) -> Result<Term, ParseError> {
+    pub(super) fn unary_expression(&mut self) -> Result<Term, ParseError> {
         let token = self.peek().clone();
+        // `&1` is a capture placeholder: one integer, not `&` applied to an
+        // expression, and like any term it takes `.` and bracket access.
+        if token.kind == Kind::CaptureInt {
+            self.advance();
+            let Kind::Integer(index) = self.peek().kind.clone() else {
+                return syntax("a capture placeholder that is not an integer", self.peek());
+            };
+            self.advance();
+            let index = Term::Integer(index);
+            let capture = Term::call(Term::atom("&"), self.place(&token), Term::list(vec![index]));
+            return self.postfix(capture);
+        }
         if let Kind::Operator(operator) = token.kind {
             if operator == "@" {
                 return self.postfix_expression();
@@ -203,7 +230,11 @@ impl Parser {
             // in typespecs), when it is a prefix at the level of `&`.
             if operator == ".." || operator == "..." {
                 self.advance();
-                if operator == "..." && starts_operand(&self.peek().kind) {
+                // Before `..` it is that range's left side (`.....b`).
+                if operator == "..."
+                    && starts_operand(&self.peek().kind)
+                    && self.peek().kind != Kind::Operator("..")
+                {
                     let operand = self.binary_expression(6)?;
                     return Ok(Term::call(
                         Term::atom(operator),
@@ -211,11 +242,16 @@ impl Parser {
                         Term::list(vec![operand]),
                     ));
                 }
-                return Ok(Term::call(
+                let nullary = Term::call(
                     Term::atom(operator),
                     self.place(&token),
                     Term::list(Vec::new()),
-                ));
+                );
+                // Nullary, `..` and `...` take `.` access (`....b` is `(...).b`).
+                if self.at(&Kind::Dot) {
+                    return self.postfix(nullary);
+                }
+                return Ok(nullary);
             }
             // `//` in operand position is unary at the level of `!`, as in
             // `&//2`, the capture of `/` with arity 2: Elixir builds `/`
@@ -238,18 +274,6 @@ impl Parser {
                 return unsupported(&format!("operator {operator} in operand position"), &token);
             };
             self.advance();
-            // `&1` is a capture placeholder: one operand, not `&` applied to an expression.
-            if operator == "&"
-                && let Kind::Integer(index) = self.peek().kind.clone()
-                && !self.peek().space_before
-            {
-                self.advance();
-                let index = Term::Integer(index);
-                let capture =
-                    Term::call(Term::atom("&"), self.place(&token), Term::list(vec![index]));
-                // Like any term, `&1` takes `.` and bracket access (`&1.field`).
-                return self.postfix(capture);
-            }
             // The operand may start the next line (`-\n1`), with no metadata.
             self.skip_newlines();
             let operand = self.binary_expression(power)?;
@@ -284,6 +308,7 @@ fn starts_operand(kind: &Kind) -> bool {
         | Kind::OpenParen
         | Kind::Percent
         | Kind::OpenBits
+        | Kind::CaptureInt
         | Kind::Fn => true,
         Kind::Operator(operator) => {
             unary(operator).is_some() || matches!(*operator, "@" | ".." | "...")

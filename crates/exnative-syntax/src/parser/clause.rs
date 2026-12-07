@@ -15,15 +15,50 @@ impl Parser {
     /// Whether the tokens up to the end of this line, outside brackets and
     /// nested `fn` or `do` blocks, contain `->`: a clause head starts here.
     pub fn clause_ahead(&self) -> bool {
+        self.clause_ahead_from(0)
+    }
+
+    /// Whether the token `at` places ahead leaves its line unfinished: an
+    /// operator not named after a `.`, a comma or a keyword key.
+    fn ends_unfinished(&self, at: usize, start: usize) -> bool {
+        match self.peek_at(at).kind {
+            Kind::Operator(_) => at == start || self.peek_at(at - 1).kind != Kind::Dot,
+            Kind::Comma | Kind::KeywordKey(_) | Kind::InterpolatedKey(_) => true,
+            _ => false,
+        }
+    }
+
+    /// `clause_ahead` from the token `start` places ahead.
+    pub fn clause_ahead_from(&self, start: usize) -> bool {
         let mut depth = 0usize;
-        let mut offset = 0;
+        let mut offset = start;
+        // The depths of the `%`s whose braces have not begun: a struct's
+        // name, which a newline may separate from its braces, may itself be
+        // a map or struct (`%%{a: 1}\n{b}`).
+        let mut struct_names: Vec<usize> = Vec::new();
         loop {
             match &self.peek_at(offset).kind {
                 Kind::Operator("->") if depth == 0 => return true,
-                Kind::OpenParen | Kind::OpenBracket | Kind::OpenBrace | Kind::Do | Kind::Fn => {
+                Kind::Percent => struct_names.push(depth),
+                Kind::Separator {
+                    semicolon: false, ..
+                } if depth == 0
+                    && struct_names.last() == Some(&0)
+                    && self.peek_at(offset + 1).kind == Kind::OpenBrace => {}
+                Kind::OpenParen
+                | Kind::OpenBracket
+                | Kind::OpenBrace
+                | Kind::OpenBits
+                | Kind::Do
+                | Kind::Fn => {
+                    if self.peek_at(offset).kind == Kind::OpenBrace
+                        && struct_names.last() == Some(&depth)
+                    {
+                        struct_names.pop();
+                    }
                     depth += 1
                 }
-                Kind::CloseParen | Kind::CloseBracket | Kind::CloseBrace => {
+                Kind::CloseParen | Kind::CloseBracket | Kind::CloseBrace | Kind::CloseBits => {
                     if depth == 0 {
                         return false;
                     }
@@ -42,15 +77,11 @@ impl Parser {
                 } if depth == 0
                     && matches!(self.peek_at(offset + 1).kind, Kind::Operator(operator) if continues_line(operator) || operator == "->") =>
                     {}
-                // So does a line ending with an operator or a comma.
+                // So does a line ending with an operator (not one named after
+                // a `.`, as in `IO.in`), a comma or a keyword key.
                 Kind::Separator {
                     semicolon: false, ..
-                } if depth == 0
-                    && offset > 0
-                    && matches!(
-                        self.peek_at(offset - 1).kind,
-                        Kind::Operator(_) | Kind::Comma
-                    ) => {}
+                } if depth == 0 && offset > start && self.ends_unfinished(offset - 1, start) => {}
                 Kind::Separator { .. } | Kind::BlockKeyword(_) if depth == 0 => return false,
                 Kind::Eof => return false,
                 _ => {}
@@ -89,6 +120,60 @@ impl Parser {
         count
     }
 
+    /// `y when a, b ->`: a comma ends the guard, which then applies only to
+    /// the argument before `when` (`[when(y, a), b]`); more arguments follow,
+    /// and a `when` in the last of them takes all the others as its own
+    /// arguments, as Elixir unwraps a guard only from the last argument.
+    fn arguments_after_guard(
+        &mut self,
+        mut args: Vec<Term>,
+        guard: Term,
+        meta: Meta,
+    ) -> Result<(Vec<Term>, Meta), ParseError> {
+        let last = args.pop().expect("a guard has arguments before it");
+        args.push(Term::call(
+            Term::atom("when"),
+            Term::keywords(meta),
+            Term::list(vec![last, guard]),
+        ));
+        self.strict = true;
+        while self.at(&Kind::Comma) {
+            self.advance();
+            self.skip_newlines();
+            if self.at(&Kind::Operator("->")) {
+                return syntax("a trailing comma in a clause head", self.peek());
+            }
+            // Keyword pairs come last, as one list argument.
+            if self.at_keyword() {
+                args.push(self.keyword_list()?);
+                break;
+            }
+            args.push(self.expression()?);
+        }
+        if let Some(Term::Tuple(parts)) = args.last()
+            && parts.len() == 3
+            && parts[0] == Term::atom("when")
+            && let Term::List { items, tail: None } = &parts[2]
+            && items.len() == 2
+        {
+            let (meta, pair) = (parts[1].clone(), items.clone());
+            args.pop();
+            args.extend(pair);
+            let head = Term::Tuple(vec![Term::atom("when"), meta, Term::list(args)]);
+            return Ok((vec![head], Vec::new()));
+        }
+        Ok((args, Vec::new()))
+    }
+
+    /// Whether an operator looser than `when` (`<-`, `\\`) follows,
+    /// perhaps starting the next line (`c\n<- d -> e`).
+    fn at_loose_operator(&self) -> bool {
+        let loose = |kind: &Kind| matches!(kind, Kind::Operator("<-" | "\\\\"));
+        loose(&self.peek().kind)
+            || (matches!(self.peek().kind, Kind::Separator { newlines, semicolon: false, .. } if newlines > 0)
+                && loose(&self.peek_at(1).kind))
+    }
+
     /// Clauses up to `end` or the next section keyword.
     pub fn clauses(&mut self) -> Result<Vec<Term>, ParseError> {
         let saved = std::mem::take(&mut self.no_do_block);
@@ -116,10 +201,27 @@ impl Parser {
         }
     }
 
+    /// One clause; its head's nesting marks where a `do` block is an error,
+    /// which its body (and a clause nested in either) sets apart.
     fn clause(&mut self) -> Result<Term, ParseError> {
+        let outer = self.head_nesting;
+        let clause = self.clause_at_head();
+        self.head_nesting = outer;
+        clause
+    }
+
+    fn clause_at_head(&mut self) -> Result<Term, ParseError> {
         // `fn\n -> ...`: a newline before an arrow with no arguments.
         let leading = self.arrow_newlines();
-        let (head, parens) = self.clause_head()?;
+        // The head's first argument may be a call taking several arguments
+        // without parentheses (`o a, b ->`); after a comma, arguments are
+        // siblings, and such a call is ambiguous.
+        let strict = std::mem::replace(&mut self.strict, false);
+        self.head_nesting = Some(self.nesting);
+        let head = self.clause_head();
+        self.head_nesting = None;
+        self.strict = strict;
+        let (head, parens) = head?;
         // Elixir drops a newline before `->`; the arrow records it unless
         // newlines follow the arrow.
         let before = match self.arrow_newlines() {
@@ -127,15 +229,19 @@ impl Parser {
             before => before,
         };
         let arrow = self.expect(&Kind::Operator("->"), "`->`")?;
-        // Newlines directly after the arrow count; after a `;` they do not.
-        // A `;` also ends an empty body, which a newline alone does not.
+        // Newlines directly after the arrow count; after a `;` they do not,
+        // nor before a binary operator, where Elixir drops them. A `;` ends
+        // an empty body, `nil`, which the expressions after it follow.
         let (after, semicolon) = match self.peek().kind {
             Kind::Separator {
                 eol,
                 count,
                 semicolon,
                 ..
-            } => (if eol { count } else { 0 }, semicolon),
+            } => {
+                let dropped = matches!(self.peek_at(1).kind, Kind::Operator(operator) if continues_line(operator));
+                (if eol && !dropped { count } else { 0 }, semicolon)
+            }
             _ => (0, false),
         };
         let after = match after {
@@ -143,6 +249,9 @@ impl Parser {
             after => after,
         };
         let mut body = Vec::new();
+        if semicolon {
+            body.push(Term::atom("nil"));
+        }
         loop {
             self.skip_separators();
             if matches!(
@@ -227,15 +336,30 @@ impl Parser {
         }
         let mut args = Vec::new();
         while !self.at(&Kind::Operator("->")) && !self.at(&Kind::Operator("when")) {
+            // Keyword pairs come last, as one list argument (`file: x ->`),
+            // and a `when` after one is part of its value.
             if self.at_keyword() {
-                return unsupported("keyword arguments in a clause head", self.peek());
+                args.push(self.keyword_list()?);
+                break;
             }
-            args.push(self.binary_expression(AT_WHEN)?);
+            let arg = self.binary_expression(AT_WHEN)?;
+            // `<-` and `\\` bind looser than `when` but still within an
+            // argument (`a <- c -> d`).
+            let arg = if self.at_loose_operator() {
+                self.binary_after(arg, 0)?
+            } else {
+                arg
+            };
+            args.push(arg);
             if !self.at(&Kind::Comma) {
                 break;
             }
             self.advance();
             self.skip_newlines();
+            self.strict = true;
+            if self.at(&Kind::Operator("->")) {
+                return syntax("a trailing comma in a clause head", self.peek());
+            }
         }
         // A guard may start the next line; its `when` records those newlines
         // unless newlines follow it.
@@ -260,17 +384,20 @@ impl Parser {
                 after => after,
             };
             let guard = self.binary_expression(AT_WHEN - 1)?;
-            args.push(guard);
             let mut meta = self.newlines(after);
             meta.extend(self.position(&when));
-            return Ok((
-                vec![Term::call(
-                    Term::atom("when"),
-                    Term::keywords(meta),
-                    Term::list(args),
-                )],
-                Vec::new(),
-            ));
+            if self.at(&Kind::Comma) {
+                return self.arguments_after_guard(args, guard, meta);
+            }
+            args.push(guard);
+            let head = Term::call(Term::atom("when"), Term::keywords(meta), Term::list(args));
+            // `a when b <- c`: the looser operator takes the guarded head as
+            // its left operand, and the whole is the one argument.
+            if self.at_loose_operator() {
+                let head = self.binary_after(head, 0)?;
+                return Ok((vec![head], Vec::new()));
+            }
+            return Ok((vec![head], Vec::new()));
         }
         Ok((args, Vec::new()))
     }
@@ -346,8 +473,12 @@ impl Parser {
     /// `fn clauses end`: with token metadata, the newlines after `fn` and
     /// the `end` as `closing`.
     pub fn anonymous_function(&mut self, keyword: &Token) -> Result<Term, ParseError> {
-        // A newline directly before `->` belongs to the arrow, not to `fn`.
-        let after = match self.newline_before_arrow() {
+        // A newline directly before `->` belongs to the arrow, not to `fn`,
+        // and one before an operator that continues a line (`fn\n// 0 ->`)
+        // Elixir's tokenizer drops.
+        let dropped =
+            matches!(self.peek_at(1).kind, Kind::Operator(operator) if continues_line(operator));
+        let after = match self.newline_before_arrow() || dropped {
             true => 0,
             false => self.separator_newlines(),
         };

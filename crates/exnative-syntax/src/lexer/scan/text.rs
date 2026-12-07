@@ -126,7 +126,7 @@ impl Scanner<'_> {
                 Kind::CloseBrace => depth -= 1,
                 _ => {}
             }
-            push(&mut tokens, token);
+            push(&mut tokens, token)?;
         }
     }
 

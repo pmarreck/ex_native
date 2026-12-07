@@ -68,8 +68,12 @@ impl Parser {
                 let Kind::Identifier(attribute) = self.peek().kind.clone() else {
                     // `@Alias`, `@{...}`, `@[...]`: `@` applies to the primary
                     // term, which binds tighter than `.` (`@Foo.Bar` is
-                    // `(@Foo).Bar`).
-                    let operand = self.primary()?;
+                    // `(@Foo).Bar`); `@!x` to the unary expression.
+                    let operand = match self.peek().kind {
+                        Kind::Operator("!" | "^" | "-" | "+" | "not" | "~~~" | "&" | "@")
+                        | Kind::CaptureInt => self.unary_expression()?,
+                        _ => self.primary()?,
+                    };
                     return Ok(Term::call(
                         Term::atom("@"),
                         self.place(&token),
@@ -115,12 +119,19 @@ impl Parser {
             return self.attach_do_block(call);
         }
         // Elixir's grammar needs no space before such an argument (`foo"x"` is
-        // `foo("x")`, `foo.+1` is `foo.+(1)`); adjacency means something else
-        // for `(`, `[` and operators, and before `{`, `%` and `<<` (which after
-        // a struct name open its fields), which all still need the space.
+        // `foo("x")`, `foo.+1` is `foo.+(1)`, `p{1}` is `p({1})`, `a&b` is
+        // `a(&b)`); adjacency means something else for `(`, `[` and binary
+        // operators. A struct's name takes no arguments (`%p{}`).
         let adjacent = matches!(
             next.kind,
-            Kind::Integer(_)
+            Kind::OpenBrace
+                | Kind::Percent
+                | Kind::OpenBits
+                | Kind::KeywordKey(_)
+                | Kind::InterpolatedKey(_)
+                | Kind::Operator("&" | "^" | "!" | "~~~" | "..." | "@")
+                | Kind::CaptureInt
+                | Kind::Integer(_)
                 | Kind::Float(_)
                 | Kind::String(_)
                 | Kind::Interpolated { .. }
@@ -131,7 +142,7 @@ impl Parser {
                 | Kind::Identifier(_)
                 | Kind::Alias(_)
         );
-        if (next.space_before || adjacent) && self.starts_argument() {
+        if (next.space_before || adjacent) && self.starts_argument() && !self.no_call_arguments {
             // `foo -1` (space before the sign, none after) is ambiguous with
             // subtraction; a single such argument marks the call.
             let ambiguous = matches!(next.kind, Kind::Operator("-" | "+"))
@@ -141,6 +152,7 @@ impl Parser {
             let args = self.no_parens_arguments();
             self.no_do_block -= 1;
             let args = args?;
+            self.no_parens_end = self.index;
             // The marker needs a single argument; a `do` block counts as one.
             let do_block = self.do_ahead() && self.no_do_block == 0;
             // Where commas separate siblings, a call without parentheses
@@ -230,8 +242,9 @@ impl Parser {
             }
             // `not in` is one operator, which never starts an argument.
             Kind::Operator("not") => self.peek_at(1).kind != Kind::Operator("in"),
-            // Operators that can only be unary: `assert ^x = y`, `@f &g/1`.
-            Kind::Operator("!" | "@" | "^" | "&") => true,
+            // Operators that can only be unary: `assert ^x = y`, `@f &g/1`,
+            // and `...`, nullary too (`b ...` is `b(...)`).
+            Kind::Operator("!" | "@" | "^" | "&" | "~~~" | "...") | Kind::CaptureInt => true,
             _ => false,
         }
     }
@@ -278,9 +291,14 @@ impl Parser {
     }
 
     /// Appends `[do: ..., else: ...]` when a `do` block follows.
-    fn attach_do_block(&mut self, call: Term) -> Result<Term, ParseError> {
+    pub(super) fn attach_do_block(&mut self, call: Term) -> Result<Term, ParseError> {
         if !self.do_ahead() || self.no_do_block > 0 {
             return Ok(call);
+        }
+        // `bar do 1 end -> 2`, or `case ... end` joined to a head by an
+        // operator starting the next line: in parentheses it would be fine.
+        if self.head_nesting == Some(self.nesting) {
+            return syntax("a `do` block in a clause head", self.peek());
         }
         if !self.at(&Kind::Do) {
             self.advance();
@@ -292,6 +310,7 @@ impl Parser {
             sections.push((keyword, self.block_body(&section, false)?));
         }
         let end = self.expect(&Kind::End, "`end`")?;
+        self.do_block_end = self.index;
         let Term::Tuple(mut parts) = call else {
             unreachable!()
         };

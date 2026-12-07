@@ -24,6 +24,20 @@ pub struct Parser {
     /// arguments): a call without parentheses there must not take several
     /// arguments, since the comma would be ambiguous.
     strict: bool,
+    /// True while reading a term that takes no arguments without
+    /// parentheses (a map item without `=>`).
+    no_call_arguments: bool,
+    /// The index just past the `end` of the last `do` block, which no `.`
+    /// or `[` may follow, nor `->` in a clause head.
+    do_block_end: usize,
+    /// The index just past the arguments of the last call without
+    /// parentheses, which no `.` or `[` may follow either.
+    no_parens_end: usize,
+    /// How many brackets enclose the current position.
+    nesting: usize,
+    /// While reading a clause head, the nesting of the head itself: a `do`
+    /// block there, outside any bracket, is an error in Elixir's grammar.
+    head_nesting: Option<usize>,
     options: Options,
 }
 
@@ -100,6 +114,11 @@ impl Parser {
             index: 0,
             no_do_block: 0,
             strict: false,
+            no_call_arguments: false,
+            do_block_end: 0,
+            no_parens_end: 0,
+            nesting: 0,
+            head_nesting: None,
             options,
         }
     }
@@ -159,6 +178,22 @@ impl Parser {
             self.advance();
         }
         count
+    }
+
+    /// Skips newlines (after an opening bracket or a binary operator) and
+    /// returns how many Elixir's tokenizer keeps: none when a binary operator
+    /// that cannot be unary follows them (`//` among them), as it drops the
+    /// newlines before one.
+    pub fn kept_newlines(&mut self) -> usize {
+        let dropped = matches!(
+            self.peek().kind,
+            Kind::Separator {
+                semicolon: false,
+                ..
+            }
+        ) && matches!(self.peek_at(1).kind, Kind::Operator(operator) if expr::continues_line(operator));
+        let count = self.skip_newlines();
+        if dropped { 0 } else { count }
     }
 
     /// The newline count of a separator with newlines at the current

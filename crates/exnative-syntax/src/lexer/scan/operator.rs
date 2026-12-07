@@ -73,6 +73,15 @@ const ATOM_OPERATORS: &[(&str, &str)] = &[
 /// Reserved words that are operators.
 pub(super) const WORD_OPERATORS: &[&str] = &["when", "and", "or", "not", "in"];
 
+/// The operators Elixir's tokenizer reads as a function name after `.`, in
+/// its three-, two- and one-character groups; others (`<<`, `//`, `=>`) are
+/// not names there, and their first character is.
+pub(crate) const DOT_OPERATORS: &[&str] = &[
+    "~~~", "===", "!==", "&&&", "|||", "<<<", ">>>", "~>>", "<<~", "<~>", "<|>", "^^^", "+++",
+    "---", "==", "=~", "!=", "<=", ">=", "&&", "||", "|>", "~>", "<~", "<-", "\\\\", "++", "--",
+    "<>", "**", "::", "@", "!", "^", "&", "+", "-", "*", "/", "<", ">", "=", "|",
+];
+
 impl Scanner<'_> {
     /// The operator at the current position, starting with `c`.
     pub(super) fn operator(
@@ -88,13 +97,18 @@ impl Scanner<'_> {
             }
             return Ok(Kind::Identifier("..//".to_owned()));
         }
+        if c == '&' && self.peek(1).is_some_and(|next| next.is_ascii_digit()) {
+            self.advance();
+            return Ok(Kind::CaptureInt);
+        }
         for operator in OPERATORS {
             if self.starts_with(operator) {
                 for _ in 0..operator.chars().count() {
                     self.advance();
                 }
-                // `==: x` is a keyword pair; `&+/2` names the operator.
-                if self.keyword_colon() {
+                // `==: x` is a keyword pair (though not `=>:` or `//:`, which
+                // Elixir's tokenizer reads apart); `&+/2` names the operator.
+                if !matches!(*operator, "=>" | "//") && self.keyword_colon() {
                     return Ok(Kind::KeywordKey(operator.to_string()));
                 }
                 // `&` before `//` stays the capture operator (`&//2`).
@@ -102,7 +116,9 @@ impl Scanner<'_> {
                     let slash = self.after_spaces(0);
                     self.peek(self.after_spaces(slash + 1)) == Some('/')
                 };
-                if self.slash_follows() && !capture_of_slash {
+                // `=>` and `//` are never names (`&=>/2` and `x ///2` are
+                // errors, `=>//x` an arrow before a unary `//`).
+                if self.slash_follows() && !capture_of_slash && !matches!(*operator, "=>" | "//") {
                     return Ok(Kind::Identifier(operator.to_string()));
                 }
                 return Ok(Kind::Operator(operator));

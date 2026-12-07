@@ -25,9 +25,13 @@ impl Parser {
     ) -> Result<T, ParseError> {
         let saved = std::mem::take(&mut self.no_do_block);
         let strict = std::mem::replace(&mut self.strict, true);
+        let no_call_arguments = std::mem::take(&mut self.no_call_arguments);
+        self.nesting += 1;
         let result = f(self);
+        self.nesting -= 1;
         self.no_do_block = saved;
         self.strict = strict;
+        self.no_call_arguments = no_call_arguments;
         result
     }
 
@@ -47,7 +51,7 @@ impl Parser {
         sole_call: bool,
     ) -> Result<Items, ParseError> {
         self.bracketed(|parser| {
-            let newlines = parser.skip_newlines();
+            let newlines = parser.kept_newlines();
             let mut items = Vec::new();
             let mut plain = None;
             let mut after_comma = false;
@@ -180,7 +184,18 @@ impl Parser {
     /// as a block; with token metadata another single call records them as
     /// `parens:`; several expressions, or none, form a block.
     pub fn parenthesized(&mut self, open: &Token) -> Result<Term, ParseError> {
-        // `(a -> b)`, as in a typespec: the clauses as a plain list.
+        // `(a -> b)`, as in a typespec: the clauses as a plain list, which
+        // may start on the next line.
+        let newline = matches!(
+            self.peek().kind,
+            Kind::Separator {
+                semicolon: false,
+                ..
+            }
+        );
+        if newline && self.clause_ahead_from(1) {
+            self.advance();
+        }
         if self.clause_ahead() {
             let clauses = self.bracketed(|parser| parser.clauses())?;
             self.expect(&Kind::CloseParen, "`)`")?;
@@ -218,6 +233,7 @@ impl Parser {
         let single_call = single_call(&body);
         if single_call
             && let [Term::Tuple(parts)] = body.as_slice()
+            && parts.len() == 3
             && (parts[0] == Term::atom("not") || parts[0] == Term::atom("!"))
             && matches!(&parts[2], Term::List { items, tail: None } if items.len() == 1)
         {

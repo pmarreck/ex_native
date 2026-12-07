@@ -2,6 +2,7 @@
 
 mod number;
 mod operator;
+pub(crate) use operator::DOT_OPERATORS;
 mod sigil;
 mod text;
 
@@ -224,6 +225,19 @@ impl<'a> Scanner<'a> {
         };
         if let Some(key) = self.special_keyword() {
             return Ok(key);
+        }
+        // After `.`, an operator is a function name: the longest Elixir lists
+        // for `.` (`IO.<<x` is `IO.<` before `<x`).
+        if self.after_dot
+            && let Some(operator) = DOT_OPERATORS
+                .iter()
+                .filter(|operator| self.starts_with(operator))
+                .max_by_key(|operator| operator.len())
+        {
+            for _ in 0..operator.chars().count() {
+                self.advance();
+            }
+            return Ok(Kind::Operator(operator));
         }
         let single = |kind: Kind, scanner: &mut Self| {
             scanner.advance();
