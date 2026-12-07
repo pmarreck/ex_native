@@ -7511,6 +7511,42 @@
           exit 1
         fi
       '';
+      # ExNative's own parser, a separate workspace until the compiler uses it.
+      parserSyntax = pkgs.stdenv.mkDerivation {
+        pname = "exnative-syntax";
+        version = "0.1.0";
+        src = ./crates/exnative-syntax;
+        nativeBuildInputs = [ rust ];
+        buildPhase = ''
+          export CARGO_HOME="$TMPDIR/cargo"
+          cargo build --offline --frozen --release
+        '';
+        doCheck = true;
+        checkPhase = ''
+          cargo fmt --check
+          cargo clippy --offline --frozen --all-targets -- -D warnings
+          cargo test --offline --frozen
+        '';
+        installPhase = ''
+          install -Dm755 target/release/parser-compare "$out/bin/parser-compare"
+        '';
+      };
+      # The parser against the oracle: the encoder reproduces every recorded
+      # tree, every tree the parser returns equals Elixir's, and the files
+      # listed in tests/parser/matching-SET.txt keep matching.
+      parserComparison = pkgs.runCommand "exnative-parser-comparison" {
+        nativeBuildInputs = [ parserSyntax ];
+      } ''
+        for set in tokens plain; do
+          parser-compare --frames ${parserOracle}/$set.frames --set "$set" \
+            --matching ${./tests/parser}/matching-$set.txt \
+            elixir=${elixir.src}/lib \
+            frontend=${parserCorpusFrontend} \
+            phoenix=${phoenixAcceptance.dependencies} \
+            tests=${parserCorpusTests} | sed "s/^/$set: /" | tee -a "$out"
+          test "''${PIPESTATUS[0]}" = 0
+        done
+      '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8519,7 +8555,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle;
+        inherit parserOracle parserComparison;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

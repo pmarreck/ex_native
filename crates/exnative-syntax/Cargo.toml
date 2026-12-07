@@ -1,0 +1,16 @@
+[package]
+name = "exnative-syntax"
+version = "0.1.0"
+edition = "2024"
+description = "ExNative's own Elixir tokenizer and parser, checked against pinned Elixir's parser"
+license = "MIT"
+publish = false
+
+[dependencies]
+
+[[bin]]
+name = "parser-compare"
+path = "src/bin/parser-compare.rs"
+
+# Its own workspace until the compiler depends on it (see the root Cargo.toml).
+[workspace]

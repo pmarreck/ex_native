@@ -1,0 +1,184 @@
+//! `->` clauses, in `fn` and in do-block sections such as `case ... do`.
+//! A clause quotes as `{:->, meta, [args, body]}`; a guard folds every
+//! argument into one `when` node: `[{:when, meta, args ++ [guard]}]`.
+
+use super::{Meta, Parser, block, unsupported};
+use crate::lexer::{Kind, Token};
+use crate::parse::ParseError;
+use crate::term::Term;
+
+/// Binding power at `when` (2): clause arguments stop before it.
+const AT_WHEN: u8 = 2;
+
+impl Parser {
+    /// Whether the tokens up to the end of this line, outside brackets and
+    /// nested `fn` or `do` blocks, contain `->`: a clause head starts here.
+    pub fn clause_ahead(&self) -> bool {
+        let mut depth = 0usize;
+        let mut offset = 0;
+        loop {
+            match &self.peek_at(offset).kind {
+                Kind::Operator("->") if depth == 0 => return true,
+                Kind::OpenParen | Kind::OpenBracket | Kind::OpenBrace | Kind::Do | Kind::Fn => {
+                    depth += 1
+                }
+                Kind::CloseParen | Kind::CloseBracket | Kind::CloseBrace => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Kind::End => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Kind::Separator { .. } | Kind::BlockKeyword(_) if depth == 0 => return false,
+                Kind::Eof => return false,
+                _ => {}
+            }
+            offset += 1;
+        }
+    }
+
+    /// Clauses up to `end` or the next section keyword.
+    pub fn clauses(&mut self) -> Result<Vec<Term>, ParseError> {
+        let saved = std::mem::take(&mut self.no_do_block);
+        let result = self.clause_list();
+        self.no_do_block = saved;
+        result
+    }
+
+    fn clause_list(&mut self) -> Result<Vec<Term>, ParseError> {
+        let mut clauses = Vec::new();
+        loop {
+            self.skip_separators();
+            if matches!(
+                self.peek().kind,
+                Kind::End | Kind::BlockKeyword(_) | Kind::Eof
+            ) {
+                return Ok(clauses);
+            }
+            if !self.clause_ahead() {
+                return unsupported("an expression among clauses", self.peek());
+            }
+            clauses.push(self.clause()?);
+        }
+    }
+
+    fn clause(&mut self) -> Result<Term, ParseError> {
+        let (head, parens) = self.clause_head()?;
+        let arrow = self.expect(&Kind::Operator("->"), "`->`")?;
+        let after = self.separator_newlines();
+        let mut body = Vec::new();
+        loop {
+            self.skip_separators();
+            if matches!(
+                self.peek().kind,
+                Kind::End | Kind::BlockKeyword(_) | Kind::Eof
+            ) || self.clause_ahead()
+            {
+                break;
+            }
+            let expression = self.expression()?;
+            body.push(self.annotate_end_of_expression(expression));
+            if !matches!(
+                self.peek().kind,
+                Kind::Separator { .. } | Kind::End | Kind::BlockKeyword(_) | Kind::Eof
+            ) {
+                return unsupported("expected the end of a clause expression", self.peek());
+            }
+        }
+        if body.is_empty() {
+            return unsupported("an empty clause body", &arrow);
+        }
+        let body = block(body, Term::list(Vec::new()));
+        let mut meta = parens;
+        meta.extend(self.newlines(after));
+        meta.extend(self.position(&arrow));
+        Ok(Term::call(
+            Term::atom("->"),
+            Term::keywords(meta),
+            Term::list(vec![Term::list(head), body]),
+        ))
+    }
+
+    /// The arguments before `->`, with a guard folded into one `when` node,
+    /// and the clause's `parens:` metadata for an empty head `()`.
+    fn clause_head(&mut self) -> Result<(Vec<Term>, Meta), ParseError> {
+        // `() -> ...` and `() when guard -> ...` have no arguments.
+        if self.at(&Kind::OpenParen) && self.peek_at(1).kind == Kind::CloseParen {
+            let open = self.advance();
+            let close = self.advance();
+            let mut parens = Vec::new();
+            if self.token_metadata() {
+                let mut entry = vec![("closing", self.place(&close))];
+                entry.extend(self.position(&open));
+                parens.push(("parens", Term::keywords(entry)));
+            }
+            if self.at(&Kind::Operator("when")) {
+                let when = self.advance();
+                self.skip_newlines();
+                let guard = self.binary_expression(AT_WHEN - 1)?;
+                let when = Term::call(
+                    Term::atom("when"),
+                    self.place(&when),
+                    Term::list(vec![guard]),
+                );
+                return Ok((vec![when], parens));
+            }
+            return Ok((Vec::new(), parens));
+        }
+        let mut args = Vec::new();
+        while !self.at(&Kind::Operator("->")) && !self.at(&Kind::Operator("when")) {
+            if matches!(self.peek().kind, Kind::KeywordKey(_)) {
+                return unsupported("keyword arguments in a clause head", self.peek());
+            }
+            args.push(self.binary_expression(AT_WHEN)?);
+            if !self.at(&Kind::Comma) {
+                break;
+            }
+            self.advance();
+            self.skip_newlines();
+        }
+        if self.at(&Kind::Operator("when")) {
+            let when = self.advance();
+            let after = self.skip_newlines();
+            let guard = self.binary_expression(AT_WHEN - 1)?;
+            args.push(guard);
+            let mut meta = self.newlines(after);
+            meta.extend(self.position(&when));
+            return Ok((
+                vec![Term::call(
+                    Term::atom("when"),
+                    Term::keywords(meta),
+                    Term::list(args),
+                )],
+                Vec::new(),
+            ));
+        }
+        Ok((args, Vec::new()))
+    }
+
+    /// `fn clauses end`: with token metadata, the newlines after `fn` and
+    /// the `end` as `closing`.
+    pub fn anonymous_function(&mut self, keyword: &Token) -> Result<Term, ParseError> {
+        let after = self.separator_newlines();
+        let clauses = self.clauses()?;
+        let end = self.expect(&Kind::End, "`end`")?;
+        if clauses.is_empty() {
+            return unsupported("fn without clauses", keyword);
+        }
+        let mut meta = self.newlines(after);
+        if self.token_metadata() {
+            meta.push(("closing", self.place(&end)));
+        }
+        meta.extend(self.position(keyword));
+        Ok(Term::call(
+            Term::atom("fn"),
+            Term::keywords(meta),
+            Term::list(clauses),
+        ))
+    }
+}

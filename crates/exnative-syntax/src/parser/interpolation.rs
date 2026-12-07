@@ -1,0 +1,125 @@
+//! Interpolated strings: `{:<<>>, meta, parts}`, where each `#{expr}` becomes
+//! `{:"::", m, [{{:., m, [Kernel, :to_string]}, [from_interpolation: true] ++ m,
+//! [expr]}, {:binary, m, nil}]}` with the line of its `#`.
+
+use super::{Meta, Parser, block, position};
+use crate::lexer::{Kind, Part, Token};
+use crate::parse::ParseError;
+use crate::term::Term;
+
+impl Parser {
+    /// With token metadata, an interpolated string records its delimiter,
+    /// and a heredoc its indentation too.
+    pub fn interpolated(
+        &mut self,
+        token: &Token,
+        parts: Vec<Part>,
+        heredoc: Option<usize>,
+    ) -> Result<Term, ParseError> {
+        let items = self.parts(parts)?;
+        let mut meta = Vec::new();
+        if self.token_metadata() {
+            match heredoc {
+                Some(indentation) => {
+                    meta.push(("delimiter", Term::binary("\"\"\"")));
+                    meta.push(("indentation", Term::int(indentation as i64)));
+                }
+                None => meta.push(("delimiter", Term::binary("\""))),
+            }
+        }
+        meta.extend(self.position(token));
+        Ok(Term::call(
+            Term::atom("<<>>"),
+            Term::keywords(meta),
+            Term::list(items),
+        ))
+    }
+
+    /// `{:sigil_NAME, [delimiter: D] ++ position, [{:<<>>, meta, parts}, modifiers]}`,
+    /// with `indentation:` in the `<<>>` metadata of heredoc sigils.
+    pub fn sigil(&mut self, token: &Token) -> Result<Term, ParseError> {
+        let Kind::Sigil {
+            name,
+            delimiter,
+            parts,
+            modifiers,
+            indentation,
+        } = token.kind.clone()
+        else {
+            unreachable!()
+        };
+        let mut contents_meta = Vec::new();
+        if let Some(indent) = indentation {
+            contents_meta.push(("indentation", Term::int(indent as i64)));
+        }
+        contents_meta.extend(self.position(token));
+        let contents = Term::call(
+            Term::atom("<<>>"),
+            Term::keywords(contents_meta),
+            Term::list(self.parts(parts)?),
+        );
+        let modifiers = Term::list(
+            modifiers
+                .bytes()
+                .map(|byte| Term::int(i64::from(byte)))
+                .collect(),
+        );
+        let mut sigil_meta = vec![("delimiter", Term::Binary(delimiter.into_bytes()))];
+        sigil_meta.extend(self.position(token));
+        Ok(Term::call(
+            Term::Atom(format!("sigil_{name}")),
+            Term::keywords(sigil_meta),
+            Term::list(vec![contents, modifiers]),
+        ))
+    }
+
+    /// Text parts as binaries, code parts as `Kernel.to_string/1` calls.
+    fn parts(&mut self, parts: Vec<Part>) -> Result<Vec<Term>, ParseError> {
+        let mut items = Vec::new();
+        for part in parts {
+            match part {
+                Part::Text(text) => items.push(Term::Binary(text.into_bytes())),
+                Part::Code {
+                    line,
+                    column,
+                    close_line,
+                    close_column,
+                    tokens,
+                } => {
+                    let mut inner = Parser::new(tokens, self.options);
+                    let mut expressions = inner.expressions_until(|kind| *kind == Kind::Eof)?;
+                    let at = Term::keywords(position(self.options, line, column));
+                    // Empty code parses as an empty program, positioned at 1:1;
+                    // several expressions form a block without metadata.
+                    let expression = match expressions.len() {
+                        0 => block(expressions, Term::keywords(position(self.options, 1, 1))),
+                        1 => expressions.pop().unwrap(),
+                        _ => block(expressions, Term::list(Vec::new())),
+                    };
+                    let dot = Term::call(
+                        Term::atom("."),
+                        at.clone(),
+                        Term::list(vec![Term::atom("Elixir.Kernel"), Term::atom("to_string")]),
+                    );
+                    let mut marked: Meta = vec![("from_interpolation", Term::atom("true"))];
+                    if self.token_metadata() {
+                        marked.push((
+                            "closing",
+                            Term::keywords(position(self.options, close_line, close_column)),
+                        ));
+                    }
+                    marked.extend(position(self.options, line, column));
+                    let to_string =
+                        Term::call(dot, Term::keywords(marked), Term::list(vec![expression]));
+                    let binary = Term::call(Term::atom("binary"), at.clone(), Term::atom("nil"));
+                    items.push(Term::call(
+                        Term::atom("::"),
+                        at,
+                        Term::list(vec![to_string, binary]),
+                    ));
+                }
+            }
+        }
+        Ok(items)
+    }
+}

@@ -1,0 +1,136 @@
+//! What follows a primary expression: `.` accesses and calls, and bracket
+//! access. `x[k]` quotes as `Access.get(x, k)` marked `from_brackets`,
+//! `f.(args)` as a call of `{:., m, [f]}`, `Foo.{A, B}` with `:{}` as the
+//! function name, and `expr.Alias` as an `__aliases__` led by the expression.
+
+use super::{Parser, unsupported};
+use crate::lexer::{Kind, Token};
+use crate::parse::ParseError;
+use crate::term::Term;
+
+impl Parser {
+    /// A primary expression followed by any `.` accesses and bracket accesses.
+    pub fn postfix_expression(&mut self) -> Result<Term, ParseError> {
+        let mut term = self.primary()?;
+        loop {
+            if self.at(&Kind::Dot) {
+                term = self.dot_access(term)?;
+            } else if self.at(&Kind::OpenBracket) && !self.peek().space_before {
+                term = self.bracket_access(term)?;
+            } else {
+                return Ok(term);
+            }
+        }
+    }
+
+    fn dot_access(&mut self, term: Term) -> Result<Term, ParseError> {
+        let dot = self.advance();
+        let name = self.advance();
+        match name.kind.clone() {
+            Kind::Alias(segment) => Ok(self.dot_alias(term, &dot, &name, segment)),
+            Kind::Identifier(function) | Kind::String(function) => {
+                let callee = Term::call(
+                    Term::atom("."),
+                    self.place(&dot),
+                    Term::list(vec![term, Term::Atom(function)]),
+                );
+                self.call_after_name(callee, &name, true)
+            }
+            Kind::OpenParen if !name.space_before => {
+                let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`")?;
+                meta.extend(self.position(&dot));
+                let callee = Term::call(Term::atom("."), self.place(&dot), Term::list(vec![term]));
+                Ok(Term::call(callee, Term::keywords(meta), Term::list(args)))
+            }
+            Kind::OpenBrace if !name.space_before => {
+                let (aliases, mut meta) = self.call_arguments(&Kind::CloseBrace, "`}`")?;
+                meta.extend(self.position(&dot));
+                let callee = Term::call(
+                    Term::atom("."),
+                    self.place(&dot),
+                    Term::list(vec![term, Term::atom("{}")]),
+                );
+                Ok(Term::call(
+                    callee,
+                    Term::keywords(meta),
+                    Term::list(aliases),
+                ))
+            }
+            _ => unsupported("this kind of `.` access", &name),
+        }
+    }
+
+    /// `Alias.Segment` extends the alias, updating its `last` segment with
+    /// token metadata; `expr.Segment` starts an alias led by the expression,
+    /// positioned at the `.`.
+    fn dot_alias(&self, term: Term, dot: &Token, name: &Token, segment: String) -> Term {
+        match term {
+            Term::Tuple(mut parts) if parts.len() == 3 && parts[0] == Term::atom("__aliases__") => {
+                if self.token_metadata()
+                    && let Term::List { items, .. } = &mut parts[1]
+                {
+                    for item in items.iter_mut() {
+                        if let Term::Tuple(pair) = item
+                            && pair[0] == Term::atom("last")
+                        {
+                            pair[1] = self.place(name);
+                        }
+                    }
+                }
+                let Term::List { items, .. } = &mut parts[2] else {
+                    unreachable!()
+                };
+                items.push(Term::Atom(segment));
+                Term::Tuple(parts)
+            }
+            term => {
+                let mut meta = Vec::new();
+                if self.token_metadata() {
+                    meta.push(("last", self.place(name)));
+                }
+                meta.extend(self.position(dot));
+                Term::call(
+                    Term::atom("__aliases__"),
+                    Term::keywords(meta),
+                    Term::list(vec![term, Term::Atom(segment)]),
+                )
+            }
+        }
+    }
+
+    fn bracket_access(&mut self, term: Term) -> Result<Term, ParseError> {
+        let open = self.advance();
+        let (key, newlines) = self.bracketed(|parser| {
+            let newlines = parser.skip_newlines();
+            let key = parser.expression()?;
+            parser.skip_newlines();
+            Ok((key, newlines))
+        })?;
+        let close = self.expect(&Kind::CloseBracket, "`]`")?;
+        let mut meta = vec![("from_brackets", Term::atom("true"))];
+        meta.extend(self.pair(newlines, &close));
+        meta.extend(self.position(&open));
+        let marked = Term::keywords(meta);
+        let get = Term::call(
+            Term::atom("."),
+            marked.clone(),
+            Term::list(vec![Term::atom("Elixir.Access"), Term::atom("get")]),
+        );
+        Ok(Term::call(get, marked, Term::list(vec![term, key])))
+    }
+
+    /// `<<items>>`.
+    pub fn bitstring(&mut self, open: &Token) -> Result<Term, ParseError> {
+        let contents = self.items(&Kind::CloseBits, "`>>`")?;
+        if contents.plain < contents.items.len() {
+            return unsupported("keyword pairs in a bitstring", open);
+        }
+        let mut meta = self.pair(contents.newlines, &contents.close);
+        meta.extend(self.position(open));
+        Ok(Term::call(
+            Term::atom("<<>>"),
+            Term::keywords(meta),
+            Term::list(contents.items),
+        ))
+    }
+}

@@ -1,0 +1,14 @@
+//! ExNative's own Elixir parser (docs/plan_context/native-frontend.md).
+//!
+//! It returns the quoted expressions `Code.string_to_quoted/2` returns, as
+//! terms, so that macros see the same data. Every result is checked against
+//! pinned Elixir's parser over a corpus; input the parser does not handle yet
+//! is reported as unsupported rather than guessed.
+
+pub mod diff;
+pub mod etf;
+pub mod frames;
+mod lexer;
+pub mod parse;
+mod parser;
+pub mod term;
