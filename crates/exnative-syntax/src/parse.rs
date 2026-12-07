@@ -14,6 +14,9 @@ pub struct Options {
 pub enum ParseError {
     /// Input this parser does not handle yet. Never a guess at the result.
     Unsupported(String),
+    /// Input Elixir's grammar rejects. Elixir's message and position are not
+    /// reproduced yet; the text says which rule applies.
+    Syntax(String),
 }
 
 /// Parses Elixir source into quoted expressions.

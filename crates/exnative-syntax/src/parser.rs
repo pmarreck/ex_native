@@ -20,6 +20,10 @@ pub struct Parser {
     /// Above zero while parsing the arguments of a call written without
     /// parentheses: a `do` block there belongs to the outer call.
     no_do_block: usize,
+    /// True where expressions are separated by commas (container items, call
+    /// arguments): a call without parentheses there must not take several
+    /// arguments, since the comma would be ambiguous.
+    strict: bool,
     options: Options,
 }
 
@@ -28,6 +32,14 @@ pub type Meta = Vec<(&'static str, Term)>;
 
 pub fn unsupported<T>(what: &str, token: &Token) -> Result<T, ParseError> {
     Err(ParseError::Unsupported(format!(
+        "{what} at {}:{}",
+        token.line, token.column
+    )))
+}
+
+/// Input Elixir's grammar rejects, at `token`.
+pub fn syntax<T>(what: &str, token: &Token) -> Result<T, ParseError> {
+    Err(ParseError::Syntax(format!(
         "{what} at {}:{}",
         token.line, token.column
     )))
@@ -87,6 +99,7 @@ impl Parser {
             tokens,
             index: 0,
             no_do_block: 0,
+            strict: false,
             options,
         }
     }
@@ -136,7 +149,8 @@ impl Parser {
     /// newline count of the first (a bracket or operator records it), or 0.
     pub fn skip_newlines(&mut self) -> usize {
         let count = self.separator_newlines();
-        while matches!(self.peek().kind, Kind::Separator { newlines, .. } if newlines > 0) {
+        while matches!(self.peek().kind, Kind::Separator { newlines, semicolon: false, .. } if newlines > 0)
+        {
             self.advance();
         }
         count
@@ -196,6 +210,13 @@ impl Parser {
 
     /// Expressions separated by newlines or `;` until `stop` matches.
     pub fn expressions_until(&mut self, stop: fn(&Kind) -> bool) -> Result<Vec<Term>, ParseError> {
+        let saved = std::mem::replace(&mut self.strict, false);
+        let result = self.expression_sequence(stop);
+        self.strict = saved;
+        result
+    }
+
+    fn expression_sequence(&mut self, stop: fn(&Kind) -> bool) -> Result<Vec<Term>, ParseError> {
         let mut expressions = Vec::new();
         loop {
             self.skip_separators();

@@ -2,7 +2,7 @@
 //! inside brackets carry no meaning, and a `do` block inside them belongs to
 //! the call it follows, not to an enclosing call without parentheses.
 
-use super::{Meta, Parser, block, single_call, unsupported, with_front};
+use super::{Meta, Parser, block, single_call, syntax, unsupported, with_front};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -24,14 +24,28 @@ impl Parser {
         f: impl FnOnce(&mut Self) -> Result<T, ParseError>,
     ) -> Result<T, ParseError> {
         let saved = std::mem::take(&mut self.no_do_block);
+        let strict = std::mem::replace(&mut self.strict, true);
         let result = f(self);
         self.no_do_block = saved;
+        self.strict = strict;
         result
     }
 
     /// Comma-separated items up to `close`, keyword pairs included as
     /// `{key, value}` items.
     pub(super) fn items(&mut self, close: &Kind, what: &str) -> Result<Items, ParseError> {
+        self.items_with(close, what, false)
+    }
+
+    /// Like `items`; with `sole_call`, a first item may be a call without
+    /// parentheses taking several arguments, which then is the only item, as
+    /// in `foo(bar 1, 2)` (Elixir accepts a sole such argument in parentheses).
+    fn items_with(
+        &mut self,
+        close: &Kind,
+        what: &str,
+        sole_call: bool,
+    ) -> Result<Items, ParseError> {
         self.bracketed(|parser| {
             let newlines = parser.skip_newlines();
             let mut items = Vec::new();
@@ -48,9 +62,12 @@ impl Parser {
                     let value = parser.expression()?;
                     items.push(Term::tuple(vec![Term::Atom(key), value]));
                 } else if plain.is_some() {
-                    return unsupported("an expression after keyword pairs", parser.peek());
+                    return syntax("an expression after keyword pairs", parser.peek());
                 } else {
-                    items.push(parser.expression()?);
+                    parser.strict = !(sole_call && items.is_empty());
+                    let item = parser.expression();
+                    parser.strict = true;
+                    items.push(item?);
                 }
                 parser.skip_newlines();
                 if !parser.at(&Kind::Comma) {
@@ -70,19 +87,21 @@ impl Parser {
         })
     }
 
-    /// Arguments in parentheses, trailing keyword pairs forming one list
-    /// argument, and the pair's metadata (`newlines` and `closing`).
+    /// Arguments in parentheses (`parens`) or another bracket pair, trailing
+    /// keyword pairs forming one list argument, and the pair's metadata
+    /// (`newlines` and `closing`).
     pub fn call_arguments(
         &mut self,
         close: &Kind,
         what: &str,
+        parens: bool,
     ) -> Result<(Vec<Term>, Meta), ParseError> {
         let Items {
             mut items,
             plain,
             newlines,
             close,
-        } = self.items(close, what)?;
+        } = self.items_with(close, what, parens)?;
         if plain < items.len() {
             let pairs = items.split_off(plain);
             items.push(Term::list(pairs));
@@ -95,12 +114,17 @@ impl Parser {
         let mut pairs = Vec::new();
         loop {
             let Kind::KeywordKey(key) = self.peek().kind.clone() else {
-                return unsupported("an expression after keyword pairs", self.peek());
+                return syntax("an expression after keyword pairs", self.peek());
             };
             self.advance();
             self.skip_newlines();
-            let value = self.expression()?;
-            pairs.push(Term::tuple(vec![Term::Atom(key), value]));
+            // Elixir's grammar lets a keyword value here be a call without
+            // parentheses taking several arguments (it warns), even after
+            // other arguments.
+            let strict = std::mem::replace(&mut self.strict, false);
+            let value = self.expression();
+            self.strict = strict;
+            pairs.push(Term::tuple(vec![Term::Atom(key), value?]));
             if !self.at(&Kind::Comma) {
                 return Ok(Term::list(pairs));
             }
@@ -122,6 +146,10 @@ impl Parser {
             newlines,
             close,
         } = self.items(&Kind::CloseBrace, "`}`")?;
+        // Keyword pairs need other items before them in a tuple.
+        if plain == 0 && !items.is_empty() {
+            return syntax("a keyword list inside a tuple", open);
+        }
         if plain < items.len() {
             let pairs = items.split_off(plain);
             items.push(Term::list(pairs));
@@ -157,10 +185,17 @@ impl Parser {
         if body.is_empty() && semicolon {
             return unsupported("parentheses holding only `;`", open);
         }
+        // `()` is an empty block; with token metadata it records its parentheses.
         if body.is_empty() {
+            let mut meta = Vec::new();
+            if self.token_metadata() {
+                let mut entry = vec![("closing", self.place(&close))];
+                entry.extend(self.position(open));
+                meta.push(("parens", Term::keywords(entry)));
+            }
             return Ok(Term::call(
                 Term::atom("__block__"),
-                Term::list(Vec::new()),
+                Term::keywords(meta),
                 Term::list(Vec::new()),
             ));
         }

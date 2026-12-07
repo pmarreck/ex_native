@@ -7490,6 +7490,14 @@
         root = ./tests;
         fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") ./tests;
       };
+      # The source snippets of pinned Elixir's own parser and tokenizer tests,
+      # one file each, so every documented case is recorded on its own.
+      parserSnippets = pkgs.runCommand "exnative-parser-snippets" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        LANG = "C.UTF-8";
+      } ''
+        elixir ${./tests/parser/snippets.exs} "$out" ${elixir.src}/lib/elixir/test
+      '';
       parserOracle = pkgs.runCommand "exnative-parser-oracle" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         ERL_FLAGS = "+S 2:2";
@@ -7499,6 +7507,7 @@
           elixir=${elixir.src}/lib \
           frontend=${parserCorpusFrontend} \
           phoenix=${phoenixAcceptance.dependencies} \
+          snippets=${parserSnippets} \
           tests=${parserCorpusTests}
         # Both option sets cover every file, and Elixir fails on exactly the
         # files the repository expects it to.
@@ -7543,6 +7552,7 @@
             elixir=${elixir.src}/lib \
             frontend=${parserCorpusFrontend} \
             phoenix=${phoenixAcceptance.dependencies} \
+            snippets=${parserSnippets} \
             tests=${parserCorpusTests} | sed "s/^/$set: /" | tee -a "$out"
           test "''${PIPESTATUS[0]}" = 0
         done

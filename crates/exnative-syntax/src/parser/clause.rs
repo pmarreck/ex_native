@@ -45,8 +45,10 @@ impl Parser {
     /// Clauses up to `end` or the next section keyword.
     pub fn clauses(&mut self) -> Result<Vec<Term>, ParseError> {
         let saved = std::mem::take(&mut self.no_do_block);
+        let strict = std::mem::replace(&mut self.strict, false);
         let result = self.clause_list();
         self.no_do_block = saved;
+        self.strict = strict;
         result
     }
 

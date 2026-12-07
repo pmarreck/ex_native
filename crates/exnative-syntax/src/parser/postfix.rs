@@ -3,7 +3,7 @@
 //! `f.(args)` as a call of `{:., m, [f]}`, `Foo.{A, B}` with `:{}` as the
 //! function name, and `expr.Alias` as an `__aliases__` led by the expression.
 
-use super::{Parser, unsupported};
+use super::{Parser, syntax, unsupported};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -27,6 +27,10 @@ impl Parser {
         let dot = self.advance();
         let name = self.advance();
         match name.kind.clone() {
+            // An atom cannot lead an alias (`:foo.Bar`).
+            Kind::Alias(_) if matches!(term, Term::Atom(_)) => {
+                syntax("an atom before an alias", &name)
+            }
             Kind::Alias(segment) => Ok(self.dot_alias(term, &dot, &name, segment)),
             Kind::Identifier(function) | Kind::String(function) => {
                 let callee = Term::call(
@@ -37,13 +41,13 @@ impl Parser {
                 self.call_after_name(callee, &name, true)
             }
             Kind::OpenParen if !name.space_before => {
-                let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`")?;
+                let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
                 meta.extend(self.position(&dot));
                 let callee = Term::call(Term::atom("."), self.place(&dot), Term::list(vec![term]));
                 Ok(Term::call(callee, Term::keywords(meta), Term::list(args)))
             }
             Kind::OpenBrace if !name.space_before => {
-                let (aliases, mut meta) = self.call_arguments(&Kind::CloseBrace, "`}`")?;
+                let (aliases, mut meta) = self.call_arguments(&Kind::CloseBrace, "`}`", false)?;
                 meta.extend(self.position(&dot));
                 let callee = Term::call(
                     Term::atom("."),
@@ -122,6 +126,9 @@ impl Parser {
     /// `<<items>>`.
     pub fn bitstring(&mut self, open: &Token) -> Result<Term, ParseError> {
         let contents = self.items(&Kind::CloseBits, "`>>`")?;
+        if contents.plain == 0 && !contents.items.is_empty() {
+            return syntax("a keyword list inside a bitstring", open);
+        }
         if contents.plain < contents.items.len() {
             return unsupported("keyword pairs in a bitstring", open);
         }

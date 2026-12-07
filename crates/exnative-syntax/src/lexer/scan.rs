@@ -9,9 +9,10 @@ use crate::parse::ParseError;
 
 /// Operators by spelling, longest first so the first prefix match wins.
 const OPERATORS: &[&str] = &[
-    "===", "!==", "<<<", ">>>", "<<~", "~>>", "<~>", "|||", "&&&", "+++", "---", "...", "<|>",
-    "==", "!=", "=~", "<=", ">=", "&&", "||", "|>", "<>", "++", "--", "..", "::", "->", "<-", "=>",
-    "\\\\", "**", "<~", "~>", "//", "+", "-", "*", "/", "=", "<", ">", "!", "^", "&", "|", "@",
+    "^^^", "===", "!==", "<<<", ">>>", "<<~", "~>>", "<~>", "|||", "&&&", "+++", "---", "...",
+    "<|>", "==", "!=", "=~", "<=", ">=", "&&", "||", "|>", "<>", "++", "--", "..", "::", "->",
+    "<-", "=>", "\\\\", "**", "<~", "~>", "//", "+", "-", "*", "/", "=", "<", ">", "!", "^", "&",
+    "|", "@",
 ];
 
 /// Reserved words that are operators.
@@ -28,6 +29,23 @@ pub struct Scanner<'a> {
     /// Set when a string-like literal may hold a grapheme cluster of several
     /// code points before a recorded column (see `columns_need_graphemes`).
     pub graphemes: bool,
+}
+
+/// Input Elixir's grammar rejects, at `line`:`column`.
+fn syntax<T>(what: &str, line: usize, column: usize) -> Result<T, ParseError> {
+    Err(ParseError::Syntax(format!("{what} at {line}:{column}")))
+}
+
+/// Characters Elixir rejects in comments and strings: bidirectional
+/// formatting controls, which can disguise code, and line breaks other than
+/// LF and CRLF (a CR is allowed only before LF).
+fn forbidden(text: &[char], index: usize) -> bool {
+    match text[index] {
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => true,
+        '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => true,
+        '\r' => text.get(index + 1) != Some(&'\n'),
+        _ => false,
+    }
 }
 
 /// Whether a string-like literal's columns may depend on grapheme clusters.
@@ -114,6 +132,7 @@ impl<'a> Scanner<'a> {
     pub fn next_token(&mut self) -> Result<Token, ParseError> {
         let mut space_before = false;
         let mut comment_column = None;
+        let mut crlf_column = None;
         loop {
             match self.peek(0) {
                 Some(' ' | '\t') => {
@@ -126,10 +145,19 @@ impl<'a> Scanner<'a> {
                     self.comment = true;
                     comment_column.get_or_insert(self.column);
                     while self.peek(0).is_some_and(|c| c != '\n') {
+                        if forbidden(&self.chars, self.position) {
+                            return syntax(
+                                "a forbidden character in a comment",
+                                self.line,
+                                self.column,
+                            );
+                        }
                         self.advance();
                     }
                 }
+                // A CRLF newline is positioned at its CR.
                 Some('\r') if self.peek(1) == Some('\n') => {
+                    crlf_column = Some(self.column);
                     self.advance();
                 }
                 _ => break,
@@ -138,7 +166,7 @@ impl<'a> Scanner<'a> {
         let (line, mut column) = (self.line, self.column);
         let start = self.position;
         let kind = self.kind(line, column)?;
-        if let (Kind::Separator { .. }, Some(at)) = (&kind, comment_column) {
+        if let (Kind::Separator { .. }, Some(at)) = (&kind, comment_column.or(crlf_column)) {
             column = at;
         }
         let text = &self.chars[start..self.position];
@@ -146,6 +174,9 @@ impl<'a> Scanner<'a> {
             kind,
             Kind::String(_) | Kind::Interpolated { .. } | Kind::Sigil { .. }
         ) || text.iter().any(|&c| c == '"' || c == '\'');
+        if string_like && (0..text.len()).any(|index| forbidden(text, index)) {
+            return syntax("a forbidden character in a string", line, column);
+        }
         if string_like && columns_need_graphemes(text) {
             self.graphemes = true;
         }
@@ -216,6 +247,10 @@ impl<'a> Scanner<'a> {
                 if self.keyword_colon() {
                     return Ok(Kind::KeywordKey(name));
                 }
+                // An alias holds only ASCII letters, digits and underscores.
+                if name.contains('@') || name.ends_with(['?', '!']) {
+                    return syntax("an invalid character in an alias", line, column);
+                }
                 Ok(Kind::Alias(name))
             }
             '<' if self.starts_with("<<")
@@ -282,11 +317,15 @@ impl<'a> Scanner<'a> {
 
     fn identifier(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
         let name = self.word();
-        if name.contains('@') {
-            return unsupported("identifier containing @", line, column);
-        }
         if self.keyword_colon() {
             return Ok(Kind::KeywordKey(name));
+        }
+        if name.contains('@') {
+            return syntax("an invalid character @ in an identifier", line, column);
+        }
+        // Names the quoted form reserves for its own nodes.
+        if name == "__aliases__" || name == "__block__" {
+            return syntax("a reserved token", line, column);
         }
         Ok(match name.as_str() {
             "do" => Kind::Do,

@@ -7,8 +7,10 @@
 //! above the first difference.
 //!
 //! It fails when the encoder does not reproduce a recorded tree byte for byte,
-//! when the parser returns a tree that differs from Elixir's, or when a file
-//! listed in --matching no longer matches. Input the parser reports as
+//! when the parser returns a tree that differs from Elixir's, when it returns
+//! a tree for source Elixir rejects or rejects source Elixir parses, or when a
+//! file listed in --matching no longer matches. Source both reject matches
+//! (Elixir's error message is not compared yet). Input the parser reports as
 //! unsupported is counted, never failed.
 
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
@@ -93,6 +95,7 @@ fn run() -> Result<bool, String> {
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
     let (mut matched, mut unsupported, mut encoder_mismatches, mut wrong) =
         (BTreeSet::new(), 0usize, 0usize, 0usize);
+    let mut rejected = 0usize;
     for frame in &recorded {
         let expected = etf::decode(&frame.payload).map_err(|error| {
             format!(
@@ -156,6 +159,17 @@ fn run() -> Result<bool, String> {
                     eprintln!("WRONG {}: equal trees with different encodings", frame.name);
                 }
             }
+            Err(ParseError::Syntax(_)) if frame.status != 0 => {
+                matched.insert(frame.name.clone());
+                rejected += 1;
+            }
+            Err(ParseError::Syntax(reason)) => {
+                wrong += 1;
+                eprintln!(
+                    "WRONG {}: Elixir parses it, the parser reports {reason}",
+                    frame.name
+                );
+            }
             Err(ParseError::Unsupported(reason)) => {
                 unsupported += 1;
                 // The reason without its position, to show what to write next.
@@ -188,9 +202,10 @@ fn run() -> Result<bool, String> {
         std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
     }
     println!(
-        "{} files: {} match, {} unsupported, {} wrong, {} encoder mismatches",
+        "{} files: {} match ({} rejected as Elixir rejects them), {} unsupported, {} wrong, {} encoder mismatches",
         recorded.len(),
         matched.len(),
+        rejected,
         unsupported,
         wrong,
         encoder_mismatches

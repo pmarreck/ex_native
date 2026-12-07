@@ -1,6 +1,6 @@
 //! Operators and precedence, from the operator reference in Elixir's
 //! documentation (highest first): `@`, `.`, unary `+ - ! ^ not`, `**`, `* /`,
-//! `+ -`, `++ -- +++ --- .. <>` (right), `in`, the arrow and shift family,
+//! `+ -`, `++ -- +++ --- .. <>` (right), `^^^`, `in`, the arrow and shift family,
 //! comparisons, equality, `&& &&& and`, `|| ||| or`, `=` (right), unary `&`,
 //! `=>` (right), `|` (right), `::` (right), `when` (right), `<- \\`.
 
@@ -31,10 +31,11 @@ fn binary(operator: &str) -> Option<(u8, Associativity)> {
         "<" | ">" | "<=" | ">=" => (11, Left),
         "|>" | "<<<" | ">>>" | "<<~" | "~>>" | "<~" | "~>" | "<~>" => (12, Left),
         "in" => (13, Left),
-        "++" | "--" | "+++" | "---" | ".." | "<>" => (14, Right),
-        "+" | "-" => (15, Left),
-        "*" | "/" => (16, Left),
-        "**" => (17, Left),
+        "^^^" => (14, Left),
+        "++" | "--" | "+++" | "---" | ".." | "<>" => (15, Right),
+        "+" | "-" => (16, Left),
+        "*" | "/" => (17, Left),
+        "**" => (18, Left),
         _ => return None,
     })
 }
@@ -43,7 +44,7 @@ fn binary(operator: &str) -> Option<(u8, Associativity)> {
 fn unary(operator: &str) -> Option<u8> {
     match operator {
         "&" => Some(6),
-        "+" | "-" | "!" | "^" | "not" => Some(18),
+        "+" | "-" | "!" | "^" | "not" => Some(19),
         _ => None,
     }
 }
@@ -77,7 +78,11 @@ impl Parser {
                     self.advance();
                 }
                 let within = self.advance();
-                let after = self.skip_newlines();
+                // Newlines after `not in`, or else those before `not`.
+                let after = match self.skip_newlines() {
+                    0 => before,
+                    after => after,
+                };
                 let right = self.binary_expression(power)?;
                 let test = Term::call(
                     Term::atom("in"),

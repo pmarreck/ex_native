@@ -1,7 +1,7 @@
 //! Primary expressions: literals, variables, calls with and without
 //! parentheses, aliases, remote calls through `.`, and `do` blocks.
 
-use super::{Meta, Parser, block, single_call, unsupported, with_front};
+use super::{Meta, Parser, block, single_call, syntax, unsupported, with_front};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -70,7 +70,7 @@ impl Parser {
         let name_meta = self.identifier_meta(name);
         if next.kind == Kind::OpenParen && !next.space_before {
             self.advance();
-            let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`")?;
+            let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
             meta.extend(name_meta);
             let call = Term::call(callee, Term::keywords(meta), Term::list(args));
             return self.attach_do_block(call);
@@ -86,6 +86,15 @@ impl Parser {
             let args = args?;
             // The marker needs a single argument; a `do` block counts as one.
             let do_block = self.at(&Kind::Do) && self.no_do_block == 0;
+            // Where commas separate siblings, a call without parentheses
+            // taking several arguments is ambiguous, and Elixir rejects it;
+            // with a `do` block it is a block expression, which is allowed.
+            if self.strict && args.len() > 1 && !do_block {
+                return syntax(
+                    "a call without parentheses taking several arguments here",
+                    name,
+                );
+            }
             let mut call_meta = Vec::new();
             if ambiguous && args.len() == 1 && !do_block && !remote {
                 call_meta.push(("ambiguous_op", Term::atom("nil")));
@@ -155,7 +164,16 @@ impl Parser {
 
     /// Comma-separated arguments up to the end of the expression, with a
     /// trailing keyword list gathered into one list argument.
+    /// The first argument may itself be such a call (`foo bar 1, 2` is
+    /// `foo(bar(1, 2))`); later arguments are commas' siblings, so strict.
     fn no_parens_arguments(&mut self) -> Result<Vec<Term>, ParseError> {
+        let strict = self.strict;
+        let result = self.no_parens_argument_list();
+        self.strict = strict;
+        result
+    }
+
+    fn no_parens_argument_list(&mut self) -> Result<Vec<Term>, ParseError> {
         let mut args = Vec::new();
         loop {
             if matches!(self.peek().kind, Kind::KeywordKey(_)) {
@@ -168,6 +186,7 @@ impl Parser {
             }
             self.advance();
             self.skip_newlines();
+            self.strict = true;
         }
     }
 
