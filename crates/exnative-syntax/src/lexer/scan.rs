@@ -158,7 +158,10 @@ impl<'a> Scanner<'a> {
         let text = &self.chars[start..self.position];
         let string_like = matches!(
             kind,
-            Kind::String(_) | Kind::Interpolated { .. } | Kind::Sigil { .. }
+            Kind::String(_)
+                | Kind::Interpolated { .. }
+                | Kind::Charlist { .. }
+                | Kind::Sigil { .. }
         ) || text.iter().any(|&c| c == '"' || c == '\'');
         if string_like && (0..text.len()).any(|index| forbidden(text, index)) {
             return syntax("a forbidden character in a string", line, column);
@@ -182,10 +185,33 @@ impl<'a> Scanner<'a> {
         })
     }
 
+    /// `%{}: x` and the other keyword keys Elixir's tokenizer reads before
+    /// the operators and brackets they start with.
+    fn special_keyword(&mut self) -> Option<Kind> {
+        for key in [".", "<<>>", "%{}", "%", "{}", "..//"] {
+            let length = key.chars().count();
+            if self.starts_with(key)
+                && self.peek(length) == Some(':')
+                && self
+                    .peek(length + 1)
+                    .is_some_and(|c| matches!(c, ' ' | '\n' | '\t' | '\r'))
+            {
+                for _ in 0..=length {
+                    self.advance();
+                }
+                return Some(Kind::KeywordKey(key.to_owned()));
+            }
+        }
+        None
+    }
+
     fn kind(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
         let Some(c) = self.peek(0) else {
             return Ok(Kind::Eof);
         };
+        if let Some(key) = self.special_keyword() {
+            return Ok(key);
+        }
         let single = |kind: Kind, scanner: &mut Self| {
             scanner.advance();
             Ok(kind)
@@ -218,6 +244,7 @@ impl<'a> Scanner<'a> {
             ',' => single(Kind::Comma, self),
             '%' => single(Kind::Percent, self),
             '"' => self.string(line, column),
+            '\'' => self.charlist(line, column),
             '?' => self.character(line, column),
             '~' if self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()) => {
                 self.sigil(line, column)
@@ -239,6 +266,9 @@ impl<'a> Scanner<'a> {
                 let word = self.word(line, column)?;
                 if self.keyword_colon() {
                     return Ok(Kind::KeywordKey(word.name));
+                }
+                if self.colon_without_space() {
+                    return syntax("a keyword without a space after its colon", line, column);
                 }
                 // An alias holds only ASCII letters, digits and underscores.
                 if word.at || word.punctuation || !word.ascii {
@@ -267,16 +297,37 @@ impl<'a> Scanner<'a> {
                 }
                 Ok(Kind::Atom(name.to_owned()))
             }
-            ':' if self.peek(1) == Some('"') => {
+            // `:"name"` and `:'name'`, which may interpolate.
+            ':' if matches!(self.peek(1), Some('"' | '\'')) => {
                 self.advance();
-                match self.string(line, column)? {
+                let quoted = if self.peek(0) == Some('"') {
+                    self.string(line, column)?
+                } else {
+                    self.charlist(line, column)?
+                };
+                match quoted {
                     Kind::String(name) => match String::from_utf8(name) {
                         Ok(name) => Ok(Kind::Atom(name)),
                         Err(_) => unsupported("atom that is not UTF-8", line, column),
                     },
+                    Kind::Charlist {
+                        codes,
+                        parts,
+                        heredoc: None,
+                    } if parts.is_empty() => {
+                        match codes.into_iter().map(char::from_u32).collect() {
+                            Some(name) => Ok(Kind::Atom(name)),
+                            None => unsupported("atom that is not text", line, column),
+                        }
+                    }
                     Kind::Interpolated {
                         parts,
                         heredoc: None,
+                    }
+                    | Kind::Charlist {
+                        parts,
+                        heredoc: None,
+                        ..
                     } => Ok(Kind::InterpolatedAtom(parts)),
                     _ => unsupported("interpolated or keyword atom", line, column),
                 }
@@ -320,11 +371,23 @@ impl<'a> Scanner<'a> {
         false
     }
 
+    /// `foo:bar`: after a word, a colon that is not `::` must be a keyword's,
+    /// followed by whitespace, as Elixir's tokenizer requires.
+    fn colon_without_space(&self) -> bool {
+        self.peek(0) == Some(':')
+            && self
+                .peek(1)
+                .is_some_and(|c| c != ':' && !matches!(c, ' ' | '\n' | '\t' | '\r'))
+    }
+
     fn identifier(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
         let word = self.word(line, column)?;
         let name = word.name;
         if self.keyword_colon() {
             return Ok(Kind::KeywordKey(name));
+        }
+        if self.colon_without_space() {
+            return syntax("a keyword without a space after its colon", line, column);
         }
         if word.at {
             return syntax("an invalid character @ in an identifier", line, column);

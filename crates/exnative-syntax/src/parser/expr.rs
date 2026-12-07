@@ -45,7 +45,7 @@ fn binary(operator: &str) -> Option<(u8, Associativity)> {
 fn unary(operator: &str) -> Option<u8> {
     match operator {
         "&" => Some(6),
-        "+" | "-" | "!" | "^" | "not" => Some(20),
+        "+" | "-" | "!" | "^" | "not" | "~~~" => Some(20),
         _ => None,
     }
 }
@@ -254,6 +254,7 @@ fn starts_operand(kind: &Kind) -> bool {
         | Kind::Float(_)
         | Kind::String(_)
         | Kind::Interpolated { .. }
+        | Kind::Charlist { .. }
         | Kind::InterpolatedAtom(_)
         | Kind::Sigil { .. }
         | Kind::True

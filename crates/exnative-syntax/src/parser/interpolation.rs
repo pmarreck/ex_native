@@ -16,7 +16,7 @@ impl Parser {
         parts: Vec<Part>,
         heredoc: Option<usize>,
     ) -> Result<Term, ParseError> {
-        let items = self.parts(parts)?;
+        let items = self.parts(parts, true)?;
         let mut meta = Vec::new();
         if self.token_metadata() {
             match heredoc {
@@ -56,7 +56,7 @@ impl Parser {
         let contents = Term::call(
             Term::atom("<<>>"),
             Term::keywords(contents_meta),
-            Term::list(self.parts(parts)?),
+            Term::list(self.parts(parts, true)?),
         );
         let modifiers = Term::list(
             modifiers
@@ -86,7 +86,7 @@ impl Parser {
         let binary = Term::call(
             Term::atom("<<>>"),
             at.clone(),
-            Term::list(self.parts(parts)?),
+            Term::list(self.parts(parts, true)?),
         );
         let dot = Term::call(
             Term::atom("."),
@@ -126,8 +126,41 @@ impl Parser {
         }
     }
 
-    /// Text parts as binaries, code parts as `Kernel.to_string/1` calls.
-    fn parts(&mut self, parts: Vec<Part>) -> Result<Vec<Term>, ParseError> {
+    /// An interpolated charlist: `List.to_charlist/1` applied to its parts, with
+    /// the delimiter (and a heredoc's indentation) under token metadata.
+    pub fn charlist(
+        &mut self,
+        token: &Token,
+        parts: Vec<Part>,
+        heredoc: Option<usize>,
+    ) -> Result<Term, ParseError> {
+        let items = self.parts(parts, false)?;
+        let mut meta = Vec::new();
+        if self.token_metadata() {
+            match heredoc {
+                Some(indentation) => {
+                    meta.push(("delimiter", Term::binary("'''")));
+                    meta.push(("indentation", Term::int(indentation as i64)));
+                }
+                None => meta.push(("delimiter", Term::binary("'"))),
+            }
+        }
+        meta.extend(self.position(token));
+        let dot = Term::call(
+            Term::atom("."),
+            self.place(token),
+            Term::list(vec![Term::atom("Elixir.List"), Term::atom("to_charlist")]),
+        );
+        Ok(Term::call(
+            dot,
+            Term::keywords(meta),
+            Term::list(vec![Term::list(items)]),
+        ))
+    }
+
+    /// Text parts as binaries, code parts as `Kernel.to_string/1` calls, in a
+    /// binary (`binary`) each typed `::binary`.
+    fn parts(&mut self, parts: Vec<Part>, binary: bool) -> Result<Vec<Term>, ParseError> {
         let mut items = Vec::new();
         for part in parts {
             match part {
@@ -164,11 +197,15 @@ impl Parser {
                     marked.extend(position(self.options, line, column));
                     let to_string =
                         Term::call(dot, Term::keywords(marked), Term::list(vec![expression]));
-                    let binary = Term::call(Term::atom("binary"), at.clone(), Term::atom("nil"));
+                    if !binary {
+                        items.push(to_string);
+                        continue;
+                    }
+                    let typed = Term::call(Term::atom("binary"), at.clone(), Term::atom("nil"));
                     items.push(Term::call(
                         Term::atom("::"),
                         at,
-                        Term::list(vec![to_string, binary]),
+                        Term::list(vec![to_string, typed]),
                     ));
                 }
             }

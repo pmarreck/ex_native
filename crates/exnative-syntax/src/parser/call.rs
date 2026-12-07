@@ -13,6 +13,18 @@ impl Parser {
             Kind::Integer(value) => Term::Integer(value),
             Kind::Float(value) => Term::Float(value),
             Kind::String(text) => Term::Binary(text),
+            // A charlist is a list of code points; interpolated, a call.
+            Kind::Charlist {
+                codes,
+                parts,
+                heredoc,
+            } => {
+                if parts.is_empty() {
+                    let codes = codes.into_iter().map(|code| Term::int(i64::from(code)));
+                    return Ok(Term::list(codes.collect()));
+                }
+                return self.charlist(&token, parts, heredoc);
+            }
             Kind::Atom(name) => Term::Atom(name),
             Kind::True => Term::atom("true"),
             Kind::False => Term::atom("false"),
@@ -99,7 +111,24 @@ impl Parser {
             }
             return self.attach_do_block(call);
         }
-        if next.space_before && self.starts_argument() {
+        // Elixir's grammar needs no space before such an argument (`foo"x"` is
+        // `foo("x")`, `foo.+1` is `foo.+(1)`); adjacency means something else
+        // for `(`, `[` and operators, and before `{`, `%` and `<<` (which after
+        // a struct name open its fields), which all still need the space.
+        let adjacent = matches!(
+            next.kind,
+            Kind::Integer(_)
+                | Kind::Float(_)
+                | Kind::String(_)
+                | Kind::Interpolated { .. }
+                | Kind::Charlist { .. }
+                | Kind::Sigil { .. }
+                | Kind::Atom(_)
+                | Kind::InterpolatedAtom(_)
+                | Kind::Identifier(_)
+                | Kind::Alias(_)
+        );
+        if (next.space_before || adjacent) && self.starts_argument() {
             // `foo -1` (space before the sign, none after) is ambiguous with
             // subtraction; a single such argument marks the call.
             let ambiguous = matches!(next.kind, Kind::Operator("-" | "+"))
@@ -152,8 +181,12 @@ impl Parser {
     /// (`Mod."name"`) also records its delimiter.
     fn identifier_meta(&self, name: &Token) -> Meta {
         let mut meta = Vec::new();
-        if self.token_metadata() && matches!(name.kind, Kind::String(_)) {
-            meta.push(("delimiter", Term::binary("\"")));
+        if self.token_metadata() {
+            match name.kind {
+                Kind::String(_) => meta.push(("delimiter", Term::binary("\""))),
+                Kind::Charlist { .. } => meta.push(("delimiter", Term::binary("'"))),
+                _ => {}
+            }
         }
         meta.extend(self.position(name));
         meta
@@ -166,6 +199,7 @@ impl Parser {
             Kind::Identifier(_)
             | Kind::Alias(_)
             | Kind::Atom(_)
+            | Kind::Charlist { .. }
             | Kind::Integer(_)
             | Kind::Float(_)
             | Kind::String(_)

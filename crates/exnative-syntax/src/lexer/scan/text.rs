@@ -1,19 +1,29 @@
-//! Double-quoted strings, heredocs and character literals (`?a`), with the
-//! escapes Elixir's documentation lists, and interpolation (`#{...}`). String
-//! text is bytes: a `\xHH` escape is one byte, which above 0x7F is not a
-//! character.
+//! Double-quoted strings, single-quoted charlists, their heredocs and
+//! character literals (`?a`), with the escapes Elixir's documentation lists,
+//! and interpolation (`#{...}`). Text is bytes, where a `\xHH` escape is one
+//! byte, which above 0x7F is not a character; a charlist holds the code points
+//! of its bytes read as UTF-8, which they must be.
 
-use super::{Scanner, unsupported};
+use super::{Scanner, syntax, unsupported};
 use crate::lexer::{Kind, Part, push};
 use crate::parse::ParseError;
 
 impl Scanner<'_> {
     pub(super) fn string(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
-        if self.starts_with("\"\"\"") {
-            return self.heredoc(line, column);
+        self.quoted('"', line, column)
+    }
+
+    pub(super) fn charlist(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
+        self.quoted('\'', line, column)
+    }
+
+    /// Text between `quote` characters (or a heredoc of three).
+    fn quoted(&mut self, quote: char, line: usize, column: usize) -> Result<Kind, ParseError> {
+        if (0..3).all(|offset| self.peek(offset) == Some(quote)) {
+            return self.heredoc(quote, line, column);
         }
         self.advance();
-        let mut text = Vec::new();
+        let mut text = Text::default();
         let mut parts = Vec::new();
         // Segments are cut from the source before escapes are applied, so a
         // segment of only a backslash-newline still is a part, `""`.
@@ -21,13 +31,13 @@ impl Scanner<'_> {
         loop {
             match self.peek(0) {
                 None => return unsupported("unterminated string", line, column),
-                Some('"') => {
+                Some(c) if c == quote => {
                     self.advance();
                     break;
                 }
                 Some('#') if self.peek(1) == Some('{') => {
                     if pending {
-                        parts.push(Part::Text(std::mem::take(&mut text)));
+                        parts.push(Part::Text(text.take()));
                     }
                     pending = false;
                     parts.push(self.interpolation(line, column)?);
@@ -35,18 +45,18 @@ impl Scanner<'_> {
                 Some('\\') => {
                     self.advance();
                     pending = true;
-                    push_escaped(&mut text, self.escape(line, column)?);
+                    text.push_escaped(self.escape(line, column)?);
                 }
                 Some(_) => {
                     pending = true;
                     let mut cluster = String::new();
                     self.text_cluster(&mut cluster);
-                    text.extend_from_slice(cluster.as_bytes());
+                    cluster.chars().for_each(|c| text.push_char(c));
                 }
             }
         }
         if pending && !parts.is_empty() {
-            parts.push(Part::Text(std::mem::take(&mut text)));
+            parts.push(Part::Text(text.take()));
         }
         // `"key": value`; a `:` without whitespace after it starts `::`.
         if self.peek(0) == Some(':') && self.peek(1) != Some(':') {
@@ -56,12 +66,12 @@ impl Scanner<'_> {
             if !parts.is_empty() {
                 return Ok(Kind::InterpolatedKey(parts));
             }
-            let Ok(key) = String::from_utf8(text) else {
+            let Ok(key) = String::from_utf8(text.take()) else {
                 return unsupported("keyword key that is not UTF-8", line, column);
             };
             return Ok(Kind::KeywordKey(key));
         }
-        Ok(finish(text, parts, None))
+        finish(quote, text, parts, None, line, column)
     }
 
     /// The tokens of the `#{...}` at the current position, up to its `}`.
@@ -110,11 +120,12 @@ impl Scanner<'_> {
         c.map_or_else(|| unsupported("string escape", line, column), Ok)
     }
 
-    /// A `"""` heredoc: lines after the opening delimiter's line up to the
-    /// closing delimiter, each losing the closing delimiter's indentation.
-    fn heredoc(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
-        let (text, parts, indentation) = self.heredoc_body('"', false, true, line, column)?;
-        Ok(finish(text, parts, Some(indentation)))
+    /// A `"""` or `'''` heredoc: lines after the opening delimiter's line up
+    /// to the closing delimiter, each losing the closing delimiter's
+    /// indentation.
+    fn heredoc(&mut self, quote: char, line: usize, column: usize) -> Result<Kind, ParseError> {
+        let (text, parts, indentation) = self.heredoc_body(quote, false, true, line, column)?;
+        finish(quote, text, parts, Some(indentation), line, column)
     }
 
     /// The text and parts of a heredoc opened by three `quote` characters,
@@ -127,7 +138,7 @@ impl Scanner<'_> {
         interpolate: bool,
         line: usize,
         column: usize,
-    ) -> Result<(Vec<u8>, Vec<Part>, usize), ParseError> {
+    ) -> Result<(Text, Vec<Part>, usize), ParseError> {
         for _ in 0..3 {
             self.advance();
         }
@@ -141,7 +152,7 @@ impl Scanner<'_> {
             return unsupported("text after an opening heredoc delimiter", line, column);
         }
         let (pieces, indent) = self.heredoc_pieces(quote, interpolate, line, column)?;
-        let mut text = Vec::new();
+        let mut text = Text::default();
         let mut parts = Vec::new();
         // As in strings, segments are cut before escapes apply; the first
         // always counts, since Elixir reads the body after a newline.
@@ -150,7 +161,7 @@ impl Scanner<'_> {
             let (raw, starts_line, ends_line) = match piece {
                 Piece::Code(part) => {
                     if pending {
-                        parts.push(Part::Text(std::mem::take(&mut text)));
+                        parts.push(Part::Text(text.take()));
                     }
                     pending = false;
                     parts.push(part);
@@ -179,13 +190,13 @@ impl Scanner<'_> {
                     // An escaped closing delimiter loses its backslash even
                     // where other escapes stay as written.
                     '\\' if raw_escapes && content[index..].starts_with(&[quote, quote, quote]) => {
-                        (0..3).for_each(|_| push_char(&mut text, quote));
+                        (0..3).for_each(|_| text.push_char(quote));
                         index += 3;
                     }
                     '\\' if raw_escapes => {
-                        text.push(b'\\');
+                        text.push_char('\\');
                         if let Some(&next) = content.get(index) {
-                            push_char(&mut text, next);
+                            text.push_char(next);
                             index += 1;
                         }
                     }
@@ -196,22 +207,22 @@ impl Scanner<'_> {
                         index = content.len();
                     }
                     '\\' => match escape_at(content, &mut index) {
-                        Some(escaped) => push_escaped(&mut text, escaped),
+                        Some(escaped) => text.push_escaped(escaped),
                         None => return unsupported("string escape", line, column),
                     },
-                    c => push_char(&mut text, c),
+                    c => text.push_char(c),
                 }
                 pending = true;
             }
             if ends_line {
                 pending = true;
                 if !joined {
-                    text.push(b'\n');
+                    text.push_char('\n');
                 }
             }
         }
         if pending && !parts.is_empty() {
-            parts.push(Part::Text(std::mem::take(&mut text)));
+            parts.push(Part::Text(text.take()));
         }
         Ok((text, parts, indent))
     }
@@ -274,16 +285,18 @@ impl Scanner<'_> {
         }
     }
 
-    /// A character literal after `?`: the codepoint, or an escape's.
+    /// A character literal after `?`: the codepoint, or an escape's; any
+    /// character may follow `?`, a line break included, and `?\` before a
+    /// line break is that line break.
     pub(super) fn character(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
         self.advance();
         let code = match self.advance() {
             Some('\\') => match self.escape(line, column)? {
                 Escaped::Char(c) => u32::from(c),
                 Escaped::Byte(byte) => u32::from(byte),
-                Escaped::Join => return unsupported("character literal", line, column),
+                Escaped::Join => u32::from('\n'),
             },
-            Some(c) if !c.is_whitespace() => u32::from(c),
+            Some(c) => u32::from(c),
             _ => return unsupported("character literal", line, column),
         };
         Ok(Kind::Integer(i64::from(code).into()))
@@ -299,15 +312,33 @@ enum Escaped {
     Join,
 }
 
-fn push_char(text: &mut Vec<u8>, c: char) {
-    text.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+/// Text as bytes: characters as UTF-8, and `\xHH` escapes as bytes.
+#[derive(Default)]
+pub(super) struct Text {
+    bytes: Vec<u8>,
 }
 
-fn push_escaped(text: &mut Vec<u8>, escaped: Escaped) {
-    match escaped {
-        Escaped::Char(c) => push_char(text, c),
-        Escaped::Byte(byte) => text.push(byte),
-        Escaped::Join => {}
+impl Text {
+    fn push_char(&mut self, c: char) {
+        self.bytes
+            .extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+    }
+
+    fn push_escaped(&mut self, escaped: Escaped) {
+        match escaped {
+            Escaped::Char(c) => self.push_char(c),
+            Escaped::Byte(byte) => self.bytes.push(byte),
+            Escaped::Join => {}
+        }
+    }
+
+    /// The bytes so far, leaving the text empty.
+    fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
+    }
+
+    pub(super) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
     }
 }
 
@@ -368,16 +399,40 @@ fn escape_at(chars: &[char], index: &mut usize) -> Option<Escaped> {
     }))
 }
 
-/// A plain string, or an interpolated one ending with any remaining text;
-/// `heredoc` holds a heredoc's indentation.
-fn finish(text: Vec<u8>, mut parts: Vec<Part>, heredoc: Option<usize>) -> Kind {
-    if parts.is_empty() {
-        return Kind::String(text);
+/// A plain string or charlist, or an interpolated one ending with any
+/// remaining text; `heredoc` holds a heredoc's indentation. A plain
+/// charlist's bytes must be UTF-8, as Elixir requires.
+fn finish(
+    quote: char,
+    mut text: Text,
+    mut parts: Vec<Part>,
+    heredoc: Option<usize>,
+    line: usize,
+    column: usize,
+) -> Result<Kind, ParseError> {
+    let literal = parts.is_empty();
+    if !literal && !text.bytes.is_empty() {
+        parts.push(Part::Text(text.take()));
     }
-    if !text.is_empty() {
-        parts.push(Part::Text(text));
-    }
-    Kind::Interpolated { parts, heredoc }
+    Ok(match (quote, literal) {
+        ('\'', true) => {
+            let Ok(chars) = String::from_utf8(text.bytes) else {
+                return syntax("a charlist that is not UTF-8", line, column);
+            };
+            Kind::Charlist {
+                codes: chars.chars().map(u32::from).collect(),
+                parts,
+                heredoc,
+            }
+        }
+        ('\'', false) => Kind::Charlist {
+            codes: Vec::new(),
+            parts,
+            heredoc,
+        },
+        (_, true) => Kind::String(text.bytes),
+        (_, false) => Kind::Interpolated { parts, heredoc },
+    })
 }
 
 /// A piece of a heredoc's body: the text of a line, or of the part of one

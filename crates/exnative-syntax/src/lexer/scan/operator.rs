@@ -7,10 +7,10 @@ use crate::parse::ParseError;
 
 /// Operators by spelling, longest first so the first prefix match wins.
 const OPERATORS: &[&str] = &[
-    "^^^", "===", "!==", "<<<", ">>>", "<<~", "~>>", "<~>", "|||", "&&&", "+++", "---", "...",
-    "<|>", "==", "!=", "=~", "<=", ">=", "&&", "||", "|>", "<>", "++", "--", "..", "::", "->",
-    "<-", "=>", "\\\\", "**", "<~", "~>", "//", "+", "-", "*", "/", "=", "<", ">", "!", "^", "&",
-    "|", "@",
+    "^^^", "~~~", "===", "!==", "<<<", ">>>", "<<~", "~>>", "<~>", "|||", "&&&", "+++", "---",
+    "...", "<|>", "==", "!=", "=~", "<=", ">=", "&&", "||", "|>", "<>", "++", "--", "..", "::",
+    "->", "<-", "=>", "\\\\", "**", "<~", "~>", "//", "+", "-", "*", "/", "=", "<", ">", "!", "^",
+    "&", "|", "@",
 ];
 
 /// The operator names an atom may take after `:` without quotes, longest
@@ -81,6 +81,13 @@ impl Scanner<'_> {
         line: usize,
         column: usize,
     ) -> Result<Kind, ParseError> {
+        // `..//` before `/` names the range step operator (`&..///3`).
+        if self.starts_with("..//") && self.peek(self.after_spaces(4)) == Some('/') {
+            for _ in 0..4 {
+                self.advance();
+            }
+            return Ok(Kind::Identifier("..//".to_owned()));
+        }
         for operator in OPERATORS {
             if self.starts_with(operator) {
                 for _ in 0..operator.chars().count() {

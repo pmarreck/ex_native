@@ -69,10 +69,18 @@ impl Parser {
                 );
                 self.call_after_name(callee, &name, true)
             }
-            Kind::String(bytes) => {
-                // `Mod."name"(...)`: a quoted function name, which must be text.
-                let Ok(function) = String::from_utf8(bytes) else {
-                    return unsupported("quoted function name that is not UTF-8", &name);
+            Kind::String(_) | Kind::Charlist { .. } => {
+                // `Mod."name"(...)` and `Mod.'name'(...)`: a quoted function
+                // name, which must be text without interpolation.
+                let function = match name.kind.clone() {
+                    Kind::String(bytes) => String::from_utf8(bytes).ok(),
+                    Kind::Charlist { codes, parts, .. } if parts.is_empty() => {
+                        codes.into_iter().map(char::from_u32).collect()
+                    }
+                    _ => None,
+                };
+                let Some(function) = function else {
+                    return unsupported("a quoted function name that is not plain text", &name);
                 };
                 let callee = Term::call(
                     Term::atom("."),

@@ -42,6 +42,13 @@ pub enum Kind {
         parts: Vec<Part>,
         heredoc: Option<usize>,
     },
+    /// Single-quoted text: the code points of its UTF-8 bytes, or its parts
+    /// when interpolated (`parts` is empty for a literal).
+    Charlist {
+        codes: Vec<u32>,
+        parts: Vec<Part>,
+        heredoc: Option<usize>,
+    },
     /// A sigil: its name without `~`, opening delimiter, contents, modifier
     /// letters, and the closing delimiter's indentation for heredoc sigils.
     Sigil {
@@ -283,6 +290,18 @@ mod tests {
             tokenize("e\u{301}x"),
             Err(ParseError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn reads_charlists_as_the_code_points_of_their_bytes() {
+        // As in Elixir, `'\xC3\xA9\u{e9}'` is the bytes C3 A9 C3 A9 read as
+        // UTF-8, [233, 233]; bytes that are not UTF-8 are an error.
+        let tokens = tokenize("'\\xC3\\xA9\u{e9}'").unwrap();
+        assert!(matches!(
+            &tokens[0].kind,
+            Kind::Charlist { codes, parts, .. } if codes == &[233, 233] && parts.is_empty()
+        ));
+        assert!(matches!(tokenize("'\\xFF'"), Err(ParseError::Syntax(_))));
     }
 
     #[test]

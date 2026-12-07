@@ -32,7 +32,7 @@ impl Scanner<'_> {
             let quote = self.peek(0).unwrap();
             let (text, parts, indent) =
                 self.heredoc_body(quote, true, interpolate, line, column)?;
-            let parts = contents(text, parts);
+            let parts = contents(text.into_bytes(), parts);
             let modifiers = self.modifiers();
             let delimiter = quote.to_string().repeat(3);
             return Ok(Kind::Sigil {

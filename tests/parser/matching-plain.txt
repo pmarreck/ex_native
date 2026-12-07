@@ -240,6 +240,7 @@ elixir/elixir/test/elixir/list_test.exs
 elixir/elixir/test/elixir/macro/env_test.exs
 elixir/elixir/test/elixir/macro_test.exs
 elixir/elixir/test/elixir/map_set_test.exs
+elixir/elixir/test/elixir/map_test.exs
 elixir/elixir/test/elixir/module/types/descr_test.exs
 elixir/elixir/test/elixir/module/types/expr_test.exs
 elixir/elixir/test/elixir/module/types/helpers_test.exs
@@ -1539,6 +1540,7 @@ snippets/elixir/kernel/parser_test/0027.exs
 snippets/elixir/kernel/parser_test/0028.exs
 snippets/elixir/kernel/parser_test/0029.exs
 snippets/elixir/kernel/parser_test/0030.exs
+snippets/elixir/kernel/parser_test/0031.exs
 snippets/elixir/kernel/parser_test/0032.exs
 snippets/elixir/kernel/parser_test/0034.exs
 snippets/elixir/kernel/parser_test/0035.exs
@@ -1548,8 +1550,11 @@ snippets/elixir/kernel/parser_test/0038.exs
 snippets/elixir/kernel/parser_test/0040.exs
 snippets/elixir/kernel/parser_test/0044.exs
 snippets/elixir/kernel/parser_test/0045.exs
+snippets/elixir/kernel/parser_test/0046.exs
 snippets/elixir/kernel/parser_test/0047.exs
+snippets/elixir/kernel/parser_test/0048.exs
 snippets/elixir/kernel/parser_test/0049.exs
+snippets/elixir/kernel/parser_test/0050.exs
 snippets/elixir/kernel/parser_test/0051.exs
 snippets/elixir/kernel/parser_test/0052.exs
 snippets/elixir/kernel/parser_test/0053.exs
@@ -1656,6 +1661,9 @@ snippets/elixir/kernel/parser_test/0171.exs
 snippets/elixir/kernel/parser_test/0172.exs
 snippets/elixir/kernel/parser_test/0173.exs
 snippets/elixir/kernel/parser_test/0174.exs
+snippets/elixir/kernel/parser_test/0175.exs
+snippets/elixir/kernel/parser_test/0176.exs
+snippets/elixir/kernel/parser_test/0177.exs
 snippets/elixir/kernel/parser_test/0178.exs
 snippets/elixir/kernel/parser_test/0179.exs
 snippets/elixir/kernel/parser_test/0180.exs
@@ -1677,7 +1685,9 @@ snippets/elixir/kernel/parser_test/0215.exs
 snippets/elixir/kernel/parser_test/0216.exs
 snippets/elixir/kernel/parser_test/0217.exs
 snippets/elixir/kernel/parser_test/0218.exs
+snippets/elixir/kernel/parser_test/0233.exs
 snippets/elixir/kernel/parser_test/0234.exs
+snippets/elixir/kernel/parser_test/0235.exs
 snippets/elixir/kernel/string_tokenizer_test/0001.exs
 snippets/elixir/kernel/string_tokenizer_test/0002.exs
 snippets/elixir/kernel/string_tokenizer_test/0003.exs
@@ -1783,6 +1793,8 @@ snippets/erlang/tokenizer_test/0050.exs
 snippets/erlang/tokenizer_test/0051.exs
 snippets/erlang/tokenizer_test/0052.exs
 snippets/erlang/tokenizer_test/0053.exs
+snippets/erlang/tokenizer_test/0054.exs
+snippets/erlang/tokenizer_test/0055.exs
 snippets/erlang/tokenizer_test/0056.exs
 snippets/erlang/tokenizer_test/0057.exs
 snippets/erlang/tokenizer_test/0058.exs
@@ -1807,11 +1819,13 @@ snippets/erlang/tokenizer_test/0077.exs
 snippets/erlang/tokenizer_test/0078.exs
 snippets/erlang/tokenizer_test/0079.exs
 snippets/erlang/tokenizer_test/0080.exs
+snippets/erlang/tokenizer_test/0081.exs
 snippets/erlang/tokenizer_test/0082.exs
 snippets/erlang/tokenizer_test/0083.exs
 snippets/erlang/tokenizer_test/0084.exs
 snippets/erlang/tokenizer_test/0085.exs
 snippets/erlang/tokenizer_test/0086.exs
+snippets/erlang/tokenizer_test/0087.exs
 snippets/erlang/tokenizer_test/0089.exs
 snippets/erlang/tokenizer_test/0090.exs
 snippets/erlang/tokenizer_test/0091.exs
@@ -1822,6 +1836,7 @@ snippets/erlang/tokenizer_test/0095.exs
 snippets/erlang/tokenizer_test/0096.exs
 snippets/erlang/tokenizer_test/0097.exs
 snippets/erlang/tokenizer_test/0098.exs
+snippets/erlang/tokenizer_test/0101.exs
 tests/erlang/case_funs.ex
 tests/erlang/cases.exs
 tests/erlang/native_oracle.exs
