@@ -9,12 +9,14 @@
 //! after `use` that no directive explains is resolved as if the `use` set up
 //! none, and marked as resting on that assumption. Each reference also
 //! records how the alias is used (its `Role`): the facts of the alias fact
-//! table in docs/plan_context/native-frontend.md.
+//! table in docs/plan_context/native-frontend.md. Templates (`~H`, `~L`,
+//! `~E`) are read for the code they hold (`aliases/templates.rs`).
 
 use crate::term::Term;
 use std::collections::HashMap;
 
 mod forms;
+mod templates;
 use forms::{config, defimpl, defmodule, defstruct, derives, directive, imported};
 
 /// An alias written in the source, by the position of its `__aliases__` node.
@@ -30,6 +32,9 @@ pub struct Reference {
     /// Written in a typespec (`@type`, `@spec`, `@callback` and similar),
     /// whose aliases the compiler resolves the same way but does not trace.
     pub typespec: bool,
+    /// Written in a template (`~H`, `~L`, `~E`), whose `{...}` code the
+    /// compiler traces without columns.
+    pub template: bool,
     pub role: Role,
     /// For a remote call, the position of the call; for a struct, of its `%`.
     pub site: Option<(usize, usize)>,
@@ -83,6 +88,7 @@ struct Scope {
     /// A `use` here may have set up aliases this walk cannot see.
     after_use: bool,
     typespec: bool,
+    template: bool,
     /// Inside a `config` call of a configuration file: the key path so far.
     config: Option<Vec<String>>,
     /// The protocols `@derive` names, which the next `defstruct` implements.
@@ -154,6 +160,7 @@ fn reference(
             assumed: resolved.as_ref().is_ok_and(|resolved| resolved.assumed),
             module: resolved.map(|resolved| resolved.module),
             typespec: scope.typespec,
+            template: scope.template,
             role,
             site,
         });
@@ -295,6 +302,9 @@ fn form(name: &str, meta: &Term, args: &[Term], scope: &mut Scope, out: &mut Vec
             .for_each(|arg| walk(arg, &mut scope.clone(), out)),
         ("->", args) => walk_list(args, &mut scope.clone(), out),
         ("__block__", args) => walk_list(args, scope, out),
+        (name, args) if templates::TEMPLATES.contains(&name) => {
+            templates::template(name, meta, args, scope, out)
+        }
         (_, args) => {
             for arg in args {
                 if keyword(arg, "do").is_some() {

@@ -24,5 +24,9 @@ path = "src/bin/parse.rs"
 name = "nfc-check"
 path = "src/bin/nfc-check.rs"
 
+[[bin]]
+name = "alias-facts"
+path = "src/bin/alias-facts.rs"
+
 # Its own workspace until the compiler depends on it (see the root Cargo.toml).
 [workspace]

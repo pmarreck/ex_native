@@ -21,6 +21,7 @@ pub(super) fn definition(module: &str, line: usize, column: usize) -> Reference 
         module: Ok(module.to_owned()),
         assumed: false,
         typespec: false,
+        template: false,
         role: Role::Definition,
         site: None,
     }
@@ -110,6 +111,7 @@ pub(super) fn defmodule(
             module: Ok(module.clone()),
             assumed: false,
             typespec: false,
+            template: false,
             role: Role::Definition,
             site: None,
         });

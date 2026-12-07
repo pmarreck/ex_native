@@ -16,8 +16,10 @@
 //! assumption and a resolved one the compiler did not trace (code it never
 //! expanded, such as a function defined in an untaken compile-time branch,
 //! or a typespec, whose aliases it does not trace) are counted, never failed.
-//! A traced reference inside a template sigil (`~H`, `~L`, `~E`), whose
-//! contents compile to code the resolver does not read yet, is counted apart.
+//! References in template sigils (`~H`, `~L`, `~E`) are read from the code
+//! the templates hold; one the compiler did not trace is counted apart, as
+//! it traces `{...}` code without columns, and so is a traced reference
+//! inside a template that the resolver does not report.
 //!
 //! It also checks the roles the compiler can confirm: an alias the resolver
 //! calls the module of a remote call must be among the modules called at that
@@ -62,6 +64,7 @@ struct Totals {
     missing_in_templates: usize,
     untraced: usize,
     untraced_typespecs: usize,
+    untraced_templates: usize,
     roles_confirmed: usize,
     roles_wrong: usize,
     roles_untraced: usize,
@@ -355,6 +358,12 @@ fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Tot
             None if in_template(position.0) => {
                 totals.missing_in_templates += 1;
                 matching = false;
+                if list {
+                    println!(
+                        "TEMPLATE {file}:{}:{}: traced {modules:?}",
+                        position.0, position.1
+                    );
+                }
             }
             None => {
                 totals.missing += 1;
@@ -379,6 +388,10 @@ fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Tot
         }
         if reference.typespec {
             totals.untraced_typespecs += 1;
+            continue;
+        }
+        if reference.template {
+            totals.untraced_templates += 1;
             continue;
         }
         totals.untraced += 1;
@@ -437,7 +450,7 @@ fn run() -> Result<bool, String> {
     }
     let unresolved: usize = totals.unresolved.values().sum();
     println!(
-        "{} files: {} match, {} unparsed; {} traced references: {} resolved ({} assuming `use` set up no alias), {} wrong, {} where `use` set up an alias, {unresolved} unresolved, {} missing ({} more in templates); untraced: {} in code, {} in typespecs",
+        "{} files: {} match, {} unparsed; {} traced references: {} resolved ({} assuming `use` set up no alias), {} wrong, {} where `use` set up an alias, {unresolved} unresolved, {} missing ({} more in templates); untraced: {} in code, {} in typespecs, {} in templates",
         totals.files,
         totals.matching,
         totals.unparsed,
@@ -449,7 +462,8 @@ fn run() -> Result<bool, String> {
         totals.missing,
         totals.missing_in_templates,
         totals.untraced,
-        totals.untraced_typespecs
+        totals.untraced_typespecs,
+        totals.untraced_templates
     );
     println!(
         "roles: {} calls and structs confirmed by traced sites, {} naming another module, {} at untraced sites",

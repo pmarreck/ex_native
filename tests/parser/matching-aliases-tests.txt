@@ -196,6 +196,8 @@ tests/networking/windows-passive-udp.ex
 tests/parser/alias_tracer.exs
 tests/parser/grapheme_tables.exs
 tests/parser/identifier_tables.exs
+tests/parser/mutate.exs
+tests/parser/nfc_tables.exs
 tests/parser/oracle.exs
 tests/parser/snippets.exs
 tests/phoenix/inventory.exs
