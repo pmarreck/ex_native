@@ -43,10 +43,11 @@ it.
    Every input of two and three tokens from a core vocabulary of 57
    tokens (`tests/parser/enumerate.exs`) is compared too, with 200,000
    sequences of each length from four to six drawn from a fixed seed, and
-   every input of two tokens from a full vocabulary that a check verifies
-   reaches every terminal of the grammar and every operator and reserved
-   word of the tokenizer, with every pair of operators and every operator
-   and reserved word as a name.
+   every input of two and three tokens from a full vocabulary that a check
+   verifies reaches every terminal of the grammar and every operator and
+   reserved word of the tokenizer, with every pair of operators and every
+   operator and reserved word as a name; each run is one bundle file of
+   inputs rather than a file per input.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
