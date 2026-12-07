@@ -82,6 +82,12 @@ impl Parser {
                 Kind::Separator {
                     semicolon: false, ..
                 } if depth == 0 && offset > start && self.ends_unfinished(offset - 1, start) => {}
+                // A clause may start after a `;` (`(; -> 1)`).
+                Kind::Separator {
+                    semicolon: true, ..
+                } if offset == start
+                    && depth == 0
+                    && self.peek_at(offset + 1).kind == Kind::Operator("->") => {}
                 Kind::Separator { .. } | Kind::BlockKeyword(_) if depth == 0 => return false,
                 Kind::Eof => return false,
                 _ => {}
@@ -102,9 +108,35 @@ impl Parser {
         ) && self.peek_at(1).kind == Kind::Operator("->")
     }
 
-    /// Skips separators, keeping a newline that directly precedes `->`.
+    /// The newlines a clause's leading `->` records from the separator
+    /// directly before it: a newline's count (Elixir's tokenizer drops it),
+    /// or the newlines after a `;` (`(;\n-> 1)`). `None` when no separator
+    /// precedes `->` or the arrow records nothing from it (`(; -> 1)`).
+    fn leading_arrow_count(&self) -> Option<usize> {
+        let Kind::Separator {
+            semicolon,
+            after_semicolon,
+            ..
+        } = self.peek().kind
+        else {
+            return None;
+        };
+        if self.peek_at(1).kind != Kind::Operator("->") {
+            return None;
+        }
+        match semicolon {
+            false => Some(self.separator_newlines()),
+            true if after_semicolon > 0 => Some(after_semicolon),
+            true => None,
+        }
+    }
+
+    /// Skips separators, keeping one whose newlines the `->` directly after
+    /// it records.
     pub(super) fn skip_separators_to_arrow(&mut self) {
-        while matches!(self.peek().kind, Kind::Separator { .. }) && !self.newline_before_arrow() {
+        while matches!(self.peek().kind, Kind::Separator { .. })
+            && self.leading_arrow_count().is_none()
+        {
             self.advance();
         }
     }
@@ -211,8 +243,15 @@ impl Parser {
     }
 
     fn clause_at_head(&mut self) -> Result<Term, ParseError> {
-        // `fn\n -> ...`: a newline before an arrow with no arguments.
-        let leading = self.arrow_newlines();
+        // `fn\n -> ...`: a newline (or a `;` and newlines) before an arrow
+        // with no arguments.
+        let leading = match self.leading_arrow_count() {
+            Some(count) => {
+                self.advance();
+                count
+            }
+            None => 0,
+        };
         // The head's first argument may be a call taking several arguments
         // without parentheses (`o a, b ->`); after a comma, arguments are
         // siblings, and such a call is ambiguous.
@@ -253,7 +292,8 @@ impl Parser {
             body.push(Term::atom("nil"));
         }
         loop {
-            self.skip_separators();
+            // A separator the next clause's `->` records stays for it.
+            self.skip_separators_to_arrow();
             if matches!(
                 self.peek().kind,
                 Kind::End | Kind::BlockKeyword(_) | Kind::CloseParen

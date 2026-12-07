@@ -89,10 +89,22 @@ impl Parser {
                             Term::list(vec![operand]),
                         ));
                     }
+                    // An `@` inside another takes only bracket access (`@@x[1]`
+                    // is `@((@x)[1])`); a `.` applies to the outer one
+                    // (`@@x.y` is `(@(@x)).y`).
+                    if self.at(&Kind::Operator("@")) {
+                        let inner = self.primary()?;
+                        let inner = self.bracket_postfix(inner)?;
+                        return Ok(Term::call(
+                            Term::atom("@"),
+                            self.place(&token),
+                            Term::list(vec![inner]),
+                        ));
+                    }
                     let operand = match self.peek().kind {
                         // Nullary ranges too (`@ ..`).
                         Kind::Operator(
-                            "!" | "^" | "-" | "+" | "not" | "~~~" | "&" | "@" | ".." | "..." | "//",
+                            "!" | "^" | "-" | "+" | "not" | "~~~" | "&" | ".." | "..." | "//",
                         )
                         | Kind::CaptureInt => self.unary_expression()?,
                         _ => self.primary()?,

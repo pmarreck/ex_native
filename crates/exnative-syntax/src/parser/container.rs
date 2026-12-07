@@ -185,18 +185,10 @@ impl Parser {
     /// `parens:`; several expressions, or none, form a block.
     pub fn parenthesized(&mut self, open: &Token) -> Result<Term, ParseError> {
         // `(a -> b)`, as in a typespec: the clauses as a plain list, which
-        // may start on the next line.
-        let newline = matches!(
-            self.peek().kind,
-            Kind::Separator {
-                semicolon: false,
-                ..
-            }
-        );
-        if newline && self.clause_ahead_from(1) {
-            self.advance();
-        }
-        if self.clause_ahead() {
+        // may start on the next line or after a `;` (the clauses skip the
+        // separator, unless the `->` right after it records its newlines).
+        let separator = matches!(self.peek().kind, Kind::Separator { .. });
+        if (separator && self.clause_ahead_from(1)) || self.clause_ahead() {
             let clauses = self.bracketed(|parser| parser.clauses())?;
             self.expect(&Kind::CloseParen, "`)`")?;
             return Ok(Term::list(clauses));

@@ -169,7 +169,9 @@ tests/parser/cases/reject-dot-run-without-operand.exs
 tests/parser/cases/reject-double-semicolon.exs
 tests/parser/cases/reject-ellipsis-before-range-step.exs
 tests/parser/cases/reject-empty-access.exs
+tests/parser/cases/reject-map-comma-at-line-start.exs
 tests/parser/cases/reject-map-type-key-without-value.exs
+tests/parser/cases/reject-map-update-without-pairs.exs
 tests/parser/cases/reject-operator-after-semicolon.exs
 tests/parser/cases/reject-positional-after-keyword-head.exs
 tests/parser/cases/reject-range-step-after-tuple.exs

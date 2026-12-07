@@ -84,12 +84,15 @@ pub enum Kind {
     /// every newline. `count` is the newline count Elixir's metadata reports:
     /// for a separator led by a newline (`eol`), the newlines before any `;`,
     /// counted again from zero after each comment line; for one led by `;`,
-    /// the newlines after it. `semicolon` says whether it holds a `;`.
+    /// the newlines after it. `semicolon` says whether it holds a `;`, and
+    /// `after_semicolon` counts the newlines after that `;`: Elixir's count
+    /// on the `;` token, which a `->` right after records (`(;\n-> 1)`).
     Separator {
         newlines: usize,
         count: usize,
         eol: bool,
         semicolon: bool,
+        after_semicolon: usize,
     },
     Do,
     End,
@@ -192,6 +195,7 @@ pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) -> Result<(), ParseErr
                     count,
                     eol,
                     semicolon: seen,
+                    after_semicolon,
                 },
             ..
         }),
@@ -208,6 +212,9 @@ pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) -> Result<(), ParseErr
         // `;`-led one counts the newlines after it.
         if !*eol || !*seen {
             *count += newlines;
+        }
+        if *seen {
+            *after_semicolon += newlines;
         }
         *seen |= semicolon;
         return Ok(());
@@ -258,7 +265,8 @@ mod tests {
                     newlines: 1,
                     count: 1,
                     eol: true,
-                    semicolon: false
+                    semicolon: false,
+                    after_semicolon: 0
                 },
                 Kind::Identifier("def".into()),
                 Kind::Identifier("main".into()),
@@ -276,14 +284,16 @@ mod tests {
                     newlines: 1,
                     count: 1,
                     eol: true,
-                    semicolon: false
+                    semicolon: false,
+                    after_semicolon: 0
                 },
                 Kind::End,
                 Kind::Separator {
                     newlines: 1,
                     count: 1,
                     eol: true,
-                    semicolon: false
+                    semicolon: false,
+                    after_semicolon: 0
                 },
                 Kind::Eof,
             ]
@@ -361,7 +371,8 @@ mod tests {
                 newlines: 2,
                 count: 2,
                 eol: true,
-                semicolon: false
+                semicolon: false,
+                after_semicolon: 0
             }
         );
         // A comment line starts the count again.
@@ -371,7 +382,8 @@ mod tests {
                 newlines: 3,
                 count: 2,
                 eol: true,
-                semicolon: false
+                semicolon: false,
+                after_semicolon: 0
             }
         );
         // A `;`-led separator counts the newlines after it.
@@ -381,7 +393,8 @@ mod tests {
                 newlines: 2,
                 count: 2,
                 eol: false,
-                semicolon: true
+                semicolon: true,
+                after_semicolon: 2
             }
         );
         assert_eq!(
@@ -390,7 +403,8 @@ mod tests {
                 newlines: 0,
                 count: 0,
                 eol: false,
-                semicolon: true
+                semicolon: true,
+                after_semicolon: 0
             }
         );
         // A newline-led separator stops counting at its `;`.
@@ -400,7 +414,19 @@ mod tests {
                 newlines: 2,
                 count: 1,
                 eol: true,
-                semicolon: true
+                semicolon: true,
+                after_semicolon: 1
+            }
+        );
+        // Newlines after the `;` count on their own too.
+        assert_eq!(
+            separator("a\n;\n\nb").kind,
+            Kind::Separator {
+                newlines: 3,
+                count: 1,
+                eol: true,
+                semicolon: true,
+                after_semicolon: 2
             }
         );
     }

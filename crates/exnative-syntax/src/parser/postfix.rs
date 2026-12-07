@@ -36,6 +36,20 @@ impl Parser {
         self.postfix(term)
     }
 
+    /// Bracket accesses alone after `term`, as an `@` inside another takes.
+    pub(super) fn bracket_postfix(&mut self, mut term: Term) -> Result<Term, ParseError> {
+        while self.at(&Kind::OpenBracket) && self.bracket_access_ahead(&term) {
+            if self.index == self.do_block_end || self.index == self.no_parens_end {
+                return syntax(
+                    "an access after a `do` block or call arguments",
+                    self.peek(),
+                );
+            }
+            term = self.bracket_access(term)?;
+        }
+        Ok(term)
+    }
+
     /// Any `.` accesses and bracket accesses after `term`.
     pub fn postfix(&mut self, mut term: Term) -> Result<Term, ParseError> {
         loop {

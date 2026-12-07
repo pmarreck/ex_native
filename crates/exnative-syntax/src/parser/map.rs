@@ -97,6 +97,9 @@ impl Parser {
                         parser.assoc_pair(start, key)?
                     } else {
                         let updates = parser.map_pairs(Vec::new())?;
+                        if updates.is_empty() {
+                            return syntax("a map update with nothing after `|`", parser.peek());
+                        }
                         let update = Term::call(
                             Term::atom("|"),
                             Term::keywords(meta),
@@ -109,8 +112,7 @@ impl Parser {
                     parser.assoc_pair(start, first)?
                 };
                 pairs.push(pair);
-                // A newline may follow a comma, never precede it.
-                if parser.skip_newlines() > 0 && parser.at(&Kind::Comma) {
+                if parser.comma_at_line_start() {
                     return syntax("a comma at the start of a line", parser.peek());
                 }
                 if parser.at(&Kind::Comma) {
@@ -173,6 +175,16 @@ impl Parser {
             key
         };
         Ok(Term::tuple(vec![key, value]))
+    }
+
+    /// Skips newlines after an item, and says whether a comma then starts a
+    /// line: a newline may follow a comma, never precede it, including one
+    /// the item read already looking for `=>`.
+    fn comma_at_line_start(&mut self) -> bool {
+        self.skip_newlines();
+        self.at(&Kind::Comma)
+            && self.index > 0
+            && matches!(self.tokens[self.index - 1].kind, Kind::Separator { .. })
     }
 
     /// Whether an operator looser than `|` follows a map key.
@@ -250,7 +262,7 @@ impl Parser {
                 let key = self.binary_expression(ABOVE_PIPE)?;
                 pairs.push(self.assoc_pair(start, key)?);
             }
-            if self.skip_newlines() > 0 && self.at(&Kind::Comma) {
+            if self.comma_at_line_start() {
                 return syntax("a comma at the start of a line", self.peek());
             }
             if !self.at(&Kind::Comma) {
