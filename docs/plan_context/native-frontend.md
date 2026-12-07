@@ -41,7 +41,9 @@ it.
    code as written, and each rule they reveal keeps a small file in
    `tests/parser/cases`, which the oracle records like any corpus file.
    Every input of two and three tokens from a vocabulary covering the
-   grammar's terminals (`tests/parser/enumerate.exs`) is compared too.
+   grammar's terminals (`tests/parser/enumerate.exs`) is compared too,
+   with 200,000 sequences of each length from four to six drawn from a
+   fixed seed.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
