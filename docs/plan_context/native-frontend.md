@@ -36,6 +36,10 @@ it.
    (`kernel/parser_test.exs`, `kernel/string_tokenizer_test.exs`, the Erlang
    `tokenizer_test.erl`, and the `string_to_quoted` tests in `code_test.exs`) are a specification and a
    second, snippet-level corpus for the oracle.
+   Mutated copies of the corpus (`tests/parser/mutate.exs`, deleting,
+   repeating or swapping lines and characters) carry the comparison beyond
+   code as written, and each rule they reveal keeps a small file in
+   `tests/parser/cases`, which the oracle records like any corpus file.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
