@@ -36,10 +36,11 @@ atom through a data structure.
 
 ## Representation
 
-Add a shape kind for a finite set of atom names, for example
-`Shape::Atoms(BTreeSet<String>)`, interned like other shapes. It has the same
-run-time representation as `Type::Atom`, so emitted code does not change. The
-lattice rules:
+`Type::Atom` carries an `AtomSet`: `AtomSet::ANY` for any atom, otherwise the
+index of an interned set of names. `Type::ATOM` names the any-atom type.
+`Type` stays `Copy`, the test `ty.is_atom()` needs no shape table, and every
+atom keeps the same run-time representation, so a set changes what the
+analysis knows, not the emitted code. The lattice rules:
 
 - a literal atom has the singleton set as its type;
 - the union of two atom sets is their union, and the union of an atom set with
@@ -62,11 +63,31 @@ table of the [native frontend](native-frontend.md), beside the types.
 The compiler compares types with `Type::Atom` at about 740 sites. Introducing
 the new kind everywhere at once would change most of them. A staged path:
 
-1. Add the kind and a `Shapes::is_atom(ty)` predicate, and replace exact
-   comparisons with it mechanically. Widen atom sets to `Type::Atom` at every
-   join, so behavior is unchanged and the suite stays green.
+1. Give `Type::Atom` its `AtomSet` and test atoms with `is_atom`. Done by
+   rewriting every `Type::Atom` to `Type::Atom(_)`: patterns then match any
+   atom set, and rustc rejected each expression use, which became either an
+   `is_atom` test (comparisons, `contains`, slice equality, assertions) or a
+   `Type::ATOM` construction. The package's check phase rejects any new
+   comparison with `Type::ATOM`. Nothing builds a set of names yet, and all
+   398 programs the flake builds emit byte-identical Rust with the compiler
+   before and after the change.
 2. Keep atom sets through tuple elements, map fields, and function returns,
-   and widen them only at joins that exceed the bound, through kinds.
+   and widen them only at joins that exceed the bound, through kinds. Audit
+   the places that compare two types for equality or coerce between them:
+   a set of names and `Type::ATOM` differ as types but share a
+   representation, so coercion between them is the identity, and a union
+   holds at most one atom member. Three places in the analysis decide the
+   shape of this stage. `Shapes::union_with_tags` keys union members by type,
+   so it must merge atom members into one `Type::Atom` with the union of
+   their sets, widening past the bound. Function instances are keyed by
+   `InstanceKey`, the argument types and the literal modules at receiver
+   positions (`Function::module_params`); argument atom sets must widen to
+   `Type::ATOM` in that key, so `f(:a)` and `f(:b)` share one instance as
+   they do now (receivers already specialize by literal module), and a
+   return keeps the sets its body builds. The tuple tags a union already
+   records (`first_tuple_atom`, `tuple_tags`) track the literal first atom
+   of tagged tuples; atom sets in tuple fields subsume them, and the stage
+   either keeps both consistent or retires the tags.
 3. Use the sets where they pay off: restrict closed-world dispatch candidates
    for `apply/2,3` and `function_exported/3`; narrow case clauses on literal
    atoms (replacing `known_atoms`); and trace application environment cells to
