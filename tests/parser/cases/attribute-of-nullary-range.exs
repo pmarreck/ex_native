@@ -1,0 +1,3 @@
+# Accepted: `@` applies to a nullary range.
+@ ..
+@ ...

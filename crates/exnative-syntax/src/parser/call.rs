@@ -70,7 +70,10 @@ impl Parser {
                     // term, which binds tighter than `.` (`@Foo.Bar` is
                     // `(@Foo).Bar`); `@!x` to the unary expression.
                     let operand = match self.peek().kind {
-                        Kind::Operator("!" | "^" | "-" | "+" | "not" | "~~~" | "&" | "@")
+                        // Nullary ranges too (`@ ..`).
+                        Kind::Operator(
+                            "!" | "^" | "-" | "+" | "not" | "~~~" | "&" | "@" | ".." | "..." | "//",
+                        )
                         | Kind::CaptureInt => self.unary_expression()?,
                         _ => self.primary()?,
                     };
@@ -131,6 +134,9 @@ impl Parser {
                 | Kind::InterpolatedKey(_)
                 | Kind::Operator("&" | "^" | "!" | "~~~" | "..." | "@")
                 | Kind::CaptureInt
+                | Kind::True
+                | Kind::False
+                | Kind::Nil
                 | Kind::Integer(_)
                 | Kind::Float(_)
                 | Kind::String(_)

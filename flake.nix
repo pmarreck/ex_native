@@ -7693,6 +7693,48 @@
           done
         done; done
       '';
+      # Every sequence of two and of three tokens from a vocabulary covering
+      # the terminals of Elixir's grammar, joined by a space, by nothing and by
+      # a newline, as pinned Elixir's parser records them: a bounded
+      # exhaustive corpus (565,000 inputs). Only the recordings are kept;
+      # parserEnumeration writes the inputs again, as they depend only on the
+      # generator's arguments.
+      parserEnumerationOracle = pkgs.runCommand "exnative-parser-enumeration-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        for length in 2 3; do
+          for joiner in space none newline; do
+            run=$length$joiner
+            elixir ${./tests/parser/enumerate.exs} "$TMPDIR/$run" "$length" "$joiner"
+            elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run"
+            rm -rf "$TMPDIR/$run"
+          done
+        done
+      '';
+      # The parser on every enumerated input, in both option sets: a tree
+      # other than Elixir's, a tree where Elixir reports an error, a file
+      # Elixir parses that the parser reports as unsupported, or a crash
+      # fails.
+      parserEnumeration = pkgs.runCommand "exnative-parser-enumeration" {
+        nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
+        LANG = "C.UTF-8";
+      } ''
+        for length in 2 3; do
+          for joiner in space none newline; do
+            run=$length$joiner
+            elixir ${./tests/parser/enumerate.exs} "$TMPDIR/$run" "$length" "$joiner"
+            for set in tokens plain; do
+              parser-compare --frames ${parserEnumerationOracle}/$run/$set.frames \
+                --set "$set" --require-accepted enum="$TMPDIR/$run" \
+                | sed "s/^/$run $set: /" | tee -a "$out"
+              test "''${PIPESTATUS[0]}" = 0
+            done
+            rm -rf "$TMPDIR/$run"
+          done
+        done
+      '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8701,7 +8743,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization;
+        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserEnumeration;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

@@ -156,6 +156,7 @@ tests/parser/cases/reject-access-after-call-arguments.exs
 tests/parser/cases/reject-arrow-before-three-slashes.exs
 tests/parser/cases/reject-arrow-capture.exs
 tests/parser/cases/reject-arrow-keyword-key.exs
+tests/parser/cases/reject-attribute-before-range-step.exs
 tests/parser/cases/reject-bracket-after-do-block.exs
 tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
 tests/parser/cases/reject-capture-of-a-float.exs
@@ -165,6 +166,7 @@ tests/parser/cases/reject-do-block-joined-to-clause-head.exs
 tests/parser/cases/reject-dot-after-do-block.exs
 tests/parser/cases/reject-dot-run-without-operand.exs
 tests/parser/cases/reject-double-semicolon.exs
+tests/parser/cases/reject-ellipsis-before-range-step.exs
 tests/parser/cases/reject-empty-access.exs
 tests/parser/cases/reject-map-type-key-without-value.exs
 tests/parser/cases/reject-operator-after-semicolon.exs

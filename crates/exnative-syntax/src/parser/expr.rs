@@ -230,10 +230,26 @@ impl Parser {
             // in typespecs), when it is a prefix at the level of `&`.
             if operator == ".." || operator == "..." {
                 self.advance();
-                // Before `..` it is that range's left side (`.....b`).
+                // Before `..` it is that range's left side (`.....b`). A `//`
+                // starting the next line is its operand (Elixir's tokenizer
+                // drops the newline, and only a `/` on the same line makes
+                // `...` a name).
+                let next_line_slash = operator == "..."
+                    && matches!(
+                        self.peek().kind,
+                        Kind::Separator {
+                            semicolon: false,
+                            ..
+                        }
+                    )
+                    && self.peek_at(1).kind == Kind::Operator("//");
+                if next_line_slash {
+                    self.advance();
+                }
                 if operator == "..."
-                    && starts_operand(&self.peek().kind)
-                    && self.peek().kind != Kind::Operator("..")
+                    && (next_line_slash
+                        || (starts_operand(&self.peek().kind)
+                            && self.peek().kind != Kind::Operator("..")))
                 {
                     let operand = self.binary_expression(6)?;
                     return Ok(Term::call(

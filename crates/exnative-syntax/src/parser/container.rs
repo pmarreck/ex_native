@@ -2,7 +2,7 @@
 //! inside brackets carry no meaning, and a `do` block inside them belongs to
 //! the call it follows, not to an enclosing call without parentheses.
 
-use super::{Meta, Parser, block, single_call, syntax, unsupported, with_front};
+use super::{Meta, Parser, block, single_call, syntax, with_front};
 use crate::lexer::{Kind, Token};
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -212,9 +212,19 @@ impl Parser {
             parser.expressions_until(|kind| matches!(kind, Kind::CloseParen | Kind::Eof))
         })?;
         let close = self.expect(&Kind::CloseParen, "`)`")?;
-        // `()` is an empty block without metadata; `(;)` waits for the oracle.
+        // `(;)` is an empty block at the `(`, with its `)` as `closing`
+        // under token metadata (`()` records `parens:` instead).
         if body.is_empty() && semicolon {
-            return unsupported("parentheses holding only `;`", open);
+            let mut meta = Vec::new();
+            if self.token_metadata() {
+                meta.push(("closing", self.place(&close)));
+            }
+            meta.extend(self.position(open));
+            return Ok(Term::call(
+                Term::atom("__block__"),
+                Term::keywords(meta),
+                Term::list(Vec::new()),
+            ));
         }
         // `()` is an empty block; with token metadata it records its parentheses.
         if body.is_empty() {
