@@ -53,10 +53,20 @@ it.
    must stay placed, and each enumeration run must place at least as many
    inputs as `tests/parser/enumeration-placed.txt` records. Error messages
    are not compared yet. Trees are compared only for input Elixir
-   accepts: most of the corpus (2,541 of its 2,752 files) and of the
+   accepts: most of the corpus (2,572 of its 2,794 files) and of the
    mutated files, but only 9% of the enumerated inputs (751,704 of
    8,338,292); the rest test rejection, so inputs drawn from the grammar
-   and weighted toward valid code come next. Where the parser gives up on input it does not recognize, it reports unsupported only until such inputs show that valid code never reaches that point; then it reports the syntax error Elixir does. Unsupported is to mean only a construct recognized but not yet built (owner direction of 2026-12-07).
+   and weighted toward valid code come next.
+   Since 2026-12-07 the parser runs on LALR(1) tables generated from
+   Elixir's grammar ([decision 0013](../decisions/0013-grammar-derived-parser-tables.md)),
+   with the grammar's actions rebuilt in Rust behind one exhaustive match,
+   so it stops where Elixir's automaton stops. It places 191 of the 222
+   corpus files both reject, and 7,568,117 of the 7,586,588 enumerated
+   inputs both reject in each option set, with none elsewhere. The
+   others are tokenizer errors (forbidden and mixed-script characters,
+   string escapes, sigil delimiters, heredoc text), reported at another
+   position or as unsupported. Unsupported is to mean only a construct
+   recognized but not yet built (owner direction of 2026-12-07).
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still

@@ -48,3 +48,27 @@ same specification may drive a generator that writes a parser in Rust.
   beside the current parser, in tests only, and measures how many inputs
   it accepts and rejects as Elixir does and how many error positions it
   places. The parser adopts it only after the owner reviews those numbers.
+
+## Adoption
+
+The owner reviewed the trial's numbers and adopted the generated parser on
+2026-12-07; it replaced the hand-written parser in 13aaaee. On 729,210 inputs in 17
+sets (372,911 of them accepted by Elixir), in both option sets, it built
+every tree Elixir builds and placed 355,822 of the 356,299 rejections at
+Elixir's line and column, against 47.2% for the hand-written parser. The
+other 477 were tokenizer errors both parsers share.
+
+The `parserTables` check holds the decisions above:
+
+- the generator's tables equal yecc's, state by state, for pinned Elixir's
+  grammar and for `crates/exnative-lalr/grammars/coverage.yrl`, which uses
+  what Elixir's grammar does not: nonassociative operators and a conflict
+  resolved by shifting;
+- the committed `crates/exnative-syntax/src/lalr/tables.rs` is byte for byte
+  what the generator writes for the pinned grammar;
+- `LICENSES/Apache-2.0.txt` is pinned Elixir's license text.
+
+The generated tables file and the module of the grammar's actions stay
+single files above the 500-line source limit, with the owner's approval:
+one is generated, and the other is one exhaustive match over the grammar's
+productions.
