@@ -2080,14 +2080,17 @@ tests/parser/cases/attribute-binds-tighter-than-dot.exs
 tests/parser/cases/attribute-of-nullary-range.exs
 tests/parser/cases/based-integer-before-word.exs
 tests/parser/cases/bitstring-clause-head-across-lines.exs
+tests/parser/cases/bitstring-trailing-keywords.exs
 tests/parser/cases/bracketed-struct-name.exs
 tests/parser/cases/capture-of-a-character.exs
 tests/parser/cases/clause-arrow-after-separator.exs
 tests/parser/cases/clause-head-call-without-parentheses.exs
+tests/parser/cases/do-block-in-parenthesized-guard.exs
 tests/parser/cases/dot-name-operator-ending-a-line.exs
 tests/parser/cases/ellipsis-and-bitwise-not-arguments.exs
 tests/parser/cases/ellipsis-before-not-in.exs
 tests/parser/cases/ellipsis-dot-access.exs
+tests/parser/cases/ellipsis-in-struct-name.exs
 tests/parser/cases/empty-parentheses-across-lines.exs
 tests/parser/cases/fn-before-range-step-on-next-line.exs
 tests/parser/cases/guard-comma-before-when-tuple.exs
@@ -2099,6 +2102,7 @@ tests/parser/cases/map-keys-through-loose-operators.exs
 tests/parser/cases/nested-attribute-brackets.exs
 tests/parser/cases/nested-attribute-dot.exs
 tests/parser/cases/nested-call-arguments.exs
+tests/parser/cases/nested-call-in-parenthesized-head.exs
 tests/parser/cases/nested-struct-name-in-clause-head.exs
 tests/parser/cases/not-after-operator-name.exs
 tests/parser/cases/number-boundaries.exs
@@ -2113,9 +2117,11 @@ tests/parser/cases/reject-arrow-keyword-key.exs
 tests/parser/cases/reject-attribute-before-range-step.exs
 tests/parser/cases/reject-base-prefix-without-digit.exs
 tests/parser/cases/reject-bidirectional-control-in-comment.exs
+tests/parser/cases/reject-bitstring-of-keywords.exs
 tests/parser/cases/reject-bracket-after-attribute-range.exs
 tests/parser/cases/reject-bracket-after-do-block.exs
 tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
+tests/parser/cases/reject-capture-in-slash-struct-name.exs
 tests/parser/cases/reject-capture-of-a-float.exs
 tests/parser/cases/reject-closer-after-interpolation.exs
 tests/parser/cases/reject-closer-closing-do.exs
@@ -2123,6 +2129,7 @@ tests/parser/cases/reject-closer-closing-nothing.exs
 tests/parser/cases/reject-colon-starting-no-atom.exs
 tests/parser/cases/reject-do-block-before-loose-operator-in-head.exs
 tests/parser/cases/reject-do-block-clause-head.exs
+tests/parser/cases/reject-do-block-in-single-argument-guard.exs
 tests/parser/cases/reject-do-block-joined-to-clause-head.exs
 tests/parser/cases/reject-dot-after-do-block.exs
 tests/parser/cases/reject-double-semicolon.exs
@@ -2138,6 +2145,7 @@ tests/parser/cases/reject-map-type-key-without-value.exs
 tests/parser/cases/reject-map-update-without-pairs.exs
 tests/parser/cases/reject-mismatched-closer-in-interpolation.exs
 tests/parser/cases/reject-mismatched-closer.exs
+tests/parser/cases/reject-nested-call-after-head-argument.exs
 tests/parser/cases/reject-parenthesis-after-alias.exs
 tests/parser/cases/reject-percent-bracket.exs
 tests/parser/cases/reject-percent-parenthesis-after-dot.exs
@@ -2158,6 +2166,7 @@ tests/parser/cases/reject-when-keywords-among-siblings.exs
 tests/parser/cases/reject-when-keywords-in-list.exs
 tests/parser/cases/semicolons-only-in-parentheses.exs
 tests/parser/cases/single-quoted-interpolated-atom.exs
+tests/parser/cases/slash-prefix-in-struct-name.exs
 tests/parser/cases/struct-name-across-lines-in-clause-head.exs
 tests/parser/cases/struct-name-after-newline-operator.exs
 tests/parser/cases/struct-name-after-space.exs

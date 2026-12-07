@@ -69,6 +69,7 @@ tests/parser/cases/reject-arrow-keyword-key.exs
 tests/parser/cases/reject-attribute-before-range-step.exs
 tests/parser/cases/reject-base-prefix-without-digit.exs
 tests/parser/cases/reject-bidirectional-control-in-comment.exs
+tests/parser/cases/reject-bitstring-of-keywords.exs
 tests/parser/cases/reject-bracket-after-attribute-range.exs
 tests/parser/cases/reject-bracket-after-do-block.exs
 tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
@@ -89,6 +90,7 @@ tests/parser/cases/reject-map-comma-at-line-start.exs
 tests/parser/cases/reject-map-update-without-pairs.exs
 tests/parser/cases/reject-mismatched-closer-in-interpolation.exs
 tests/parser/cases/reject-mismatched-closer.exs
+tests/parser/cases/reject-nested-call-after-head-argument.exs
 tests/parser/cases/reject-parenthesis-after-alias.exs
 tests/parser/cases/reject-percent-bracket.exs
 tests/parser/cases/reject-percent-parenthesis-after-dot.exs

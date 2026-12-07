@@ -53,17 +53,14 @@ impl Parser {
             Kind::Separator { .. } | Kind::OpenBrace | Kind::Eof => {
                 return unsupported("struct name", &token);
             }
-            Kind::Operator("...") if self.peek_at(1).kind == Kind::OpenBrace => {
-                self.advance();
-                let meta = self.place(&token);
-                return Ok(Term::call(Term::atom("..."), meta, Term::list(Vec::new())));
-            }
             _ => {}
         }
         let saved = (self.no_call_arguments, self.no_do_block);
         self.no_call_arguments = true;
         self.no_do_block += 1;
-        let name = self.map_base();
+        let outer = self.struct_name_nesting.replace(self.nesting);
+        let name = self.map_base(true);
+        self.struct_name_nesting = outer;
         (self.no_call_arguments, self.no_do_block) = saved;
         name
     }
@@ -158,7 +155,7 @@ impl Parser {
             let saved = (self.no_call_arguments, self.no_do_block);
             self.no_call_arguments = true;
             self.no_do_block += 1;
-            let base = self.map_base();
+            let base = self.map_base(false);
             if base.is_ok() {
                 self.skip_newlines();
             }
@@ -226,18 +223,47 @@ impl Parser {
 
     /// Elixir's `map_base_expr`: a term under any unary prefixes, with no
     /// binary operator (`&` only as `&1`). The caller turns off arguments
-    /// without parentheses and `do` blocks.
-    fn map_base(&mut self) -> Result<Term, ParseError> {
+    /// without parentheses and `do` blocks. `...` takes no operand before
+    /// `,` or `}`, nor across a newline (the grammar has no `ellipsis_op
+    /// eol`; in a struct's name, only so far when the braces follow), nor,
+    /// in a struct's name, before its braces (`%...{}`, `%-...{}`).
+    /// `//` is a prefix there too (the grammar's `unary_op_eol -> ternary_op`);
+    /// the lexer makes a prefix followed by spaces and `//` a name (`%- // x`).
+    fn map_base(&mut self, struct_name: bool) -> Result<Term, ParseError> {
         let token = self.peek().clone();
         match token.kind {
-            Kind::Operator(operator @ ("!" | "^" | "not" | "~~~" | "-" | "+" | "...")) => {
+            Kind::Operator("//") => {
                 self.advance();
                 self.skip_newlines();
-                if operator == "..." && matches!(self.peek().kind, Kind::Comma | Kind::CloseBrace) {
+                let operand = self.map_base(struct_name)?;
+                Ok(self.slash_prefix(&token, operand))
+            }
+            Kind::Operator(operator @ ("!" | "^" | "not" | "~~~" | "-" | "+" | "...")) => {
+                self.advance();
+                let nullary = operator == "..."
+                    && match self.peek().kind {
+                        Kind::Comma | Kind::CloseBrace => true,
+                        // In a struct's name, before a newline only when its
+                        // braces follow: another token there is an error in
+                        // Elixir, not yet reported as one, so it is read as
+                        // the operand (and reported unsupported) instead.
+                        Kind::Separator { .. } => {
+                            !struct_name || self.peek_at(1).kind == Kind::OpenBrace
+                        }
+                        Kind::OpenBrace => struct_name,
+                        _ => false,
+                    };
+                if nullary {
                     let meta = self.place(&token);
                     return Ok(Term::call(Term::atom("..."), meta, Term::list(Vec::new())));
                 }
-                let operand = self.map_base()?;
+                // Elixir rejects `... ..` here (`%... ..{}`), at positions not
+                // yet modeled.
+                if operator == "..." && self.at(&Kind::Operator("..")) {
+                    return unsupported("`...` before `..` in a map base", self.peek());
+                }
+                self.skip_newlines();
+                let operand = self.map_base(struct_name)?;
                 Ok(Term::call(
                     Term::atom(operator),
                     self.place(&token),

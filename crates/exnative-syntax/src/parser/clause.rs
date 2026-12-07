@@ -379,8 +379,7 @@ impl Parser {
             }
             if self.at(&Kind::Operator("when")) {
                 let when = self.advance();
-                self.skip_newlines();
-                let guard = self.binary_expression(AT_WHEN - 1)?;
+                let guard = self.parenthesized_head_guard()?;
                 let when = Term::call(
                     Term::atom("when"),
                     self.place(&when),
@@ -463,9 +462,17 @@ impl Parser {
 
     /// Whether the head is `(args) ->` or `(args) when guard ->` with several
     /// arguments or keyword pairs in the parentheses. A single argument in
-    /// parentheses is a parenthesized expression instead.
+    /// parentheses is a parenthesized expression instead, and so is a call
+    /// without parentheses taking the commas' items as its arguments
+    /// (`(f a, b) ->` is `f(a, b) ->`, as `foo f a, b` is `foo(f(a, b))`).
     fn parenthesized_head(&self) -> bool {
         if !self.at(&Kind::OpenParen) {
+            return false;
+        }
+        if matches!(self.peek_at(1).kind, Kind::Identifier(_))
+            && self.peek_at(2).space_before
+            && self.starts_argument_at(2)
+        {
             return false;
         }
         let (mut depth, mut offset, mut many) = (0usize, 0, false);
@@ -498,6 +505,18 @@ impl Parser {
         )
     }
 
+    /// The guard after `() when` or `(a, b) when`: Elixir's grammar reads
+    /// it as a whole expression (`empty_paren when_op expr`), so it may hold
+    /// a `do` block, which the head outside it may not (`(a) when f do end`
+    /// and `a when f do end` are errors).
+    fn parenthesized_head_guard(&mut self) -> Result<Term, ParseError> {
+        self.skip_newlines();
+        let head = self.head_nesting.take();
+        let guard = self.binary_expression(AT_WHEN - 1);
+        self.head_nesting = head;
+        guard
+    }
+
     /// `(args) ->`, with the parentheses recorded as `parens:` on the clause
     /// under token metadata, and a guard folded into one `when`.
     fn parenthesized_clause_head(&mut self) -> Result<(Vec<Term>, Meta), ParseError> {
@@ -515,8 +534,7 @@ impl Parser {
         }
         if self.at(&Kind::Operator("when")) {
             let when = self.advance();
-            self.skip_newlines();
-            args.push(self.binary_expression(AT_WHEN - 1)?);
+            args.push(self.parenthesized_head_guard()?);
             return Ok((
                 vec![Term::call(
                     Term::atom("when"),

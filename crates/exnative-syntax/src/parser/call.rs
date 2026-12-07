@@ -252,7 +252,13 @@ impl Parser {
 
     /// Whether the next token begins an argument of a call without parentheses.
     fn starts_argument(&self) -> bool {
-        let token = self.peek();
+        self.starts_argument_at(0)
+    }
+
+    /// Whether the token `offset` ahead begins an argument of a call without
+    /// parentheses.
+    pub(super) fn starts_argument_at(&self, offset: usize) -> bool {
+        let token = self.peek_at(offset);
         match &token.kind {
             Kind::Identifier(_)
             | Kind::Alias(_)
@@ -278,11 +284,11 @@ impl Parser {
             Kind::OpenParen => token.space_before,
             // `foo -1` passes -1; `foo - 1` subtracts.
             Kind::Operator("-" | "+") => {
-                let after = self.peek_at(1);
+                let after = self.peek_at(offset + 1);
                 !after.space_before && !matches!(after.kind, Kind::Separator { .. } | Kind::Eof)
             }
             // `not in` is one operator, which never starts an argument.
-            Kind::Operator("not") => self.peek_at(1).kind != Kind::Operator("in"),
+            Kind::Operator("not") => self.peek_at(offset + 1).kind != Kind::Operator("in"),
             // Operators that can only be unary: `assert ^x = y`, `@f &g/1`,
             // and `...`, nullary too (`b ...` is `b(...)`).
             Kind::Operator("!" | "@" | "^" | "&" | "~~~" | "...") | Kind::CaptureInt => true,

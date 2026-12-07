@@ -235,14 +235,16 @@ impl Parser {
         Ok(Term::call(get, marked, Term::list(vec![term, key])))
     }
 
-    /// `<<items>>`.
+    /// `<<items>>`, with keyword pairs after other items gathered into one
+    /// list item (`<<a, k: 1>>`), as in a tuple; alone they are an error.
     pub fn bitstring(&mut self, open: &Token) -> Result<Term, ParseError> {
-        let contents = self.items(&Kind::CloseBits, "`>>`")?;
+        let mut contents = self.items(&Kind::CloseBits, "`>>`")?;
         if contents.plain == 0 && !contents.items.is_empty() {
             return syntax("a keyword list inside a bitstring", open);
         }
         if contents.plain < contents.items.len() {
-            return unsupported("keyword pairs in a bitstring", open);
+            let pairs = contents.items.split_off(contents.plain);
+            contents.items.push(Term::list(pairs));
         }
         let mut meta = self.pair(contents.newlines, &contents.close);
         meta.extend(self.position(open));

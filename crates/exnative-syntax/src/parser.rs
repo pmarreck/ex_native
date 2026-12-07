@@ -38,6 +38,10 @@ pub struct Parser {
     /// While reading a clause head, the nesting of the head itself: a `do`
     /// block there, outside any bracket, is an error in Elixir's grammar.
     head_nesting: Option<usize>,
+    /// While reading a struct's name, its nesting: there, outside any
+    /// bracket, `...` before `{` takes no operand, the braces being the
+    /// struct's (`%...{}`, `%@...{}`).
+    struct_name_nesting: Option<usize>,
     options: Options,
 }
 
@@ -119,6 +123,7 @@ impl Parser {
             no_parens_end: 0,
             nesting: 0,
             head_nesting: None,
+            struct_name_nesting: None,
             options,
         }
     }

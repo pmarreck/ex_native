@@ -1,0 +1,13 @@
+# In a struct's name, `...` takes no operand before the braces or across
+# a newline, even under another prefix; in a map update it may.
+%-...{}
+%- ...
+{ }
+%...
+{ }
+%-
+...
+{ }
+%{... {} | a: 1}
+%{...
+| a: 1}
