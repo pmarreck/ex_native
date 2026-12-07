@@ -23,7 +23,7 @@ impl Parser {
     fn ends_unfinished(&self, at: usize, start: usize) -> bool {
         match self.peek_at(at).kind {
             Kind::Operator(_) => at == start || self.peek_at(at - 1).kind != Kind::Dot,
-            Kind::Comma | Kind::KeywordKey(_) | Kind::InterpolatedKey(_) => true,
+            Kind::Comma | Kind::KeywordKey(_) | Kind::InterpolatedKey(..) => true,
             _ => false,
         }
     }
@@ -465,7 +465,7 @@ impl Parser {
                 | Kind::CloseBits
                 | Kind::End => depth = depth.saturating_sub(1),
                 Kind::Comma if depth == 1 => many = true,
-                Kind::KeywordKey(_) | Kind::InterpolatedKey(_) if depth == 1 && offset == 1 => {
+                Kind::KeywordKey(_) | Kind::InterpolatedKey(..) if depth == 1 && offset == 1 => {
                     many = true
                 }
                 Kind::Eof => return false,

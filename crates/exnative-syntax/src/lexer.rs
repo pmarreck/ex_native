@@ -29,10 +29,11 @@ pub enum Kind {
     Identifier(String),
     /// An identifier written directly before `:` and whitespace: a keyword key.
     KeywordKey(String),
-    /// A quoted keyword key with interpolation (`"a#{b}": value`).
-    InterpolatedKey(Vec<Part>),
-    /// A quoted atom with interpolation (`:"a#{b}"`).
-    InterpolatedAtom(Vec<Part>),
+    /// A quoted keyword key with interpolation (`"a#{b}": value`), and its
+    /// quote character, which Elixir records as the delimiter.
+    InterpolatedKey(Vec<Part>, char),
+    /// A quoted atom with interpolation (`:"a#{b}"`), and its quote.
+    InterpolatedAtom(Vec<Part>, char),
     /// An alias segment such as `Foo`.
     Alias(String),
     Atom(String),

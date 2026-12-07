@@ -1,7 +1,7 @@
 //! Operators: their spellings, the operator atoms (`:+`, `:%{}`), and the
 //! rules that make an operator a keyword key (`==: x`) or a name (`&+/2`).
 
-use super::{Scanner, unsupported};
+use super::{Scanner, syntax, unsupported};
 use crate::lexer::Kind;
 use crate::parse::ParseError;
 
@@ -90,8 +90,13 @@ impl Scanner<'_> {
         line: usize,
         column: usize,
     ) -> Result<Kind, ParseError> {
-        // `..//` before `/` names the range step operator (`&..///3`).
-        if self.starts_with("..//") && self.peek(self.after_spaces(4)) == Some('/') {
+        // `..//` before `/` names the range step operator (`&..///3`);
+        // anywhere else Elixir's tokenizer rejects it (`a..//b`: a step
+        // follows the range's right side, `a..b//c`).
+        if self.starts_with("..//") {
+            if self.peek(self.after_spaces(4)) != Some('/') {
+                return syntax("`..//` not naming the range step operator", line, column);
+            }
             for _ in 0..4 {
                 self.advance();
             }

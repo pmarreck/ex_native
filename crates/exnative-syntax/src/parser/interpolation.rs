@@ -80,6 +80,7 @@ impl Parser {
         &mut self,
         token: &Token,
         parts: Vec<Part>,
+        quote: char,
         keyword: bool,
     ) -> Result<Term, ParseError> {
         let at = self.place(token);
@@ -95,7 +96,7 @@ impl Parser {
         );
         let mut meta = Vec::new();
         if self.token_metadata() {
-            meta.push(("delimiter", Term::binary("\"")));
+            meta.push(("delimiter", Term::binary(&quote.to_string())));
             if keyword {
                 meta.push(("format", Term::atom("keyword")));
             }
@@ -112,7 +113,7 @@ impl Parser {
     pub fn at_keyword(&self) -> bool {
         matches!(
             self.peek().kind,
-            Kind::KeywordKey(_) | Kind::InterpolatedKey(_)
+            Kind::KeywordKey(_) | Kind::InterpolatedKey(..)
         )
     }
 
@@ -121,7 +122,7 @@ impl Parser {
         let token = self.advance();
         match token.kind.clone() {
             Kind::KeywordKey(key) => Ok(Term::Atom(key)),
-            Kind::InterpolatedKey(parts) => self.quoted_atom(&token, parts, true),
+            Kind::InterpolatedKey(parts, quote) => self.quoted_atom(&token, parts, quote, true),
             _ => unsupported("a keyword key", &token),
         }
     }

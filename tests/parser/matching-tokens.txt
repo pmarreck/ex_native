@@ -2053,12 +2053,14 @@ tests/parser/cases/arrow-before-range-step.exs
 tests/parser/cases/arrow-named-call-before-newline.exs
 tests/parser/cases/attribute-binds-tighter-than-dot.exs
 tests/parser/cases/attribute-of-nullary-range.exs
+tests/parser/cases/based-integer-before-word.exs
 tests/parser/cases/bitstring-clause-head-across-lines.exs
 tests/parser/cases/capture-of-a-character.exs
 tests/parser/cases/clause-arrow-after-separator.exs
 tests/parser/cases/clause-head-call-without-parentheses.exs
 tests/parser/cases/dot-name-operator-ending-a-line.exs
 tests/parser/cases/ellipsis-and-bitwise-not-arguments.exs
+tests/parser/cases/ellipsis-before-not-in.exs
 tests/parser/cases/ellipsis-dot-access.exs
 tests/parser/cases/fn-before-range-step-on-next-line.exs
 tests/parser/cases/guard-comma-before-when-tuple.exs
@@ -2073,6 +2075,7 @@ tests/parser/cases/not-after-operator-name.exs
 tests/parser/cases/opening-bracket-newline-before-operator.exs
 tests/parser/cases/operator-joins-body-line-to-clause-head.exs
 tests/parser/cases/parenthesized-clauses-after-newline.exs
+tests/parser/cases/quoted-call-before-atom.exs
 tests/parser/cases/range-step-operand-on-next-line.exs
 tests/parser/cases/reject-access-after-call-arguments.exs
 tests/parser/cases/reject-attribute-before-range-step.exs
@@ -2092,11 +2095,13 @@ tests/parser/cases/reject-map-type-key-without-value.exs
 tests/parser/cases/reject-map-update-without-pairs.exs
 tests/parser/cases/reject-positional-after-keyword-head.exs
 tests/parser/cases/reject-range-step-after-tuple.exs
+tests/parser/cases/reject-range-step-name-without-slash.exs
 tests/parser/cases/reject-semicolons-across-a-newline.exs
 tests/parser/cases/reject-trailing-comma-in-clause-head.exs
 tests/parser/cases/reject-when-keywords-among-siblings.exs
 tests/parser/cases/reject-when-keywords-in-list.exs
 tests/parser/cases/semicolons-only-in-parentheses.exs
+tests/parser/cases/single-quoted-interpolated-atom.exs
 tests/parser/cases/struct-name-across-lines-in-clause-head.exs
 tests/parser/cases/struct-name-after-space.exs
 tests/parser/cases/struct-names-any-base-term.exs

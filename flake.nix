@@ -7693,29 +7693,71 @@
           done
         done; done
       '';
-      # Every sequence of two and of three tokens from a vocabulary covering
-      # the terminals of Elixir's grammar, joined by a space, by nothing and by
-      # a newline, and 200,000 sequences each of four, five and six tokens
-      # drawn from a fixed seed with a joiner chosen at each gap, as pinned
-      # Elixir's parser records them (1,165,179 inputs). Only the recordings
-      # are kept; parserEnumeration writes the inputs again, as they depend
-      # only on the generator's arguments.
+      # The vocabulary of the parser's enumeration (tests/parser/enumerate.exs):
+      # every operator pinned Elixir's tokenizer reads (found by tokenizing
+      # every string of up to four punctuation characters), every reserved
+      # word (found by tokenizing every word of its sources) and literal forms,
+      # beside the core vocabulary of 57 tokens. It fails unless the inputs the
+      # check builds from the full vocabulary produce every terminal of
+      # elixir_parser.yrl the oracle's options can reach, every operator and
+      # every reserved word, and, as a control, unless the core vocabulary
+      # alone leaves some out.
+      parserVocabulary = pkgs.runCommand "exnative-parser-vocabulary" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        LANG = "C.UTF-8";
+      } ''
+        mkdir -p "$out"
+        elixir ${./tests/parser/enumerate.exs} vocabulary ${elixir.src}/lib/elixir/src \
+          "$out/vocabulary.etf" > "$out/report"
+        cat "$out/report"
+      '';
+      # The enumeration's runs, each a name and the generator's arguments:
+      # every sequence of two and of three tokens from the core vocabulary,
+      # joined by a space, by nothing and by a newline; 200,000 sequences each
+      # of four, five and six core tokens drawn from a fixed seed with a joiner
+      # chosen at each gap; every sequence of two tokens from the full
+      # vocabulary with each joiner; every pair of operators (grid); every
+      # operator and reserved word as a name (spellings); and 200,000
+      # sequences of three tokens from the full vocabulary.
+      parserEnumerationRuns = [
+        "2space sequences core 2 space" "2none sequences core 2 none" "2newline sequences core 2 newline"
+        "3space sequences core 3 space" "3none sequences core 3 none" "3newline sequences core 3 newline"
+        "4-sampled sequences core 4 mixed 200000 1" "5-sampled sequences core 5 mixed 200000 1"
+        "6-sampled sequences core 6 mixed 200000 1"
+        "full2space sequences full 2 space" "full2none sequences full 2 none"
+        "full2newline sequences full 2 newline"
+        "grid grid" "spellings spellings"
+        "full3-sampled sequences full 3 mixed 200000 1"
+      ];
+      # Writes run "$1" (mode "$2", its arguments after) to $TMPDIR/$1.
+      parserEnumerationGenerate = ''
+        generate() {
+          local run=$1 mode=$2
+          shift 2
+          case $mode in
+            sequences)
+              local name=$1
+              shift
+              elixir ${./tests/parser/enumerate.exs} sequences ${parserVocabulary}/vocabulary.etf \
+                "$name" "$TMPDIR/$run" "$@" ;;
+            *) elixir ${./tests/parser/enumerate.exs} "$mode" ${parserVocabulary}/vocabulary.etf "$TMPDIR/$run" ;;
+          esac
+        }
+        runs=( ${pkgs.lib.concatMapStringsSep " " pkgs.lib.escapeShellArg parserEnumerationRuns} )
+      '';
+      # Every enumeration run as pinned Elixir's parser records it. Only the
+      # recordings are kept; parserEnumeration writes the inputs again, as
+      # they depend only on the generator's arguments.
       parserEnumerationOracle = pkgs.runCommand "exnative-parser-enumeration-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
-        for length in 2 3; do
-          for joiner in space none newline; do
-            run=$length$joiner
-            elixir ${./tests/parser/enumerate.exs} "$TMPDIR/$run" "$length" "$joiner"
-            elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run"
-            rm -rf "$TMPDIR/$run"
-          done
-        done
-        for length in 4 5 6; do
-          run=$length-sampled
-          elixir ${./tests/parser/enumerate.exs} "$TMPDIR/$run" "$length" mixed 200000 1
+        ${parserEnumerationGenerate}
+        for spec in "''${runs[@]}"; do
+          read -r -a args <<< "$spec"
+          run=''${args[0]}
+          generate "''${args[@]}"
           elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run"
           rm -rf "$TMPDIR/$run"
         done
@@ -7728,25 +7770,18 @@
         nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
         LANG = "C.UTF-8";
       } ''
-        runs=""
-        for length in 2 3; do
-          for joiner in space none newline; do
-            runs="$runs $length$joiner:$length:$joiner"
+        ${parserEnumerationGenerate}
+        for spec in "''${runs[@]}"; do
+          read -r -a args <<< "$spec"
+          run=''${args[0]}
+          generate "''${args[@]}"
+          for set in tokens plain; do
+            parser-compare --frames ${parserEnumerationOracle}/$run/$set.frames \
+              --set "$set" --require-accepted enum="$TMPDIR/$run" \
+              | sed "s/^/$run $set: /" | tee -a "$out"
+            test "''${PIPESTATUS[0]}" = 0
           done
-        done
-        for length in 4 5 6; do
-          runs="$runs $length-sampled:$length:mixed:200000:1"
-        done
-        for spec in $runs; do
-            run=''${spec%%:*}
-            elixir ${./tests/parser/enumerate.exs} "$TMPDIR/$run" $(echo "''${spec#*:}" | tr : ' ')
-            for set in tokens plain; do
-              parser-compare --frames ${parserEnumerationOracle}/$run/$set.frames \
-                --set "$set" --require-accepted enum="$TMPDIR/$run" \
-                | sed "s/^/$run $set: /" | tee -a "$out"
-              test "''${PIPESTATUS[0]}" = 0
-            done
-            rm -rf "$TMPDIR/$run"
+          rm -rf "$TMPDIR/$run"
         done
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {

@@ -19,8 +19,24 @@ impl Scanner<'_> {
             if let Some(base) = base {
                 self.advance();
                 self.advance();
-                let digits = self.digits(|c| c.is_digit(base));
-                return self.integer(&digits, base, line, column);
+                // Elixir's tokenizer takes the digits of the base, with `_`
+                // only between two of them, and stops: what follows starts
+                // the next token (`0x1For 2` is `31 or 2`).
+                let mut digits = String::new();
+                while let Some(c) = self.peek(0) {
+                    let between = c == '_'
+                        && digits.chars().last().is_some_and(|d| d.is_digit(base))
+                        && self.peek(1).is_some_and(|d| d.is_digit(base));
+                    if !c.is_digit(base) && !between {
+                        break;
+                    }
+                    digits.push(c);
+                    self.advance();
+                }
+                if digits.is_empty() {
+                    return unsupported("malformed integer", line, column);
+                }
+                return Ok(Kind::Integer(in_base(&digits.replace('_', ""), base)));
             }
         }
         let mut text = self.digits(|c| c.is_ascii_digit());

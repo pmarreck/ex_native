@@ -352,12 +352,12 @@ impl<'a> Scanner<'a> {
                     Kind::Interpolated {
                         parts,
                         heredoc: None,
-                    }
-                    | Kind::Charlist {
+                    } => Ok(Kind::InterpolatedAtom(parts, '"')),
+                    Kind::Charlist {
                         parts,
                         heredoc: None,
                         ..
-                    } => Ok(Kind::InterpolatedAtom(parts)),
+                    } => Ok(Kind::InterpolatedAtom(parts, '\'')),
                     _ => unsupported("interpolated or keyword atom", line, column),
                 }
             }

@@ -78,13 +78,12 @@ impl Scanner<'_> {
         if pending && !parts.is_empty() {
             parts.push(Part::Text(text.take()));
         }
-        // `"key": value`; a `:` without whitespace after it starts `::`.
-        if self.peek(0) == Some(':') && self.peek(1) != Some(':') {
-            if !self.keyword_colon() {
-                return unsupported("quoted keyword key", line, column);
-            }
+        // `"key": value` needs whitespace after the `:`; otherwise the
+        // string ends there and the `:` starts the next token, as in
+        // `x."q":c`, a call of `q` with the atom `:c`.
+        if self.peek(0) == Some(':') && self.peek(1) != Some(':') && self.keyword_colon() {
             if !parts.is_empty() {
-                return Ok(Kind::InterpolatedKey(parts));
+                return Ok(Kind::InterpolatedKey(parts, quote));
             }
             let Ok(key) = String::from_utf8(text.take()) else {
                 return unsupported("keyword key that is not UTF-8", line, column);

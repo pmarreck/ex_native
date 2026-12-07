@@ -56,8 +56,8 @@ impl Parser {
             Kind::Interpolated { ref parts, heredoc } => {
                 return self.interpolated(&token, parts.clone(), heredoc);
             }
-            Kind::InterpolatedAtom(ref parts) => {
-                return self.quoted_atom(&token, parts.clone(), false);
+            Kind::InterpolatedAtom(ref parts, quote) => {
+                return self.quoted_atom(&token, parts.clone(), quote, false);
             }
             // `@name` and `@name value`: the call inside `@`, with any `.`
             // access applying to the attribute as a whole.
@@ -163,7 +163,7 @@ impl Parser {
                 | Kind::Percent
                 | Kind::OpenBits
                 | Kind::KeywordKey(_)
-                | Kind::InterpolatedKey(_)
+                | Kind::InterpolatedKey(..)
                 | Kind::Operator("&" | "^" | "!" | "~~~" | "..." | "@" | "not")
                 | Kind::CaptureInt
                 | Kind::True
@@ -176,7 +176,7 @@ impl Parser {
                 | Kind::Charlist { .. }
                 | Kind::Sigil { .. }
                 | Kind::Atom(_)
-                | Kind::InterpolatedAtom(_)
+                | Kind::InterpolatedAtom(..)
                 | Kind::Identifier(_)
                 | Kind::Alias(_)
         );
@@ -261,8 +261,8 @@ impl Parser {
             | Kind::Interpolated { .. }
             | Kind::Sigil { .. }
             | Kind::KeywordKey(_)
-            | Kind::InterpolatedKey(_)
-            | Kind::InterpolatedAtom(_)
+            | Kind::InterpolatedKey(..)
+            | Kind::InterpolatedAtom(..)
             | Kind::True
             | Kind::False
             | Kind::Nil

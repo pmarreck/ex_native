@@ -326,7 +326,10 @@ impl Parser {
                 ..
             }
         ) && self.peek_at(2).kind == Kind::Operator("//");
-        next_line_slash || (starts_operand(next) && *next != Kind::Operator(".."))
+        // `not in` is one binary operator to Elixir's tokenizer: `...` is its
+        // left side (`... not in a`).
+        let not_in = *next == Kind::Operator("not") && self.peek_at(2).kind == Kind::Operator("in");
+        next_line_slash || (starts_operand(next) && *next != Kind::Operator("..") && !not_in)
     }
 }
 
@@ -341,7 +344,7 @@ fn starts_operand(kind: &Kind) -> bool {
         | Kind::String(_)
         | Kind::Interpolated { .. }
         | Kind::Charlist { .. }
-        | Kind::InterpolatedAtom(_)
+        | Kind::InterpolatedAtom(..)
         | Kind::Sigil { .. }
         | Kind::True
         | Kind::False
