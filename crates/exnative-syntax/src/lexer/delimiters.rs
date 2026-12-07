@@ -5,7 +5,8 @@
 //! sit where Elixir's do: an unmatched closer at itself, a mismatched one at
 //! the opener it fails to close, and a missing terminator at the innermost
 //! opener. The tokenizer also rejects a `(` right after an alias (`Foo(1)`,
-//! `Foo (1)`) and a `{` after `%` and a space.
+//! `Foo (1)`), a `{` after `%` and a space, and `%(` and `%[` anywhere (a map
+//! needs `%{`), at the `%`.
 
 use super::{Kind, Token};
 use crate::parse::ParseError;
@@ -74,6 +75,11 @@ impl Delimiters {
             }
             Kind::OpenBrace if after_percent && token.space_before => {
                 syntax("a space between `%` and `{`", token.line, token.column)
+            }
+            Kind::OpenParen | Kind::OpenBracket if after_percent && !token.space_before => {
+                let percent = previous.expect("a token before");
+                let what = format!("`%{}` where a map needs `%{{`", spelling(&token.kind));
+                syntax(&what, percent.line, percent.column)
             }
             // `%{` is one token to Elixir, at its `%`.
             Kind::OpenBrace if after_percent => {
@@ -166,6 +172,16 @@ mod tests {
             error("% {}").as_deref(),
             Some("a space between `%` and `{` at 1:3")
         );
+        assert_eq!(
+            error("x.%(1)").as_deref(),
+            Some("`%(` where a map needs `%{` at 1:3")
+        );
+        assert_eq!(
+            error("&%[1]").as_deref(),
+            Some("`%[` where a map needs `%{` at 1:2")
+        );
+        assert_eq!(error("% (a) {}"), None);
+        assert_eq!(error(":%(1)"), None);
         assert_eq!(error("fn x -> end"), None);
         assert_eq!(error("f do (1) end"), None);
         assert_eq!(error("Foo\n(1)"), None);

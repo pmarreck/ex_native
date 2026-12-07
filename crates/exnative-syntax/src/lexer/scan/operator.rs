@@ -129,6 +129,11 @@ impl Scanner<'_> {
                 return Ok(Kind::Operator(operator));
             }
         }
+        // A `:` that starts no atom, keyword or operator here (`: 1`, `:1`,
+        // `:[]`) is an error at the `:`, as Elixir's tokenizer reports it.
+        if c == ':' {
+            return syntax("a `:` that starts no atom", line, column);
+        }
         unsupported(&format!("character {c:?}"), line, column)
     }
 

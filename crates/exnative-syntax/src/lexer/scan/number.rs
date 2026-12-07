@@ -2,112 +2,83 @@
 //! (`0b`) integers of any size, with `_` between digits, and floats, which
 //! need digits on both sides of the point and may have an exponent.
 
-use super::{Scanner, identifier_continue, unsupported};
+use super::{Scanner, syntax};
 use crate::lexer::Kind;
 use crate::parse::ParseError;
 use crate::term::Integer;
 
 impl Scanner<'_> {
     pub(super) fn number(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
-        if self.peek(0) == Some('0') {
-            let base = match self.peek(1) {
-                Some('x') => Some(16),
-                Some('o') => Some(8),
-                Some('b') => Some(2),
-                _ => None,
-            };
-            if let Some(base) = base {
-                self.advance();
-                self.advance();
-                // Elixir's tokenizer takes the digits of the base, with `_`
-                // only between two of them, and stops: what follows starts
-                // the next token (`0x1For 2` is `31 or 2`).
-                let mut digits = String::new();
-                while let Some(c) = self.peek(0) {
-                    let between = c == '_'
-                        && digits.chars().last().is_some_and(|d| d.is_digit(base))
-                        && self.peek(1).is_some_and(|d| d.is_digit(base));
-                    if !c.is_digit(base) && !between {
-                        break;
-                    }
-                    digits.push(c);
-                    self.advance();
-                }
-                if digits.is_empty() {
-                    return unsupported("malformed integer", line, column);
-                }
-                return Ok(Kind::Integer(in_base(&digits.replace('_', ""), base)));
-            }
+        // A base prefix counts only before a digit of its base: `0x` alone
+        // and `0xg` are `0` with a letter right after it.
+        let base = match (self.peek(0), self.peek(1)) {
+            (Some('0'), Some('x')) => Some(16),
+            (Some('0'), Some('o')) => Some(8),
+            (Some('0'), Some('b')) => Some(2),
+            _ => None,
         }
-        let mut text = self.digits(|c| c.is_ascii_digit());
-        let fraction =
-            self.peek(0) == Some('.') && self.peek(1).is_some_and(|c| c.is_ascii_digit());
-        if !fraction {
-            return self.integer(&text, 10, line, column);
-        }
-        self.advance();
-        text.push('.');
-        text.push_str(&self.digits(|c| c.is_ascii_digit()));
-        if matches!(self.peek(0), Some('e' | 'E')) {
-            let sign = matches!(self.peek(1), Some('+' | '-'));
-            if !self
-                .peek(if sign { 2 } else { 1 })
-                .is_some_and(|c| c.is_ascii_digit())
-            {
-                return unsupported("float exponent", line, column);
-            }
-            text.push('e');
+        .filter(|&base| self.peek(2).is_some_and(|digit| digit.is_digit(base)));
+        if let Some(base) = base {
             self.advance();
-            if sign {
-                text.push(self.advance().unwrap());
+            self.advance();
+            // Elixir's tokenizer takes the digits of the base, with `_`
+            // only between two of them, and stops: what follows starts
+            // the next token (`0x1For 2` is `31 or 2`).
+            let mut digits = String::new();
+            while let Some(c) = self.peek(0) {
+                let between = c == '_'
+                    && digits.chars().last().is_some_and(|d| d.is_digit(base))
+                    && self.peek(1).is_some_and(|d| d.is_digit(base));
+                if !c.is_digit(base) && !between {
+                    break;
+                }
+                digits.push(c);
+                self.advance();
             }
-            text.push_str(&self.digits(|c| c.is_ascii_digit()));
+            return Ok(Kind::Integer(in_base(&digits.replace('_', ""), base)));
         }
-        if text.contains("_.")
-            || text.contains("._")
-            || text.contains("_e")
-            || text.ends_with('_')
-            || text.contains("__")
-        {
-            return unsupported("malformed float", line, column);
-        }
-        if self.peek(0).is_some_and(identifier_continue) {
-            return unsupported("float followed by a letter", line, column);
-        }
-        match text.replace('_', "").parse::<f64>() {
-            Ok(value) if value.is_finite() => Ok(Kind::Float(value)),
-            _ => unsupported("float out of range", line, column),
-        }
-    }
-
-    /// Digits accepted by `accept`, with underscores, as written.
-    fn digits(&mut self, accept: impl Fn(char) -> bool) -> String {
+        // A decimal number as Elixir's tokenizer reads one: digits, with `_`
+        // only before a digit, one fraction of `.` and a digit, and in a
+        // float exponents of `e` or `E`, an optional sign and a digit.
         let mut text = String::new();
-        while let Some(c) = self.peek(0).filter(|&c| accept(c) || c == '_') {
-            text.push(c);
-            self.advance();
+        let mut float = false;
+        loop {
+            let digit = |offset: usize| self.peek(offset).is_some_and(|c| c.is_ascii_digit());
+            let taken = match self.peek(0) {
+                Some('.') if !float && digit(1) => {
+                    float = true;
+                    2
+                }
+                Some('_') if digit(1) => 2,
+                Some('e' | 'E') if float && matches!(self.peek(1), Some('+' | '-')) && digit(2) => {
+                    3
+                }
+                Some('e' | 'E') if float && digit(1) => 2,
+                Some(c) if c.is_ascii_digit() => 1,
+                _ => break,
+            };
+            for _ in 0..taken {
+                text.push(self.advance().expect("a character of the number"));
+            }
         }
-        text
-    }
-
-    fn integer(
-        &mut self,
-        digits: &str,
-        base: u32,
-        line: usize,
-        column: usize,
-    ) -> Result<Kind, ParseError> {
-        if digits.is_empty()
-            || digits.starts_with('_')
-            || digits.ends_with('_')
-            || digits.contains("__")
+        // An ASCII letter or `_` right after the number is an error at its
+        // start (`1a`, `1_`, `1.5e`, `0x`).
+        if self
+            .peek(0)
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         {
-            return unsupported("malformed integer", line, column);
+            return syntax("a letter or `_` right after a number", line, column);
         }
-        if self.peek(0).is_some_and(identifier_continue) {
-            return unsupported("integer followed by a letter", line, column);
+        let digits = text.replace('_', "");
+        if !float {
+            return Ok(Kind::Integer(in_base(&digits, 10)));
         }
-        Ok(Kind::Integer(in_base(&digits.replace('_', ""), base)))
+        // A second exponent (`1.0e5e3`) or a value out of range
+        // (`1.8e308`) is not a float.
+        match digits.parse::<f64>() {
+            Ok(value) if value.is_finite() => Ok(Kind::Float(value)),
+            _ => syntax("an invalid float", line, column),
+        }
     }
 }
 

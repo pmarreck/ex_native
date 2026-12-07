@@ -8,38 +8,52 @@ use super::{Scanner, syntax, unsupported};
 use crate::lexer::{Kind, Part, push};
 use crate::parse::ParseError;
 
+/// What quoted text starts, which decides how it may go on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Quoting {
+    /// An expression: `"""` opens a heredoc, and text before a `:` and
+    /// whitespace is a keyword key.
+    Expression,
+    /// A function name after `.`: `"""` is `""` and a quote that opens the
+    /// next text, interpolation is an error at the opening quote, and the
+    /// text is never a keyword key (`x."k": 1` is an error at the `:`).
+    Name,
+    /// An atom after `:`: `"""` is `""` and a quote that opens the next
+    /// text.
+    Atom,
+}
+
 impl Scanner<'_> {
-    /// A double-quoted string, or a heredoc where `heredoc` allows one.
+    /// A double-quoted string, or a heredoc where `quoting` allows one.
     pub(super) fn string(
         &mut self,
-        heredoc: bool,
+        quoting: Quoting,
         line: usize,
         column: usize,
     ) -> Result<Kind, ParseError> {
-        self.quoted('"', heredoc, line, column)
+        self.quoted('"', quoting, line, column)
     }
 
-    /// A charlist, or a heredoc where `heredoc` allows one.
+    /// A charlist, or a heredoc where `quoting` allows one.
     pub(super) fn charlist(
         &mut self,
-        heredoc: bool,
+        quoting: Quoting,
         line: usize,
         column: usize,
     ) -> Result<Kind, ParseError> {
-        self.quoted('\'', heredoc, line, column)
+        self.quoted('\'', quoting, line, column)
     }
 
-    /// Text between `quote` characters, or a heredoc of three where
-    /// `heredoc` allows one: after `:` or `.`, Elixir reads `"""` as `""`
-    /// and a quote that opens the next text.
+    /// Text between `quote` characters, or a heredoc of three in an
+    /// expression.
     fn quoted(
         &mut self,
         quote: char,
-        heredoc: bool,
+        quoting: Quoting,
         line: usize,
         column: usize,
     ) -> Result<Kind, ParseError> {
-        if heredoc && (0..3).all(|offset| self.peek(offset) == Some(quote)) {
+        if quoting == Quoting::Expression && (0..3).all(|offset| self.peek(offset) == Some(quote)) {
             return self.heredoc(quote, line, column);
         }
         self.advance();
@@ -78,10 +92,17 @@ impl Scanner<'_> {
         if pending && !parts.is_empty() {
             parts.push(Part::Text(text.take()));
         }
+        if quoting == Quoting::Name && !parts.is_empty() {
+            return syntax("interpolation in a function name after `.`", line, column);
+        }
         // `"key": value` needs whitespace after the `:`; otherwise the
         // string ends there and the `:` starts the next token, as in
         // `x."q":c`, a call of `q` with the atom `:c`.
-        if self.peek(0) == Some(':') && self.peek(1) != Some(':') && self.keyword_colon() {
+        if quoting != Quoting::Name
+            && self.peek(0) == Some(':')
+            && self.peek(1) != Some(':')
+            && self.keyword_colon()
+        {
             if !parts.is_empty() {
                 return Ok(Kind::InterpolatedKey(parts, quote));
             }

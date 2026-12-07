@@ -37,13 +37,10 @@ impl Parser {
     /// before the braces is nullary.
     fn struct_name(&mut self) -> Result<Term, ParseError> {
         // Spaces may follow `%` (`% Foo{}`, and so `% [] {}` and `% (a) {}`,
-        // a list and a parenthesized name); a newline may not, and Elixir's
-        // tokenizer rejects `%[` and `%(`.
+        // a list and a parenthesized name); a newline may not, and the lexer
+        // rejects `%[` and `%(`, as Elixir's tokenizer does.
         let token = self.peek().clone();
         match token.kind {
-            Kind::OpenBracket | Kind::OpenParen if !token.space_before => {
-                return syntax("`%[` or `%(`, which no struct name starts", &token);
-            }
             // Elixir's tokenizer drops a newline before an operator that
             // continues a line, so `%\n..{}` is `%..{}`.
             Kind::Separator {

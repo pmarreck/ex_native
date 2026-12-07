@@ -5,6 +5,7 @@ mod operator;
 pub(crate) use operator::DOT_OPERATORS;
 mod sigil;
 mod text;
+use text::Quoting;
 
 use super::word::{self, Word, WordError, WordKind};
 use super::{Kind, Token};
@@ -54,10 +55,6 @@ fn identifier_start(c: char) -> bool {
     c.is_ascii_lowercase() || c == '_'
 }
 
-fn identifier_continue(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 impl<'a> Scanner<'a> {
     pub fn new(source: &'a str) -> Self {
         Self {
@@ -103,6 +100,15 @@ impl<'a> Scanner<'a> {
         self.column = column + 1;
     }
 
+    /// What quoted text at the current position starts: after `.`, even
+    /// across newlines, a function name.
+    fn quoting(&self) -> Quoting {
+        match self.after_dot {
+            true => Quoting::Name,
+            false => Quoting::Expression,
+        }
+    }
+
     fn starts_with(&self, text: &str) -> bool {
         text.chars()
             .enumerate()
@@ -120,16 +126,18 @@ impl<'a> Scanner<'a> {
                     space_before = true;
                 }
                 // Elixir does not advance the column through a comment: the
-                // newline after one is positioned at its `#`.
+                // newline after one is positioned at its `#`, and so is a
+                // forbidden character in it.
                 Some('#') => {
                     self.comment = true;
-                    comment_column.get_or_insert(self.column);
+                    let (hash_line, hash_column) = (self.line, self.column);
+                    comment_column.get_or_insert(hash_column);
                     while self.peek(0).is_some_and(|c| c != '\n') {
                         if forbidden(&self.chars, self.position) {
                             return syntax(
                                 "a forbidden character in a comment",
-                                self.line,
-                                self.column,
+                                hash_line,
+                                hash_column,
                             );
                         }
                         self.advance();
@@ -272,8 +280,8 @@ impl<'a> Scanner<'a> {
             '}' => single(Kind::CloseBrace, self),
             ',' => single(Kind::Comma, self),
             '%' => single(Kind::Percent, self),
-            '"' => self.string(!self.after_dot, line, column),
-            '\'' => self.charlist(!self.after_dot, line, column),
+            '"' => self.string(self.quoting(), line, column),
+            '\'' => self.charlist(self.quoting(), line, column),
             '?' => self.character(line, column),
             '~' if self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()) => {
                 self.sigil(line, column)
@@ -330,9 +338,9 @@ impl<'a> Scanner<'a> {
             ':' if matches!(self.peek(1), Some('"' | '\'')) => {
                 self.advance();
                 let quoted = if self.peek(0) == Some('"') {
-                    self.string(false, line, column)?
+                    self.string(Quoting::Atom, line, column)?
                 } else {
-                    self.charlist(false, line, column)?
+                    self.charlist(Quoting::Atom, line, column)?
                 };
                 match quoted {
                     Kind::String(name) => match String::from_utf8(name) {
