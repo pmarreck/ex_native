@@ -56,7 +56,7 @@ it.
    accepts: most of the corpus (2,541 of its 2,752 files) and of the
    mutated files, but only 9% of the enumerated inputs (751,704 of
    8,338,292); the rest test rejection, so inputs drawn from the grammar
-   and weighted toward valid code come next.
+   and weighted toward valid code come next. Where the parser gives up on input it does not recognize, it reports unsupported only until such inputs show that valid code never reaches that point; then it reports the syntax error Elixir does. Unsupported is to mean only a construct recognized but not yet built (owner direction of 2026-12-07).
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
