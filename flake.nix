@@ -5499,6 +5499,16 @@
         bash ${./tests/cli/preference.sh} ${./tests/m0/hello.ex} ${if preference == "safe" then "safe" else "default"}
         touch "$out"
       '';
+      # docs/decisions/0007-portable-math.md: neither the compiler, the
+      # runtime nor a program the compiler emits calls a platform float
+      # function. A new forbidden call fails this check naming file and line.
+      portableMath = pkgs.runCommand "exnative-portable-math-check" {
+        nativeBuildInputs = [ pkgs.gnugrep pkgs.gnused ];
+      } ''
+        bash ${./tests/portable-math/check.sh} ${./tests/portable-math/scan.sh} \
+          ${./crates/exnative-cli/src} ${mathApplications.musl.src}
+        touch "$out"
+      '';
       # The project-loading check runs in parts, each its own derivation, so
       # that their builds run in parallel: as one script it was each
       # configuration's critical path (docs/plan_context/suite-time.md).
@@ -8879,7 +8889,7 @@
         inherit registryLockEvidence registryTypedLockEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
-        inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
+        inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserEnumeration parserTables upstreamNotices;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
