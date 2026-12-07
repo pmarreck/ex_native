@@ -7551,6 +7551,7 @@
         '';
         installPhase = ''
           install -Dm755 target/release/parser-compare "$out/bin/parser-compare"
+          install -Dm755 target/release/alias-compare "$out/bin/alias-compare"
         '';
       };
       # The parser against the oracle: the encoder reproduces every recorded
@@ -7569,6 +7570,55 @@
             tests=${parserCorpusTests} | sed "s/^/$set: /" | tee -a "$out"
           test "''${PIPESTATUS[0]}" = 0
         done
+      '';
+      # Alias resolution against pinned Elixir's compiler, which traces every
+      # alias written in the code it compiles: our test programs compiled one
+      # file at a time (their module and directive forms), and the generated
+      # Phoenix application and its dependencies compiled by Mix.
+      parserAliasOracle = pkgs.runCommand "exnative-parser-alias-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        mkdir -p "$out"
+        cd "$TMPDIR"
+        elixir ${./tests/parser/alias_oracle.exs} "$out/tests.txt" tests=${parserCorpusTests}
+      '';
+      parserAliasTrace = (beam.overrideScope (_: _: { inherit elixir; })).mixRelease {
+        pname = "exnative-parser-alias-trace";
+        version = "1.8.17";
+        src = phoenixAcceptance.source;
+        mixFodDeps = phoenixAcceptance.dependencies;
+        env.ERL_FLAGS = "+S 2:2";
+        env.ELIXIR_ERL_OPTIONS = "+fnu";
+        dontMixDepsCompile = true;
+        buildPhase = ''
+          runHook preBuild
+          ALIAS_TRACE_OUT="$PWD/aliases.txt" ALIAS_TRACE_ROOTS="phoenix=$MIX_DEPS_PATH app=$PWD" \
+            elixir -r ${./tests/parser/alias_tracer.exs} -S mix do \
+              deps.compile --no-deps-check --skip-umbrella-children + compile --no-deps-check
+          runHook postBuild
+        '';
+        installPhase = ''
+          install -Dm644 aliases.txt "$out/aliases.txt"
+        '';
+        dontFixup = true;
+      };
+      # Every traced reference the parser's alias resolution reports names the
+      # traced module, and the files in tests/parser/matching-aliases-*.txt
+      # keep matching.
+      parserAliases = pkgs.runCommand "exnative-parser-aliases" {
+        nativeBuildInputs = [ parserSyntax ];
+      } ''
+        alias-compare --oracle ${parserAliasOracle}/tests.txt \
+          --matching ${./tests/parser/matching-aliases-tests.txt} \
+          tests=${parserCorpusTests} | sed "s/^/tests: /" | tee "$out"
+        test "''${PIPESTATUS[0]}" = 0
+        alias-compare --oracle ${parserAliasTrace}/aliases.txt \
+          --matching ${./tests/parser/matching-aliases-phoenix.txt} \
+          app=${phoenixAcceptance.source} \
+          phoenix=${phoenixAcceptance.dependencies} | sed "s/^/phoenix: /" | tee -a "$out"
+        test "''${PIPESTATUS[0]}" = 0
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -8578,7 +8628,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison;
+        inherit parserOracle parserComparison parserAliases;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

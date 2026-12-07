@@ -1,0 +1,333 @@
+//! Compares ExNative's alias resolution with the references pinned Elixir's
+//! compiler traced (tests/parser/alias_oracle.exs).
+//!
+//!   alias-compare --oracle FILE [--matching FILE] [--write-matching FILE]
+//!                 [--list] NAME=DIR...
+//!
+//! For each compiled file it parses the same top-level forms and resolves
+//! their aliases. It fails when a reference resolves to a module other than
+//! the one the compiler traced at that position, or when a file listed in
+//! --matching no longer matches. A resolution that rests on the assumption
+//! that a `use` set up no alias is counted apart: confirmed, or failed where
+//! the `use` did set one up. A file matches when every traced reference is
+//! resolved to the traced module without a failed assumption, and every
+//! resolved reference outside typespecs was traced. A reference the resolver
+//! leaves unresolved, a traced reference it does not report, a failed
+//! assumption and a resolved one the compiler did not trace (code it never
+//! expanded, such as a function defined in an untaken compile-time branch,
+//! or a typespec, whose aliases it does not trace) are counted, never failed.
+//! A traced reference inside a template sigil (`~H`, `~L`, `~E`), whose
+//! contents compile to code the resolver does not read yet, is counted apart.
+//! `--list` prints each such difference.
+
+use exnative_syntax::aliases::references;
+use exnative_syntax::parse::{Options, string_to_quoted};
+use exnative_syntax::term::Term;
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::ExitCode;
+
+#[derive(Default)]
+struct Record {
+    /// The top-level forms compiled, or `None` for the whole file.
+    indices: Option<Vec<usize>>,
+    traced: BTreeMap<(usize, usize), BTreeSet<String>>,
+}
+
+#[derive(Default)]
+struct Totals {
+    files: usize,
+    matching: usize,
+    unparsed: usize,
+    references: usize,
+    resolved: usize,
+    assumed: usize,
+    wrong: usize,
+    assumption_failed: usize,
+    unresolved: BTreeMap<&'static str, usize>,
+    missing: usize,
+    missing_in_templates: usize,
+    untraced: usize,
+    untraced_typespecs: usize,
+}
+
+fn read_oracle(path: &str) -> Result<BTreeMap<String, Record>, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+    let mut records: BTreeMap<String, Record> = BTreeMap::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        match fields.as_slice() {
+            ["compiled", file, "*"] => {
+                records.entry((*file).to_owned()).or_default().indices = None
+            }
+            ["compiled", file, indices] => {
+                records.entry((*file).to_owned()).or_default().indices = Some(
+                    indices
+                        .split(',')
+                        .map(|index| index.parse().map_err(|_| format!("bad index in {line}")))
+                        .collect::<Result<_, _>>()?,
+                );
+            }
+            ["alias", file, line_number, column, module] => {
+                let number =
+                    |text: &str| text.parse().map_err(|_| format!("bad position in {line}"));
+                records
+                    .entry((*file).to_owned())
+                    .or_default()
+                    .traced
+                    .entry((number(line_number)?, number(column)?))
+                    .or_default()
+                    .insert((*module).to_owned());
+            }
+            ["skipped", ..] => {}
+            _ => return Err(format!("unexpected oracle line: {line}")),
+        }
+    }
+    Ok(records)
+}
+
+fn source(corpora: &BTreeMap<String, String>, file: &str) -> Result<String, String> {
+    let (name, relative) = file
+        .split_once('/')
+        .ok_or_else(|| format!("no corpus in {file}"))?;
+    let dir = corpora
+        .get(name)
+        .ok_or_else(|| format!("no directory given for {name}"))?;
+    let path = format!("{dir}/{relative}");
+    std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))
+}
+
+/// The selected top-level forms of `tree`, as one block (all of it for `None`).
+fn selected(tree: Term, indices: Option<&[usize]>) -> Term {
+    let Some(indices) = indices else { return tree };
+    let forms = match tree {
+        Term::Tuple(mut parts) if parts.len() == 3 && parts[0] == Term::atom("__block__") => {
+            match parts.pop() {
+                Some(Term::List { items, .. }) => items,
+                _ => Vec::new(),
+            }
+        }
+        form => vec![form],
+    };
+    let chosen = indices
+        .iter()
+        .filter_map(|&index| forms.get(index).cloned())
+        .collect();
+    Term::call(
+        Term::atom("__block__"),
+        Term::list(Vec::new()),
+        Term::list(chosen),
+    )
+}
+
+/// Template sigils, whose contents compile to code.
+const TEMPLATES: &[&str] = &["sigil_H", "sigil_L", "sigil_E"];
+
+/// The line ranges (inclusive, one line past a heredoc's last) of the
+/// template sigils in `term`.
+fn template_lines(term: &Term, out: &mut Vec<(usize, usize)>) {
+    match term {
+        Term::Tuple(parts) => {
+            if parts.len() == 3
+                && matches!(&parts[0], Term::Atom(name) if TEMPLATES.contains(&name.as_str()))
+                && let Some(line) = meta_line(&parts[1])
+            {
+                out.push((line, line + newlines(&parts[2]) + 1));
+            }
+            parts.iter().for_each(|part| template_lines(part, out));
+        }
+        Term::List { items, .. } => items.iter().for_each(|item| template_lines(item, out)),
+        _ => {}
+    }
+}
+
+fn meta_line(meta: &Term) -> Option<usize> {
+    let Term::List { items, .. } = meta else {
+        return None;
+    };
+    items.iter().find_map(|item| match item {
+        Term::Tuple(pair) if pair.len() == 2 && pair[0] == Term::atom("line") => match &pair[1] {
+            Term::Integer(exnative_syntax::term::Integer::Small(line)) => {
+                usize::try_from(*line).ok()
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn newlines(term: &Term) -> usize {
+    match term {
+        Term::Binary(bytes) => bytes.iter().filter(|&&byte| byte == b'\n').count(),
+        Term::Tuple(parts) => parts.iter().map(newlines).sum(),
+        Term::List { items, .. } => items.iter().map(newlines).sum(),
+        _ => 0,
+    }
+}
+
+fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Totals) -> bool {
+    let options = Options {
+        columns: true,
+        token_metadata: false,
+    };
+    let Ok(tree) = string_to_quoted(text, file, options) else {
+        totals.unparsed += 1;
+        return false;
+    };
+    let mut templates = Vec::new();
+    template_lines(&tree, &mut templates);
+    let in_template = |line: usize| {
+        templates
+            .iter()
+            .any(|&(first, last)| first <= line && line <= last)
+    };
+    let mut resolved = BTreeMap::new();
+    for reference in references(&selected(tree, record.indices.as_deref())) {
+        resolved.insert((reference.line, reference.column), reference);
+    }
+    let mut matching = true;
+    for (position, modules) in &record.traced {
+        totals.references += 1;
+        let found = resolved.get(position);
+        match found.map(|reference| (&reference.module, reference.assumed)) {
+            Some((Ok(module), assumed)) if modules.len() == 1 && modules.contains(module) => {
+                totals.resolved += 1;
+                totals.assumed += usize::from(assumed);
+            }
+            Some((Ok(module), true)) => {
+                totals.assumption_failed += 1;
+                matching = false;
+                if list {
+                    println!(
+                        "ASSUMPTION {file}:{}:{}: resolved {module} after `use`, traced {modules:?}",
+                        position.0, position.1
+                    );
+                }
+            }
+            Some((Ok(module), false)) => {
+                totals.wrong += 1;
+                matching = false;
+                println!(
+                    "WRONG {file}:{}:{}: resolved {module}, traced {modules:?}",
+                    position.0, position.1
+                );
+            }
+            Some((Err(reason), _)) => {
+                *totals.unresolved.entry(reason).or_default() += 1;
+                matching = false;
+                if list {
+                    println!(
+                        "UNRESOLVED {file}:{}:{}: {reason} (traced {modules:?})",
+                        position.0, position.1
+                    );
+                }
+            }
+            None if in_template(position.0) => {
+                totals.missing_in_templates += 1;
+                matching = false;
+            }
+            None => {
+                totals.missing += 1;
+                matching = false;
+                if list {
+                    println!(
+                        "MISSING {file}:{}:{}: traced {modules:?}",
+                        position.0, position.1
+                    );
+                }
+            }
+        }
+    }
+    for (position, reference) in &resolved {
+        if record.traced.contains_key(position) {
+            continue;
+        }
+        if reference.typespec {
+            totals.untraced_typespecs += 1;
+            continue;
+        }
+        totals.untraced += 1;
+        matching = false;
+        if list {
+            let module = &reference.module;
+            println!("UNTRACED {file}:{}:{}: {module:?}", position.0, position.1);
+        }
+    }
+    matching
+}
+
+fn run() -> Result<bool, String> {
+    let mut args = std::env::args().skip(1);
+    let (mut oracle, mut matching_path, mut write_matching, mut list) = (None, None, None, false);
+    let mut corpora = BTreeMap::new();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--oracle" => oracle = Some(value()?),
+            "--matching" => matching_path = Some(value()?),
+            "--write-matching" => write_matching = Some(value()?),
+            "--list" => list = true,
+            _ => {
+                let (name, dir) = arg
+                    .split_once('=')
+                    .ok_or_else(|| format!("expected NAME=DIR, got {arg}"))?;
+                corpora.insert(name.to_owned(), dir.to_owned());
+            }
+        }
+    }
+    let records = read_oracle(&oracle.ok_or("--oracle is required")?)?;
+    let mut totals = Totals::default();
+    let mut matching = BTreeSet::new();
+    for (file, record) in &records {
+        totals.files += 1;
+        if compare(file, record, &source(&corpora, file)?, list, &mut totals) {
+            totals.matching += 1;
+            matching.insert(file.clone());
+        }
+    }
+    let mut ok = totals.wrong == 0;
+    if let Some(path) = matching_path {
+        let expected =
+            std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
+        for file in expected.lines().filter(|line| !line.is_empty()) {
+            if !matching.contains(file) {
+                println!("REGRESSED {file}");
+                ok = false;
+            }
+        }
+    }
+    if let Some(path) = write_matching {
+        let text: String = matching.iter().map(|file| format!("{file}\n")).collect();
+        std::fs::write(&path, text).map_err(|error| format!("{path}: {error}"))?;
+    }
+    let unresolved: usize = totals.unresolved.values().sum();
+    println!(
+        "{} files: {} match, {} unparsed; {} traced references: {} resolved ({} assuming `use` set up no alias), {} wrong, {} where `use` set up an alias, {unresolved} unresolved, {} missing ({} more in templates); untraced: {} in code, {} in typespecs",
+        totals.files,
+        totals.matching,
+        totals.unparsed,
+        totals.references,
+        totals.resolved,
+        totals.assumed,
+        totals.wrong,
+        totals.assumption_failed,
+        totals.missing,
+        totals.missing_in_templates,
+        totals.untraced,
+        totals.untraced_typespecs
+    );
+    for (reason, count) in &totals.unresolved {
+        println!("unresolved {count:5} {reason}");
+    }
+    Ok(ok)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("alias-compare: {error}");
+            ExitCode::from(2)
+        }
+    }
+}

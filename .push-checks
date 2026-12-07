@@ -33,6 +33,7 @@ checks.x86_64-linux.windowsSdk
 checks.x86_64-linux.phoenixBeam
 checks.x86_64-linux.parserOracle
 checks.x86_64-linux.parserComparison
+checks.x86_64-linux.parserAliases
 checks.x86_64-linux.projectLoading
 checks.x86_64-linux.erlangTranslation
 checks.x86_64-linux.erlangNative
@@ -223,6 +224,7 @@ checks.x86_64-linux.preferSafe-windowsSdk
 checks.x86_64-linux.preferSafe-phoenixBeam
 checks.x86_64-linux.preferSafe-parserOracle
 checks.x86_64-linux.preferSafe-parserComparison
+checks.x86_64-linux.preferSafe-parserAliases
 checks.x86_64-linux.preferSafe-projectLoading
 checks.x86_64-linux.preferSafe-erlangTranslation
 checks.x86_64-linux.preferSafe-erlangNative

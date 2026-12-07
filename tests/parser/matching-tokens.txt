@@ -16,6 +16,7 @@ elixir/elixir/lib/base.ex
 elixir/elixir/lib/behaviour.ex
 elixir/elixir/lib/bitwise.ex
 elixir/elixir/lib/calendar.ex
+elixir/elixir/lib/calendar/date.ex
 elixir/elixir/lib/calendar/date_range.ex
 elixir/elixir/lib/calendar/datetime.ex
 elixir/elixir/lib/calendar/duration.ex
@@ -87,6 +88,7 @@ elixir/elixir/lib/path.ex
 elixir/elixir/lib/port.ex
 elixir/elixir/lib/process.ex
 elixir/elixir/lib/protocol.ex
+elixir/elixir/lib/range.ex
 elixir/elixir/lib/record.ex
 elixir/elixir/lib/record/extractor.ex
 elixir/elixir/lib/regex.ex
@@ -115,6 +117,7 @@ elixir/elixir/scripts/docs_config.exs
 elixir/elixir/scripts/elixir_docs.exs
 elixir/elixir/scripts/infer.exs
 elixir/elixir/scripts/mix_docs.exs
+elixir/elixir/test/elixir/access_test.exs
 elixir/elixir/test/elixir/agent_test.exs
 elixir/elixir/test/elixir/application_test.exs
 elixir/elixir/test/elixir/atom_test.exs
@@ -552,6 +555,7 @@ frontend/map_paths.exs
 frontend/native_helper_selection.exs
 frontend/native_helpers/access.ex
 frontend/native_helpers/binary_device.ex
+frontend/native_helpers/calendar_date_range.ex
 frontend/native_helpers/calendar_duration.ex
 frontend/native_helpers/calendar_iso_days.ex
 frontend/native_helpers/calendar_iso_iodata.ex
@@ -630,6 +634,7 @@ frontend/native_helpers/string_edges.ex
 frontend/native_helpers/string_io.ex
 frontend/native_helpers/string_replace.ex
 frontend/native_helpers/string_splitter.ex
+frontend/native_helpers/string_unicode.ex
 frontend/native_helpers/system.ex
 frontend/native_helpers/system_time.ex
 frontend/native_helpers/task.ex
@@ -743,6 +748,7 @@ phoenix/db_connection/lib/db_connection/telemetry_listener.ex
 phoenix/db_connection/lib/db_connection/util.ex
 phoenix/db_connection/lib/db_connection/watcher.ex
 phoenix/db_connection/mix.exs
+phoenix/decimal/lib/decimal.ex
 phoenix/decimal/lib/decimal/context.ex
 phoenix/decimal/lib/decimal/error.ex
 phoenix/decimal/lib/decimal/macros.ex
@@ -1814,6 +1820,7 @@ tests/m3/bound-rescue-division.ex
 tests/m3/bound-rescue-list.ex
 tests/m3/bound-rescue-structural.ex
 tests/m3/captures.ex
+tests/m3/case.ex
 tests/m3/cleanup.ex
 tests/m3/conditionals.ex
 tests/m3/direct-arity.ex
@@ -2357,6 +2364,7 @@ tests/stdlib/prerequisites/standard_input.ex
 tests/stdlib/prerequisites/static_calls.exs
 tests/stdlib/prerequisites/string_bag_distance.ex
 tests/stdlib/prerequisites/string_byte_slice.ex
+tests/stdlib/prerequisites/string_capitalize.ex
 tests/stdlib/prerequisites/string_case_modes.ex
 tests/stdlib/prerequisites/string_character_traits.ex
 tests/stdlib/prerequisites/string_edges.ex
@@ -2383,7 +2391,9 @@ tests/stdlib/prerequisites/unicode_improper_codepoint.ex
 tests/stdlib/prerequisites/unicode_improper_grapheme.ex
 tests/stdlib/prerequisites/unicode_nested_codepoint.ex
 tests/stdlib/prerequisites/unicode_nested_grapheme.ex
+tests/stdlib/prerequisites/unicode_oracle.exs
 tests/stdlib/prerequisites/unicode_rescue.ex
+tests/stdlib/prerequisites/unicode_titlecase.ex
 tests/stdlib/prerequisites/verify_grapheme_data.exs
 tests/stdlib/prerequisites/working_directory.ex
 tests/stdlib/prerequisites/write_file.ex

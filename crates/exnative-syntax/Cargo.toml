@@ -12,5 +12,9 @@ publish = false
 name = "parser-compare"
 path = "src/bin/parser-compare.rs"
 
+[[bin]]
+name = "alias-compare"
+path = "src/bin/alias-compare.rs"
+
 # Its own workspace until the compiler depends on it (see the root Cargo.toml).
 [workspace]

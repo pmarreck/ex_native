@@ -362,9 +362,11 @@ mod tests {
     fn notes_prepend_characters_in_strings() {
         let noted = |source: &str| tokenize_noting_graphemes(source).unwrap().1;
         assert!(!noted("f(\"e\u{301}\")"));
-        // A Prepend character joins the next cluster (even a closing quote,
-        // as in Elixir).
-        assert!(noted("f(\"\u{600}a\")"));
+        // A Prepend character joins the next cluster: before a letter that is
+        // counted, before `#` (or a delimiter) it changes how Elixir reads the
+        // string, which is reported.
+        assert!(!noted("f(\"\u{600}a\")"));
+        assert!(noted("f(\"\u{600}#{x}\")"));
         // A comment moves no column at all.
         assert!(!noted("a # \u{600}\nb"));
     }

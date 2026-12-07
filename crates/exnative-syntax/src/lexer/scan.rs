@@ -175,7 +175,15 @@ impl<'a> Scanner<'a> {
         if string_like && (0..text.len()).any(|index| forbidden(text, index)) {
             return syntax("a forbidden character in a string", line, column);
         }
-        if string_like && text.iter().any(|&c| crate::lexer::grapheme::is_prepend(c)) {
+        // A Prepend character joins the next cluster; before a delimiter, an
+        // escape or an interpolation that changes how Elixir reads the string.
+        let prepend_before_special = (0..text.len()).any(|index| {
+            crate::lexer::grapheme::is_prepend(text[index])
+                && text
+                    .get(index + 1)
+                    .is_none_or(|next| "\"'\\#/|)]}>".contains(*next))
+        });
+        if string_like && prepend_before_special {
             self.graphemes = true;
         }
         Ok(Token {

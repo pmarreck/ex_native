@@ -111,8 +111,10 @@ impl Parser {
             if power <= minimum {
                 return Ok(left);
             }
+            // An operator that can be unary starts a new expression on its line
+            // (`a\n-b` is two expressions), as Elixir's tokenizer keeps the newline.
             if lookahead == 1 && unary(operator).is_some() {
-                return unsupported("operator that may be unary at the start of a line", &token);
+                return Ok(left);
             }
             for _ in 0..=lookahead {
                 self.advance();

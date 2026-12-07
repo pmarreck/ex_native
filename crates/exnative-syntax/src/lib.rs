@@ -5,6 +5,7 @@
 //! pinned Elixir's parser over a corpus; input the parser does not handle yet
 //! is reported as unsupported rather than guessed.
 
+pub mod aliases;
 pub mod diff;
 pub mod etf;
 pub mod frames;
