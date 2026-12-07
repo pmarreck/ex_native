@@ -130,6 +130,13 @@ pub struct Token {
     pub column: usize,
     /// Whether whitespace (not a newline) directly precedes the token.
     pub space_before: bool,
+    /// The index of its first character in the source it was read from.
+    pub start: usize,
+    /// The index after its last character.
+    pub end: usize,
+    /// The line and column after its last character.
+    pub end_line: usize,
+    pub end_column: usize,
 }
 
 /// Splits source into tokens, ending with `Kind::Eof` (for tests).
@@ -149,6 +156,9 @@ pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), Par
         if std::mem::take(&mut scanner.comment) {
             after_comment(&mut tokens);
         }
+        if token.kind == Kind::Do {
+            invalid_do(&tokens, &token)?;
+        }
         let done = token.kind == Kind::Eof;
         if done {
             delimiters.finish()?;
@@ -159,6 +169,30 @@ pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), Par
         if done {
             return Ok((tokens, scanner.graphemes));
         }
+    }
+}
+
+/// Elixir's tokenizer rejects `do` directly after `,` or `;`, a newline
+/// after them included (it joins them), and after `fn`.
+fn invalid_do(tokens: &[Token], token: &Token) -> Result<(), ParseError> {
+    let mut previous = tokens.iter().rev().map(|t| &t.kind);
+    let invalid = match previous.next() {
+        Some(
+            Kind::Comma
+            | Kind::Separator {
+                semicolon: true, ..
+            },
+        ) => true,
+        Some(Kind::Separator { .. }) => previous.next() == Some(&Kind::Comma),
+        Some(Kind::Fn) => true,
+        _ => false,
+    };
+    match invalid {
+        true => Err(ParseError::Syntax(format!(
+            "unexpected reserved word: do at {}:{}",
+            token.line, token.column
+        ))),
+        false => Ok(()),
     }
 }
 

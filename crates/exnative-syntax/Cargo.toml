@@ -30,3 +30,7 @@ path = "src/bin/alias-facts.rs"
 
 # Its own workspace until the compiler depends on it (see the root Cargo.toml).
 [workspace]
+
+[[bin]]
+name = "token-compare"
+path = "src/bin/token-compare.rs"

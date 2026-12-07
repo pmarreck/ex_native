@@ -204,6 +204,10 @@ impl<'a> Scanner<'a> {
             line,
             column,
             space_before,
+            start,
+            end: self.position,
+            end_line: self.line,
+            end_column: self.column,
         })
     }
 
@@ -231,6 +235,14 @@ impl<'a> Scanner<'a> {
         let Some(c) = self.peek(0) else {
             return Ok(Kind::Eof);
         };
+        // A version control conflict marker starting a line.
+        if column == 1 && self.starts_with("<<<<<<<") {
+            return syntax(
+                "found an unexpected version control marker, please resolve the conflicts",
+                line,
+                column,
+            );
+        }
         if let Some(key) = self.special_keyword() {
             return Ok(key);
         }
@@ -289,9 +301,6 @@ impl<'a> Scanner<'a> {
             ':' if self.peek(1).is_some_and(word::starts) => {
                 self.advance();
                 let name = self.word(line, column + 1)?.name;
-                if self.peek(0) == Some(':') && self.peek(1) != Some(':') {
-                    return unsupported("unusual atom", line, column);
-                }
                 Ok(Kind::Atom(name))
             }
             '.' if !self.starts_with("..") => single(Kind::Dot, self),

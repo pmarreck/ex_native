@@ -1,7 +1,8 @@
-//! The entry point matching `Code.string_to_quoted/2`.
+//! The entry point matching `Code.string_to_quoted/2`: the tokenizer, then
+//! the parser on the tables generated from Elixir's grammar (decision 0013).
 
 use crate::term::Term;
-use crate::{lexer, parser};
+use crate::{elixir_tokens, lalr, lexer};
 
 /// The Unicode version of the grapheme rules, which follow pinned OTP.
 pub const UNICODE_VERSION: &str = crate::lexer::UNICODE_VERSION;
@@ -23,8 +24,9 @@ pub struct Options {
 pub enum ParseError {
     /// Input this parser does not handle yet. Never a guess at the result.
     Unsupported(String),
-    /// Input Elixir's grammar rejects. Elixir's message and position are not
-    /// reproduced yet; the text says which rule applies.
+    /// Input Elixir rejects. The text ends with the line and column, or only
+    /// the line, where Elixir reports the error; the message before them is
+    /// not always Elixir's.
     Syntax(String),
 }
 
@@ -36,5 +38,6 @@ pub fn string_to_quoted(source: &str, _file: &str, options: Options) -> Result<T
             "columns after a Prepend character in a string at 1:1".into(),
         ));
     }
-    parser::Parser::new(tokens, options).file()
+    let tokens = elixir_tokens::from_tokens(&tokens, source)?;
+    lalr::parse(tokens, options)
 }

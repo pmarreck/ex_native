@@ -32,6 +32,7 @@
 //! unsupported is counted, and fails only with `--require-accepted` when
 //! Elixir parses it.
 
+use exnative_syntax::corpus::{Corpus, read_bundle};
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
 use exnative_syntax::errors::{elixir_position, our_position};
 use exnative_syntax::parse::{
@@ -40,7 +41,7 @@ use exnative_syntax::parse::{
 };
 use exnative_syntax::term::Term;
 use exnative_syntax::{etf, frames};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
 struct Arguments {
@@ -125,36 +126,6 @@ fn arguments() -> Result<Arguments, String> {
         errors,
         corpora,
     })
-}
-
-/// A corpus's inputs: files under a directory, or a bundle's records.
-enum Corpus {
-    Dir(String),
-    Bundle(HashMap<String, Vec<u8>>),
-}
-
-/// The records of the bundle at `path`, by relative path.
-fn read_bundle(path: &str) -> Result<HashMap<String, Vec<u8>>, String> {
-    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
-    let mut records = HashMap::new();
-    let mut at = 0usize;
-    let field = |at: &mut usize| -> Result<Vec<u8>, String> {
-        let malformed = || format!("{path}: a bundle ends inside a record");
-        let size = bytes.get(*at..*at + 4).ok_or_else(malformed)?;
-        let size = u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize;
-        let value = bytes.get(*at + 4..*at + 4 + size).ok_or_else(malformed)?;
-        *at += 4 + size;
-        Ok(value.to_vec())
-    };
-    while at < bytes.len() {
-        let name = String::from_utf8(field(&mut at)?)
-            .map_err(|_| format!("{path}: a record path that is not UTF-8"))?;
-        let text = field(&mut at)?;
-        if records.insert(name.clone(), text).is_some() {
-            return Err(format!("{path}: {name} appears twice"));
-        }
-    }
-    Ok(records)
 }
 
 fn main() -> ExitCode {
@@ -281,8 +252,10 @@ fn run() -> Result<bool, String> {
                 } else {
                     elsewhere += 1;
                     if args.errors {
-                        let place = |at: Option<(usize, usize)>| {
-                            at.map_or("?".to_owned(), |(line, column)| format!("{line}:{column}"))
+                        let place = |at: Option<(usize, Option<usize>)>| match at {
+                            None => "?".to_owned(),
+                            Some((line, None)) => format!("{line}"),
+                            Some((line, Some(column))) => format!("{line}:{column}"),
                         };
                         eprintln!(
                             "ERROR-PLACE {}: Elixir at {}, the parser reports {reason}",
