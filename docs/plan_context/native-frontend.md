@@ -71,3 +71,17 @@ a warning that names the source line.
 Provenance stays beside the types, not in them. Two identical atoms must have
 equal types so that joins and interning stay simple. The fact table answers
 where an atom was written; the type answers which atoms a value can be.
+
+A prototype of the join (December 6, with the parser that landed in 52e3ec5) ran the current frontend on 60 of
+our test programs and matched the module of each call and struct node in the
+exchange with the parser's fact at the same site: the exchange records a
+remote call at the position of its call, as the compiler's tracer does, and
+the facts record that site. Of the 951 facts that met a node, 902 named the
+same module. The other 49 are rewrites of what was written: 45 of Elixir's
+inline rewrites (`Integer.to_string/1` becomes `:erlang.integer_to_binary/1`,
+`Map.get/2` becomes `:maps.get/2`; `elixir_rewrite.erl` lists them in a
+form a check can read) and 4 of the frontend's lowering of `Enum` calls on
+literal ranges to `Range`. Twenty facts met no node (calls inlined or folded
+away), and most nodes had no fact: operators, imported calls and the bodies of
+macros. The exchange writes call modules without `Elixir.` and struct
+modules with it.
