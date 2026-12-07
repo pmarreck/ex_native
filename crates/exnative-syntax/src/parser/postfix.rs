@@ -42,11 +42,26 @@ impl Parser {
         loop {
             if self.at(&Kind::Dot) {
                 term = self.dot_access(term)?;
-            } else if self.at(&Kind::OpenBracket) && !self.peek().space_before {
+            } else if self.at(&Kind::OpenBracket) && self.bracket_access_ahead(&term) {
                 term = self.bracket_access(term)?;
             } else {
                 return Ok(term);
             }
+        }
+    }
+
+    /// Whether the `[` here indexes `term`: always without a space before
+    /// it; with one, unless a name precedes it (`foo [1]` passes a list) or
+    /// the `end` of a `do` block (Elixir's grammar takes no access there,
+    /// though it does after `fn ... end`).
+    fn bracket_access_ahead(&self, term: &Term) -> bool {
+        if !self.peek().space_before {
+            return true;
+        }
+        match self.previous().kind {
+            Kind::Identifier(_) => false,
+            Kind::End => matches!(term, Term::Tuple(parts) if parts[0] == Term::atom("fn")),
+            _ => true,
         }
     }
 
@@ -97,13 +112,14 @@ impl Parser {
                 );
                 self.call_after_name(callee, &name, true)
             }
-            Kind::OpenParen if !name.space_before => {
+            // Elixir drops spaces after `.`, so `x. (1)` is `x.(1)`.
+            Kind::OpenParen => {
                 let (args, mut meta) = self.call_arguments(&Kind::CloseParen, "`)`", true)?;
                 meta.extend(self.position(&dot));
                 let callee = Term::call(Term::atom("."), self.place(&dot), Term::list(vec![term]));
                 Ok(Term::call(callee, Term::keywords(meta), Term::list(args)))
             }
-            Kind::OpenBrace if !name.space_before => {
+            Kind::OpenBrace => {
                 let (aliases, mut meta) = self.call_arguments(&Kind::CloseBrace, "`}`", false)?;
                 meta.extend(self.position(&dot));
                 let callee = Term::call(

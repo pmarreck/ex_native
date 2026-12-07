@@ -2,7 +2,7 @@
 //!
 //!   parser-compare --frames FILE --set tokens|plain [--matching FILE]
 //!                  [--write-matching FILE] [--context N] [--list-unsupported]
-//!                  NAME=DIR...
+//!                  [--require-accepted] NAME=DIR...
 //!
 //! `--context N` also prints, for each wrong tree, both subtrees N levels
 //! above the first difference, and `--list-unsupported` prints each file the
@@ -13,7 +13,8 @@
 //! a tree for source Elixir rejects or rejects source Elixir parses, or when a
 //! file listed in --matching no longer matches. Source both reject matches
 //! (Elixir's error message is not compared yet). Input the parser reports as
-//! unsupported is counted, never failed.
+//! unsupported is counted, and fails only with `--require-accepted` when
+//! Elixir parses it.
 
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
 use exnative_syntax::parse::{
@@ -32,6 +33,7 @@ struct Arguments {
     write_matching: Option<String>,
     context: Option<usize>,
     list_unsupported: bool,
+    require_accepted: bool,
     corpora: BTreeMap<String, String>,
 }
 
@@ -40,6 +42,7 @@ fn arguments() -> Result<Arguments, String> {
     let (mut frames, mut set, mut matching, mut write_matching) = (None, None, None, None);
     let mut context = None;
     let mut list_unsupported = false;
+    let mut require_accepted = false;
     let mut corpora = BTreeMap::new();
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -49,6 +52,7 @@ fn arguments() -> Result<Arguments, String> {
             "--matching" => matching = Some(value()?),
             "--write-matching" => write_matching = Some(value()?),
             "--list-unsupported" => list_unsupported = true,
+            "--require-accepted" => require_accepted = true,
             "--context" => {
                 let text = value()?;
                 context = Some(
@@ -82,6 +86,7 @@ fn arguments() -> Result<Arguments, String> {
         write_matching,
         context,
         list_unsupported,
+        require_accepted,
         corpora,
     })
 }
@@ -106,6 +111,8 @@ fn run() -> Result<bool, String> {
     let (mut matched, mut unsupported, mut encoder_mismatches, mut wrong) =
         (BTreeSet::new(), 0usize, 0usize, 0usize);
     let mut rejected = 0usize;
+    // Files Elixir parses that the parser reports as unsupported.
+    let mut unparsed = Vec::new();
     for frame in &recorded {
         let expected = etf::decode(&frame.payload).map_err(|error| {
             format!(
@@ -135,6 +142,9 @@ fn run() -> Result<bool, String> {
         let source = std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?;
         let Ok(source) = String::from_utf8(source) else {
             unsupported += 1;
+            if frame.status == 0 {
+                unparsed.push(format!("{}: source that is not UTF-8", frame.name));
+            }
             continue;
         };
         match string_to_quoted(&source, &frame.name, args.options) {
@@ -185,6 +195,9 @@ fn run() -> Result<bool, String> {
             }
             Err(ParseError::Unsupported(reason)) => {
                 unsupported += 1;
+                if frame.status == 0 {
+                    unparsed.push(format!("{}: {reason}", frame.name));
+                }
                 if args.list_unsupported {
                     eprintln!("UNSUPPORTED {}: {reason}", frame.name);
                 }
@@ -203,6 +216,16 @@ fn run() -> Result<bool, String> {
     }
     if encoder_mismatches > 0 || wrong > 0 {
         ok = false;
+    }
+    if args.require_accepted {
+        for file in &unparsed {
+            eprintln!("UNPARSED {file}: Elixir parses it");
+        }
+        println!(
+            "{} files Elixir parses reported unsupported",
+            unparsed.len()
+        );
+        ok &= unparsed.is_empty();
     }
     if let Some(list) = &args.matching {
         let text = std::fs::read_to_string(list).map_err(|error| format!("{list}: {error}"))?;

@@ -62,6 +62,9 @@ impl Parser {
             // `@name` and `@name value`: the call inside `@`, with any `.`
             // access applying to the attribute as a whole.
             Kind::Operator("@") => {
+                // The operand may start the next line, as after any unary
+                // operator.
+                self.skip_newlines();
                 let Kind::Identifier(attribute) = self.peek().kind.clone() else {
                     // `@Alias`, `@{...}`, `@[...]`: `@` applies to the primary
                     // term, which binds tighter than `.` (`@Foo.Bar` is
@@ -139,7 +142,7 @@ impl Parser {
             self.no_do_block -= 1;
             let args = args?;
             // The marker needs a single argument; a `do` block counts as one.
-            let do_block = self.at(&Kind::Do) && self.no_do_block == 0;
+            let do_block = self.do_ahead() && self.no_do_block == 0;
             // Where commas separate siblings, a call without parentheses
             // taking several arguments is ambiguous, and Elixir rejects it;
             // with a `do` block it is a block expression, which is allowed.
@@ -157,6 +160,8 @@ impl Parser {
             let call = Term::call(callee, Term::keywords(call_meta), Term::list(args));
             return self.attach_do_block(call);
         }
+        // Without arguments or parentheses, `do` must follow on the same
+        // line: Elixir's tokenizer marks the name as taking a block only then.
         if self.at(&Kind::Do) && self.no_do_block == 0 {
             let call = Term::call(callee, Term::keywords(name_meta), Term::list(Vec::new()));
             return self.attach_do_block(call);
@@ -259,10 +264,26 @@ impl Parser {
         }
     }
 
+    /// Whether `do` follows, perhaps on the next line: Elixir drops a newline
+    /// before `do`.
+    fn do_ahead(&self) -> bool {
+        self.at(&Kind::Do)
+            || (matches!(
+                self.peek().kind,
+                Kind::Separator {
+                    semicolon: false,
+                    ..
+                }
+            ) && self.peek_at(1).kind == Kind::Do)
+    }
+
     /// Appends `[do: ..., else: ...]` when a `do` block follows.
     fn attach_do_block(&mut self, call: Term) -> Result<Term, ParseError> {
-        if !self.at(&Kind::Do) || self.no_do_block > 0 {
+        if !self.do_ahead() || self.no_do_block > 0 {
             return Ok(call);
+        }
+        if !self.at(&Kind::Do) {
+            self.advance();
         }
         let open = self.advance();
         let mut sections = vec![("do", self.block_body(&open, true)?)];

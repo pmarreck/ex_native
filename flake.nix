@@ -7656,14 +7656,15 @@
         done
       '';
       # The parser on every mutated file, in both option sets: a tree other
-      # than Elixir's, or a tree where Elixir reports an error, fails.
+      # than Elixir's, a tree where Elixir reports an error, or a file Elixir
+      # parses that the parser reports as unsupported fails.
       parserMutations = pkgs.runCommand "exnative-parser-mutations" {
         nativeBuildInputs = [ parserSyntax ];
       } ''
         for seed in 1 2 3 4 5 6; do
           for set in tokens plain; do
             parser-compare --frames ${parserMutationOracle}/seed$seed/oracle/$set.frames \
-              --set "$set" mutated=${parserMutationOracle}/seed$seed/src \
+              --set "$set" --require-accepted mutated=${parserMutationOracle}/seed$seed/src \
               | sed "s/^/seed $seed $set: /" | tee -a "$out"
             test "''${PIPESTATUS[0]}" = 0
           done

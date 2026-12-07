@@ -126,6 +126,11 @@ impl Parser {
         &self.tokens[(self.index + offset).min(self.tokens.len() - 1)]
     }
 
+    /// The token before the current one (the current one at the start).
+    pub fn previous(&self) -> &Token {
+        &self.tokens[self.index.saturating_sub(1)]
+    }
+
     pub fn advance(&mut self) -> Token {
         let token = self.peek().clone();
         if self.index < self.tokens.len() - 1 {

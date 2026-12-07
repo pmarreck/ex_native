@@ -233,6 +233,8 @@ impl Parser {
                 // Like any term, `&1` takes `.` and bracket access (`&1.field`).
                 return self.postfix(capture);
             }
+            // The operand may start the next line (`-\n1`), with no metadata.
+            self.skip_newlines();
             let operand = self.binary_expression(power)?;
             return Ok(Term::call(
                 Term::atom(operator),

@@ -127,7 +127,18 @@ impl Parser {
             before => before,
         };
         let arrow = self.expect(&Kind::Operator("->"), "`->`")?;
-        let after = match self.separator_newlines() {
+        // Newlines directly after the arrow count; after a `;` they do not.
+        // A `;` also ends an empty body, which a newline alone does not.
+        let (after, semicolon) = match self.peek().kind {
+            Kind::Separator {
+                eol,
+                count,
+                semicolon,
+                ..
+            } => (if eol { count } else { 0 }, semicolon),
+            _ => (0, false),
+        };
+        let after = match after {
             0 => before,
             after => after,
         };
@@ -136,9 +147,26 @@ impl Parser {
             self.skip_separators();
             if matches!(
                 self.peek().kind,
-                Kind::End | Kind::BlockKeyword(_) | Kind::Eof | Kind::CloseParen
-            ) || self.clause_ahead()
+                Kind::End | Kind::BlockKeyword(_) | Kind::CloseParen
+            ) && body.is_empty()
             {
+                // `x -> end`: the last clause may have no body, which is nil.
+                body.push(Term::atom("nil"));
+                break;
+            }
+            if matches!(
+                self.peek().kind,
+                Kind::End | Kind::BlockKeyword(_) | Kind::Eof | Kind::CloseParen
+            ) {
+                break;
+            }
+            if self.clause_ahead() {
+                if body.is_empty() && semicolon {
+                    body.push(Term::atom("nil"));
+                } else if body.is_empty() {
+                    // Elixir reads the next line, a clause head, as the body.
+                    return syntax("a clause with no body before another clause", &arrow);
+                }
                 break;
             }
             let expression = self.expression()?;

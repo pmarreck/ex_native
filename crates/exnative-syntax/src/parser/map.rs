@@ -17,7 +17,9 @@ impl Parser {
             return self.map_literal(Some(percent));
         }
         let name = self.struct_name()?;
-        if !self.at(&Kind::OpenBrace) || self.peek().space_before {
+        // The braces may follow after spaces or on a later line.
+        self.skip_newlines();
+        if !self.at(&Kind::OpenBrace) {
             return unsupported("struct without braces", self.peek());
         }
         let map = self.map_literal(None)?;
