@@ -74,14 +74,14 @@ impl Scanner<'_> {
                 }
                 Some('#') if interpolate && self.peek(1) == Some('{') => {
                     if !text.is_empty() {
-                        parts.push(Part::Text(std::mem::take(&mut text)));
+                        parts.push(Part::Text(std::mem::take(&mut text).into_bytes()));
                     }
                     parts.push(self.interpolation(line, column)?);
                 }
                 Some(_) => self.text_cluster(&mut text),
             }
         }
-        let parts = contents(text, parts);
+        let parts = contents(text.into_bytes(), parts);
         let modifiers = self.modifiers();
         let delimiter = open.unwrap().to_string();
         Ok(Kind::Sigil {
@@ -104,7 +104,7 @@ impl Scanner<'_> {
 }
 
 /// The parts inside the sigil's `<<>>`: always at least the text.
-fn contents(text: String, mut parts: Vec<Part>) -> Vec<Part> {
+fn contents(text: Vec<u8>, mut parts: Vec<Part>) -> Vec<Part> {
     // Empty contents are one empty segment, as in Elixir.
     if parts.is_empty() {
         return vec![Part::Text(text)];

@@ -57,11 +57,13 @@ elixir/elixir/lib/io/ansi.ex
 elixir/elixir/lib/io/ansi/docs.ex
 elixir/elixir/lib/io/stream.ex
 elixir/elixir/lib/json.ex
+elixir/elixir/lib/kernel.ex
 elixir/elixir/lib/kernel/cli.ex
 elixir/elixir/lib/kernel/error_handler.ex
 elixir/elixir/lib/kernel/lexical_tracker.ex
 elixir/elixir/lib/kernel/parallel_compiler.ex
 elixir/elixir/lib/kernel/parallel_require.ex
+elixir/elixir/lib/kernel/special_forms.ex
 elixir/elixir/lib/kernel/typespec.ex
 elixir/elixir/lib/kernel/utils.ex
 elixir/elixir/lib/keyword.ex
@@ -75,6 +77,7 @@ elixir/elixir/lib/module.ex
 elixir/elixir/lib/module/behaviour.ex
 elixir/elixir/lib/module/parallel_checker.ex
 elixir/elixir/lib/module/types.ex
+elixir/elixir/lib/module/types/apply.ex
 elixir/elixir/lib/module/types/descr.ex
 elixir/elixir/lib/module/types/expr.ex
 elixir/elixir/lib/module/types/helpers.ex
@@ -126,6 +129,7 @@ elixir/elixir/test/elixir/bitwise_test.exs
 elixir/elixir/test/elixir/calendar/date_range_test.exs
 elixir/elixir/test/elixir/calendar/date_test.exs
 elixir/elixir/test/elixir/calendar/datetime_test.exs
+elixir/elixir/test/elixir/calendar/duration_test.exs
 elixir/elixir/test/elixir/calendar/fakes.exs
 elixir/elixir/test/elixir/calendar/holocene.exs
 elixir/elixir/test/elixir/calendar/iso_test.exs
@@ -216,12 +220,14 @@ elixir/elixir/test/elixir/kernel/lexical_tracker_test.exs
 elixir/elixir/test/elixir/kernel/macros_test.exs
 elixir/elixir/test/elixir/kernel/overridable_test.exs
 elixir/elixir/test/elixir/kernel/parallel_compiler_test.exs
+elixir/elixir/test/elixir/kernel/quote_test.exs
 elixir/elixir/test/elixir/kernel/raise_test.exs
 elixir/elixir/test/elixir/kernel/sigils_test.exs
 elixir/elixir/test/elixir/kernel/special_forms_test.exs
 elixir/elixir/test/elixir/kernel/tracers_test.exs
 elixir/elixir/test/elixir/kernel/warning_test.exs
 elixir/elixir/test/elixir/kernel/with_test.exs
+elixir/elixir/test/elixir/kernel_test.exs
 elixir/elixir/test/elixir/keyword_test.exs
 elixir/elixir/test/elixir/list/chars_test.exs
 elixir/elixir/test/elixir/list_test.exs
@@ -246,15 +252,18 @@ elixir/elixir/test/elixir/protocol/consolidation_test.exs
 elixir/elixir/test/elixir/protocol_test.exs
 elixir/elixir/test/elixir/range_test.exs
 elixir/elixir/test/elixir/record_test.exs
+elixir/elixir/test/elixir/regex_test.exs
 elixir/elixir/test/elixir/registry/duplicate_test.exs
 elixir/elixir/test/elixir/registry/unique_test.exs
 elixir/elixir/test/elixir/registry_test.exs
 elixir/elixir/test/elixir/stream_test.exs
 elixir/elixir/test/elixir/string/chars_test.exs
 elixir/elixir/test/elixir/string_io_test.exs
+elixir/elixir/test/elixir/string_test.exs
 elixir/elixir/test/elixir/supervisor_test.exs
 elixir/elixir/test/elixir/system_test.exs
 elixir/elixir/test/elixir/task/supervisor_test.exs
+elixir/elixir/test/elixir/task_test.exs
 elixir/elixir/test/elixir/test_helper.exs
 elixir/elixir/test/elixir/tuple_test.exs
 elixir/elixir/test/elixir/typespec_test.exs
@@ -263,6 +272,7 @@ elixir/elixir/test/elixir/version_test.exs
 elixir/elixir/unicode/security.ex
 elixir/elixir/unicode/tokenizer.ex
 elixir/elixir/unicode/unicode.ex
+elixir/ex_unit/examples/difference.exs
 elixir/ex_unit/examples/one_of_each.exs
 elixir/ex_unit/lib/ex_unit.ex
 elixir/ex_unit/lib/ex_unit/assertions.ex
@@ -293,6 +303,7 @@ elixir/ex_unit/test/ex_unit/case_template_test.exs
 elixir/ex_unit/test/ex_unit/case_test.exs
 elixir/ex_unit/test/ex_unit/describe_test.exs
 elixir/ex_unit/test/ex_unit/diff_test.exs
+elixir/ex_unit/test/ex_unit/doc_test_test.exs
 elixir/ex_unit/test/ex_unit/failures_manifest_test.exs
 elixir/ex_unit/test/ex_unit/filters_test.exs
 elixir/ex_unit/test/ex_unit/formatter_test.exs
@@ -396,6 +407,7 @@ elixir/mix/lib/mix/tasks/compile.all.ex
 elixir/mix/lib/mix/tasks/compile.app.ex
 elixir/mix/lib/mix/tasks/compile.elixir.ex
 elixir/mix/lib/mix/tasks/compile.erlang.ex
+elixir/mix/lib/mix/tasks/compile.ex
 elixir/mix/lib/mix/tasks/compile.leex.ex
 elixir/mix/lib/mix/tasks/compile.protocols.ex
 elixir/mix/lib/mix/tasks/compile.yecc.ex
@@ -536,6 +548,7 @@ elixir/mix/test/mix/tasks/run_test.exs
 elixir/mix/test/mix/tasks/source_test.exs
 elixir/mix/test/mix/tasks/test_test.exs
 elixir/mix/test/mix/tasks/will_recompile_test.exs
+elixir/mix/test/mix/tasks/xref_test.exs
 elixir/mix/test/mix/umbrella_test.exs
 elixir/mix/test/mix/utils_test.exs
 elixir/mix/test/mix_test.exs
@@ -679,6 +692,7 @@ phoenix/bandit/lib/bandit/compression.ex
 phoenix/bandit/lib/bandit/delegating_handler.ex
 phoenix/bandit/lib/bandit/extractor.ex
 phoenix/bandit/lib/bandit/headers.ex
+phoenix/bandit/lib/bandit/http1/handler.ex
 phoenix/bandit/lib/bandit/http1/socket.ex
 phoenix/bandit/lib/bandit/http2/connection.ex
 phoenix/bandit/lib/bandit/http2/errors.ex
@@ -1058,6 +1072,7 @@ phoenix/phoenix/lib/phoenix/logger.ex
 phoenix/phoenix/lib/phoenix/naming.ex
 phoenix/phoenix/lib/phoenix/param.ex
 phoenix/phoenix/lib/phoenix/presence.ex
+phoenix/phoenix/lib/phoenix/router.ex
 phoenix/phoenix/lib/phoenix/router/console_formatter.ex
 phoenix/phoenix/lib/phoenix/router/helpers.ex
 phoenix/phoenix/lib/phoenix/router/resource.ex

@@ -18,9 +18,15 @@
 //! or a typespec, whose aliases it does not trace) are counted, never failed.
 //! A traced reference inside a template sigil (`~H`, `~L`, `~E`), whose
 //! contents compile to code the resolver does not read yet, is counted apart.
+//!
+//! It also checks the roles the compiler can confirm: an alias the resolver
+//! calls the module of a remote call must be among the modules called at that
+//! call (the compiler traces remote calls at the called name), and the module
+//! of a struct among those expanded at its `%`. A role that names another
+//! module fails; one at a site the compiler did not trace is counted.
 //! `--list` prints each such difference.
 
-use exnative_syntax::aliases::references;
+use exnative_syntax::aliases::{Reference, Role, references};
 use exnative_syntax::parse::{Options, string_to_quoted};
 use exnative_syntax::term::Term;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +37,8 @@ struct Record {
     /// The top-level forms compiled, or `None` for the whole file.
     indices: Option<Vec<usize>>,
     traced: BTreeMap<(usize, usize), BTreeSet<String>>,
+    /// Traced remote calls and struct expansions, by kind and site.
+    sites: BTreeMap<(&'static str, usize, usize), BTreeSet<String>>,
 }
 
 #[derive(Default)]
@@ -48,6 +56,9 @@ struct Totals {
     missing_in_templates: usize,
     untraced: usize,
     untraced_typespecs: usize,
+    roles_confirmed: usize,
+    roles_wrong: usize,
+    roles_untraced: usize,
 }
 
 fn read_oracle(path: &str) -> Result<BTreeMap<String, Record>, String> {
@@ -75,6 +86,24 @@ fn read_oracle(path: &str) -> Result<BTreeMap<String, Record>, String> {
                     .or_default()
                     .traced
                     .entry((number(line_number)?, number(column)?))
+                    .or_default()
+                    .insert((*module).to_owned());
+            }
+            [
+                kind @ ("call" | "struct"),
+                file,
+                line_number,
+                column,
+                module,
+            ] => {
+                let number =
+                    |text: &str| text.parse().map_err(|_| format!("bad position in {line}"));
+                let kind = if *kind == "call" { "call" } else { "struct" };
+                records
+                    .entry((*file).to_owned())
+                    .or_default()
+                    .sites
+                    .entry((kind, number(line_number)?, number(column)?))
                     .or_default()
                     .insert((*module).to_owned());
             }
@@ -164,6 +193,35 @@ fn newlines(term: &Term) -> usize {
     }
 }
 
+/// Checks a Call or Struct role against the sites the compiler traced;
+/// false when the site names other modules.
+fn check_role(file: &str, record: &Record, reference: &Reference, totals: &mut Totals) -> bool {
+    let kind = match reference.role {
+        Role::Call => "call",
+        Role::Struct => "struct",
+        _ => return true,
+    };
+    // A remote type in a typespec is not a call, and is not traced.
+    let (Some((line, column)), Ok(module), false) =
+        (reference.site, &reference.module, reference.typespec)
+    else {
+        return true;
+    };
+    match record.sites.get(&(kind, line, column)) {
+        Some(modules) if modules.contains(module) => totals.roles_confirmed += 1,
+        Some(modules) => {
+            totals.roles_wrong += 1;
+            println!(
+                "WRONG ROLE {file}:{}:{}: {kind} of {module} at {line}:{column}, traced {modules:?}",
+                reference.line, reference.column
+            );
+            return false;
+        }
+        None => totals.roles_untraced += 1,
+    }
+    true
+}
+
 fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Totals) -> bool {
     let options = Options {
         columns: true,
@@ -182,7 +240,9 @@ fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Tot
     };
     let mut resolved = BTreeMap::new();
     for reference in references(&selected(tree, record.indices.as_deref())) {
-        resolved.insert((reference.line, reference.column), reference);
+        if reference.role.traced() {
+            resolved.insert((reference.line, reference.column), reference);
+        }
     }
     let mut matching = true;
     for (position, modules) in &record.traced {
@@ -237,6 +297,11 @@ fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Tot
             }
         }
     }
+    for reference in resolved.values() {
+        if !check_role(file, record, reference, totals) {
+            matching = false;
+        }
+    }
     for (position, reference) in &resolved {
         if record.traced.contains_key(position) {
             continue;
@@ -284,7 +349,7 @@ fn run() -> Result<bool, String> {
             matching.insert(file.clone());
         }
     }
-    let mut ok = totals.wrong == 0;
+    let mut ok = totals.wrong == 0 && totals.roles_wrong == 0;
     if let Some(path) = matching_path {
         let expected =
             std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
@@ -314,6 +379,10 @@ fn run() -> Result<bool, String> {
         totals.missing_in_templates,
         totals.untraced,
         totals.untraced_typespecs
+    );
+    println!(
+        "roles: {} calls and structs confirmed by traced sites, {} naming another module, {} at untraced sites",
+        totals.roles_confirmed, totals.roles_wrong, totals.roles_untraced
     );
     for (reason, count) in &totals.unresolved {
         println!("unresolved {count:5} {reason}");

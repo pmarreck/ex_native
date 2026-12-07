@@ -11,6 +11,7 @@ fn traced(source: &str) -> Vec<(usize, usize, String)> {
     let tree = string_to_quoted(source, "nofile", options).unwrap();
     references(&tree)
         .into_iter()
+        .filter(|r| r.role.traced())
         .map(|r| {
             let module = r.module.unwrap_or_else(|reason| format!("? {reason}"));
             let marks = match (r.typespec, r.assumed) {
@@ -122,4 +123,102 @@ fn reads_bind_quoted_values_where_the_quote_is_written() {
 fn reads_unquote_arguments_unless_quote_disables_unquote() {
     let source = "defmodule I do\n  def a(x), do: quote(do: Kernel.k(unquote(Enum.e(x))))\n  def b(x), do: quote(unquote: false, do: Kernel.k(unquote(List.l(x))))\nend\n";
     assert_eq!(traced(source), vec![(2, 44, "Elixir.Enum".into())]);
+}
+
+/// Each reference as (line, column, role, module).
+fn roles(source: &str, config: bool) -> Vec<(usize, usize, Role, String)> {
+    let options = Options {
+        columns: true,
+        token_metadata: false,
+    };
+    let tree = string_to_quoted(source, "nofile", options).unwrap();
+    let found = if config {
+        config_references(&tree)
+    } else {
+        references(&tree)
+    };
+    found
+        .into_iter()
+        .map(|r| (r.line, r.column, r.role, r.module.unwrap_or_default()))
+        .collect()
+}
+
+#[test]
+fn records_how_each_alias_is_used() {
+    let source = "defmodule App.Worker do\n  use GenServer\n  alias App.Repo\n  import Bitwise\n  @behaviour App.Behaviour\n  def start, do: GenServer.start_link(__MODULE__, %App.State{}, name: App.Name)\n  def via, do: {:via, Registry, {App.Registry, 1}}\n  def global, do: {:global, App.Global}\n  def value, do: Repo\nend\n";
+    let found = roles(source, false);
+    let expect = |line, column, role: Role, module: &str| (line, column, role, module.to_owned());
+    assert_eq!(
+        found,
+        vec![
+            expect(1, 11, Role::Definition, "Elixir.App.Worker"),
+            expect(2, 7, Role::Use, "Elixir.GenServer"),
+            expect(3, 9, Role::Directive, "Elixir.App.Repo"),
+            expect(4, 10, Role::Directive, "Elixir.Bitwise"),
+            expect(5, 14, Role::Behaviour, "Elixir.App.Behaviour"),
+            expect(6, 18, Role::Call, "Elixir.GenServer"),
+            expect(6, 52, Role::Struct, "Elixir.App.State"),
+            expect(6, 71, Role::Name, "Elixir.App.Name"),
+            expect(7, 23, Role::Value, "Elixir.Registry"),
+            expect(7, 34, Role::Name, "Elixir.App.Registry"),
+            expect(8, 29, Role::Name, "Elixir.App.Global"),
+            expect(9, 18, Role::Value, "Elixir.App.Repo"),
+        ]
+    );
+}
+
+#[test]
+fn records_configuration_key_paths() {
+    let source = "import Config\nconfig :app, App.Endpoint, pubsub_server: App.PubSub, render: [layout: {App.Layouts, :app}]\nconfig :app, ecto_repos: [App.Repo]\n";
+    let path = |keys: &[&str]| Role::Config(keys.iter().map(|key| (*key).to_owned()).collect());
+    let found = roles(source, true);
+    assert_eq!(
+        found,
+        vec![
+            (1, 8, Role::Directive, "Elixir.Config".to_owned()),
+            (2, 14, path(&["app"]), "Elixir.App.Endpoint".to_owned()),
+            (
+                2,
+                43,
+                path(&["app", "Elixir.App.Endpoint", "pubsub_server"]),
+                "Elixir.App.PubSub".to_owned()
+            ),
+            (
+                2,
+                73,
+                path(&["app", "Elixir.App.Endpoint", "render", "layout"]),
+                "Elixir.App.Layouts".to_owned()
+            ),
+            (
+                3,
+                27,
+                path(&["app", "ecto_repos"]),
+                "Elixir.App.Repo".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn records_import_targets_as_directives_only() {
+    let source = "defmodule J do\n  import Postgrex.{Messages, BinaryUtils}\n  import Bitwise, only: [band: 2]\nend\n";
+    assert_eq!(
+        roles(source, false),
+        vec![
+            (1, 11, Role::Definition, "Elixir.J".to_owned()),
+            (
+                2,
+                20,
+                Role::Directive,
+                "Elixir.Postgrex.Messages".to_owned()
+            ),
+            (
+                2,
+                30,
+                Role::Directive,
+                "Elixir.Postgrex.BinaryUtils".to_owned()
+            ),
+            (3, 10, Role::Directive, "Elixir.Bitwise".to_owned()),
+        ]
+    );
 }

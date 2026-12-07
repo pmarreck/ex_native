@@ -182,7 +182,8 @@ fn indic(chars: &[char]) -> usize {
 }
 
 /// The number of clusters in `chars`.
-pub fn count(chars: &[char]) -> usize {
+#[cfg(test)]
+fn count(chars: &[char]) -> usize {
     let (mut index, mut clusters) = (0, 0);
     while index < chars.len() {
         index += cluster_len(&chars[index..]);

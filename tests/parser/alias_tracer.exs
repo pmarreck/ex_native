@@ -1,6 +1,7 @@
-# Records each alias reference pinned Elixir's compiler traces while Mix
-# compiles a project and its dependencies, in the format of alias_oracle.exs,
-# for the alias comparison. Mix keeps compiler tracers set before it runs:
+# Records each alias reference, remote call and struct expansion pinned
+# Elixir's compiler traces while Mix compiles a project and its
+# dependencies, in the format of alias_oracle.exs, for the alias comparison.
+# Mix keeps compiler tracers set before it runs:
 #
 #   ALIAS_TRACE_OUT=FILE ALIAS_TRACE_ROOTS="NAME=DIR ..." \
 #     elixir -r alias_tracer.exs -S mix compile
@@ -56,21 +57,22 @@ defmodule AliasTracer do
          name when is_binary(name) <- name(env.file) do
       :ets.insert(@files, {name})
 
-      case event do
-        {:alias_reference, meta, module} ->
-          # Quoted code kept with `location: :keep` carries the position of
-          # the quote, in another file.
-          if meta[:column] && !meta[:file] && !meta[:keep] do
-            :ets.insert(@references, {name, meta[:line], meta[:column], Atom.to_string(module)})
-          end
-
-        _ ->
-          :ok
+      # Quoted code kept with `location: :keep` carries the position of the
+      # quote, in another file.
+      with {kind, meta, module} <- site(event),
+           true <- meta[:column] && !meta[:file] && !meta[:keep] do
+        :ets.insert(@references, {kind, name, meta[:line], meta[:column], Atom.to_string(module)})
       end
     end
 
     :ok
   end
+
+  defp site({:alias_reference, meta, module}), do: {"alias", meta, module}
+  defp site({:remote_function, meta, module, _, _}), do: {"call", meta, module}
+  defp site({:remote_macro, meta, module, _, _}), do: {"call", meta, module}
+  defp site({:struct_expansion, meta, module, _}), do: {"struct", meta, module}
+  defp site(_event), do: nil
 
   defp name(file) when is_binary(file) do
     Enum.find_value(:persistent_term.get(__MODULE__), fn {name, dir} ->
@@ -86,8 +88,8 @@ defmodule AliasTracer do
     compiled = for {name} <- :ets.tab2list(@files), do: Enum.join(["compiled", name, "*"], "\t")
 
     references =
-      for {name, line, column, module} <- :ets.tab2list(@references) |> Enum.uniq(),
-          do: Enum.join(["alias", name, line, column, module], "\t")
+      for {kind, name, line, column, module} <- :ets.tab2list(@references) |> Enum.uniq(),
+          do: Enum.join([kind, name, line, column, module], "\t")
 
     File.write!(out, (compiled ++ references) |> Enum.sort() |> Enum.map(&[&1, "\n"]))
   end

@@ -54,19 +54,6 @@ fn identifier_continue(c: char) -> bool {
 }
 
 impl<'a> Scanner<'a> {
-    /// A scanner over `chars` that starts counting at `line` and `column`.
-    fn at(chars: Vec<char>, line: usize, column: usize) -> Scanner<'static> {
-        Scanner {
-            chars,
-            position: 0,
-            line,
-            column,
-            _source: "",
-            comment: false,
-            graphemes: false,
-        }
-    }
-
     pub fn new(source: &'a str) -> Self {
         Self {
             chars: source.chars().collect(),
@@ -240,7 +227,7 @@ impl<'a> Scanner<'a> {
             {
                 self.advance();
                 let name = self.word();
-                if name.ends_with('@') || self.peek(0) == Some(':') && self.peek(1) != Some(':') {
+                if self.peek(0) == Some(':') && self.peek(1) != Some(':') {
                     return unsupported("unusual atom", line, column);
                 }
                 Ok(Kind::Atom(name))
@@ -283,7 +270,10 @@ impl<'a> Scanner<'a> {
             ':' if self.peek(1) == Some('"') => {
                 self.advance();
                 match self.string(line, column)? {
-                    Kind::String(name) => Ok(Kind::Atom(name)),
+                    Kind::String(name) => match String::from_utf8(name) {
+                        Ok(name) => Ok(Kind::Atom(name)),
+                        Err(_) => unsupported("atom that is not UTF-8", line, column),
+                    },
                     Kind::Interpolated {
                         parts,
                         heredoc: None,

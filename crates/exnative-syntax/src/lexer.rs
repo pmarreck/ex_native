@@ -28,7 +28,8 @@ pub enum Kind {
     Integer(Integer),
     Float(f64),
     /// A double-quoted string without interpolation.
-    String(String),
+    /// A string's bytes: `\xHH` escapes are bytes, as in Elixir.
+    String(Vec<u8>),
     /// A string with `#{...}`; a heredoc has the closing delimiter's indentation.
     Interpolated {
         parts: Vec<Part>,
@@ -83,7 +84,7 @@ pub enum Kind {
 /// (ending with `Kind::Eof`) and the line of its `#`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {
-    Text(String),
+    Text(Vec<u8>),
     /// The tokens of one `#{...}`, with the positions of `#` and `}`.
     Code {
         line: usize,
@@ -270,10 +271,18 @@ mod tests {
 
     #[test]
     fn reports_unsupported_input() {
+        // Identifiers beyond ASCII are not written yet.
         assert!(matches!(
-            tokenize("\"\\xFF\""),
+            tokenize("h\u{e9}llo"),
             Err(ParseError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn reads_byte_escapes_as_bytes() {
+        // `\xFF` is one byte, not a character: Elixir's `<<255>>`.
+        let tokens = tokenize("\"a\\xFF\"").unwrap();
+        assert_eq!(tokens[0].kind, Kind::String(vec![b'a', 0xFF]));
     }
 
     /// The separator between `a` and `b` in `source`.

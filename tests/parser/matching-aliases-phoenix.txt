@@ -24,6 +24,7 @@ phoenix/bandit/lib/bandit/compression.ex
 phoenix/bandit/lib/bandit/delegating_handler.ex
 phoenix/bandit/lib/bandit/extractor.ex
 phoenix/bandit/lib/bandit/headers.ex
+phoenix/bandit/lib/bandit/http1/handler.ex
 phoenix/bandit/lib/bandit/http1/socket.ex
 phoenix/bandit/lib/bandit/http2/connection.ex
 phoenix/bandit/lib/bandit/http2/errors.ex
@@ -345,6 +346,7 @@ phoenix/phoenix/lib/phoenix/logger.ex
 phoenix/phoenix/lib/phoenix/naming.ex
 phoenix/phoenix/lib/phoenix/param.ex
 phoenix/phoenix/lib/phoenix/presence.ex
+phoenix/phoenix/lib/phoenix/router.ex
 phoenix/phoenix/lib/phoenix/router/console_formatter.ex
 phoenix/phoenix/lib/phoenix/router/helpers.ex
 phoenix/phoenix/lib/phoenix/router/resource.ex

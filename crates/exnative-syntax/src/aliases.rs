@@ -7,10 +7,15 @@
 //! directives to itself. Inside `quote` only `unquote` arguments are
 //! references. A macro can set up aliases this walk cannot see: a reference
 //! after `use` that no directive explains is resolved as if the `use` set up
-//! none, and marked as resting on that assumption.
+//! none, and marked as resting on that assumption. Each reference also
+//! records how the alias is used (its `Role`): the facts of the alias fact
+//! table in docs/plan_context/native-frontend.md.
 
 use crate::term::Term;
 use std::collections::HashMap;
+
+mod forms;
+use forms::{config, defimpl, defmodule, directive, imported};
 
 /// An alias written in the source, by the position of its `__aliases__` node.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +30,42 @@ pub struct Reference {
     /// Written in a typespec (`@type`, `@spec`, `@callback` and similar),
     /// whose aliases the compiler resolves the same way but does not trace.
     pub typespec: bool,
+    pub role: Role,
+    /// For a remote call, the position of the call; for a struct, of its `%`.
+    pub site: Option<(usize, usize)>,
+}
+
+/// How an alias is used where it is written.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Role {
+    /// `defmodule` or `defprotocol` defines the module.
+    Definition,
+    /// The module of a remote call.
+    Call,
+    /// The module of a struct, `%Alias{}`.
+    Struct,
+    /// `@behaviour Alias`, or the protocol `defimpl` implements.
+    Behaviour,
+    /// The target of `use`.
+    Use,
+    /// The target of `alias`, `require` or `import`.
+    Directive,
+    /// A registered name: a `name:` or `id:` value, `{:global, Alias}` or
+    /// `{:via, module, {Alias, key}}`.
+    Name,
+    /// A value in configuration, with its key path (`config :app, Key, k: v`
+    /// gives `app`, `Key`, `k`).
+    Config(Vec<String>),
+    /// Any other appearance, such as an argument or a compared value.
+    Value,
+}
+
+impl Role {
+    /// Whether the compiler traces an alias in this role as a reference: it
+    /// does not for a module's name where it is defined or a directive target.
+    pub fn traced(&self) -> bool {
+        !matches!(self, Role::Definition | Role::Directive)
+    }
 }
 
 #[derive(Clone)]
@@ -41,6 +82,9 @@ struct Scope {
     /// A `use` here may have set up aliases this walk cannot see.
     after_use: bool,
     typespec: bool,
+    /// Inside a `config` call of a configuration file: the key path so far.
+    config: Option<Vec<String>>,
+    config_file: bool,
 }
 
 struct Resolved {
@@ -64,6 +108,61 @@ pub fn references(tree: &Term) -> Vec<Reference> {
     walk(tree, &mut Scope::default(), &mut out);
     out
 }
+
+/// The aliases written in a configuration file (`config.exs`, `runtime.exs`),
+/// whose `config` calls give the key paths of their values.
+pub fn config_references(tree: &Term) -> Vec<Reference> {
+    let mut scope = Scope {
+        config_file: true,
+        ..Scope::default()
+    };
+    let mut out = Vec::new();
+    walk(tree, &mut scope, &mut out);
+    out
+}
+
+/// Records an alias node in `role`, or walks any other node.
+fn aliased(
+    node: &Term,
+    role: Role,
+    site: Option<(usize, usize)>,
+    scope: &mut Scope,
+    out: &mut Vec<Reference>,
+) {
+    match call(node) {
+        Some(("__aliases__", meta, segments)) => reference(meta, segments, role, site, scope, out),
+        _ => walk(node, scope, out),
+    }
+}
+
+fn reference(
+    meta: &Term,
+    segments: &[Term],
+    role: Role,
+    site: Option<(usize, usize)>,
+    scope: &mut Scope,
+    out: &mut Vec<Reference>,
+) {
+    if let Some((line, column)) = position(meta) {
+        let resolved = resolve(segments, scope);
+        out.push(Reference {
+            line,
+            column,
+            assumed: resolved.as_ref().is_ok_and(|resolved| resolved.assumed),
+            module: resolved.map(|resolved| resolved.module),
+            typespec: scope.typespec,
+            role,
+            site,
+        });
+    }
+    // A leading expression (`expr.Alias`) may hold aliases itself.
+    if let Some(first @ Term::Tuple(_)) = segments.first() {
+        walk(first, scope, out);
+    }
+}
+
+/// The atom names that make a 2-tuple's alias a registered name.
+const NAME_KEYS: &[&str] = &["name", "id", "global"];
 
 fn call(term: &Term) -> Option<(&str, &Term, &[Term])> {
     match term {
@@ -96,12 +195,30 @@ fn position(meta: &Term) -> Option<(usize, usize)> {
 fn walk(term: &Term, scope: &mut Scope, out: &mut Vec<Reference>) {
     match term {
         Term::List { items, .. } => items.iter().for_each(|item| walk(item, scope, out)),
+        // A keyword pair or a 2-tuple: `name: Alias` and `{:global, Alias}`
+        // name a process; in configuration the key extends the path.
+        Term::Tuple(parts) if parts.len() == 2 => match (&parts[0], &scope.config) {
+            (Term::Atom(key), Some(path)) => {
+                let mut inner = scope.clone();
+                inner.config = Some(path.iter().cloned().chain([key.clone()]).collect());
+                walk(&parts[1], &mut inner, out);
+            }
+            (Term::Atom(key), None) if NAME_KEYS.contains(&key.as_str()) => {
+                aliased(&parts[1], Role::Name, None, scope, out)
+            }
+            _ => parts.iter().for_each(|part| walk(part, scope, out)),
+        },
         Term::Tuple(parts) if parts.len() != 3 => {
             parts.iter().for_each(|part| walk(part, scope, out))
         }
         Term::Tuple(parts) => {
             if let Some((name, meta, args)) = call(term) {
                 return form(name, meta, args, scope, out);
+            }
+            // `Alias.name(args)`: the alias is the module of a remote call.
+            if let Some((".", _, [module, Term::Atom(_)])) = call(&parts[0]) {
+                aliased(module, Role::Call, position(&parts[1]), scope, out);
+                return walk(&parts[2], scope, out);
             }
             // A call through `.` or another tuple: every part may hold aliases.
             parts.iter().for_each(|part| walk(part, scope, out));
@@ -113,31 +230,40 @@ fn walk(term: &Term, scope: &mut Scope, out: &mut Vec<Reference>) {
 fn form(name: &str, meta: &Term, args: &[Term], scope: &mut Scope, out: &mut Vec<Reference>) {
     match (name, args) {
         ("__aliases__", segments) => {
-            if let Some((line, column)) = position(meta) {
-                let resolved = resolve(segments, scope);
-                out.push(Reference {
-                    line,
-                    column,
-                    assumed: resolved.as_ref().is_ok_and(|resolved| resolved.assumed),
-                    module: resolved.map(|resolved| resolved.module),
-                    typespec: scope.typespec,
-                });
+            let role = scope.config.clone().map_or(Role::Value, Role::Config);
+            reference(meta, segments, role, None, scope, out)
+        }
+        ("%", [module, fields]) => {
+            aliased(module, Role::Struct, position(meta), scope, out);
+            walk(fields, scope, out);
+        }
+        ("@", [attribute]) if matches!(call(attribute), Some(("behaviour", _, [_]))) => {
+            if let Some((_, _, [module])) = call(attribute) {
+                aliased(module, Role::Behaviour, None, scope, out);
             }
-            // A leading expression (`expr.Alias`) may hold aliases itself.
-            if let Some(first @ Term::Tuple(_)) = segments.first() {
-                walk(first, scope, out);
-            }
+        }
+        // `{:via, module, {Alias, key}}` names a process through a registry.
+        ("{}", [Term::Atom(via), module, Term::Tuple(pair)]) if via == "via" && pair.len() == 2 => {
+            walk(module, scope, out);
+            aliased(&pair[0], Role::Name, None, scope, out);
+            walk(&pair[1], scope, out);
+        }
+        ("config", [Term::Atom(app), rest @ ..]) if scope.config_file && scope.config.is_none() => {
+            config(app, rest, scope, out)
         }
         ("defmodule" | "defprotocol", [module_name, body]) => {
             defmodule(module_name, body, scope, out)
         }
         ("defimpl", [protocol, rest @ ..]) => defimpl(protocol, rest, scope, out),
-        ("alias", [target, rest @ ..]) => directive(target, rest.first(), true, scope),
-        ("require", [target, rest @ ..]) => directive(target, rest.first(), false, scope),
-        ("import", [_target, rest @ ..]) => rest.iter().for_each(|item| walk(item, scope, out)),
+        ("alias", [target, rest @ ..]) => directive(target, rest.first(), true, scope, out),
+        ("require", [target, rest @ ..]) => directive(target, rest.first(), false, scope, out),
+        ("import", [target, rest @ ..]) => {
+            imported(target, scope, out);
+            rest.iter().for_each(|item| walk(item, scope, out));
+        }
         // The used module is a reference, unlike the target of a directive.
         ("use", [target, rest @ ..]) => {
-            walk(target, scope, out);
+            aliased(target, Role::Use, None, scope, out);
             rest.iter().for_each(|item| walk(item, scope, out));
             scope.after_use = true;
         }
@@ -255,152 +381,6 @@ fn resolve(segments: &[Term], scope: &Scope) -> Result<Resolved, &'static str> {
 
 fn is_module_variable(term: &Term) -> bool {
     matches!(term, Term::Tuple(parts) if parts.len() == 3 && parts[0] == Term::atom("__MODULE__") && matches!(parts[2], Term::Atom(_)))
-}
-
-/// `defmodule Name do ... end` (and `defprotocol`): nested under the current
-/// module when the name is an alias whose first segment is not itself an
-/// alias, which then aliases that first segment in the enclosing scope.
-fn defmodule(name: &Term, body: &Term, scope: &mut Scope, out: &mut Vec<Reference>) {
-    let module = match segments_of(name).and_then(atom_names) {
-        Some(written) if written[0] == "Elixir" || scope.aliases.contains_key(written[0]) => {
-            resolve(segments_of(name).unwrap(), scope)
-                .ok()
-                .map(|resolved| resolved.module)
-        }
-        Some(written) => match &scope.module {
-            Some(outer) => {
-                let module = format!("{outer}.{}", written[0]);
-                let binding = Binding {
-                    module,
-                    assumed: false,
-                };
-                scope.aliases.insert(written[0].to_owned(), binding);
-                Some(format!("{outer}.{}", written.join(".")))
-            }
-            None => Some(format!("Elixir.{}", written.join("."))),
-        },
-        None => {
-            walk(name, scope, out);
-            None
-        }
-    };
-    let mut inner = scope.clone();
-    inner.module = module;
-    walk(body, &mut inner, out);
-}
-
-/// `defimpl Protocol, for: Type do ... end` defines `Protocol.Type` (with the
-/// current module for a missing `for:`), not nested and setting up no alias.
-/// Its options are read in the enclosing scope, its body in the new module.
-fn defimpl(protocol: &Term, rest: &[Term], scope: &mut Scope, out: &mut Vec<Reference>) {
-    walk(protocol, scope, out);
-    let named = |term: &Term| {
-        let resolved = resolve(segments_of(term)?, scope).ok()?;
-        Some(resolved.module)
-    };
-    let implementor = match rest.iter().find_map(|arg| keyword(arg, "for")) {
-        Some(target) => named(target),
-        None => scope.module.clone(),
-    };
-    let module = named(protocol)
-        .zip(implementor)
-        .map(|(protocol, implementor)| {
-            let suffix = implementor.strip_prefix("Elixir.").unwrap_or(&implementor);
-            format!("{protocol}.{suffix}")
-        });
-    let mut inner = scope.clone();
-    inner.module = module;
-    for arg in rest {
-        let Term::List { items, .. } = arg else {
-            walk(arg, scope, out);
-            continue;
-        };
-        for item in items {
-            match item {
-                Term::Tuple(pair) if pair.len() == 2 && pair[0] == Term::atom("do") => {
-                    walk(&pair[1], &mut inner.clone(), out)
-                }
-                other => walk(other, scope, out),
-            }
-        }
-    }
-}
-
-/// `alias Target`, `alias Target, as: Name`, `alias Base.{A, B}`, and
-/// `require Target, as: Name`. The targets are not references.
-fn directive(target: &Term, options: Option<&Term>, alias: bool, scope: &mut Scope) {
-    // The options (`as:`, `warn:`) are names and flags, not references.
-    let named = options.and_then(|options| keyword(options, "as"));
-    // `Base.{A, B}`: one alias per item, each by its last segment.
-    if let Some(("{}", _, items)) = target_call(target) {
-        let base = dot_base(target);
-        for item in items {
-            if let (Some(base), Some(item)) = (base, segments_of(item)) {
-                let mut segments = base.to_vec();
-                segments.extend_from_slice(item);
-                bind(&segments, None, scope);
-            }
-        }
-        return;
-    }
-    let segments = match segments_of(target) {
-        Some(segments) => segments.to_vec(),
-        None if matches!(call(target), Some(("__MODULE__", _, _)))
-            || is_module_variable(target) =>
-        {
-            vec![target.clone()]
-        }
-        None => return,
-    };
-    if alias || named.is_some() {
-        bind(&segments, named, scope);
-    }
-}
-
-fn target_call(target: &Term) -> Option<(&str, &Term, &[Term])> {
-    let Term::Tuple(parts) = target else {
-        return None;
-    };
-    if parts.len() != 3 {
-        return None;
-    }
-    let Some((".", _, dot_args)) = call(&parts[0]) else {
-        return None;
-    };
-    let Term::List { items, .. } = &parts[2] else {
-        return None;
-    };
-    match dot_args {
-        [_, Term::Atom(name)] if name == "{}" => Some(("{}", &parts[1], items)),
-        _ => None,
-    }
-}
-
-fn dot_base(target: &Term) -> Option<&[Term]> {
-    let Term::Tuple(parts) = target else {
-        return None;
-    };
-    let (_, _, dot_args) = call(&parts[0])?;
-    segments_of(dot_args.first()?)
-}
-
-fn bind(segments: &[Term], named: Option<&Term>, scope: &mut Scope) {
-    let Ok(resolved) = resolve(segments, scope) else {
-        return;
-    };
-    let name = match named.and_then(segments_of).and_then(atom_names) {
-        Some(written) if written.len() == 1 => written[0].to_owned(),
-        Some(_) => return,
-        None => match resolved.module.rsplit_once('.') {
-            Some((_, last)) => last.to_owned(),
-            None => return,
-        },
-    };
-    let binding = Binding {
-        module: resolved.module,
-        assumed: resolved.assumed,
-    };
-    scope.aliases.insert(name, binding);
 }
 
 #[cfg(test)]

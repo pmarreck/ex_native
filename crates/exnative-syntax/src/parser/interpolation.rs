@@ -131,7 +131,7 @@ impl Parser {
         let mut items = Vec::new();
         for part in parts {
             match part {
-                Part::Text(text) => items.push(Term::Binary(text.into_bytes())),
+                Part::Text(text) => items.push(Term::Binary(text.clone())),
                 Part::Code {
                     line,
                     column,

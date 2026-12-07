@@ -69,7 +69,19 @@ impl Parser {
                 );
                 self.call_after_name(callee, &name, true)
             }
-            Kind::Identifier(function) | Kind::String(function) => {
+            Kind::String(bytes) => {
+                // `Mod."name"(...)`: a quoted function name, which must be text.
+                let Ok(function) = String::from_utf8(bytes) else {
+                    return unsupported("quoted function name that is not UTF-8", &name);
+                };
+                let callee = Term::call(
+                    Term::atom("."),
+                    self.place(&dot),
+                    Term::list(vec![term, Term::Atom(function)]),
+                );
+                self.call_after_name(callee, &name, true)
+            }
+            Kind::Identifier(function) => {
                 let callee = Term::call(
                     Term::atom("."),
                     self.place(&dot),

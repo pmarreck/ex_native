@@ -19,6 +19,8 @@
 #
 #   compiled PATH INDEX,...        the top-level forms compiled
 #   alias PATH LINE COLUMN MODULE  a traced reference (meta with a column)
+#   call PATH LINE COLUMN MODULE   a remote call, at the called name
+#   struct PATH LINE COLUMN MODULE a struct expansion, at its `%`
 #   skipped PATH REASON
 
 defmodule AliasOracle do
@@ -52,15 +54,21 @@ defmodule AliasOracle do
     |> Enum.sort()
   end
 
-  def trace({:alias_reference, meta, module}, env) do
-    if env.file == :persistent_term.get(@table) and meta[:column] && !meta[:file] && !meta[:keep] do
-      :ets.insert(@table, {{meta[:line], meta[:column]}, module})
+  def trace(event, env) do
+    with {kind, meta, module} <- site(event),
+         true <- env.file == :persistent_term.get(@table),
+         true <- meta[:column] && !meta[:file] && !meta[:keep] do
+      :ets.insert(@table, {{kind, meta[:line], meta[:column]}, module})
     end
 
     :ok
   end
 
-  def trace(_event, _env), do: :ok
+  defp site({:alias_reference, meta, module}), do: {"alias", meta, module}
+  defp site({:remote_function, meta, module, _, _}), do: {"call", meta, module}
+  defp site({:remote_macro, meta, module, _, _}), do: {"call", meta, module}
+  defp site({:struct_expansion, meta, module, _}), do: {"struct", meta, module}
+  defp site(_event), do: nil
 
   defp record(corpus, root, relative) do
     name = Path.join(corpus, relative)
@@ -70,8 +78,8 @@ defmodule AliasOracle do
          indices = selected(quoted),
          :ok <- compile(quoted, indices, file) do
       aliases =
-        for {{line, column}, module} <- :ets.tab2list(@table) |> Enum.uniq() do
-          Enum.join(["alias", name, line, column, inspect_module(module)], "\t")
+        for {{kind, line, column}, module} <- :ets.tab2list(@table) |> Enum.uniq() do
+          Enum.join([kind, name, line, column, inspect_module(module)], "\t")
         end
 
       [Enum.join(["compiled", name, Enum.join(indices, ",")], "\t") | aliases]

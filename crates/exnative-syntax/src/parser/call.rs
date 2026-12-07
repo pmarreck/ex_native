@@ -12,7 +12,7 @@ impl Parser {
         Ok(match token.kind.clone() {
             Kind::Integer(value) => Term::Integer(value),
             Kind::Float(value) => Term::Float(value),
-            Kind::String(text) => Term::Binary(text.into_bytes()),
+            Kind::String(text) => Term::Binary(text),
             Kind::Atom(name) => Term::Atom(name),
             Kind::True => Term::atom("true"),
             Kind::False => Term::atom("false"),
@@ -50,10 +50,18 @@ impl Parser {
             // `@name` and `@name value`: the call inside `@`, with any `.`
             // access applying to the attribute as a whole.
             Kind::Operator("@") => {
-                let name = self.advance();
-                let Kind::Identifier(attribute) = name.kind.clone() else {
-                    return unsupported("module attribute name", &name);
+                let Kind::Identifier(attribute) = self.peek().kind.clone() else {
+                    // `@Alias`, `@{...}`, `@[...]`: `@` applies to the primary
+                    // term, which binds tighter than `.` (`@Foo.Bar` is
+                    // `(@Foo).Bar`).
+                    let operand = self.primary()?;
+                    return Ok(Term::call(
+                        Term::atom("@"),
+                        self.place(&token),
+                        Term::list(vec![operand]),
+                    ));
                 };
+                let name = self.advance();
                 let call = self.call_after_name(Term::Atom(attribute), &name, false)?;
                 Term::call(Term::atom("@"), self.place(&token), Term::list(vec![call]))
             }
@@ -183,7 +191,8 @@ impl Parser {
             }
             // `not in` is one operator, which never starts an argument.
             Kind::Operator("not") => self.peek_at(1).kind != Kind::Operator("in"),
-            Kind::Operator("!" | "@") => true,
+            // Operators that can only be unary: `assert ^x = y`, `@f &g/1`.
+            Kind::Operator("!" | "@" | "^" | "&") => true,
             _ => false,
         }
     }
