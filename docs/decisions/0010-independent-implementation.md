@@ -58,7 +58,10 @@ is replaced:
   tokenizer and parser source may also serve as a specification: establish
   what each piece is trying to do, then rebuild that intent in Rust rather
   than translating its logic. The fixtures and expected results of Elixir's
-  parser tests are a specification too.
+  parser tests are a specification too. The parser's automaton may be
+  derived mechanically from the productions and precedence table of
+  Elixir's grammar, which are a specification and not code
+  ([decision 0013](0013-grammar-derived-parser-tables.md)).
 - **Dead code stays out.** Reachability decides what is compiled, as now,
   so a program carries only the library code it can call.
 - **Shared libraries were considered and rejected.** A prebuilt
