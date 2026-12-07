@@ -7575,14 +7575,17 @@
         '';
       };
       # The parser against the oracle: the encoder reproduces every recorded
-      # tree, every tree the parser returns equals Elixir's, and the files
-      # listed in tests/parser/matching-SET.txt keep matching.
+      # tree, every tree the parser returns equals Elixir's, the files listed
+      # in tests/parser/matching-SET.txt keep matching, and those in
+      # tests/parser/placed-SET.txt keep being rejected at Elixir's line and
+      # column.
       parserComparison = pkgs.runCommand "exnative-parser-comparison" {
         nativeBuildInputs = [ parserSyntax ];
       } ''
         for set in tokens plain; do
           parser-compare --frames ${parserOracle}/$set.frames --set "$set" \
             --matching ${./tests/parser}/matching-$set.txt --require-accepted \
+            --placed ${./tests/parser}/placed-$set.txt --errors \
             elixir=${elixir.src}/lib \
             frontend=${parserCorpusFrontend} \
             phoenix=${phoenixAcceptance.dependencies} \
@@ -7770,19 +7773,32 @@
       # The parser on every enumerated input, in both option sets: a tree
       # other than Elixir's, a tree where Elixir reports an error, a file
       # Elixir parses that the parser reports as unsupported, or a crash
-      # fails.
+      # fails, and so do fewer inputs rejected at Elixir's line and column
+      # than tests/parser/enumeration-placed.txt records for the run, which
+      # must name every run in both option sets and nothing else.
       parserEnumeration = pkgs.runCommand "exnative-parser-enumeration" {
         nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
         LANG = "C.UTF-8";
       } ''
         ${parserEnumerationGenerate}
+        floors=${./tests/parser/enumeration-placed.txt}
+        if test "$(grep -c . "$floors")" != "$((2 * ''${#runs[@]}))"; then
+          echo "parser enumeration: $floors must hold one floor per run and option set" >&2
+          exit 1
+        fi
         for spec in "''${runs[@]}"; do
           read -r -a args <<< "$spec"
           run=''${args[0]}
           generate "''${args[@]}"
           for set in tokens plain; do
+            floor=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$floors")
+            if test -z "$floor"; then
+              echo "parser enumeration: no floor for $run $set in $floors" >&2
+              exit 1
+            fi
             parser-compare --frames ${parserEnumerationOracle}/$run/$set.frames \
-              --set "$set" --require-accepted enum="$TMPDIR/$run.bundle" \
+              --set "$set" --require-accepted --errors --placed-at-least "$floor" \
+              enum="$TMPDIR/$run.bundle" \
               | sed "s/^/$run $set: /" | tee -a "$out"
             test "''${PIPESTATUS[0]}" = 0
           done

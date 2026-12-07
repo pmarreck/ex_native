@@ -7,6 +7,7 @@
 
 pub mod aliases;
 pub mod diff;
+pub mod errors;
 pub mod etf;
 pub mod frames;
 mod lexer;

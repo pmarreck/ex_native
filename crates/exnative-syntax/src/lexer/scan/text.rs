@@ -99,7 +99,9 @@ impl Scanner<'_> {
         self.advance();
         self.advance();
         let mut tokens = Vec::new();
-        let mut depth = 0usize;
+        // Elixir tokenizes the code with no openers, and the first `}`
+        // closing nothing ends it; other delimiter errors stand.
+        let mut delimiters = crate::lexer::Delimiters::default();
         loop {
             let token = self.next_token()?;
             if std::mem::take(&mut self.comment) {
@@ -107,8 +109,7 @@ impl Scanner<'_> {
             }
             match token.kind {
                 Kind::Eof => return unsupported("unterminated interpolation", line, column),
-                Kind::OpenBrace => depth += 1,
-                Kind::CloseBrace if depth == 0 => {
+                Kind::CloseBrace if delimiters.is_empty() => {
                     let (close_line, close_column) = (token.line, token.column);
                     tokens.push(crate::lexer::Token {
                         kind: Kind::Eof,
@@ -122,8 +123,7 @@ impl Scanner<'_> {
                         tokens,
                     });
                 }
-                Kind::CloseBrace => depth -= 1,
-                _ => {}
+                _ => delimiters.check(&token, tokens.last())?,
             }
             push(&mut tokens, token)?;
         }
