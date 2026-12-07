@@ -104,7 +104,7 @@ impl Analyzer<'_> {
             self.shapes.list(Some(argument))
         });
         let result = if values.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union(values)
         };
@@ -301,9 +301,9 @@ impl Analyzer<'_> {
                         Some(Shape::Map(entries, _)) => *entries,
                         Some(Shape::Struct { fields, .. }) => {
                             let mut values: Vec<_> = fields.iter().map(|(_, ty)| *ty).collect();
-                            values.push(Type::Atom);
+                            values.push(Type::ATOM);
                             let value = self.shapes.union(values);
-                            Some((Type::Atom, value))
+                            Some((Type::ATOM, value))
                         }
                         _ => {
                             return Err(self.reject(
@@ -338,18 +338,18 @@ impl Analyzer<'_> {
                         .map(|(_, value)| *value)
                         .collect();
                     if values.is_empty() {
-                        Type::Atom
+                        Type::ATOM
                     } else {
                         let value = self.shapes.union(values);
                         let found = self.shapes.tuple(vec![value, map.ty]);
-                        self.shapes.union([found, Type::Atom])
+                        self.shapes.union([found, Type::ATOM])
                     }
                 }
             }
             MapsOperation::RemoveStructTag => {
                 let layouts = struct_fields.expect("validated struct layouts");
                 let values: Vec<_> = layouts.iter().flatten().map(|&(_, ty)| ty).collect();
-                let entries = (!values.is_empty()).then(|| (Type::Atom, self.shapes.union(values)));
+                let entries = (!values.is_empty()).then(|| (Type::ATOM, self.shapes.union(values)));
                 let known = if let [fields] = layouts.as_slice() {
                     Some(fields.iter().cloned().collect())
                 } else {

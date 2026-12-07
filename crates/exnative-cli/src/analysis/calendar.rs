@@ -105,7 +105,7 @@ impl Analyzer<'_> {
         let name = callback.name();
         let arity = operands.len() - 1;
         let receiver = &operands[0];
-        if receiver.ty != Type::Atom {
+        if !receiver.ty.is_atom() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "the calendar callback receiver must be a module atom",

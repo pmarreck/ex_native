@@ -9,7 +9,7 @@ pub(super) fn function(ty: Type) -> String {
     match ty {
         Type::Integer => "inspect_integer".into(),
         Type::Float => "inspect_float_value".into(),
-        Type::Atom => "inspect_atom_term".into(),
+        Type::Atom(_) => "inspect_atom_term".into(),
         Type::Binary => "inspect_binary_value".into(),
         Type::Bitstring => "inspect_bitstring_value".into(),
         Type::BinaryList => "inspect_binary_list".into(),
@@ -186,7 +186,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             use std::io::Write as _;
             write!(out.text, "{value}").unwrap();
         });"#.into(),
-        Type::Atom => r#"let color = match *value {
+        Type::Atom(_) => r#"let color = match *value {
             "true" | "false" => InspectColor::Boolean,
             "nil" => InspectColor::Nil,
             _ => InspectColor::Atom,
@@ -390,12 +390,13 @@ fn version(
     let build_present = if representation
         .shapes
         .alternatives(&build_type)
-        .contains(&Type::Atom)
+        .iter()
+        .any(|member| member.is_atom())
     {
         let atom = typed_operand(
             &format!("&value.{build}"),
             build_type,
-            Type::Atom,
+            Type::ATOM,
             representation,
         );
         format!("!({atom}).is_some_and(|atom| *atom == \"nil\")")
@@ -483,7 +484,7 @@ fn regex(
 
 fn regex_option(ty: Type, value: &str, representation: Representation<'_>) -> String {
     match representation.shapes.get(ty) {
-        None if ty == Type::Atom => format!("RegexInspectOption::Atom(*{value})"),
+        None if ty.is_atom() => format!("RegexInspectOption::Atom(*{value})"),
         Some(Shape::Union(options)) => {
             let Type::Shape(id) = ty else { unreachable!() };
             let mut output = format!("match {value} {{ ");
@@ -500,19 +501,20 @@ fn regex_option(ty: Type, value: &str, representation: Representation<'_>) -> St
                     representation
                         .shapes
                         .alternatives(field)
-                        .contains(&Type::Atom)
+                        .iter()
+                        .any(|member| member.is_atom())
                 }) =>
         {
             let first = typed_operand(
                 &format!("&{value}.0"),
                 fields[0],
-                Type::Atom,
+                Type::ATOM,
                 representation,
             );
             let second = typed_operand(
                 &format!("&{value}.1"),
                 fields[1],
-                Type::Atom,
+                Type::ATOM,
                 representation,
             );
             format!(
@@ -535,9 +537,10 @@ fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> Stri
     let (keyword, render) = if representation
         .shapes
         .alternatives(&key)
-        .contains(&Type::Atom)
+        .iter()
+        .any(|member| member.is_atom())
     {
-        let atom = typed_operand("key", key, Type::Atom, representation);
+        let atom = typed_operand("key", key, Type::ATOM, representation);
         (
             format!(
                 "let keywords = entries.iter().all(|(key, _)| ({atom}).is_some_and(|atom| !atom.starts_with(\"Elixir.\")));"
@@ -615,7 +618,7 @@ fn char_code(ty: Type, name: &str, representation: Representation<'_>) -> Option
 
 pub(super) fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<String> {
     match shapes.get(ty) {
-        Some(Shape::Tuple(fields)) if let [Type::Atom, value] = fields.as_slice() => {
+        Some(Shape::Tuple(fields)) if let [Type::Atom(_), value] = fields.as_slice() => {
             Some(if render {
                 let nested = function(*value);
                 format!("out.keyword(item.0); {nested}(out, &item.1);")
@@ -628,7 +631,7 @@ pub(super) fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<St
         Some(Shape::Tuple(fields))
             if let [key @ Type::Shape(id), value] = fields.as_slice()
                 && let Some(Shape::Union(keys)) = shapes.get(*key)
-                && let Some(index) = keys.iter().position(|&key| key == Type::Atom) =>
+                && let Some(index) = keys.iter().position(|&key| key.is_atom()) =>
         {
             Some(if render {
                 let nested = function(*value);

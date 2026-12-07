@@ -69,7 +69,7 @@ impl IterationSource {
             Some(body) => TypedExpr {
                 id: id.clone(),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::ForLoop {
                     source: Box::new(self.source),
                     domain,
@@ -88,7 +88,7 @@ impl IterationSource {
                     body = TypedExpr {
                         id: format!("{scope}.success"),
                         span: span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::Block(vec![body, discard(success)]),
                     };
                 }
@@ -182,7 +182,7 @@ impl Analyzer<'_> {
             })?;
         let result = match operation {
             StreamOperation::Take => self.shapes.list(Some(state)),
-            StreamOperation::Fetch => self.shapes.tuple(vec![Type::Atom, state]),
+            StreamOperation::Fetch => self.shapes.tuple(vec![Type::ATOM, state]),
         };
         self.record_capability("stream-consumption", Adapter::StreamIterate.name());
         Ok((
@@ -280,17 +280,17 @@ impl Analyzer<'_> {
         })?;
         let after = match after {
             Some(after) => self.call_stream_field(&stream, 2, after, Some(state), span)?,
-            None => stage("cleanup", Type::Atom, ExprKind::Atom("nil".into())),
+            None => stage("cleanup", Type::ATOM, ExprKind::Atom("nil".into())),
         };
         let (_, element) = layout(self, &next)?;
         let hit = if operation == StreamOperation::Fetch {
-            element.map(|element| self.shapes.tuple(vec![Type::Atom, element]))
+            element.map(|element| self.shapes.tuple(vec![Type::ATOM, element]))
         } else {
             None
         };
         let ty = match operation {
             StreamOperation::Take => self.shapes.list(element),
-            StreamOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),
+            StreamOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::ATOM])),
         };
         self.record_capability("resource-consumption", name);
         Ok((
@@ -349,7 +349,7 @@ impl Analyzer<'_> {
             };
             states.push(*state);
             for &ty in self.shapes.alternatives(batch) {
-                if ty != Type::Atom {
+                if !ty.is_atom() {
                     let Some(element) = self.shapes.list_element(ty) else {
                         return Err(invalid());
                     };
@@ -395,8 +395,8 @@ impl Analyzer<'_> {
         };
         let list = self.shapes.list(element);
         let result = match operation {
-            ListPredicate::FindIndex if element.is_none() => Type::Atom,
-            ListPredicate::FindIndex => self.shapes.union([Type::Integer, Type::Atom]),
+            ListPredicate::FindIndex if element.is_none() => Type::ATOM,
+            ListPredicate::FindIndex => self.shapes.union([Type::Integer, Type::ATOM]),
             ListPredicate::SplitWith => self.shapes.tuple(vec![list, list]),
         };
         let body = if let Some(element) = element {
@@ -500,7 +500,7 @@ impl Analyzer<'_> {
         }
         let (projected, domain, element) =
             self.iteration_source(source, source_reference, ReductionConsumer::Ordinary)?;
-        let ok = || local("ok", Type::Atom, ExprKind::Atom("ok".into()));
+        let ok = || local("ok", Type::ATOM, ExprKind::Atom("ok".into()));
         let body = if let Some(element) = element {
             let receiver = reference(callee_index, "function", callee.ty);
             let item = |label, preserve| {
@@ -556,7 +556,7 @@ impl Analyzer<'_> {
                     );
                     local(
                         "nested-yield",
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::ForYield {
                             value: Box::new(item),
                             unique: false,
@@ -573,7 +573,7 @@ impl Analyzer<'_> {
                 let collected = Some(value.ty);
                 let yielded = local(
                     "yield",
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ForYield {
                         value: Box::new(value),
                         unique: false,
@@ -582,7 +582,7 @@ impl Analyzer<'_> {
                 let step = if let Some(condition) = condition {
                     local(
                         "filter",
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::ForFilter {
                             condition: Box::new(condition),
                             body: Box::new(yielded),
@@ -595,7 +595,7 @@ impl Analyzer<'_> {
             };
             let loop_body = projected.traverse(domain, Some(step));
             if each {
-                local("result", Type::Atom, ExprKind::Block(vec![loop_body, ok()]))
+                local("result", Type::ATOM, ExprKind::Block(vec![loop_body, ok()]))
             } else {
                 let (ty, collection) = if map {
                     self.map_collection(None, mapped, span)?
@@ -767,7 +767,7 @@ impl Analyzer<'_> {
             }
             let step = local(
                 "step",
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::ForUpdate {
                     value: Box::new(value),
                     destination: ty,
@@ -930,7 +930,7 @@ impl Analyzer<'_> {
                         preserve: false,
                     },
                 );
-                local("yield", Type::Atom, ExprKind::ForTakeItem(Box::new(item)))
+                local("yield", Type::ATOM, ExprKind::ForTakeItem(Box::new(item)))
             });
             let items = self.shapes.list(element);
             self.finish_enumerable_reduction(&mut projected, ReductionResult::Take(items))?;
@@ -1209,14 +1209,14 @@ impl Analyzer<'_> {
         );
         let zero = local(
             "zero",
-            Type::Atom,
+            Type::ATOM,
             ExprKind::Compare(
                 Comparison::ExactEqual,
                 Box::new(size_ref()),
                 Box::new(integer("zero_value", 0)),
             ),
         );
-        let otherwise = local("otherwise", Type::Atom, ExprKind::Atom("true".into()));
+        let otherwise = local("otherwise", Type::ATOM, ExprKind::Atom("true".into()));
         let body = local(
             "select",
             self.shapes.union([empty.ty, result.ty]),
@@ -1491,9 +1491,9 @@ impl Analyzer<'_> {
                 analyzer.invoke_values(&origin.id, &origin.span, callee, vec![state, command])?;
             Ok::<_, Diagnostic>(local(label, ty, kind))
         };
-        let atom = |value: &str| local(value, Type::Atom, ExprKind::Atom(value.to_owned()));
+        let atom = |value: &str| local(value, Type::ATOM, ExprKind::Atom(value.to_owned()));
         let (accumulator, append) = if let Some(element) = element {
-            let command_type = self.shapes.tuple(vec![Type::Atom, element]);
+            let command_type = self.shapes.tuple(vec![Type::ATOM, element]);
             let (accumulator, append) = self.stable_accumulator(
                 initial,
                 &origin.span,
@@ -1651,7 +1651,7 @@ impl Analyzer<'_> {
         );
         let body = local(
             "yield",
-            Type::Atom,
+            Type::ATOM,
             ExprKind::ForYield {
                 value: Box::new(item),
                 unique: false,
@@ -1659,7 +1659,7 @@ impl Analyzer<'_> {
         );
         let body = local(
             "map-pairs",
-            Type::Atom,
+            Type::ATOM,
             ExprKind::ForLoop {
                 source: Box::new(list),
                 domain: ForDomain::List(domain),
@@ -2087,7 +2087,7 @@ impl Analyzer<'_> {
             let pairs = if mixed {
                 let tagged =
                     tuple_pair_layouts(&self.shapes, prepared.ty).ok_or_else(|| invalid(self))?;
-                if tagged.iter().any(|(policy, _)| *policy != Type::Atom) {
+                if tagged.iter().any(|(policy, _)| !policy.is_atom()) {
                     return Err(invalid(self));
                 }
                 self.shapes.union(tagged.into_iter().map(|(_, pair)| pair))
@@ -2130,7 +2130,7 @@ impl Analyzer<'_> {
                 let (ty, kind) = self.invoke_values(&id, &span, callee, Vec::new())?;
                 let call = TypedExpr { id, span, ty, kind };
                 Ok::<_, Diagnostic>(if mixed {
-                    self.enumerable_completion(field(0, Type::Atom), policy, call)
+                    self.enumerable_completion(field(0, Type::ATOM), policy, call)
                 } else {
                     call
                 })
@@ -2197,14 +2197,14 @@ impl Analyzer<'_> {
         };
         let result = match result {
             ReductionResult::Done(accumulator) => {
-                let done = expression("done", Type::Atom, ExprKind::Atom("done".into()));
+                let done = expression("done", Type::ATOM, ExprKind::Atom("done".into()));
                 let value = expression("accumulator", accumulator, ExprKind::ForAccumulator);
-                let ty = self.shapes.tuple(vec![Type::Atom, accumulator]);
+                let ty = self.shapes.tuple(vec![Type::ATOM, accumulator]);
                 expression("tuple", ty, ExprKind::Tuple(vec![done, value]))
             }
             ReductionResult::Take(items) => {
                 let accumulator = self.shapes.tuple(vec![items, Type::Integer]);
-                let ty = self.shapes.tuple(vec![Type::Atom, accumulator]);
+                let ty = self.shapes.tuple(vec![Type::ATOM, accumulator]);
                 expression("tuple", ty, ExprKind::ForTakeResult)
             }
         };
@@ -2228,7 +2228,7 @@ impl Analyzer<'_> {
         let id = call.id.clone();
         let subject = Subject {
             index: 0,
-            ty: Type::Atom,
+            ty: Type::ATOM,
             steps: Vec::new(),
         };
         let mut matching = PatternPlan::default();
@@ -2237,7 +2237,7 @@ impl Analyzer<'_> {
             TypedExpr {
                 id: format!("{id}.policy"),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::Atom(expected.into()),
             },
             &span,
@@ -2245,7 +2245,7 @@ impl Analyzer<'_> {
         let skipped = TypedExpr {
             id: format!("{id}.skip"),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom("nil".into()),
         };
         let (ty, kind) = self.case_expression(
@@ -2424,7 +2424,12 @@ impl Analyzer<'_> {
         let Some(Shape::Map(entries, fields)) = self.shapes.get(source.ty) else {
             return false;
         };
-        let has_atom = |ty| self.shapes.alternatives(&ty).contains(&Type::Atom);
+        let has_atom = |ty| {
+            self.shapes
+                .alternatives(&ty)
+                .iter()
+                .any(|member| member.is_atom())
+        };
         if entries.is_none_or(|(key, value)| !has_atom(key) || !has_atom(value)) {
             return true;
         }
@@ -2624,7 +2629,7 @@ fn flow(origin: &Expr, kind: ExprKind) -> TypedExpr {
     TypedExpr {
         id: origin.id.clone(),
         span: origin.span.clone(),
-        ty: Type::Atom,
+        ty: Type::ATOM,
         kind,
     }
 }
@@ -2635,13 +2640,13 @@ fn discard(value: TypedExpr) -> TypedExpr {
     let nil = TypedExpr {
         id: id.clone(),
         span: span.clone(),
-        ty: Type::Atom,
+        ty: Type::ATOM,
         kind: ExprKind::Atom("nil".into()),
     };
     TypedExpr {
         id,
         span,
-        ty: Type::Atom,
+        ty: Type::ATOM,
         kind: ExprKind::Block(vec![value, nil]),
     }
 }

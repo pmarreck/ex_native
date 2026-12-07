@@ -17,7 +17,7 @@ pub(super) fn argument(value: &str, ty: Type, rep: Representation<'_>) -> String
 fn characters(value: &str, ty: Type, point_allowed: bool, rep: Representation<'_>) -> String {
     references::variants(value, ty, "_part", rep.shapes, |part, ty| {
         match (ty, rep.shapes.get(ty)) {
-            (Type::Atom, _) => format!("_points.extend(({part}).chars().map(u32::from))"),
+            (Type::Atom(_), _) => format!("_points.extend(({part}).chars().map(u32::from))"),
             (Type::Integer, _) if point_allowed => {
                 let checked = if rep.bigint {
                     format!(

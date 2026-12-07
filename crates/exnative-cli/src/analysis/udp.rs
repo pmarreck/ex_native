@@ -95,10 +95,10 @@ impl Analyzer<'_> {
             }
             Send | Close => None,
         };
-        let success = payload.map_or(Type::Atom, |payload| {
-            self.shapes.tuple(vec![Type::Atom, payload])
+        let success = payload.map_or(Type::ATOM, |payload| {
+            self.shapes.tuple(vec![Type::ATOM, payload])
         });
-        let error = (operation != Close).then(|| self.shapes.tuple(vec![Type::Atom, Type::Atom]));
+        let error = (operation != Close).then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]));
         let result = error.map_or(success, |error| {
             self.shapes
                 .union_with_tags([(success, payload.map(|_| "ok")), (error, Some("error"))])

@@ -131,7 +131,7 @@ impl Analyzer<'_> {
             let arguments = self.shapes.list(Some(characters));
             let occurrences = self.shapes.list(Some(arguments));
             self.shapes
-                .tagged_tuple(vec![Type::Atom, occurrences], "ok")
+                .tagged_tuple(vec![Type::ATOM, occurrences], "ok")
         } else {
             self.record_capability("home-directory-binary", query.name());
             Type::Binary
@@ -140,7 +140,7 @@ impl Analyzer<'_> {
             self.record_capability("raise", query.name());
             found
         } else {
-            self.shapes.union([found, Type::Atom])
+            self.shapes.union([found, Type::ATOM])
         };
         Ok((ty, ExprKind::HomeDirectory { query, found }))
     }
@@ -153,14 +153,14 @@ impl Analyzer<'_> {
             self.record_capability("typed-list", adapter);
             let warning = self
                 .shapes
-                .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
-            let warning = self.shapes.tagged_tuple(vec![Type::Atom, warning], "ok");
+                .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
+            let warning = self.shapes.tagged_tuple(vec![Type::ATOM, warning], "ok");
             (self.shapes.list(Some(Type::Integer)), Some(warning))
         };
-        let ok = self.shapes.tagged_tuple(vec![Type::Atom, path], "ok");
+        let ok = self.shapes.tagged_tuple(vec![Type::ATOM, path], "ok");
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         let ty = self.shapes.union([ok, error].into_iter().chain(warning));
         (
             ty,
@@ -185,7 +185,12 @@ impl Analyzer<'_> {
                         ));
                     };
                     vec![field]
-                } else if self.shapes.alternatives(&item.ty).contains(&Type::Atom) {
+                } else if self
+                    .shapes
+                    .alternatives(&item.ty)
+                    .iter()
+                    .any(|member| member.is_atom())
+                {
                     SystemInfoItem::ALL.into()
                 } else {
                     Vec::new()
@@ -197,7 +202,7 @@ impl Analyzer<'_> {
             .into_iter()
             .map(|field| {
                 let ty = match field {
-                    SystemInfoItem::Endian => Type::Atom,
+                    SystemInfoItem::Endian => Type::ATOM,
                     SystemInfoItem::OtpRelease if query == SystemInfoQuery::Erlang => {
                         self.record_capability("typed-list", query.name());
                         self.shapes.list(Some(Type::Integer))
@@ -205,7 +210,7 @@ impl Analyzer<'_> {
                     SystemInfoItem::OtpRelease => Type::Binary,
                     SystemInfoItem::Schedulers | SystemInfoItem::SchedulersOnline => Type::Integer,
                     SystemInfoItem::OperatingSystem => {
-                        self.shapes.tuple(vec![Type::Atom, Type::Atom])
+                        self.shapes.tuple(vec![Type::ATOM, Type::ATOM])
                     }
                     SystemInfoItem::ProcessId(ProcessIdFormat::Characters) => {
                         self.record_capability("typed-list", query.name());
@@ -220,7 +225,7 @@ impl Analyzer<'_> {
             })
             .collect();
         let ty = if values.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union(values.iter().map(|&(_, ty)| ty))
         };

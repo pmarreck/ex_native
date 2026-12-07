@@ -39,7 +39,7 @@ impl Analyzer<'_> {
             let action = *fields.last().expect("callback action");
             for &layout in self.shapes.alternatives(&action) {
                 if let Some(Shape::Tuple(fields)) = self.shapes.get(layout)
-                    && let [Type::Atom, payload] = fields.as_slice()
+                    && let [Type::Atom(_), payload] = fields.as_slice()
                     && self.shapes.may_have_tuple_tag(action, layout, "continue")
                 {
                     payloads.push(*payload);
@@ -79,8 +79,8 @@ impl Analyzer<'_> {
             .map(|data| self.server_event(init, "handle_continue", state, data, span))
             .transpose()?
             .flatten();
-        let message = self.actor_message.map_or(Type::Atom, |mailbox| {
-            self.shapes.union([Type::Atom, mailbox])
+        let message = self.actor_message.map_or(Type::ATOM, |mailbox| {
+            self.shapes.union([Type::ATOM, mailbox])
         });
         let received = self.server_event(init, "handle_info", state, message, span)?;
         Ok(ServerActions {

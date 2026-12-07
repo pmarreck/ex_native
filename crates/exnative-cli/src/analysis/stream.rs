@@ -109,7 +109,7 @@ impl Analyzer<'_> {
         let atom = |label: &str| TypedExpr {
             id: format!("{}.stream.{label}", source.id),
             span: source.span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(label.into()),
         };
         let done = atom("nil");

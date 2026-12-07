@@ -39,7 +39,7 @@ pub(super) fn emit<'a>(
             let timeout = if call
                 .args
                 .get(2)
-                .is_none_or(|argument| argument.ty == Type::Atom)
+                .is_none_or(|argument| argument.ty.is_atom())
             {
                 "None".into()
             } else {

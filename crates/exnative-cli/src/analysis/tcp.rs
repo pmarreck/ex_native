@@ -130,15 +130,15 @@ impl Analyzer<'_> {
             Port | Close => {}
         }
         let success = match operation {
-            Listen | Accept | Connect => self.shapes.tuple(vec![Type::Atom, socket]),
-            Receive => self.shapes.tuple(vec![Type::Atom, Type::Binary]),
-            Port => self.shapes.tuple(vec![Type::Atom, Type::Integer]),
-            Send | Shutdown | Close => Type::Atom,
+            Listen | Accept | Connect => self.shapes.tuple(vec![Type::ATOM, socket]),
+            Receive => self.shapes.tuple(vec![Type::ATOM, Type::Binary]),
+            Port => self.shapes.tuple(vec![Type::ATOM, Type::Integer]),
+            Send | Shutdown | Close => Type::ATOM,
         };
-        let error = (operation != Close).then(|| self.shapes.tuple(vec![Type::Atom, Type::Atom]));
+        let error = (operation != Close).then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]));
         let result = error.map_or(success, |error| {
             self.shapes.union_with_tags([
-                (success, (success != Type::Atom).then_some("ok")),
+                (success, (!success.is_atom()).then_some("ok")),
                 (error, Some("error")),
             ])
         });

@@ -43,8 +43,8 @@ impl Analyzer<'_> {
                 span,
             )
         };
-        let (ty, kind) = if self.invalid_capture_argument(module, Type::Atom)
-            || self.invalid_capture_argument(name, Type::Atom)
+        let (ty, kind) = if self.invalid_capture_argument(module, Type::ATOM)
+            || self.invalid_capture_argument(name, Type::ATOM)
             || self.invalid_capture_argument(arity, Type::Integer)
         {
             self.bad_capture_argument(span)?
@@ -100,8 +100,8 @@ impl Analyzer<'_> {
         let [module, name, arity] = arguments.as_slice() else {
             unreachable!("resolved function_exported arity")
         };
-        let invalid = self.invalid_capture_argument(module, Type::Atom)
-            || self.invalid_capture_argument(name, Type::Atom)
+        let invalid = self.invalid_capture_argument(module, Type::ATOM)
+            || self.invalid_capture_argument(name, Type::ATOM)
             || self.invalid_capture_argument(arity, Type::Integer)
             || matches!(arity.kind, ExprKind::LargeInteger(_));
         let (ty, kind) = if invalid {
@@ -127,7 +127,7 @@ impl Analyzer<'_> {
                     .ok_or_else(|| unresolved("function", &name.span))?;
                 let module = match self.literal_module(module) {
                     Some(module) => module,
-                    None if module.ty == Type::Atom => {
+                    None if module.ty.is_atom() => {
                         return Ok(self.runtime_function_exported(arguments, &name, arity));
                     }
                     None => return Err(unresolved("module", &module.span)),
@@ -141,7 +141,7 @@ impl Analyzer<'_> {
                     self.definitions.get(&id).is_some_and(|def| def.public)
                         || (module == "erlang" && Adapter::from_call(&id).is_some())
                 });
-                (Type::Atom, ExprKind::Atom(exported.to_string()))
+                (Type::ATOM, ExprKind::Atom(exported.to_string()))
             }
         };
         let result = TypedExpr {
@@ -181,7 +181,7 @@ impl Analyzer<'_> {
         let make = |label: &str, kind| TypedExpr {
             id: format!("{}.function_exported.{label}", arguments[0].id),
             span: arguments[0].span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind,
         };
 
@@ -241,7 +241,7 @@ impl Analyzer<'_> {
             vec![TypedExpr {
                 id: "make_fun.badarg".into(),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::Atom("badarg".into()),
             }],
             span,

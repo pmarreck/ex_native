@@ -98,7 +98,7 @@ pub(super) fn replace<'a>(
         let keep_tag =
             replacement.preserve_struct_tag && matches!(shapes.get(member), Some(Shape::Map(..)));
         if keep_tag {
-            let atom = typed_operand("&_key", key.ty, Type::Atom, representation);
+            let atom = typed_operand("&_key", key.ty, Type::ATOM, representation);
             let output = coerce("_map", member, expr.ty, shapes);
             write!(
                 rust,
@@ -131,7 +131,7 @@ pub(super) fn replace<'a>(
                 else {
                     unreachable!("struct layout for replacement")
                 };
-                let atom = typed_operand("&_key", key.ty, Type::Atom, representation);
+                let atom = typed_operand("&_key", key.ty, Type::ATOM, representation);
                 write!(rust, "match {atom} {{ ").unwrap();
                 if let Some(tag) = tag {
                     let output = if *tag == member {

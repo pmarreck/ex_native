@@ -71,7 +71,7 @@ impl Analyzer<'_> {
             let tag = TypedExpr {
                 id: format!("{}.keysort.direction", sorter.id),
                 span: sorter.span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::Atom(after.to_owned()),
             };
             args.extend([module, tag]);

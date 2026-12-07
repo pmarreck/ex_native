@@ -95,7 +95,7 @@ impl Analyzer<'_> {
                     .insert(stored.ty);
                 let layout = self.dictionary_layout(&identity, cell);
                 Ok((
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::EnvWrite {
                         cell,
                         layout,
@@ -104,7 +104,7 @@ impl Analyzer<'_> {
                     },
                 ))
             }
-            Op::Erase => Ok((Type::Atom, ExprKind::PersistentTermErase(cell))),
+            Op::Erase => Ok((Type::ATOM, ExprKind::PersistentTermErase(cell))),
             Op::Get | Op::GetDefault => {
                 let layout = self.dictionary_layout(&identity, cell);
                 let present = value("stored", layout, ExprKind::EnvValue);
@@ -136,7 +136,7 @@ impl Analyzer<'_> {
                     ),
                     None => value(
                         "missing",
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::BifArgumentError {
                             details: BifArgumentDetails::Literal(
                                 "  * 1st argument: no persistent term stored with this key\n"

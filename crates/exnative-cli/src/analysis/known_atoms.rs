@@ -14,13 +14,19 @@ use std::collections::BTreeSet;
 
 impl Analyzer<'_> {
     pub(super) fn known_atoms(&self, expr: &TypedExpr) -> Option<BTreeSet<String>> {
-        let without_atoms = |ty: Type| !self.shapes.alternatives(&ty).contains(&Type::Atom);
+        let without_atoms = |ty: Type| {
+            !self
+                .shapes
+                .alternatives(&ty)
+                .iter()
+                .any(|member| member.is_atom())
+        };
         match &expr.kind {
             ExprKind::Atom(atom) => Some(BTreeSet::from([atom.clone()])),
             ExprKind::Block(expressions) => {
                 expressions.last().and_then(|last| self.known_atoms(last))
             }
-            ExprKind::Variable(_) if expr.ty == Type::Atom => {
+            ExprKind::Variable(_) if expr.ty.is_atom() => {
                 self.literal_module(expr).map(|atom| BTreeSet::from([atom]))
             }
             ExprKind::Dictionary {

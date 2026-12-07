@@ -14,10 +14,10 @@ pub(super) fn next(
             let timeout = actor_delay(value, layout, representation);
             format!("({timeout}).ok().map(gen_server::Next::Receive)")
         }
-        (Type::Atom, _) => format!(
+        (Type::Atom(_), _) => format!(
             "matches!({value}, \"hibernate\" | \"infinity\").then_some(gen_server::Next::Receive(None))"
         ),
-        (_, Some(Shape::Tuple(fields))) if matches!(fields.as_slice(), [Type::Atom, _]) => {
+        (_, Some(Shape::Tuple(fields))) if matches!(fields.as_slice(), [Type::Atom(_), _]) => {
             let Some(continuation) = continuation else {
                 return "None".into();
             };

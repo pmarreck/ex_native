@@ -119,7 +119,7 @@ impl Analyzer<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let result = match operation {
             Filename::Component(part) => self.filename_component_type(part),
-            Filename::Type => Type::Atom,
+            Filename::Type => Type::ATOM,
             _ => Type::Binary,
         };
         Ok((result, ExprKind::Filename(operation, arguments)))
@@ -162,7 +162,7 @@ impl Analyzer<'_> {
     ) -> (Type, ExprKind) {
         self.record_capability("filename-chardata", adapter);
         let result = if operation == PathChardata::Type {
-            Type::Atom
+            Type::ATOM
         } else {
             Type::Binary
         };

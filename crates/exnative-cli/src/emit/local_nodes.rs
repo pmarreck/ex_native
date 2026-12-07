@@ -10,7 +10,7 @@ pub(super) fn list(selector: &TypedExpr, rep: Representation<'_>) -> String {
     )"#;
     let classify_element = |name, element| {
         references::variants(name, element, "_atom", rep.shapes, |value, ty| {
-            if ty == Type::Atom {
+            if ty.is_atom() {
                 format!("local_node_selector({value})")
             } else {
                 "None".into()
@@ -30,7 +30,7 @@ pub(super) fn list(selector: &TypedExpr, rep: Representation<'_>) -> String {
         "_selector",
         rep.shapes,
         |value, ty| match (ty, rep.shapes.list_element(ty), rep.shapes.get(ty)) {
-            (Type::Atom, _, _) => format!("local_node_selector({value}).ok_or({not_atom})?"),
+            (Type::Atom(_), _, _) => format!("local_node_selector({value}).ok_or({not_atom})?"),
             (_, Some(None), _) => "false".into(),
             (_, Some(Some(element)), _) => scan(value, classify_element("_kind", element)),
             (_, _, Some(Shape::RecursiveList(element))) => scan(

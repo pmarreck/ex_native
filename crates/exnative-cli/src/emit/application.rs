@@ -30,7 +30,7 @@ pub(super) fn process_owner<'a>(
         result,
         representation.shapes,
     );
-    let missing = coerce("\"undefined\"", Type::Atom, result, representation.shapes);
+    let missing = coerce("\"undefined\"", Type::ATOM, result, representation.shapes);
     write!(rust, ") {{ Some(app) => {success}, None => {missing} }}").unwrap();
 }
 
@@ -41,7 +41,7 @@ pub(super) fn stop(
     rust: &mut String,
     representation: Representation<'_>,
 ) {
-    let success = coerce("\"ok\"", Type::Atom, result, representation.shapes);
+    let success = coerce("\"ok\"", Type::ATOM, result, representation.shapes);
     let failure = coerce(
         &format!(
             "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"not_started\", {app:?}))))"
@@ -106,7 +106,7 @@ pub(super) fn start<'a>(
         ApplicationMode::Permanent => "Permanent",
     };
     let (success, missing_dependency) = if let Some(status) = plan.start_status {
-        let ready = coerce("\"ok\"", Type::Atom, result, shapes);
+        let ready = coerce("\"ok\"", Type::ATOM, result, shapes);
         let success = if let Some(app) = &plan.already_started {
             let taken = startup_status(
                 "already_started",
@@ -177,7 +177,7 @@ pub(super) fn start<'a>(
         result,
         shapes,
     );
-    let normal = coerce("\"normal\"", Type::Atom, element, shapes);
+    let normal = coerce("\"normal\"", Type::ATOM, element, shapes);
     for app in &plan.applications {
         let Some(callback) = &app.callback else {
             continue;

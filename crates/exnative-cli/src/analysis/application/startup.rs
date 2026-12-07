@@ -65,7 +65,7 @@ impl Analyzer<'_> {
 
         let mut applications = Vec::with_capacity(ordered.len());
         let mut start_errors = BTreeSet::new();
-        let mut callback_arguments = vec![Type::Atom];
+        let mut callback_arguments = vec![Type::ATOM];
         for (spec, load_before) in ordered {
             let callback = spec
                 .start
@@ -82,7 +82,7 @@ impl Analyzer<'_> {
                     let kind = TypedExpr {
                         id: format!("{}.start_type", arg.id),
                         span: arg.span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::Atom("normal".into()),
                     };
                     let tree = self.plan_child(
@@ -125,29 +125,29 @@ impl Analyzer<'_> {
         let exit_message = self.observe_exit_message(pid);
         let down_message = self.observe_monitor_message(pid, reference);
         let success = if call == StartCall::Dependencies {
-            let started = self.shapes.list(Some(Type::Atom));
-            self.shapes.tuple(vec![Type::Atom, started])
+            let started = self.shapes.list(Some(Type::ATOM));
+            self.shapes.tuple(vec![Type::ATOM, started])
         } else {
-            Type::Atom
+            Type::ATOM
         };
         let argument = self.shapes.union(callback_arguments);
         let args = self.shapes.list(Some(argument));
-        let mfa = self.shapes.tuple(vec![Type::Atom, Type::Atom, args]);
+        let mfa = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, args]);
         let start_reason = self
             .shapes
-            .union(std::iter::once(Type::Atom).chain(start_errors.iter().copied()));
-        let exited = self.shapes.tuple(vec![Type::Atom, start_reason]);
+            .union(std::iter::once(Type::ATOM).chain(start_errors.iter().copied()));
+        let exited = self.shapes.tuple(vec![Type::ATOM, start_reason]);
         let reason = self.shapes.union([start_reason, exited]);
         let callback_error = self.shapes.tuple(vec![reason, mfa]);
         let failure_reason = if call == StartCall::Dependencies {
-            self.shapes.tuple(vec![Type::Atom, callback_error])
+            self.shapes.tuple(vec![Type::ATOM, callback_error])
         } else {
             callback_error
         };
-        let failure = self.shapes.tuple(vec![Type::Atom, failure_reason]);
+        let failure = self.shapes.tuple(vec![Type::ATOM, failure_reason]);
         let start_status = (call != StartCall::Dependencies).then(|| {
-            let reason = self.shapes.tuple(vec![Type::Atom, Type::Atom]);
-            self.shapes.tuple(vec![Type::Atom, reason])
+            let reason = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
+            self.shapes.tuple(vec![Type::ATOM, reason])
         });
         let success_tag = (call == StartCall::Dependencies).then_some("ok");
         let result = self.shapes.union_with_tags(

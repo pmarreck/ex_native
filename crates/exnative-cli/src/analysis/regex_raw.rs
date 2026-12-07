@@ -85,7 +85,7 @@ impl Analyzer<'_> {
         let badarg = |id: &str, details: &str| TypedExpr {
             id: format!("{}.re.{id}", subject.id),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::BifArgumentError {
                 details: BifArgumentDetails::Literal(details.into()),
                 origin: self.source_origin(),
@@ -117,10 +117,10 @@ impl Analyzer<'_> {
             };
             Some(
                 self.shapes
-                    .tagged_tuple(vec![Type::Atom, captures], "match"),
+                    .tagged_tuple(vec![Type::ATOM, captures], "match"),
             )
         };
-        let result = self.shapes.union(std::iter::once(Type::Atom).chain(found));
+        let result = self.shapes.union(std::iter::once(Type::ATOM).chain(found));
         Ok((
             result,
             ExprKind::RegexRawRun {

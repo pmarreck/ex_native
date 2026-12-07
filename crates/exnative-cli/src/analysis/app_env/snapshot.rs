@@ -39,7 +39,7 @@ impl Analyzer<'_> {
         for key in keys {
             let cell = self.environment_cell(app.to_owned(), key.clone())?;
             let layout = self.env.cells[cell].layout;
-            let pair = self.shapes.tuple(vec![Type::Atom, layout]);
+            let pair = self.shapes.tuple(vec![Type::ATOM, layout]);
             entries.push((key, cell, layout, pair));
         }
         let element =
@@ -63,7 +63,7 @@ impl Analyzer<'_> {
                 format!("{id}.pair"),
                 pair,
                 ExprKind::Tuple(vec![
-                    typed(format!("{id}.key"), Type::Atom, ExprKind::Atom(key)),
+                    typed(format!("{id}.key"), Type::ATOM, ExprKind::Atom(key)),
                     typed(format!("{id}.value"), layout, ExprKind::EnvValue),
                 ]),
             );

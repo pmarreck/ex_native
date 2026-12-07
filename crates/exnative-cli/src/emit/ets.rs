@@ -47,7 +47,7 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
                 r#"unreachable!("ETS table identity agrees with the compiled options")"#.into()
             }
         };
-        let named = table("name", Type::Atom);
+        let named = table("name", Type::ATOM);
         let reference = table("reference", call.reference);
         let created = table_result(&format!("_actor.create_table(_ets_arg0, {settings})"));
         return format!(
@@ -60,7 +60,7 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
 
     let table = dispatch("_ets_arg0", call.args[0].ty, rep, |value, ty| {
         match (ty, rep.shapes.get(ty)) {
-            (Type::Atom, _) => format!("actor_runtime::TableIdentifier::Named({value})"),
+            (Type::Atom(_), _) => format!("actor_runtime::TableIdentifier::Named({value})"),
             (_, Some(Shape::ActorReference)) => format!("actor_runtime::TableIdentifier::Reference({value})"),
             _ => r#"return Err(RuntimeError::BifArgument("  * 1st argument: the table identifier does not refer to an existing ETS table\n"))"#.into(),
         }
@@ -294,8 +294,8 @@ fn info(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
         let owner = coerce("owner", pid, result, rep.shapes);
         write!(fields, "Some(\"owner\") => {owner}, ").unwrap();
     }
-    let missing = coerce("\"undefined\"", Type::Atom, result, rep.shapes);
-    let item = typed_operand("_ets_arg1", call.args[1].ty, Type::Atom, rep);
+    let missing = coerce("\"undefined\"", Type::ATOM, result, rep.shapes);
+    let item = typed_operand("_ets_arg1", call.args[1].ty, Type::ATOM, rep);
     format!(
         "match _actor.table_info(table) {{
             None => {missing},
@@ -355,7 +355,7 @@ fn options(value: &str, ty: Type, rep: Representation<'_>) -> String {
             Some(None) => DEFAULT.into(),
             Some(Some(element)) => {
                 let option = dispatch("_option", element, rep, |value, ty| {
-                    if ty == Type::Atom {
+                    if ty.is_atom() {
                         format!(
                         "match *{value} {{
                             \"named_table\" => settings.named = true,
@@ -374,9 +374,9 @@ fn options(value: &str, ty: Type, rep: Representation<'_>) -> String {
                         && let [key, flag] = fields.as_slice()
                     {
                         let key =
-                            typed_operand(&format!("{value}.0.clone()"), *key, Type::Atom, rep);
+                            typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
                         let flag =
-                            typed_operand(&format!("{value}.1.clone()"), *flag, Type::Atom, rep);
+                            typed_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM, rep);
                         format!(
                         "match ({key}, {flag}) {{
                             (Some(\"read_concurrency\" | \"write_concurrency\" | \"decentralized_counters\"), Some(\"true\" | \"false\")) => (),

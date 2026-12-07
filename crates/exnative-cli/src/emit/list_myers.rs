@@ -3,7 +3,7 @@ use super::{
     member_pattern, type_name,
 };
 use crate::analysis::list_myers::NestedDiff;
-use crate::analysis::{ExprKind, FunctionId, Type, TypedExpr};
+use crate::analysis::{ExprKind, FunctionId, TypedExpr};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -121,7 +121,7 @@ fn nested_callback<'a>(
     for &member in shapes.alternatives(&computation.ty) {
         let pattern = member_pattern("script", computation.ty, member, shapes)
             .expect("valid callback result");
-        if member == Type::Atom {
+        if member.is_atom() {
             write!(rust, "{pattern} if matches!(script, \"nil\" | \"false\") => None, {pattern} => return Err(RuntimeError::BifArgument(\"\")), ").unwrap();
         } else {
             let value = coerce(

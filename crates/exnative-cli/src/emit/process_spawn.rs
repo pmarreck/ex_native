@@ -47,8 +47,8 @@ fn option(value: &str, ty: Type, tag: Type, position: usize, rep: Representation
     let invalid = argument_error(position, "invalid spawn option");
     let unsupported = r#"return Err(RuntimeError::UnsupportedActorOption("spawn option requires unsupported scheduler or heap settings"))"#;
     references::variants(value, ty, "_style_variant", rep.shapes, |value, ty| {
-        if ty == Type::Atom {
-            let default = coerce("\"DOWN\"", Type::Atom, tag, rep.shapes);
+        if ty.is_atom() {
+            let default = coerce("\"DOWN\"", Type::ATOM, tag, rep.shapes);
             return format!(
                 "match *{value} {{
                 \"link\" => settings.0 = true,
@@ -60,7 +60,7 @@ fn option(value: &str, ty: Type, tag: Type, position: usize, rep: Representation
         if let Some(Shape::Tuple(fields)) = rep.shapes.get(ty)
             && let [key, argument] = fields.as_slice()
         {
-            let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::Atom, rep);
+            let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
             let monitor = process_monitor::options_in(
                 &format!("{value}.1.clone()"),
                 *argument,
@@ -68,7 +68,7 @@ fn option(value: &str, ty: Type, tag: Type, position: usize, rep: Representation
                 process_monitor::OptionContext::Spawn(position),
                 rep,
             );
-            let atom = typed_operand(&format!("{value}.1.clone()"), *argument, Type::Atom, rep);
+            let atom = typed_operand(&format!("{value}.1.clone()"), *argument, Type::ATOM, rep);
             return format!("match {key} {{
                 Some(\"monitor\") => settings.1 = Some({monitor}),
                 Some(\"priority\") => match {atom} {{

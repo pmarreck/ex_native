@@ -21,7 +21,7 @@ impl Analyzer<'_> {
         let badarg = || {
             typed(
                 "badarg",
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::BifArgumentError {
                     details: BifArgumentDetails::Literal(
                         "  * 1st argument: not an exported regular expression\n".into(),
@@ -61,7 +61,7 @@ impl Analyzer<'_> {
             let mut loaded_checks = checks();
             loaded_checks.push(MatchCheck::Predicate(typed(
                 "loaded",
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::RegexProgramLoaded(Box::new(subject(program, steps.clone()))),
             )));
             clauses.push(clause(loaded_checks, badarg()));
@@ -101,12 +101,12 @@ impl Analyzer<'_> {
                 },
             )
         };
-        let namelist = || value("namelist", Type::Atom, ExprKind::Atom("namelist".into()));
+        let namelist = || value("namelist", Type::ATOM, ExprKind::Atom("namelist".into()));
         let origin = self.source_origin();
         let badarg = |details: &str| {
             value(
                 "badarg",
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::BifArgumentError {
                     details: BifArgumentDetails::Literal(details.into()),
                     origin: origin.clone(),
@@ -146,25 +146,25 @@ impl Analyzer<'_> {
                 }
                 checks.push(MatchCheck::Predicate(value(
                     "locally_compiled",
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::RegexProgramLoaded(Box::new(compiled())),
                 )));
                 checks
             };
-            if self.shapes.overlaps(item.ty, Type::Atom) {
+            if self.shapes.overlaps(item.ty, Type::ATOM) {
                 let list = self.shapes.list(Some(Type::Binary));
                 let names = value("names", list, ExprKind::RegexNames(Box::new(compiled())));
                 let mut checks = pattern_checks();
                 checks.push(MatchCheck::Predicate(value(
                     "valid_item",
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::Compare(
                         Comparison::ExactEqual,
                         Box::new(subject(1, item.ty, Vec::new())),
                         Box::new(namelist()),
                     ),
                 )));
-                let result = self.shapes.tagged_tuple(vec![Type::Atom, list], "namelist");
+                let result = self.shapes.tagged_tuple(vec![Type::ATOM, list], "namelist");
                 clauses.push(clause(
                     checks,
                     value("result", result, ExprKind::Tuple(vec![namelist(), names])),
@@ -176,13 +176,13 @@ impl Analyzer<'_> {
             ));
         }
         const PATTERN_ERROR: &str = "  * 1st argument: not a compiled regular expression\n";
-        if self.shapes.overlaps(item.ty, Type::Atom) {
-            let checks = if item.ty == Type::Atom {
+        if self.shapes.overlaps(item.ty, Type::ATOM) {
+            let checks = if item.ty.is_atom() {
                 Vec::new()
             } else {
                 vec![MatchCheck::Predicate(value(
                     "atom_item",
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::TypePredicate(
                         TypePredicate::Atom,
                         Box::new(subject(1, item.ty, Vec::new())),
@@ -191,7 +191,7 @@ impl Analyzer<'_> {
             };
             clauses.push(clause(checks, badarg(PATTERN_ERROR)));
         }
-        if item.ty != Type::Atom {
+        if !item.ty.is_atom() {
             clauses.push(clause(
                 Vec::new(),
                 badarg(concat!(

@@ -203,7 +203,7 @@ fn unsupported(id: &FunctionId, span: &Span, description: &str) -> Diagnostic {
 impl SpecType {
     fn native_result(&self, shapes: &mut Shapes) -> Option<Type> {
         Some(match self {
-            Self::Atom => Type::Atom,
+            Self::Atom => Type::ATOM,
             Self::Binary => Type::Binary,
             Self::Float => Type::Float,
             Self::Integer | Self::NonNegInteger | Self::PosInteger | Self::NegInteger => {
@@ -269,7 +269,7 @@ impl SpecType {
         }
         match self {
             Self::Any => true,
-            Self::Atom => actual == Type::Atom,
+            Self::Atom => actual.is_atom(),
             Self::Binary => actual == Type::Binary,
             Self::Float => actual == Type::Float,
             Self::Integer | Self::NonNegInteger | Self::PosInteger | Self::NegInteger => {
@@ -287,8 +287,8 @@ impl SpecType {
                     key.accepts(*keys, shapes) && value.accepts(*values, shapes)
                 }
                 Some(Shape::Struct { fields, .. }) => {
-                    key.accepts(Type::Atom, shapes)
-                        && value.accepts(Type::Atom, shapes)
+                    key.accepts(Type::ATOM, shapes)
+                        && value.accepts(Type::ATOM, shapes)
                         && fields.iter().all(|(_, ty)| value.accepts(*ty, shapes))
                 }
                 _ => false,
@@ -520,7 +520,7 @@ fn join_specs(types: &[SpecType], separator: &str) -> String {
 
 fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
     match ty {
-        Type::Atom => "atom()",
+        Type::Atom(_) => "atom()",
         Type::Binary => "binary()",
         Type::Bitstring => "bitstring()",
         Type::BinaryList => "[binary()]",

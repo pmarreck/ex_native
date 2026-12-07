@@ -85,7 +85,7 @@ impl Analyzer<'_> {
         self.env.controller = true;
         self.use_environment_controller(operation.name());
         Ok((
-            Type::Atom,
+            Type::ATOM,
             ExprKind::EnvironmentSuspend(operation == EnvOp::Suspend),
         ))
     }
@@ -108,7 +108,7 @@ impl Analyzer<'_> {
                     .shapes
                     .alternatives(&value.ty)
                     .iter()
-                    .all(|ty| matches!(ty, Type::Atom | Type::Integer)))
+                    .all(|ty| matches!(ty, Type::Atom(_) | Type::Integer)))
             .then_some(operation)
         });
         let term = match options {
@@ -190,7 +190,7 @@ impl Analyzer<'_> {
         let persistent = options.persistence();
         if !self.uses_environment_controller() && !options.needs_scope() {
             return Ok((
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::EnvWrite {
                     cell,
                     layout,
@@ -215,7 +215,7 @@ impl Analyzer<'_> {
         self.wrap_environment_call(
             builder.node(
                 "update",
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::EnvWrite {
                     cell,
                     layout,
@@ -338,7 +338,7 @@ impl RequestTerm<'_> {
     }
 
     pub fn atom(&self, name: &str) -> TypedExpr {
-        self.node(name, Type::Atom, ExprKind::Atom(name.into()))
+        self.node(name, Type::ATOM, ExprKind::Atom(name.into()))
     }
 
     fn integer(&self, role: &str, value: i64) -> TypedExpr {

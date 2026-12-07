@@ -137,7 +137,7 @@ pub(super) fn missing_key(
         .map_or_else(|| "None".into(), |index| {
             format!("Some(Box::new(MatchExceptionTerm::V{index}(crate::ExnShared::new((_key.clone(), ({original}).clone())))))")
         });
-    let hint = if key == Type::Atom {
+    let hint = if key.is_atom() {
         let keys = exception::atom_keys(borrowed, member, representation);
         format!("({keys}).map(|keys| (_key, keys))")
     } else {
@@ -288,7 +288,7 @@ pub(super) fn maps<'a>(
                     if let Some(Shape::Struct { module, fields, .. }) = shapes.get(members[index]) {
                         let item = tuples[index].expect("a struct has at least its module tag");
                         let entries =
-                            std::iter::once(("__struct__", format!("{module:?}"), Type::Atom))
+                            std::iter::once(("__struct__", format!("{module:?}"), Type::ATOM))
                                 .chain(fields.iter().enumerate().map(|(index, (name, ty))| {
                                     let clone = if needs_clone(*ty, representation) {
                                         ".clone()"
@@ -407,7 +407,7 @@ pub(super) fn maps<'a>(
         }
         MapsOperation::Take => {
             let key = operands[0].ty;
-            let missing = coerce("\"error\"", Type::Atom, expr.ty, shapes);
+            let missing = coerce("\"error\"", Type::ATOM, expr.ty, shapes);
             let found_tuple = shapes
                 .alternatives(&expr.ty)
                 .iter()
@@ -530,7 +530,7 @@ pub(super) fn fetch(
     let Some(Shape::Tuple(fields)) = shapes.get(hit) else {
         unreachable!("a successful map lookup returns an ok tuple")
     };
-    let missing = coerce("\"error\"", Type::Atom, result, shapes);
+    let missing = coerce("\"error\"", Type::ATOM, result, shapes);
     dispatch(
         rust,
         "&_map",

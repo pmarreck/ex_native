@@ -1074,7 +1074,7 @@ pub(super) fn field_lookup(
             format!("({lookup}).map(|field| {result})")
         }
         MapFieldAccess::Struct(entries) => {
-            let name = if key == Type::Atom {
+            let name = if key.is_atom() {
                 "Some(_key)".into()
             } else {
                 let (Type::Shape(id), Some(Shape::Union(members))) =
@@ -1084,14 +1084,14 @@ pub(super) fn field_lookup(
                 };
                 let member = members
                     .iter()
-                    .position(|ty| *ty == Type::Atom)
+                    .position(|ty| ty.is_atom())
                     .expect("struct key can be an atom");
                 format!("(match &_key {{ Shape{id}::V{member}(atom) => Some(*atom), _ => None }})")
             };
             let mut lookup = format!("match {name} {{ ");
             for (name, access) in entries {
                 let (field, ty) = match access {
-                    StructFieldAccess::Module(module) => (format!("{module:?}"), Type::Atom),
+                    StructFieldAccess::Module(module) => (format!("{module:?}"), Type::ATOM),
                     StructFieldAccess::Field { index, ty } => {
                         let owned = if needs_clone(*ty, representation) {
                             ".clone()"
@@ -1147,11 +1147,11 @@ fn match_subject<'a>(
 }
 
 fn guard_test(ty: Type, representation: Representation<'_>) -> String {
-    if ty == Type::Atom {
+    if ty.is_atom() {
         return "matches!(_guard, Ok(\"true\"))".into();
     }
     if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty))
-        && let Some(index) = members.iter().position(|ty| *ty == Type::Atom)
+        && let Some(index) = members.iter().position(|ty| ty.is_atom())
     {
         return format!("matches!(_guard, Ok(Shape{id}::V{index}(\"true\")))");
     }
@@ -1180,7 +1180,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
     }
 
     match ty {
-        Type::Atom => format!("inspect_atom(*({value}))"),
+        Type::Atom(_) => format!("inspect_atom(*({value}))"),
         Type::Integer => format!("({value}).to_string()"),
         Type::Float => format!("format!(\"{{:?}}\", f64::from_bits(({value}).0))"),
         Type::Bitstring => format!("({value}).bit_view().inspect_segments()"),
@@ -1307,9 +1307,11 @@ fn keyword_item_text(value: &str, ty: Type, representation: Representation<'_>) 
     match representation.shapes.get(ty)? {
         Shape::Tuple(fields) if fields.len() == 2 => {
             let key = match (fields[0], representation.shapes.get(fields[0])) {
-                (Type::Atom, _) => format!("Some(*(&({value}).0))"),
-                (Type::Shape(id), Some(Shape::Union(members))) if members.contains(&Type::Atom) => {
-                    let index = members.iter().position(|&member| member == Type::Atom)?;
+                (Type::Atom(_), _) => format!("Some(*(&({value}).0))"),
+                (Type::Shape(id), Some(Shape::Union(members)))
+                    if members.iter().any(|member| member.is_atom()) =>
+                {
+                    let index = members.iter().position(|&member| member.is_atom())?;
                     format!(
                         "match &({value}).0 {{ Shape{id}::V{index}(_key) => Some(*_key), _ => None }}"
                     )
@@ -1374,9 +1376,9 @@ pub(super) fn emit_recursive_map_text(rust: &mut String, representation: Represe
 fn map_text(value: &str, key: Type, item: Type, representation: Representation<'_>) -> String {
     let order = map_key_order(key, key, representation);
     let label = match (key, representation.shapes.get(key)) {
-        (Type::Atom, _) => "keyword_label(*_key)".into(),
+        (Type::Atom(_), _) => "keyword_label(*_key)".into(),
         (Type::Shape(id), Some(Shape::Union(members))) => members
-            .iter().position(|ty| *ty == Type::Atom)
+            .iter().position(|ty| ty.is_atom())
             .map_or_else(|| "None".into(), |member| {
                 format!("match _key {{ Shape{id}::V{member}(atom) => keyword_label(*atom), _ => None }}")
             }),

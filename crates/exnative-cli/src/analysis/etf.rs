@@ -47,7 +47,7 @@ impl Analyzer<'_> {
             {
                 match (name.as_str(), children) {
                     ("atom", [domain]) => {
-                        return Ok((EtfSchema::Atom(self.etf_atoms(domain)?), Type::Atom));
+                        return Ok((EtfSchema::Atom(self.etf_atoms(domain)?), Type::ATOM));
                     }
                     ("tuple", [fields])
                         if let ExprKind::List { items, tail: None } = &fields.kind =>
@@ -112,7 +112,7 @@ impl Analyzer<'_> {
             Some(Shape::Map(fields, _)) => fields.is_none_or(|(key, value)| {
                 self.etf_output_type(key) && self.etf_output_type(value)
             }),
-            None => matches!(ty, Type::Integer | Type::Binary | Type::Atom),
+            None => matches!(ty, Type::Integer | Type::Binary | Type::Atom(_)),
             _ => false,
         }
     }

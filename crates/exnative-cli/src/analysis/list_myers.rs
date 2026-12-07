@@ -51,7 +51,7 @@ impl Analyzer<'_> {
         let element = (!items.is_empty()).then(|| self.shapes.union(items));
         let pair = element.map(|element| {
             let items = self.shapes.list(Some(element));
-            self.shapes.tuple(vec![Type::Atom, items])
+            self.shapes.tuple(vec![Type::ATOM, items])
         });
         let nested = callback
             .map(|callback| {
@@ -120,7 +120,7 @@ impl Analyzer<'_> {
             .alternatives(&ty)
             .iter()
             .copied()
-            .filter(|&ty| ty != Type::Atom)
+            .filter(|&ty| !ty.is_atom())
             .collect();
         if !scripts.iter().all(|&ty| self.shapes.is_list_domain(ty)) {
             return Err(self.reject(
@@ -131,7 +131,7 @@ impl Analyzer<'_> {
         }
         let fragment = (!scripts.is_empty()).then(|| {
             let script = self.shapes.union(scripts);
-            (script, self.shapes.tuple(vec![Type::Atom, script]))
+            (script, self.shapes.tuple(vec![Type::ATOM, script]))
         });
         let computation = TypedExpr {
             id: format!("{id}.nested_diff"),

@@ -190,7 +190,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn gen_server_request_message(&mut self, request: Request) -> Type {
-        let mut fields = vec![Type::Atom];
+        let mut fields = vec![Type::ATOM];
         if request.kind != RequestKind::Cast {
             fields.push(self.gen_server_from());
         }
@@ -235,7 +235,7 @@ impl Analyzer<'_> {
             .shapes
             .alternatives(&destination.ty)
             .iter()
-            .any(|candidate| *candidate != Type::Atom && *candidate != pid)
+            .any(|candidate| !candidate.is_atom() && *candidate != pid)
         {
             return Err(self.reject(
                 "EXN-GENSERVER",
@@ -260,7 +260,7 @@ impl Analyzer<'_> {
             .insert((message, Some(kind.tag().into())));
         if kind == RequestKind::Cast {
             return Ok((
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::GenServerRequest(Box::new(ServerRequest {
                     kind,
                     destination,
@@ -271,7 +271,7 @@ impl Analyzer<'_> {
             ));
         }
 
-        let mut reasons = BTreeSet::from([Type::Atom]);
+        let mut reasons = BTreeSet::from([Type::ATOM]);
         let mut replies = Vec::new();
         if kind == RequestKind::Call {
             for (init, state) in self.servers.initializers.clone() {
@@ -283,14 +283,14 @@ impl Analyzer<'_> {
             if replies.is_empty() {
                 replies.extend(self.servers.prior_replies.iter().copied());
                 if replies.is_empty() {
-                    replies.push(Type::Atom);
+                    replies.push(Type::ATOM);
                 }
             }
         }
         replies.sort_unstable();
         replies.dedup();
         let result = if replies.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union(replies.iter().copied())
         };
@@ -311,7 +311,7 @@ impl Analyzer<'_> {
         let timeout_types = self.shapes.alternatives(&timeout.ty);
         if timeout_types
             .iter()
-            .any(|kind| !matches!(kind, Type::Integer | Type::Atom))
+            .any(|kind| !matches!(kind, Type::Integer | Type::Atom(_)))
         {
             return Err(self.reject(
                 "EXN-GENSERVER",
@@ -321,13 +321,13 @@ impl Analyzer<'_> {
         }
         let values = self.shapes.union([destination.ty, payload.ty, timeout.ty]);
         let args = self.shapes.list(Some(values));
-        let mfa = self.shapes.tuple(vec![Type::Atom, Type::Atom, args]);
+        let mfa = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, args]);
         let reason = self.shapes.union(reasons);
         let ty = self.shapes.tuple(vec![reason, mfa]);
         let failure = TypedExpr {
             id: format!("{}.failure", destination.id),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Transfer(
                 TransferKind::Exit,
                 Box::new(TypedExpr {
@@ -352,7 +352,7 @@ impl Analyzer<'_> {
             TypedExpr {
                 id: format!("{}.stop.matches", destination.id),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::Compare(
                     Comparison::ExactEqual,
                     local("actual", true, last),

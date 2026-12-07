@@ -137,7 +137,7 @@ pub(super) fn emit<'a>(
     );
     write!(rust, "match {operation} {{ ").unwrap();
     if matches!(call.operation, Read | ReadLine | ReadUtf8 | Pread) {
-        let eof = coerce(r#""eof""#, Type::Atom, result_type, representation.shapes);
+        let eof = coerce(r#""eof""#, Type::ATOM, result_type, representation.shapes);
         write!(rust, "Ok(None) => {eof}, Ok(Some(_value)) => {success}, ").unwrap();
     } else {
         let retain = if representation.actor_context

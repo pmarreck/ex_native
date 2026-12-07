@@ -385,11 +385,11 @@ impl Equality {
         (key, value): (Type, Type),
         representation: Representation<'_>,
     ) -> String {
-        if !representation.shapes.overlaps(Type::Atom, key) {
+        if !representation.shapes.overlaps(Type::ATOM, key) {
             return "false".into();
         }
-        let atom = self.require(exact, Type::Atom, value, representation);
-        let tag = map_lookup("_right", "&\"__struct__\"", Type::Atom, key, representation);
+        let atom = self.require(exact, Type::ATOM, value, representation);
+        let tag = map_lookup("_right", "&\"__struct__\"", Type::ATOM, key, representation);
         let size = fields.len() + 1;
         let mut test = format!(
             "_right.len() == {size} && ({tag}).is_some_and(|tag| {atom}(&{module:?}, tag))"
@@ -399,7 +399,7 @@ impl Equality {
             let lookup = map_lookup(
                 "_right",
                 &format!("&{field:?}"),
-                Type::Atom,
+                Type::ATOM,
                 key,
                 representation,
             );
@@ -429,7 +429,7 @@ pub(super) fn function_name(exact: bool, left: Type, right: Type) -> String {
 
 pub(super) fn type_id(ty: Type) -> String {
     match ty {
-        Type::Atom => "atom".into(),
+        Type::Atom(_) => "atom".into(),
         Type::Binary => "binary".into(),
         Type::Bitstring => "bitstring".into(),
         Type::BinaryList => "binary_list".into(),

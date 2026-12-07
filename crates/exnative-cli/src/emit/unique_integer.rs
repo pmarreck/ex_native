@@ -10,7 +10,7 @@ pub(super) fn options(ty: Type, rep: Representation<'_>) -> String {
             let modifier =
                 references::variants("_modifier", element, "_variant", rep.shapes, |value, ty| {
                     let invalid = error("invalid modifier");
-                    if ty == Type::Atom {
+                    if ty.is_atom() {
                         format!(
                             "match *{value} {{
                                 \"positive\" => positive = true,

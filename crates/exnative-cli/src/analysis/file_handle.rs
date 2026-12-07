@@ -107,7 +107,7 @@ impl Analyzer<'_> {
         arguments.push(callback.unwrap_or_else(|| TypedExpr {
             id: format!("{}.file_no_callback", arguments[0].id),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom("nil".into()),
         }));
         arguments.push(TypedExpr {
@@ -227,7 +227,7 @@ impl Analyzer<'_> {
                         .all(|&variant| {
                             matches!(
                                 self.shapes.list_element(variant),
-                                Some(None | Some(Type::Atom))
+                                Some(None | Some(Type::Atom(_)))
                             )
                         })
                     {
@@ -237,7 +237,7 @@ impl Analyzer<'_> {
                             &options.span,
                         ));
                     }
-                    mode_list = Some(self.shapes.list(Some(Type::Atom)));
+                    mode_list = Some(self.shapes.list(Some(Type::ATOM)));
                     if arguments[2].ty != Type::Integer {
                         return Err(self.reject(
                             "EXN-TYPE",
@@ -248,7 +248,7 @@ impl Analyzer<'_> {
                     binary = operation != ListDescriptor;
                 }
                 let descriptor = self.shapes.raw_file(binary);
-                self.shapes.tagged_tuple(vec![Type::Atom, descriptor], "ok")
+                self.shapes.tagged_tuple(vec![Type::ATOM, descriptor], "ok")
             }
             Close
             | Sync { .. }
@@ -285,7 +285,7 @@ impl Analyzer<'_> {
                             self.record_capability("typed-list", operation.name());
                             self.shapes.list(Some(Type::Integer))
                         };
-                        self.shapes.tagged_tuple(vec![Type::Atom, data], "ok")
+                        self.shapes.tagged_tuple(vec![Type::ATOM, data], "ok")
                     }
                     Write if arguments[1].ty != Type::Binary => {
                         return Err(self.reject(
@@ -299,9 +299,9 @@ impl Analyzer<'_> {
                         seek = Some(origin);
                         arguments.extend(offset);
                         self.shapes
-                            .tagged_tuple(vec![Type::Atom, Type::Integer], "ok")
+                            .tagged_tuple(vec![Type::ATOM, Type::Integer], "ok")
                     }
-                    Close | Sync { .. } | Write | CheckOwner => Type::Atom,
+                    Close | Sync { .. } | Write | CheckOwner => Type::ATOM,
                     Open | CookedDescriptor | BinaryDescriptor | ListDescriptor => {
                         unreachable!("handle creation was already checked")
                     }
@@ -314,13 +314,13 @@ impl Analyzer<'_> {
         }
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         let mut results = vec![success];
         if operation != CheckOwner {
             results.push(error);
         }
         if matches!(operation, Read | ReadLine | ReadUtf8 | Pread) {
-            results.push(Type::Atom);
+            results.push(Type::ATOM);
         }
         Ok((
             self.shapes.union(results),
@@ -442,10 +442,10 @@ impl Analyzer<'_> {
         if position.ty == Type::Integer {
             return Ok((SeekOrigin::Start, Some(position)));
         }
-        if position.ty == Type::Atom && !matches!(&position.kind, ExprKind::Atom(_)) {
+        if position.ty.is_atom() && !matches!(&position.kind, ExprKind::Atom(_)) {
             return Ok((SeekOrigin::RuntimeAtom, Some(position)));
         }
-        if matches!(self.shapes.get(position.ty), Some(Shape::Tuple(fields)) if fields.as_slice() == [Type::Atom, Type::Integer])
+        if matches!(self.shapes.get(position.ty), Some(Shape::Tuple(fields)) if matches!(fields.as_slice(), [Type::Atom(_), Type::Integer]))
             && !matches!(&position.kind, ExprKind::Tuple(_))
         {
             return Ok((SeekOrigin::RuntimeTuple, Some(position)));

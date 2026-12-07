@@ -150,13 +150,13 @@ impl Analyzer<'_> {
                 && matches!(arguments.as_slice(), [arg] if matches!(self.shapes.get(arg.ty), Some(Shape::ActorPid))));
         if owner {
             if self.target == Target::Native {
-                return Ok((Type::Atom, ExprKind::Atom("undefined".into())));
+                return Ok((Type::ATOM, ExprKind::Atom("undefined".into())));
             }
             self.record_capability("application-start", query.name());
-            let found = self.shapes.tuple(vec![Type::Atom, Type::Atom]);
+            let found = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
             let result = self
                 .shapes
-                .union_with_tags([(Type::Atom, None), (found, Some("ok"))]);
+                .union_with_tags([(Type::ATOM, None), (found, Some("ok"))]);
             return Ok((
                 result,
                 ExprKind::ApplicationProcessOwner {
@@ -166,7 +166,7 @@ impl Analyzer<'_> {
             ));
         }
         if let [value, tail @ ..] = arguments.as_slice()
-            && value.ty == Type::Atom
+            && value.ty.is_atom()
             && !matches!(value.kind, ExprKind::Atom(_))
             && tail
                 .iter()
@@ -188,7 +188,7 @@ impl Analyzer<'_> {
         let atom = |id, name| TypedExpr {
             id,
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(name),
         };
         let mut selected = None;
@@ -239,7 +239,7 @@ impl Analyzer<'_> {
                     .find(|spec| spec.app == app && !spec.metadata.is_empty())
                 else {
                     return Ok((
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::Atom(if query.erlang() { "undefined" } else { "nil" }.into()),
                     ));
                 };
@@ -253,7 +253,7 @@ impl Analyzer<'_> {
                         entries.push(TypedExpr {
                             id: format!("{app}.{key}.entry"),
                             span: span.clone(),
-                            ty: self.shapes.tuple(vec![Type::Atom, value.ty]),
+                            ty: self.shapes.tuple(vec![Type::ATOM, value.ty]),
                             kind: ExprKind::Tuple(vec![
                                 atom(format!("{app}.{key}.name"), key.into()),
                                 value,
@@ -283,11 +283,11 @@ impl Analyzer<'_> {
         };
         let (ty, kind) = match value {
             Some(value) if erlang => (
-                self.shapes.tuple(vec![Type::Atom, value.ty]),
+                self.shapes.tuple(vec![Type::ATOM, value.ty]),
                 ExprKind::Tuple(vec![atom(format!("{}.ok", value.id), "ok".into()), value]),
             ),
             Some(value) => (value.ty, value.kind),
-            None => return Ok((Type::Atom, missing().kind)),
+            None => return Ok((Type::ATOM, missing().kind)),
         };
         let Some(app) = selected else {
             return Ok((ty, kind));
@@ -341,11 +341,11 @@ impl Analyzer<'_> {
             ));
         }
         self.record_capability("application-start", operation);
-        let reason = self.shapes.tuple(vec![Type::Atom, Type::Atom]);
-        let not_started = self.shapes.tuple(vec![Type::Atom, reason]);
+        let reason = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
+        let not_started = self.shapes.tuple(vec![Type::ATOM, reason]);
         let ty = self
             .shapes
-            .union_with_tags([(Type::Atom, None), (not_started, Some("error"))]);
+            .union_with_tags([(Type::ATOM, None), (not_started, Some("error"))]);
         Ok((
             ty,
             ExprKind::ApplicationStop {

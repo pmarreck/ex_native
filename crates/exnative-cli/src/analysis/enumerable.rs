@@ -115,12 +115,12 @@ impl Analyzer<'_> {
                     .map(|atom| TypedExpr {
                         id: format!("{id}.{atom}"),
                         span: span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::Atom(atom.into()),
                     })
                     .collect();
                 return Ok((
-                    self.shapes.tuple(vec![Type::Atom; 2]),
+                    self.shapes.tuple(vec![Type::ATOM; 2]),
                     ExprKind::Tuple(items),
                 ));
             }

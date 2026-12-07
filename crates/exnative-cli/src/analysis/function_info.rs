@@ -57,7 +57,7 @@ impl Analyzer<'_> {
             kind: ExprKind::FunctionArity(Box::new(function), arities),
         };
         Ok((
-            self.shapes.tuple(vec![Type::Atom, Type::Integer]),
+            self.shapes.tuple(vec![Type::ATOM, Type::Integer]),
             ExprKind::Tuple(vec![field, count]),
         ))
     }
@@ -95,7 +95,7 @@ impl Analyzer<'_> {
                     Adapter::ErlangError,
                     vec![expression(
                         "badarg",
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::Atom("badarg".into()),
                     )],
                     span,
@@ -159,7 +159,7 @@ impl Analyzer<'_> {
                 .or_else(|| self.definitions.get(id)?.module_atom.as_deref())
                 .ok_or_else(missing)
         };
-        let atom = |name: &str| (Type::Atom, ExprKind::Atom(name.to_owned()));
+        let atom = |name: &str| (Type::ATOM, ExprKind::Atom(name.to_owned()));
         let fields = match info {
             CallableInfo::Mfa => vec![
                 atom(module()?),

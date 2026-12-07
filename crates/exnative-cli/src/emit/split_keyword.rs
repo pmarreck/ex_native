@@ -61,7 +61,7 @@ pub(super) fn options(ty: Type, rep: Representation<'_>) -> String {
                             return "()".into();
                         };
                         let key =
-                            typed_operand(&format!("{value}.0.clone()"), *key, Type::Atom, rep);
+                            typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
                         let argument_value = format!("{value}.1.clone()");
                         let parts = parts(&argument_value, *argument, rep);
                         let trim = trim(&argument_value, *argument, rep);
@@ -85,7 +85,7 @@ pub(super) fn options(ty: Type, rep: Representation<'_>) -> String {
 
 fn parts(value: &str, ty: Type, rep: Representation<'_>) -> String {
     references::variants(value, ty, "_parts", rep.shapes, |value, ty| match ty {
-        Type::Atom => format!("if {value} == \"infinity\" {{ Ok(None) }} else {{ Err(()) }}"),
+        Type::Atom(_) => format!("if {value} == \"infinity\" {{ Ok(None) }} else {{ Err(()) }}"),
         Type::Integer if rep.bigint => format!(
             "match {value} {{
                 Integer::Small(n) if n > 0 => Ok(Some(usize::try_from(n).unwrap_or(usize::MAX))),
@@ -103,7 +103,7 @@ fn parts(value: &str, ty: Type, rep: Representation<'_>) -> String {
 
 fn trim(value: &str, ty: Type, rep: Representation<'_>) -> String {
     references::variants(value, ty, "_trim", rep.shapes, |value, ty| {
-        if ty == Type::Atom {
+        if ty.is_atom() {
             format!(
                 "match {value} {{ \"false\" => SplitTrim::False, \"true\" => SplitTrim::True,
                 \"nil\" => SplitTrim::Other(false), _ => SplitTrim::Other(true), }}"

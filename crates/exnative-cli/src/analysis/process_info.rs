@@ -104,7 +104,7 @@ impl Analyzer<'_> {
             _ => self.process_information_items(&item)?,
         };
         let pid_type = self.shapes.actor_pid();
-        let mut results = vec![Type::Atom];
+        let mut results = vec![Type::ATOM];
         let mut fields = Vec::new();
         let mut unregistered = None;
         for item in items {
@@ -113,22 +113,22 @@ impl Analyzer<'_> {
                     let empty = self.shapes.list(None);
                     unregistered = Some(empty);
                     if elixir || list {
-                        self.shapes.union([Type::Atom, empty])
+                        self.shapes.union([Type::ATOM, empty])
                     } else {
                         results.push(empty);
-                        Type::Atom
+                        Type::ATOM
                     }
                 }
-                ProcessInfoItem::TrapExit => Type::Atom,
+                ProcessInfoItem::TrapExit => Type::ATOM,
                 ProcessInfoItem::Links | ProcessInfoItem::MonitoredBy => {
                     self.shapes.list(Some(pid_type))
                 }
                 ProcessInfoItem::Monitors => {
-                    let name = self.shapes.tuple(vec![Type::Atom, Type::Atom]);
+                    let name = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
                     let subject = self.shapes.union([pid_type, name]);
                     let monitor = self
                         .shapes
-                        .tagged_tuple(vec![Type::Atom, subject], "process");
+                        .tagged_tuple(vec![Type::ATOM, subject], "process");
                     self.shapes.list(Some(monitor))
                 }
                 ProcessInfoItem::GroupLeader => {
@@ -137,7 +137,7 @@ impl Analyzer<'_> {
                 }
                 ProcessInfoItem::MessageQueueLen => Type::Integer,
             };
-            let tuple = self.shapes.tuple(vec![Type::Atom, value]);
+            let tuple = self.shapes.tuple(vec![Type::ATOM, value]);
             fields.push((item, tuple));
         }
         let list = list.then(|| {

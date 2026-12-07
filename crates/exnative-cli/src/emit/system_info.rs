@@ -56,7 +56,7 @@ pub(super) fn information(call: &SystemInfoCall, result: Type, rep: Representati
         let (field, ty) = call.values[0];
         return value(field, ty);
     };
-    let option = typed_operand("_system_info_item", item.ty, Type::Atom, rep);
+    let option = typed_operand("_system_info_item", item.ty, Type::ATOM, rep);
     let mut arms = String::new();
     for &(field, ty) in &call.values {
         write!(arms, "Some({:?}) => {}, ", field.key(), value(field, ty)).unwrap();
@@ -89,12 +89,12 @@ pub(super) fn home_directory(
             let characters = format!("List::from_values(os_environment_characters(bytes).into_iter().map(|point| {point}))");
             (
                 format!("crate::ExnShared::new((\"ok\", List::from_array([List::from_array([{characters}])])))"),
-                coerce("\"error\"", Type::Atom, result, rep.shapes),
+                coerce("\"error\"", Type::ATOM, result, rep.shapes),
             )
         }
         HomeDirectory::Optional => (
             "Binary::Literal(bytes)".into(),
-            coerce("\"nil\"", Type::Atom, result, rep.shapes),
+            coerce("\"nil\"", Type::ATOM, result, rep.shapes),
         ),
         HomeDirectory::Required => (
             "Binary::Literal(bytes)".into(),

@@ -86,7 +86,7 @@ impl Analyzer<'_> {
             .union([Type::Binary, proper].into_iter().chain(improper));
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, remainder], "badarg");
+            .tagged_tuple(vec![Type::ATOM, remainder], "badarg");
         self.record_capability("typed-list", "string.length/1");
         self.record_capability("nested-unicode-grapheme", "string.length/1");
         Ok((
@@ -159,11 +159,11 @@ impl Analyzer<'_> {
         };
         let binary_error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
-        let list_error = self.shapes.tagged_tuple(vec![Type::Atom, proper], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::Binary], "error");
+        let list_error = self.shapes.tagged_tuple(vec![Type::ATOM, proper], "error");
         let improper_error = deep.as_ref().map(|_| {
             self.shapes
-                .tagged_tuple(vec![Type::Atom, improper], "error")
+                .tagged_tuple(vec![Type::ATOM, improper], "error")
         });
         self.record_capability("typed-list", "unicode_util.gc/1");
         self.record_capability("nested-unicode-grapheme", "unicode_util.gc/1");
@@ -253,11 +253,11 @@ impl Analyzer<'_> {
             let found = self.shapes.improper_cons(Type::Integer, Type::Binary);
             let binary_error = self
                 .shapes
-                .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
+                .tagged_tuple(vec![Type::ATOM, Type::Binary], "error");
             let input_list = self.shapes.list(Some(item));
             let list_error = self
                 .shapes
-                .tagged_tuple(vec![Type::Atom, input_list], "error");
+                .tagged_tuple(vec![Type::ATOM, input_list], "error");
             Some(FlatBinaryCodepoint {
                 element,
                 proper,
@@ -290,8 +290,8 @@ impl Analyzer<'_> {
         let empty = self.shapes.list(None);
         let binary_error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
-        let list_error = self.shapes.tagged_tuple(vec![Type::Atom, list], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::Binary], "error");
+        let list_error = self.shapes.tagged_tuple(vec![Type::ATOM, list], "error");
         self.record_capability("typed-list", "unicode_util.cp/1");
         self.record_capability("flat-unicode-binary-codepoint", "unicode_util.cp/1");
         (
@@ -325,11 +325,11 @@ impl Analyzer<'_> {
         };
         let binary_error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
-        let list_error = self.shapes.tagged_tuple(vec![Type::Atom, proper], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::Binary], "error");
+        let list_error = self.shapes.tagged_tuple(vec![Type::ATOM, proper], "error");
         let improper_error = deep.as_ref().map(|_| {
             self.shapes
-                .tagged_tuple(vec![Type::Atom, improper], "error")
+                .tagged_tuple(vec![Type::ATOM, improper], "error")
         });
         self.record_capability("typed-list", "unicode_util.cp/1");
         self.record_capability("nested-unicode-codepoint", "unicode_util.cp/1");

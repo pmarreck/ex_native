@@ -53,11 +53,11 @@ impl ErrorOperand<'_> {
         }
         if let Some((tag, ty)) = tag {
             checks.push(MatchCheck::Predicate(self.expression(
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::Compare(
                     Comparison::ExactEqual,
                     Box::new(self.value(ty, Some(0))),
-                    Box::new(self.expression(Type::Atom, ExprKind::Atom(tag.to_owned()))),
+                    Box::new(self.expression(Type::ATOM, ExprKind::Atom(tag.to_owned()))),
                 ),
             )));
         }
@@ -65,7 +65,7 @@ impl ErrorOperand<'_> {
             checks,
             bindings: Vec::new(),
             guards: Vec::new(),
-            body: self.expression(Type::Atom, outcome),
+            body: self.expression(Type::ATOM, outcome),
         }
     }
 }
@@ -89,7 +89,7 @@ impl Analyzer<'_> {
                 continue;
             }
             let value = Box::new(operand.value(layout, None));
-            let plain = if layout == Type::Atom {
+            let plain = if layout.is_atom() {
                 ExprKind::ErlangAtomRaise {
                     reason: value,
                     origin: self.stack_origin(),
@@ -117,7 +117,12 @@ impl Analyzer<'_> {
         let Some(&tag_type) = fields.first() else {
             return Vec::new();
         };
-        if !self.shapes.alternatives(&tag_type).contains(&Type::Atom) {
+        if !self
+            .shapes
+            .alternatives(&tag_type)
+            .iter()
+            .any(|member| member.is_atom())
+        {
             return Vec::new();
         }
         let mut handled = Vec::new();
@@ -153,10 +158,10 @@ impl Analyzer<'_> {
                 }
                 if possible(self, "badarg") {
                     handled.push("badarg");
-                    let atom = operand.expression(Type::Atom, ExprKind::Atom("badarg".into()));
+                    let atom = operand.expression(Type::ATOM, ExprKind::Atom("badarg".into()));
                     let ty = self
                         .shapes
-                        .tagged_tuple(vec![Type::Atom, *payload], "badarg");
+                        .tagged_tuple(vec![Type::ATOM, *payload], "badarg");
                     let value = operand.expression(
                         ty,
                         ExprKind::Tuple(vec![atom, operand.value(*payload, Some(1))]),
@@ -190,7 +195,7 @@ impl Analyzer<'_> {
                         },
                     ));
                 }
-                if possible(self, "badbool") && *key == Type::Atom {
+                if possible(self, "badbool") && key.is_atom() {
                     handled.push("badbool");
                     clauses.push(operand.clause(
                         Some(("badbool", tag_type)),

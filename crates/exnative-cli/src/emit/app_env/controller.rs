@@ -69,7 +69,7 @@ pub(in crate::emit) fn controlled<'a>(
         let atom = typed_operand(
             "_env_persistent_value",
             value.ty,
-            Type::Atom,
+            Type::ATOM,
             representation,
         );
         write!(rust, "; let _env_persistent = match {atom} {{ Some(\"true\") => true, Some(\"false\") => false, _ => return Err(RuntimeError::BifArgument(\"invalid application environment persistent option\")), }}; ").unwrap();

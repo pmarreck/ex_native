@@ -65,15 +65,18 @@ impl Analyzer<'_> {
                     ConstructorLayout::Struct(module)
                 }
                 Some(Shape::Map(Some((domain, storage)), known))
-                    if self.shapes.map_keys_overlap(domain, Type::Atom) =>
+                    if self.shapes.map_keys_overlap(domain, Type::ATOM) =>
                 {
                     let tag = match &known {
                         Some(known) => known.get("__struct__").copied(),
                         None => Some(storage),
                     };
-                    if let Some(tag) =
-                        tag.filter(|tag| self.shapes.alternatives(tag).contains(&Type::Atom))
-                    {
+                    if let Some(tag) = tag.filter(|tag| {
+                        self.shapes
+                            .alternatives(tag)
+                            .iter()
+                            .any(|member| member.is_atom())
+                    }) {
                         let fields = known.as_ref().zip(declared).and_then(|(known, declared)| {
                             if known.len() != declared.len() + 1
                                 || !declared.iter().all(|name| known.contains_key(name))
@@ -116,7 +119,7 @@ impl Analyzer<'_> {
             layouts.push(layout);
         }
         let output = if outputs.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union(outputs)
         };

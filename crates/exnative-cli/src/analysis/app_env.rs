@@ -194,10 +194,10 @@ impl Analyzer<'_> {
                 let undefined = TypedExpr {
                     id: format!("{}.undefined", key.id),
                     span: span.clone(),
-                    ty: Type::Atom,
+                    ty: Type::ATOM,
                     kind: ExprKind::Atom("undefined".into()),
                 };
-                return Ok((Type::Atom, ExprKind::Block(vec![key, undefined])));
+                return Ok((Type::ATOM, ExprKind::Block(vec![key, undefined])));
             }
             if op == EnvOp::ErlangGetDefault {
                 let key = args.next().expect("resolved key");
@@ -249,7 +249,7 @@ impl Analyzer<'_> {
         let nil = || TypedExpr {
             id: format!("{}.nil", key_arg.id),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom("nil".into()),
         };
         Ok(match op {
@@ -333,24 +333,24 @@ impl Analyzer<'_> {
                 } else {
                     "error"
                 };
-                let found = self.shapes.tuple(vec![Type::Atom, layout]);
+                let found = self.shapes.tuple(vec![Type::ATOM, layout]);
                 let ty = match (stored, always_set) {
                     (_, true) => found,
-                    (true, false) => self.shapes.union([found, Type::Atom]),
-                    (false, false) => return Ok((Type::Atom, ExprKind::Atom(missing.into()))),
+                    (true, false) => self.shapes.union([found, Type::ATOM]),
+                    (false, false) => return Ok((Type::ATOM, ExprKind::Atom(missing.into()))),
                 };
                 let absent = (!always_set).then(|| {
                     Box::new(TypedExpr {
                         id: format!("{}.error", key_arg.id),
                         span: span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::Atom(missing.into()),
                     })
                 });
                 let ok = TypedExpr {
                     id: format!("{}.ok", key_arg.id),
                     span: span.clone(),
-                    ty: Type::Atom,
+                    ty: Type::ATOM,
                     kind: ExprKind::Atom("ok".into()),
                 };
                 let present = TypedExpr {
@@ -376,7 +376,7 @@ impl Analyzer<'_> {
                 let raise = TypedExpr {
                     id: format!("{}.missing", key_arg.id),
                     span: span.clone(),
-                    ty: Type::Atom,
+                    ty: Type::ATOM,
                     kind: ExprKind::Raise(
                         RaiseKind::Argument,
                         Box::new(TypedExpr {
@@ -389,7 +389,7 @@ impl Analyzer<'_> {
                     ),
                 };
                 if !stored {
-                    return Ok((Type::Atom, raise.kind));
+                    return Ok((Type::ATOM, raise.kind));
                 }
                 (
                     layout,
@@ -479,7 +479,7 @@ impl Analyzer<'_> {
             .get(&env_key)
             .copied()
             .or_else(|| initial.as_ref().map(|initial| initial.ty))
-            .unwrap_or(Type::Atom);
+            .unwrap_or(Type::ATOM);
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
             name: env_key.clone(),
@@ -496,17 +496,17 @@ impl Analyzer<'_> {
         let atom = |value: &str, suffix: &str| TypedExpr {
             id: format!("application_load.{app}.{suffix}"),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(value.into()),
         };
-        let inner_ty = self.shapes.tuple(vec![Type::Atom, Type::Atom]);
+        let inner_ty = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
         let inner = TypedExpr {
             id: format!("application_load.{app}.reason"),
             span: span.clone(),
             ty: inner_ty,
             kind: ExprKind::Tuple(vec![atom("already_loaded", "tag"), atom(&app, "app")]),
         };
-        let ty = self.shapes.tuple(vec![Type::Atom, inner_ty]);
+        let ty = self.shapes.tuple(vec![Type::ATOM, inner_ty]);
         (ty, ExprKind::Tuple(vec![atom("error", "status"), inner]))
     }
 

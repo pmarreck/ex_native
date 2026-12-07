@@ -54,7 +54,7 @@ pub(super) fn run<'a>(
         rust.push_str("let _offset = 0; ");
     }
 
-    let atom = |value: &str| coerce(value, Type::Atom, expr.ty, representation.shapes);
+    let atom = |value: &str| coerce(value, Type::ATOM, expr.ty, representation.shapes);
     let nomatch = atom("\"nomatch\"");
     let matched = atom("\"match\"");
     let once = "_pattern.match_subject(_subject.as_bytes(), _offset)?";

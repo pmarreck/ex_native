@@ -36,7 +36,7 @@ pub(super) fn report(
         || "\"internal callback\".to_owned()".into(),
         |(value, ty)| crate::emit::case::value_text(value, ty, representation),
     );
-    let name = crate::emit::case::value_text("&name", Type::Atom, representation);
+    let name = crate::emit::case::value_text("&name", Type::ATOM, representation);
     format!(
         "{{ let reason = {reason}; gen_server::report(_server_name.map(|name| {name}), reason.inspect(), || {message}, || {state_text}); gen_server::Step::stop(reason, {state}) }}"
     )

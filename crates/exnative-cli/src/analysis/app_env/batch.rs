@@ -54,7 +54,7 @@ impl Analyzer<'_> {
         let persistent = options.persistence();
         if !self.uses_environment_controller() && !options.needs_scope() {
             return Ok((
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::EnvBatchWrite {
                     cells,
                     values: arguments,
@@ -70,7 +70,7 @@ impl Analyzer<'_> {
             .collect();
         let action = RequestTerm(&config).node(
             "batch",
-            Type::Atom,
+            Type::ATOM,
             ExprKind::EnvBatchWrite {
                 cells,
                 values,
@@ -160,10 +160,10 @@ impl Analyzer<'_> {
                         let valid = match &specification.kind {
                             ExprKind::Tuple(fields) => match fields.as_slice() {
                                 [app, nodes] => {
-                                    app.ty == Type::Atom && self.shapes.is_list_domain(nodes.ty)
+                                    app.ty.is_atom() && self.shapes.is_list_domain(nodes.ty)
                                 }
                                 [app, timeout, nodes] => {
-                                    app.ty == Type::Atom
+                                    app.ty.is_atom()
                                         && (timeout.ty == Type::Integer
                                             || atom(timeout) == Some("infinity"))
                                         && self.shapes.is_list_domain(nodes.ty)
@@ -218,9 +218,9 @@ impl Analyzer<'_> {
         );
         let reason = node(
             "reason",
-            self.shapes.tuple(vec![Type::Atom, charlist]),
+            self.shapes.tuple(vec![Type::ATOM, charlist]),
             ExprKind::Tuple(vec![
-                node("badarg", Type::Atom, ExprKind::Atom("badarg".into())),
+                node("badarg", Type::ATOM, ExprKind::Atom("badarg".into())),
                 message,
             ]),
         );
@@ -232,8 +232,8 @@ impl Analyzer<'_> {
         let arguments =
             std::iter::once(config)
                 .chain(options)
-                .chain([node("failure", Type::Atom, error)]);
-        (Type::Atom, ExprKind::Block(arguments.collect()))
+                .chain([node("failure", Type::ATOM, error)]);
+        (Type::ATOM, ExprKind::Block(arguments.collect()))
     }
 }
 

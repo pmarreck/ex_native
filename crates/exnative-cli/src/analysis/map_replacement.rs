@@ -92,7 +92,11 @@ impl Analyzer<'_> {
         let preserve_struct_tag = origin == ReplacementOrigin::StructField;
         let [key, value, map] = &operands;
         let literal_key = self.literal_module(key);
-        let has_atom_key = self.shapes.alternatives(&key.ty).contains(&Type::Atom);
+        let has_atom_key = self
+            .shapes
+            .alternatives(&key.ty)
+            .iter()
+            .any(|member| member.is_atom());
         let can_match_tag =
             has_atom_key && literal_key.as_deref().is_none_or(|key| key == "__struct__");
         let alternatives = self.shapes.alternatives(&map.ty).to_vec();
@@ -148,7 +152,7 @@ impl Analyzer<'_> {
                                 let values = self
                                     .shapes
                                     .union(fields.iter().map(|(_, ty)| *ty).chain([value.ty]));
-                                self.shapes.map(Some((Type::Atom, values)))
+                                self.shapes.map(Some((Type::ATOM, values)))
                             };
                             Some(result)
                         } else {
@@ -188,7 +192,7 @@ impl Analyzer<'_> {
             self.shapes.list(Some(argument))
         });
         let output = if results.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union(results)
         };
@@ -252,7 +256,11 @@ impl Analyzer<'_> {
         value: Type,
     ) -> Type {
         let literal = self.literal_module(key);
-        let atom_key = self.shapes.alternatives(&key.ty).contains(&Type::Atom);
+        let atom_key = self
+            .shapes
+            .alternatives(&key.ty)
+            .iter()
+            .any(|member| member.is_atom());
         let known = known.map(|mut fields| {
             if atom_key {
                 for (name, field) in &mut fields {

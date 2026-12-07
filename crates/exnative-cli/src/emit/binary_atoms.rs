@@ -10,8 +10,14 @@ pub(super) fn parse(call: &BinaryAtomCall, rep: Representation<'_>) -> String {
         binary
     };
     let encoding = match &call.encoding {
-        Some(encoding) if rep.shapes.alternatives(&encoding.ty).contains(&Type::Atom) => {
-            let borrowed = typed_operand("&_atom_encoding", encoding.ty, Type::Atom, rep);
+        Some(encoding)
+            if rep
+                .shapes
+                .alternatives(&encoding.ty)
+                .iter()
+                .any(|member| member.is_atom()) =>
+        {
+            let borrowed = typed_operand("&_atom_encoding", encoding.ty, Type::ATOM, rep);
             format!("({borrowed}).copied()")
         }
         Some(_) => "None".to_owned(),

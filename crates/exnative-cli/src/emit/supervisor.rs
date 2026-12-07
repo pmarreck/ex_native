@@ -96,7 +96,7 @@ fn already_started(
         unreachable!()
     };
     let pid = coerce("pid", success[1], reason[1], shapes);
-    let undefined = coerce("\"undefined\"", Type::Atom, reason[1], shapes);
+    let undefined = coerce("\"undefined\"", Type::ATOM, reason[1], shapes);
     coerce(
         &format!(
             "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"already_started\", match owner {{ Some(pid) => {pid}, None => {undefined} }}))))"
@@ -199,7 +199,7 @@ pub(super) fn startup_error_reason(
         unreachable!("supervisor start errors are a subset of actor exit reasons");
     };
     let allowed = shapes.alternatives(&expected);
-    let fallback = coerce("\"error\"", Type::Atom, expected, shapes);
+    let fallback = coerce("\"error\"", Type::ATOM, expected, shapes);
     let mut branches = format!("match {value} {{ ");
     for (index, &ty) in members.iter().enumerate() {
         let branch = if allowed.contains(&ty) {
@@ -222,7 +222,9 @@ fn startup_result(
     let invalid = "Err(<ActorExitReason as actor_runtime::ExitReason>::atom(\"bad_child_start\"))";
     let shapes = representation.shapes;
     match (ty, shapes.get(ty)) {
-        (Type::Atom, _) => format!("if {value} == \"ignore\" {{ Ok(None) }} else {{ {invalid} }}"),
+        (Type::Atom(_), _) => {
+            format!("if {value} == \"ignore\" {{ Ok(None) }} else {{ {invalid} }}")
+        }
         (Type::Shape(id), Some(Shape::Union(members))) => {
             let mut branches = format!("match {value} {{ ");
             for (index, &ty) in members.iter().enumerate() {
@@ -287,7 +289,7 @@ fn take_exit(message: Type, exit: Type, representation: Representation<'_>) -> S
 
 fn is_shutdown(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match (ty, representation.shapes.get(ty)) {
-        (Type::Atom, _) => format!("matches!(*({value}), \"normal\" | \"shutdown\")"),
+        (Type::Atom(_), _) => format!("matches!(*({value}), \"normal\" | \"shutdown\")"),
         (Type::Shape(id), Some(Shape::Union(members))) => {
             let mut branches = format!("match {value} {{ ");
             for (index, &ty) in members.iter().enumerate() {

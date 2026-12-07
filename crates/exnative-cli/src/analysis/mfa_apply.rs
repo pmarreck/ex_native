@@ -25,7 +25,7 @@ impl Analyzer<'_> {
         let public_module = match self.literal_module(&module) {
             Some(module) => module,
             None => {
-                if module.ty == Type::Atom
+                if module.ty.is_atom()
                     && let ExprKind::List { items, tail: None } = arguments.kind
                 {
                     return self.apply_runtime_module(module, function, &name, items, span);
@@ -141,7 +141,7 @@ impl Analyzer<'_> {
                                 return TypedExpr {
                                     id: id.clone(),
                                     span: span.clone(),
-                                    ty: Type::Atom,
+                                    ty: Type::ATOM,
                                     kind: ExprKind::Atom(atom.clone()),
                                 };
                             }
@@ -199,7 +199,7 @@ impl Analyzer<'_> {
                 body: TypedExpr {
                     id: format!("{}.mfa.invalid.{index}", arguments.id),
                     span: span.clone(),
-                    ty: Type::Atom,
+                    ty: Type::ATOM,
                     kind: fallback,
                 },
             });
@@ -292,14 +292,14 @@ impl Analyzer<'_> {
             let check = TypedExpr {
                 id: id("matches"),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::Compare(
                     Comparison::ExactEqual,
                     Box::new(input(0)),
                     Box::new(TypedExpr {
                         id: id("provider"),
                         span: span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::Atom(atom),
                     }),
                 ),
@@ -323,7 +323,7 @@ impl Analyzer<'_> {
             body: TypedExpr {
                 id: id("undefined"),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::UndefinedExternalCall {
                     module: Box::new(input(0)),
                     function: name.into(),

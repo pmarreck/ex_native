@@ -77,7 +77,7 @@ impl Analyzer<'_> {
                 return Err(invalid("duplicate supervisor option", &key.span));
             }
             match (name.as_str(), &value.kind) {
-                ("name", _) if value.ty == Type::Atom => {
+                ("name", _) if value.ty.is_atom() => {
                     registered_name = Some(value);
                 }
                 ("strategy", ExprKind::Atom(name)) => {
@@ -129,15 +129,15 @@ impl Analyzer<'_> {
         let down_message = self.observe_monitor_message(pid, reference);
         let reason = self
             .shapes
-            .union(std::iter::once(Type::Atom).chain(start_errors.iter().copied()));
-        let detail = self.shapes.tuple(vec![Type::Atom, Type::Atom, reason]);
-        let shutdown = self.shapes.tuple(vec![Type::Atom, detail]);
-        let failure = self.shapes.tuple(vec![Type::Atom, shutdown]);
-        let success = self.shapes.tuple(vec![Type::Atom, pid]);
+            .union(std::iter::once(Type::ATOM).chain(start_errors.iter().copied()));
+        let detail = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, reason]);
+        let shutdown = self.shapes.tuple(vec![Type::ATOM, detail]);
+        let failure = self.shapes.tuple(vec![Type::ATOM, shutdown]);
+        let success = self.shapes.tuple(vec![Type::ATOM, pid]);
         let already_started = registered_name.as_ref().map(|_| {
-            let owner = self.shapes.union([Type::Atom, pid]);
-            let reason = self.shapes.tuple(vec![Type::Atom, owner]);
-            self.shapes.tuple(vec![Type::Atom, reason])
+            let owner = self.shapes.union([Type::ATOM, pid]);
+            let reason = self.shapes.tuple(vec![Type::ATOM, owner]);
+            self.shapes.tuple(vec![Type::ATOM, reason])
         });
         self.record_capability("supervisor", "Supervisor.start_link/2");
         Ok((
@@ -171,9 +171,9 @@ impl Analyzer<'_> {
         let ty = child.start.ty;
         for &member in self.shapes.alternatives(&ty) {
             match self.shapes.get(member) {
-                None if member == Type::Atom => {}
+                None if member.is_atom() => {}
                 Some(Shape::Tuple(fields))
-                    if fields.len() >= 2 && fields.len() <= 3 && fields[0] == Type::Atom =>
+                    if fields.len() >= 2 && fields.len() <= 3 && fields[0].is_atom() =>
                 {
                     if !matches!(self.shapes.get(fields[1]), Some(Shape::ActorPid)) {
                         if fields.len() != 2 || !self.shapes.is_sendable(fields[1]) {

@@ -31,7 +31,7 @@ pub(super) fn configured(
         unreachable!("monitor notifications have tuple layouts");
     };
     references::variants(target, ty, "_subject", rep.shapes, |value, ty| {
-        let (target, object) = if ty == Type::Atom {
+        let (target, object) = if ty.is_atom() {
             let target = format!("actor_runtime::MonitorDestination::Registered({value})");
             let object = coerce(
                 &format!("crate::ExnShared::new(({value}, \"nonode@nohost\"))"),
@@ -80,7 +80,7 @@ pub(super) fn options_in(
         }
         _ => match rep.shapes.list_element(ty) {
             Some(element) => {
-                let default_tag = coerce("\"DOWN\"", Type::Atom, tag, rep.shapes);
+                let default_tag = coerce("\"DOWN\"", Type::ATOM, tag, rep.shapes);
                 let default =
                     format!("(None::<actor_runtime::MonitorAliasMode>, false, {default_tag})");
                 if let Some(element) = element {
@@ -119,7 +119,7 @@ fn option(
 ) -> String {
     let invalid_option = context.error("invalid option in list");
     match (ty, rep.shapes.get(ty)) {
-        (Type::Atom, _) => format!(
+        (Type::Atom(_), _) => format!(
             "match *{value} {{
                 \"priority\" => settings.1 = true,
                 _ => {invalid_option},
@@ -136,11 +136,15 @@ fn option(
         }
         (_, Some(Shape::Tuple(fields)))
             if let [key, argument] = fields.as_slice()
-                && rep.shapes.alternatives(key).contains(&Type::Atom) =>
+                && rep
+                    .shapes
+                    .alternatives(key)
+                    .iter()
+                    .any(|member| member.is_atom()) =>
         {
-            let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::Atom, rep);
+            let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
             let argument_value = format!("{value}.1.clone()");
-            let alias = typed_operand(&argument_value, *argument, Type::Atom, rep);
+            let alias = typed_operand(&argument_value, *argument, Type::ATOM, rep);
             let tag_value = coerce(&argument_value, *argument, tag, rep.shapes);
             format!(
                 "match {key} {{

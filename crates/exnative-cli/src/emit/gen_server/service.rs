@@ -157,15 +157,15 @@ pub(in crate::emit) fn request<'a>(
     };
     let reported =
         crate::emit::supervisor::startup_error_reason("reason.0", fields[0], representation);
-    let timed_out = coerce("\"timeout\"", Type::Atom, fields[0], shapes);
-    let self_call = coerce("\"calling_self\"", Type::Atom, fields[0], shapes);
+    let timed_out = coerce("\"timeout\"", Type::ATOM, fields[0], shapes);
+    let self_call = coerce("\"calling_self\"", Type::ATOM, fields[0], shapes);
     write!(rust, "let _reason = match _failed {{ gen_server::Call::Exit(reason) => {reported}, gen_server::Call::Timeout => {timed_out}, gen_server::Call::CallingSelf => {self_call}, gen_server::Call::Reply(_) => unreachable!() }}; let _server_failure = crate::ExnShared::new((_reason, crate::ExnShared::new((\"Elixir.GenServer\", {operation:?}, List::from_array([{destination}, {payload}, {timeout}]))))); ").unwrap();
     expression(&call.failure, indices, rust, line, mappings, representation);
     rust.push_str(" } } }");
 }
 
 fn find_recipient(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    if ty == Type::Atom {
+    if ty.is_atom() {
         return format!("_actor.whereis({value})");
     }
     if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) {
@@ -311,7 +311,7 @@ pub(super) fn run<'a>(
         let ExprKind::Call(_, args) = &receive.invocation.kind else {
             unreachable!()
         };
-        let input = coerce("\"timeout\"", Type::Atom, args[0].ty, representation.shapes);
+        let input = coerce("\"timeout\"", Type::ATOM, args[0].ty, representation.shapes);
         write!(
             rust,
             "gen_server::Event::Timeout => {{ let _server_arg0 = {input}; "

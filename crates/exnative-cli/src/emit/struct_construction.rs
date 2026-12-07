@@ -43,7 +43,7 @@ pub(super) fn validate<'a>(
             fields,
         } => {
             let lookup = project(tag, representation);
-            let atom = typed_operand("_tag", tag.ty, Type::Atom, representation);
+            let atom = typed_operand("_tag", tag.ty, Type::ATOM, representation);
             write!(
                 rust,
                 "let _tag = {lookup}; match _tag.as_ref().and_then(|_tag| {atom}) {{ "
@@ -91,7 +91,7 @@ fn project(field: &ConstructorField, representation: Representation<'_>) -> Stri
     let field_value = case::field_lookup(
         &field.access,
         "(&_entry)",
-        Type::Atom,
+        Type::ATOM,
         field.ty,
         representation,
     );

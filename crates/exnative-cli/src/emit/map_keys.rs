@@ -73,7 +73,7 @@ pub(super) fn emit_encoders(
 
 fn append(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match ty {
-        Type::Atom => format!("encoding.atom({value});"),
+        Type::Atom(_) => format!("encoding.atom({value});"),
         Type::Integer if representation.bigint => format!(
             "match {value} {{ Integer::Small(number) => encoding.integer(*number), Integer::Big(number) => {{ let number = number.as_ref(); if let Ok(small) = i64::try_from(number) {{ encoding.integer(small); }} else {{ let negative = number < &IBig::from(0); encoding.big_integer(negative, &number.unsigned_abs().to_le_bytes()); }} }} }}"
         ),

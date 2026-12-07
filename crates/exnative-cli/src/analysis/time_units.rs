@@ -84,7 +84,7 @@ impl Analyzer<'_> {
         arguments.push(TypedExpr {
             id: "<time-warning-caller>".into(),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(key),
         });
         let helper = FunctionId::new(
@@ -143,7 +143,7 @@ impl Analyzer<'_> {
                 span,
             ));
         };
-        if caller.ty != Type::Atom {
+        if !caller.ty.is_atom() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "the time-unit warning caller must be an atom",

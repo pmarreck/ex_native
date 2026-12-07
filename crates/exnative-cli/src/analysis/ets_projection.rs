@@ -213,7 +213,7 @@ fn ets_result_type(
                 shapes.union(fields)
             }
             [operator, ..] if matches!(&operator.kind, ExprKind::Atom(name) if ets_boolean_expression(name)) => {
-                Type::Atom
+                Type::ATOM
             }
             _ => return None,
         },
@@ -245,7 +245,10 @@ fn ets_decodable(shapes: &Shapes, ty: Type) -> bool {
                 && ets_decodable(shapes, *value)
         }
         Some(Shape::List(element)) => element.is_none_or(|element| ets_decodable(shapes, element)),
-        None => matches!(ty, Type::Atom | Type::Integer | Type::Float | Type::Binary),
+        None => matches!(
+            ty,
+            Type::Atom(_) | Type::Integer | Type::Float | Type::Binary
+        ),
         _ => false,
     }
 }

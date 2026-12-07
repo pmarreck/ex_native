@@ -97,14 +97,14 @@ impl Analyzer<'_> {
             EtsOperation::SelectMany => unreachable!("multi-table selects have an inferred result"),
             EtsOperation::Match => unreachable!("match has an inferred binding layout"),
             EtsOperation::New => {
-                if args[0].ty != Type::Atom {
+                if !args[0].ty.is_atom() {
                     return Err(self.reject("EXN-TYPE", "ETS table name must be an atom", span));
                 }
                 self.record_capability("ets-ordered-keys", operation.name());
                 match self.ets_named_table(&args[1]) {
-                    Some(true) => Type::Atom,
+                    Some(true) => Type::ATOM,
                     Some(false) => reference,
-                    None => self.shapes.union([Type::Atom, reference]),
+                    None => self.shapes.union([Type::ATOM, reference]),
                 }
             }
             EtsOperation::Insert | EtsOperation::InsertNew => {
@@ -116,7 +116,7 @@ impl Analyzer<'_> {
                     }
                 }
                 self.validate_ets_rows(&rows, &args[1].span)?;
-                Type::Atom
+                Type::ATOM
             }
             EtsOperation::Lookup
             | EtsOperation::Take
@@ -139,15 +139,15 @@ impl Analyzer<'_> {
                             Some((value, list)) => {
                                 self.shapes.union([value, list].into_iter().chain(default))
                             }
-                            None => default.unwrap_or(Type::Atom),
+                            None => default.unwrap_or(Type::ATOM),
                         }
                     }
-                    _ => Type::Atom,
+                    _ => Type::ATOM,
                 }
             }
             EtsOperation::DeleteObject => {
                 self.validate_ets_rows(self.shapes.alternatives(&args[1].ty), &args[1].span)?;
-                Type::Atom
+                Type::ATOM
             }
             EtsOperation::MatchDelete
             | EtsOperation::Select
@@ -162,7 +162,7 @@ impl Analyzer<'_> {
                 }
                 self.record_capability("ets-pattern", operation.name());
                 if operation == EtsOperation::MatchDelete {
-                    Type::Atom
+                    Type::ATOM
                 } else {
                     self.record_capability("ets-match-spec", operation.name());
                     if operation == EtsOperation::Select {
@@ -178,11 +178,11 @@ impl Analyzer<'_> {
             }
             EtsOperation::Info => match &args[1].kind {
                 ExprKind::Atom(name) if name == "size" => {
-                    self.shapes.union([Type::Atom, Type::Integer])
+                    self.shapes.union([Type::ATOM, Type::Integer])
                 }
                 ExprKind::Atom(name) if name == "owner" => {
                     let pid = self.shapes.actor_pid();
-                    self.shapes.union([Type::Atom, pid])
+                    self.shapes.union([Type::ATOM, pid])
                 }
                 ExprKind::Atom(_) => {
                     return Err(self.reject(
@@ -193,7 +193,7 @@ impl Analyzer<'_> {
                 }
                 _ => {
                     let pid = self.shapes.actor_pid();
-                    self.shapes.union([Type::Atom, Type::Integer, pid])
+                    self.shapes.union([Type::ATOM, Type::Integer, pid])
                 }
             },
         };
@@ -238,8 +238,8 @@ impl Analyzer<'_> {
                 tail: None,
             },
         );
-        let bindings = expression("bindings", Type::Atom, ExprKind::Atom("$$".into()));
-        let atoms = self.shapes.list(Some(Type::Atom));
+        let bindings = expression("bindings", Type::ATOM, ExprKind::Atom("$$".into()));
+        let atoms = self.shapes.list(Some(Type::ATOM));
         let body = expression(
             "body",
             atoms,
@@ -302,7 +302,11 @@ impl Analyzer<'_> {
                     return Some(true);
                 }
             } else {
-                dynamic_atom |= self.shapes.alternatives(&item.ty).contains(&Type::Atom);
+                dynamic_atom |= self
+                    .shapes
+                    .alternatives(&item.ty)
+                    .iter()
+                    .any(|member| member.is_atom());
             }
         }
         (!dynamic_atom).then_some(false)

@@ -66,7 +66,7 @@ impl Scalar {
         match self {
             Self::I32 | Self::U32 | Self::I64 | Self::U64 => Type::Integer,
             Self::F32 | Self::F64 => Type::Float,
-            Self::Void => Type::Atom,
+            Self::Void => Type::ATOM,
         }
     }
 }

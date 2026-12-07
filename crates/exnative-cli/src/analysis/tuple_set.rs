@@ -63,7 +63,7 @@ impl Analyzer<'_> {
             }
         }
         let result = if layouts.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union(layouts.iter().map(|(_, output)| *output))
         };

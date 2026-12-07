@@ -368,9 +368,9 @@ pub(super) fn dictionary<'a>(
     rust.push_str(" match _env_old { ");
     if undefined_is_absent {
         match (layout, shapes.get(layout)) {
-            (Type::Atom, _) => write!(rust, "Some(\"undefined\") => {missing}, ").unwrap(),
+            (Type::Atom(_), _) => write!(rust, "Some(\"undefined\") => {missing}, ").unwrap(),
             (Type::Shape(id), Some(Shape::Union(members))) => {
-                if let Some(index) = members.iter().position(|&ty| ty == Type::Atom) {
+                if let Some(index) = members.iter().position(|&ty| ty.is_atom()) {
                     write!(
                         rust,
                         "Some(Shape{id}::V{index}(\"undefined\")) => {missing}, "

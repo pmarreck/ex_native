@@ -20,13 +20,13 @@ pub(super) fn process_info(
             r#"return Err(RuntimeError::BifArgument("  * 1st argument: not a pid\n"))"#.into()
         }
     });
-    let item = typed_operand("_item", call.item.ty, Type::Atom, rep);
+    let item = typed_operand("_item", call.item.ty, Type::ATOM, rep);
     let missing = if call.elixir {
         "\"nil\""
     } else {
         "\"undefined\""
     };
-    let missing = coerce(missing, Type::Atom, result, rep.shapes);
+    let missing = coerce(missing, Type::ATOM, result, rep.shapes);
     if let Some(list) = call.list {
         let output = snapshot(call, list, result, &missing, rep);
         return format!("let _process: actor_runtime::ActorId = {pid}; {output}");
@@ -47,7 +47,7 @@ pub(super) fn process_info(
                     };
                     let value_type = fields[1];
                     (
-                        tuple(&coerce("name", Type::Atom, value_type, rep.shapes)),
+                        tuple(&coerce("name", Type::ATOM, value_type, rep.shapes)),
                         tuple(&coerce(EMPTY_LIST, empty, value_type, rep.shapes)),
                     )
                 } else {
@@ -148,7 +148,7 @@ fn snapshot(
         |list, ty| match rep.shapes.list_element(ty) {
             Some(None) => "Vec::new()".into(),
             Some(Some(element)) => {
-                let operand = typed_operand("_field", element, Type::Atom, rep);
+                let operand = typed_operand("_field", element, Type::ATOM, rep);
                 format!(
                     "{{ let mut fields = Vec::with_capacity({list}.len());
                      for _field in {list}.iter().cloned() {{
@@ -188,7 +188,7 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
                     unreachable!("registered name tuple")
                 };
                 let empty = call.unregistered.expect("registered name empty list");
-                let name = coerce("name", Type::Atom, fields[1], rep.shapes);
+                let name = coerce("name", Type::ATOM, fields[1], rep.shapes);
                 let empty = coerce(EMPTY_LIST, empty, fields[1], rep.shapes);
                 format!("match value {{ Some(name) => {name}, None => {empty} }}")
             }

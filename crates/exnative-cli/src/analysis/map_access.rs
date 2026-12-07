@@ -25,9 +25,9 @@ impl Analyzer<'_> {
             .collect();
         let hit = (!values.is_empty()).then(|| {
             let value = self.shapes.union(values);
-            self.shapes.tuple(vec![Type::Atom, value])
+            self.shapes.tuple(vec![Type::ATOM, value])
         });
-        let ty = self.shapes.union(hit.into_iter().chain([Type::Atom]));
+        let ty = self.shapes.union(hit.into_iter().chain([Type::ATOM]));
         Ok((
             ty,
             ExprKind::MapFetch {

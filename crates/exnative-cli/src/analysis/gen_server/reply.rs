@@ -26,7 +26,7 @@ impl Analyzer<'_> {
         self.servers.observed_replies.insert(value.ty);
         self.record_capability("gen-server", "GenServer.reply/2");
         Ok((
-            Type::Atom,
+            Type::ATOM,
             ExprKind::GenServerReply(Box::new(ServerReply {
                 from,
                 value,

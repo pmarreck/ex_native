@@ -101,7 +101,7 @@ pub(super) fn consume<'a>(
             });
         }
         StreamOperation::Fetch => {
-            let missing = coerce("\"error\"", Type::Atom, expr.ty, shapes);
+            let missing = coerce("\"error\"", Type::ATOM, expr.ty, shapes);
             if let Some(hit) = hit {
                 let found = coerce(
                     "crate::ExnShared::new((\"ok\", item))",
@@ -162,7 +162,7 @@ fn emit_batch(
             }
         }
         _ if mode == ResourceMode::Unfold => {
-            if ty == Type::Atom {
+            if ty.is_atom() {
                 rust.push_str("if _batch == \"nil\" { break 'resource; } ");
             }
             let value = case::value_text("&_batch", ty, representation);
@@ -188,7 +188,7 @@ fn emit_entries(
             rust.push_str("}, ");
         }
         rust.push_str("} ");
-    } else if ty == Type::Atom {
+    } else if ty.is_atom() {
         write!(rust, "if *_entries == \"halt\" {{ break 'resource; }} _cleanup(_state){await_cleanup}?; return Err(RuntimeError::EnumerableAtom(*_entries)); ").unwrap();
     } else if let Some(Some(item)) = shapes.list_element(ty) {
         let item = coerce(

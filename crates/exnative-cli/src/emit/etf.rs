@@ -66,7 +66,7 @@ pub(super) fn encode(rust: &mut String, value: &str, ty: Type, representation: R
             (Type::Binary, _) => {
                 write!(rust, "etf_runtime::append_binary(_etf_reply, {value})?; ").unwrap()
             }
-            (Type::Atom, _) => {
+            (Type::Atom(_), _) => {
                 write!(rust, "etf_runtime::append_atom(_etf_reply, {value})?; ").unwrap()
             }
             (_, Some(Shape::Tuple(fields))) => {

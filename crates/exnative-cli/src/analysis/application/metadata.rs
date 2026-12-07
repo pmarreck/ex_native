@@ -36,7 +36,7 @@ impl Analyzer<'_> {
         };
         let mut branches = Vec::with_capacity(candidates.len() + 1);
         for candidate in candidates {
-            let atom = expression(&candidate, Type::Atom, ExprKind::Atom(candidate.clone()));
+            let atom = expression(&candidate, Type::ATOM, ExprKind::Atom(candidate.clone()));
             let key = arguments.iter().map(|argument| {
                 let ExprKind::Atom(name) = &argument.kind else {
                     unreachable!("dynamic metadata only accepts a literal key");
@@ -44,13 +44,13 @@ impl Analyzer<'_> {
                 TypedExpr {
                     id: argument.id.clone(),
                     span: argument.span.clone(),
-                    ty: Type::Atom,
+                    ty: Type::ATOM,
                     kind: ExprKind::Atom(name.clone()),
                 }
             });
             let bound = std::iter::once(expression(
                 &candidate,
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::Atom(candidate.clone()),
             ))
             .chain(key)
@@ -60,7 +60,7 @@ impl Analyzer<'_> {
                 Comparison::ExactEqual,
                 Box::new(expression(
                     "receiver",
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::CaseValue {
                         subject: 0,
                         steps: Vec::new(),
@@ -71,7 +71,7 @@ impl Analyzer<'_> {
             branches.push(CaseClause {
                 checks: vec![MatchCheck::Predicate(expression(
                     "matches",
-                    Type::Atom,
+                    Type::ATOM,
                     test,
                 ))],
                 bindings: Vec::new(),
@@ -85,7 +85,7 @@ impl Analyzer<'_> {
             checks: Vec::new(),
             bindings: Vec::new(),
             guards: Vec::new(),
-            body: expression("absent", Type::Atom, ExprKind::Atom(absent.into())),
+            body: expression("absent", Type::ATOM, ExprKind::Atom(absent.into())),
         });
         Ok(self.case_expression(vec![subject], branches, true, MatchFailure::Unreachable))
     }

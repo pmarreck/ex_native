@@ -86,10 +86,10 @@ impl Analyzer<'_> {
         }
         let ok = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Integer], "ok");
+            .tagged_tuple(vec![Type::ATOM, Type::Integer], "ok");
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         Ok((
             self.shapes.union([ok, error]),
             ExprKind::CopyFile {
@@ -118,7 +118,7 @@ impl Analyzer<'_> {
             && !self.shapes.alternatives(&options.ty).iter().all(|&member| {
                 matches!(
                     self.shapes.list_element(member),
-                    Some(None | Some(Type::Atom))
+                    Some(None | Some(Type::Atom(_)))
                 )
             })
         {
@@ -128,10 +128,10 @@ impl Analyzer<'_> {
                 &options.span,
             ));
         }
-        let ok = self.shapes.tagged_tuple(vec![Type::Atom, Type::Atom], "ok");
+        let ok = self.shapes.tagged_tuple(vec![Type::ATOM, Type::ATOM], "ok");
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         Ok((
             self.shapes.union([ok, error]),
             ExprKind::FileTypeInfo {
@@ -154,10 +154,10 @@ impl Analyzer<'_> {
         }
         self.record_capability("typed-list", "file.read_link/1");
         let link = self.shapes.list(Some(Type::Integer));
-        let ok = self.shapes.tagged_tuple(vec![Type::Atom, link], "ok");
+        let ok = self.shapes.tagged_tuple(vec![Type::ATOM, link], "ok");
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         Ok((
             self.shapes.union([ok, error]),
             ExprKind::ReadFileLink {
@@ -184,9 +184,9 @@ impl Analyzer<'_> {
         }
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         Ok((
-            self.shapes.union([Type::Atom, error]),
+            self.shapes.union([Type::ATOM, error]),
             ExprKind::FilesystemPairOperation {
                 paths: Box::new(paths),
                 operation,
@@ -209,9 +209,9 @@ impl Analyzer<'_> {
         }
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         Ok((
-            self.shapes.union([Type::Atom, error]),
+            self.shapes.union([Type::ATOM, error]),
             ExprKind::FilesystemMutation {
                 operation,
                 path: Box::new(path),
@@ -236,7 +236,7 @@ impl Analyzer<'_> {
         if !self.shapes.alternatives(&modes.ty).iter().all(|&member| {
             matches!(
                 self.shapes.list_element(member),
-                Some(None | Some(Type::Atom))
+                Some(None | Some(Type::Atom(_)))
             )
         }) {
             return Err(self.reject(
@@ -247,9 +247,9 @@ impl Analyzer<'_> {
         }
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         Ok((
-            self.shapes.union([Type::Atom, error]),
+            self.shapes.union([Type::ATOM, error]),
             ExprKind::WriteBinaryFile {
                 operands: Box::new([path, bytes, modes, public]),
                 error,

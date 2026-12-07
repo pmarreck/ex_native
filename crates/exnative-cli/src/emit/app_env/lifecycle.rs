@@ -166,7 +166,7 @@ pub(in crate::emit) fn transition(
         format!("{action}?")
     };
     let shapes = representation.shapes;
-    let success = coerce("\"ok\"", Type::Atom, result, shapes);
+    let success = coerce("\"ok\"", Type::ATOM, result, shapes);
     let raw_error =
         format!("crate::ExnShared::new((\"error\", crate::ExnShared::new((_reason, {app:?}))))");
     let error = coerce(&raw_error, failure, result, shapes);

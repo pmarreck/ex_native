@@ -3,7 +3,7 @@ use std::fmt::Write;
 
 pub(super) fn decode(term: &str, ty: Type, rep: Representation<'_>) -> String {
     let body = match (ty, rep.shapes.get(ty)) {
-        (Type::Atom, _) => "let name = std::str::from_utf8(ets_atom_name(term)?).ok()?;
+        (Type::Atom(_), _) => "let name = std::str::from_utf8(ets_atom_name(term)?).ok()?;
              parse_charlist_atom(Some(name.chars().collect()), true).ok()"
             .into(),
         (Type::Integer, _) if rep.bigint => "let mut bytes = &term[1..];

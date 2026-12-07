@@ -60,7 +60,7 @@ impl StringUtf8Operation {
             | Self::ValidWithAlgorithm
             | Self::ValidCharacter
             | Self::Printable
-            | Self::PrintableWithLimit => Type::Atom,
+            | Self::PrintableWithLimit => Type::ATOM,
             Self::ReplaceInvalid | Self::ReplaceInvalidWith | Self::ByteSlice => Type::Binary,
             Self::Chunk => shapes.list(Some(Type::Binary)),
         }

@@ -220,7 +220,7 @@ impl Analyzer<'_> {
         let atom = |name: &str| TypedExpr {
             id: format!("{}.algebra.{name}", body.id),
             span: body.span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(name.into()),
         };
         let tag = atom(tag);
@@ -388,7 +388,7 @@ impl Analyzer<'_> {
         } else {
             self.record_adapter(Adapter::Puts { device: false });
             (
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::Puts(Box::new(rendered), OutputChannel::Stdout, true),
             )
         };
@@ -458,7 +458,12 @@ impl Analyzer<'_> {
             && layout.is_none_or(|(key, _)| self.shapes.is_inspect_sort_key(key))
             && entries
                 .iter()
-                .filter(|(key, _)| self.shapes.alternatives(&key.ty).contains(&Type::Atom))
+                .filter(|(key, _)| {
+                    self.shapes
+                        .alternatives(&key.ty)
+                        .iter()
+                        .any(|member| member.is_atom())
+                })
                 .take(2)
                 .count()
                 <= 1
@@ -669,7 +674,7 @@ impl Analyzer<'_> {
                 && !matches!(
                     self.shapes.get(enclosing),
                     Some(Shape::Tuple(fields)) if fields.iter().all(|field| {
-                        *field == input || matches!(field, Type::Atom | Type::Integer | Type::Float)
+                        *field == input || matches!(field, Type::Atom(_) | Type::Integer | Type::Float)
                     })
                 )
             {
@@ -879,7 +884,7 @@ impl Analyzer<'_> {
             .shapes
             .function(FunctionId::new("Inspect", "inspect", 2), true);
         let empty = self.shapes.list(None);
-        let atom = |name: &str| (Type::Atom, ExprKind::Atom(name.into()));
+        let atom = |name: &str| (Type::ATOM, ExprKind::Atom(name.into()));
         let integer = |value| (Type::Integer, ExprKind::Integer(value));
         let list = || {
             (
@@ -992,7 +997,7 @@ impl Analyzer<'_> {
                 value,
                 radix: None,
             } => value.ty == Type::Integer,
-            ExprKind::AtomToBinary { value, .. } => may_raise || value.ty == Type::Atom,
+            ExprKind::AtomToBinary { value, .. } => may_raise || value.ty.is_atom(),
             ExprKind::BitBuild(parts) => parts.iter().all(|part| {
                 matches!(
                     part.kind,

@@ -57,7 +57,7 @@ pub(super) fn start<'a>(
         result,
         shapes,
     );
-    let ignored = coerce("\"ignore\"", Type::Atom, result, shapes);
+    let ignored = coerce("\"ignore\"", Type::ATOM, result, shapes);
     let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
         unreachable!()
     };
@@ -76,7 +76,7 @@ pub(super) fn start<'a>(
         start_failure(&reason, plan.already_started, plan, result, representation)
     };
     let taken = owner("pid", success_fields[1]);
-    let undefined = owner("\"undefined\"", Type::Atom);
+    let undefined = owner("\"undefined\"", Type::ATOM);
     write!(rust, "gen_server::Start::Ready(pid) => {started}, gen_server::Start::Ignore => {ignored}, gen_server::Start::Reject(reason) => {rejected}, gen_server::Start::Taken(pid) => {taken}, gen_server::Start::UndefinedName => {undefined} }} }}").unwrap();
 }
 
@@ -132,11 +132,11 @@ fn init_alternative(
     );
     let invalid = format!("gen_server::Init::Reject(ActorExitReason({invalid}))");
     match (member, shapes.get(member)) {
-        (Type::Atom, _) => {
+        (Type::Atom(_), _) => {
             format!("match {value} {{ \"ignore\" => gen_server::Init::Ignore, _ => {invalid} }}")
         }
         (_, Some(Shape::Tuple(fields)))
-            if matches!(fields.as_slice(), [Type::Atom, _, ..]) && fields.len() <= 3 =>
+            if matches!(fields.as_slice(), [Type::Atom(_), _, ..]) && fields.len() <= 3 =>
         {
             let rejected = if fields.len() == 2
                 && (shapes.may_have_tuple_tag(plan.init.ty, member, "stop")

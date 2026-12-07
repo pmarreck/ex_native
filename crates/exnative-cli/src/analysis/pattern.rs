@@ -580,7 +580,7 @@ pub enum StructFieldAccess {
 impl StructFieldAccess {
     fn ty(&self) -> Type {
         match self {
-            Self::Module(_) => Type::Atom,
+            Self::Module(_) => Type::ATOM,
             Self::Field { ty, .. } => *ty,
         }
     }
@@ -1002,7 +1002,7 @@ impl Analyzer<'_> {
             if let (Some(known), Some(remaining)) = (&known_atoms, &mut remaining)
                 && known.is_subset(&covered_atoms)
             {
-                remaining.retain(|&ty| ty != Type::Atom);
+                remaining.retain(|&ty| !ty.is_atom());
             }
             if let Some(known) = &known_atoms
                 && let Some(atoms) = clause_atoms(clause, subject_version)
@@ -1210,7 +1210,7 @@ impl Analyzer<'_> {
             .map(|clause| (clause.body.ty, clause.body.first_tuple_atom()))
             .collect();
         let ty = if returns.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union_with_tags(returns)
         };
@@ -1236,7 +1236,7 @@ impl Analyzer<'_> {
         let span = &pattern.span;
         match &pattern.node {
             PatternNode::AtomOnly { pattern } => {
-                let Some(atom) = self.narrow_subject(subject, plan, span, |ty, _| ty == Type::Atom)
+                let Some(atom) = self.narrow_subject(subject, plan, span, |ty, _| ty.is_atom())
                 else {
                     return Ok(false);
                 };
@@ -1617,7 +1617,7 @@ impl Analyzer<'_> {
                             }
                             continue;
                         }
-                        field.ty = Type::Atom;
+                        field.ty = Type::ATOM;
                         field.steps.push(MatchStep::StructModule(module.clone()));
                     } else {
                         let Ok(index) =
@@ -1715,7 +1715,7 @@ impl Analyzer<'_> {
                 })
             }
             Some(Shape::Struct { module, fields, .. })
-                if self.shapes.overlaps(Type::Atom, key.ty) =>
+                if self.shapes.overlaps(Type::ATOM, key.ty) =>
             {
                 let entries: Vec<_> = fields
                     .iter()
@@ -2141,7 +2141,7 @@ impl Analyzer<'_> {
                         plan.checks.push(MatchCheck::Predicate(TypedExpr {
                             id: "bit-pattern-binary".into(),
                             span: span.clone(),
-                            ty: Type::Atom,
+                            ty: Type::ATOM,
                             kind: ExprKind::BitLiteralCheck {
                                 value: Box::new(subject.expression("bit-pattern-subject", span)),
                                 offset: start,
@@ -2239,7 +2239,7 @@ impl Analyzer<'_> {
             MatchCheck::Predicate(TypedExpr {
                 id: "bit-pattern-length".into(),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::BitLengthCheck {
                     value: Box::new(subject.expression("bit-pattern-subject", span)),
                     width: offset,
@@ -2504,7 +2504,7 @@ impl PatternPlan {
         self.checks.push(MatchCheck::Predicate(TypedExpr {
             id: format!("{id}.match"),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Compare(
                 Comparison::ExactEqual,
                 Box::new(subject.expression(&format!("{id}.subject"), span)),

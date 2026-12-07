@@ -466,7 +466,7 @@ impl Shapes {
             && module == expected_module
             && fields
                 .first()
-                .is_some_and(|(name, ty)| name == "calendar" && *ty == Type::Atom))
+                .is_some_and(|(name, ty)| name == "calendar" && ty.is_atom()))
         .then_some(fields.as_slice())
     }
 
@@ -574,13 +574,13 @@ impl Shapes {
         let version_number = |ty| {
             self.alternatives(&ty)
                 .iter()
-                .all(|ty| matches!(ty, Type::Integer | Type::Atom))
+                .all(|ty| matches!(ty, Type::Integer | Type::Atom(_)))
         };
         (build.0 == "build"
             && self
                 .alternatives(&build.1)
                 .iter()
-                .all(|ty| matches!(ty, Type::Atom | Type::Binary))
+                .all(|ty| matches!(ty, Type::Atom(_) | Type::Binary))
             && major.0 == "major"
             && version_number(major.1)
             && minor.0 == "minor"
@@ -647,16 +647,19 @@ impl Shapes {
             Some(Shape::Map(None, _)) => true,
             Some(Shape::Map(Some((key, value)), fields))
                 if (sorted_maps || fields.as_ref().is_some_and(|fields| fields.len() <= 1))
-                    && (matches!(key, Type::Atom | Type::Integer | Type::Binary)
+                    && (matches!(key, Type::Atom(_) | Type::Integer | Type::Binary)
                         || (sorted_maps
                             && (self.is_inspect_sort_key(*key)
                                 || self.has_distinct_float_keys(ty))))
-                    && (!self.alternatives(key).contains(&Type::Atom)
-                        || !self.alternatives(value).contains(&Type::Atom)
+                    && (!self.alternatives(key).iter().any(|member| member.is_atom())
+                        || !self
+                            .alternatives(value)
+                            .iter()
+                            .any(|member| member.is_atom())
                         || fields.as_ref().is_some_and(|fields| {
-                            fields
-                                .get("__struct__")
-                                .is_none_or(|ty| !self.alternatives(ty).contains(&Type::Atom))
+                            fields.get("__struct__").is_none_or(|ty| {
+                                !self.alternatives(ty).iter().any(|member| member.is_atom())
+                            })
                         })) =>
             {
                 self.inspect_layouts(*key, layouts, sorted_maps, custom)
@@ -733,7 +736,7 @@ impl Shapes {
             }
             _ => matches!(
                 ty,
-                Type::Atom | Type::Integer | Type::Binary | Type::BinaryList | Type::Bitstring
+                Type::Atom(_) | Type::Integer | Type::Binary | Type::BinaryList | Type::Bitstring
             ),
         }
     }
@@ -970,8 +973,8 @@ impl Shapes {
                 .iter()
                 .copied()
                 .any(|right| match (left, right) {
-                    (Type::Atom | Type::Integer | Type::Float, _)
-                    | (_, Type::Atom | Type::Integer | Type::Float) => left == right,
+                    (Type::Atom(_) | Type::Integer | Type::Float, _)
+                    | (_, Type::Atom(_) | Type::Integer | Type::Float) => left == right,
                     _ if left.is_bit_sequence() || right.is_bit_sequence() => {
                         left.is_bit_sequence() && right.is_bit_sequence()
                     }
@@ -1020,7 +1023,7 @@ impl Shapes {
             for &member in self.alternatives(&ty) {
                 let tags = if let Some(tag) = explicit_tag {
                     debug_assert!(
-                        matches!(self.get(member), Some(Shape::Tuple(fields)) if fields.first() == Some(&Type::Atom))
+                        matches!(self.get(member), Some(Shape::Tuple(fields)) if fields.first().is_some_and(|field| field.is_atom()))
                     );
                     Some(BTreeSet::from([tag.to_owned()]))
                 } else {
@@ -1133,7 +1136,11 @@ impl Shapes {
                 // A singleton is order-independent even inside another value.
                 // Inspect also needs to recognize a possible struct tag.
                 atoms.len() == 1
-                    || (key == Type::Atom && self.alternatives(&storage).contains(&Type::Atom))
+                    || (key.is_atom()
+                        && self
+                            .alternatives(&storage)
+                            .iter()
+                            .any(|member| member.is_atom()))
                     || atoms.values().any(|&field| field != storage)
             })
         });
@@ -1153,7 +1160,7 @@ impl Shapes {
     }
 
     pub fn tagged_tuple(&mut self, fields: Vec<Type>, tag: &str) -> Type {
-        debug_assert_eq!(fields.first(), Some(&Type::Atom));
+        debug_assert!(fields.first().is_some_and(|field| field.is_atom()));
         self.intern_layout(ShapeLayout {
             shape: Shape::Tuple(fields),
             first_tuple_atom: Some(tag.to_owned()),
@@ -1166,7 +1173,7 @@ impl Shapes {
     }
 
     pub fn io_scan_request(&mut self, fields: Vec<Type>, module: String, function: String) -> Type {
-        debug_assert!(matches!(fields.len(), 5 | 6) && fields[0] == Type::Atom);
+        debug_assert!(matches!(fields.len(), 5 | 6) && fields[0].is_atom());
         self.intern_layout(ShapeLayout {
             shape: Shape::Tuple(fields),
             first_tuple_atom: Some("get_until".into()),

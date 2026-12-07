@@ -302,7 +302,7 @@ impl Order {
                 body.push_str(&self.sorted_entries("_left", key, representation));
                 let known = static_entries("_right", module, fields);
                 for (index, entry) in known.iter().enumerate() {
-                    let compare = self.require(true, key, Type::Atom, representation);
+                    let compare = self.require(true, key, Type::ATOM, representation);
                     write!(body, "let _order = {compare}(_left_entries[{index}].0, &{:?}); if _order.is_ne() {{ return _order; }} ", entry.key).unwrap();
                 }
                 for (index, entry) in known.iter().enumerate() {
@@ -357,7 +357,7 @@ fn static_entries(side: &str, module: &str, fields: &[(String, Type)]) -> Vec<St
     let mut entries = vec![StaticEntry {
         key: "__struct__".into(),
         value: format!("&{module:?}"),
-        ty: Type::Atom,
+        ty: Type::ATOM,
     }];
     for (index, (field, ty)) in fields.iter().enumerate() {
         entries.push(StaticEntry {
@@ -387,7 +387,7 @@ fn exact_function_name(left: Type, right: Type) -> String {
 fn class(ty: Type, shapes: &Shapes) -> Option<u8> {
     match ty {
         Type::Integer | Type::Float => Some(0),
-        Type::Atom => Some(1),
+        Type::Atom(_) => Some(1),
         Type::BinaryList => Some(8),
         Type::Binary | Type::Bitstring => Some(9),
         Type::Shape(_) => match shapes.get(ty)? {

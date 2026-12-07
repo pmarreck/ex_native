@@ -135,7 +135,7 @@ impl Analyzer<'_> {
         let atom_value = |name, field| TypedExpr {
             id: format!("{}.scan.{field}", request.id),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(name),
         };
         let mut clauses = Vec::new();

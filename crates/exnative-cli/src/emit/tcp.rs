@@ -110,7 +110,7 @@ fn timeout(call: &TcpCall, index: usize, representation: Representation<'_>) -> 
     if call
         .args
         .get(index)
-        .is_none_or(|argument| argument.ty == Type::Atom)
+        .is_none_or(|argument| argument.ty.is_atom())
     {
         return "None".into();
     }

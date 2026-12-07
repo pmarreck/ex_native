@@ -128,10 +128,10 @@ impl Analyzer<'_> {
         }
         if module == "Elixir.FunctionClauseError" {
             let positions: Option<Vec<_>> = [
-                ("module", Type::Atom),
-                ("function", Type::Atom),
+                ("module", Type::ATOM),
+                ("function", Type::ATOM),
                 ("arity", Type::Integer),
-                ("args", Type::Atom),
+                ("args", Type::ATOM),
             ]
             .into_iter()
             .map(|(name, ty)| {
@@ -307,7 +307,7 @@ impl Analyzer<'_> {
             "Protocol.UndefinedError",
             [
                 ("description", Type::Binary),
-                ("protocol", Type::Atom),
+                ("protocol", Type::ATOM),
                 ("value", value.ty),
             ],
         );
@@ -321,7 +321,7 @@ impl Analyzer<'_> {
         let fields = vec![
             (
                 0,
-                field("exception", Type::Atom, ExprKind::Atom("true".into())),
+                field("exception", Type::ATOM, ExprKind::Atom("true".into())),
             ),
             (
                 1,
@@ -331,7 +331,7 @@ impl Analyzer<'_> {
                 2,
                 field(
                     "protocol",
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::Atom("Elixir.String.Chars".into()),
                 ),
             ),
@@ -426,7 +426,7 @@ impl Analyzer<'_> {
         if module == "Elixir.KeyError" {
             self.record_capability("raise-key-error", "raise KeyError");
             return Ok(Ok((
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::RaiseKeyError {
                     exception: Box::new(reason),
                     origin: self.source_origin(),
@@ -483,7 +483,7 @@ impl Analyzer<'_> {
         }
         self.record_capability("raise-exception", &name);
         Ok(Ok((
-            Type::Atom,
+            Type::ATOM,
             ExprKind::RaiseException {
                 module: name,
                 message: instance,
@@ -508,7 +508,10 @@ impl Analyzer<'_> {
                             .is_some_and(|fields| fields.contains_key(field))
                     };
                     let dynamic_atoms = entries.as_ref().is_some_and(|(key, _)| {
-                        self.shapes.alternatives(key).contains(&Type::Atom)
+                        self.shapes
+                            .alternatives(key)
+                            .iter()
+                            .any(|member| member.is_atom())
                     });
                     dynamic_atoms || (named("__exception__") && named("__struct__"))
                 }
@@ -685,7 +688,7 @@ impl Analyzer<'_> {
                     ..
                 }
             )
-            .then_some(Type::Atom)
+            .then_some(Type::ATOM)
         })?;
         if unknown.is_some() {
             return Err(self.reject(
@@ -697,12 +700,12 @@ impl Analyzer<'_> {
         Ok(self.exception_fields_shape(
             "FunctionClauseError",
             [
-                ("module", Type::Atom),
-                ("function", Type::Atom),
+                ("module", Type::ATOM),
+                ("function", Type::ATOM),
                 ("arity", Type::Integer),
-                ("kind", Type::Atom),
-                ("args", Type::Atom),
-                ("clauses", Type::Atom),
+                ("kind", Type::ATOM),
+                ("args", Type::ATOM),
+                ("clauses", Type::ATOM),
             ],
         ))
     }
@@ -713,11 +716,11 @@ impl Analyzer<'_> {
 /// message would be returned as it is, which this lowering does not handle.
 pub(super) fn undefined_function_fields(fields: &[(String, Type)]) -> Option<[usize; 5]> {
     let positions: Option<Vec<_>> = [
-        ("module", Type::Atom),
-        ("function", Type::Atom),
+        ("module", Type::ATOM),
+        ("function", Type::ATOM),
         ("arity", Type::Integer),
-        ("reason", Type::Atom),
-        ("message", Type::Atom),
+        ("reason", Type::ATOM),
+        ("message", Type::ATOM),
     ]
     .into_iter()
     .map(|(name, ty)| {

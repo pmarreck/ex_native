@@ -83,7 +83,7 @@ pub(super) fn raised(
 /// `Option<&'static str>`: the value's name when it is an atom.
 fn atom_of(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match (ty, representation.shapes.get(ty)) {
-        (Type::Atom, _) => format!("Some(*({value}))"),
+        (Type::Atom(_), _) => format!("Some(*({value}))"),
         (Type::Shape(id), Some(Shape::Union(members))) => {
             union_match(value, id, members, |member, ty| {
                 atom_of(member, ty, representation)

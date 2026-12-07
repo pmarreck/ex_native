@@ -110,7 +110,7 @@ impl Analyzer<'_> {
         let mut init_exits = BTreeSet::new();
         for &alternative in self.shapes.alternatives(&init_type) {
             if let Some(Shape::Tuple(fields)) = self.shapes.get(alternative)
-                && let [Type::Atom, reason] = fields.as_slice()
+                && let [Type::Atom(_), reason] = fields.as_slice()
                 && (self
                     .shapes
                     .may_have_tuple_tag(init_type, alternative, "stop")
@@ -141,7 +141,7 @@ impl Analyzer<'_> {
                 }
             }
         }
-        let bad_return = self.shapes.tuple(vec![Type::Atom, init_type]);
+        let bad_return = self.shapes.tuple(vec![Type::ATOM, init_type]);
         init_exits.insert(bad_return);
         exits.extend(init_exits.iter().copied());
         self.observed_exits.extend(exits.iter().copied());
@@ -151,18 +151,18 @@ impl Analyzer<'_> {
             .transpose()?
             .flatten();
         let pid = self.shapes.actor_pid();
-        let owner = self.shapes.union([Type::Atom, pid]);
-        let already_started = self.shapes.tuple(vec![Type::Atom, owner]);
+        let owner = self.shapes.union([Type::ATOM, pid]);
+        let already_started = self.shapes.tuple(vec![Type::ATOM, owner]);
         // Startup returns an initializer failure. The completed server can
         // fail with other reasons after the startup call has returned.
         let reason = self
             .shapes
-            .union([Type::Atom, already_started].into_iter().chain(init_exits));
-        let success = self.shapes.tuple(vec![Type::Atom, pid]);
-        let failure = self.shapes.tuple(vec![Type::Atom, reason]);
+            .union([Type::ATOM, already_started].into_iter().chain(init_exits));
+        let success = self.shapes.tuple(vec![Type::ATOM, pid]);
+        let failure = self.shapes.tuple(vec![Type::ATOM, reason]);
         let exit_message = linked.then(|| self.observe_exit_message(pid));
         let result = self.shapes.union_with_tags(vec![
-            (Type::Atom, None),
+            (Type::ATOM, None),
             (success, Some("ok")),
             (failure, Some("error")),
         ]);
@@ -210,7 +210,7 @@ impl Analyzer<'_> {
             return Err(unsupported());
         };
         let [key, value]: [TypedExpr; 2] = fields.try_into().map_err(|_| unsupported())?;
-        if !matches!(key.kind, ExprKind::Atom(name) if name == "name") || value.ty != Type::Atom {
+        if !matches!(key.kind, ExprKind::Atom(name) if name == "name") || !value.ty.is_atom() {
             return Err(unsupported());
         }
         Ok(Some(value))

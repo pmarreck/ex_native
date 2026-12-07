@@ -35,7 +35,7 @@ impl Analyzer<'_> {
             Some(Shape::Struct { .. }) => return self.string_chars(value),
             _ if matches!(
                 value.ty,
-                Type::Atom | Type::Integer | Type::Float | Type::Binary | Type::Bitstring
+                Type::Atom(_) | Type::Integer | Type::Float | Type::Binary | Type::Bitstring
             ) || self.shapes.is_list_domain(value.ty) =>
             {
                 return self.string_chars(value);
@@ -46,9 +46,9 @@ impl Analyzer<'_> {
         let nil = TypedExpr {
             id: format!("{}.no_string_chars", value.id),
             span: value.span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom("nil".into()),
         };
-        Ok((Type::Atom, ExprKind::Block(vec![value, nil])))
+        Ok((Type::ATOM, ExprKind::Block(vec![value, nil])))
     }
 }

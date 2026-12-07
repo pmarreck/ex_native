@@ -8,7 +8,7 @@ pub(super) fn outcome(call: &FileInfoCall, ty: Type, rep: Representation<'_>) ->
         "_member",
         rep.shapes,
         |value, ty| {
-            if ty == Type::Atom {
+            if ty.is_atom() {
                 value.to_owned()
             } else {
                 "\"\"".to_owned()

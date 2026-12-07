@@ -32,10 +32,10 @@ impl Analyzer<'_> {
         let mut args = args;
         let fallback = args.pop().expect("resolved map update fallback");
         let id = format!("{}.update", args[0].id);
-        let Some(Shape::Map(Some((Type::Atom, value)), _)) = self.shapes.get(args[0].ty) else {
+        let Some(Shape::Map(Some((Type::Atom(_), value)), _)) = self.shapes.get(args[0].ty) else {
             return self.invoke_values(&id, span, fallback, args);
         };
-        if args[1].ty != Type::Atom || matches!(self.shapes.get(*value), Some(Shape::Union(_))) {
+        if !args[1].ty.is_atom() || matches!(self.shapes.get(*value), Some(Shape::Union(_))) {
             return self.invoke_values(&id, span, fallback, args);
         }
         let value = *value;
@@ -70,7 +70,7 @@ impl Analyzer<'_> {
                 project(args[2].ty, Input::Callback),
             ],
         )?;
-        if !matches!(self.shapes.get(result), Some(Shape::Map(Some((Type::Atom, result_value)), _)) if *result_value == value)
+        if !matches!(self.shapes.get(result), Some(Shape::Map(Some((Type::Atom(_), result_value)), _)) if *result_value == value)
         {
             return self.invoke_values(&id, span, fallback, args);
         }
@@ -117,7 +117,7 @@ impl Analyzer<'_> {
         }
         let path_len = keys.len();
         let lookup = |analyzer: &Self, ty| match analyzer.shapes.get(ty) {
-            Some(Shape::Map(Some((Type::Atom, value)), _)) => Some(*value),
+            Some(Shape::Map(Some((Type::Atom(_), value)), _)) => Some(*value),
             _ => None,
         };
         let leaf = (0..path_len).try_fold(map.ty, |ty, _| lookup(self, ty));

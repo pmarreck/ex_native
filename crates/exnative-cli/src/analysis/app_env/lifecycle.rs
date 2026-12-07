@@ -39,9 +39,9 @@ impl Analyzer<'_> {
         }
         self.require_native_runtime_config(operation.name(), span)?;
         self.record_capability("application-environment-lifecycle", operation.name());
-        let reason = self.shapes.tuple(vec![Type::Atom, Type::Atom]);
-        let failure = self.shapes.tuple(vec![Type::Atom, reason]);
-        let ty = self.shapes.union([Type::Atom, failure]);
+        let reason = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
+        let failure = self.shapes.tuple(vec![Type::ATOM, reason]);
+        let ty = self.shapes.union([Type::ATOM, failure]);
         let anchor = app.clone();
         self.controlled_lifecycle(
             &anchor,

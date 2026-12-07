@@ -9,7 +9,7 @@ pub(super) fn result(call: &WildcardCall, result: Type, rep: Representation<'_>)
         "_directory",
         rep.shapes,
         |value, ty| {
-            if ty == Type::Atom {
+            if ty.is_atom() {
                 format!("(wildcard_atom_directory({value}), true)")
             } else {
                 let name = text(value, ty, rep);
@@ -34,7 +34,7 @@ pub(super) fn result(call: &WildcardCall, result: Type, rep: Representation<'_>)
         rep.shapes,
     );
     let codepoint = coerce(int, Type::Integer, call.token, rep.shapes);
-    let atom_token = coerce("name", Type::Atom, call.token, rep.shapes);
+    let atom_token = coerce("name", Type::ATOM, call.token, rep.shapes);
     let tokens = format!(
         "List::from_values(tokens.into_iter().map(|token| match token {{
             WildcardDiagnosticToken::Point(point) => {codepoint},
@@ -47,7 +47,7 @@ pub(super) fn result(call: &WildcardCall, result: Type, rep: Representation<'_>)
         result,
         rep.shapes,
     );
-    let status = |atom| coerce(atom, Type::Atom, result, rep.shapes);
+    let status = |atom| coerce(atom, Type::ATOM, result, rep.shapes);
     let empty = status(r#""empty_pattern""#);
     let delimiter = status(r#""missing_delimiter""#);
     let bad_pattern = status(r#""invalid_pattern""#);

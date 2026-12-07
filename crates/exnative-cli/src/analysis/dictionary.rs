@@ -151,7 +151,7 @@ impl Analyzer<'_> {
             _ => TypedExpr {
                 id: format!("{}.missing", key.id),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::Atom(op.missing().into()),
             },
         };
@@ -293,7 +293,7 @@ impl Analyzer<'_> {
                     let matches = TypedExpr {
                         id: format!("{id}.matches"),
                         span: span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::Compare(
                             Comparison::ExactEqual,
                             Box::new(TypedExpr {
@@ -316,7 +316,7 @@ impl Analyzer<'_> {
                     let otherwise = TypedExpr {
                         id: format!("{id}.otherwise"),
                         span: span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::Atom("true".into()),
                     };
                     let unmatched = item_list(format!("{id}.unmatched"), Vec::new());
@@ -376,7 +376,7 @@ impl Analyzer<'_> {
         id: String,
     ) -> TypedExpr {
         let (ty, kind) = match key {
-            DictionaryKey::Atom(atom) => (Type::Atom, ExprKind::Atom(atom)),
+            DictionaryKey::Atom(atom) => (Type::ATOM, ExprKind::Atom(atom)),
             DictionaryKey::Integer(number) => (Type::Integer, ExprKind::Integer(number)),
             DictionaryKey::Binary(bytes) => (Type::Binary, ExprKind::Binary(bytes)),
             DictionaryKey::Tuple(keys) => {
@@ -407,7 +407,7 @@ impl Analyzer<'_> {
             return cell;
         }
         // Only stores give a key a value; the driver refines the layout.
-        let layout = self.env_layouts.get(&key).copied().unwrap_or(Type::Atom);
+        let layout = self.env_layouts.get(&key).copied().unwrap_or(Type::ATOM);
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
             name: key.clone(),

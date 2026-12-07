@@ -95,7 +95,7 @@ impl Analyzer<'_> {
                 self.record_capability("erlang-error", op.name());
                 Box::new(builder.node(
                     "invalid_raw_timeout",
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ErlangAtomRaise {
                         reason: Box::new(builder.atom("function_clause")),
                         origin: FunctionId::new("application", name, arity),
@@ -104,7 +104,7 @@ impl Analyzer<'_> {
             });
         let late_reply = (queued && invalid_possible).then(|| {
             let reference = self.shapes.actor_reference();
-            let tag = self.shapes.improper_cons(Type::Atom, reference);
+            let tag = self.shapes.improper_cons(Type::ATOM, reference);
             let message = self.shapes.tuple(vec![tag, action.ty]);
             self.observed_messages.insert((message, None));
             self.record_capability("process-aliases", "application controller late reply");
@@ -194,7 +194,7 @@ impl Analyzer<'_> {
         self.observed_exits.insert(reason.ty);
         Ok(Box::new(builder.node(
             "exit",
-            Type::Atom,
+            Type::ATOM,
             ExprKind::Transfer(TransferKind::Exit, Box::new(reason), None),
         )))
     }

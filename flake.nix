@@ -171,7 +171,9 @@
       compilerSources = pkgs.lib.fileset.toSource {
         root = ./.;
         fileset = pkgs.lib.fileset.unions [
-          ./Cargo.toml ./Cargo.lock ./crates ./frontend/native_helpers/list_to_string_argument.txt
+          ./Cargo.toml ./Cargo.lock ./frontend/native_helpers/list_to_string_argument.txt
+          # The parser workspace joins once the compiler depends on it.
+          (pkgs.lib.fileset.difference ./crates (pkgs.lib.fileset.maybeMissing ./crates/exnative-syntax))
         ];
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
@@ -268,6 +270,13 @@
         '';
         doCheck = true;
         checkPhase = ''
+          # Atom types are tested with Type::is_atom, never by comparison with
+          # Type::ATOM: a set of atom names is an atom type too
+          # (docs/plan_context/singleton-atoms.md).
+          if grep -rn -E '([!=]=[[:space:]]*Type::ATOM|Type::ATOM[[:space:]]*[!=]=|&Type::ATOM\)|Some\(Type::ATOM\)[[:space:]]*[!=]=|[!=]=[[:space:]]*Some\(&?Type::ATOM\))' crates/exnative-cli/src; then
+            echo "compare atom types with Type::is_atom, not with Type::ATOM" >&2
+            exit 1
+          fi
           cargo fmt --all --check
           # Clippy warnings fail the build (docs/plan_context/rust-linting.md).
           cargo clippy --frozen --all-targets --target ${triple} -- -D warnings

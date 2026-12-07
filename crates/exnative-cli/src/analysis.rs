@@ -150,18 +150,36 @@ impl fmt::Display for FunctionId {
     }
 }
 
+/// Which atoms a value can be: any atom, or one of an interned set of names
+/// (docs/plan_context/singleton-atoms.md). Every atom has the same run-time
+/// representation, so a set changes what the analysis knows, not the code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AtomSet(u32);
+
+impl AtomSet {
+    pub const ANY: Self = Self(0);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type {
     Binary,
     Bitstring,
     BinaryList,
-    Atom,
+    Atom(AtomSet),
     Integer,
     Float,
     Shape(usize),
 }
 
 impl Type {
+    /// Any atom. Test for atoms with `is_atom`, never by comparing with this:
+    /// an atom set is an atom too.
+    pub const ATOM: Self = Self::Atom(AtomSet::ANY);
+
+    pub fn is_atom(self) -> bool {
+        matches!(self, Self::Atom(_))
+    }
+
     pub fn is_bit_sequence(self) -> bool {
         matches!(self, Self::Binary | Self::Bitstring)
     }
@@ -169,7 +187,7 @@ impl Type {
     pub fn comparison_rank(self) -> Option<u8> {
         match self {
             Self::Integer | Self::Float => Some(0),
-            Self::Atom => Some(1),
+            Self::Atom(_) => Some(1),
             Self::Binary | Self::Bitstring => Some(2),
             Self::BinaryList | Self::Shape(_) => None,
         }
@@ -209,7 +227,7 @@ impl EtfPayload {
         match self {
             Self::Int64 | Self::Integer => Some(Type::Integer),
             Self::Binary => Some(Type::Binary),
-            Self::Atom => Some(Type::Atom),
+            Self::Atom => Some(Type::ATOM),
             Self::Term => None,
         }
     }
@@ -5617,7 +5635,7 @@ pub fn analyze(
         });
     }
     let transfer_type = if reasons.is_empty() {
-        Type::Atom
+        Type::ATOM
     } else {
         analyzer.shapes.union(reasons)
     };
@@ -5863,7 +5881,7 @@ fn lower_functions<'a>(
     let mut caught_stack_layout = None;
     let mut mailbox_exit = None;
     let mut ets_row = None;
-    let mut actor_exit = Type::Atom;
+    let mut actor_exit = Type::ATOM;
     let mut actor_exit_additions = BTreeSet::new();
     let mut server_requests = BTreeSet::<gen_server::Request>::new();
     let mut server_states = BTreeMap::new();
@@ -5975,7 +5993,7 @@ fn lower_functions<'a>(
         }
         if target == Target::Actor {
             let mut messages = BTreeSet::new();
-            let mut reasons = BTreeSet::from([Type::Atom]);
+            let mut reasons = BTreeSet::from([Type::ATOM]);
             for function in analyzer.lowered.values() {
                 function.body.walk(&mut |expr| match &expr.kind {
                     ExprKind::ActorSend { value, .. } => {
@@ -6086,7 +6104,7 @@ fn lower_functions<'a>(
             // Clearing the mailbox approximation can hide worker exits for one pass.
             // Keep the recursive union available to consumers until those exits return.
             let refined_exit = match bound_exit {
-                Some(body) if refined_exit == Type::Atom => body,
+                Some(body) if refined_exit.is_atom() => body,
                 _ => refined_exit,
             };
             // A union inside an exit payload can flatten the entire previous
@@ -6112,7 +6130,7 @@ fn lower_functions<'a>(
                     || std::iter::once(actor_exit)
                         .chain(mailbox_exit)
                         .any(|layout| {
-                            layout != Type::Atom
+                            !layout.is_atom()
                                 && layout != refined_exit
                                 && analyzer.shapes.layout_contains(refined_exit, layout)
                         }));
@@ -6539,19 +6557,19 @@ impl Analyzer<'_> {
             .filter(|&slot| self.shapes.recursive_source_stack_body(slot).is_some())
             .unwrap_or(stack_body);
         let raised_arithmetic =
-            has_raised_arithmetic.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
-        let badarg = has_badarg.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
-        let erlang_atom = has_erlang_atom.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
-        let cond_clause = has_cond_clause.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
-        let timeout_value = has_timeout_value.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
+            has_raised_arithmetic.then(|| self.shapes.tuple(vec![Type::ATOM, stack]));
+        let badarg = has_badarg.then(|| self.shapes.tuple(vec![Type::ATOM, stack]));
+        let erlang_atom = has_erlang_atom.then(|| self.shapes.tuple(vec![Type::ATOM, stack]));
+        let cond_clause = has_cond_clause.then(|| self.shapes.tuple(vec![Type::ATOM, stack]));
+        let timeout_value = has_timeout_value.then(|| self.shapes.tuple(vec![Type::ATOM, stack]));
         let arithmetic = operands.map(|operands| ArithmeticFailureLayout {
             operands,
-            reason: self.shapes.tuple(vec![Type::Atom, stack]),
+            reason: self.shapes.tuple(vec![Type::ATOM, stack]),
         });
         let function_clause =
             (!function_arguments.is_empty()).then(|| FunctionClauseFailureLayout {
                 arguments: function_arguments,
-                reason: self.shapes.tuple(vec![Type::Atom, stack]),
+                reason: self.shapes.tuple(vec![Type::ATOM, stack]),
             });
         let raised = raised
             .into_iter()
@@ -6568,7 +6586,7 @@ impl Analyzer<'_> {
         let thrown = thrown
             .into_iter()
             .map(|ty| {
-                let payload = self.shapes.tuple(vec![Type::Atom, ty]);
+                let payload = self.shapes.tuple(vec![Type::ATOM, ty]);
                 let reason = self.shapes.tuple(vec![payload, stack]);
                 (ty, FailureLayout { payload, reason })
             })
@@ -6599,7 +6617,7 @@ impl Analyzer<'_> {
         let bad_boolean = bad_boolean
             .into_iter()
             .map(|ty| {
-                let payload = self.shapes.tuple(vec![Type::Atom, Type::Atom, ty]);
+                let payload = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, ty]);
                 let reason = self.shapes.tuple(vec![payload, stack]);
                 (ty, FailureLayout { payload, reason })
             })
@@ -6631,16 +6649,16 @@ impl Analyzer<'_> {
     fn source_stack_layout(&mut self, frame_argument: Type) -> (Type, Type, Type, Type) {
         let file = self.shapes.list(Some(Type::Integer));
         let error_info = self.shapes.map_literal(
-            Some((Type::Atom, Type::Atom)),
-            Some(BTreeMap::from([("module".into(), Type::Atom)])),
+            Some((Type::ATOM, Type::ATOM)),
+            Some(BTreeMap::from([("module".into(), Type::ATOM)])),
             false,
         );
         let location_value = self.shapes.union([file, Type::Integer, error_info]);
-        let property = self.shapes.tuple(vec![Type::Atom, location_value]);
+        let property = self.shapes.tuple(vec![Type::ATOM, location_value]);
         let location = self.shapes.list(Some(property));
         let frame = self
             .shapes
-            .tuple(vec![Type::Atom, Type::Atom, frame_argument, location]);
+            .tuple(vec![Type::ATOM, Type::ATOM, frame_argument, location]);
         let stack = self.shapes.list(Some(frame));
         (stack, location_value, file, error_info)
     }
@@ -7196,7 +7214,7 @@ impl Analyzer<'_> {
 
     fn return_hint(&mut self, expr: &Expr, module: &str, scope: &[(u32, Type)]) -> Option<Type> {
         match &expr.node {
-            Node::Atom { .. } => Some(Type::Atom),
+            Node::Atom { .. } => Some(Type::ATOM),
             Node::Integer { .. } => Some(Type::Integer),
             Node::Float { .. } => Some(Type::Float),
             Node::Binary { .. } => Some(Type::Binary),
@@ -7525,7 +7543,7 @@ impl Analyzer<'_> {
                     self.atom_inspections
                         .insert(value.clone(), rendered.clone());
                 }
-                (Type::Atom, ExprKind::Atom(value.clone()))
+                (Type::ATOM, ExprKind::Atom(value.clone()))
             }
             Node::Integer { decimal } => {
                 let digits = decimal.strip_prefix('-').unwrap_or(decimal);
@@ -7599,7 +7617,7 @@ impl Analyzer<'_> {
                     }
                 }
                 let items = lowered;
-                let ty = items.last().map_or(Type::Atom, |item| item.ty);
+                let ty = items.last().map_or(Type::ATOM, |item| item.ty);
                 (ty, ExprKind::Block(items))
             }
             Node::Case { subject, clauses } => self.case(subject, clauses, caller, params)?,
@@ -7632,7 +7650,7 @@ impl Analyzer<'_> {
                     .map(|(_, body)| (body.ty, body.first_tuple_atom()))
                     .collect();
                 let ty = if returns.is_empty() {
-                    Type::Atom
+                    Type::ATOM
                 } else {
                     self.shapes.union_with_tags(returns)
                 };
@@ -7661,7 +7679,7 @@ impl Analyzer<'_> {
                 if message.ty == Type::Binary {
                     self.record_capability("raise", "raise RuntimeError");
                     (
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::Raise(
                             RaiseKind::Runtime,
                             Box::new(message),
@@ -7858,7 +7876,7 @@ impl Analyzer<'_> {
                 }
                 self.record_capability("finite-atom-words", "interpolated atom word sigil");
                 (
-                    self.shapes.list(Some(Type::Atom)),
+                    self.shapes.list(Some(Type::ATOM)),
                     ExprKind::AtomWords(Box::new(value)),
                 )
             }
@@ -7978,7 +7996,7 @@ impl Analyzer<'_> {
             let access = match self.shapes.get(member) {
                 Some(Shape::Struct { module, fields, .. }) => {
                     let field = if name == "__struct__" {
-                        Some(Type::Atom)
+                        Some(Type::ATOM)
                     } else {
                         fields
                             .binary_search_by(|(field, _)| field.as_str().cmp(name))
@@ -8000,7 +8018,7 @@ impl Analyzer<'_> {
                     }
                 }
                 Some(Shape::Map(Some((domain, storage)), known))
-                    if self.shapes.overlaps(*domain, Type::Atom) =>
+                    if self.shapes.overlaps(*domain, Type::ATOM) =>
                 {
                     let field = known
                         .as_ref()
@@ -8036,7 +8054,7 @@ impl Analyzer<'_> {
             members.push(access);
         }
         let result = if values.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union(values)
         };
@@ -8054,7 +8072,7 @@ impl Analyzer<'_> {
         }
         let missing = (!missing_maps.is_empty()).then(|| {
             let map = self.shapes.union(missing_maps);
-            let pair = self.shapes.tuple(vec![Type::Atom, map]);
+            let pair = self.shapes.tuple(vec![Type::ATOM, map]);
             DotFieldFailure { map, pair }
         });
         let bad_map = (!nonmaps.is_empty()).then(|| self.shapes.union(nonmaps));
@@ -8167,7 +8185,7 @@ impl Analyzer<'_> {
                 Box::new(TypedExpr {
                     id: format!("{}.{id}", expr.id),
                     span: expr.span.clone(),
-                    ty: Type::Atom,
+                    ty: Type::ATOM,
                     kind: ExprKind::Atom(atom.to_owned()),
                 })
             };
@@ -8209,7 +8227,7 @@ impl Analyzer<'_> {
             .map(|body| (body.ty, body.first_tuple_atom()))
             .collect::<Vec<_>>();
         let ty = if possible.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union_with_tags(possible)
         };
@@ -8520,10 +8538,10 @@ impl Analyzer<'_> {
                                         class,
                                         [
                                             ("arity", Type::Integer),
-                                            ("function", Type::Atom),
-                                            ("message", Type::Atom),
-                                            ("module", Type::Atom),
-                                            ("reason", Type::Atom),
+                                            ("function", Type::ATOM),
+                                            ("message", Type::ATOM),
+                                            ("module", Type::ATOM),
+                                            ("reason", Type::ATOM),
                                         ],
                                     ),
                                     RescueMessage::UndefinedFunction,
@@ -8544,7 +8562,7 @@ impl Analyzer<'_> {
                                     }
                                     let ty = self.exception_fields_shape(
                                         class,
-                                        [("term", term), ("operator", Type::Atom)],
+                                        [("term", term), ("operator", Type::ATOM)],
                                     );
                                     (
                                         ty,
@@ -8654,7 +8672,7 @@ impl Analyzer<'_> {
                 .map(|body| body.ty)
                 .collect();
             let ty = if values.is_empty() {
-                Type::Atom
+                Type::ATOM
             } else {
                 self.shapes.union(values)
             };
@@ -8785,7 +8803,7 @@ impl Analyzer<'_> {
             ));
         }
         let mut keys: Vec<_> = update_keys.into_iter().collect();
-        let mut terms: Vec<_> = update_keys.map(|_| Type::Atom).into_iter().collect();
+        let mut terms: Vec<_> = update_keys.map(|_| Type::ATOM).into_iter().collect();
         for &pair in &missing_pairs {
             let Some(Shape::Tuple(fields)) = self.shapes.get(pair) else {
                 unreachable!("the lookup retains the key and original map");
@@ -8798,7 +8816,7 @@ impl Analyzer<'_> {
         let missing_pairs = (!missing_pairs.is_empty()).then(|| self.shapes.union(missing_pairs));
         let exception = self.exception_fields_shape(
             "KeyError",
-            [("key", key), ("term", term), ("message", Type::Atom)],
+            [("key", key), ("term", term), ("message", Type::ATOM)],
         );
         Ok(Some((
             exception,
@@ -8867,7 +8885,7 @@ impl Analyzer<'_> {
                     .map(|(exception, ty)| RawErrorKind::Match(exception, ty)),
             )
         })?;
-        let mut tagged = vec![(Type::Atom, None)];
+        let mut tagged = vec![(Type::ATOM, None)];
         let mut variants = BTreeMap::new();
         for source in sources {
             let (layout, tag) = match source {
@@ -8904,7 +8922,7 @@ impl Analyzer<'_> {
                         ));
                     }
                     (
-                        self.shapes.tuple(vec![Type::Atom, Type::Atom, term]),
+                        self.shapes.tuple(vec![Type::ATOM, Type::ATOM, term]),
                         Some("badbool"),
                     )
                 }
@@ -8955,7 +8973,7 @@ impl Analyzer<'_> {
         ];
         let atom_free = |ty: Type| {
             self.shapes.alternatives(&ty).iter().all(|&member| {
-                member != Type::Atom && !matches!(self.shapes.get(member), Some(Shape::Tuple(_)))
+                !member.is_atom() && !matches!(self.shapes.get(member), Some(Shape::Tuple(_)))
             })
         };
         match &reason.kind {
@@ -8969,7 +8987,7 @@ impl Analyzer<'_> {
                     .shapes
                     .alternatives(&first.ty)
                     .iter()
-                    .all(|&member| member != Type::Atom),
+                    .all(|&member| !member.is_atom()),
                 None => true,
             },
             _ => atom_free(reason.ty),
@@ -8981,7 +8999,7 @@ impl Analyzer<'_> {
             let Some(Shape::Tuple(fields)) = self.shapes.get(term) else {
                 unreachable!("the lookup retains the key and original map");
             };
-            let mut payload = vec![Type::Atom, fields[0]];
+            let mut payload = vec![Type::ATOM, fields[0]];
             if matches!(
                 exception,
                 MatchException::MapKey | MatchException::ExplicitMapKey
@@ -8990,7 +9008,7 @@ impl Analyzer<'_> {
             }
             return self.shapes.tuple(payload);
         }
-        self.shapes.tuple(vec![Type::Atom, term])
+        self.shapes.tuple(vec![Type::ATOM, term])
     }
 
     fn try_success(
@@ -9101,7 +9119,7 @@ impl Analyzer<'_> {
                     TypedExpr {
                         id: format!("{id}.badfunction.{member}"),
                         span: span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::BadFunction(Box::new(TypedExpr {
                             id: format!("{id}.invalid-callee.{member}"),
                             span: callee.span.clone(),
@@ -9255,7 +9273,7 @@ impl Analyzer<'_> {
                 let failure = TypedExpr {
                     id: format!("{}.badarity.{function_index}.{list_index}", arguments.id),
                     span: span.clone(),
-                    ty: Type::Atom,
+                    ty: Type::ATOM,
                     kind: ExprKind::BadArity {
                         function: name.clone(),
                         arity,
@@ -9346,7 +9364,7 @@ impl Analyzer<'_> {
             return Ok(TypedExpr {
                 id: format!("{id}.badarity"),
                 span: span.clone(),
-                ty: Type::Atom,
+                ty: Type::ATOM,
                 kind: ExprKind::BadArity {
                     function,
                     arity,
@@ -9531,7 +9549,7 @@ impl Analyzer<'_> {
                     .collect(),
             },
         );
-        let mut fields: Vec<_> = [("__exception__", Type::Atom)]
+        let mut fields: Vec<_> = [("__exception__", Type::ATOM)]
             .into_iter()
             .chain(fields)
             .map(|(field, ty)| (field.to_owned(), ty))
@@ -9583,7 +9601,7 @@ impl Analyzer<'_> {
         let marker = TypedExpr {
             id: format!("{}.exception_marker", message.id),
             span: message.span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom("true".into()),
         };
         Ok((
@@ -9720,7 +9738,7 @@ impl Analyzer<'_> {
                         ));
                     }
                 };
-                (Type::Atom, ExprKind::StdioIsTerminal(fd))
+                (Type::ATOM, ExprKind::StdioIsTerminal(fd))
             }
             Adapter::StandardInput { count, latin1 } => {
                 let prompt = args.next().expect("standard input prompt");
@@ -9738,16 +9756,16 @@ impl Analyzer<'_> {
                 }
                 let error = self
                     .shapes
-                    .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+                    .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
                 let translation_error = latin1.then(|| {
                     let reason = self
                         .shapes
-                        .tagged_tuple(vec![Type::Atom, Type::Atom, Type::Atom], "no_translation");
-                    self.shapes.tagged_tuple(vec![Type::Atom, reason], "error")
+                        .tagged_tuple(vec![Type::ATOM, Type::ATOM, Type::ATOM], "no_translation");
+                    self.shapes.tagged_tuple(vec![Type::ATOM, reason], "error")
                 });
                 (
                     self.shapes.union(
-                        [Type::Atom, Type::Binary, error]
+                        [Type::ATOM, Type::Binary, error]
                             .into_iter()
                             .chain(translation_error),
                     ),
@@ -9844,20 +9862,20 @@ impl Analyzer<'_> {
                     let error = TypedExpr {
                         id: format!("{}.badarg", argument.id),
                         span: argument.span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::BifArgumentError {
                             details: BifArgumentDetails::Literal(String::new()),
                             origin: None,
                         },
                     };
-                    return Ok((Type::Atom, ExprKind::Block(vec![argument, error])));
+                    return Ok((Type::ATOM, ExprKind::Block(vec![argument, error])));
                 }
-                if !self
-                    .shapes
-                    .alternatives(&argument.ty)
-                    .iter()
-                    .all(|ty| matches!(ty, Type::Binary | Type::Atom | Type::Integer | Type::Float))
-                {
+                if !self.shapes.alternatives(&argument.ty).iter().all(|ty| {
+                    matches!(
+                        ty,
+                        Type::Binary | Type::Atom(_) | Type::Integer | Type::Float
+                    )
+                }) {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!(
@@ -9875,7 +9893,7 @@ impl Analyzer<'_> {
                     self.record_capability("float-formatting", adapter.name());
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::Puts(Box::new(argument), channel, newline),
                 )
             }
@@ -9919,7 +9937,7 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved atom_to_list arity");
                 // The charlist conversion is the runtime's UTF-8 decoder.
                 self.record_capability("utf8-chardata", adapter.name());
-                let can_fail = value.ty != Type::Atom;
+                let can_fail = !value.ty.is_atom();
                 if can_fail {
                     self.record_capability("atom-to-binary-type-check", adapter.name());
                 }
@@ -9945,7 +9963,7 @@ impl Analyzer<'_> {
             }
             Adapter::AtomToBinary => {
                 let value = args.next().expect("resolved Atom.to_string arity");
-                let can_fail = value.ty != Type::Atom;
+                let can_fail = !value.ty.is_atom();
                 if can_fail {
                     self.record_capability("atom-to-binary-type-check", adapter.name());
                 }
@@ -9985,7 +10003,7 @@ impl Analyzer<'_> {
                 }
                 (
                     self.shapes.union([
-                        default.as_ref().map_or(Type::Atom, |value| value.ty),
+                        default.as_ref().map_or(Type::ATOM, |value| value.ty),
                         charlist,
                     ]),
                     ExprKind::OsGetenv {
@@ -10022,7 +10040,7 @@ impl Analyzer<'_> {
                 self.record_capability("typed-list", adapter.name());
                 let characters = self.shapes.list(Some(Type::Integer));
                 (
-                    self.shapes.union([Type::Atom, characters]),
+                    self.shapes.union([Type::ATOM, characters]),
                     ExprKind::FindExecutable {
                         name: Box::new(name),
                         path: path.map(Box::new),
@@ -10092,7 +10110,7 @@ impl Analyzer<'_> {
                 ]);
                 let charlist = self.shapes.list(Some(Type::Integer));
                 (
-                    self.shapes.union([Type::Atom, Type::Binary, charlist]),
+                    self.shapes.union([Type::ATOM, Type::Binary, charlist]),
                     ExprKind::SafeRelativePath { paths, charlist },
                 )
             }
@@ -10122,10 +10140,10 @@ impl Analyzer<'_> {
                 self.record_capability("typed-list", adapter.name());
                 let characters = self.shapes.list(Some(Type::Integer));
                 let names = self.shapes.list(Some(characters));
-                let ok = self.shapes.tagged_tuple(vec![Type::Atom, names], "ok");
+                let ok = self.shapes.tagged_tuple(vec![Type::ATOM, names], "ok");
                 let error = self
                     .shapes
-                    .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+                    .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
                 (
                     self.shapes.union([ok, error]),
                     ExprKind::ListDirectory {
@@ -10153,7 +10171,7 @@ impl Analyzer<'_> {
                     && !self.shapes.alternatives(&options.ty).iter().all(|&member| {
                         matches!(
                             self.shapes.list_element(member),
-                            Some(None | Some(Type::Atom))
+                            Some(None | Some(Type::Atom(_)))
                         )
                     })
                 {
@@ -10165,10 +10183,10 @@ impl Analyzer<'_> {
                 }
                 let ok = self
                     .shapes
-                    .tagged_tuple(vec![Type::Atom, Type::Binary], "ok");
+                    .tagged_tuple(vec![Type::ATOM, Type::Binary], "ok");
                 let error = self
                     .shapes
-                    .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+                    .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
                 (
                     self.shapes.union([ok, error]),
                     ExprKind::ReadFile {
@@ -10220,10 +10238,10 @@ impl Analyzer<'_> {
                 // String.to_charlist/1 of the name reports invalid UTF-8.
                 self.record_capability("utf8-chardata", adapter.name());
                 let found = match op {
-                    SystemEnvOp::Fetch => self.shapes.tuple(vec![Type::Atom, Type::Binary]),
+                    SystemEnvOp::Fetch => self.shapes.tuple(vec![Type::ATOM, Type::Binary]),
                     SystemEnvOp::Get | SystemEnvOp::GetDefault => Type::Binary,
                 };
-                let missing = default.as_ref().map_or(Type::Atom, |default| default.ty);
+                let missing = default.as_ref().map_or(Type::ATOM, |default| default.ty);
                 (
                     self.shapes.union([found, missing]),
                     ExprKind::SystemEnv {
@@ -10273,7 +10291,7 @@ impl Analyzer<'_> {
                 self.record_capability("binary-titlecase", adapter.name());
                 let error = self
                     .shapes
-                    .tagged_tuple(vec![Type::Atom, Type::Binary], "badarg");
+                    .tagged_tuple(vec![Type::ATOM, Type::Binary], "badarg");
                 (
                     Type::Binary,
                     ExprKind::UnicodeTitlecase {
@@ -10298,7 +10316,7 @@ impl Analyzer<'_> {
                 self.record_capability("binary-jaro", adapter.name());
                 let error = self
                     .shapes
-                    .tagged_tuple(vec![Type::Atom, Type::Binary], "badarg");
+                    .tagged_tuple(vec![Type::ATOM, Type::Binary], "badarg");
                 (
                     Type::Float,
                     ExprKind::JaroSimilarity {
@@ -10324,7 +10342,7 @@ impl Analyzer<'_> {
                 }
                 self.record_capability("typed-list", "Myers edit script");
                 self.record_capability("string-myers-difference", adapter.name());
-                let item = self.shapes.tuple(vec![Type::Atom, Type::Binary]);
+                let item = self.shapes.tuple(vec![Type::ATOM, Type::Binary]);
                 (
                     self.shapes.list(Some(item)),
                     ExprKind::StringMyersDifference(Box::new(left), Box::new(right)),
@@ -10404,7 +10422,7 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved binary pattern arity");
                 let reference = self.shapes.binary_pattern_reference();
                 (
-                    self.shapes.tuple(vec![Type::Atom, reference]),
+                    self.shapes.tuple(vec![Type::ATOM, reference]),
                     ExprKind::CompileBinaryPattern(Box::new(value)),
                 )
             }
@@ -10436,7 +10454,7 @@ impl Analyzer<'_> {
                 }
                 let error_tuple = self
                     .shapes
-                    .tuple(vec![Type::Atom, Type::Binary, Type::Binary]);
+                    .tuple(vec![Type::ATOM, Type::Binary, Type::Binary]);
                 (
                     self.shapes.union([Type::Binary, error_tuple]),
                     ExprKind::UnicodeNormalization {
@@ -10462,7 +10480,7 @@ impl Analyzer<'_> {
                         self.shapes.list(Some(Type::Binary))
                     }
                     GraphemeOp::First | GraphemeOp::Last => {
-                        self.shapes.union([Type::Atom, Type::Binary])
+                        self.shapes.union([Type::ATOM, Type::Binary])
                     }
                     GraphemeOp::Next | GraphemeOp::NextSize | GraphemeOp::NextCodepoint => {
                         let first = if operation == GraphemeOp::NextSize {
@@ -10471,7 +10489,7 @@ impl Analyzer<'_> {
                             Type::Binary
                         };
                         let tuple = self.shapes.tuple(vec![first, Type::Binary]);
-                        self.shapes.union([Type::Atom, tuple])
+                        self.shapes.union([Type::ATOM, tuple])
                     }
                 };
                 if !matches!(
@@ -10531,7 +10549,7 @@ impl Analyzer<'_> {
                 let list = self.shapes.list(Some(item));
                 let error = self
                     .shapes
-                    .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
+                    .tagged_tuple(vec![Type::ATOM, Type::Binary], "error");
                 (
                     self.shapes.union([pair, list, error]),
                     ExprKind::UnicodeGrapheme {
@@ -10553,7 +10571,7 @@ impl Analyzer<'_> {
                 let found = self.shapes.improper_cons(Type::Integer, Type::Binary);
                 let error = self
                     .shapes
-                    .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
+                    .tagged_tuple(vec![Type::ATOM, Type::Binary], "error");
                 (
                     self.shapes.union([empty, found, error]),
                     ExprKind::UnicodeCodepoint {
@@ -10569,7 +10587,7 @@ impl Analyzer<'_> {
                 let index = args.next().expect("resolved grapheme index");
                 let count = args.next().map(Box::new);
                 let ty = match operation {
-                    GraphemeRange::At => self.shapes.union([Type::Atom, Type::Binary]),
+                    GraphemeRange::At => self.shapes.union([Type::ATOM, Type::Binary]),
                     GraphemeRange::SplitAt => self.shapes.tuple(vec![Type::Binary, Type::Binary]),
                     GraphemeRange::Slice => Type::Binary,
                 };
@@ -10643,10 +10661,10 @@ impl Analyzer<'_> {
                         self.shapes
                             .list((!matches!(run.capture, RegexCapture::None)).then_some(captures))
                     } else {
-                        self.shapes.union([Type::Atom, captures])
+                        self.shapes.union([Type::ATOM, captures])
                     }
                 } else {
-                    Type::Atom
+                    Type::ATOM
                 };
                 (
                     result,
@@ -10728,7 +10746,7 @@ impl Analyzer<'_> {
                         &pattern.span,
                     ));
                 }
-                (Type::Atom, ExprKind::RegexProgramLoaded(Box::new(pattern)))
+                (Type::ATOM, ExprKind::RegexProgramLoaded(Box::new(pattern)))
             }
             Adapter::RegexEscape => {
                 let value = args.next().expect("resolved Regex.escape arity");
@@ -10845,7 +10863,7 @@ impl Analyzer<'_> {
                         ));
                     }
                 };
-                if atom.ty != Type::Atom {
+                if !atom.ty.is_atom() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "native atom spelling requires an atom",
@@ -10858,7 +10876,10 @@ impl Analyzer<'_> {
                 let module = args.next().expect("resolved MFA module");
                 let function = args.next().expect("resolved MFA function");
                 let suffix = args.next().expect("resolved MFA suffix");
-                if [module.ty, function.ty, suffix.ty] != [Type::Atom, Type::Atom, Type::Binary] {
+                if !matches!(
+                    [module.ty, function.ty, suffix.ty],
+                    [Type::Atom(_), Type::Atom(_), Type::Binary]
+                ) {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "native MFA formatting requires two atoms and a binary suffix",
@@ -10886,7 +10907,7 @@ impl Analyzer<'_> {
                 }
                 let parsed = self.shapes.tuple(vec![Type::Float, Type::Binary]);
                 (
-                    self.shapes.union([Type::Atom, parsed]),
+                    self.shapes.union([Type::ATOM, parsed]),
                     ExprKind::FloatParse {
                         value: Box::new(value),
                         parsed,
@@ -11000,7 +11021,7 @@ impl Analyzer<'_> {
                     ));
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::StringMatch(operation, Box::new(subject), Box::new(patterns)),
                 )
             }
@@ -11104,7 +11125,7 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::BinaryContains => (
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::StringMatch(
                     StringMatch::Contains,
                     Box::new(args.next().expect("resolved binary match arity")),
@@ -11265,12 +11286,12 @@ impl Analyzer<'_> {
                     ));
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ListMember(Box::new(value), Box::new(list)),
                 )
             }
             Adapter::ListImproper => (
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::ListImproper(Box::new(
                     args.next().expect("resolved List.improper? arity"),
                 )),
@@ -11469,21 +11490,21 @@ impl Analyzer<'_> {
                     }
                 }
                 let ty = if output.is_empty() {
-                    Type::Atom
+                    Type::ATOM
                 } else {
                     self.shapes.union(output)
                 };
                 (ty, ExprKind::ListAccess(operation, Box::new(value)))
             }
             Adapter::BooleanNot => (
-                Type::Atom,
+                Type::ATOM,
                 ExprKind::BooleanNot(Box::new(args.next().expect("resolved not arity"))),
             ),
             Adapter::HasFunctionArity => {
                 let function = args.next().expect("resolved function value");
                 let arity = args.next().expect("resolved function arity");
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::HasFunctionArity(Box::new(function), Box::new(arity)),
                 )
             }
@@ -11565,7 +11586,7 @@ impl Analyzer<'_> {
                     return Err(unsupported());
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::BadMap {
                         value: Box::new(value),
                         arguments: Box::new(arguments),
@@ -11588,7 +11609,7 @@ impl Analyzer<'_> {
                     };
                     self.record_capability("raise", "raise ArgumentError");
                     return Ok((
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::Raise(
                             RaiseKind::Argument,
                             Box::new(message),
@@ -11612,20 +11633,20 @@ impl Analyzer<'_> {
                 if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarg") {
                     self.record_capability("erlang-error", adapter.name());
                     return Ok((
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::BifArgumentError {
                             details: BifArgumentDetails::Literal(String::new()),
                             origin: self.source_origin(),
                         },
                     ));
                 }
-                if reason.ty == Type::Atom
+                if reason.ty.is_atom()
                     && !self.reported_as_erlang_error(&reason)
                     && !matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith")
                 {
                     self.record_capability("erlang-error", adapter.name());
                     return Ok((
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::ErlangAtomRaise {
                             reason: Box::new(reason),
                             origin: self.stack_origin(),
@@ -11659,7 +11680,7 @@ impl Analyzer<'_> {
                     let value = items.into_iter().nth(1).expect("error term");
                     self.record_capability("erlang-error", adapter.name());
                     return Ok((
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::ErlangMatchRaise {
                             exception,
                             value: Box::new(value),
@@ -11677,7 +11698,7 @@ impl Analyzer<'_> {
                     }
                     self.record_capability("erlang-error", adapter.name());
                     return Ok((
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::ErlangRaise {
                             reason: Box::new(reason),
                             origin: self.source_origin(),
@@ -11694,11 +11715,11 @@ impl Analyzer<'_> {
                 if !matches!(tag.kind, ExprKind::Atom(tag) if tag == "badbool") {
                     return Err(unsupported());
                 }
-                if operation.ty != Type::Atom {
+                if !operation.ty.is_atom() {
                     return Err(unsupported());
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::BadBoolean {
                         operation: Box::new(operation),
                         value: Box::new(value),
@@ -11725,7 +11746,7 @@ impl Analyzer<'_> {
                     None
                 };
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::Transfer(kind, Box::new(value), origin),
                 )
             }
@@ -11793,10 +11814,10 @@ impl Analyzer<'_> {
                             ));
                         }
                         if let Some(algorithm) = algorithm {
-                            (Type::Atom, ExprKind::SeedRandom(algorithm, Box::new(input)))
+                            (Type::ATOM, ExprKind::SeedRandom(algorithm, Box::new(input)))
                         } else {
                             let previous = input.ty;
-                            let ty = self.shapes.union([Type::Atom, previous]);
+                            let ty = self.shapes.union([Type::ATOM, previous]);
                             (ty, ExprKind::LegacyRandomSeed(Box::new(input), previous))
                         }
                     }
@@ -11921,7 +11942,7 @@ impl Analyzer<'_> {
                     ));
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::EtfServe {
                         callback: Box::new(callback),
                         body: Box::new(body),
@@ -11959,7 +11980,7 @@ impl Analyzer<'_> {
                 self.record_capability("process-group-leader", adapter.name());
                 let pid = self.shapes.actor_pid();
                 (
-                    self.shapes.union([Type::Atom, pid]),
+                    self.shapes.union([Type::ATOM, pid]),
                     ExprKind::ActorIoInputDevice {
                         value: Box::new(value),
                         pid,
@@ -11969,7 +11990,7 @@ impl Analyzer<'_> {
             Adapter::ActorSetGroupLeader { elixir } => {
                 self.record_capability("process-group-leader", adapter.name());
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ActorSetGroupLeader {
                         first: Box::new(args.next().expect("first group leader argument")),
                         second: Box::new(args.next().expect("second group leader argument")),
@@ -11984,11 +12005,11 @@ impl Analyzer<'_> {
                 let node = TypedExpr {
                     id: format!("{span:?}.node"),
                     span: span.clone(),
-                    ty: Type::Atom,
+                    ty: Type::ATOM,
                     kind: ExprKind::Atom("nonode@nohost".into()),
                 };
                 if !argument {
-                    return Ok((Type::Atom, node.kind));
+                    return Ok((Type::ATOM, node.kind));
                 }
                 let value = args.next().expect("resolved erlang.node arity");
                 if !matches!(
@@ -12001,7 +12022,7 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                (Type::Atom, ExprKind::Block(vec![value, node]))
+                (Type::ATOM, ExprKind::Block(vec![value, node]))
             }
             Adapter::SupervisorStart => {
                 let children = args.next().expect("resolved supervisor children");
@@ -12060,11 +12081,11 @@ impl Analyzer<'_> {
             Adapter::ActorUnalias => {
                 self.record_capability("process-aliases", adapter.name());
                 let reference = Box::new(args.next().expect("resolved unalias reference"));
-                (Type::Atom, ExprKind::ActorUnalias { reference })
+                (Type::ATOM, ExprKind::ActorUnalias { reference })
             }
             Adapter::ActorList { names, .. } => {
                 let element = if names {
-                    Type::Atom
+                    Type::ATOM
                 } else {
                     self.shapes.actor_pid()
                 };
@@ -12083,7 +12104,7 @@ impl Analyzer<'_> {
                         &pid.span,
                     ));
                 }
-                (Type::Atom, ExprKind::ActorAlive(Box::new(pid)))
+                (Type::ATOM, ExprKind::ActorAlive(Box::new(pid)))
             }
             Adapter::ActorRegister { direct } => {
                 let first = args.next().expect("first process registration argument");
@@ -12104,7 +12125,7 @@ impl Analyzer<'_> {
                     self.require_process_name(&name)?;
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ActorRegister {
                         pid: Box::new(pid),
                         name: Box::new(name),
@@ -12114,17 +12135,22 @@ impl Analyzer<'_> {
             }
             Adapter::ActorUnregister => {
                 let name = args.next().expect("resolved process name arity");
-                (Type::Atom, ExprKind::ActorUnregister(Box::new(name)))
+                (Type::ATOM, ExprKind::ActorUnregister(Box::new(name)))
             }
             Adapter::ActorWhereis { direct } => {
                 let name = args.next().expect("resolved process name arity");
                 if !direct {
                     self.require_process_name(&name)?;
-                } else if !self.shapes.alternatives(&name.ty).contains(&Type::Atom) {
+                } else if !self
+                    .shapes
+                    .alternatives(&name.ty)
+                    .iter()
+                    .any(|member| member.is_atom())
+                {
                     let error = TypedExpr {
                         id: format!("{}.whereis_failure", name.id),
                         span: name.span.clone(),
-                        ty: Type::Atom,
+                        ty: Type::ATOM,
                         kind: ExprKind::BifArgumentError {
                             details: BifArgumentDetails::Literal(
                                 "  * 1st argument: not an atom\n".into(),
@@ -12132,10 +12158,10 @@ impl Analyzer<'_> {
                             origin: self.source_origin(),
                         },
                     };
-                    return Ok((Type::Atom, ExprKind::Block(vec![name, error])));
+                    return Ok((Type::ATOM, ExprKind::Block(vec![name, error])));
                 }
                 let pid = self.shapes.actor_pid();
-                let result = self.shapes.union([Type::Atom, pid]);
+                let result = self.shapes.union([Type::ATOM, pid]);
                 (
                     result,
                     ExprKind::ActorWhereis {
@@ -12159,7 +12185,7 @@ impl Analyzer<'_> {
                 let target = args.next().expect("resolved monitor target");
                 let targets = self.shapes.alternatives(&target.ty).to_vec();
                 if !targets.iter().all(|&target| {
-                    target == Type::Atom || matches!(self.shapes.get(target), Some(Shape::ActorPid))
+                    target.is_atom() || matches!(self.shapes.get(target), Some(Shape::ActorPid))
                 }) {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -12168,10 +12194,11 @@ impl Analyzer<'_> {
                     ));
                 }
                 let named_subject = targets
-                    .contains(&Type::Atom)
-                    .then(|| self.shapes.tuple(vec![Type::Atom, Type::Atom]));
+                    .iter()
+                    .any(|member| member.is_atom())
+                    .then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]));
                 let objects = targets.into_iter().map(|target| {
-                    if target == Type::Atom {
+                    if target.is_atom() {
                         named_subject.expect("registered name tuple")
                     } else {
                         target
@@ -12186,7 +12213,7 @@ impl Analyzer<'_> {
                 let tag = if let Some(options) = &options {
                     self.monitor_tag_type(options.ty)
                 } else {
-                    Type::Atom
+                    Type::ATOM
                 };
                 let message = self.observe_tagged_monitor_message(object, reference, tag);
                 (
@@ -12224,7 +12251,7 @@ impl Analyzer<'_> {
                     }
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ActorDemonitor {
                         reference: Box::new(reference),
                         flush,
@@ -12241,14 +12268,14 @@ impl Analyzer<'_> {
                         self.record_capability("time", operation.name());
                         self.require_sendable(&args[2])?;
                         let message = if wrapped {
-                            self.shapes.tuple(vec![Type::Atom, reference, args[2].ty])
+                            self.shapes.tuple(vec![Type::ATOM, reference, args[2].ty])
                         } else {
                             args[2].ty
                         };
                         (reference, Some(message))
                     }
                     TimerOperation::Query { options, .. } => {
-                        let result = self.shapes.union([Type::Atom, Type::Integer]);
+                        let result = self.shapes.union([Type::ATOM, Type::Integer]);
                         let message = options.then(|| {
                             let mut references = self
                                 .shapes
@@ -12261,7 +12288,7 @@ impl Analyzer<'_> {
                                 references.push(reference);
                             }
                             let reference = self.shapes.union(references);
-                            self.shapes.tuple(vec![Type::Atom, reference, result])
+                            self.shapes.tuple(vec![Type::ATOM, reference, result])
                         });
                         (result, message)
                     }
@@ -12284,7 +12311,7 @@ impl Analyzer<'_> {
                 self.require_local_pid(&pid)?;
                 let message = (!unlink).then(|| self.observe_exit_message(pid.ty));
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ActorLink {
                         pid: Box::new(pid),
                         message,
@@ -12301,14 +12328,14 @@ impl Analyzer<'_> {
                     ));
                 }
                 let value = args.next().expect("resolved trap_exit value");
-                if value.ty != Type::Atom {
+                if !value.ty.is_atom() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "trap_exit requires a boolean",
                         &value.span,
                     ));
                 }
-                (Type::Atom, ExprKind::ActorTrapExit(Box::new(value)))
+                (Type::ATOM, ExprKind::ActorTrapExit(Box::new(value)))
             }
             Adapter::ActorExitSignal => {
                 let pid = args.next().expect("resolved exit target");
@@ -12318,7 +12345,7 @@ impl Analyzer<'_> {
                 self.observed_exits.insert(reason.ty);
                 let message = self.observe_exit_message(pid.ty);
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ActorExitSignal {
                         pid: Box::new(pid),
                         reason: Box::new(reason),
@@ -12394,7 +12421,7 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved send message");
                 if !options
                     && !self.shapes.alternatives(&pid.ty).iter().all(|&ty| {
-                        ty == Type::Atom
+                        ty.is_atom()
                             || matches!(self.shapes.get(ty), Some(Shape::ActorPid))
                             || self.shapes.is_reference(ty)
                     })
@@ -12420,7 +12447,7 @@ impl Analyzer<'_> {
                     options.then(|| Box::new(args.next().expect("resolved send options")));
                 (
                     if options.is_some() {
-                        Type::Atom
+                        Type::ATOM
                     } else {
                         value.ty
                     },
@@ -12450,7 +12477,7 @@ impl Analyzer<'_> {
                 }
                 let parsed = self.shapes.tuple(vec![Type::Integer, Type::Binary]);
                 (
-                    self.shapes.union([Type::Atom, parsed]),
+                    self.shapes.union([Type::ATOM, parsed]),
                     ExprKind::IntegerPrefix {
                         value: Box::new(value),
                         radix,
@@ -12460,7 +12487,7 @@ impl Analyzer<'_> {
             }
             Adapter::RegexVersion { elixir } => {
                 let result = if elixir {
-                    self.shapes.tuple(vec![Type::Binary, Type::Atom])
+                    self.shapes.tuple(vec![Type::Binary, Type::ATOM])
                 } else {
                     Type::Binary
                 };
@@ -12479,11 +12506,11 @@ impl Analyzer<'_> {
                 self.record_capability("erlang-error", adapter.name());
                 let selector = args.next().expect("resolved node selector arity");
                 (
-                    self.shapes.list(Some(Type::Atom)),
+                    self.shapes.list(Some(Type::ATOM)),
                     ExprKind::LocalNodes(Box::new(selector)),
                 )
             }
-            Adapter::NodeAlive => (Type::Atom, ExprKind::Atom("false".into())),
+            Adapter::NodeAlive => (Type::ATOM, ExprKind::Atom("false".into())),
             Adapter::RegistryLockIdentity => {
                 let key = args.next().expect("registry lock key");
                 if !self.shapes.is_portable_hash_term(key.ty) {
@@ -12628,7 +12655,7 @@ impl Analyzer<'_> {
                 }
                 self.record_capability("unicode-atom", adapter.name());
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::ListAtomParse {
                         value: Box::new(value),
                         existing,
@@ -12640,7 +12667,7 @@ impl Analyzer<'_> {
                 let encoding = args.next().map(Box::new);
                 self.record_capability("unicode-atom", operation.name());
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::BinaryAtom(BinaryAtomCall {
                         operation,
                         value: Box::new(value),
@@ -12797,7 +12824,7 @@ impl Analyzer<'_> {
                     && let Some(equal) = self.literal_external_equality(&left, &right)
                 {
                     return Ok((
-                        Type::Atom,
+                        Type::ATOM,
                         ExprKind::Atom((equal != operation.negated()).to_string()),
                     ));
                 }
@@ -12813,7 +12840,7 @@ impl Analyzer<'_> {
                     }
                 }
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::Compare(operation, Box::new(left), Box::new(right)),
                 )
             }
@@ -12835,21 +12862,21 @@ impl Analyzer<'_> {
             Adapter::TypePredicate(predicate) => {
                 let value = args.next().expect("resolved type predicate arity");
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::TypePredicate(predicate, Box::new(value)),
                 )
             }
             Adapter::ShortBoolean(operation) => {
                 let left = args.next().expect("resolved boolean arity");
                 let right = args.next().expect("resolved boolean arity");
-                if left.ty != Type::Atom {
+                if !left.ty.is_atom() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "expected a boolean left operand",
                         &left.span,
                     ));
                 }
-                let ty = self.shapes.union([Type::Atom, right.ty]);
+                let ty = self.shapes.union([Type::ATOM, right.ty]);
                 (
                     ty,
                     ExprKind::ShortBoolean(operation, Box::new(left), Box::new(right)),
@@ -12890,7 +12917,7 @@ impl Analyzer<'_> {
                         || TypedExpr {
                             id: format!("{}.default", map.id),
                             span: span.clone(),
-                            ty: Type::Atom,
+                            ty: Type::ATOM,
                             kind: ExprKind::Atom("nil".into()),
                         },
                         |value| *value,
@@ -12910,7 +12937,7 @@ impl Analyzer<'_> {
                             || TypedExpr {
                                 id: format!("{}.default", map.id),
                                 span: span.clone(),
-                                ty: Type::Atom,
+                                ty: Type::ATOM,
                                 kind: ExprKind::Atom("nil".into()),
                             },
                             |value| *value,
@@ -12939,7 +12966,7 @@ impl Analyzer<'_> {
                         },
                     ));
                 }
-                let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
+                let fallback = default.as_ref().map_or(Type::ATOM, |value| value.ty);
                 let values: Vec<_> = entries
                     .into_iter()
                     .flatten()
@@ -12996,7 +13023,7 @@ impl Analyzer<'_> {
                     }
                 });
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::MapHasKey {
                         map: Box::new(map),
                         key: Box::new(key),
@@ -13214,7 +13241,7 @@ impl Analyzer<'_> {
                     && self.shapes.alternatives(&list.ty).iter().any(|ty| {
                         self.shapes.list_element(*ty).is_none_or(|element| {
                             element.is_some_and(|ty| {
-                                !matches!(ty, Type::Integer | Type::Atom | Type::Binary)
+                                !matches!(ty, Type::Integer | Type::Atom(_) | Type::Binary)
                             })
                         })
                     })
@@ -13256,7 +13283,7 @@ impl Analyzer<'_> {
                     .collect();
                 let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                 let hit = if operation == ListOperation::Fetch {
-                    element.map(|ty| self.shapes.tuple(vec![Type::Atom, ty]))
+                    element.map(|ty| self.shapes.tuple(vec![Type::ATOM, ty]))
                 } else {
                     None
                 };
@@ -13282,9 +13309,9 @@ impl Analyzer<'_> {
                         self.check_list_sequence_key(operation, element, &list.span)?;
                         self.shapes.list(element)
                     }
-                    ListOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),
+                    ListOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::ATOM])),
                     ListOperation::Min | ListOperation::Max => {
-                        let ty = element.unwrap_or(Type::Atom);
+                        let ty = element.unwrap_or(Type::ATOM);
                         self.require_scalar_domain(
                             ty,
                             &format!("{} list elements", adapter.name()),
@@ -13448,7 +13475,7 @@ impl Analyzer<'_> {
                     })
                     .collect();
                 match empty {
-                    ListFallback::Nil => values.push(Type::Atom),
+                    ListFallback::Nil => values.push(Type::ATOM),
                     ListFallback::Default => {
                         values.push(default.as_ref().expect("explicit default").ty)
                     }
@@ -13458,7 +13485,7 @@ impl Analyzer<'_> {
                     self.record_capability("list-access", adapter.name());
                 }
                 let ty = if values.is_empty() {
-                    Type::Atom
+                    Type::ATOM
                 } else {
                     self.shapes.union(values)
                 };
@@ -13572,7 +13599,7 @@ impl Analyzer<'_> {
             }
             Adapter::BifEmptyEnumeration => {
                 self.record_capability("raise", adapter.name());
-                (Type::Atom, ExprKind::EmptyEnumeration)
+                (Type::ATOM, ExprKind::EmptyEnumeration)
             }
             Adapter::BifInspectEnumerable => {
                 let value = args.next().expect("resolved enumerable inspection arity");
@@ -13616,7 +13643,7 @@ impl Analyzer<'_> {
                 };
                 self.record_capability("raise", adapter.name());
                 (
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::BifArgumentError {
                         details,
                         origin: self.source_origin(),
@@ -13663,7 +13690,7 @@ impl Analyzer<'_> {
             None
         };
         let result = if fields.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             self.shapes.union(fields)
         };
@@ -13822,7 +13849,7 @@ impl Analyzer<'_> {
         let adapter = Adapter::StringChars.name();
         for ty in self.shapes.alternatives(&value.ty).to_vec() {
             match ty {
-                Type::Binary | Type::Atom => {}
+                Type::Binary | Type::Atom(_) => {}
                 Type::Integer => self.record_capability("integer-formatting", adapter),
                 Type::Float => self.record_capability("float-formatting", adapter),
                 ty if self.shapes.is_list_domain(ty) && self.shapes.is_chardata(ty) => {
@@ -14027,7 +14054,9 @@ impl Analyzer<'_> {
         };
         match operation {
             ListOperation::Uniq => self.require_map_key(element, "Enum.uniq/1 items", span),
-            ListOperation::Sort if matches!(element, Type::Integer | Type::Atom | Type::Binary) => {
+            ListOperation::Sort
+                if matches!(element, Type::Integer | Type::Atom(_) | Type::Binary) =>
+            {
                 Ok(())
             }
             ListOperation::Sort => Err(self.reject(
@@ -14108,7 +14137,7 @@ impl Analyzer<'_> {
         let atom = |id: String, name: &str| TypedExpr {
             id,
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(name.into()),
         };
         let items: Vec<_> = options
@@ -14120,7 +14149,7 @@ impl Analyzer<'_> {
                     Some(name) => atom(id, name),
                     None => TypedExpr {
                         span: span.clone(),
-                        ty: self.shapes.tuple(vec![Type::Atom; 2]),
+                        ty: self.shapes.tuple(vec![Type::ATOM; 2]),
                         kind: ExprKind::Tuple(vec![
                             atom(format!("{id}.key"), "newline"),
                             atom(format!("{id}.value"), "anycrlf"),
@@ -14155,10 +14184,10 @@ impl Analyzer<'_> {
         let (ty, result) = if raising {
             (regex, None)
         } else {
-            let success = self.shapes.tuple(vec![Type::Atom, regex]);
+            let success = self.shapes.tuple(vec![Type::ATOM, regex]);
             let charlist = self.shapes.list(Some(Type::Integer));
             let reason = self.shapes.tuple(vec![charlist, Type::Integer]);
-            let failure = self.shapes.tuple(vec![Type::Atom, reason]);
+            let failure = self.shapes.tuple(vec![Type::ATOM, reason]);
             (
                 self.shapes
                     .union_with_tags([(success, Some("ok")), (failure, Some("error"))]),
@@ -14189,15 +14218,15 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        let reason = self.shapes.tuple(vec![Type::Atom, Type::Binary]);
-        let result = self.shapes.tuple(vec![Type::Atom, reason]);
+        let reason = self.shapes.tuple(vec![Type::ATOM, Type::Binary]);
+        let result = self.shapes.tuple(vec![Type::ATOM, reason]);
         let reason = term(
             "reason",
             reason,
             ExprKind::Tuple(vec![
                 term(
                     "invalid-option",
-                    Type::Atom,
+                    Type::ATOM,
                     ExprKind::Atom("invalid_option".into()),
                 ),
                 term(
@@ -14211,7 +14240,7 @@ impl Analyzer<'_> {
             "error",
             result,
             ExprKind::Tuple(vec![
-                term("error-tag", Type::Atom, ExprKind::Atom("error".into())),
+                term("error-tag", Type::ATOM, ExprKind::Atom("error".into())),
                 reason,
             ]),
         );
@@ -14353,7 +14382,7 @@ impl Analyzer<'_> {
                         match &key.kind {
                             ExprKind::Atom(atom) if atom == name => return Some(value.ty),
                             ExprKind::Atom(_) => {}
-                            _ if self.shapes.overlaps(key.ty, Type::Atom) => return None,
+                            _ if self.shapes.overlaps(key.ty, Type::ATOM) => return None,
                             _ => {}
                         }
                     }
@@ -14381,19 +14410,19 @@ impl Analyzer<'_> {
         key: TypedExpr,
         default: Option<Box<TypedExpr>>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if key.ty != Type::Atom {
+        if !key.ty.is_atom() {
             return Err(self.reject("EXN-TYPE", "keyword lookup requires an atom key", &key.span));
         }
         let (domain, element) = self
             .list_domain(list.ty)
             .ok_or_else(|| self.invalid_keyword_list(&list.span))?;
-        let mut values = vec![default.as_ref().map_or(Type::Atom, |value| value.ty)];
+        let mut values = vec![default.as_ref().map_or(Type::ATOM, |value| value.ty)];
         if let Some(element) = element {
             for &entry in self.shapes.alternatives(&element) {
                 let Some(Shape::Tuple(fields)) = self.shapes.get(entry) else {
                     return Err(self.invalid_keyword_list(&list.span));
                 };
-                let [Type::Atom, value] = fields.as_slice() else {
+                let [Type::Atom(_), value] = fields.as_slice() else {
                     return Err(self.invalid_keyword_list(&list.span));
                 };
                 values.push(*value);
@@ -14479,7 +14508,7 @@ impl Analyzer<'_> {
     }
 
     fn require_process_name(&self, value: &TypedExpr) -> Result<(), Diagnostic> {
-        if value.ty == Type::Atom {
+        if value.ty.is_atom() {
             Ok(())
         } else {
             Err(self.reject("EXN-TYPE", "process names must be atoms", &value.span))
@@ -14493,31 +14522,35 @@ impl Analyzer<'_> {
         ) || matches!(
             self.shapes.get(ty),
             Some(Shape::Tuple(fields))
-                if matches!(fields.as_slice(), [Type::Atom, reference]
+                if matches!(fields.as_slice(), [Type::Atom(_), reference]
                     if matches!(self.shapes.get(*reference), Some(Shape::BinaryPatternReference)))
         )
     }
     fn observe_monitor_message(&mut self, pid: Type, reference: Type) -> Type {
-        self.observe_tagged_monitor_message(pid, reference, Type::Atom)
+        self.observe_tagged_monitor_message(pid, reference, Type::ATOM)
     }
 
     fn observe_tagged_monitor_message(&mut self, pid: Type, reference: Type, tag: Type) -> Type {
         let reason = self.provisional_actor_exit();
         let message = self
             .shapes
-            .tuple(vec![tag, reference, Type::Atom, pid, reason]);
+            .tuple(vec![tag, reference, Type::ATOM, pid, reason]);
         self.observed_messages.insert((message, None));
         message
     }
 
     fn monitor_tag_type(&mut self, options: Type) -> Type {
-        let mut tags = vec![Type::Atom];
+        let mut tags = vec![Type::ATOM];
         for &list in self.shapes.alternatives(&options) {
             if let Some(Some(item)) = self.shapes.list_element(list) {
                 for &member in self.shapes.alternatives(&item) {
                     if let Some(Shape::Tuple(fields)) = self.shapes.get(member)
                         && let [key, tag] = fields.as_slice()
-                        && self.shapes.alternatives(key).contains(&Type::Atom)
+                        && self
+                            .shapes
+                            .alternatives(key)
+                            .iter()
+                            .any(|member| member.is_atom())
                     {
                         tags.push(*tag);
                     }
@@ -14860,7 +14893,7 @@ impl Analyzer<'_> {
 
     fn observe_exit_message(&mut self, pid: Type) -> Type {
         let reason = self.provisional_actor_exit();
-        let message = self.shapes.tuple(vec![Type::Atom, pid, reason]);
+        let message = self.shapes.tuple(vec![Type::ATOM, pid, reason]);
         self.observed_messages.insert((message, None));
         message
     }
@@ -14976,7 +15009,11 @@ impl Analyzer<'_> {
                 for &option in self.shapes.alternatives(&element) {
                     if let Some(Shape::Tuple(fields)) = self.shapes.get(option)
                         && let [key, monitor_options] = fields.as_slice()
-                        && self.shapes.alternatives(key).contains(&Type::Atom)
+                        && self
+                            .shapes
+                            .alternatives(key)
+                            .iter()
+                            .any(|member| member.is_atom())
                     {
                         monitor_lists.push(*monitor_options);
                     }
@@ -14984,7 +15021,7 @@ impl Analyzer<'_> {
             }
         }
         if monitor_lists.is_empty() {
-            Type::Atom
+            Type::ATOM
         } else {
             let monitor_lists = self.shapes.union(monitor_lists);
             self.monitor_tag_type(monitor_lists)
@@ -15037,7 +15074,7 @@ pub fn cond_failure_span<'a>(kind: &'a ExprKind, shapes: &Shapes) -> Option<&'a 
         return None;
     };
     let definitely_truthy = clauses.iter().any(|(condition, _)| {
-        !shapes.alternatives(&condition.ty).contains(&Type::Atom)
+        !shapes.alternatives(&condition.ty).iter().any(|member| member.is_atom())
             || matches!(&condition.kind, ExprKind::Atom(value) if !matches!(value.as_str(), "false" | "nil"))
     });
     if definitely_truthy {
@@ -15169,7 +15206,7 @@ fn catch_subjects(id: &str, span: &Span, tag: &str, reason: Type) -> Vec<TypedEx
         TypedExpr {
             id: format!("{id}.kind"),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(tag.into()),
         },
         TypedExpr {

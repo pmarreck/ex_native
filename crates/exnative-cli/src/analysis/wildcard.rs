@@ -16,15 +16,15 @@ impl Analyzer<'_> {
         self.record_capability("typed-list", "filelib.wildcard");
         let charlist = self.shapes.list(Some(Type::Integer));
         let names = self.shapes.list(Some(charlist));
-        let ok = self.shapes.tagged_tuple(vec![Type::Atom, names], "ok");
+        let ok = self.shapes.tagged_tuple(vec![Type::ATOM, names], "ok");
 
-        let token = self.shapes.union([Type::Integer, Type::Atom]);
+        let token = self.shapes.union([Type::Integer, Type::ATOM]);
         let tokens = self.shapes.list(Some(token));
         let arms = self.shapes.list(Some(tokens));
         let pattern_error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, tokens, arms], "nested");
-        let result = self.shapes.union([Type::Atom, ok, pattern_error]);
+            .tagged_tuple(vec![Type::ATOM, tokens, arms], "nested");
+        let result = self.shapes.union([Type::ATOM, ok, pattern_error]);
 
         (
             result,

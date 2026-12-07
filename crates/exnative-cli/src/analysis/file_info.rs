@@ -22,7 +22,7 @@ impl Analyzer<'_> {
                 &path.span,
             ));
         }
-        if follow.ty != Type::Atom {
+        if !follow.ty.is_atom() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native file metadata requires an atom for link following",
@@ -34,10 +34,10 @@ impl Analyzer<'_> {
         let datetime = self.shapes.tuple(vec![triple, triple]);
         let timestamp = self.shapes.union([Type::Integer, datetime]);
         let fields = [
-            Type::Atom,
+            Type::ATOM,
             Type::Integer,
-            Type::Atom,
-            Type::Atom,
+            Type::ATOM,
+            Type::ATOM,
             timestamp,
             timestamp,
             timestamp,
@@ -50,10 +50,10 @@ impl Analyzer<'_> {
             Type::Integer,
         ];
         let record = self.shapes.tagged_tuple(fields.to_vec(), "file_info");
-        let ok = self.shapes.tagged_tuple(vec![Type::Atom, record], "ok");
+        let ok = self.shapes.tagged_tuple(vec![Type::ATOM, record], "ok");
         let error = self
             .shapes
-            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
         Ok((
             self.shapes.union([ok, error]),
             ExprKind::FileInfo(FileInfoCall {

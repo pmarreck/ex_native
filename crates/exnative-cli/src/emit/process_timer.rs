@@ -94,7 +94,7 @@ fn query_reference(
         message,
         rep,
     );
-    let ok = coerce("\"ok\"", Type::Atom, call.result, rep.shapes);
+    let ok = coerce("\"ok\"", Type::ATOM, call.result, rep.shapes);
     let request = if actor_reference {
         format!(
             "_actor.request_process_timer({value}, {cancel}, info.then_some(|reference, remaining| {payload}));"
@@ -132,7 +132,7 @@ fn query_result(value: &str, result: Type, rep: Representation<'_>) -> String {
         "ms as i64"
     };
     let pending = coerce(integer, Type::Integer, result, rep.shapes);
-    let missing = coerce("\"false\"", Type::Atom, result, rep.shapes);
+    let missing = coerce("\"false\"", Type::ATOM, result, rep.shapes);
     format!("match {value} {{ Some(ms) => {pending}, None => {missing} }}")
 }
 
@@ -168,7 +168,7 @@ fn timer_time(value: &str, ty: Type, rep: Representation<'_>) -> String {
 
 fn recipient(value: &str, ty: Type, rep: Representation<'_>) -> String {
     dispatch(value, ty, rep, |value, ty| match (ty, rep.shapes.get(ty)) {
-        (Type::Atom, _) => format!("actor_runtime::TimerRecipient::Name({value})"),
+        (Type::Atom(_), _) => format!("actor_runtime::TimerRecipient::Name({value})"),
         (_, Some(Shape::ActorPid)) => format!("actor_runtime::TimerRecipient::Process({value})"),
         _ => argument(2, "not a pid or an atom"),
     })
@@ -197,8 +197,8 @@ fn parse_options(
                     let [key, flag] = fields.as_slice() else {
                         return invalid;
                     };
-                    let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::Atom, rep);
-                    let flag = typed_operand(&format!("{value}.1.clone()"), *flag, Type::Atom, rep);
+                    let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
+                    let flag = typed_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM, rep);
                     let choices = match operation {
                         TimerOperation::Create { .. } => r#"Some("abs") => settings.0 = enabled,"#,
                         TimerOperation::Query { cancel: false, .. } => {

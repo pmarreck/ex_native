@@ -1,5 +1,8 @@
 [workspace]
 members = ["crates/exnative-cli"]
+# ExNative's own parser is a separate workspace until the compiler depends on
+# it, so its changes do not rebuild the compiler (docs/plan_context/native-frontend.md).
+exclude = ["crates/exnative-syntax"]
 resolver = "3"
 
 [profile.release]

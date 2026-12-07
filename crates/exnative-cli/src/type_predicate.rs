@@ -61,10 +61,10 @@ impl TypePredicate {
 
     pub fn result_for(self, ty: Type, shapes: &Shapes) -> Option<bool> {
         let result = match self {
-            Self::Atom => ty == Type::Atom,
+            Self::Atom => ty.is_atom(),
             Self::Binary => ty == Type::Binary,
             Self::Bitstring => matches!(ty, Type::Binary | Type::Bitstring),
-            Self::Boolean if ty == Type::Atom => return None,
+            Self::Boolean if ty.is_atom() => return None,
             Self::Boolean => false,
             Self::Float => ty == Type::Float,
             Self::Function => matches!(

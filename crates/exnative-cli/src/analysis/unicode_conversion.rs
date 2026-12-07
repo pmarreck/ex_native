@@ -154,7 +154,7 @@ impl Analyzer<'_> {
                     .into_iter()
                     .chain(latin1_chunk_remainder),
             );
-            let error = self.shapes.tuple(vec![Type::Atom, output, remainder]);
+            let error = self.shapes.tuple(vec![Type::ATOM, output, remainder]);
             self.record_capability("nested-unicode-character-conversion", operation.name());
             self.record_capability("utf8-chardata", operation.name());
             self.record_capability("typed-list", operation.name());
@@ -257,7 +257,7 @@ impl Analyzer<'_> {
         };
         let output = if charlist { integers } else { Type::Binary };
         let remainder = self.shapes.union(remainders);
-        let error = self.shapes.tuple(vec![Type::Atom, output, remainder]);
+        let error = self.shapes.tuple(vec![Type::ATOM, output, remainder]);
         self.record_capability("utf8-chardata", operation.name());
         self.record_capability("typed-list", operation.name());
         Ok((
@@ -290,7 +290,7 @@ impl Analyzer<'_> {
                 "Unicode conversion supports UTF-8 and Latin-1 encodings",
                 &value.span,
             )),
-            _ if value.ty == Type::Atom => Ok(UnicodeEncoding::Dynamic(Box::new(value))),
+            _ if value.ty.is_atom() => Ok(UnicodeEncoding::Dynamic(Box::new(value))),
             _ => Err(self.reject(
                 "EXN-UNICODE-UNSUPPORTED",
                 "Unicode conversion requires an encoding atom",
@@ -385,7 +385,8 @@ pub(super) fn unicode_leaf_types(shapes: &Shapes, ty: Type, invalid: &mut Vec<Ty
             (_, _, Some(Shape::RecursiveList(element))) => {
                 unicode_leaf_types(shapes, *element, invalid)
             }
-            (Type::Atom | Type::Float, _, _) | (_, _, Some(Shape::Tuple(_) | Shape::Map(..))) => {
+            (Type::Atom(_) | Type::Float, _, _)
+            | (_, _, Some(Shape::Tuple(_) | Shape::Map(..))) => {
                 invalid.push(member);
                 true
             }
@@ -460,7 +461,7 @@ fn deep_unicode_leaf(shapes: &Shapes, member: Type, invalid: &mut Vec<Type>) -> 
 }
 
 fn invalid_leaf(shapes: &Shapes, ty: Type) -> bool {
-    matches!(ty, Type::Atom | Type::Float)
+    matches!(ty, Type::Atom(_) | Type::Float)
         || matches!(shapes.get(ty), Some(Shape::Tuple(_) | Shape::Map(..)))
 }
 

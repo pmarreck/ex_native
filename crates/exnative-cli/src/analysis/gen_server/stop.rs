@@ -59,7 +59,7 @@ impl Analyzer<'_> {
         let literal = |value: &str| TypedExpr {
             id: format!("{}.stop.{value}", destination.id),
             span: span.clone(),
-            ty: Type::Atom,
+            ty: Type::ATOM,
             kind: ExprKind::Atom(value.into()),
         };
         let reason = reason.unwrap_or_else(|| literal("normal"));
