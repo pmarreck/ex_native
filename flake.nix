@@ -7571,6 +7571,7 @@
         installPhase = ''
           install -Dm755 target/release/parser-compare "$out/bin/parser-compare"
           install -Dm755 target/release/alias-compare "$out/bin/alias-compare"
+          install -Dm755 target/release/nfc-check "$out/bin/nfc-check"
         '';
       };
       # The parser against the oracle: the encoder reproduces every recorded
@@ -7581,7 +7582,7 @@
       } ''
         for set in tokens plain; do
           parser-compare --frames ${parserOracle}/$set.frames --set "$set" \
-            --matching ${./tests/parser}/matching-$set.txt \
+            --matching ${./tests/parser}/matching-$set.txt --require-accepted \
             elixir=${elixir.src}/lib \
             frontend=${parserCorpusFrontend} \
             phoenix=${phoenixAcceptance.dependencies} \
@@ -7637,6 +7638,25 @@
           --matching ${./tests/parser/matching-aliases-phoenix.txt} \
           app=${phoenixAcceptance.source} \
           phoenix=${phoenixAcceptance.dependencies} | sed "s/^/phoenix: /" | tee -a "$out"
+        test "''${PIPESTATUS[0]}" = 0
+      '';
+      # The parser's NFC, which it applies to words as Elixir's tokenizer
+      # does, against pinned OTP's unicode:characters_to_nfc_list/1: the
+      # decomposition table regenerated from OTP's Unicode data must equal
+      # the committed one, and the parser must agree with OTP on every vector
+      # the generator writes.
+      parserNormalization = pkgs.runCommand "exnative-parser-normalization" {
+        nativeBuildInputs = [ elixir beam.erlang parserSyntax ];
+        LANG = "C.UTF-8";
+      } ''
+        elixir ${./tests/parser/nfc_tables.exs} ${beam.erlang.src}/lib/stdlib/uc_spec \
+          nfc_tables.rs vectors.txt
+        if ! cmp -s nfc_tables.rs ${./crates/exnative-syntax/src/lexer/nfc_tables.rs}; then
+          diff -u ${./crates/exnative-syntax/src/lexer/nfc_tables.rs} nfc_tables.rs >&2 || true
+          echo "parser normalization: the decomposition table differs from pinned OTP's Unicode data" >&2
+          exit 1
+        fi
+        nfc-check vectors.txt | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
       # Mutated copies of our test programs and the Phoenix corpus (a line
@@ -8678,7 +8698,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases parserMutations;
+        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

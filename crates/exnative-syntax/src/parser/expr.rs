@@ -4,7 +4,7 @@
 //! comparisons, equality, `&& &&& and`, `|| ||| or`, `=` (right), unary `&`,
 //! `=>` (right), `|` (right), `::` (right), `when` (right), `<- \\`.
 
-use super::{Parser, syntax, unsupported};
+use super::{Parser, position, syntax, unsupported};
 use crate::lexer::Kind;
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -215,6 +215,23 @@ impl Parser {
                     Term::atom(operator),
                     self.place(&token),
                     Term::list(Vec::new()),
+                ));
+            }
+            // `//` in operand position is unary at the level of `!`, as in
+            // `&//2`, the capture of `/` with arity 2: Elixir builds `/`
+            // applied to the name `/` and the operand, the outer `/` one
+            // column right. (It is not in `unary`: a line starting with `//`
+            // still continues the previous one.)
+            if operator == "//" {
+                self.advance();
+                self.skip_newlines();
+                let operand = self.binary_expression(20)?;
+                let name = Term::call(Term::atom("/"), self.place(&token), Term::atom("nil"));
+                let outer = position(self.options, token.line, token.column + 1);
+                return Ok(Term::call(
+                    Term::atom("/"),
+                    Term::keywords(outer),
+                    Term::list(vec![name, operand]),
                 ));
             }
             let Some(power) = unary(operator) else {

@@ -47,8 +47,6 @@ pub enum WordError {
     Unexpected(usize),
     /// Characters of different scripts that no `_` separates.
     MixedScript,
-    /// NFC may change the name, which is not reproduced here.
-    Normalization,
 }
 
 fn lookup(table: &[(u32, u32, u8)], c: char) -> Option<u128> {
@@ -171,7 +169,9 @@ pub fn word(chars: &[char]) -> Result<Word, WordError> {
     }
     if !ascii {
         if !normalized_already(&name) {
-            return Err(WordError::Normalization);
+            // Elixir names the word by its NFC; its scripts are those of
+            // the characters as written, and the chunks are checked in NFC.
+            name = super::nfc::nfc(&name);
         }
         // A word may mix scripts only across `_`, each chunk keeping to one.
         let single =
@@ -229,7 +229,9 @@ mod tests {
         // Latin and Cyrillic in one chunk mix scripts; across `_` they may.
         assert_eq!(read("a\u{430}"), Err(WordError::MixedScript));
         assert!(read("a_\u{430}").is_ok());
-        // A combining mark: NFC would compose it with the letter before.
-        assert_eq!(read("e\u{301}"), Err(WordError::Normalization));
+        // A combining mark composes with the letter before, under NFC, and
+        // the length stays that of the characters as written.
+        let composed = read("e\u{301}").unwrap();
+        assert_eq!((composed.name.as_str(), composed.length), ("\u{e9}", 2));
     }
 }

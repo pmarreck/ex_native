@@ -365,9 +365,6 @@ impl<'a> Scanner<'a> {
                 syntax("an unexpected character in a word", line, column + offset)
             }
             Err(WordError::MixedScript) => syntax("a mixed-script identifier", line, column),
-            Err(WordError::Normalization) => {
-                unsupported("a word whose NFC may differ from its text", line, column)
-            }
         }
     }
 

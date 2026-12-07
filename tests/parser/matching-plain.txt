@@ -1542,12 +1542,17 @@ snippets/elixir/kernel/parser_test/0029.exs
 snippets/elixir/kernel/parser_test/0030.exs
 snippets/elixir/kernel/parser_test/0031.exs
 snippets/elixir/kernel/parser_test/0032.exs
+snippets/elixir/kernel/parser_test/0033.exs
 snippets/elixir/kernel/parser_test/0034.exs
 snippets/elixir/kernel/parser_test/0035.exs
 snippets/elixir/kernel/parser_test/0036.exs
 snippets/elixir/kernel/parser_test/0037.exs
 snippets/elixir/kernel/parser_test/0038.exs
+snippets/elixir/kernel/parser_test/0039.exs
 snippets/elixir/kernel/parser_test/0040.exs
+snippets/elixir/kernel/parser_test/0041.exs
+snippets/elixir/kernel/parser_test/0042.exs
+snippets/elixir/kernel/parser_test/0043.exs
 snippets/elixir/kernel/parser_test/0044.exs
 snippets/elixir/kernel/parser_test/0045.exs
 snippets/elixir/kernel/parser_test/0046.exs

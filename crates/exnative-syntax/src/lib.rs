@@ -13,3 +13,5 @@ mod lexer;
 pub mod parse;
 mod parser;
 pub mod term;
+
+pub use lexer::nfc::nfc;

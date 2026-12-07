@@ -13,6 +13,9 @@ mod identifier_tables;
 pub(crate) use identifier_tables::{
     NFC_UNICODE_VERSION, UNICODE_VERSION as IDENTIFIER_UNICODE_VERSION,
 };
+pub(crate) mod nfc;
+#[rustfmt::skip]
+mod nfc_tables;
 mod scan;
 mod word;
 
@@ -285,11 +288,8 @@ mod tests {
 
     #[test]
     fn reports_unsupported_input() {
-        // A word NFC would change (a combining mark after a letter).
-        assert!(matches!(
-            tokenize("e\u{301}x"),
-            Err(ParseError::Unsupported(_))
-        ));
+        // A string without its closing quote.
+        assert!(matches!(tokenize("\"abc"), Err(ParseError::Unsupported(_))));
     }
 
     #[test]
