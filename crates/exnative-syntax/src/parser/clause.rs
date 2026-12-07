@@ -348,9 +348,28 @@ impl Parser {
     /// The arguments before `->`, with a guard folded into one `when` node,
     /// and the clause's `parens:` metadata for an empty head `()`.
     fn clause_head(&mut self) -> Result<(Vec<Term>, Meta), ParseError> {
-        // `() -> ...` and `() when guard -> ...` have no arguments.
-        if self.at(&Kind::OpenParen) && self.peek_at(1).kind == Kind::CloseParen {
+        // `() -> ...` and `() when guard -> ...` have no arguments, and
+        // neither has `(` before newlines and `)` (`(\n) ->`), which Elixir's
+        // grammar also reads as empty parentheses; a `;` makes a block.
+        let newlines_only = |kind: &Kind| {
+            matches!(
+                kind,
+                Kind::Separator {
+                    semicolon: false,
+                    ..
+                }
+            )
+        };
+        let close_at = match (&self.peek_at(1).kind, &self.peek_at(2).kind) {
+            (Kind::CloseParen, _) => Some(1),
+            (separator, Kind::CloseParen) if newlines_only(separator) => Some(2),
+            _ => None,
+        };
+        if let (true, Some(close_at)) = (self.at(&Kind::OpenParen), close_at) {
             let open = self.advance();
+            if close_at == 2 {
+                self.advance();
+            }
             let close = self.advance();
             let mut parens = Vec::new();
             if self.token_metadata() {

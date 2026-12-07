@@ -36,18 +36,20 @@ impl Parser {
         self.postfix(term)
     }
 
-    /// Bracket accesses alone after `term`, as an `@` inside another takes.
-    pub(super) fn bracket_postfix(&mut self, mut term: Term) -> Result<Term, ParseError> {
-        while self.at(&Kind::OpenBracket) && self.bracket_access_ahead(&term) {
-            if self.index == self.do_block_end || self.index == self.no_parens_end {
-                return syntax(
-                    "an access after a `do` block or call arguments",
-                    self.peek(),
-                );
-            }
-            term = self.bracket_access(term)?;
+    /// One bracket access after `term`, if one follows: what an `@` inside
+    /// another takes, Elixir's grammar giving each `@` one bracket argument
+    /// of its own (`@@x [1] [2]` is `(@((@x)[1]))[2]`).
+    pub(super) fn bracket_once(&mut self, term: Term) -> Result<Term, ParseError> {
+        if !(self.at(&Kind::OpenBracket) && self.bracket_access_ahead(&term)) {
+            return Ok(term);
         }
-        Ok(term)
+        if self.index == self.do_block_end || self.index == self.no_parens_end {
+            return syntax(
+                "an access after a `do` block or call arguments",
+                self.peek(),
+            );
+        }
+        self.bracket_access(term)
     }
 
     /// Any `.` accesses and bracket accesses after `term`.

@@ -2088,6 +2088,7 @@ tests/parser/cases/dot-name-operator-ending-a-line.exs
 tests/parser/cases/ellipsis-and-bitwise-not-arguments.exs
 tests/parser/cases/ellipsis-before-not-in.exs
 tests/parser/cases/ellipsis-dot-access.exs
+tests/parser/cases/empty-parentheses-across-lines.exs
 tests/parser/cases/fn-before-range-step-on-next-line.exs
 tests/parser/cases/guard-comma-before-when-tuple.exs
 tests/parser/cases/keyword-clause-heads.exs
@@ -2095,6 +2096,7 @@ tests/parser/cases/keyword-key-after-name.exs
 tests/parser/cases/keyword-pairs-in-brackets.exs
 tests/parser/cases/loose-operators-in-clause-heads.exs
 tests/parser/cases/map-keys-through-loose-operators.exs
+tests/parser/cases/nested-attribute-brackets.exs
 tests/parser/cases/nested-attribute-dot.exs
 tests/parser/cases/nested-call-arguments.exs
 tests/parser/cases/nested-struct-name-in-clause-head.exs
@@ -2103,6 +2105,7 @@ tests/parser/cases/number-boundaries.exs
 tests/parser/cases/opening-bracket-newline-before-operator.exs
 tests/parser/cases/operator-joins-body-line-to-clause-head.exs
 tests/parser/cases/parenthesized-clauses-after-newline.exs
+tests/parser/cases/prefix-operator-before-do-block.exs
 tests/parser/cases/quoted-call-before-atom.exs
 tests/parser/cases/range-step-operand-on-next-line.exs
 tests/parser/cases/reject-access-after-call-arguments.exs

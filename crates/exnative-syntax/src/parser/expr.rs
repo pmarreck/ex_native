@@ -238,6 +238,7 @@ impl Parser {
                     self.advance();
                 }
                 let operand = self.binary_expression(6)?;
+                let operand = self.rest_after_do_block(operand)?;
                 return Ok(Term::call(
                     Term::atom(operator),
                     self.place(&token),
@@ -253,6 +254,7 @@ impl Parser {
                 self.advance();
                 self.skip_newlines();
                 let operand = self.binary_expression(20)?;
+                let operand = self.rest_after_do_block(operand)?;
                 let name = Term::call(Term::atom("/"), self.place(&token), Term::atom("nil"));
                 let outer = position(self.options, token.line, token.column + 1);
                 return Ok(Term::call(
@@ -268,6 +270,7 @@ impl Parser {
             // The operand may start the next line (`-\n1`), with no metadata.
             self.skip_newlines();
             let operand = self.binary_expression(power)?;
+            let operand = self.rest_after_do_block(operand)?;
             return Ok(Term::call(
                 Term::atom(operator),
                 self.place(&token),
@@ -279,6 +282,18 @@ impl Parser {
 }
 
 impl Parser {
+    /// A prefix operator's operand that ends in a `do` block, with the whole
+    /// expression after it: Elixir's grammar gives the operator an
+    /// expression there (`unmatched_expr -> unary_op_eol expr`), so
+    /// `-f do end + 1` is `-(f do end + 1)` and `-f do end = x` is
+    /// `-(f do end = x)`. Any other operand is returned as it is.
+    pub(super) fn rest_after_do_block(&mut self, operand: Term) -> Result<Term, ParseError> {
+        if self.index == self.do_block_end {
+            return self.binary_after(operand, 0);
+        }
+        Ok(operand)
+    }
+
     /// The capture placeholder (`&1`) at the current `capture_int`, with no
     /// access after it.
     pub(super) fn capture_placeholder(&mut self) -> Result<Term, ParseError> {
