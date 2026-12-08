@@ -10,16 +10,20 @@
 # the powers, roots other than sqrt, exponentials, logarithms, trigonometric
 # and hyperbolic functions, hypot, gamma and error functions. powi is included
 # because it lowers to a compiler-rt call that is not correctly rounded.
+# mul_add, and the C library's fma through libc, are forbidden too: a fused
+# multiply-add is exactly rounded, but where the target has no FMA
+# instruction (baseline x86_64, WebAssembly) mul_add calls the platform C
+# library's fma, which the decision rules out; libm::fma is the portable one.
 #
 # Allowed because IEEE 754 defines them exactly rounded or exact, so every
 # platform returns the same bits: sqrt, floor, ceil, round, round_ties_even,
-# trunc, fract, abs, signum, copysign, mul_add (a fused multiply-add),
-# min, max, clamp, recip, rem_euclid, div_euclid, to_degrees, to_radians
-# (one multiplication or division by a constant). Calls to the libm crate
-# are the sanctioned path and are not matched.
+# trunc, fract, abs, signum, copysign, min, max, clamp, recip, rem_euclid,
+# div_euclid, to_degrees, to_radians (one multiplication or division by a
+# constant). Calls to the libm crate are the sanctioned path and are not
+# matched.
 set -uo pipefail
 
-names='sin|cos|tan|asin|acos|atan|atan2|sin_cos|sinh|cosh|tanh|asinh|acosh|atanh|exp|exp2|exp_m1|ln|ln_1p|log|log2|log10|powf|powi|cbrt|hypot|gamma|ln_gamma|erf|erfc'
+names='sin|cos|tan|asin|acos|atan|atan2|sin_cos|sinh|cosh|tanh|asinh|acosh|atanh|exp|exp2|exp_m1|ln|ln_1p|log|log2|log10|powf|powi|cbrt|hypot|gamma|ln_gamma|erf|erfc|mul_add|fma'
 # A method call (with an optional turbofish), or the path form f64::sin(...),
 # or the C library's function through the libc crate.
 pattern="(\\.[[:space:]]*($names)[[:space:]]*(::<[^>]*>)?[[:space:]]*\\()|(\\b(f64|f32|libc)::($names)f?[[:space:]]*[(,)])"
