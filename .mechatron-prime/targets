@@ -1,6 +1,7 @@
 # Required Nix checks. ./test also runs the host deployment checks.
 checks.x86_64-linux.cliPreference
 checks.x86_64-linux.suiteOrchestration
+checks.x86_64-linux.declaredChecks
 checks.x86_64-linux.portableMath
 checks.x86_64-linux.m0
 checks.x86_64-linux.m1

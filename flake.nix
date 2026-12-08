@@ -9040,12 +9040,70 @@
       defaultConfiguration = build "";
       safeConfiguration = build "safe";
       prefixed = nixpkgs.lib.mapAttrs' (name: check: nixpkgs.lib.nameValuePair "preferSafe-${name}" check);
-    in defaultConfiguration // {
       # Every check once as configured (each pair on its measured default) and
       # once with the compiler preferring the safe side of every pair.
+      linuxChecks = defaultConfiguration.checks.x86_64-linux
+        // prefixed safeConfiguration.checks.x86_64-linux;
+      # Every check runs when ./test and the push gate build the checks in
+      # .push-checks: it is declared there, or a declared check builds it as
+      # an input (its derivation is in the closure of the declared
+      # derivations). The build walks the .drv files themselves, which are
+      # its inputs, so nothing is built; exportReferencesGraph would add
+      # every derivation's outputs. Every declared name is a check, and this
+      # one is declared.
+      declaredChecks =
+        let
+          lib = nixpkgs.lib;
+          pkgs = import nixpkgs { system = "x86_64-linux"; overlays = [ rust-overlay.overlays.default ]; };
+          prefix = "checks.x86_64-linux.";
+          lines = lib.splitString "\n" (builtins.readFile ./.push-checks);
+          declared = map (lib.removePrefix prefix) (lib.filter (lib.hasPrefix prefix) lines);
+          others = lib.filter (name: name != "declaredChecks") declared;
+          unknown = lib.filter (name: !(linuxChecks ? ${name})) others;
+          undeclared = lib.filter (name: !(lib.elem name declared)) (lib.attrNames linuxChecks);
+          drv = name: builtins.unsafeDiscardOutputDependency linuxChecks.${name}.drvPath;
+          roots = pkgs.writeText "exnative-declared-check-derivations"
+            (lib.concatMapStrings (name: "${drv name}\n") (lib.filter (name: linuxChecks ? ${name}) others));
+        in pkgs.runCommand "exnative-declared-checks" {
+          inherit roots;
+          selfDeclared = if lib.elem "declaredChecks" declared then "yes" else "no";
+          unknown = lib.concatStringsSep " " unknown;
+          undeclared = lib.concatMapStrings
+            (name: "${name} ${builtins.unsafeDiscardStringContext linuxChecks.${name}.drvPath}\n") undeclared;
+          passAsFile = [ "undeclared" ];
+        } ''
+          status=0
+          if test "$selfDeclared" != yes; then
+            echo "declared checks: declaredChecks itself is not in .push-checks" >&2
+            status=1
+          fi
+          for name in $unknown; do
+            echo "declared checks: .push-checks names $name, which is not a check" >&2
+            status=1
+          done
+          # Each .drv names its input derivations; walk them level by level.
+          LC_ALL=C sort -u "$roots" > closure
+          cp closure frontier
+          while test -s frontier; do
+            xargs grep -ohE '/nix/store/[0-9a-z]{32}-[^"]+\.drv' < frontier | LC_ALL=C sort -u > found
+            LC_ALL=C comm -13 closure found > frontier
+            LC_ALL=C sort -u -o closure closure frontier
+          done
+          covered=0
+          while read -r name path; do
+            if grep -qxF "$path" closure; then
+              covered=$((covered + 1))
+            else
+              echo "declared checks: $name is neither in .push-checks nor an input of a check that is" >&2
+              status=1
+            fi
+          done < "$undeclaredPath"
+          echo "$(wc -l < closure) derivations reached; $covered undeclared checks covered as inputs" | tee "$out"
+          exit "$status"
+        '';
+    in defaultConfiguration // {
       checks = defaultConfiguration.checks // {
-        x86_64-linux = defaultConfiguration.checks.x86_64-linux
-          // prefixed safeConfiguration.checks.x86_64-linux;
+        x86_64-linux = linuxChecks // { inherit declaredChecks; };
       };
     };
 }
