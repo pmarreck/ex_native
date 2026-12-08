@@ -166,3 +166,31 @@ owner's decision criteria of 2026-11-15, quality (one lattice, completeness
 checked by the compiler) and standing (the cleaner design); the other
 criteria do not separate them. Recorded 2026-12-08 06:15 EST for the
 owner's review; reversible until stage 2 lands.
+
+### Spike evidence, and the question reopened (2026-12-08 06:25)
+
+A spike gave literal atoms from the exchange singleton sets, erased sets
+from shape layouts at interning, compared erased types in the emitter's
+`coerce`, and (second run) merged atom members of unions into one atom with
+the union of their sets: steps 1, 4 and 6 without the IR pass. On the 146
+programs the flake names with an entry, against the compiler at 97995589:
+
+| run | same Rust | different Rust | newly rejected | both rejected |
+| --- | --- | --- | --- | --- |
+| literal sets, erased shapes | 18 | 104 | 10 | 14 |
+| plus merged atom members | 25 | 96 | 11 | 14 |
+
+The differences are not only names: the analysis decides differently once
+two atom types can be unequal (in `tests/m9/bad-boolean.ex` it no longer
+emits an equality helper for a union holding an atom). So under A every
+type comparison in the analysis, about 740 sites, changes meaning when sets
+appear, and nothing checks that audit for completeness; the exhaustive
+erasure pass covers only emission. Under B, `Type` does not change, stage 2
+is byte-identical by construction, and a refinement nobody propagated means
+any atom, so a gap costs precision, never soundness; consumers opt in one
+at a time.
+
+The quality and speed criteria now favor B, which reverses the decision
+recorded above. But B also departs from the representation the owner
+approved on 2026-12-06, `Type::Atom` carrying the set, so the choice goes
+back to the owner, with B recommended. Stage 2 waits for it.
