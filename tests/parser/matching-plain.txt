@@ -1509,7 +1509,12 @@ snippets/elixir/code_test/0017.exs
 snippets/elixir/code_test/0018.exs
 snippets/elixir/code_test/0019.exs
 snippets/elixir/code_test/0020.exs
+snippets/elixir/code_test/0021.exs
 snippets/elixir/code_test/0022.exs
+snippets/elixir/code_test/0023.exs
+snippets/elixir/code_test/0024.exs
+snippets/elixir/code_test/0025.exs
+snippets/elixir/code_test/0026.exs
 snippets/elixir/code_test/0027.exs
 snippets/elixir/code_test/0028.exs
 snippets/elixir/code_test/0029.exs
@@ -1575,6 +1580,9 @@ snippets/elixir/kernel/parser_test/0059.exs
 snippets/elixir/kernel/parser_test/0060.exs
 snippets/elixir/kernel/parser_test/0061.exs
 snippets/elixir/kernel/parser_test/0062.exs
+snippets/elixir/kernel/parser_test/0063.exs
+snippets/elixir/kernel/parser_test/0064.exs
+snippets/elixir/kernel/parser_test/0065.exs
 snippets/elixir/kernel/parser_test/0066.exs
 snippets/elixir/kernel/parser_test/0067.exs
 snippets/elixir/kernel/parser_test/0068.exs
@@ -1648,8 +1656,12 @@ snippets/elixir/kernel/parser_test/0135.exs
 snippets/elixir/kernel/parser_test/0136.exs
 snippets/elixir/kernel/parser_test/0137.exs
 snippets/elixir/kernel/parser_test/0138.exs
+snippets/elixir/kernel/parser_test/0139.exs
 snippets/elixir/kernel/parser_test/0140.exs
 snippets/elixir/kernel/parser_test/0141.exs
+snippets/elixir/kernel/parser_test/0142.exs
+snippets/elixir/kernel/parser_test/0143.exs
+snippets/elixir/kernel/parser_test/0144.exs
 snippets/elixir/kernel/parser_test/0145.exs
 snippets/elixir/kernel/parser_test/0146.exs
 snippets/elixir/kernel/parser_test/0147.exs
@@ -1745,6 +1757,15 @@ snippets/elixir/kernel/parser_test/0236.exs
 snippets/elixir/kernel/parser_test/0237.exs
 snippets/elixir/kernel/parser_test/0238.exs
 snippets/elixir/kernel/parser_test/0239.exs
+snippets/elixir/kernel/parser_test/0240.exs
+snippets/elixir/kernel/parser_test/0241.exs
+snippets/elixir/kernel/parser_test/0242.exs
+snippets/elixir/kernel/parser_test/0243.exs
+snippets/elixir/kernel/parser_test/0244.exs
+snippets/elixir/kernel/parser_test/0245.exs
+snippets/elixir/kernel/parser_test/0246.exs
+snippets/elixir/kernel/parser_test/0247.exs
+snippets/elixir/kernel/parser_test/0248.exs
 snippets/elixir/kernel/parser_test/0249.exs
 snippets/elixir/kernel/parser_test/0250.exs
 snippets/elixir/kernel/string_tokenizer_test/0001.exs
@@ -1913,6 +1934,7 @@ snippets/erlang/tokenizer_test/0095.exs
 snippets/erlang/tokenizer_test/0096.exs
 snippets/erlang/tokenizer_test/0097.exs
 snippets/erlang/tokenizer_test/0098.exs
+snippets/erlang/tokenizer_test/0099.exs
 snippets/erlang/tokenizer_test/0100.exs
 snippets/erlang/tokenizer_test/0101.exs
 tests/erlang/case_funs.ex
@@ -2254,6 +2276,7 @@ tests/parser/cases/struct-names-any-base-term.exs
 tests/parser/cases/when-keywords-beside-do-blocks.exs
 tests/parser/cases/when-keywords-in-first-argument.exs
 tests/parser/cases/whole-guard-after-parenthesized-head.exs
+tests/parser/derive.exs
 tests/parser/enumerate.exs
 tests/parser/grapheme_tables.exs
 tests/parser/identifier_tables.exs

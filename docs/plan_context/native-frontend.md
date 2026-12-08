@@ -66,12 +66,17 @@ it.
    Elixir's grammar ([decision 0013](../decisions/0013-grammar-derived-parser-tables.md)),
    with the grammar's actions adapted to Rust behind one exhaustive match
    (under Elixir's Apache 2.0 license, like the tables),
-   so it stops where Elixir's automaton stops. It places 191 of the 222
-   corpus files both reject, and 7,568,117 of the 7,586,588 enumerated
-   inputs both reject in each option set, with none elsewhere. The
-   others are tokenizer errors (forbidden and mixed-script characters,
-   string escapes, sigil delimiters, heredoc text), reported at another
-   position or as unsupported. Unsupported is to mean only a construct
+   so it stops where Elixir's automaton stops. The tokenizer reports
+   what Elixir's rejects at Elixir's position: unterminated strings,
+   heredocs and sigils at their opening delimiter, invalid escapes once
+   the string is read, forbidden characters in text at the character,
+   and characters that start no token where they stand. The parser places
+   217 of the 222 corpus files both reject, and every one of the 7,667,504
+   enumerated and derived inputs both reject in each option set, with
+   none elsewhere and none unsupported. The other five corpus files are
+   identifiers Elixir places by whether it can suggest a simpler
+   spelling, four mixed-script ones and `:fooǜ`, which takes Unicode's
+   NFKC and confusables data. Unsupported is to mean only a construct
    recognized but not yet built (owner direction of 2026-12-07).
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time

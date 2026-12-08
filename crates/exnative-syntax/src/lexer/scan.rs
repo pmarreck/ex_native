@@ -26,6 +26,9 @@ pub struct Scanner<'a> {
     /// Whether the last token other than a newline was a `.`, after which
     /// quotes open no heredoc.
     after_dot: bool,
+    /// The first character Elixir forbids in strings that the current
+    /// top-level token passed over: its index, line and column.
+    forbidden_at: Option<(usize, usize, usize)>,
 }
 
 /// Input Elixir's grammar rejects, at `line`:`column`.
@@ -66,6 +69,7 @@ impl<'a> Scanner<'a> {
             comment: false,
             graphemes: false,
             after_dot: false,
+            forbidden_at: None,
         }
     }
 
@@ -75,6 +79,9 @@ impl<'a> Scanner<'a> {
 
     fn advance(&mut self) -> Option<char> {
         let c = self.peek(0)?;
+        if self.forbidden_at.is_none() && forbidden(&self.chars, self.position) {
+            self.forbidden_at = Some((self.position, self.line, self.column));
+        }
         self.position += 1;
         if c == '\n' {
             self.line += 1;
@@ -113,6 +120,20 @@ impl<'a> Scanner<'a> {
         text.chars()
             .enumerate()
             .all(|(index, c)| self.peek(index) == Some(c))
+    }
+
+    /// The next token at the top level, outside any interpolation.
+    pub fn next_top_token(&mut self) -> Result<Token, ParseError> {
+        self.forbidden_at = None;
+        self.next_token()
+    }
+
+    /// Where the first forbidden character at or after `start` is, if the
+    /// current top-level token passed over one.
+    fn forbidden_since(&self, start: usize) -> Option<(usize, usize)> {
+        self.forbidden_at
+            .filter(|&(index, _, _)| index >= start)
+            .map(|(_, line, column)| (line, column))
     }
 
     pub fn next_token(&mut self) -> Result<Token, ParseError> {
@@ -164,7 +185,18 @@ impl<'a> Scanner<'a> {
         }
         let (line, mut column) = (self.line, self.column);
         let start = self.position;
-        let kind = self.kind(line, column)?;
+        // Elixir reads text left to right and stops at a forbidden
+        // character, before any later error in the same text (no closing
+        // delimiter, an invalid escape).
+        let kind = match self.kind(line, column) {
+            Ok(kind) => kind,
+            Err(error) => match self.forbidden_since(start) {
+                Some((at_line, at_column)) => {
+                    return syntax("a forbidden character in a string", at_line, at_column);
+                }
+                None => return Err(error),
+            },
+        };
         if !matches!(
             kind,
             Kind::Separator {
@@ -185,8 +217,9 @@ impl<'a> Scanner<'a> {
                 | Kind::Charlist { .. }
                 | Kind::Sigil { .. }
         ) || text.iter().any(|&c| c == '"' || c == '\'');
-        if string_like && (0..text.len()).any(|index| forbidden(text, index)) {
-            return syntax("a forbidden character in a string", line, column);
+        // Placed at the character, as Elixir reports it while reading.
+        if string_like && let Some((at_line, at_column)) = self.forbidden_since(start) {
+            return syntax("a forbidden character in a string", at_line, at_column);
         }
         // A Prepend character joins the next cluster; before a delimiter, an
         // escape or an interpolation that changes how Elixir reads the string.

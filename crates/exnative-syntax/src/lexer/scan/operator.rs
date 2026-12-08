@@ -1,7 +1,7 @@
 //! Operators: their spellings, the operator atoms (`:+`, `:%{}`), and the
 //! rules that make an operator a keyword key (`==: x`) or a name (`&+/2`).
 
-use super::{Scanner, syntax, unsupported};
+use super::{Scanner, syntax};
 use crate::lexer::Kind;
 use crate::parse::ParseError;
 
@@ -134,7 +134,10 @@ impl Scanner<'_> {
         if c == ':' {
             return syntax("a `:` that starts no atom", line, column);
         }
-        unsupported(&format!("character {c:?}"), line, column)
+        // Any other character starts no token: Elixir reports it as an
+        // unexpected token at its own column (as do the suggestions it adds
+        // for a character with a simpler NFKC or confusable form).
+        syntax(&format!("an unexpected character {c:?}"), line, column)
     }
 
     /// The operator atom after the `:` at the current position: how it is

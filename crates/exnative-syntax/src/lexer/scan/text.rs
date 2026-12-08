@@ -62,9 +62,22 @@ impl Scanner<'_> {
         // Segments are cut from the source before escapes are applied, so a
         // segment of only a backslash-newline still is a part, `""`.
         let mut pending = false;
+        // Elixir unescapes text only once the whole string is read, so an
+        // invalid escape is reported after the string ends, and after any
+        // error before that (no closing quote, or one in an interpolation).
+        let mut invalid_escape = false;
         loop {
             match self.peek(0) {
-                None => return unsupported("unterminated string", line, column),
+                // Reported at the opening quote, which in an atom follows the
+                // `:` this scanner was given.
+                None => {
+                    let quote_column = if quoting == Quoting::Atom {
+                        column + 1
+                    } else {
+                        column
+                    };
+                    return syntax("an unterminated string", line, quote_column);
+                }
                 Some(c) if c == quote => {
                     self.advance();
                     break;
@@ -79,7 +92,10 @@ impl Scanner<'_> {
                 Some('\\') => {
                     self.advance();
                     pending = true;
-                    text.push_escaped(self.escape(line, column)?);
+                    match self.string_escape() {
+                        Some(escaped) => text.push_escaped(escaped),
+                        None => invalid_escape = true,
+                    }
                 }
                 Some(_) => {
                     pending = true;
@@ -95,10 +111,22 @@ impl Scanner<'_> {
         if quoting == Quoting::Name && !parts.is_empty() {
             return syntax("interpolation in a function name after `.`", line, column);
         }
+        // Elixir places an invalid escape at the column its handler holds:
+        // after the opening quote for text, at the `:` of a quoted atom, at
+        // the quote of a function name.
+        if invalid_escape {
+            let at = if quoting == Quoting::Expression {
+                column + 1
+            } else {
+                column
+            };
+            return syntax("an invalid escape", line, at);
+        }
         // `"key": value` needs whitespace after the `:`; otherwise the
         // string ends there and the `:` starts the next token, as in
-        // `x."q":c`, a call of `q` with the atom `:c`.
-        if quoting != Quoting::Name
+        // `x."q":c`, a call of `q` with the atom `:c`. A quoted atom is
+        // never a key: `:"a": 1` is the atom, then a `:` Elixir rejects.
+        if quoting == Quoting::Expression
             && self.peek(0) == Some(':')
             && self.peek(1) != Some(':')
             && self.keyword_colon()
@@ -150,6 +178,26 @@ impl Scanner<'_> {
         }
     }
 
+    /// The escape at the current position (after `\`) in a string, or
+    /// `None` when it is invalid. As Elixir reads a string before it
+    /// unescapes it, an invalid escape consumes only the character after the
+    /// backslash, and the text goes on from there.
+    fn string_escape(&mut self) -> Option<Escaped> {
+        let mut index = self.position;
+        match escape_at(&self.chars, &mut index) {
+            Some(escaped) => {
+                for _ in self.position..index {
+                    self.advance();
+                }
+                Some(escaped)
+            }
+            None => {
+                self.advance();
+                None
+            }
+        }
+    }
+
     /// What the escape at the current position (after `\`) denotes.
     fn escape(&mut self, line: usize, column: usize) -> Result<Escaped, ParseError> {
         let mut index = self.position;
@@ -188,8 +236,9 @@ impl Scanner<'_> {
         if self.peek(0) == Some('\r') && self.peek(1) == Some('\n') {
             self.advance();
         }
+        // Elixir places text after the opening delimiter just past it.
         if self.advance() != Some('\n') {
-            return unsupported("text after an opening heredoc delimiter", line, column);
+            return syntax("text after an opening heredoc delimiter", line, column + 3);
         }
         let (pieces, indent) = self.heredoc_pieces(quote, interpolate, line, column)?;
         let mut text = Text::default();
@@ -248,7 +297,7 @@ impl Scanner<'_> {
                     }
                     '\\' => match escape_at(content, &mut index) {
                         Some(escaped) => text.push_escaped(escaped),
-                        None => return unsupported("string escape", line, column),
+                        None => return syntax("an invalid escape", line, column),
                     },
                     c => text.push_char(c),
                 }
@@ -297,7 +346,7 @@ impl Scanner<'_> {
             let mut raw = String::new();
             let ends_line = loop {
                 match self.peek(0) {
-                    None => return unsupported("unterminated heredoc", line, column),
+                    None => return syntax("an unterminated heredoc", line, column),
                     Some('\n') => {
                         self.advance();
                         break true;

@@ -152,7 +152,7 @@ pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), Par
     let mut tokens: Vec<Token> = Vec::new();
     let mut delimiters = Delimiters::default();
     loop {
-        let token = scanner.next_token()?;
+        let token = scanner.next_top_token()?;
         if std::mem::take(&mut scanner.comment) {
             after_comment(&mut tokens);
         }
@@ -353,10 +353,75 @@ mod tests {
         assert_eq!((tokens[0].column, tokens[0].space_before), (1, false));
     }
 
+    /// The line and column of the syntax error `source` gives.
+    fn error_at(source: &str) -> (usize, usize) {
+        let Err(ParseError::Syntax(message)) = tokenize(source) else {
+            panic!("no syntax error for {source:?}");
+        };
+        let (line, column) = message
+            .rsplit_once(" at ")
+            .unwrap()
+            .1
+            .split_once(':')
+            .unwrap();
+        (line.parse().unwrap(), column.parse().unwrap())
+    }
+
     #[test]
-    fn reports_unsupported_input() {
-        // A string without its closing quote.
-        assert!(matches!(tokenize("\"abc"), Err(ParseError::Unsupported(_))));
+    fn places_tokenizer_errors_as_elixir_does() {
+        // Each position is the one pinned Elixir's Code.string_to_quoted/2
+        // reports. An unterminated string, atom or function name is placed at
+        // its opening quote; a heredoc at its opening delimiter, and text
+        // after that delimiter just past it; a sigil's contents at their
+        // delimiter, and its name or delimiter at the `~`.
+        let cases = [
+            ("\"abc", (1, 1)),
+            ("x \"abc", (1, 3)),
+            (":\"abc", (1, 2)),
+            ("a.\"abc", (1, 3)),
+            ("\"\"\"\nabc", (1, 1)),
+            ("x '''y\n'''", (1, 6)),
+            ("~s(abc\ndef", (1, 3)),
+            ("~s\"\"\"abc", (1, 6)),
+            ("~s\"\"\"\nabc", (1, 3)),
+            ("~sab", (1, 1)),
+            ("~s\\", (1, 1)),
+            // Escapes apply once the string is read: an unterminated string
+            // comes first, then an error in an interpolation, and the escape
+            // is placed after the quote of text, at the `:` of an atom and at
+            // the quote of a function name.
+            ("\"\\x", (1, 1)),
+            ("\"a\\x#{1}\"", (1, 2)),
+            ("\"\\x#{\"\\u\"}\"", (1, 7)),
+            (":\"\\x\"", (1, 1)),
+            ("a.'\\xg'", (1, 3)),
+            // A quoted atom is never a keyword key.
+            (":\"a\": 1", (1, 5)),
+            // A character that starts no token, and a backslash at the end.
+            ("x \\ y", (1, 3)),
+            ("a\\", (1, 2)),
+            ("x ~", (1, 3)),
+            // A forbidden character in text is placed at the character, a
+            // combining sequence counting one column, before a later
+            // missing delimiter or invalid escape; in interpolated code it
+            // is an unexpected character.
+            ("\"ab\u{202A}", (1, 4)),
+            ("x \"a\u{202A}\\x\"", (1, 5)),
+            ("\"\"\"\nab\u{202A}\n\"\"\"", (2, 3)),
+            ("\"e\u{301}\u{202A}\"", (1, 3)),
+            ("~s(a\u{2028})", (1, 5)),
+            (":\"a\u{202A}\"", (1, 4)),
+            ("\"a#{1 \u{202A}}\"", (1, 7)),
+        ];
+        for (source, at) in cases {
+            assert_eq!(error_at(source), at, "{source:?}");
+        }
+        // A character literal may be a forbidden character.
+        assert!(tokenize("?\u{202A}").is_ok());
+        // At the end of the input Elixir drops an incomplete sigil.
+        let tokens = tokenize("x ~s").unwrap();
+        assert!(matches!(tokens[0].kind, Kind::Identifier(ref name) if name == "x"));
+        assert!(tokens[1..].iter().all(|token| token.kind == Kind::Eof));
     }
 
     #[test]

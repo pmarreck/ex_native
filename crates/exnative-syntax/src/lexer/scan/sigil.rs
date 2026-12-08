@@ -3,7 +3,7 @@
 //! stay as written: an escaped closing delimiter loses its backslash and every
 //! other escape is kept. Lowercase sigils interpolate; delimiters do not nest.
 
-use super::{Scanner, unsupported};
+use super::{Scanner, syntax, unsupported};
 use crate::lexer::{Kind, Part};
 use crate::parse::ParseError;
 
@@ -27,11 +27,23 @@ impl Scanner<'_> {
             }
             _ => return unsupported("sigil name", line, column),
         }
+        // A lowercase letter after the name (`~sa`, `~Ab`) makes no valid
+        // name, which Elixir reports at the `~`.
+        if self.peek(0).is_some_and(|c| c.is_ascii_lowercase()) {
+            return syntax("an invalid sigil name", line, column);
+        }
+        // At the end of the input Elixir drops the incomplete sigil: the
+        // tokens end before it.
+        if self.peek(0).is_none() {
+            return Ok(Kind::Eof);
+        }
         let interpolate = name.starts_with(|c: char| c.is_ascii_lowercase());
+        // Errors in the contents are placed at the opening delimiter.
+        let (open_line, open_column) = (self.line, self.column);
         if self.starts_with("\"\"\"") || self.starts_with("'''") {
             let quote = self.peek(0).unwrap();
             let (text, parts, indent) =
-                self.heredoc_body(quote, true, interpolate, line, column)?;
+                self.heredoc_body(quote, true, interpolate, open_line, open_column)?;
             let parts = contents(text.into_bytes(), parts);
             let modifiers = self.modifiers();
             let delimiter = quote.to_string().repeat(3);
@@ -50,13 +62,13 @@ impl Scanner<'_> {
             Some('{') => '}',
             Some('<') => '>',
             Some(c @ ('/' | '|' | '"' | '\'')) => c,
-            _ => return unsupported("sigil delimiter", line, column),
+            _ => return syntax("an invalid sigil delimiter", line, column),
         };
         let mut text = String::new();
         let mut parts = Vec::new();
         loop {
             match self.peek(0) {
-                None => return unsupported("unterminated sigil", line, column),
+                None => return syntax("an unterminated sigil", open_line, open_column),
                 Some(c) if c == close => {
                     self.advance();
                     break;
@@ -69,14 +81,14 @@ impl Scanner<'_> {
                             text.push('\\');
                             text.push(c);
                         }
-                        None => return unsupported("unterminated sigil", line, column),
+                        None => return syntax("an unterminated sigil", open_line, open_column),
                     }
                 }
                 Some('#') if interpolate && self.peek(1) == Some('{') => {
                     if !text.is_empty() {
                         parts.push(Part::Text(std::mem::take(&mut text).into_bytes()));
                     }
-                    parts.push(self.interpolation(line, column)?);
+                    parts.push(self.interpolation(open_line, open_column)?);
                 }
                 Some(_) => self.text_cluster(&mut text),
             }
