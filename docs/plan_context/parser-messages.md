@@ -72,9 +72,12 @@ floor records.
    upstreamNotices check fails when a Rust file holds a phrase of those
    files' string literals without being listed as adapted from it. Every
    corpus rejection now matches whole: 228 of 228 in both option sets.
-5. Enforce the floors: done for the corpus, whose rejections
-   parserComparison requires to stay worded
-   (`tests/parser/worded-SET.txt`, parser-compare `--worded`). Next, the
-   enumeration and derived runs, held with `--worded-at-least` to the
-   counts their next verification measures, then the PLAN item moves to
-   done once every enumerated input matches too (floats aside, step 2).
+5. Done: the floors. parserComparison requires the corpus rejections to
+   stay worded (`tests/parser/worded-SET.txt`, parser-compare `--worded`),
+   and parserEnumeration holds each enumeration and derived run to
+   `tests/parser/enumeration-worded.txt` (`--worded-at-least`). Every
+   rejected input matches whole: 228 corpus files and 7,667,504
+   enumerated and derived inputs in each option set. The enumeration
+   found the last difference: after a `.`, `fn` names a call, so `. fn do`
+   opens a block whose `end` is missing rather than putting `do` after the
+   keyword `fn`. Floats in a token stay open as step 2 describes.

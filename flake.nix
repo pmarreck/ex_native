@@ -7919,9 +7919,11 @@
       # error, a file Elixir parses that the parser reports as unsupported, or
       # a crash fails, and so do fewer inputs rejected at Elixir's line and
       # column than tests/parser/enumeration-placed.txt records for the run,
-      # and fewer inputs Elixir accepts, the only ones whose trees are
-      # compared, than tests/parser/enumeration-accepted.txt records. Each
-      # file must name every run in both option sets and nothing else.
+      # fewer rejected with Elixir's whole error, its metadata, message and
+      # token, than tests/parser/enumeration-worded.txt records, and fewer
+      # inputs Elixir accepts, the only ones whose trees are compared, than
+      # tests/parser/enumeration-accepted.txt records. Each file must name
+      # every run in both option sets and nothing else.
       parserEnumeration = pkgs.runCommand "exnative-parser-enumeration" {
         nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
         LANG = "C.UTF-8";
@@ -7930,7 +7932,8 @@
         ${parserDerivedGenerate}
         floors=${./tests/parser/enumeration-placed.txt}
         accepted=${./tests/parser/enumeration-accepted.txt}
-        for file in "$floors" "$accepted"; do
+        worded=${./tests/parser/enumeration-worded.txt}
+        for file in "$floors" "$accepted" "$worded"; do
           if test "$(grep -c . "$file")" != "$((2 * (''${#runs[@]} + ''${#derived[@]})))"; then
             echo "parser enumeration: $file must hold one floor per run and option set" >&2
             exit 1
@@ -7938,16 +7941,18 @@
         done
         # Compares run "$1", recorded in "$2", in both option sets.
         compare() {
-          local run=$1 oracle=$2 set floor least
+          local run=$1 oracle=$2 set floor least words
           for set in tokens plain; do
             floor=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$floors")
             least=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$accepted")
-            if test -z "$floor" || test -z "$least"; then
-              echo "parser enumeration: no floor for $run $set in $floors or $accepted" >&2
+            words=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$worded")
+            if test -z "$floor" || test -z "$least" || test -z "$words"; then
+              echo "parser enumeration: no floor for $run $set in $floors, $accepted or $worded" >&2
               exit 1
             fi
             parser-compare --frames "$oracle/$run/$set.frames" \
               --set "$set" --require-accepted --errors --placed-at-least "$floor" \
+              --worded-at-least "$words" \
               --accepted-at-least "$least" enum="$TMPDIR/$run.bundle" \
               | sed "s/^/$run $set: /" | tee -a "$out"
             test "''${PIPESTATUS[0]}" = 0

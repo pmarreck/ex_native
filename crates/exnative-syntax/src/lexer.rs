@@ -179,7 +179,8 @@ pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), Par
 }
 
 /// Elixir's tokenizer rejects `do` directly after `,` or `;`, a newline
-/// after them included (it joins them), and after `fn`.
+/// after them included (it joins them), and after the keyword `fn` (after a
+/// `.`, `fn` names a call).
 fn invalid_do(tokens: &[Token], token: &Token) -> Result<(), ParseError> {
     let mut previous = tokens.iter().rev().map(|t| &t.kind);
     let suffix = match previous.next() {
@@ -192,7 +193,9 @@ fn invalid_do(tokens: &[Token], token: &Token) -> Result<(), ParseError> {
         Some(Kind::Separator { .. }) if previous.next() == Some(&Kind::Comma) => {
             Some(crate::lalr::messages::INVALID_DO)
         }
-        Some(Kind::Fn) => Some(crate::lalr::messages::INVALID_DO_WITH_FN),
+        Some(Kind::Fn) if previous.next() != Some(&Kind::Dot) => {
+            Some(crate::lalr::messages::INVALID_DO_WITH_FN)
+        }
         _ => None,
     };
     match suffix {
@@ -440,6 +443,23 @@ mod tests {
         let tokens = tokenize("x ~s").unwrap();
         assert!(matches!(tokens[0].kind, Kind::Identifier(ref name) if name == "x"));
         assert!(tokens[1..].iter().all(|token| token.kind == Kind::Eof));
+    }
+
+    #[test]
+    fn reads_fn_after_a_dot_as_a_name_before_do() {
+        // After a `.`, `fn` names a call, so a `do` after it opens a block
+        // and Elixir reports its missing `end` (found by the enumeration:
+        // `. fn do`); `do` right after the keyword `fn` is an error.
+        let message = |source: &str| match tokenize(source) {
+            Err(ParseError::Syntax(error)) => error.to_string(),
+            other => panic!("no syntax error for {source:?}: {other:?}"),
+        };
+        assert_eq!(message(". fn do\n"), "missing terminator: end at 1:6");
+        assert!(
+            message("fn do\n").starts_with("unexpected reserved word: do"),
+            "{}",
+            message("fn do\n")
+        );
     }
 
     #[test]
