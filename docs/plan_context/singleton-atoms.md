@@ -98,3 +98,40 @@ the native parser, and stages 2 and 3 use the parser's alias fact table once it
 exists. Each stage is verified by the full suite. Stage 3's dispatch restriction has
 a direct control: the Logger default-handler comparison drafted with the
 startup code, which fails today with the typing error above.
+
+## Stage 2 design (2026-12-08)
+
+Shapes are interned by their whole layout, field types included
+(`Shapes::intern_layout`), and the emitter makes each shape id a Rust type
+of its own (`emit.rs` `type_name` writes `Shape{id}`). Atom sets therefore
+cannot simply join a shape's identity: `{:ok, 1}` and `{:error, 1}` would be
+two shapes, two Rust types and, when joined, a two-member union, where today
+they are one shape `{atom, integer}` whose union records the first atoms as
+tuple tags. Stage 2 keeps the plan's rule that a set changes what the
+analysis knows and not the emitted code:
+
+1. `Shapes` interns atom sets: an `AtomSet` indexes a sorted set of names,
+   and index 0 is any atom. Union, the narrowing of a match, and widening
+   past the bound live there, with unit tests.
+2. Shapes keep the sets of their atom fields, so the analysis stays precise
+   through tuple fields, map fields and returns.
+3. The emitter names a shape by its atom-erased layout, the layout with
+   every atom set replaced by any atom, so shapes that differ only in sets
+   share one Rust type and a coercion between them is the identity. Every
+   emitter comparison of shape ids compares erased ids.
+4. `union_with_tags` merges atom members into one `Type::Atom` with the
+   union of their sets, and merges members whose erased layouts are equal
+   by joining their atom fields, so atom-only differences never add union
+   alternatives. Atom sets in tuple fields then carry what tuple tags and
+   `first_tuple_atom` record; stage 2 keeps both consistent and stage 3
+   retires the tags.
+5. Instance keys widen argument atom sets to any atom, so `f(:a)` and
+   `f(:b)` share one instance as they do now; a return keeps the sets its
+   body builds.
+6. Literal atoms, from the exchange (`Node::Atom`) and from the analysis's
+   own atom expressions, get singleton sets.
+
+Steps 1 to 4 change nothing while nothing builds a set, and land first,
+each program's emitted Rust byte-identical. Step 6 is the switch; its
+control is again byte-identical Rust for every program the flake builds,
+with unit tests on the lattice.
