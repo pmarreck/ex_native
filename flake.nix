@@ -7852,39 +7852,84 @@
           rm -f "$TMPDIR/$run.bundle"
         done
       '';
-      # The parser on every enumerated input, in both option sets: a tree
-      # other than Elixir's, a tree where Elixir reports an error, a file
-      # Elixir parses that the parser reports as unsupported, or a crash
-      # fails, and so do fewer inputs rejected at Elixir's line and column
-      # than tests/parser/enumeration-placed.txt records for the run, which
-      # must name every run in both option sets and nothing else.
+      # Three runs of 100,000 inputs drawn from Elixir's grammar
+      # (tests/parser/derive.exs, seeds 1 to 3), most of which Elixir
+      # accepts, where it rejects most enumerated inputs: each a name, a
+      # count and a seed. They are recorded apart from the enumeration, whose
+      # recordings stay as they are.
+      parserDerivedRuns = [ "derived1 100000 1" "derived2 100000 2" "derived3 100000 3" ];
+      # Writes derived run "$1" ("$2" inputs from seed "$3") to the bundle
+      # $TMPDIR/$1.bundle.
+      parserDerivedGenerate = ''
+        derive() {
+          elixir ${./tests/parser/derive.exs} ${elixir.src}/lib/elixir/src/elixir_parser.yrl \
+            ${parserVocabulary}/vocabulary.etf "$TMPDIR/$1.bundle" "$2" "$3"
+        }
+        derived=( ${pkgs.lib.concatMapStringsSep " " pkgs.lib.escapeShellArg parserDerivedRuns} )
+      '';
+      parserDerivedOracle = pkgs.runCommand "exnative-parser-derived-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        ${parserDerivedGenerate}
+        for spec in "''${derived[@]}"; do
+          read -r -a args <<< "$spec"
+          run=''${args[0]}
+          derive "''${args[@]}"
+          elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run.bundle"
+          rm -f "$TMPDIR/$run.bundle"
+        done
+      '';
+      # The parser on every enumerated and derived input, in both option
+      # sets: a tree other than Elixir's, a tree where Elixir reports an
+      # error, a file Elixir parses that the parser reports as unsupported, or
+      # a crash fails, and so do fewer inputs rejected at Elixir's line and
+      # column than tests/parser/enumeration-placed.txt records for the run,
+      # and fewer inputs Elixir accepts, the only ones whose trees are
+      # compared, than tests/parser/enumeration-accepted.txt records. Each
+      # file must name every run in both option sets and nothing else.
       parserEnumeration = pkgs.runCommand "exnative-parser-enumeration" {
         nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
         LANG = "C.UTF-8";
       } ''
         ${parserEnumerationGenerate}
+        ${parserDerivedGenerate}
         floors=${./tests/parser/enumeration-placed.txt}
-        if test "$(grep -c . "$floors")" != "$((2 * ''${#runs[@]}))"; then
-          echo "parser enumeration: $floors must hold one floor per run and option set" >&2
-          exit 1
-        fi
-        for spec in "''${runs[@]}"; do
-          read -r -a args <<< "$spec"
-          run=''${args[0]}
-          generate "''${args[@]}"
+        accepted=${./tests/parser/enumeration-accepted.txt}
+        for file in "$floors" "$accepted"; do
+          if test "$(grep -c . "$file")" != "$((2 * (''${#runs[@]} + ''${#derived[@]})))"; then
+            echo "parser enumeration: $file must hold one floor per run and option set" >&2
+            exit 1
+          fi
+        done
+        # Compares run "$1", recorded in "$2", in both option sets.
+        compare() {
+          local run=$1 oracle=$2 set floor least
           for set in tokens plain; do
             floor=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$floors")
-            if test -z "$floor"; then
-              echo "parser enumeration: no floor for $run $set in $floors" >&2
+            least=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$accepted")
+            if test -z "$floor" || test -z "$least"; then
+              echo "parser enumeration: no floor for $run $set in $floors or $accepted" >&2
               exit 1
             fi
-            parser-compare --frames ${parserEnumerationOracle}/$run/$set.frames \
+            parser-compare --frames "$oracle/$run/$set.frames" \
               --set "$set" --require-accepted --errors --placed-at-least "$floor" \
-              enum="$TMPDIR/$run.bundle" \
+              --accepted-at-least "$least" enum="$TMPDIR/$run.bundle" \
               | sed "s/^/$run $set: /" | tee -a "$out"
             test "''${PIPESTATUS[0]}" = 0
           done
           rm -f "$TMPDIR/$run.bundle"
+        }
+        for spec in "''${runs[@]}"; do
+          read -r -a args <<< "$spec"
+          generate "''${args[@]}"
+          compare "''${args[0]}" ${parserEnumerationOracle}
+        done
+        for spec in "''${derived[@]}"; do
+          read -r -a args <<< "$spec"
+          derive "''${args[@]}"
+          compare "''${args[0]}" ${parserDerivedOracle}
         done
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {

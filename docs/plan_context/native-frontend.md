@@ -55,8 +55,13 @@ it.
    are not compared yet. Trees are compared only for input Elixir
    accepts: most of the corpus (2,572 of its 2,794 files) and of the
    mutated files, but only 9% of the enumerated inputs (751,704 of
-   8,338,292); the rest test rejection, so inputs drawn from the grammar
-   and weighted toward valid code come next.
+   8,338,292); the rest test rejection. So the same check also runs three
+   sets of 100,000 inputs drawn from Elixir's grammar
+   (`tests/parser/derive.exs`, seeds 1 to 3, the grammar read as a
+   specification), of which Elixir accepts 219,084. Each run prints how
+   many inputs Elixir accepts and must keep at least as many as
+   `tests/parser/enumeration-accepted.txt` records, so that inputs
+   drifting toward invalid code cannot weaken the comparison unnoticed.
    Since 2026-12-07 the parser runs on LALR(1) tables generated from
    Elixir's grammar ([decision 0013](../decisions/0013-grammar-derived-parser-tables.md)),
    with the grammar's actions adapted to Rust behind one exhaustive match

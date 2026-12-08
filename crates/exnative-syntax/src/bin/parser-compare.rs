@@ -2,8 +2,9 @@
 //!
 //!   parser-compare --frames FILE --set tokens|plain [--matching FILE]
 //!                  [--write-matching FILE] [--placed FILE] [--write-placed FILE]
-//!                  [--placed-at-least N] [--context N] [--list-unsupported] [--errors]
-//!                  [--require-accepted] NAME=DIR|NAME=FILE.bundle...
+//!                  [--placed-at-least N] [--accepted-at-least N] [--context N]
+//!                  [--list-unsupported] [--errors] [--require-accepted]
+//!                  NAME=DIR|NAME=FILE.bundle...
 //!
 //! A corpus is a directory, or a bundle (a name ending in `.bundle`): one
 //! file of records as tests/parser/enumerate.exs writes them, each a u32
@@ -22,6 +23,11 @@
 //! at Elixir's line and column. `--placed FILE` fails when a file it lists is
 //! no longer placed, `--write-placed FILE` writes the placed files, and
 //! `--placed-at-least N` fails when fewer than N inputs are placed.
+//!
+//! It prints how many of the inputs Elixir accepts, the only ones whose
+//! trees are compared (the rest test rejection), and `--accepted-at-least N`
+//! fails when fewer than N are, so that inputs drifting toward invalid code
+//! cannot weaken a comparison unnoticed.
 //!
 //! It fails when the encoder does not reproduce a recorded tree byte for byte,
 //! when the parser returns a tree that differs from Elixir's, when it returns
@@ -52,6 +58,7 @@ struct Arguments {
     placed: Option<String>,
     write_placed: Option<String>,
     placed_at_least: usize,
+    accepted_at_least: usize,
     context: Option<usize>,
     list_unsupported: bool,
     require_accepted: bool,
@@ -63,6 +70,7 @@ fn arguments() -> Result<Arguments, String> {
     let mut args = std::env::args().skip(1);
     let (mut frames, mut set, mut matching, mut write_matching) = (None, None, None, None);
     let (mut placed, mut write_placed, mut placed_at_least) = (None, None, 0);
+    let mut accepted_at_least = 0;
     let mut context = None;
     let mut list_unsupported = false;
     let mut require_accepted = false;
@@ -82,6 +90,12 @@ fn arguments() -> Result<Arguments, String> {
                 placed_at_least = text
                     .parse()
                     .map_err(|_| format!("--placed-at-least needs a number, got {text}"))?;
+            }
+            "--accepted-at-least" => {
+                let text = value()?;
+                accepted_at_least = text
+                    .parse()
+                    .map_err(|_| format!("--accepted-at-least needs a number, got {text}"))?;
             }
             "--list-unsupported" => list_unsupported = true,
             "--require-accepted" => require_accepted = true,
@@ -120,6 +134,7 @@ fn arguments() -> Result<Arguments, String> {
         placed,
         write_placed,
         placed_at_least,
+        accepted_at_least,
         context,
         list_unsupported,
         require_accepted,
@@ -158,6 +173,8 @@ fn run() -> Result<bool, String> {
     let (mut matched, mut unsupported, mut encoder_mismatches, mut wrong) =
         (BTreeSet::new(), 0usize, 0usize, 0usize);
     let mut rejected = 0usize;
+    // The inputs Elixir accepts, as recorded.
+    let mut accepted = 0usize;
     // Of the source both reject: syntax errors at Elixir's position, syntax
     // errors elsewhere, and source reported as unsupported.
     let (mut same_place, mut elsewhere, mut unsupported_rejected) = (0usize, 0usize, 0usize);
@@ -168,6 +185,9 @@ fn run() -> Result<bool, String> {
     for frame in &recorded {
         if let Some((corpus, _)) = frame.name.split_once('/') {
             *framed.entry(corpus.to_owned()).or_default() += 1;
+        }
+        if frame.status == 0 {
+            accepted += 1;
         }
         let expected = etf::decode(&frame.payload).map_err(|error| {
             format!(
@@ -352,6 +372,17 @@ fn run() -> Result<bool, String> {
         eprintln!(
             "MISPLACED: {same_place} inputs placed, fewer than the {} required",
             args.placed_at_least
+        );
+        ok = false;
+    }
+    println!(
+        "{accepted} of {} files Elixir accepts, whose trees are compared",
+        recorded.len()
+    );
+    if accepted < args.accepted_at_least {
+        eprintln!(
+            "ACCEPTED: {accepted} inputs Elixir accepts, fewer than the {} required",
+            args.accepted_at_least
         );
         ok = false;
     }

@@ -34,3 +34,9 @@ full3none tokens 2071797
 full3none plain 2071797
 full3newline tokens 1992098
 full3newline plain 1992098
+derived1 tokens 27010
+derived1 plain 27010
+derived2 tokens 27014
+derived2 plain 27014
+derived3 tokens 26892
+derived3 plain 26892
