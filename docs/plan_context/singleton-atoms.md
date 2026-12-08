@@ -136,7 +136,7 @@ each program's emitted Rust byte-identical. Step 6 is the switch; its
 control is again byte-identical Rust for every program the flake builds,
 with unit tests on the lattice.
 
-### The emission boundary: owner question (2026-12-08)
+### The emission boundary (2026-12-08)
 
 Step 3 above is larger than it reads. The emitter compares types for
 equality throughout: `coerce` (emit.rs) returns the value when source and
@@ -161,5 +161,8 @@ it as unequal types. Two ways to keep sets out of the emitted code:
   remember to look the refinement up.
 
 A keeps one lattice and lets the compiler enforce completeness; B is
-smaller to start but spreads a second source of truth. Implementation
-waits for the owner's choice, since either is days of work to redo.
+smaller to start but spreads a second source of truth. Chosen: A, by the
+owner's decision criteria of 2026-11-15, quality (one lattice, completeness
+checked by the compiler) and standing (the cleaner design); the other
+criteria do not separate them. Recorded 2026-12-08 06:15 EST for the
+owner's review; reversible until stage 2 lands.
