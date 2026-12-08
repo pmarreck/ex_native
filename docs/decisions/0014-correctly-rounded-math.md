@@ -52,3 +52,11 @@ bits, and no implementation can be more accurate.
   reference, not with BEAM.
 - **Until the translation lands**, the `libm` crate of decision 0007 stays
   in use.
+- **Where the translation lives:** the port has its own public repository,
+  [core_math_rs](https://github.com/pmarreck/core_math_rs) (owner decision
+  2026-12-07), and ExNative pins it as the `core-math-rs` flake input. The
+  required `coreMathPort` check runs the port's comparison with the C at
+  the pinned revision. Moving the pin reruns that comparison. The
+  translated files keep their CORE-MATH notices in that repository, whose
+  own check verifies them; `tests/notices/adapted.txt` lists only files
+  in this one.

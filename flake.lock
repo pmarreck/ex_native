@@ -1,5 +1,29 @@
 {
   "nodes": {
+    "core-math-rs": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": [
+          "rust-overlay"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796752256,
+        "narHash": "sha256-AWRKnDN6g4FpPLuuNuce8+/XbdXYayJDVHzSRdA4H4w=",
+        "owner": "pmarreck",
+        "repo": "core_math_rs",
+        "rev": "24e8949a0a7e5885f581056b236f55386a04a748",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pmarreck",
+        "repo": "core_math_rs",
+        "rev": "24e8949a0a7e5885f581056b236f55386a04a748",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1795234589,
@@ -18,6 +42,7 @@
     },
     "root": {
       "inputs": {
+        "core-math-rs": "core-math-rs",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }

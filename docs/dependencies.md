@@ -111,6 +111,14 @@ Unicode 17.0 release source and its database readme.
 - The upstream differential extractor retains the SPDX headers from the
   Apache-2.0 Elixir test sources. The separately retained snippets use their
   [BSD 3-Clause license](../tests/snippets/LICENSE).
+- [core_math_rs](https://github.com/pmarreck/core_math_rs), the
+  MIT-licensed Rust port of [CORE-MATH](https://core-math.gitlabpages.inria.fr/),
+  is pinned in [the Nix pins](../flake.lock). The `coreMathPort` check
+  compares it bit for bit with the MIT-licensed CORE-MATH C at the
+  revision it pins, checks the CORE-MATH notices of its translated files,
+  and builds it for every ExNative target. Programs do not call it yet:
+  until the emitter routes `:math` to it, they keep the `libm` crate
+  ([decision 0014](decisions/0014-correctly-rounded-math.md)).
 - Wasmtime 50.0.1 runs the WASI application fixture during qualification. It
   uses Apache-2.0 with the LLVM exception and is a development test input.
 - QEMU 11.1.2 runs the Linux arm64 application fixture during qualification.

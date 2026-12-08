@@ -7,9 +7,15 @@
       url = "github:oxalica/rust-overlay/ea2084066e0f3fed86a76a2654658ed2eb998046";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # The Rust port of CORE-MATH (docs/decisions/0014-correctly-rounded-math.md).
+    core-math-rs = {
+      url = "github:pmarreck/core_math_rs/24e8949a0a7e5885f581056b236f55386a04a748";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.rust-overlay.follows = "rust-overlay";
+    };
   };
 
-  outputs = { self, nixpkgs, rust-overlay, ... }:
+  outputs = { self, nixpkgs, rust-overlay, core-math-rs, ... }:
     let
       # The whole configuration, built with a given default runtime preference
       # for the compiler: "" keeps each safe/unsafe pair's measured default and
@@ -5499,6 +5505,13 @@
         bash ${./tests/cli/preference.sh} ${./tests/m0/hello.ex} ${if preference == "safe" then "safe" else "default"}
         touch "$out"
       '';
+      # docs/decisions/0014-correctly-rounded-math.md: the pinned Rust port of
+      # CORE-MATH matches the pinned CORE-MATH C bit for bit on its worst
+      # cases, special values and random inputs in both FMA modes, keeps the
+      # upstream notices of every translated file, and builds for every
+      # ExNative target. The check is the port's own, built from the pinned
+      # revision with this flake's nixpkgs and Rust toolchain.
+      coreMathPort = core-math-rs.checks.x86_64-linux.test;
       # docs/decisions/0007-portable-math.md: neither the compiler, the
       # runtime nor a program the compiler emits calls a platform float
       # function. A new forbidden call fails this check naming file and line.
@@ -9028,7 +9041,7 @@
         inherit registryLockEvidence registryTypedLockEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
-        inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath;
+        inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserEnumeration parserTables upstreamNotices;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
