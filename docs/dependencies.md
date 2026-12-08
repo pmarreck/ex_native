@@ -72,12 +72,12 @@ Unicode 17.0 release source and its database readme.
   The frontend's Elixir package carries a backport of the upstream Mix
   port-reuse fix. The SDKs use the same patched Mix lock module.
   [Upstream change](https://github.com/elixir-lang/elixir/commit/b703302cd1fc91dd1b2df51659daf9b8d6053776)
-  The Myers string diff runtime adapts the pinned Elixir list search and
-  edit compaction, with the upstream Apache-2.0 attribution in the source.
+  The Myers diff runtime (`list_myers.rs` and `list_myers_nested.rs`)
+  adapts the pinned Elixir list search and edit compaction.
   ExNative's parser adapts the grammar actions and helper functions of
   Elixir's `elixir_parser.yrl` and runs on tables generated from it, and
-  its table generator adapts the conflict resolution of OTP's `yecc.erl`;
-  those files and functions keep the upstream Apache-2.0 notices in the
+  its table generator adapts the conflict resolution of OTP's `yecc.erl`.
+  These files and functions keep the upstream Apache-2.0 notices in the
   source, as [the list of adapted files](../tests/notices/adapted.txt)
   records and the `upstreamNotices` check verifies.
   The native case tables are generated from Elixir's Unicode 17.0 casing

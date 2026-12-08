@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the search and edit compaction of
+// List.myers_difference/2,3 in Elixir's lib/elixir/lib/list.ex.
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ListEdit {
     Equal,

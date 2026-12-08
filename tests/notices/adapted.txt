@@ -14,3 +14,5 @@ crates/exnative-syntax/src/lalr/stab.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/strings.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/tables.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-lalr/src/table.rs otp:lib/parsetools/src/yecc.erl resolve,reduce_reduce
+crates/exnative-cli/src/runtime/list_myers.rs elixir:lib/elixir/lib/list.ex
+crates/exnative-cli/src/runtime/list_myers_nested.rs elixir:lib/elixir/lib/list.ex

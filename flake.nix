@@ -7646,6 +7646,10 @@
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./tests/notices ./crates/exnative-syntax/src ./crates/exnative-lalr/src
+            # The runtime files tests/notices/adapted.txt lists; one listed
+            # but left out here fails the check as missing.
+            ./crates/exnative-cli/src/runtime/list_myers.rs
+            ./crates/exnative-cli/src/runtime/list_myers_nested.rs
           ];
         };
       } ''
