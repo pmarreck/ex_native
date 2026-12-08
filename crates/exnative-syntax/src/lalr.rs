@@ -8,7 +8,7 @@
 mod actions;
 mod build;
 pub(crate) mod erl_print;
-mod messages;
+pub(crate) mod messages;
 mod meta;
 mod stab;
 mod strings;

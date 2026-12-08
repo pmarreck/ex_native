@@ -292,6 +292,10 @@ are marked as an Apache 2.0 snippet with its copyright notice. The
 lexer's `crates/exnative-syntax/src/lexer/suggestion.rs`, which decides
 where an identifier that mixes scripts is reported, adapts Elixir's
 `security.ex` and `elixir_tokenizer.erl` and is under the same license.
+So is the lexer's `messages.rs`, which holds the wording of the tokenizer's
+errors, from Elixir's `elixir_tokenizer.erl`, `elixir_interpolation.erl` and
+`unicode/tokenizer.ex`; the check also fails when that wording appears in a
+file not marked as adapted.
 `crates/exnative-syntax/src/lalr/erl_print.rs` and its `layout.rs`, which write the token a
 syntax error names as yecc and `io_lib` do, adapt OTP's `yeccpre.hrl`,
 `io_lib.erl` and `io_lib_pretty.erl` and keep OTP's Apache 2.0 notice.

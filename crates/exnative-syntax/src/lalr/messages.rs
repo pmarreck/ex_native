@@ -97,8 +97,12 @@ pub(super) fn invalid_kw_identifier(location: &Term, keyword: &str) -> Failure {
     )
 }
 
+/// The suffix of `elixir_tokenizer:invalid_do_with_fn_error/1`, for `do`
+/// right after `fn`.
+pub(crate) const INVALID_DO_WITH_FN: &str = ". Anonymous functions are written as:\n\n    fn pattern -> expression end\n\nPlease remove the \"do\" keyword";
+
 /// The suffix of `elixir_tokenizer:invalid_do_error/1`.
-const INVALID_DO: &str = ". In case you wanted to write a \"do\" expression, you must either use do-blocks or separate the keyword argument with comma. For example, you should either write:\n\n    if some_condition? do\n      :this\n    else\n      :that\n    end\n\nor the equivalent construct:\n\n    if(some_condition?, do: :this, else: :that)\n\nwhere \"some_condition?\" is the first argument and the second argument is a keyword list.\n\nYou may see this error if you forget a trailing comma before the \"do\" in a \"do\" block";
+pub(crate) const INVALID_DO: &str = ". In case you wanted to write a \"do\" expression, you must either use do-blocks or separate the keyword argument with comma. For example, you should either write:\n\n    if some_condition? do\n      :this\n    else\n      :that\n    end\n\nor the equivalent construct:\n\n    if(some_condition?, do: :this, else: :that)\n\nwhere \"some_condition?\" is the first argument and the second argument is a keyword list.\n\nYou may see this error if you forget a trailing comma before the \"do\" in a \"do\" block";
 
 /// The message of the `UnicodeConversionError` `build_list_string/2`
 /// catches for a charlist that is not valid UTF-8: the bytes from the

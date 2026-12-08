@@ -31,6 +31,21 @@ pub const SCRIPTSETS: &[u128] = &[
     0x4080000000000002, 0x800000126E000020, 0xFFFFFFFFFFFFFFFF,
 ];
 
+/// The name of each scriptset bit, as Elixir's mixed-script error names it.
+pub const SCRIPT_NAMES: &[&str] = &[
+    "Latin", "Arabic", "Armenian", "Avestan", "Bengali", "Bopomofo",
+    "Carian", "Caucasian_Albanian", "Chakma", "Cherokee", "Coptic", "Cyrillic",
+    "Devanagari", "Dogra", "Duployan", "Elbasan", "Ethiopic", "Georgian",
+    "Glagolitic", "Gothic", "Grantha", "Greek", "Gujarati", "Gunjala_Gondi",
+    "Gurmukhi", "Han", "Han with Bopomofo", "Hangul", "Hebrew", "Hiragana",
+    "Japanese", "Kaithi", "Kannada", "Katakana", "Khmer", "Khojki",
+    "Korean", "Lao", "Lisu", "Lydian", "Mahajani", "Malayalam",
+    "Myanmar", "Nandinagari", "Old_Permic", "Oriya", "Osage", "Shavian",
+    "Sinhala", "Sunuwar", "Syloti_Nagri", "Syriac", "Tai_Le", "Tamil",
+    "Telugu", "Thaana", "Thai", "Tibetan", "Tifinagh", "Todhri",
+    "Toto", "Tulu_Tigalari", "Yezidi", "Yi",
+];
+
 /// Characters beyond ASCII that start an atom (uppercase and titlecase letters): (first, last, scriptset).
 pub const UPPER: &[(u32, u32, u8)] = &[
     (0x00C0, 0x00D6, 0), (0x00D8, 0x00DE, 0), (0x0100, 0x0100, 0), (0x0102, 0x0102, 0), (0x0104, 0x0104, 0), (0x0106, 0x0106, 0), (0x0108, 0x0108, 0), (0x010A, 0x010A, 0),

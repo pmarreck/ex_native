@@ -7640,8 +7640,9 @@
         fi
       '';
       # Code adapted from upstream keeps the upstream's license notices, and
-      # code named after the upstream functions it follows is marked as
-      # adapted (tests/notices/check.sh, tests/notices/adapted.txt).
+      # code named after the upstream functions it follows, or holding the
+      # wording of Elixir's tokenizer messages, is marked as adapted
+      # (tests/notices/check.sh, tests/notices/adapted.txt).
       upstreamNotices = pkgs.runCommand "exnative-upstream-notices" {
         src = pkgs.lib.fileset.toSource {
           root = ./.;
@@ -7661,7 +7662,8 @@
       # tree, every tree the parser returns equals Elixir's, the files listed
       # in tests/parser/matching-SET.txt keep matching, and those in
       # tests/parser/placed-SET.txt keep being rejected at Elixir's line and
-      # column.
+      # column, and those in tests/parser/worded-SET.txt with Elixir's whole
+      # error, its metadata, message and token.
       parserComparison = pkgs.runCommand "exnative-parser-comparison" {
         nativeBuildInputs = [ parserSyntax ];
       } ''
@@ -7669,6 +7671,7 @@
           parser-compare --frames ${parserOracle}/$set.frames --set "$set" \
             --matching ${./tests/parser}/matching-$set.txt --require-accepted \
             --placed ${./tests/parser}/placed-$set.txt --errors \
+            --worded ${./tests/parser}/worded-$set.txt \
             elixir=${elixir.src}/lib \
             frontend=${parserCorpusFrontend} \
             phoenix=${phoenixAcceptance.dependencies} \

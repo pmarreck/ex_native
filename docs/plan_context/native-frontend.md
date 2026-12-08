@@ -51,8 +51,12 @@ it.
    when the parser's syntax error sits at Elixir's line and column: the
    placed corpus files are listed in `tests/parser/placed-SET.txt` and
    must stay placed, and each enumeration run must place at least as many
-   inputs as `tests/parser/enumeration-placed.txt` records. Error messages
-   are not compared yet. Trees are compared only for input Elixir
+   inputs as `tests/parser/enumeration-placed.txt` records. A placed input
+   is also worded when the parser's error is Elixir's whole term, its
+   metadata, message and token: every rejected corpus file is, and the
+   files in `tests/parser/worded-SET.txt` must stay worded (the enumerated
+   inputs' messages are measured, not yet held to a floor). Trees are
+   compared only for input Elixir
    accepts: most of the corpus (2,572 of its 2,800 files) and of the
    mutated files, but only 9% of the enumerated inputs (751,704 of
    8,338,292); the rest test rejection. So the same check also runs three

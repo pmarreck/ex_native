@@ -1,7 +1,8 @@
 //! Operators: their spellings, the operator atoms (`:+`, `:%{}`), and the
 //! rules that make an operator a keyword key (`==: x`) or a name (`&+/2`).
 
-use super::{Scanner, syntax};
+use super::Scanner;
+use crate::errors::SyntaxError;
 use crate::lexer::Kind;
 use crate::parse::ParseError;
 
@@ -95,7 +96,7 @@ impl Scanner<'_> {
         // follows the range's right side, `a..b//c`).
         if self.starts_with("..//") {
             if self.peek(self.after_spaces(4)) != Some('/') {
-                return syntax("`..//` not naming the range step operator", line, column);
+                return unexpected_token('.', line, column);
             }
             for _ in 0..4 {
                 self.advance();
@@ -132,12 +133,12 @@ impl Scanner<'_> {
         // A `:` that starts no atom, keyword or operator here (`: 1`, `:1`,
         // `:[]`) is an error at the `:`, as Elixir's tokenizer reports it.
         if c == ':' {
-            return syntax("a `:` that starts no atom", line, column);
+            return unexpected_token(':', line, column);
         }
         // Any other character starts no token: Elixir reports it as an
         // unexpected token at its own column (as do the suggestions it adds
         // for a character with a simpler NFKC or confusable form).
-        syntax(&format!("an unexpected character {c:?}"), line, column)
+        unexpected_token(c, line, column)
     }
 
     /// The operator atom after the `:` at the current position: how it is
@@ -173,4 +174,13 @@ impl Scanner<'_> {
             }
         }
     }
+}
+
+/// `unexpected_token/5` of Elixir's tokenizer: "unexpected token: " and
+/// the character, quoted or named, its column and its code point.
+pub(crate) fn unexpected_token<T>(c: char, line: usize, column: usize) -> Result<T, ParseError> {
+    Err(ParseError::Syntax(SyntaxError {
+        token: crate::lexer::messages::unexpected_token(c, column),
+        ..SyntaxError::new(line, Some(column), crate::lexer::messages::UNEXPECTED_TOKEN)
+    }))
 }

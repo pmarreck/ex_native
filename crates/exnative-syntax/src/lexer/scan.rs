@@ -1,16 +1,23 @@
 //! Character-level scanning into tokens.
 
+mod errors;
 mod number;
 mod operator;
 pub(crate) use operator::DOT_OPERATORS;
+pub(crate) use operator::unexpected_token;
 mod sigil;
 mod text;
 use text::Quoting;
 
+use super::messages;
 use super::word::{self, Word, WordError, WordKind};
 use super::{Kind, Token};
-use crate::errors::SyntaxError;
+use crate::errors::{Message, SyntaxError};
 use crate::parse::ParseError;
+use errors::{
+    Opened, error_with, forbidden_error, invalid_character, keyword_without_space, syntax,
+    unsupported,
+};
 use operator::WORD_OPERATORS;
 
 pub struct Scanner<'a> {
@@ -30,15 +37,9 @@ pub struct Scanner<'a> {
     /// The first character Elixir forbids in strings that the current
     /// top-level token passed over: its index, line and column.
     forbidden_at: Option<(usize, usize, usize)>,
-}
-
-/// Input Elixir's grammar rejects, at `line`:`column`.
-fn syntax<T>(what: &str, line: usize, column: usize) -> Result<T, ParseError> {
-    Err(ParseError::Syntax(SyntaxError::new(
-        line,
-        Some(column),
-        what,
-    )))
+    /// Elixir's indentation: the leading spaces and tabs of the line the
+    /// last newline outside any text began (0 before the first).
+    pub(crate) indentation: usize,
 }
 
 /// Characters Elixir rejects in comments and strings: bidirectional
@@ -51,12 +52,6 @@ fn forbidden(text: &[char], index: usize) -> bool {
         '\r' => text.get(index + 1) != Some(&'\n'),
         _ => false,
     }
-}
-
-fn unsupported<T>(what: &str, line: usize, column: usize) -> Result<T, ParseError> {
-    Err(ParseError::Unsupported(format!(
-        "{what} at {line}:{column}"
-    )))
 }
 
 fn identifier_start(c: char) -> bool {
@@ -75,6 +70,7 @@ impl<'a> Scanner<'a> {
             graphemes: false,
             after_dot: false,
             forbidden_at: None,
+            indentation: 0,
         }
     }
 
@@ -135,10 +131,8 @@ impl<'a> Scanner<'a> {
 
     /// Where the first forbidden character at or after `start` is, if the
     /// current top-level token passed over one.
-    fn forbidden_since(&self, start: usize) -> Option<(usize, usize)> {
-        self.forbidden_at
-            .filter(|&(index, _, _)| index >= start)
-            .map(|(_, line, column)| (line, column))
+    fn forbidden_since(&self, start: usize) -> Option<(usize, usize, usize)> {
+        self.forbidden_at.filter(|&(index, _, _)| index >= start)
     }
 
     pub fn next_token(&mut self) -> Result<Token, ParseError> {
@@ -160,8 +154,9 @@ impl<'a> Scanner<'a> {
                     comment_column.get_or_insert(hash_column);
                     while self.peek(0).is_some_and(|c| c != '\n') {
                         if forbidden(&self.chars, self.position) {
-                            return syntax(
-                                "a forbidden character in a comment",
+                            return forbidden_error(
+                                self.chars[self.position],
+                                false,
                                 hash_line,
                                 hash_column,
                             );
@@ -196,8 +191,8 @@ impl<'a> Scanner<'a> {
         let kind = match self.kind(line, column) {
             Ok(kind) => kind,
             Err(error) => match self.forbidden_since(start) {
-                Some((at_line, at_column)) => {
-                    return syntax("a forbidden character in a string", at_line, at_column);
+                Some((at_index, at_line, at_column)) => {
+                    return forbidden_error(self.chars[at_index], true, at_line, at_column);
                 }
                 None => return Err(error),
             },
@@ -223,8 +218,8 @@ impl<'a> Scanner<'a> {
                 | Kind::Sigil { .. }
         ) || text.iter().any(|&c| c == '"' || c == '\'');
         // Placed at the character, as Elixir reports it while reading.
-        if string_like && let Some((at_line, at_column)) = self.forbidden_since(start) {
-            return syntax("a forbidden character in a string", at_line, at_column);
+        if string_like && let Some((at_index, at_line, at_column)) = self.forbidden_since(start) {
+            return forbidden_error(self.chars[at_index], true, at_line, at_column);
         }
         // A Prepend character joins the next cluster; before a delimiter, an
         // escape or an interpolation that changes how Elixir reads the string.
@@ -275,11 +270,12 @@ impl<'a> Scanner<'a> {
         };
         // A version control conflict marker starting a line.
         if column == 1 && self.starts_with("<<<<<<<") {
-            return syntax(
-                "found an unexpected version control marker, please resolve the conflicts",
-                line,
-                column,
-            );
+            // Elixir's token is the rest of the marker's line.
+            let marker: String = self.chars[self.position..]
+                .iter()
+                .take_while(|&&c| c != '\n' && c != '\r')
+                .collect();
+            return error_with(messages::VERSION_MARKER, &marker, line, column);
         }
         if let Some(key) = self.special_keyword() {
             return Ok(key);
@@ -302,16 +298,22 @@ impl<'a> Scanner<'a> {
             Ok(kind)
         };
         match c {
-            '\n' => single(
-                Kind::Separator {
+            '\n' => {
+                self.advance();
+                // `tokenize_eol/4`: the next line's indentation is its
+                // leading spaces and tabs.
+                self.indentation = self.chars[self.position..]
+                    .iter()
+                    .take_while(|&&c| c == ' ' || c == '\t')
+                    .count();
+                Ok(Kind::Separator {
                     newlines: 1,
                     count: 1,
                     eol: true,
                     semicolon: false,
                     after_semicolon: 0,
-                },
-                self,
-            ),
+                })
+            }
             ';' => single(
                 Kind::Separator {
                     newlines: 0,
@@ -355,11 +357,23 @@ impl<'a> Scanner<'a> {
                     return Ok(Kind::KeywordKey(word.name));
                 }
                 if self.colon_without_space() {
-                    return syntax("a keyword without a space after its colon", line, column);
+                    return keyword_without_space(&word.name, line, column);
                 }
-                // An alias holds only ASCII letters, digits and underscores.
-                if word.at || word.punctuation || !word.ascii {
-                    return syntax("an invalid character in an alias", line, column);
+                if word.at {
+                    return invalid_character("alias", '@', &word.name, line, column);
+                }
+                // An alias holds only ASCII letters, digits and underscores;
+                // Elixir names the first character of the source text below
+                // `A` or beyond ASCII (a digit too, before the culprit).
+                if word.punctuation || !word.ascii {
+                    let source: String = self.chars[self.position - word.length..self.position]
+                        .iter()
+                        .collect();
+                    let invalid = source
+                        .chars()
+                        .find(|&c| c < 'A' || u32::from(c) > 127)
+                        .expect("an alias with punctuation or beyond ASCII");
+                    return invalid_character(messages::ALIAS, invalid, &source, line, column);
                 }
                 Ok(Kind::Alias(word.name))
             }
@@ -435,8 +449,21 @@ impl<'a> Scanner<'a> {
                 Ok(word)
             }
             Err(WordError::Empty) => unsupported("this character", line, column),
-            Err(WordError::Unexpected(offset)) => {
-                syntax("an unexpected character in a word", line, column + offset)
+            // Elixir suggests a simpler spelling of the word read so far,
+            // or of the character alone, at that character, and otherwise
+            // reports the character as an unexpected token.
+            Err(WordError::Unexpected { offset, wrong }) => {
+                let at = column + offset;
+                let last = [wrong[wrong.len() - 1]];
+                match super::suggestion::suggestion(&wrong)
+                    .or_else(|| super::suggestion::suggestion(&last))
+                {
+                    Some(text) => Err(ParseError::Syntax(SyntaxError {
+                        token: text,
+                        ..SyntaxError::new(line, Some(at), "unexpected token: ")
+                    })),
+                    None => operator::unexpected_token(last[0], line, at),
+                }
             }
             // Elixir places it at the word's last character when it can
             // suggest a simpler spelling, and at its start otherwise.
@@ -447,7 +474,18 @@ impl<'a> Scanner<'a> {
                 } else {
                     column
                 };
-                syntax("a mixed-script identifier", line, at)
+                // Elixir follows its breakdown of the scripts with the
+                // suggestion, or else a pointer to more information.
+                let more = super::suggestion::suggestion(&wrong)
+                    .unwrap_or_else(|| messages::UNICODE_SYNTAX.to_owned());
+                Err(ParseError::Syntax(SyntaxError {
+                    message: Message::Pair(
+                        messages::MIXED_SCRIPT.to_owned(),
+                        messages::mixed_script(&wrong, word::scriptset) + &more,
+                    ),
+                    token: name,
+                    ..SyntaxError::new(line, Some(at), "")
+                }))
             }
         }
     }
@@ -481,22 +519,24 @@ impl<'a> Scanner<'a> {
             return Ok(Kind::KeywordKey(name));
         }
         if self.colon_without_space() {
-            return syntax("a keyword without a space after its colon", line, column);
+            return keyword_without_space(&name, line, column);
         }
         if word.at {
-            return syntax("an invalid character @ in an identifier", line, column);
-        }
-        // An uppercase letter beyond ASCII starts only atom names.
-        if word.kind == WordKind::Atom {
-            return syntax(
-                "an identifier that starts with an uppercase letter",
-                line,
-                column,
-            );
+            let kind = match word.kind {
+                WordKind::Atom => "atom",
+                _ => "identifier",
+            };
+            return invalid_character(kind, '@', &name, line, column);
         }
         // Names the quoted form reserves for its own nodes.
         if name == "__aliases__" || name == "__block__" {
-            return syntax("a reserved token", line, column);
+            return error_with(messages::RESERVED_TOKEN, &name, line, column);
+        }
+        // An uppercase letter beyond ASCII starts only atom names: Elixir
+        // reports that letter as an unexpected token.
+        if word.kind == WordKind::Atom {
+            let first = self.chars[self.position - word.length];
+            return operator::unexpected_token(first, line, column);
         }
         Ok(match name.as_str() {
             "do" => Kind::Do,

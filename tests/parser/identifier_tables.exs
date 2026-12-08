@@ -22,7 +22,7 @@ defmodule IdentifierTables do
 
   def main([elixir_dir, otp_dir, out]) do
     {upper, start, continue, identifier_points} = identifier_classes(elixir_dir)
-    {codepoint_masks, top} = scriptsets(elixir_dir, identifier_points)
+    {codepoint_masks, top, script_names} = scriptsets(elixir_dir, identifier_points)
     # Elixir's one normalization at an identifier's start: MICRO SIGN to MU,
     # whose scriptset becomes the union of both (top for an unlisted one).
     normalizations = [{0xB5, 0x3BC}]
@@ -61,6 +61,10 @@ defmodule IdentifierTables do
       "/// The scriptsets the ranges below name.\n",
       "pub const SCRIPTSETS: &[u128] = &[\n",
       rows(Enum.map(distinct, &"0x#{Integer.to_string(&1, 16)},"), 4),
+      "];\n\n",
+      "/// The name of each scriptset bit, as Elixir's mixed-script error names it.\n",
+      "pub const SCRIPT_NAMES: &[&str] = &[\n",
+      rows(Enum.map(script_names, &(inspect(&1) <> ",")), 6),
       "];\n\n",
       table("UPPER", "Characters beyond ASCII that start an atom (uppercase and titlecase letters)", tables.upper, index),
       table("START", "Characters beyond ASCII that start an identifier", tables.start, index),
@@ -241,7 +245,7 @@ defmodule IdentifierTables do
         {point, Enum.reduce(scripts, 0, &(Map.fetch!(masks, &1) ||| &2))}
       end
 
-    {codepoint_masks, top}
+    {codepoint_masks, top, sorted}
   end
 
   defp with_masks(points, mask) do

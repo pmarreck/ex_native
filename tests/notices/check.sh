@@ -20,6 +20,10 @@
 #   from yecc.erl (only names with an underscore: yecc also has short
 #   generic names, such as line and tokens, that ExNative's code uses for its
 #   own purposes);
+# - a Rust file in either crate holds a phrase of the messages of Elixir's
+#   tokenizer (a run of at least 32 characters and five spaces in a string
+#   literal of elixir_tokenizer.erl, elixir_interpolation.erl or
+#   unicode/tokenizer.ex) and is not listed as adapted from that file;
 # - a Rust file in either crate declares an SPDX-License-Identifier in a
 #   comment and is not listed.
 set -euo pipefail
@@ -28,6 +32,8 @@ manifest=$src/tests/notices/adapted.txt
 scanned=("$src/crates/exnative-syntax/src" "$src/crates/exnative-lalr/src")
 grammar=lib/elixir/src/elixir_parser.yrl
 yecc=lib/parsetools/src/yecc.erl
+tokenizer_sources=(lib/elixir/src/elixir_tokenizer.erl lib/elixir/src/elixir_interpolation.erl
+    lib/elixir/unicode/tokenizer.ex)
 failures=0
 fail() {
     printf 'upstream notices: %s\n' "$*" >&2
@@ -148,6 +154,65 @@ while IFS=: read -r file line name; do
     fail "$path:$line: $name is a function of OTP's $yecc; code adapted from it keeps OTP's notice and is listed in tests/notices/adapted.txt"
 done < <(occurrences "$yecc_names" '(\bfn [a-z_][a-z0-9_]*|`[a-z_][a-z0-9_]*(/[0-9]+)?`)' "${scanned[@]}")
 
+# The text of the string literals in Erlang or Elixir source $1, each
+# escape breaking it: comments and character literals are skipped, and
+# heredocs included.
+literals() {
+    local erl=0
+    [[ $1 == *.erl ]] && erl=1
+    awk -v erl="$erl" '
+    {
+        line = $0
+        if (heredoc) {
+            if (line ~ /^[[:space:]]*"""/) { heredoc = 0; print text; text = ""; next }
+            gsub(/\\$/, "\n", line); gsub(/\\./, "\n", line)
+            text = text "\n" line
+            next
+        }
+        instr = 0
+        for (i = 1; i <= length(line); i++) {
+            c = substr(line, i, 1)
+            if (!instr) {
+                if ((erl && c == "$") || (!erl && c == "?")) { if (substr(line, i + 1, 1) == "\\") i++; i++; continue }
+                if ((erl && c == "%") || (!erl && c == "#")) break
+                if (substr(line, i, 3) == "\"\"\"") { heredoc = 1; text = ""; break }
+                if (c == "\"") { instr = 1; out = ""; continue }
+            } else if (c == "\\") { out = out "\n"; i++ }
+            else if (c == "\"") { instr = 0; print out }
+            else out = out c
+        }
+    }' "$1"
+}
+# The phrases of upstream source $1: runs of at least 32 characters and five
+# spaces between escapes, interpolations, format directives and braces.
+phrases() {
+    literals "$1" |
+        sed -E 's/~[-0-9.*]*t?[a-zA-Z]/\n/g; s/#\{[^}]*\}/\n/g; s/[{}%<>]/\n/g' |
+        sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' |
+        awk 'length($0) >= 32 && gsub(/ /, " ") >= 5' | sort -u
+}
+phrase_hits=0
+for upstream in "${tokenizer_sources[@]}"; do
+    list=$(phrases "$elixir/$upstream")
+    if [[ -z $list ]]; then
+        fail "no message phrases found in $upstream"
+        continue
+    fi
+    found=0
+    while IFS= read -r file; do
+        path=${file#"$src"/}
+        if [[ -n ${whole[$path]:-} ]] && from "$path" "$upstream"; then
+            phrase_hits=$((phrase_hits + 1))
+            found=1
+            continue
+        fi
+        fail "$path: holds the wording of Elixir's $upstream; text adapted from it keeps Elixir's notice and is listed in tests/notices/adapted.txt"
+    done < <(grep -rlF --include='*.rs' -f <(printf '%s\n' "$list") "${scanned[@]}" || true)
+    # A match that a broken pattern would lose: lexer/messages.rs holds
+    # wording of each source.
+    ((found)) || fail "found the wording of $upstream in no listed file, where lexer/messages.rs holds it"
+done
+
 while IFS= read -r file; do
     path=${file#"$src"/}
     [[ -n ${upstream_of[$path]+listed} ]] ||
@@ -158,8 +223,9 @@ done < <(grep -rlE --include='*.rs' '^[[:space:]]*// SPDX-License-Identifier:' "
 ((helper_hits > 0)) || fail "found no function named after the grammar's Erlang code, where the adapted files have many"
 ((yecc_hits > 0)) || fail "found no citation of yecc.erl's functions, where table.rs has two"
 
+
 if ((failures > 0)); then
     exit 1
 fi
-printf 'upstream notices: %d adapted files keep the notices of their %d upstream files; %d functions named after the Erlang code of Elixir'"'"'s grammar and %d citations of yecc.erl'"'"'s functions are in code marked as adapted\n' \
-    "${#upstream_of[@]}" "$entries" "$helper_hits" "$yecc_hits"
+printf 'upstream notices: %d adapted files keep the notices of their %d upstream files; %d functions named after the Erlang code of Elixir'"'"'s grammar, %d citations of yecc.erl'"'"'s functions and the wording of Elixir'"'"'s tokenizer in %d files are in code marked as adapted\n' \
+    "${#upstream_of[@]}" "$entries" "$helper_hits" "$yecc_hits" "$phrase_hits"

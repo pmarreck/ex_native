@@ -3,7 +3,7 @@
 //! stay as written: an escaped closing delimiter loses its backslash and every
 //! other escape is kept. Lowercase sigils interpolate; delimiters do not nest.
 
-use super::{Scanner, syntax, unsupported};
+use super::{Opened, Scanner, error_with, syntax, unsupported};
 use crate::lexer::{Kind, Part};
 use crate::parse::ParseError;
 
@@ -29,8 +29,15 @@ impl Scanner<'_> {
         }
         // A lowercase letter after the name (`~sa`, `~Ab`) makes no valid
         // name, which Elixir reports at the `~`.
+        // Elixir's token is `~`, the name and the whole rest of the input.
         if self.peek(0).is_some_and(|c| c.is_ascii_lowercase()) {
-            return syntax("an invalid sigil name", line, column);
+            let rest: String = self.chars[self.position..].iter().collect();
+            return error_with(
+                crate::lexer::messages::SIGIL_NAME,
+                &format!("~{name}{rest}"),
+                line,
+                column,
+            );
         }
         // At the end of the input Elixir drops the incomplete sigil: the
         // tokens end before it.
@@ -62,13 +69,37 @@ impl Scanner<'_> {
             Some('{') => '}',
             Some('<') => '>',
             Some(c @ ('/' | '|' | '"' | '\'')) => c,
-            _ => return syntax("an invalid sigil delimiter", line, column),
+            Some(c) => {
+                // Elixir names the character at its own column and places the
+                // error at the `~`.
+                let at = column + 1 + name.chars().count();
+                return error_with(
+                    crate::lexer::messages::SIGIL_DELIMITER,
+                    &crate::lexer::messages::sigil_delimiter(c, at),
+                    line,
+                    column,
+                );
+            }
+            None => return syntax("an invalid sigil delimiter", line, column),
         };
+        // Elixir names a sigil by `~`, the first letter of its name and
+        // its opening delimiter.
+        let opened = Opened::new(
+            open.unwrap_or(close),
+            close,
+            format!(
+                "sigil ~{}{}",
+                name.chars().next().unwrap_or_default(),
+                open.unwrap_or(close)
+            ),
+            open_line,
+            open_column,
+        );
         let mut text = String::new();
         let mut parts = Vec::new();
         loop {
             match self.peek(0) {
-                None => return syntax("an unterminated sigil", open_line, open_column),
+                None => return opened.unterminated(self.line, self.column),
                 Some(c) if c == close => {
                     self.advance();
                     break;
@@ -81,14 +112,14 @@ impl Scanner<'_> {
                             text.push('\\');
                             text.push(c);
                         }
-                        None => return syntax("an unterminated sigil", open_line, open_column),
+                        None => return opened.unterminated(self.line, self.column),
                     }
                 }
                 Some('#') if interpolate && self.peek(1) == Some('{') => {
                     if !text.is_empty() {
                         parts.push(Part::Text(std::mem::take(&mut text).into_bytes()));
                     }
-                    parts.push(self.interpolation(open_line, open_column)?);
+                    parts.push(self.interpolation(&opened)?);
                 }
                 Some(_) => self.text_cluster(&mut text),
             }

@@ -28,6 +28,12 @@
 //! no longer placed, `--write-placed FILE` writes the placed files, and
 //! `--placed-at-least N` fails when fewer than N inputs are placed.
 //!
+//! An input is worded when both reject it and the parser's syntax error is
+//! Elixir's whole `{meta, message, token}`. `--worded FILE` fails when a file
+//! it lists is no longer worded, `--write-worded FILE` writes the worded
+//! files, and `--worded-at-least N` fails when fewer than N inputs are
+//! worded.
+//!
 //! It prints how many of the inputs Elixir accepts, the only ones whose
 //! trees are compared (the rest test rejection), and `--accepted-at-least N`
 //! fails when fewer than N are, so that inputs drifting toward invalid code
@@ -62,6 +68,9 @@ struct Arguments {
     placed: Option<String>,
     write_placed: Option<String>,
     placed_at_least: usize,
+    worded: Option<String>,
+    write_worded: Option<String>,
+    worded_at_least: usize,
     accepted_at_least: usize,
     context: Option<usize>,
     list_unsupported: bool,
@@ -75,6 +84,7 @@ fn arguments() -> Result<Arguments, String> {
     let mut args = std::env::args().skip(1);
     let (mut frames, mut set, mut matching, mut write_matching) = (None, None, None, None);
     let (mut placed, mut write_placed, mut placed_at_least) = (None, None, 0);
+    let (mut worded, mut write_worded, mut worded_at_least) = (None, None, 0);
     let mut accepted_at_least = 0;
     let mut context = None;
     let mut list_unsupported = false;
@@ -91,6 +101,14 @@ fn arguments() -> Result<Arguments, String> {
             "--write-matching" => write_matching = Some(value()?),
             "--placed" => placed = Some(value()?),
             "--write-placed" => write_placed = Some(value()?),
+            "--worded" => worded = Some(value()?),
+            "--write-worded" => write_worded = Some(value()?),
+            "--worded-at-least" => {
+                let text = value()?;
+                worded_at_least = text
+                    .parse()
+                    .map_err(|_| format!("--worded-at-least needs a number, got {text}"))?;
+            }
             "--placed-at-least" => {
                 let text = value()?;
                 placed_at_least = text
@@ -141,6 +159,9 @@ fn arguments() -> Result<Arguments, String> {
         placed,
         write_placed,
         placed_at_least,
+        worded,
+        write_worded,
+        worded_at_least,
         accepted_at_least,
         context,
         list_unsupported,
@@ -222,6 +243,8 @@ fn run() -> Result<bool, String> {
     // Syntax errors whose whole reason is Elixir's, and for the others the
     // form of Elixir's message: how many, and the first example.
     let mut same_message = 0usize;
+    // The names of the inputs worded: both reject, with Elixir's whole error.
+    let mut worded = BTreeSet::new();
     let mut message_forms: BTreeMap<String, (usize, String)> = BTreeMap::new();
     // Files Elixir parses that the parser reports as unsupported.
     let mut unparsed = Vec::new();
@@ -310,6 +333,7 @@ fn run() -> Result<bool, String> {
                 rejected += 1;
                 if reason.to_term() == expected {
                     same_message += 1;
+                    worded.insert(frame.name.clone());
                 } else if args.messages {
                     let entry = message_forms.entry(message_form(&expected)).or_insert((
                         0,
@@ -432,6 +456,24 @@ fn run() -> Result<bool, String> {
             }
         }
     }
+    if let Some(list) = &args.worded {
+        let text = std::fs::read_to_string(list).map_err(|error| format!("{list}: {error}"))?;
+        for name in text.lines().filter(|line| !line.is_empty()) {
+            if !worded.contains(name) {
+                eprintln!(
+                    "MISWORDED {name}: listed as worded, no longer rejected with Elixir's whole error"
+                );
+                ok = false;
+            }
+        }
+    }
+    if same_message < args.worded_at_least {
+        eprintln!(
+            "MISWORDED: {same_message} inputs worded, fewer than the {} required",
+            args.worded_at_least
+        );
+        ok = false;
+    }
     if same_place < args.placed_at_least {
         eprintln!(
             "MISPLACED: {same_place} inputs placed, fewer than the {} required",
@@ -452,6 +494,10 @@ fn run() -> Result<bool, String> {
     }
     if let Some(path) = &args.write_placed {
         let text: String = placed.iter().map(|name| format!("{name}\n")).collect();
+        std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
+    }
+    if let Some(path) = &args.write_worded {
+        let text: String = worded.iter().map(|name| format!("{name}\n")).collect();
         std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
     }
     if let Some(path) = &args.write_matching {

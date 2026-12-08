@@ -2,7 +2,7 @@
 //! (`0b`) integers of any size, with `_` between digits, and floats, which
 //! need digits on both sides of the point and may have an exponent.
 
-use super::{Scanner, syntax};
+use super::{Scanner, error_with};
 use crate::lexer::Kind;
 use crate::parse::ParseError;
 use crate::term::Integer;
@@ -61,24 +61,29 @@ impl Scanner<'_> {
                 text.push(self.advance().expect("a character of the number"));
             }
         }
+        let digits = text.replace('_', "");
+        // A second exponent (`1.0e5e3`) or a value out of range
+        // (`1.8e308`) is not a float, which Elixir finds first.
+        let value = match float {
+            true => match digits.parse::<f64>() {
+                Ok(value) if value.is_finite() => Some(value),
+                _ => return error_with(crate::lexer::messages::INVALID_FLOAT, &text, line, column),
+            },
+            false => None,
+        };
         // An ASCII letter or `_` right after the number is an error at its
         // start (`1a`, `1_`, `1.5e`, `0x`).
-        if self
+        if let Some(next) = self
             .peek(0)
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            .filter(|&c| c.is_ascii_alphabetic() || c == '_')
         {
-            return syntax("a letter or `_` right after a number", line, column);
+            let message = crate::lexer::messages::after_number(next, &text);
+            return error_with(&message, &next.to_string(), line, column);
         }
-        let digits = text.replace('_', "");
-        if !float {
-            return Ok(Kind::Integer(in_base(&digits, 10)));
-        }
-        // A second exponent (`1.0e5e3`) or a value out of range
-        // (`1.8e308`) is not a float.
-        match digits.parse::<f64>() {
-            Ok(value) if value.is_finite() => Ok(Kind::Float(value)),
-            _ => syntax("an invalid float", line, column),
-        }
+        Ok(match value {
+            Some(value) => Kind::Float(value),
+            None => Kind::Integer(in_base(&digits, 10)),
+        })
     }
 }
 

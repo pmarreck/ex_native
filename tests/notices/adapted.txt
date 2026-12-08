@@ -22,6 +22,9 @@ crates/exnative-cli/src/runtime/list_myers.rs elixir:lib/elixir/lib/list.ex
 crates/exnative-cli/src/runtime/list_myers_nested.rs elixir:lib/elixir/lib/list.ex
 crates/exnative-syntax/src/lexer/suggestion.rs elixir:lib/elixir/unicode/security.ex
 crates/exnative-syntax/src/lexer/suggestion.rs elixir:lib/elixir/src/elixir_tokenizer.erl
+crates/exnative-syntax/src/lexer/messages.rs elixir:lib/elixir/src/elixir_tokenizer.erl
+crates/exnative-syntax/src/lexer/messages.rs elixir:lib/elixir/src/elixir_interpolation.erl
+crates/exnative-syntax/src/lexer/messages.rs elixir:lib/elixir/unicode/tokenizer.ex
 crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/parsetools/include/yeccpre.hrl
 crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/stdlib/src/io_lib.erl
 crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/stdlib/src/io_lib_pretty.erl

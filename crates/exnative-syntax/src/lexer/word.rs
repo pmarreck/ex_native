@@ -42,9 +42,10 @@ pub struct Word {
 pub enum WordError {
     /// The first character starts no word.
     Empty,
-    /// The character at this offset starts or continues no word, where Elixir
-    /// reports an unexpected token.
-    Unexpected(usize),
+    /// The character at `offset` starts or continues no word, where Elixir
+    /// reports an unexpected token; `wrong` holds the word read so far and
+    /// that character, as Elixir's tokenizer holds them.
+    Unexpected { offset: usize, wrong: Vec<char> },
     /// Characters of different scripts that no `_` separates: the word, in
     /// NFC as Elixir names it.
     MixedScript(String),
@@ -82,7 +83,7 @@ pub fn starts(c: char) -> bool {
 
 /// The scriptset Elixir gives a character inside a word, when checking that
 /// each `_`-separated chunk keeps to one script.
-fn scriptset(c: char) -> u128 {
+pub(super) fn scriptset(c: char) -> u128 {
     if c.is_ascii_alphabetic() {
         LATIN
     } else if c == '_' || c.is_ascii_digit() {
@@ -161,7 +162,14 @@ pub fn word(chars: &[char]) -> Result<Word, WordError> {
                         length += 1;
                         continue;
                     }
-                    (None, None) => return Err(WordError::Unexpected(length)),
+                    (None, None) => {
+                        let mut wrong: Vec<char> = name.chars().collect();
+                        wrong.push(c);
+                        return Err(WordError::Unexpected {
+                            offset: length,
+                            wrong,
+                        });
+                    }
                 }
             }
         }
@@ -226,7 +234,13 @@ mod tests {
     fn rejects_what_string_tokenizer_rejects() {
         assert_eq!(read("1a"), Err(WordError::Empty));
         // A character that continues no word, right after one.
-        assert_eq!(read("a\u{2192}b"), Err(WordError::Unexpected(1)));
+        assert_eq!(
+            read("a\u{2192}b"),
+            Err(WordError::Unexpected {
+                offset: 1,
+                wrong: vec!['a', '\u{2192}']
+            })
+        );
         // Latin and Cyrillic in one chunk mix scripts; across `_` they may.
         assert_eq!(
             read("a\u{430}"),

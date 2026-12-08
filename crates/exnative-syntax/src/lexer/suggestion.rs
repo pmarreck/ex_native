@@ -35,13 +35,50 @@ const _: () = assert!(same(
 /// Whether Elixir finds a simpler spelling of `wrong`, a mixed-script word
 /// in NFC as Elixir names it.
 pub(super) fn has_suggestion(wrong: &[char]) -> bool {
-    if word::word(&nfc::nfkc(wrong)).is_ok() {
-        return true;
+    suggestion(wrong).is_some()
+}
+
+/// Elixir's suggestion for `wrong` (`suggest_simpler_unexpected_token_in_error/4`):
+/// its NFKC, when a word reads from it, or its confusable skeleton, when
+/// a word other than `wrong` reads from it, as the text Elixir writes.
+pub(super) fn suggestion(wrong: &[char]) -> Option<String> {
+    let nfkc = nfc::nfkc(wrong);
+    if word::word(&nfkc).is_ok() {
+        return Some(suggest_change(
+            "Elixir expects unquoted Unicode atoms, variables, and calls to use allowed codepoints and to be in NFC form.",
+            wrong,
+            "You could write the above in a compatible format that is accepted by Elixir:",
+            &nfkc,
+        ));
     }
-    match word::word(&skeleton(wrong)) {
-        Ok(simpler) => !simpler.name.chars().eq(wrong.iter().copied()),
-        Err(_) => false,
-    }
+    let simpler: Vec<char> = word::word(&skeleton(wrong)).ok()?.name.chars().collect();
+    (simpler != wrong).then(|| {
+        suggest_change(
+            "Codepoint failed identifier tokenization, but a simpler form was found.",
+            wrong,
+            "You could write the above in a similar way that is accepted by Elixir:",
+            &simpler,
+        )
+    })
+}
+
+/// `suggest_change/5`: the form Elixir got and the one it suggests, each
+/// with its code points.
+fn suggest_change(intro: &str, wrong: &[char], hint: &str, hinted: &[char]) -> String {
+    let points = |chars: &[char]| -> String {
+        chars
+            .iter()
+            .map(|&c| format!(" 0x{:05X}", u32::from(c)))
+            .collect()
+    };
+    let text = |chars: &[char]| chars.iter().collect::<String>();
+    format!(
+        "{intro}\n\nGot:\n\n    \"{}\" (code points{})\n\nHint: {hint}\n\n    \"{}\" (code points{})\n\nSee https://hexdocs.pm/elixir/unicode-syntax.html for more information.",
+        text(wrong),
+        points(wrong),
+        text(hinted),
+        points(hinted)
+    )
 }
 
 /// The confusable skeleton of `chars` as Elixir computes it: NFD, then each

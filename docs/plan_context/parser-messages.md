@@ -18,6 +18,10 @@ recording.
 
 1. **The tokenizer.** Each error site in `elixir_tokenizer.erl` builds its
    location, message and token. `format_error/1` converts them to binaries.
+   Strings bring the errors of `elixir_interpolation.erl` (escapes,
+   forbidden characters, missing terminators), and identifiers those of
+   String.Tokenizer (`lib/elixir/unicode/tokenizer.ex`), such as the
+   breakdown of a mixed-script identifier by script.
 2. **The grammar's own errors.** The Erlang code of `elixir_parser.yrl`
    calls `return_error/2` with Elixir's messages, such as "unexpected
    comma. Parentheses are required to solve ambiguity in nested calls."
@@ -58,6 +62,19 @@ floor records.
    `return_error_with_meta/3` messages and tokens as Elixir writes them,
    and the tokenizer's `invalid_do_error/1` for `do:`. No grammar error in
    the corpus differs; 109 of the 222 rejections match whole.
-4. Reproduce the tokenizer's messages and missing-terminator metadata.
-5. Enforce the floors and move the PLAN item to done once every corpus
-   file and enumerated input matches.
+4. Done: the tokenizer reports each error with Elixir's message, token
+   and metadata: the missing terminators' delimiters and end, the
+   mismatched delimiters' eight keys, and the hints Elixir draws from
+   indentation for an `end` or a `do` that lacks its pair. The wording
+   lives in `lexer/messages.rs`, adapted from the three Elixir files above
+   under their Apache 2.0 notice; the tokenizer itself, which decides
+   which error applies and where, stays ExNative's own code. The
+   upstreamNotices check fails when a Rust file holds a phrase of those
+   files' string literals without being listed as adapted from it. Every
+   corpus rejection now matches whole: 228 of 228 in both option sets.
+5. Enforce the floors: done for the corpus, whose rejections
+   parserComparison requires to stay worded
+   (`tests/parser/worded-SET.txt`, parser-compare `--worded`). Next, the
+   enumeration and derived runs, held with `--worded-at-least` to the
+   counts their next verification measures, then the PLAN item moves to
+   done once every enumerated input matches too (floats aside, step 2).
