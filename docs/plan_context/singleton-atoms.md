@@ -135,3 +135,31 @@ Steps 1 to 4 change nothing while nothing builds a set, and land first,
 each program's emitted Rust byte-identical. Step 6 is the switch; its
 control is again byte-identical Rust for every program the flake builds,
 with unit tests on the lattice.
+
+### The emission boundary: owner question (2026-12-08)
+
+Step 3 above is larger than it reads. The emitter compares types for
+equality throughout: `coerce` (emit.rs) returns the value when source and
+destination are equal and otherwise injects it into a union that must hold
+the source, or panics. A `Type::Atom` with a set and one without would reach
+it as unequal types. Two ways to keep sets out of the emitted code:
+
+- **A (recommended): erase at the boundary.** Before emission, one pass maps
+  every type in the program to its erased form: atom sets to any atom and
+  each shape to its erased layout, renumbered in first-occurrence order. It
+  is an exhaustive match over the IR's expression kinds (about 310 variants
+  in `ExprKind`, with about 395 type fields) and the shape table, so a new
+  variant fails to compile until the pass handles it. The emitter is
+  unchanged and sees exactly today's types. Inside the analysis, the type
+  comparisons stage 1 counted (about 740) still need the audit step 2
+  describes. Estimated at 1,500 lines, split into modules.
+- **B: refinements beside the types.** Keep `Type::Atom` without sets in
+  the IR and record atom sets in a side table the analysis consults, keyed
+  by binding and by shape field, generalizing `known_atoms.rs`. No IR or
+  emitter change, but following a set through a function's return needs a
+  second lattice beside the return-type inference, and every consumer must
+  remember to look the refinement up.
+
+A keeps one lattice and lets the compiler enforce completeness; B is
+smaller to start but spreads a second source of truth. Implementation
+waits for the owner's choice, since either is days of work to redo.
