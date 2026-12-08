@@ -7,6 +7,11 @@ the platform C library or Rust's standard float methods for these
 functions, because those reach the host's libm and its last-bit rounding
 differs between glibc, musl, and other platforms.
 
+[Decision 0014](0014-correctly-rounded-math.md) amends this: the
+transcendental functions are being translated into Rust from CORE-MATH to
+return correctly rounded results, and amd64 programs target x86-64-v3. The
+`libm` crate stays in use until the translation lands.
+
 Stock OTP calls the platform math library, so the same Elixir program can
 print different floats on different systems. ExNative deliberately does
 not reproduce that dependence: a native program's results are the same

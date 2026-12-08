@@ -61,7 +61,9 @@ is replaced:
   parser tests are a specification too. The parser's automaton may be
   derived mechanically from the productions and precedence table of
   Elixir's grammar, which are a specification and not code
-  ([decision 0013](0013-grammar-derived-parser-tables.md)).
+  ([decision 0013](0013-grammar-derived-parser-tables.md)). The parser's
+  grammar actions came out as adaptations of the grammar's Erlang code and
+  carry Elixir's license notices (decision 0013, Adapted code).
 - **Dead code stays out.** Reachability decides what is compiled, as now,
   so a program carries only the library code it can call.
 - **Shared libraries were considered and rejected.** A prebuilt
