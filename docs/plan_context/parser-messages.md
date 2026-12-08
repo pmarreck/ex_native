@@ -50,14 +50,19 @@ floor records.
    (`errors::SyntaxError`), with a readable `Display`, and parser-compare
    counts the errors whose whole term is Elixir's; `--messages` ranks the
    forms that differ.
-2. Done but for floats: `lalr/erl_print.rs` adapts `yecctoken2string/1`
-   and the `io_lib` writing and `io_lib_pretty` layout `~tp` uses. Every
-   "syntax error before:" error in the corpus matches (69 of 222). The
-   parserTokenText check compares the printer with OTP on every token
-   Elixir's tokenizer produces for the corpus and on layout edge cases:
-   2,050,493 terms, none differing. Floats, which a float literal's token
-   holds in its location, wait on an owner decision about adapting OTP's
-   `to_chars.h`; the 1,460 terms holding one are skipped and counted.
+2. Done: `lalr/erl_print.rs` adapts `yecctoken2string/1` and the
+   `io_lib` writing and `io_lib_pretty` layout `~tp` uses, and its float
+   writer (`lalr/erl_print/float/`) adapts OTP's Ryu `d2s.c` and the STL
+   `to_chars.h` it includes, under their licenses (owner policy: carry
+   the license of any code we adapt). OTP documents the choice of
+   notation, but where a float lies exactly between two shortest
+   candidates its output follows Ryu's own tie detection, which only the
+   code shows. The parserTokenText check compares the printer with OTP
+   on every token Elixir's tokenizer produces for the corpus and on edge
+   cases, among them random doubles, powers of two, ties in both
+   notations and every path through Ryu's rounding: 2,098,662 terms,
+   47,724 of them holding floats, none differing. It also regenerates the
+   Ryu tables from pinned OTP and fails when they differ.
 3. Done: `lalr/messages.rs` holds the grammar's `return_error/3` and
    `return_error_with_meta/3` messages and tokens as Elixir writes them,
    and the tokenizer's `invalid_do_error/1` for `do:`. No grammar error in

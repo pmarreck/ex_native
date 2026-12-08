@@ -40,7 +40,7 @@ fn before(location: &Term, token: Option<&Term>) -> Failure {
         Some(Some(text)) => text,
         Some(None) => {
             return ParseError::Unsupported(format!(
-                "the text of a token holding a float or a map at {}",
+                "the text of a token holding a map at {}",
                 location_text(location)
             ));
         }

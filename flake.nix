@@ -7648,6 +7648,8 @@
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./tests/notices ./crates/exnative-syntax/src ./crates/exnative-lalr/src
+            # The license texts the SPDX lines name.
+            ./LICENSE ./LICENSES
             # The runtime files tests/notices/adapted.txt lists; one listed
             # but left out here fails the check as missing.
             ./crates/exnative-cli/src/runtime/list_myers.rs
@@ -7765,9 +7767,17 @@
       # and terms at the edges of the layout. Terms holding floats are
       # counted and skipped until the parser writes floats.
       parserTokenText = pkgs.runCommand "exnative-parser-token-text" {
-        nativeBuildInputs = [ elixir beam.erlang parserSyntax ];
+        nativeBuildInputs = [ elixir beam.erlang parserSyntax pkgs.luajit ];
         LANG = "C.UTF-8";
       } ''
+        # The float writer's Ryu tables are pinned OTP's, as generated.
+        luajit ${./crates/exnative-syntax/tools/gen-ryu-tables.lua} \
+          ${beam.erlang.src}/erts/emulator/ryu ryu-table.rs
+        if ! cmp -s ryu-table.rs ${./crates/exnative-syntax/src/lalr/erl_print/float/table.rs}; then
+          diff -u ${./crates/exnative-syntax/src/lalr/erl_print/float/table.rs} ryu-table.rs | head -20 >&2 || true
+          echo "parser token text: float/table.rs differs from what gen-ryu-tables.lua writes for pinned OTP" >&2
+          exit 1
+        fi
         elixir ${./tests/parser/token_text.exs} vectors.bin \
           elixir=${elixir.src}/lib \
           frontend=${parserCorpusFrontend} \

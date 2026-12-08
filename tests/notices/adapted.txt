@@ -8,6 +8,10 @@
 # SnippetBegin, with SPDX-SnippetCopyrightText for the copyright. A file
 # adapted from several upstream files is listed once for each, and opens
 # with notice lines that begin with each one's.
+# An upstream file with no SPDX lines of its own (OTP's Ryu sources) gives
+# its plain "Copyright YEAR NAME" lines as copyright and takes its license from
+# the entry for it in the vendor.info beside it; SPDX-CopyrightText lines are
+# written as SPDX-FileCopyrightText.
 # tests/notices/check.sh checks this list in the upstreamNotices check.
 crates/exnative-syntax/src/lalr/actions.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/build.rs elixir:lib/elixir/src/elixir_parser.yrl
@@ -29,3 +33,9 @@ crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/parsetools/include/yeccpre.
 crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/stdlib/src/io_lib.erl
 crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/stdlib/src/io_lib_pretty.erl
 crates/exnative-syntax/src/lalr/erl_print/layout.rs otp:lib/stdlib/src/io_lib_pretty.erl
+crates/exnative-syntax/src/lalr/erl_print/float/d2s.rs otp:erts/emulator/ryu/d2s.c
+crates/exnative-syntax/src/lalr/erl_print/float/d2s.rs otp:erts/emulator/ryu/d2s_intrinsics.h
+crates/exnative-syntax/src/lalr/erl_print/float/d2s.rs otp:erts/emulator/ryu/common.h
+crates/exnative-syntax/src/lalr/erl_print/float/to_chars.rs otp:erts/emulator/ryu/to_chars.h
+crates/exnative-syntax/src/lalr/erl_print/float/table.rs otp:erts/emulator/ryu/d2s_full_table.h
+crates/exnative-syntax/src/lalr/erl_print/float/table.rs otp:erts/emulator/ryu/digit_table.h

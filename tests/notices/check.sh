@@ -25,7 +25,9 @@
 #   literal of elixir_tokenizer.erl, elixir_interpolation.erl or
 #   unicode/tokenizer.ex) and is not listed as adapted from that file;
 # - a Rust file in either crate declares an SPDX-License-Identifier in a
-#   comment and is not listed.
+#   comment and is not listed;
+# - a license or exception that an SPDX-License-Identifier names has no text
+#   in LICENSES/<id>.txt (or, for MIT, the root LICENSE).
 set -euo pipefail
 src=$1 elixir=$2 otp=$3
 manifest=$src/tests/notices/adapted.txt
@@ -42,13 +44,35 @@ fail() {
 
 # The notice of an upstream file as a Rust comment: the SPDX lines of its
 # opening comments, and OTP's "Copyright ... All Rights Reserved." line as
-# SPDX-FileCopyrightText.
+# SPDX-FileCopyrightText. Two other forms are read as well: SPDX-CopyrightText
+# lines (OTP's to_chars.h) are written as SPDX-FileCopyrightText, and a file
+# with no SPDX-License-Identifier of its own, such as OTP's Ryu sources whose
+# plain "// Copyright 2018 Ulf Adams" lines are its copyright, takes its
+# license from the licenseDeclared of the entry for it in the vendor.info
+# beside it (written first, before the copyright lines).
 notice() {
+    local vendor
+    vendor=$(dirname "$1")/vendor.info
+    if ! grep -q 'SPDX-License-Identifier:' "$1" && [[ -f $vendor ]]; then
+        awk -v base="$(basename "$1")" '
+            /"licenseDeclared"/ {
+                license = $0
+                sub(/^[^:]*:[[:space:]]*"/, "", license)
+                sub(/",?[[:space:]]*$/, "", license)
+            }
+            index($0, "/" base "\"") { print "// SPDX-License-Identifier: " license; exit }
+        ' "$vendor"
+    fi
     awk '
         /^[[:space:]]*$/ { next }
         !/^[[:space:]]*(%|#|\/\/)/ { exit }
-        /SPDX-(License-Identifier|FileCopyrightText):/ {
-            print "// " substr($0, index($0, "SPDX-")); next
+        /SPDX-(License-Identifier|FileCopyrightText|CopyrightText):/ {
+            line = substr($0, index($0, "SPDX-"))
+            sub(/^SPDX-CopyrightText:/, "SPDX-FileCopyrightText:", line)
+            print "// " line; next
+        }
+        /^\/\/[[:space:]]*Copyright [0-9][0-9][0-9][0-9] / {
+            print "// SPDX-FileCopyrightText: " substr($0, index($0, "Copyright")); next
         }
         /Copyright .*All Rights Reserved/ {
             print "// SPDX-FileCopyrightText: " substr($0, index($0, "Copyright"))
@@ -219,13 +243,32 @@ while IFS= read -r file; do
         fail "$path: declares an SPDX-License-Identifier but is not listed in tests/notices/adapted.txt"
 done < <(grep -rlE --include='*.rs' '^[[:space:]]*// SPDX-License-Identifier:' "${scanned[@]}" || true)
 
+# Every license and exception an SPDX-License-Identifier names, in the
+# scanned crates or a listed file, has its text.
+licenses_named=0
+while IFS= read -r id; do
+    licenses_named=$((licenses_named + 1))
+    if [[ $id == MIT ]]; then
+        [[ -s $src/LICENSE ]] || fail "MIT is named in an SPDX-License-Identifier, but LICENSE is missing"
+    elif [[ ! -s $src/LICENSES/$id.txt ]]; then
+        fail "$id is named in an SPDX-License-Identifier, but LICENSES/$id.txt is missing"
+    fi
+done < <({
+    grep -rhE --include='*.rs' '^[[:space:]]*// SPDX-License-Identifier:' "${scanned[@]}" || true
+    for path in "${!upstream_of[@]}"; do
+        grep -hE '^[[:space:]]*// SPDX-License-Identifier:' "$src/$path" || true
+    done
+} | sed -E 's/.*SPDX-License-Identifier:[[:space:]]*//' | tr ' ()' '\n\n\n' |
+    grep -vE '^(AND|OR|WITH)?$' | sort -u)
+
 # Matches that a broken pattern would lose: today's adapted code has both.
 ((helper_hits > 0)) || fail "found no function named after the grammar's Erlang code, where the adapted files have many"
 ((yecc_hits > 0)) || fail "found no citation of yecc.erl's functions, where table.rs has two"
+((licenses_named > 0)) || fail "found no license named in an SPDX-License-Identifier, where the adapted files name several"
 
 
 if ((failures > 0)); then
     exit 1
 fi
-printf 'upstream notices: %d adapted files keep the notices of their %d upstream files; %d functions named after the Erlang code of Elixir'"'"'s grammar, %d citations of yecc.erl'"'"'s functions and the wording of Elixir'"'"'s tokenizer in %d files are in code marked as adapted\n' \
-    "${#upstream_of[@]}" "$entries" "$helper_hits" "$yecc_hits" "$phrase_hits"
+printf 'upstream notices: %d adapted files keep the notices of their %d upstream files; %d functions named after the Erlang code of Elixir'"'"'s grammar, %d citations of yecc.erl'"'"'s functions and the wording of Elixir'"'"'s tokenizer in %d files are in code marked as adapted; the %d licenses they name have their texts\n' \
+    "${#upstream_of[@]}" "$entries" "$helper_hits" "$yecc_hits" "$phrase_hits" "$licenses_named"

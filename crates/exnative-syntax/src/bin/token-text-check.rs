@@ -6,9 +6,9 @@
 //!
 //!   token-text-check VECTORS
 //!
-//! Terms holding a float are skipped, and counted: the parser does not
-//! write floats yet (see `erl_print.rs`). It fails when any other text
-//! differs, or when there are no records.
+//! It counts the terms holding a float, whose text follows OTP's
+//! `float_to_list(F, [short])`. It fails when any text differs, when there
+//! are no records, or when none holds a float.
 
 use exnative_syntax::term::Term;
 use exnative_syntax::{erl_text, etf};
@@ -42,7 +42,6 @@ fn run(path: &str) -> Result<bool, String> {
             etf::decode(term).map_err(|error| format!("a term that does not decode: {error:?}"))?;
         if holds_float(&term) {
             floats += 1;
-            continue;
         }
         cases += 1;
         let actual = erl_text(&term);
@@ -54,9 +53,9 @@ fn run(path: &str) -> Result<bool, String> {
         }
     }
     println!(
-        "{cases} terms: {failures} differ from io_lib:format(\"~tp\"); {floats} holding floats skipped"
+        "{cases} terms, {floats} of them holding floats: {failures} differ from io_lib:format(\"~tp\")"
     );
-    Ok(cases > 0 && failures == 0)
+    Ok(cases > 0 && floats > 0 && failures == 0)
 }
 
 fn holds_float(term: &Term) -> bool {

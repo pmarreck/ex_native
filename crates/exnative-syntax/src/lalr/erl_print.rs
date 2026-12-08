@@ -16,13 +16,14 @@
 //!
 //! The terms Elixir's tokens hold are atoms, integers, floats (a float
 //! literal's token holds its value), binaries, lists and tuples. Floats are
-//! not written yet: `float_to_list/2`'s choice of notation comes from OTP's
-//! erts/emulator/ryu/to_chars.h, whose license awaits an owner decision.
-//! A float, or a map, which no token holds, makes `print` return `None`.
+//! written by `float.rs`, which is OTP's Ryu (`d2s_buffered_n`) adapted into
+//! Rust, so they read exactly as OTP's do. A map, which no token
+//! holds, makes `print` return `None`.
 
 use crate::term::{Integer, Term};
 use layout::{cind, pp};
 
+mod float;
 mod layout;
 
 /// yecc's text for `token`, as `yecctoken2string/1` writes it (the
@@ -42,8 +43,9 @@ pub(super) fn token_text(token: &Term) -> Option<String> {
                 // The other clauses fail on these values, and yecc then
                 // prints the whole token.
                 ("atom" | "reserved_symbol" | "integer" | "char" | "string", _) => {}
-                // A float (see above), and `~s` of a variable name, a
-                // category Elixir never emits.
+                // `io_lib:write/1` of a float; another value there, and
+                // `~s` of a variable name, are categories Elixir never emits.
+                ("float", Term::Float(f)) => return Some(float::short(*f)),
                 ("float" | "var", _) => return None,
                 _ => return print(value),
             },
@@ -154,7 +156,8 @@ fn layout(term: &Term) -> Option<Node> {
         Term::Binary(bytes) if bytes.is_empty() => flat("<<>>".to_owned()),
         Term::Binary(bytes) => binary(bytes, None),
         Term::BitBinary { bytes, bits } => binary(bytes, Some(*bits)),
-        Term::Float(_) | Term::Map(_) => return None,
+        Term::Float(f) => flat(float::short(*f)),
+        Term::Map(_) => return None,
     })
 }
 

@@ -299,6 +299,11 @@ file not marked as adapted.
 `crates/exnative-syntax/src/lalr/erl_print.rs` and its `layout.rs`, which write the token a
 syntax error names as yecc and `io_lib` do, adapt OTP's `yeccpre.hrl`,
 `io_lib.erl` and `io_lib_pretty.erl` and keep OTP's Apache 2.0 notice.
+Their float writer, in `crates/exnative-syntax/src/lalr/erl_print/float/`,
+adapts OTP's Ryu (`d2s.c` and its tables, Apache 2.0 or Boost) and the
+`to_chars.h` from Microsoft's STL that `d2s.c` includes (Apache 2.0 with
+the LLVM exception, and Boost), keeping each file's notices;
+[LICENSES](LICENSES) holds the three texts.
 [tests/notices/adapted.txt](tests/notices/adapted.txt) lists the adapted
 source files, and a check holds their notices. The packaged toolchains and
 application dependencies carry their own notices.

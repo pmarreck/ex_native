@@ -83,10 +83,16 @@ Unicode 17.0 release source and its database readme.
   holds the wording of the tokenizer's errors from `elixir_tokenizer.erl`,
   `elixir_interpolation.erl` and `unicode/tokenizer.ex`. The
   parser writes the token a syntax error names as yecc's `yeccpre.hrl`
-  and OTP's `io_lib.erl` and `io_lib_pretty.erl` do.
-  These files and functions keep the upstream Apache-2.0 notices in the
+  and OTP's `io_lib.erl` and `io_lib_pretty.erl` do. It writes floats
+  in such a token with a port of OTP's Ryu shortest-digits writer:
+  `d2s.c`, under Apache-2.0 or BSL-1.0, and the Microsoft STL
+  `to_chars.h` it includes, under Apache-2.0 WITH LLVM-exception AND
+  BSL-1.0.
+  These files and functions keep their upstream notices in the
   source, as [the list of adapted files](../tests/notices/adapted.txt)
-  records and the `upstreamNotices` check verifies.
+  records and the `upstreamNotices` check verifies. The texts of the
+  licenses those notices name are in [LICENSES](../LICENSES/) and
+  [LICENSE](../LICENSE), which the same check requires.
   The native case tables are generated from Elixir's Unicode 17.0 casing
   implementation. The atom inspection tables come from the Unicode 17.0
   identifier and script properties in the same source distribution. The
