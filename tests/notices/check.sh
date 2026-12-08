@@ -9,8 +9,11 @@
 # OTP_SRC are the pinned upstream source trees.
 #
 # It fails when
-# - a listed file, or the snippet of a listed file, does not open with the
-#   upstream file's notice lines;
+# - a listed file does not open with a block of SPDX lines that holds the
+#   notice lines of each of its upstream files, or a listed snippet does not
+#   open with its upstream's;
+# - an upstream file's notice has no license line, or no copyright line
+#   although the file has SPDX lines of its own or a copyright-like line;
 # - a listed snippet function is outside its snippet;
 # - a function in crates/exnative-syntax/src has the name of a function in
 #   the Erlang code of Elixir's grammar, outside the files listed as adapted
@@ -42,28 +45,41 @@ fail() {
     failures=$((failures + 1))
 }
 
+# The concluded_license of the first curation in pinned Elixir's .ort.yml
+# whose path pattern matches $1, a path in the Elixir source: in a pattern,
+# ** matches across directories, and * and ? within one.
+curated_license() {
+    local pattern license regex
+    while IFS=$'\t' read -r pattern license; do
+        regex=$(sed -e 's/[.+^$(){}|[\]/\\&/g' -e 's/\*\*/\x01/g' -e 's/\*/[^\/]*/g' \
+            -e 's/?/[^\/]/g' -e 's/\x01/.*/g' <<<"$pattern")
+        if [[ $1 =~ ^$regex$ ]]; then
+            printf '%s\n' "$license"
+            return
+        fi
+    done < <(awk '
+        /^[[:space:]]*- path:/ { path = $0; sub(/^[^"]*"/, "", path); sub(/".*$/, "", path) }
+        /^[[:space:]]*concluded_license:/ && path != "" {
+            license = $0; sub(/^[^"]*"/, "", license); sub(/".*$/, "", license)
+            print path "\t" license; path = ""
+        }' "$elixir/.ort.yml")
+}
+
 # The notice of an upstream file as a Rust comment: the SPDX lines of its
 # opening comments, and OTP's "Copyright ... All Rights Reserved." line as
-# SPDX-FileCopyrightText. Two other forms are read as well: SPDX-CopyrightText
-# lines (OTP's to_chars.h) are written as SPDX-FileCopyrightText, and a file
-# with no SPDX-License-Identifier of its own, such as OTP's Ryu sources whose
-# plain "// Copyright 2018 Ulf Adams" lines are its copyright, takes its
-# license from the licenseDeclared of the entry for it in the vendor.info
-# beside it (written first, before the copyright lines).
+# SPDX-FileCopyrightText. Other forms are read as well: SPDX-CopyrightText
+# lines (OTP's to_chars.h) are written as SPDX-FileCopyrightText, and so are
+# plain "// Copyright 2018 Ulf Adams" lines (OTP's Ryu sources) and the
+# "# © 2024 Unicode®, Inc." lines of Unicode data files. A file with no
+# SPDX-License-Identifier of its own takes its license, written first, from
+# the licenseDeclared of the entry for it in the vendor.info beside it (OTP's
+# Ryu sources and Unicode data), or else from pinned Elixir's ORT curations
+# (its Unicode data). Such a file with no copyright line of its own takes the
+# copyrightText of its vendor.info entry, if there is one.
 notice() {
-    local vendor
+    local vendor lines license="" copyright=""
     vendor=$(dirname "$1")/vendor.info
-    if ! grep -q 'SPDX-License-Identifier:' "$1" && [[ -f $vendor ]]; then
-        awk -v base="$(basename "$1")" '
-            /"licenseDeclared"/ {
-                license = $0
-                sub(/^[^:]*:[[:space:]]*"/, "", license)
-                sub(/",?[[:space:]]*$/, "", license)
-            }
-            index($0, "/" base "\"") { print "// SPDX-License-Identifier: " license; exit }
-        ' "$vendor"
-    fi
-    awk '
+    lines=$(awk '
         /^[[:space:]]*$/ { next }
         !/^[[:space:]]*(%|#|\/\/)/ { exit }
         /SPDX-(License-Identifier|FileCopyrightText|CopyrightText):/ {
@@ -74,10 +90,35 @@ notice() {
         /^\/\/[[:space:]]*Copyright [0-9][0-9][0-9][0-9] / {
             print "// SPDX-FileCopyrightText: " substr($0, index($0, "Copyright")); next
         }
+        /^#[[:space:]]*© [0-9][0-9][0-9][0-9] / {
+            print "// SPDX-FileCopyrightText: " substr($0, index($0, "©")); next
+        }
         /Copyright .*All Rights Reserved/ {
             print "// SPDX-FileCopyrightText: " substr($0, index($0, "Copyright"))
         }
-    ' "$1"
+    ' "$1")
+    if ! grep -q 'SPDX-License-Identifier:' "$1"; then
+        if [[ -f $vendor ]]; then
+            IFS=$'\t' read -r license copyright < <(awk -v base="$(basename "$1")" '
+                function value(line) {
+                    sub(/^[^:]*:[[:space:]]*"/, "", line)
+                    sub(/",?[[:space:]]*$/, "", line)
+                    return line
+                }
+                /"ID"/ { license = ""; copyright = "" }
+                /"licenseDeclared"/ { license = value($0) }
+                /"copyrightText"/ { copyright = value($0) }
+                index($0, "/" base "\"") { print license "\t" copyright; exit }
+            ' "$vendor") || true
+        elif [[ $1 == "$elixir"/* ]]; then
+            license=$(curated_license "${1#"$elixir"/}")
+        fi
+        [[ -z $license ]] || printf '// SPDX-License-Identifier: %s\n' "$license"
+        if [[ -n $copyright ]] && ! grep -q 'SPDX-FileCopyrightText:' <<<"$lines"; then
+            printf '// SPDX-FileCopyrightText: %s\n' "$copyright"
+        fi
+    fi
+    [[ -z $lines ]] || printf '%s\n' "$lines"
 }
 
 upstream_path() {
@@ -107,15 +148,25 @@ while read -r path upstream functions; do
     [[ -f $file ]] || { fail "$path: listed in tests/notices/adapted.txt but missing"; continue; }
     [[ -f $up ]] || { fail "$path: no upstream file $upstream"; continue; }
     expected=$(notice "$up")
-    if ! grep -q 'SPDX-License-Identifier:' <<<"$expected" || ! grep -q 'SPDX-FileCopyrightText:' <<<"$expected"; then
-        fail "$path: no license and copyright lines found in $upstream"
+    if ! grep -q 'SPDX-License-Identifier:' <<<"$expected"; then
+        fail "$path: no license line found in $upstream"
+        continue
+    fi
+    # A data file with no copyright line of its own (Unicode's UnicodeData.txt)
+    # gives its license alone, unless its opening lines hold something like a
+    # copyright that was not read.
+    if ! grep -q 'SPDX-FileCopyrightText:' <<<"$expected" &&
+        { grep -q 'SPDX-License-Identifier:' "$up" || grep -qE 'Copyright|©' < <(head -n 40 "$up"); }; then
+        fail "$path: no copyright line found in $upstream"
         continue
     fi
     count=$(wc -l <<<"$expected")
     upstream_of[$path]+=${upstream#*:}$'\n'
     if [[ -z ${functions:-} ]]; then
         whole[$path]=1
-        if [[ $(head -n "$count" "$file") != "$expected" ]]; then
+        # The opening block of SPDX lines holds each upstream's notice.
+        block=$(awk '/^\/\/ SPDX-(License-Identifier|FileCopyrightText): / { print; next } { exit }' "$file")
+        if [[ $'\n'$block$'\n' != *$'\n'"$expected"$'\n'* ]]; then
             fail "$path: does not open with the notice of $upstream:"
             printf '%s\n' "$expected" >&2
         fi

@@ -98,7 +98,13 @@ Unicode 17.0 release source and its database readme.
   identifier and script properties in the same source distribution. The
   parser's confusable table comes from its Unicode 17.0 `confusables.txt`,
   and its compatibility decompositions from OTP's Unicode 16.0 data. It
-  includes the Unicode data and associated notices.
+  includes the Unicode data and associated notices. The lexer's Unicode
+  tables carry the notices of the data they are generated from: OTP's
+  Unicode 16.0 files under Unicode-3.0, as OTP's `vendor.info` declares
+  them, and Elixir's Unicode 17.0 files under the
+  LicenseRef-scancode-unicode text that Elixir's ORT curations name for
+  them. Both texts are in LICENSES, and the `upstreamNotices` check holds
+  the tables' notices.
 - The grapheme rules test uses Unicode 16.0 Indic conjunct properties.
   [Pinned data](https://www.unicode.org/Public/16.0.0/ucd/DerivedCoreProperties.txt)
   [Unicode license](https://www.unicode.org/license.txt)

@@ -12,6 +12,13 @@
 # its plain "Copyright YEAR NAME" lines as copyright and takes its license from
 # the entry for it in the vendor.info beside it; SPDX-CopyrightText lines are
 # written as SPDX-FileCopyrightText.
+# Tables generated from Unicode data list each data file read. OTP's give
+# their "# © YEAR Unicode®, Inc." line (or, lacking one, the copyrightText of
+# their vendor.info entry) and its licenseDeclared, Unicode-3.0; Elixir's give
+# that line and the license its ORT curations conclude for them,
+# LicenseRef-scancode-unicode. Elixir's UnicodeData.txt has no copyright line,
+# so its notice is the license alone. A file adapted from upstream files with
+# different notices opens with a block of SPDX lines holding each.
 # tests/notices/check.sh checks this list in the upstreamNotices check.
 crates/exnative-syntax/src/lalr/actions.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/build.rs elixir:lib/elixir/src/elixir_parser.yrl
@@ -39,3 +46,19 @@ crates/exnative-syntax/src/lalr/erl_print/float/d2s.rs otp:erts/emulator/ryu/com
 crates/exnative-syntax/src/lalr/erl_print/float/to_chars.rs otp:erts/emulator/ryu/to_chars.h
 crates/exnative-syntax/src/lalr/erl_print/float/table.rs otp:erts/emulator/ryu/d2s_full_table.h
 crates/exnative-syntax/src/lalr/erl_print/float/table.rs otp:erts/emulator/ryu/digit_table.h
+crates/exnative-syntax/src/lexer/grapheme_tables.rs otp:lib/stdlib/uc_spec/GraphemeBreakProperty.txt
+crates/exnative-syntax/src/lexer/grapheme_tables.rs otp:lib/stdlib/uc_spec/emoji-data.txt
+crates/exnative-syntax/src/lexer/grapheme_tables.rs otp:lib/stdlib/uc_spec/IndicSyllabicCategory.txt
+crates/exnative-syntax/src/lexer/identifier_tables.rs elixir:lib/elixir/unicode/UnicodeData.txt
+crates/exnative-syntax/src/lexer/identifier_tables.rs elixir:lib/elixir/unicode/PropList.txt
+crates/exnative-syntax/src/lexer/identifier_tables.rs elixir:lib/elixir/unicode/IdentifierType.txt
+crates/exnative-syntax/src/lexer/identifier_tables.rs elixir:lib/elixir/unicode/PropertyValueAliases.txt
+crates/exnative-syntax/src/lexer/identifier_tables.rs elixir:lib/elixir/unicode/Scripts.txt
+crates/exnative-syntax/src/lexer/identifier_tables.rs elixir:lib/elixir/unicode/ScriptExtensions.txt
+crates/exnative-syntax/src/lexer/identifier_tables.rs otp:lib/stdlib/uc_spec/UnicodeData.txt
+crates/exnative-syntax/src/lexer/identifier_tables.rs otp:lib/stdlib/uc_spec/CompositionExclusions.txt
+crates/exnative-syntax/src/lexer/nfc_tables.rs otp:lib/stdlib/uc_spec/UnicodeData.txt
+crates/exnative-syntax/src/lexer/nfc_tables.rs otp:lib/stdlib/uc_spec/CompositionExclusions.txt
+crates/exnative-syntax/src/lexer/suggestion_tables.rs elixir:lib/elixir/unicode/confusables.txt
+crates/exnative-syntax/src/lexer/suggestion_tables.rs otp:lib/stdlib/uc_spec/UnicodeData.txt
+crates/exnative-syntax/src/lexer/suggestion_tables.rs otp:lib/stdlib/uc_spec/CompositionExclusions.txt
