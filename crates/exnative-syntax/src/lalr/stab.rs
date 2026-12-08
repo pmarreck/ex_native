@@ -162,10 +162,8 @@ pub(super) fn unwrap_when(args: Term) -> Term {
 pub(super) fn error_with_meta(meta: &Term, what: &str) -> Failure {
     let number = |key| keyfind(meta, key).and_then(super::terms::small);
     let line = number("line").expect("a node's metadata has its line");
-    match number("column") {
-        Some(column) => Failure::Syntax(format!("{what} at {line}:{column}")),
-        None => Failure::Syntax(format!("{what} at {line}")),
-    }
+    let column = number("column").map(|column| column as usize);
+    Failure::Syntax(crate::errors::SyntaxError::new(line as usize, column, what))
 }
 
 /// `maybe_bad_keyword_*_follow_up/3`: an expression after keywords is an

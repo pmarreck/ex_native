@@ -9,6 +9,7 @@
 //! needs `%{`), at the `%`.
 
 use super::{Kind, Token};
+use crate::errors::SyntaxError;
 use crate::parse::ParseError;
 
 /// The openers not yet closed, innermost last, with their positions.
@@ -18,7 +19,11 @@ pub(crate) struct Delimiters {
 }
 
 fn syntax<T>(what: &str, line: usize, column: usize) -> Result<T, ParseError> {
-    Err(ParseError::Syntax(format!("{what} at {line}:{column}")))
+    Err(ParseError::Syntax(SyntaxError::new(
+        line,
+        Some(column),
+        what,
+    )))
 }
 
 /// The closer `opener` waits for.
@@ -140,7 +145,7 @@ mod tests {
 
     fn error(source: &str) -> Option<String> {
         match crate::lexer::tokenize(source) {
-            Err(ParseError::Syntax(message)) => Some(message),
+            Err(ParseError::Syntax(error)) => Some(error.to_string()),
             _ => None,
         }
     }

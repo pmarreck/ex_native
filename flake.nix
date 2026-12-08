@@ -7586,6 +7586,7 @@
           install -Dm755 target/release/parser-compare "$out/bin/parser-compare"
           install -Dm755 target/release/alias-compare "$out/bin/alias-compare"
           install -Dm755 target/release/nfc-check "$out/bin/nfc-check"
+          install -Dm755 target/release/token-text-check "$out/bin/token-text-check"
         '';
       };
       # ExNative's LALR(1) table generator (decision 0013), its own workspace
@@ -7752,6 +7753,25 @@
           exit 1
         fi
         nfc-check vectors.txt suggestions.txt | tee "$out"
+        test "''${PIPESTATUS[0]}" = 0
+      '';
+      # The Erlang term text yecc gives the token pinned Elixir's parser stops
+      # before, which its "syntax error before: " errors carry, against
+      # pinned OTP's io_lib:format("~tp", ...): every token pinned Elixir's
+      # tokenizer produces for the parser corpus, whole and as its value,
+      # and terms at the edges of the layout. Terms holding floats are
+      # counted and skipped until the parser writes floats.
+      parserTokenText = pkgs.runCommand "exnative-parser-token-text" {
+        nativeBuildInputs = [ elixir beam.erlang parserSyntax ];
+        LANG = "C.UTF-8";
+      } ''
+        elixir ${./tests/parser/token_text.exs} vectors.bin \
+          elixir=${elixir.src}/lib \
+          frontend=${parserCorpusFrontend} \
+          phoenix=${phoenixAcceptance.dependencies} \
+          snippets=${parserSnippets} \
+          tests=${parserCorpusTests}
+        token-text-check vectors.bin | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
       # Mutated copies of our test programs and the Phoenix corpus (a line
@@ -8950,7 +8970,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserEnumeration parserTables upstreamNotices;
+        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserTokenText parserEnumeration parserTables upstreamNotices;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

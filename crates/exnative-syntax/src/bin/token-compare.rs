@@ -119,7 +119,11 @@ fn run() -> Result<bool, String> {
             ("raised", _) => {}
             ("tokenizer", Err(_)) => both_reject += 1,
             ("tokenizer", Ok(_)) => theirs_reject.push(path.to_string()),
-            (_, Err(ParseError::Unsupported(reason) | ParseError::Syntax(reason))) => {
+            (_, Err(error)) => {
+                let reason = match error {
+                    ParseError::Syntax(error) => error.to_string(),
+                    ParseError::Unsupported(reason) => reason,
+                };
                 let kind = reason
                     .rsplit_once(" at ")
                     .map_or(reason.as_str(), |(k, _)| k);

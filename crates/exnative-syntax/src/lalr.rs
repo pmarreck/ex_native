@@ -7,6 +7,7 @@
 
 mod actions;
 mod build;
+pub(crate) mod erl_print;
 mod meta;
 mod stab;
 mod strings;
@@ -15,6 +16,7 @@ mod strings;
 mod tables;
 mod terms;
 
+use crate::errors::SyntaxError;
 pub(crate) use crate::parse::ParseError as Failure;
 use crate::parse::{Options, ParseError};
 use crate::term::Term;
@@ -29,11 +31,36 @@ pub(crate) struct Context {
     token_metadata: bool,
 }
 
+/// yecc's error where the tables have no action: "syntax error before: "
+/// and its text for the lookahead `token`, empty at the end of the input,
+/// at `location`.
+fn before(location: &Term, token: Option<&Term>) -> Failure {
+    let text = match token.map(erl_print::token_text) {
+        Some(Some(text)) => text,
+        Some(None) => {
+            return ParseError::Unsupported(format!(
+                "the text of a token holding a float or a map at {}",
+                location_text(location)
+            ));
+        }
+        None => String::new(),
+    };
+    let number = |index| small(el(location, index)).map_or(0, |n| n as usize);
+    ParseError::Syntax(SyntaxError {
+        token: text,
+        ..SyntaxError::new(number(0), Some(number(1)), "syntax error before: ")
+    })
+}
+
+fn location_text(location: &Term) -> String {
+    let number = |index| small(el(location, index)).unwrap_or(0);
+    format!("{}:{}", number(0), number(1))
+}
+
 /// An error at a token's location `{Line, Column, _}`.
 fn error_at(location: &Term, what: &str) -> Failure {
-    let line = small(el(location, 0)).unwrap_or(0);
-    let column = small(el(location, 1)).unwrap_or(0);
-    ParseError::Syntax(format!("{what} at {line}:{column}"))
+    let number = |index| small(el(location, index)).map_or(0, |n| n as usize);
+    ParseError::Syntax(SyntaxError::new(number(0), Some(number(1)), what))
 }
 
 fn terminal(category: &Term) -> Option<u8> {
@@ -74,10 +101,13 @@ impl Context {
                     Some(rule) => Action::Reduce(rule),
                     None => {
                         // yecc reports the token, or at the end the last.
-                        let at = input.peek().map(|t| el(t, 1).clone()).or(last_location);
+                        let next = input.peek();
+                        let at = next.map(|t| el(t, 1).clone()).or(last_location);
                         return Err(match at {
-                            Some(location) => error_at(&location, "syntax error before"),
-                            None => ParseError::Syntax("syntax error at 1:1".into()),
+                            Some(location) => before(&location, next),
+                            None => {
+                                ParseError::Syntax(SyntaxError::new(1, Some(1), "syntax error"))
+                            }
                         });
                     }
                 },

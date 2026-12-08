@@ -9,6 +9,7 @@ use text::Quoting;
 
 use super::word::{self, Word, WordError, WordKind};
 use super::{Kind, Token};
+use crate::errors::SyntaxError;
 use crate::parse::ParseError;
 use operator::WORD_OPERATORS;
 
@@ -33,7 +34,11 @@ pub struct Scanner<'a> {
 
 /// Input Elixir's grammar rejects, at `line`:`column`.
 fn syntax<T>(what: &str, line: usize, column: usize) -> Result<T, ParseError> {
-    Err(ParseError::Syntax(format!("{what} at {line}:{column}")))
+    Err(ParseError::Syntax(SyntaxError::new(
+        line,
+        Some(column),
+        what,
+    )))
 }
 
 /// Characters Elixir rejects in comments and strings: bidirectional

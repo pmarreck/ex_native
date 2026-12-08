@@ -24,10 +24,9 @@ pub struct Options {
 pub enum ParseError {
     /// Input this parser does not handle yet. Never a guess at the result.
     Unsupported(String),
-    /// Input Elixir rejects. The text ends with the line and column, or only
-    /// the line, where Elixir reports the error; the message before them is
-    /// not always Elixir's.
-    Syntax(String),
+    /// Input Elixir rejects, at Elixir's line and column; the message and
+    /// token are not always Elixir's yet.
+    Syntax(crate::errors::SyntaxError),
 }
 
 /// Parses Elixir source into quoted expressions.

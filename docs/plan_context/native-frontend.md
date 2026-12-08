@@ -79,7 +79,9 @@ it.
    one of the 7,667,504 enumerated and derived inputs both reject in each
    option set, with none elsewhere and none unsupported. Unsupported is to
    mean only a construct recognized but not yet built (owner direction of
-   2026-12-07).
+   2026-12-07). Elixir's whole error, `{meta, message, token}`, is now
+   compared too, and reproduced for yecc's "syntax error before:" errors
+   ([Elixir's syntax error messages](parser-messages.md)).
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still

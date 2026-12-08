@@ -113,9 +113,11 @@ fn place(source: &str) -> String {
     };
     match parse::string_to_quoted(source, "nofile", options) {
         Ok(_) => "ok".to_owned(),
-        Err(ParseError::Syntax(message)) => {
-            message.rsplit(' ').next().unwrap_or_default().to_owned()
-        }
+        Err(ParseError::Syntax(error)) => match error.position() {
+            Some((line, Some(column))) => format!("{line}:{column}"),
+            Some((line, None)) => format!("{line}"),
+            None => format!("no position ({error})"),
+        },
         Err(ParseError::Unsupported(message)) => format!("unsupported ({message})"),
     }
 }

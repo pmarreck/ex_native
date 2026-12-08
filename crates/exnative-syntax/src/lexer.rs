@@ -26,6 +26,7 @@ mod suggestion_tables;
 pub(crate) use scan::DOT_OPERATORS;
 mod word;
 
+use crate::errors::SyntaxError;
 use crate::parse::ParseError;
 use crate::term::Integer;
 
@@ -192,9 +193,10 @@ fn invalid_do(tokens: &[Token], token: &Token) -> Result<(), ParseError> {
         _ => false,
     };
     match invalid {
-        true => Err(ParseError::Syntax(format!(
-            "unexpected reserved word: do at {}:{}",
-            token.line, token.column
+        true => Err(ParseError::Syntax(SyntaxError::new(
+            token.line,
+            Some(token.column),
+            "unexpected reserved word: do",
         ))),
         false => Ok(()),
     }
@@ -249,9 +251,10 @@ pub(crate) fn push(tokens: &mut Vec<Token>, token: Token) -> Result<(), ParseErr
     ) = (&token.kind, tokens.last_mut())
     {
         if *semicolon && *seen {
-            return Err(ParseError::Syntax(format!(
-                "a second `;` with no expression before it at {}:{}",
-                token.line, token.column
+            return Err(ParseError::Syntax(SyntaxError::new(
+                token.line,
+                Some(token.column),
+                "a second `;` with no expression before it",
             )));
         }
         *total += newlines;
@@ -359,16 +362,13 @@ mod tests {
 
     /// The line and column of the syntax error `source` gives.
     fn error_at(source: &str) -> (usize, usize) {
-        let Err(ParseError::Syntax(message)) = tokenize(source) else {
+        let Err(ParseError::Syntax(error)) = tokenize(source) else {
             panic!("no syntax error for {source:?}");
         };
-        let (line, column) = message
-            .rsplit_once(" at ")
-            .unwrap()
-            .1
-            .split_once(':')
-            .unwrap();
-        (line.parse().unwrap(), column.parse().unwrap())
+        let (line, Some(column)) = error.position().unwrap() else {
+            panic!("no column in {error}");
+        };
+        (line, column)
     }
 
     #[test]

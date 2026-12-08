@@ -38,6 +38,7 @@ checks.x86_64-linux.parserAliases
 checks.x86_64-linux.parserMutations
 checks.x86_64-linux.parserEnumeration
 checks.x86_64-linux.parserNormalization
+checks.x86_64-linux.parserTokenText
 checks.x86_64-linux.parserTables
 checks.x86_64-linux.upstreamNotices
 checks.x86_64-linux.projectLoading
@@ -235,6 +236,7 @@ checks.x86_64-linux.preferSafe-parserAliases
 checks.x86_64-linux.preferSafe-parserMutations
 checks.x86_64-linux.preferSafe-parserEnumeration
 checks.x86_64-linux.preferSafe-parserNormalization
+checks.x86_64-linux.preferSafe-parserTokenText
 checks.x86_64-linux.preferSafe-parserTables
 checks.x86_64-linux.preferSafe-upstreamNotices
 checks.x86_64-linux.preferSafe-projectLoading

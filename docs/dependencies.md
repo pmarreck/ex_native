@@ -78,7 +78,9 @@ Unicode 17.0 release source and its database readme.
   Elixir's `elixir_parser.yrl` and runs on tables generated from it, and
   its table generator adapts the conflict resolution of OTP's `yecc.erl`.
   Its lexer adapts the bidi skeleton of Elixir's `security.ex` and the
-  order in which `elixir_tokenizer.erl` tries simpler spellings.
+  order in which `elixir_tokenizer.erl` tries simpler spellings. The
+  parser writes the token a syntax error names as yecc's `yeccpre.hrl`
+  and OTP's `io_lib.erl` and `io_lib_pretty.erl` do.
   These files and functions keep the upstream Apache-2.0 notices in the
   source, as [the list of adapted files](../tests/notices/adapted.txt)
   records and the `upstreamNotices` check verifies.

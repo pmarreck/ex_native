@@ -3,7 +3,7 @@
 //!   parser-compare --frames FILE --set tokens|plain [--matching FILE]
 //!                  [--write-matching FILE] [--placed FILE] [--write-placed FILE]
 //!                  [--placed-at-least N] [--accepted-at-least N] [--context N]
-//!                  [--list-unsupported] [--errors] [--require-accepted]
+//!                  [--list-unsupported] [--errors] [--messages] [--require-accepted]
 //!                  NAME=DIR|NAME=FILE.bundle...
 //!
 //! A corpus is a directory, or a bundle (a name ending in `.bundle`): one
@@ -17,7 +17,11 @@
 //! parser reports as unsupported, with the reason and position. `--errors`
 //! counts, of the source both reject, the syntax errors at Elixir's line and
 //! column, those elsewhere (each printed with both positions) and the
-//! source reported as unsupported; it measures, and fails nothing.
+//! source reported as unsupported; it measures, and fails nothing. It also
+//! counts the syntax errors whose whole `{meta, message, token}` is
+//! Elixir's, and `--messages` prints the forms of Elixir's messages the
+//! parser does not reproduce yet, the most frequent first, each with an
+//! example.
 //!
 //! An input is placed when both reject it and the parser's syntax error sits
 //! at Elixir's line and column. `--placed FILE` fails when a file it lists is
@@ -34,13 +38,13 @@
 //! a tree for source Elixir rejects or rejects source Elixir parses, or when a
 //! file listed in --matching no longer matches. Source both reject matches
 //! whatever the error (its position counts only toward being placed, and
-//! Elixir's message is not compared yet). Input the parser reports as
+//! its message only toward the messages matched). Input the parser reports as
 //! unsupported is counted, and fails only with `--require-accepted` when
 //! Elixir parses it.
 
 use exnative_syntax::corpus::{Corpus, read_bundle};
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
-use exnative_syntax::errors::{elixir_position, our_position};
+use exnative_syntax::errors::elixir_position;
 use exnative_syntax::parse::{
     IDENTIFIER_UNICODE_VERSION, NFC_UNICODE_VERSION, Options, ParseError, UNICODE_VERSION,
     string_to_quoted,
@@ -63,6 +67,7 @@ struct Arguments {
     list_unsupported: bool,
     require_accepted: bool,
     errors: bool,
+    messages: bool,
     corpora: BTreeMap<String, String>,
 }
 
@@ -75,6 +80,7 @@ fn arguments() -> Result<Arguments, String> {
     let mut list_unsupported = false;
     let mut require_accepted = false;
     let mut errors = false;
+    let mut messages = false;
     let mut corpora = BTreeMap::new();
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -100,6 +106,7 @@ fn arguments() -> Result<Arguments, String> {
             "--list-unsupported" => list_unsupported = true,
             "--require-accepted" => require_accepted = true,
             "--errors" => errors = true,
+            "--messages" => messages = true,
             "--context" => {
                 let text = value()?;
                 context = Some(
@@ -138,9 +145,41 @@ fn arguments() -> Result<Arguments, String> {
         context,
         list_unsupported,
         require_accepted,
+        messages,
         errors,
         corpora,
     })
+}
+
+/// The form of Elixir's message in `reason`, `{meta, message, token}`: its
+/// text, or its prefix, to the first line break and at most 60 characters,
+/// digits elided, and whether it has a token.
+fn message_form(reason: &Term) -> String {
+    let Term::Tuple(parts) = reason else {
+        return "?".to_owned();
+    };
+    let text = |term: &Term| match term {
+        Term::Binary(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        _ => String::new(),
+    };
+    let (message, pair) = match parts.get(1) {
+        Some(Term::Tuple(pair)) if pair.len() == 2 => (text(&pair[0]), "pair "),
+        Some(term) => (text(term), ""),
+        None => (String::new(), ""),
+    };
+    let first: String = message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(60)
+        .map(|c| if c.is_ascii_digit() { '_' } else { c })
+        .collect();
+    let token = match parts.get(2).map(text) {
+        Some(token) if !token.is_empty() => " + token",
+        _ => "",
+    };
+    format!("{pair}{first:?}{token}")
 }
 
 fn main() -> ExitCode {
@@ -180,6 +219,10 @@ fn run() -> Result<bool, String> {
     let (mut same_place, mut elsewhere, mut unsupported_rejected) = (0usize, 0usize, 0usize);
     // The names of the inputs placed: both reject, at Elixir's position.
     let mut placed = BTreeSet::new();
+    // Syntax errors whose whole reason is Elixir's, and for the others the
+    // form of Elixir's message: how many, and the first example.
+    let mut same_message = 0usize;
+    let mut message_forms: BTreeMap<String, (usize, String)> = BTreeMap::new();
     // Files Elixir parses that the parser reports as unsupported.
     let mut unparsed = Vec::new();
     for frame in &recorded {
@@ -265,8 +308,22 @@ fn run() -> Result<bool, String> {
             Err(ParseError::Syntax(reason)) if frame.status != 0 => {
                 matched.insert(frame.name.clone());
                 rejected += 1;
+                if reason.to_term() == expected {
+                    same_message += 1;
+                } else if args.messages {
+                    let entry = message_forms.entry(message_form(&expected)).or_insert((
+                        0,
+                        format!(
+                            "{}\n      Elixir: {}\n      parser: {}",
+                            frame.name,
+                            elixir_like(&expected),
+                            elixir_like(&reason.to_term())
+                        ),
+                    ));
+                    entry.0 += 1;
+                }
                 let theirs = elixir_position(&expected);
-                if theirs.is_some() && theirs == our_position(&reason) {
+                if theirs.is_some() && theirs == reason.position() {
                     same_place += 1;
                     placed.insert(frame.name.clone());
                 } else {
@@ -344,9 +401,16 @@ fn run() -> Result<bool, String> {
     }
     if args.errors {
         println!(
-            "{} files both reject: {same_place} syntax errors at Elixir's line and column, {elsewhere} elsewhere, {unsupported_rejected} reported unsupported",
+            "{} files both reject: {same_place} syntax errors at Elixir's line and column, {elsewhere} elsewhere, {unsupported_rejected} reported unsupported; {same_message} with Elixir's whole message",
             same_place + elsewhere + unsupported_rejected
         );
+    }
+    if args.messages {
+        let mut forms: Vec<_> = message_forms.into_iter().collect();
+        forms.sort_by(|left, right| right.1.0.cmp(&left.1.0).then_with(|| left.0.cmp(&right.0)));
+        for (form, (count, example)) in &forms {
+            eprintln!("message {count:8} {form}\n    e.g. {example}");
+        }
     }
     if let Some(list) = &args.matching {
         let text = std::fs::read_to_string(list).map_err(|error| format!("{list}: {error}"))?;

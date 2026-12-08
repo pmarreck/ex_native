@@ -1,0 +1,60 @@
+# Elixir's syntax error messages
+
+The parser reports every input pinned Elixir rejects at Elixir's line and
+column. Parity also needs the rest of what `Code.string_to_quoted/2`
+returns for a rejection, `{:error, {meta, message, token}}`:
+
+- `meta`, a keyword list: `line` and `column`, and more keys for some
+  errors, such as a missing terminator's `error_type`,
+  `opening_delimiter`, `expected_delimiter`, `end_line` and `end_column`;
+- `message`, a binary or a `{prefix, suffix}` pair of binaries;
+- `token`, a binary, often empty.
+
+The parser oracle already records that term for every rejected file and
+input (`tests/parser/oracle.exs`), so the comparison needs no new
+recording.
+
+## Where Elixir's messages come from
+
+1. **The tokenizer.** Each error site in `elixir_tokenizer.erl` builds its
+   location, message and token. `format_error/1` converts them to binaries.
+2. **The grammar's own errors.** The Erlang code of `elixir_parser.yrl`
+   calls `return_error/2` with Elixir's messages, such as "unexpected
+   comma. Parentheses are required to solve ambiguity in nested calls."
+   That code is already adapted in `crates/exnative-syntax/src/lalr/`.
+3. **yecc.** When no action applies, yecc's parser reports
+   `["syntax error before: ", Text]`, where `Text` formats the lookahead
+   token with `yecctoken2string/1` from OTP's
+   `lib/parsetools/include/yeccpre.hrl`. Adapting that function brings
+   OTP's Apache 2.0 notice with it.
+4. `elixir:tokens_to_quoted/3` turns the parser's location into `meta`
+   and the parts into binaries.
+
+## Verification
+
+parser-compare decodes Elixir's reason term from the frames and compares
+the whole triple with the parser's for each input both reject. Each run
+prints how many messages match, and a histogram of the message forms that
+differ, which ranks the remaining work. Floors work as they do for
+placement: corpus files whose message matches stay listed, and each
+enumeration and derived run must match at least as many inputs as its
+floor records.
+
+## Steps
+
+1. Done: `ParseError::Syntax` carries Elixir's structure
+   (`errors::SyntaxError`), with a readable `Display`, and parser-compare
+   counts the errors whose whole term is Elixir's; `--messages` ranks the
+   forms that differ.
+2. Done but for floats: `lalr/erl_print.rs` adapts `yecctoken2string/1`
+   and the `io_lib` writing and `io_lib_pretty` layout `~tp` uses. Every
+   "syntax error before:" error in the corpus matches (69 of 222). The
+   parserTokenText check compares the printer with OTP on every token
+   Elixir's tokenizer produces for the corpus and on layout edge cases:
+   2,050,493 terms, none differing. Floats, which a float literal's token
+   holds in its location, wait on an owner decision about adapting OTP's
+   `to_chars.h`; the 1,460 terms holding one are skipped and counted.
+3. Carry the grammar's `return_error/2` messages through unchanged.
+4. Reproduce the tokenizer's messages and missing-terminator metadata.
+5. Enforce the floors and move the PLAN item to done once every corpus
+   file and enumerated input matches.
