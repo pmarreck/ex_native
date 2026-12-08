@@ -47,6 +47,7 @@ snippets/elixir/kernel/parser_test/0170.exs
 snippets/elixir/kernel/parser_test/0171.exs
 snippets/elixir/kernel/parser_test/0172.exs
 snippets/elixir/kernel/parser_test/0173.exs
+snippets/elixir/kernel/parser_test/0174.exs
 snippets/elixir/kernel/parser_test/0175.exs
 snippets/elixir/kernel/parser_test/0176.exs
 snippets/elixir/kernel/parser_test/0177.exs
@@ -130,6 +131,10 @@ snippets/elixir/kernel/string_tokenizer_test/0050.exs
 snippets/elixir/kernel/string_tokenizer_test/0051.exs
 snippets/elixir/kernel/string_tokenizer_test/0052.exs
 snippets/elixir/kernel/string_tokenizer_test/0055.exs
+snippets/elixir/kernel/string_tokenizer_test/0056.exs
+snippets/elixir/kernel/string_tokenizer_test/0057.exs
+snippets/elixir/kernel/string_tokenizer_test/0058.exs
+snippets/elixir/kernel/string_tokenizer_test/0059.exs
 snippets/elixir/kernel/string_tokenizer_test/0060.exs
 snippets/elixir/kernel/string_tokenizer_test/0061.exs
 snippets/erlang/tokenizer_test/0009.exs
@@ -189,6 +194,12 @@ tests/parser/cases/reject-map-type-key-without-value.exs
 tests/parser/cases/reject-map-update-without-pairs.exs
 tests/parser/cases/reject-mismatched-closer-in-interpolation.exs
 tests/parser/cases/reject-mismatched-closer.exs
+tests/parser/cases/reject-mixed-script-atom-with-suggestion.exs
+tests/parser/cases/reject-mixed-script-atom-without-suggestion.exs
+tests/parser/cases/reject-mixed-script-chunk-without-suggestion.exs
+tests/parser/cases/reject-mixed-script-greek-with-suggestion.exs
+tests/parser/cases/reject-mixed-script-right-to-left.exs
+tests/parser/cases/reject-mixed-script-without-suggestion.exs
 tests/parser/cases/reject-nested-call-after-head-argument.exs
 tests/parser/cases/reject-nested-call-under-later-argument.exs
 tests/parser/cases/reject-operand-after-ellipsis-newline-in-struct-name.exs

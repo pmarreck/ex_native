@@ -2239,6 +2239,12 @@ tests/parser/cases/reject-map-type-key-without-value.exs
 tests/parser/cases/reject-map-update-without-pairs.exs
 tests/parser/cases/reject-mismatched-closer-in-interpolation.exs
 tests/parser/cases/reject-mismatched-closer.exs
+tests/parser/cases/reject-mixed-script-atom-with-suggestion.exs
+tests/parser/cases/reject-mixed-script-atom-without-suggestion.exs
+tests/parser/cases/reject-mixed-script-chunk-without-suggestion.exs
+tests/parser/cases/reject-mixed-script-greek-with-suggestion.exs
+tests/parser/cases/reject-mixed-script-right-to-left.exs
+tests/parser/cases/reject-mixed-script-without-suggestion.exs
 tests/parser/cases/reject-nested-call-after-head-argument.exs
 tests/parser/cases/reject-nested-call-under-later-argument.exs
 tests/parser/cases/reject-operand-after-ellipsis-newline-in-struct-name.exs

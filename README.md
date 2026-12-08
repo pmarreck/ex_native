@@ -288,7 +288,10 @@ in that file. The generated tables and the adapted modules, `tables.rs`,
 [Apache 2.0 license](LICENSES/Apache-2.0.txt) and keep its copyright
 notices. Two functions of the table generator, in
 `crates/exnative-lalr/src/table.rs`, are adapted from OTP's `yecc.erl` and
-are marked as an Apache 2.0 snippet with its copyright notice.
+are marked as an Apache 2.0 snippet with its copyright notice. The
+lexer's `crates/exnative-syntax/src/lexer/suggestion.rs`, which decides
+where an identifier that mixes scripts is reported, adapts Elixir's
+`security.ex` and `elixir_tokenizer.erl` and is under the same license.
 [tests/notices/adapted.txt](tests/notices/adapted.txt) lists the adapted
 source files, and a check holds their notices. The packaged toolchains and
 application dependencies carry their own notices.

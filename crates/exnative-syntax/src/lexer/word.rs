@@ -4,8 +4,8 @@
 //! point): which characters start and continue a word, each with the scripts
 //! it belongs to, Elixir's normalization of MICRO SIGN at a word's start, and
 //! its rule against identifiers that mix scripts. A word the NFC quick check
-//! cannot pass as already normalized is reported unsupported rather than
-//! normalized here.
+//! cannot pass as already normalized is put in NFC (`nfc.rs`), as Elixir
+//! names it.
 
 use super::identifier_tables as tables;
 
@@ -45,8 +45,9 @@ pub enum WordError {
     /// The character at this offset starts or continues no word, where Elixir
     /// reports an unexpected token.
     Unexpected(usize),
-    /// Characters of different scripts that no `_` separates.
-    MixedScript,
+    /// Characters of different scripts that no `_` separates: the word, in
+    /// NFC as Elixir names it.
+    MixedScript(String),
 }
 
 fn lookup(table: &[(u32, u32, u8)], c: char) -> Option<u128> {
@@ -177,7 +178,7 @@ pub fn word(chars: &[char]) -> Result<Word, WordError> {
         let single =
             |chunk: &str| chunk.chars().fold(tables::TOP, |set, c| set & scriptset(c)) != 0;
         if set == 0 && !name.split('_').all(single) {
-            return Err(WordError::MixedScript);
+            return Err(WordError::MixedScript(name));
         }
     }
     Ok(Word {
@@ -227,7 +228,10 @@ mod tests {
         // A character that continues no word, right after one.
         assert_eq!(read("a\u{2192}b"), Err(WordError::Unexpected(1)));
         // Latin and Cyrillic in one chunk mix scripts; across `_` they may.
-        assert_eq!(read("a\u{430}"), Err(WordError::MixedScript));
+        assert_eq!(
+            read("a\u{430}"),
+            Err(WordError::MixedScript("a\u{430}".to_owned()))
+        );
         assert!(read("a_\u{430}").is_ok());
         // A combining mark composes with the letter before, under NFC, and
         // the length stays that of the characters as written.

@@ -155,5 +155,5 @@ done < <(grep -rlE --include='*.rs' '^[[:space:]]*// SPDX-License-Identifier:' "
 if ((failures > 0)); then
     exit 1
 fi
-printf 'upstream notices: %d adapted files keep their notices; %d functions named after the Erlang code of Elixir'"'"'s grammar and %d citations of yecc.erl'"'"'s functions are in code marked as adapted\n' \
-    "$entries" "$helper_hits" "$yecc_hits"
+printf 'upstream notices: %d adapted files keep the notices of their %d upstream files; %d functions named after the Erlang code of Elixir'"'"'s grammar and %d citations of yecc.erl'"'"'s functions are in code marked as adapted\n' \
+    "${#upstream_of[@]}" "$entries" "$helper_hits" "$yecc_hits"

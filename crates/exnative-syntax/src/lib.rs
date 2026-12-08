@@ -17,4 +17,5 @@ mod lexer;
 pub mod parse;
 pub mod term;
 
-pub use lexer::nfc::nfc;
+pub use lexer::nfc::{nfc, nfkc};
+pub use lexer::suggestion::skeleton;

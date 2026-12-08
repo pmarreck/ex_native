@@ -331,9 +331,12 @@ impl<'a> Scanner<'a> {
             '~' if self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()) => {
                 self.sigil(line, column)
             }
+            // Elixir places an error in an atom's name counting from the
+            // `:`, so an unexpected character after `:foo` is one column
+            // left of it.
             ':' if self.peek(1).is_some_and(word::starts) => {
                 self.advance();
-                let name = self.word(line, column + 1)?.name;
+                let name = self.word(line, column)?.name;
                 Ok(Kind::Atom(name))
             }
             '.' if !self.starts_with("..") => single(Kind::Dot, self),
@@ -430,7 +433,17 @@ impl<'a> Scanner<'a> {
             Err(WordError::Unexpected(offset)) => {
                 syntax("an unexpected character in a word", line, column + offset)
             }
-            Err(WordError::MixedScript) => syntax("a mixed-script identifier", line, column),
+            // Elixir places it at the word's last character when it can
+            // suggest a simpler spelling, and at its start otherwise.
+            Err(WordError::MixedScript(name)) => {
+                let wrong: Vec<char> = name.chars().collect();
+                let at = if super::suggestion::has_suggestion(&wrong) {
+                    column + wrong.len() - 1
+                } else {
+                    column
+                };
+                syntax("a mixed-script identifier", line, at)
+            }
         }
     }
 

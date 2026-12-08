@@ -5,7 +5,9 @@
 # line written as SPDX-FileCopyrightText. With FUNCTIONS, a comma-separated
 # list, only those functions are adapted: they sit between the lines
 # `// SPDX-SnippetBegin` and `// SPDX-SnippetEnd`, and the same lines follow
-# SnippetBegin, with SPDX-SnippetCopyrightText for the copyright.
+# SnippetBegin, with SPDX-SnippetCopyrightText for the copyright. A file
+# adapted from several upstream files is listed once for each, and opens
+# with notice lines that begin with each one's.
 # tests/notices/check.sh checks this list in the upstreamNotices check.
 crates/exnative-syntax/src/lalr/actions.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/build.rs elixir:lib/elixir/src/elixir_parser.yrl
@@ -16,3 +18,5 @@ crates/exnative-syntax/src/lalr/tables.rs elixir:lib/elixir/src/elixir_parser.yr
 crates/exnative-lalr/src/table.rs otp:lib/parsetools/src/yecc.erl resolve,reduce_reduce
 crates/exnative-cli/src/runtime/list_myers.rs elixir:lib/elixir/lib/list.ex
 crates/exnative-cli/src/runtime/list_myers_nested.rs elixir:lib/elixir/lib/list.ex
+crates/exnative-syntax/src/lexer/suggestion.rs elixir:lib/elixir/unicode/security.ex
+crates/exnative-syntax/src/lexer/suggestion.rs elixir:lib/elixir/src/elixir_tokenizer.erl

@@ -53,7 +53,7 @@ it.
    must stay placed, and each enumeration run must place at least as many
    inputs as `tests/parser/enumeration-placed.txt` records. Error messages
    are not compared yet. Trees are compared only for input Elixir
-   accepts: most of the corpus (2,572 of its 2,794 files) and of the
+   accepts: most of the corpus (2,572 of its 2,800 files) and of the
    mutated files, but only 9% of the enumerated inputs (751,704 of
    8,338,292); the rest test rejection. So the same check also runs three
    sets of 100,000 inputs drawn from Elixir's grammar
@@ -70,14 +70,16 @@ it.
    what Elixir's rejects at Elixir's position: unterminated strings,
    heredocs and sigils at their opening delimiter, invalid escapes once
    the string is read, forbidden characters in text at the character,
-   and characters that start no token where they stand. The parser places
-   217 of the 222 corpus files both reject, and every one of the 7,667,504
-   enumerated and derived inputs both reject in each option set, with
-   none elsewhere and none unsupported. The other five corpus files are
-   identifiers Elixir places by whether it can suggest a simpler
-   spelling, four mixed-script ones and `:fooǜ`, which takes Unicode's
-   NFKC and confusables data. Unsupported is to mean only a construct
-   recognized but not yet built (owner direction of 2026-12-07).
+   and characters that start no token where they stand. An identifier
+   that mixes scripts is placed at its last character when Elixir can
+   suggest a simpler spelling (its NFKC, or its confusable skeleton under
+   UTS #39) and at its start otherwise, which a check confirms against
+   Elixir for every character that may continue an identifier (101,145
+   inputs). The parser places all 228 corpus files both reject and every
+   one of the 7,667,504 enumerated and derived inputs both reject in each
+   option set, with none elsewhere and none unsupported. Unsupported is to
+   mean only a construct recognized but not yet built (owner direction of
+   2026-12-07).
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still

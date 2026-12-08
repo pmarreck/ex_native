@@ -7729,7 +7729,10 @@
       # does, against pinned OTP's unicode:characters_to_nfc_list/1: the
       # decomposition table regenerated from OTP's Unicode data must equal
       # the committed one, and the parser must agree with OTP on every vector
-      # the generator writes.
+      # the generator writes. Likewise the tables that decide where Elixir
+      # places an identifier that mixes scripts (OTP's NFKC, Elixir's
+      # confusables and directions), and the parser's NFKC, confusable
+      # skeleton and placement against OTP's and Elixir's own results.
       parserNormalization = pkgs.runCommand "exnative-parser-normalization" {
         nativeBuildInputs = [ elixir beam.erlang parserSyntax ];
         LANG = "C.UTF-8";
@@ -7741,7 +7744,14 @@
           echo "parser normalization: the decomposition table differs from pinned OTP's Unicode data" >&2
           exit 1
         fi
-        nfc-check vectors.txt | tee "$out"
+        elixir ${./tests/parser/suggestion_tables.exs} ${elixir.src}/lib/elixir/unicode \
+          ${beam.erlang.src}/lib/stdlib/uc_spec suggestion_tables.rs suggestions.txt
+        if ! cmp -s suggestion_tables.rs ${./crates/exnative-syntax/src/lexer/suggestion_tables.rs}; then
+          diff -u ${./crates/exnative-syntax/src/lexer/suggestion_tables.rs} suggestion_tables.rs >&2 || true
+          echo "parser normalization: the suggestion tables differ from pinned OTP's and Elixir's Unicode data" >&2
+          exit 1
+        fi
+        nfc-check vectors.txt suggestions.txt | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
       # Mutated copies of our test programs and the Phoenix corpus (a line

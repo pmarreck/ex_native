@@ -9,13 +9,17 @@
 
 use super::identifier_tables::{COMBINING, NFC_UNICODE_VERSION};
 use super::nfc_tables::{CANONICAL, UNICODE_VERSION};
+use super::suggestion_tables::{
+    DECOMPOSED, DECOMPOSITIONS, UNICODE_VERSION as NFKD_UNICODE_VERSION,
+};
 use std::sync::OnceLock;
 
 // The decompositions and the quick check data come from one OTP Unicode
-// version, or the build fails.
+// version, or the build fails; so do the compatibility decompositions.
 const _: () = assert!(same(UNICODE_VERSION, NFC_UNICODE_VERSION));
+const _: () = assert!(same(UNICODE_VERSION, NFKD_UNICODE_VERSION));
 
-const fn same(left: &str, right: &str) -> bool {
+pub(super) const fn same(left: &str, right: &str) -> bool {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     if left.len() != right.len() {
         return false;
@@ -50,6 +54,44 @@ pub fn nfc(text: &str) -> String {
     compose(&points)
         .into_iter()
         .map(|point| char::from_u32(point).expect("NFC of characters is characters"))
+        .collect()
+}
+
+/// The NFD of `chars`: canonical decomposition, then canonical ordering.
+pub(super) fn nfd(chars: &[char]) -> Vec<char> {
+    let mut points = Vec::with_capacity(chars.len());
+    for &c in chars {
+        decompose(u32::from(c), &mut points);
+    }
+    reorder(&mut points);
+    characters(points)
+}
+
+/// The NFKC of `chars`, as pinned OTP's `unicode:characters_to_nfkc_list/1`
+/// computes it: compatibility decomposition, canonical ordering, canonical
+/// composition.
+pub fn nfkc(chars: &[char]) -> Vec<char> {
+    let mut points = Vec::with_capacity(chars.len());
+    for &c in chars {
+        let point = u32::from(c);
+        match DECOMPOSITIONS.binary_search_by_key(&point, |&(point, ..)| point) {
+            Ok(index) => {
+                let (_, offset, length) = DECOMPOSITIONS[index];
+                let start = offset as usize;
+                points.extend_from_slice(&DECOMPOSED[start..start + usize::from(length)]);
+            }
+            // Hangul syllables and characters with no decomposition.
+            Err(_) => decompose(point, &mut points),
+        }
+    }
+    reorder(&mut points);
+    characters(compose(&points))
+}
+
+fn characters(points: Vec<u32>) -> Vec<char> {
+    points
+        .into_iter()
+        .map(|point| char::from_u32(point).expect("normal forms of characters are characters"))
         .collect()
 }
 
