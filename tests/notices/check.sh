@@ -58,7 +58,13 @@ upstream_path() {
     esac
 }
 
+# upstream_of holds each listed file's upstream paths, one per line: a file
+# adapted from several upstream files is listed once for each.
 declare -A upstream_of=() whole=() snippet_from=() snippet_to=()
+# Whether file $1 is listed as adapted from upstream path $2.
+from() {
+    [[ $'\n'${upstream_of[$1]:-} == *$'\n'"$2"$'\n'* ]]
+}
 entries=0
 while read -r path upstream functions; do
     [[ -z $path || $path == \#* ]] && continue
@@ -76,7 +82,7 @@ while read -r path upstream functions; do
         continue
     fi
     count=$(wc -l <<<"$expected")
-    upstream_of[$path]=${upstream#*:}
+    upstream_of[$path]+=${upstream#*:}$'\n'
     if [[ -z ${functions:-} ]]; then
         whole[$path]=1
         if [[ $(head -n "$count" "$file") != "$expected" ]]; then
@@ -124,7 +130,7 @@ occurrences() { # NAMES PATTERN ROOT...
 helper_hits=0
 while IFS=: read -r file line name; do
     path=${file#"$src"/}
-    if [[ -n ${whole[$path]:-} && ${upstream_of[$path]:-} == "$grammar" ]]; then
+    if [[ -n ${whole[$path]:-} ]] && from "$path" "$grammar"; then
         helper_hits=$((helper_hits + 1))
         continue
     fi
@@ -134,7 +140,7 @@ done < <(occurrences "$helpers" '\bfn [a-z_][a-z0-9_]*' "$src/crates/exnative-sy
 yecc_hits=0
 while IFS=: read -r file line name; do
     path=${file#"$src"/}
-    if [[ ${upstream_of[$path]:-} == "$yecc" ]] &&
+    if from "$path" "$yecc" &&
         { [[ -n ${whole[$path]:-} ]] || ((line > ${snippet_from[$path]:-0} && line < ${snippet_to[$path]:-0})); }; then
         yecc_hits=$((yecc_hits + 1))
         continue

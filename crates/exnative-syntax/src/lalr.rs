@@ -8,6 +8,7 @@
 mod actions;
 mod build;
 pub(crate) mod erl_print;
+mod messages;
 mod meta;
 mod stab;
 mod strings;
@@ -55,12 +56,6 @@ fn before(location: &Term, token: Option<&Term>) -> Failure {
 fn location_text(location: &Term) -> String {
     let number = |index| small(el(location, index)).unwrap_or(0);
     format!("{}:{}", number(0), number(1))
-}
-
-/// An error at a token's location `{Line, Column, _}`.
-fn error_at(location: &Term, what: &str) -> Failure {
-    let number = |index| small(el(location, index)).map_or(0, |n| n as usize);
-    ParseError::Syntax(SyntaxError::new(number(0), Some(number(1)), what))
 }
 
 fn terminal(category: &Term) -> Option<u8> {

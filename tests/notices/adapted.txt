@@ -11,6 +11,8 @@
 # tests/notices/check.sh checks this list in the upstreamNotices check.
 crates/exnative-syntax/src/lalr/actions.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/build.rs elixir:lib/elixir/src/elixir_parser.yrl
+crates/exnative-syntax/src/lalr/messages.rs elixir:lib/elixir/src/elixir_parser.yrl
+crates/exnative-syntax/src/lalr/messages.rs elixir:lib/elixir/src/elixir_tokenizer.erl
 crates/exnative-syntax/src/lalr/meta.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/stab.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/strings.rs elixir:lib/elixir/src/elixir_parser.yrl

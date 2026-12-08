@@ -283,7 +283,7 @@ from Elixir's grammar, `lib/elixir/src/elixir_parser.yrl`
 ([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md)),
 with the grammar's actions and helper functions adapted from the Erlang code
 in that file. The generated tables and the adapted modules, `tables.rs`,
-`actions.rs`, `build.rs`, `meta.rs`, `stab.rs` and `strings.rs` in
+`actions.rs`, `build.rs`, `messages.rs`, `meta.rs`, `stab.rs` and `strings.rs` in
 `crates/exnative-syntax/src/lalr/`, are under Elixir's
 [Apache 2.0 license](LICENSES/Apache-2.0.txt) and keep its copyright
 notices. Two functions of the table generator, in

@@ -10,11 +10,12 @@
 //! grammar's action passes and returns the quoted form its Erlang
 //! counterpart returns.
 
+use super::messages;
 use super::meta::prepend;
 use super::terms::{
     append, el, elements, into_items, is_atom, items, kv, location, nil, node, third,
 };
-use super::{Context, Failure, error_at};
+use super::{Context, Failure};
 use crate::term::Term;
 
 impl Context {
@@ -55,9 +56,10 @@ impl Context {
                         Term::list(vec![first, middle, right]),
                     ]))
                 }
-                _ => Err(error_at(
+                _ => Err(messages::at(
                     at,
-                    "the range step operator (//) must immediately follow the range definition operator (..)",
+                    messages::text(messages::RANGE_STEP),
+                    "'//'",
                 )),
             };
         }
@@ -218,9 +220,10 @@ impl Context {
                 segments.push(third(alias).clone());
                 Ok(node(Term::atom("__aliases__"), meta, Term::list(segments)))
             }
-            Term::Atom(_) => Err(error_at(
+            Term::Atom(_) => Err(messages::at(
                 location(alias),
-                "atom cannot be followed by an alias",
+                messages::text(messages::BAD_ATOM),
+                "'.'",
             )),
             expr => {
                 let meta = self.meta_from_token(dot);

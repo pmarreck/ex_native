@@ -54,7 +54,10 @@ floor records.
    2,050,493 terms, none differing. Floats, which a float literal's token
    holds in its location, wait on an owner decision about adapting OTP's
    `to_chars.h`; the 1,460 terms holding one are skipped and counted.
-3. Carry the grammar's `return_error/2` messages through unchanged.
+3. Done: `lalr/messages.rs` holds the grammar's `return_error/3` and
+   `return_error_with_meta/3` messages and tokens as Elixir writes them,
+   and the tokenizer's `invalid_do_error/1` for `do:`. No grammar error in
+   the corpus differs; 109 of the 222 rejections match whole.
 4. Reproduce the tokenizer's messages and missing-terminator metadata.
 5. Enforce the floors and move the PLAN item to done once every corpus
    file and enumerated input matches.

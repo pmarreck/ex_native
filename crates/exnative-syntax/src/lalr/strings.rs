@@ -11,9 +11,10 @@
 //! whose interpolated parts are parsed on their own, as
 //! `string_tokens_parse/1` parses them, with the same options.
 
+use super::messages;
 use super::meta::prepend;
 use super::terms::{el, items, kv, location, nil, node};
-use super::{Context, Failure, error_at};
+use super::{Context, Failure};
 use crate::term::Term;
 
 impl Context {
@@ -89,7 +90,11 @@ impl Context {
         let parts = el(token, 2);
         if let Some(bytes) = Self::literal(parts) {
             let Ok(text) = String::from_utf8(bytes.clone()) else {
-                return Err(error_at(location(token), "invalid encoding in a charlist"));
+                return Err(messages::at(
+                    location(token),
+                    messages::invalid_encoding(bytes),
+                    "'",
+                ));
             };
             return Ok(Term::list(
                 text.chars().map(|c| Term::int(c as i64)).collect(),

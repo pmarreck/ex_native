@@ -9,8 +9,9 @@
 //! grammar's actions report, adapted from Elixir's grammar. A list of
 //! clauses arrives reversed, as the grammar collects it.
 
-use super::terms::{append, el, into_items, is_atom, items, keyfind, location, node};
-use super::{Context, Failure, error_at};
+use super::messages;
+use super::terms::{append, el, into_items, is_atom, items, location, node};
+use super::{Context, Failure};
 use crate::term::Term;
 
 enum Shape {
@@ -33,7 +34,11 @@ fn check_stab(stab: &[Term]) -> Result<Shape, Failure> {
             return match (is_clause(term), seen) {
                 (true, _) => Ok(Shape::Stab),
                 (false, None) => Ok(Shape::Block),
-                (false, Some(meta)) => Err(error_with_meta(meta, "unexpected operator ->")),
+                (false, Some(meta)) => Err(messages::with_meta(
+                    meta,
+                    messages::text(messages::INVALID_STAB),
+                    "'->'",
+                )),
             };
         }
         if is_clause(term) {
@@ -115,9 +120,10 @@ impl Context {
                 meta.extend(self.meta_from_token_with_closing(fn_token, end));
                 Ok(node(Term::atom("fn"), meta, collect_stab(self, list)))
             }
-            Shape::Block => Err(error_at(
+            Shape::Block => Err(messages::at(
                 location(fn_token),
-                "expected anonymous functions to be defined with -> inside",
+                messages::text(messages::FN_WITHOUT_CLAUSES),
+                "'fn'",
             )),
         }
     }
@@ -156,19 +162,15 @@ pub(super) fn unwrap_when(args: Term) -> Term {
     Term::list(list)
 }
 
-/// `return_error_with_meta/3`: an error at the line and column of a
-/// node's metadata, or at its line alone without the `columns` option, as
-/// Elixir reports it.
-pub(super) fn error_with_meta(meta: &Term, what: &str) -> Failure {
-    let number = |key| keyfind(meta, key).and_then(super::terms::small);
-    let line = number("line").expect("a node's metadata has its line");
-    let column = number("column").map(|column| column as usize);
-    Failure::Syntax(crate::errors::SyntaxError::new(line as usize, column, what))
-}
-
 /// `maybe_bad_keyword_*_follow_up/3`: an expression after keywords is an
-/// error at the comma, but for the cursor of code completion.
-pub(super) fn keyword_follow_up(comma: &Term, keywords: Term, expr: Term) -> Result<Term, Failure> {
+/// error at the comma, with the call's or the data's `message`, but for the
+/// cursor of code completion.
+pub(super) fn keyword_follow_up(
+    comma: &Term,
+    keywords: Term,
+    expr: Term,
+    message: &str,
+) -> Result<Term, Failure> {
     match &expr {
         Term::Tuple(p)
             if p.len() == 3 && is_atom(&p[0], "__cursor__") && items(&p[2]).is_empty() =>
@@ -178,9 +180,10 @@ pub(super) fn keyword_follow_up(comma: &Term, keywords: Term, expr: Term) -> Res
             list.reverse();
             Ok(Term::list(list))
         }
-        _ => Err(error_at(
+        _ => Err(messages::at(
             location(comma),
-            "unexpected expression after keyword list",
+            messages::text(message),
+            "','",
         )),
     }
 }

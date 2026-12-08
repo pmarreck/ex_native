@@ -13,12 +13,13 @@
 //! warnings are not reproduced.
 
 use super::build::{pair_of, triple, with_from_brackets};
+use super::messages;
 use super::meta::next_is_eol;
-use super::stab::{error_with_meta, keyword_follow_up, unwrap_splice, unwrap_when};
+use super::stab::{keyword_follow_up, unwrap_splice, unwrap_when};
 use super::strings::number_value;
 use super::tables::Production as P;
 use super::terms::{append, cons, el, kv, location, nil, node, reverse, third};
-use super::{Context, Failure, error_at};
+use super::{Context, Failure};
 use crate::term::Term;
 
 fn take<const N: usize>(a: Vec<Term>) -> [Term; N] {
@@ -288,7 +289,11 @@ impl Context {
             SubMatchedExpr2 | SubMatchedExpr3 => self.build_nullary_op(&take::<1>(a)[0]),
             SubMatchedExpr5 => {
                 let [_, kw] = take(a);
-                return Err(error_at(location(&kw), "syntax error before a keyword"));
+                let keyword = match el(&kw, 2) {
+                    Term::Atom(name) => name.clone(),
+                    _ => String::new(),
+                };
+                return Err(messages::invalid_kw_identifier(location(&kw), &keyword));
             }
             AccessExpr3 => {
                 let [capture, int] = take(a);
@@ -359,9 +364,10 @@ impl Context {
             }
             BracketArg4 => {
                 let [_, _, comma, _, _] = take(a);
-                return Err(error_at(
+                return Err(messages::at(
                     location(&comma),
-                    "too many arguments when accessing a value",
+                    messages::text(messages::TOO_MANY_ACCESS),
+                    "','",
                 ));
             }
             BracketExpr1 => {
@@ -457,10 +463,14 @@ impl Context {
             CallArgsNoParensExpr2 | CallArgsParensExpr3 | ContainerExpr3 => {
                 let expr = one(a);
                 let what = match production {
-                    ContainerExpr3 => "unexpected comma inside containers",
-                    _ => "unexpected comma in nested calls",
+                    ContainerExpr3 => messages::NO_PARENS_CONTAINER,
+                    _ => messages::NO_PARENS_MANY,
                 };
-                return Err(error_with_meta(el(&expr, 1), what));
+                return Err(messages::with_meta(
+                    el(&expr, 1),
+                    messages::text(what),
+                    "','",
+                ));
             }
             CallArgsNoParensCommaExpr1 | CallArgsNoParensMany1 => {
                 let [first, _, second] = take(a);
@@ -490,7 +500,11 @@ impl Context {
             }
             CallArgsNoParensManyStrict2 | CallArgsNoParensManyStrict3 => {
                 let [open, _, _] = take(a);
-                return Err(error_at(location(&open), "unexpected parentheses"));
+                return Err(messages::at(
+                    location(&open),
+                    messages::text(messages::NO_PARENS_STRICT),
+                    "'('",
+                ));
             }
             StabParensMany1 => {
                 let [open, kw, close] = take(a);
@@ -532,7 +546,11 @@ impl Context {
             }
             KwCall3 | KwData3 => {
                 let [list, comma, expr] = take(a);
-                keyword_follow_up(&comma, list, expr)?
+                let follow_up = match production {
+                    KwCall3 => messages::CALL_FOLLOW_UP,
+                    _ => messages::DATA_FOLLOW_UP,
+                };
+                keyword_follow_up(&comma, list, expr, follow_up)?
             }
             CallArgsNoParensKw1 => Term::list(vec![one(a)]),
             CallArgsNoParensKw2 => {
@@ -541,7 +559,7 @@ impl Context {
             }
             CallArgsNoParensKw3 => {
                 let [kw, comma, expr] = take(a);
-                keyword_follow_up(&comma, Term::list(vec![kw]), expr)?
+                keyword_follow_up(&comma, Term::list(vec![kw]), expr, messages::CALL_FOLLOW_UP)?
             }
             ListArgs4 => {
                 let [list, _, kw] = take(a);
@@ -569,7 +587,15 @@ impl Context {
             }
             Tuple2 | Bitstring2 => {
                 let open = a.into_iter().next().unwrap();
-                return Err(error_at(location(&open), "unexpected keyword list"));
+                let (context, token) = match production {
+                    Tuple2 => ("tuple", "'{'"),
+                    _ => ("bitstring", "'<<'"),
+                };
+                return Err(messages::at(
+                    location(&open),
+                    messages::bad_keyword(context),
+                    token,
+                ));
             }
             Bitstring1 => {
                 let [open, close] = take(a);
