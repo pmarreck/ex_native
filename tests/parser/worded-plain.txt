@@ -178,6 +178,7 @@ tests/parser/cases/reject-do-block-in-single-argument-guard.exs
 tests/parser/cases/reject-do-block-joined-to-clause-head.exs
 tests/parser/cases/reject-do-block-on-when-keyword-value.exs
 tests/parser/cases/reject-dot-after-do-block.exs
+tests/parser/cases/reject-dot-call-after-space.exs
 tests/parser/cases/reject-dot-run-without-operand.exs
 tests/parser/cases/reject-double-semicolon.exs
 tests/parser/cases/reject-ellipsis-before-range-step.exs

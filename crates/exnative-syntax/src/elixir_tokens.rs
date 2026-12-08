@@ -360,7 +360,9 @@ fn build(tokens: &[Token], source: &Source) -> Result<Vec<Term>, ParseError> {
                     let count = last.count().unwrap_or(0) + (token.line - comma.end_line) as i64;
                     last.extra = Term::int(count);
                 }
-                match adjacent(next) {
+                // Elixir skips spaces and newlines after a `.` (the lexer
+                // drops the newlines), so `f . ()` calls `f` as `f.()` does.
+                match next.map(|t| &t.kind) {
                     Some(Kind::OpenParen) => at("dot_call_op", nil(), vec![Term::atom(".")]),
                     _ => at(".", nil(), vec![]),
                 }
