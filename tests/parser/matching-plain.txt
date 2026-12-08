@@ -2284,6 +2284,7 @@ tests/parser/cases/reject-underscore-after-float.exs
 tests/parser/cases/reject-when-keywords-among-siblings.exs
 tests/parser/cases/reject-when-keywords-in-list.exs
 tests/parser/cases/semicolons-only-in-parentheses.exs
+tests/parser/cases/sign-before-comment.exs
 tests/parser/cases/single-quoted-interpolated-atom.exs
 tests/parser/cases/slash-prefix-in-struct-name.exs
 tests/parser/cases/slash-prefixed-call-map-key.exs

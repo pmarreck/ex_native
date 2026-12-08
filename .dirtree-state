@@ -905,6 +905,7 @@ annotate=[
 	tests/parser/alias_oracle.exs = Records compiler-traced alias references per file, compiled alone
 	tests/parser/alias_tracer.exs = Mix tracer recording alias references while compiling a project
 	tests/parser/cases = Hand-written Elixir fixtures (accept and reject-*) for parser checks
+	tests/parser/cases/sign-before-comment.exs = Corpus case: a sign after an identifier and a space, followed by a comment, a space, a newline or a continued line
 	tests/parser/derive.exs = Generates inputs by random derivation from Elixir's grammar
 	tests/parser/enumerate.exs = Generates short token-built inputs and the token vocabulary
 	tests/parser/enumeration-accepted.txt = Per-batch accepted-input counts the enumeration check must reach

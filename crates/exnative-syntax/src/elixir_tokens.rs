@@ -104,8 +104,11 @@ fn adjacent(token: Option<&Token>) -> Option<&Kind> {
 
 /// An identifier's category by what follows it: `(` or `[` directly, `do`
 /// after horizontal space, or a `+` or `-` after space and directly
-/// before an operand (`f -1`, which Elixir reads as a call).
-fn identifier_category(next: Option<&Token>, after: Option<&Token>) -> &'static str {
+/// before an operand (`f -1`, which Elixir reads as a call). Elixir's
+/// `handle_space_sensitive_tokens/5` looks only at the character after the
+/// sign: anything but a space (`\s`, `\t`, `\r`, `\n`), the sign again, `/`,
+/// `>` or `\`, so a comment there (`f -# note`) makes a call too.
+fn identifier_category(next: Option<&Token>, source: &Source) -> &'static str {
     match adjacent(next) {
         Some(Kind::OpenParen) => return "paren_identifier",
         Some(Kind::OpenBracket) => return "bracket_identifier",
@@ -117,10 +120,13 @@ fn identifier_category(next: Option<&Token>, after: Option<&Token>) -> &'static 
     if next.kind == Kind::Do {
         return "do_identifier";
     }
-    let sign = matches!(next.kind, Kind::Operator("+" | "-")) && next.space_before;
-    let operand =
-        adjacent(after).is_some_and(|kind| !matches!(kind, Kind::Operator("/" | "//" | "\\\\")));
-    if sign && operand {
+    let Kind::Operator(sign @ ("+" | "-")) = next.kind else {
+        return "identifier";
+    };
+    let operand = source.char_at(next.end).is_some_and(|c| {
+        !matches!(c, ' ' | '\t' | '\r' | '\n' | '/' | '>' | '\\') && !sign.starts_with(c)
+    });
+    if next.space_before && operand {
         "op_identifier"
     } else {
         "identifier"
@@ -147,7 +153,7 @@ fn build(tokens: &[Token], source: &Source) -> Result<Vec<Term>, ParseError> {
         if std::mem::take(&mut skip) {
             continue;
         }
-        let (next, after) = (tokens.get(i + 1), tokens.get(i + 2));
+        let next = tokens.get(i + 1);
         let previous = i.checked_sub(1).map(|p| &tokens[p].kind);
         let at = |category: &'static str, extra: Term, rest: Vec<Term>| Tok {
             category,
@@ -224,7 +230,7 @@ fn build(tokens: &[Token], source: &Source) -> Result<Vec<Term>, ParseError> {
                     false => literals::charlist(name),
                 };
                 at(
-                    identifier_category(next, after),
+                    identifier_category(next, source),
                     extra,
                     vec![Term::atom(name)],
                 )
@@ -238,7 +244,7 @@ fn build(tokens: &[Token], source: &Source) -> Result<Vec<Term>, ParseError> {
                         || op.chars().all(|c| c.is_ascii_alphabetic())) =>
             {
                 at(
-                    identifier_category(next, after),
+                    identifier_category(next, source),
                     original(),
                     vec![Term::atom(op)],
                 )
@@ -254,7 +260,7 @@ fn build(tokens: &[Token], source: &Source) -> Result<Vec<Term>, ParseError> {
             {
                 let name: String = source.text(token.start, token.end);
                 at(
-                    identifier_category(next, after),
+                    identifier_category(next, source),
                     original(),
                     vec![Term::atom(&name)],
                 )
@@ -276,7 +282,7 @@ fn build(tokens: &[Token], source: &Source) -> Result<Vec<Term>, ParseError> {
                     }
                 };
                 at(
-                    identifier_category(next, after),
+                    identifier_category(next, source),
                     Term::int(quote as i64),
                     vec![Term::atom(&name)],
                 )
