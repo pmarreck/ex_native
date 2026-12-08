@@ -245,7 +245,7 @@ fn complete_root<M, R: ExitReason, T>(
     }
 }
 
-fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
+fn run_actor_runtime<M, R: ExitReason, D: Default + Send + Sync + 'static, T>(
     run: impl FnOnce(
         &tokio::runtime::Runtime,
         &ActorSystem<M, R>,
@@ -426,6 +426,10 @@ struct ProcessRecord<M, R: ExitReason> {
     links: BTreeMap<u64, ExitMessage<M, R>>,
     trap_exit: bool,
     applications: Vec<(&'static str, ApplicationMode)>,
+    /// The process's dictionary, shared so that another process can read it
+    /// (`process_info(Pid, {dictionary, Key})`); its type is the program's
+    /// `ActorDictionary`.
+    dictionary: Arc<dyn std::any::Any + Send + Sync>,
     #[cfg(feature = "tcp")]
     tcp: super::tcp_runtime::TcpOwner,
     #[cfg(feature = "udp")]
@@ -664,7 +668,7 @@ pub struct Actor<M, R: ExitReason = &'static str, D = ()> {
     endpoint: Pid<M>,
     inbox: AsyncMutex<Inbox<M>>,
     signals: Arc<ProcessSignals<R>>,
-    dictionary: D,
+    dictionary: Arc<D>,
 }
 
 impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
@@ -722,7 +726,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 source_exit: OnceLock::new(),
                 ready: Notify::new(),
             }),
-            dictionary: D::default(),
+            dictionary: Arc::new(D::default()),
         }
     }
 
@@ -734,7 +738,10 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         self.endpoint.id()
     }
 
-    fn record(&self) -> ProcessRecord<M, R> {
+    fn record(&self) -> ProcessRecord<M, R>
+    where
+        D: Send + Sync + 'static,
+    {
         ProcessRecord {
             endpoint: self.endpoint.clone(),
             signals: self.signals.clone(),
@@ -749,6 +756,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             links: BTreeMap::new(),
             trap_exit: false,
             applications: Vec::new(),
+            dictionary: self.dictionary.clone(),
             #[cfg(feature = "tcp")]
             tcp: super::tcp_runtime::TcpOwner::default(),
             #[cfg(feature = "udp")]

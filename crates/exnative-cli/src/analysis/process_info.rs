@@ -1,5 +1,8 @@
+use super::app_env::EnvKey;
+use super::dictionary::DictionaryKey;
 use super::{Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
+use crate::shapes::Shape;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProcessInfoItem {
@@ -79,6 +82,20 @@ pub struct ProcessInfoCall {
     pub unregistered: Option<Type>,
     pub list: Option<Type>,
     pub elixir: bool,
+    /// The item `{dictionary, Key}` with a literal key: one entry of the
+    /// process's dictionary, `{{dictionary, Key}, Value}`, with `undefined`
+    /// for a key the process has not stored.
+    pub dictionary: Option<DictionaryItem>,
+}
+
+pub struct DictionaryItem {
+    pub cell: usize,
+    /// The cell's layout, and the value the result holds: the layout, or
+    /// `undefined`.
+    pub layout: Type,
+    pub value: Type,
+    /// The result's `{{dictionary, Key}, Value}` tuple.
+    pub tuple: Type,
 }
 
 impl Analyzer<'_> {
@@ -88,6 +105,19 @@ impl Analyzer<'_> {
         item: TypedExpr,
         elixir: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        if let ExprKind::Tuple(parts) = &item.kind
+            && let [tag, key] = parts.as_slice()
+            && matches!(&tag.kind, ExprKind::Atom(name) if name == "dictionary")
+        {
+            let key = DictionaryKey::from_literal(key).ok_or_else(|| {
+                self.reject(
+                    "EXN-ACTOR-UNSUPPORTED",
+                    "process information item {:dictionary, key} needs a literal key: an atom, integer, binary, or tuple of those",
+                    &key.span,
+                )
+            })?;
+            return Ok(self.process_dictionary_information(pid, item, key, elixir));
+        }
         let list = self.shapes.is_list_domain(item.ty);
         let items = match &item.kind {
             ExprKind::List { items, tail: None } if list => {
@@ -159,8 +189,69 @@ impl Analyzer<'_> {
                 unregistered,
                 list,
                 elixir,
+                dictionary: None,
             }),
         ))
+    }
+
+    /// `process_info(Pid, {dictionary, Key})`: the key's cell, read from
+    /// the process's dictionary at run time.
+    fn process_dictionary_information(
+        &mut self,
+        pid: TypedExpr,
+        item: TypedExpr,
+        key: DictionaryKey,
+        elixir: bool,
+    ) -> (Type, ExprKind) {
+        let env_key = EnvKey::Dictionary(key);
+        let cell = self.dictionary_cell(env_key.clone());
+        let stored = self
+            .env
+            .writes
+            .get(&env_key)
+            .is_some_and(|writes| !writes.is_empty())
+            || self.env_layouts.contains_key(&env_key);
+        self.record_capability("process-dictionary", "erlang.process_info/2");
+        let layout = self.dictionary_layout(&env_key, cell);
+        let value = if stored {
+            self.shapes.union([layout, Type::ATOM])
+        } else {
+            Type::ATOM
+        };
+        let tuple = self.shapes.tuple(vec![item.ty, value]);
+        let result = self.shapes.union([Type::ATOM, tuple]);
+        (
+            result,
+            ExprKind::ProcessInfo(ProcessInfoCall {
+                pid: Box::new(pid),
+                item: Box::new(item),
+                fields: Vec::new(),
+                unregistered: None,
+                list: None,
+                elixir,
+                dictionary: Some(DictionaryItem {
+                    cell,
+                    layout,
+                    value,
+                    tuple,
+                }),
+            }),
+        )
+    }
+
+    /// Whether a value of `ty`, or an element of it as an item list (which
+    /// is flat), can be a two-element tuple led by an atom, such as
+    /// `{dictionary, Key}`.
+    fn may_hold_dictionary_item(&self, ty: Type) -> bool {
+        let tuple = |ty: Type| {
+            self.shapes.alternatives(&ty).iter().any(|&member| {
+                matches!(self.shapes.get(member), Some(Shape::Tuple(fields)) if fields.len() == 2 && fields[0].is_atom())
+            })
+        };
+        tuple(ty)
+            || self.shapes.alternatives(&ty).iter().any(|&member| {
+                matches!(self.shapes.get(member), Some(Shape::List(Some(element))) if tuple(*element))
+            })
     }
 
     fn process_information_items(
@@ -179,6 +270,20 @@ impl Analyzer<'_> {
                 .into_iter()
                 .filter(|field| field.label() == name)
                 .collect()),
+            // `{dictionary, Key}` is supported on its own, above.
+            ExprKind::Tuple(_) => Err(self.reject(
+                "EXN-ACTOR-UNSUPPORTED",
+                "process information item {:dictionary, key} is supported alone, not in an item list",
+                &value.span,
+            )),
+            // The run time checks an item computed at run time and rejects
+            // an invalid one as BEAM does, but it does not read
+            // `{dictionary, Key}`, which BEAM answers.
+            _ if self.may_hold_dictionary_item(value.ty) => Err(self.reject(
+                "EXN-ACTOR-UNSUPPORTED",
+                "process information item {:dictionary, key} computed at run time is not supported; write the tuple with a literal key",
+                &value.span,
+            )),
             _ => Ok(ProcessInfoItem::ALL.into()),
         }
     }

@@ -11,7 +11,6 @@
   "Config.read_config/1" => "native: expected a typed map; actor: Process.get/1 needs a per-process dictionary, which actor builds do not have yet",
   "List.zip/1" => "tuple-returning grouped zip requires a known number of sources",
   "Process.flag/3" => "actor: erlang.process_flag/3 is not available in the actor backend yet",
-  "Process.get_label/1" => "actor: erlang.get/1 needs a per-process dictionary, which actor builds do not have yet",
   "Process.hibernate/3" => "no native definition or adapter for erlang.hibernate/3",
   "Process.info/1" => "actor: no native definition or adapter for erlang.process_info/1",
   "timer.apply_after/4" => "actor: spawn/3 requires a literal module, function, and proper argument list",

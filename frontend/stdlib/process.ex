@@ -10,7 +10,8 @@ defmodule ExNative.Std.Process do
   # built-in functions under Elixir's names and argument order, reporting
   # :undefined as nil; the built-in functions report invalid arguments.
 
-  @label :"$process_label"
+  # The label's key is written out where it is used: a module attribute read
+  # in a function body would expand Elixir's own macro.
 
   def alias, do: :erlang.alias()
   def alias(options), do: :erlang.alias(options)
@@ -48,13 +49,13 @@ defmodule ExNative.Std.Process do
   # Labels live in the labelled process's dictionary. Another process's
   # label is read from its dictionary; a dead process, or anything that is
   # not a process, has none.
-  def get_label, do: nillify(:erlang.get(@label))
+  def get_label, do: nillify(:erlang.get(:"$process_label"))
 
   def get_label(pid) when pid == self(), do: get_label()
 
   def get_label(pid) do
-    case :erlang.process_info(pid, {:dictionary, @label}) do
-      {{:dictionary, @label}, label} -> nillify(label)
+    case :erlang.process_info(pid, {:dictionary, :"$process_label"}) do
+      {{:dictionary, :"$process_label"}, label} -> nillify(label)
       :undefined -> nil
     end
   rescue
@@ -62,7 +63,7 @@ defmodule ExNative.Std.Process do
   end
 
   def set_label(label) do
-    :erlang.put(@label, label)
+    :erlang.put(:"$process_label", label)
     :ok
   end
 

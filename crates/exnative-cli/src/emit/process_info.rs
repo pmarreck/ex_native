@@ -20,13 +20,39 @@ pub(super) fn process_info(
             r#"return Err(RuntimeError::BifArgument("  * 1st argument: not a pid\n"))"#.into()
         }
     });
-    let item = typed_operand("_item", call.item.ty, Type::ATOM, rep);
     let missing = if call.elixir {
         "\"nil\""
     } else {
         "\"undefined\""
     };
     let missing = coerce(missing, Type::ATOM, result, rep.shapes);
+    // `{dictionary, Key}`: the cell of the process's dictionary, read
+    // after the task table's lock is released.
+    if let Some(dictionary) = &call.dictionary {
+        let tuple = |value: &str| {
+            let value = format!("crate::ExnShared::new((_item.clone(), {value}))");
+            coerce(&value, dictionary.tuple, result, rep.shapes)
+        };
+        let present = tuple(&coerce(
+            "_value",
+            dictionary.layout,
+            dictionary.value,
+            rep.shapes,
+        ));
+        let absent = tuple(&coerce(
+            "\"undefined\"",
+            Type::ATOM,
+            dictionary.value,
+            rep.shapes,
+        ));
+        return format!(
+            "let _process: actor_runtime::ActorId = {pid}; match _actor.process_dictionary(_process) {{ \
+             Some(_dictionary) => {{ let _stored = _dictionary.cell_{}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(); \
+             match _stored {{ Some(_value) => {present}, None => {absent} }} }}, None => {missing} }}",
+            dictionary.cell
+        );
+    }
+    let item = typed_operand("_item", call.item.ty, Type::ATOM, rep);
     if let Some(list) = call.list {
         let output = snapshot(call, list, result, &missing, rep);
         return format!("let _process: actor_runtime::ActorId = {pid}; {output}");

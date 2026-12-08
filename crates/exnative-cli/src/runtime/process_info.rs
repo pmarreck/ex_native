@@ -156,6 +156,21 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         Some(count)
     }
 
+    /// The dictionary of `pid`, or `None` when no such process is alive on
+    /// this runtime. The task table's lock is released before the caller
+    /// locks a cell.
+    pub fn process_dictionary(&self, pid: ActorId) -> Option<Arc<D>>
+    where
+        D: Send + Sync + 'static,
+    {
+        let shared = self.read_process(pid, |_, record| record.dictionary.clone())?;
+        Some(
+            shared
+                .downcast::<D>()
+                .unwrap_or_else(|_| unreachable!("every process of a program has its dictionary type")),
+        )
+    }
+
     fn read_process<T>(
         &self,
         pid: ActorId,

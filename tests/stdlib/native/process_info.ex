@@ -46,7 +46,31 @@ defmodule NativeProcessInfoContract do
     IO.inspect(invalid_spec([:does_not_exist]))
     IO.inspect(invalid_spec([:trap_exit, 1]))
     IO.inspect(invalid_spec([:trap_exit | 1]))
+    dictionary()
     raw_names()
+  end
+
+  # Another process's dictionary entry, {:dictionary, key}, and the label
+  # Process.get_label/1 reads from it: present, never stored, and after the
+  # process has exited.
+  defp dictionary do
+    parent = self()
+    child = spawn(fn ->
+      Process.put(:native_info_key, {:stored, 1})
+      Process.set_label({:native_label, 2})
+      send(parent, :stored)
+      receive do :stop -> :ok end
+    end)
+    receive do :stored -> :ok end
+    IO.inspect(:erlang.process_info(child, {:dictionary, :native_info_key}))
+    IO.inspect(:erlang.process_info(child, {:dictionary, :native_missing_key}))
+    IO.inspect(Process.get_label(child))
+    IO.inspect(Process.get_label(self()))
+    watched = Process.monitor(child)
+    send(child, :stop)
+    receive do {:DOWN, ^watched, :process, ^child, :normal} -> :ok end
+    IO.inspect(:erlang.process_info(child, {:dictionary, :native_info_key}))
+    IO.inspect(Process.get_label(child))
   end
 
   defp info_matches(pid, item, expected) do
