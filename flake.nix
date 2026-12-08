@@ -7585,6 +7585,7 @@
         installPhase = ''
           install -Dm755 target/release/parser-compare "$out/bin/parser-compare"
           install -Dm755 target/release/alias-compare "$out/bin/alias-compare"
+          install -Dm755 target/release/alias-join "$out/bin/alias-join"
           install -Dm755 target/release/nfc-check "$out/bin/nfc-check"
           install -Dm755 target/release/token-text-check "$out/bin/token-text-check"
         '';
@@ -7729,6 +7730,47 @@
           --matching ${./tests/parser/matching-aliases-phoenix.txt} \
           app=${phoenixAcceptance.source} \
           phoenix=${phoenixAcceptance.dependencies} | sed "s/^/phoenix: /" | tee -a "$out"
+        test "''${PIPESTATUS[0]}" = 0
+      '';
+      # The current frontend's expanded programs, for the alias fact join:
+      # each program's file table and its remote calls and structs, by site
+      # (tests/parser/alias-join-frames.sh). It depends on the frontend and the
+      # programs, not on the parser, so a parser change reuses it.
+      parserAliasJoinPrograms = pkgs.lib.fileset.toSource {
+        root = ./tests;
+        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m5 ./tests/stdlib ];
+      };
+      parserAliasJoinFrames = pkgs.runCommand "exnative-parser-alias-join-frames" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        jobs=''${NIX_BUILD_CORES:-1}
+        if test "$jobs" -lt 1; then jobs=$(nproc); fi
+        bash ${./tests/parser/alias-join-frames.sh} ${./frontend} ${parserAliasJoinPrograms} "$out" "$jobs"
+      '';
+      # The whole-program alias fact table joined with those programs by site
+      # (crates/exnative-syntax/src/aliases/join.rs): every remote call and
+      # struct a fact meets names the fact's module, is one of Elixir's
+      # rewrites (read from elixir_rewrite.erl) or of the frontend's own
+      # lowerings (each named here, and each must be used), or is a call a
+      # macro generated at the site of a confirmed one; every file of every
+      # program parses; and the counts stay at or above
+      # tests/parser/alias-join.txt. The one lowering: nested Map.update!/3
+      # calls fused into exnative_bif.map_update_path/4 (frontend/map_paths.exs).
+      parserAliasJoin = pkgs.runCommand "exnative-parser-alias-join" {
+        nativeBuildInputs = [ parserSyntax ];
+      } ''
+        mkdir root
+        ln -s ${./frontend} root/frontend
+        programs=()
+        while IFS= read -r program; do
+          programs+=("${parserAliasJoinFrames}/''${program//\//_}")
+        done < ${parserAliasJoinFrames}/programs.txt
+        alias-join --rewrites ${elixir.src}/lib/elixir/src/elixir_rewrite.erl \
+          --lowering Elixir.Map,exnative_bif,map_update_path,4 \
+          --root "$PWD/root" --root ${elixir.src}/lib/elixir \
+          --at-least ${./tests/parser/alias-join.txt} "''${programs[@]}" | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
       # The parser's NFC, which it applies to words as Elixir's tokenizer
@@ -8988,7 +9030,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases parserMutations parserNormalization parserTokenText parserEnumeration parserTables upstreamNotices;
+        inherit parserOracle parserComparison parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserEnumeration parserTables upstreamNotices;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

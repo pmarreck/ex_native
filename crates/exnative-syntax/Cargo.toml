@@ -34,3 +34,7 @@ path = "src/bin/alias-facts.rs"
 [[bin]]
 name = "token-compare"
 path = "src/bin/token-compare.rs"
+
+[[bin]]
+name = "alias-join"
+path = "src/bin/alias-join.rs"

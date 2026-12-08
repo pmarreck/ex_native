@@ -131,8 +131,40 @@ the facts record that site. Of the 951 facts that met a node, 902 named the
 same module. The other 49 are rewrites of what was written: 45 of Elixir's
 inline rewrites (`Integer.to_string/1` becomes `:erlang.integer_to_binary/1`,
 `Map.get/2` becomes `:maps.get/2`; `elixir_rewrite.erl` lists them in a
-form a check can read) and 4 of the frontend's lowering of `Enum` calls on
-literal ranges to `Range`. Twenty facts met no node (calls inlined or folded
+form a check can read) and 4 calls of `Range.new/3`, which the `..//` macro
+expands to and which take the line and column of the `Enum` call around
+them, with no end position of their own. Twenty facts met no node (calls inlined or folded
 away), and most nodes had no fact: operators, imported calls and the bodies of
 macros. The exchange writes call modules without `Elixir.` and struct
 modules with it.
+
+The table and the join are now in the parser crate
+(`crates/exnative-syntax/src/aliases/table.rs` and `join.rs`), and the
+`parserAliasJoin` check runs them on every program under `tests/m2`,
+`tests/m5` and `tests/stdlib`. The frontend's output for those programs
+is a separate derivation, `parserAliasJoinFrames`, which a parser change
+reuses; the join itself takes under a second. On December 8 it joined
+336 programs, 4,020 file references (436 distinct files, all parsed) and
+98,949 facts with 394,411 call and struct nodes: 34,615 confirmed, 6,237
+rewritten, 8 generated at a confirmed site, and no conflict. The other
+353,551 nodes have no fact at their site (Erlang modules, imported calls,
+operators, access), and 35,174 call and struct facts met no node. The
+rewrites are the 161 entries of `elixir_rewrite.erl` in its three forms
+(`?inline`, the direct `inner_inline(ex_to_erl, ...)` clauses, and the
+arity-changing `?rewrite`), read as written, plus the frontend's one
+lowering, nested `Map.update!/3` into `exnative_bif.map_update_path/4`,
+which the check names and must see used. A rewrite is matched by the
+written module and the Erlang module, function and arity it became, not
+by the written function, which the facts do not record. Three Erlang
+calls are reached from two modules (`Port` and `Process` both rewrite
+into `:erlang.monitor/2` and `:erlang.demonitor/1,2`), so at those sites
+the join cannot tell a fact naming one from a fact naming the other. Only a program's own files
+give nodes an end position; library files give none, so a node without
+one is taken as generated only at a site another node confirms. As a
+control, a parser that ignores `alias` directives gets 3,882 conflicts.
+
+The compiler does not depend on the parser yet. The table's first
+consumer, stage 2 of [singleton atom types](singleton-atoms.md), on which
+the EXN-CONFIG-MODULE diagnostic builds, takes that dependency, so that
+until then a parser change does not rebuild the compiler (assumed
+2026-12-08 05:30 EST; easy to reverse).

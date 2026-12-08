@@ -16,6 +16,9 @@ use crate::term::Term;
 use std::collections::HashMap;
 
 mod forms;
+pub mod join;
+pub mod rewrites;
+pub mod table;
 mod templates;
 use forms::{config, defimpl, defmodule, defstruct, derives, directive, imported};
 
@@ -410,3 +413,6 @@ fn is_module_variable(term: &Term) -> bool {
 #[cfg(test)]
 #[path = "aliases/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod join_tests;
