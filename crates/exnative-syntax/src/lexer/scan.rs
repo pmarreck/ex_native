@@ -15,8 +15,8 @@ use super::{Kind, Token};
 use crate::errors::{Message, SyntaxError};
 use crate::parse::ParseError;
 use errors::{
-    Opened, error_with, forbidden_error, invalid_character, keyword_without_space, syntax,
-    unsupported,
+    Opened, atom_from_identifier, atom_from_name, atom_from_quoted, error_with, forbidden_error,
+    invalid_character, keyword_without_space, syntax, unsupported,
 };
 use operator::WORD_OPERATORS;
 
@@ -408,7 +408,9 @@ impl<'a> Scanner<'a> {
                 };
                 match quoted {
                     Kind::String(name) => match String::from_utf8(name) {
-                        Ok(name) => Ok(Kind::Atom(name)),
+                        Ok(name) => {
+                            atom_from_quoted(&name, line, column).map(|()| Kind::Atom(name))
+                        }
                         Err(_) => unsupported("atom that is not UTF-8", line, column),
                     },
                     Kind::Charlist {
@@ -416,8 +418,14 @@ impl<'a> Scanner<'a> {
                         parts,
                         heredoc: None,
                     } if parts.is_empty() => {
-                        match codes.into_iter().map(char::from_u32).collect() {
-                            Some(name) => Ok(Kind::Atom(name)),
+                        match codes
+                            .into_iter()
+                            .map(char::from_u32)
+                            .collect::<Option<String>>()
+                        {
+                            Some(name) => {
+                                atom_from_quoted(&name, line, column).map(|()| Kind::Atom(name))
+                            }
                             None => unsupported("atom that is not text", line, column),
                         }
                     }
@@ -433,6 +441,11 @@ impl<'a> Scanner<'a> {
                     _ => unsupported("interpolated or keyword atom", line, column),
                 }
             }
+            // Elixir's tokenizer reports a backslash that only a newline,
+            // or nothing, follows.
+            '\\' if matches!(&self.chars[self.position + 1..], [] | ['\n'] | ['\r', '\n']) => {
+                error_with(messages::ESCAPE_AT_END, "", line, column)
+            }
             _ => self.operator(c, line, column),
         }
     }
@@ -442,11 +455,12 @@ impl<'a> Scanner<'a> {
     /// final `?` or `!`; the caller checks what it accepts.
     fn word(&mut self, line: usize, column: usize) -> Result<Word, ParseError> {
         match word::word(&self.chars[self.position..]) {
+            // The atom it makes may be at most 255 characters long.
             Ok(word) => {
                 for _ in 0..word.length {
                     self.advance();
                 }
-                Ok(word)
+                atom_from_identifier(&word.name, line, column).map(|()| word)
             }
             Err(WordError::Empty) => unsupported("this character", line, column),
             // Elixir suggests a simpler spelling of the word read so far,

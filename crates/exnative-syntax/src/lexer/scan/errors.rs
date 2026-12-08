@@ -105,6 +105,44 @@ pub(super) fn error_with<T>(
     }))
 }
 
+/// Elixir's limit on an atom made from an identifier (`unsafe_to_atom/4`
+/// with a list): at most 255 characters. The token is the atom's text.
+pub(super) fn atom_from_identifier(
+    name: &str,
+    line: usize,
+    column: usize,
+) -> Result<(), ParseError> {
+    match name.chars().count() > 255 {
+        true => error_with(messages::ATOM_LENGTH, name, line, column),
+        false => Ok(()),
+    }
+}
+
+/// The same limit on an atom made from quoted text, which Elixir unescapes
+/// into a binary and so counts in UTF-8 bytes: a quoted atom, keyword key
+/// or function name.
+pub(super) fn atom_from_quoted(name: &str, line: usize, column: usize) -> Result<(), ParseError> {
+    match name.len() > 255 {
+        true => error_with(messages::ATOM_LENGTH, name, line, column),
+        false => Ok(()),
+    }
+}
+
+/// The limit for quoted text that names a function (`is_name`), as UTF-8;
+/// Elixir reports other bytes as an encoding error, which the parser does
+/// not handle here.
+pub(super) fn atom_from_name(
+    is_name: bool,
+    bytes: &[u8],
+    line: usize,
+    column: usize,
+) -> Result<(), ParseError> {
+    match std::str::from_utf8(bytes) {
+        Ok(name) if is_name => atom_from_quoted(name, line, column),
+        _ => Ok(()),
+    }
+}
+
 /// `invalid_character_error/2` of Elixir's tokenizer, for `c` in `what`.
 pub(super) fn invalid_character<T>(
     what: &str,

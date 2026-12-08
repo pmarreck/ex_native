@@ -2145,6 +2145,7 @@ tests/parser/cases/anonymous-call-with-do-block.exs
 tests/parser/cases/arrow-before-range-step.exs
 tests/parser/cases/arrow-named-call-before-newline.exs
 tests/parser/cases/arrow-newlines-before-semicolon.exs
+tests/parser/cases/atom-length-limit.exs
 tests/parser/cases/attribute-binds-tighter-than-dot.exs
 tests/parser/cases/attribute-of-nullary-range.exs
 tests/parser/cases/based-integer-before-word.exs
@@ -2203,6 +2204,7 @@ tests/parser/cases/reject-arrow-after-continued-body.exs
 tests/parser/cases/reject-arrow-before-three-slashes.exs
 tests/parser/cases/reject-arrow-capture.exs
 tests/parser/cases/reject-arrow-keyword-key.exs
+tests/parser/cases/reject-atom-length.exs
 tests/parser/cases/reject-attribute-before-range-step.exs
 tests/parser/cases/reject-base-prefix-without-digit.exs
 tests/parser/cases/reject-based-integer-before-name.exs
@@ -2217,6 +2219,7 @@ tests/parser/cases/reject-capture-under-at-in-struct-name.exs
 tests/parser/cases/reject-closer-after-interpolation.exs
 tests/parser/cases/reject-closer-closing-do.exs
 tests/parser/cases/reject-closer-closing-nothing.exs
+tests/parser/cases/reject-code-point-beyond-bmp.exs
 tests/parser/cases/reject-colon-starting-no-atom.exs
 tests/parser/cases/reject-do-block-before-loose-operator-in-head.exs
 tests/parser/cases/reject-do-block-clause-head.exs
@@ -2230,10 +2233,12 @@ tests/parser/cases/reject-double-semicolon.exs
 tests/parser/cases/reject-ellipsis-before-range-step.exs
 tests/parser/cases/reject-empty-access.exs
 tests/parser/cases/reject-end-closing-parenthesis.exs
+tests/parser/cases/reject-escape-at-end.exs
 tests/parser/cases/reject-exponent-without-digit.exs
 tests/parser/cases/reject-float-out-of-range.exs
 tests/parser/cases/reject-guard-after-empty-parentheses-without-arrow.exs
 tests/parser/cases/reject-interpolated-name-after-dot.exs
+tests/parser/cases/reject-interpolation-at-end.exs
 tests/parser/cases/reject-later-nested-call-before-do-block.exs
 tests/parser/cases/reject-letter-after-number.exs
 tests/parser/cases/reject-map-comma-at-line-start.exs
@@ -2256,6 +2261,8 @@ tests/parser/cases/reject-percent-bracket.exs
 tests/parser/cases/reject-percent-parenthesis-after-dot.exs
 tests/parser/cases/reject-percent-parenthesis-in-interpolation.exs
 tests/parser/cases/reject-positional-after-keyword-head.exs
+tests/parser/cases/reject-quoted-atom-length.exs
+tests/parser/cases/reject-quoted-call-length.exs
 tests/parser/cases/reject-quoted-name-key-after-dot.exs
 tests/parser/cases/reject-quoted-string-before-atom.exs
 tests/parser/cases/reject-range-step-after-tuple.exs
@@ -2293,6 +2300,8 @@ tests/parser/mutate.exs
 tests/parser/nfc_tables.exs
 tests/parser/oracle.exs
 tests/parser/snippets.exs
+tests/parser/suggestion_tables.exs
+tests/parser/token_text.exs
 tests/parser/yecc-tables.exs
 tests/phoenix/counter_live_test.exs
 tests/phoenix/counters_test.exs

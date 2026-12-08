@@ -297,6 +297,9 @@ pub(crate) fn after_comment(tokens: &mut [Token]) {
 }
 
 #[cfg(test)]
+mod limits_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -38,18 +38,35 @@ pub(super) fn unexpected_token(c: char, column: usize) -> String {
     };
     let what = named.map_or_else(|| format!("\"{c}\""), str::to_owned);
     format!(
-        "{what} (column {column}, code point U+{:04X})",
-        u32::from(c)
+        "{what} (column {column}, code point U+{})",
+        code_point_field(c)
     )
+}
+
+/// A code point as Erlang's `~4.16.0B` writes it: four uppercase hex
+/// digits, or `****` when it needs more, as `io_lib` fills a field too
+/// narrow for its value with asterisks (so every character beyond U+FFFF).
+fn code_point_field(c: char) -> String {
+    match u32::from(c) {
+        value @ 0..=0xFFFF => format!("{value:04X}"),
+        _ => "****".to_owned(),
+    }
 }
 
 /// `invalid_character_error/2`, for `c` in `what`.
 pub(super) fn invalid_character(what: &str, c: char) -> String {
     format!(
-        "invalid character \"{c}\" (code point U+{:04X}) in {what}: ",
-        u32::from(c)
+        "invalid character \"{c}\" (code point U+{}) in {what}: ",
+        code_point_field(c)
     )
 }
+
+/// An atom longer than 255 characters (from an identifier) or UTF-8 bytes
+/// (from quoted text), `unsafe_to_atom/4`; the token is the atom's text.
+pub(super) const ATOM_LENGTH: &str = "atom length must be less than system limit: ";
+
+/// A backslash with nothing after it but, at most, a newline.
+pub(super) const ESCAPE_AT_END: &str = "invalid escape \\ at end of file";
 
 /// What an alias is, in the error for a character it may not hold.
 pub(super) const ALIAS: &str = "alias (only ASCII characters, without punctuation, are allowed)";
@@ -84,8 +101,8 @@ pub(super) const SIGIL_DELIMITER: &str = "invalid sigil delimiter: ";
 /// The token of an invalid sigil delimiter `c` at `column`.
 pub(super) fn sigil_delimiter(c: char, column: usize) -> String {
     format!(
-        "\"{c}\" (column {column}, code point U+{:04X}). The available delimiters are: //, ||, \"\", '', (), [], {{}}, <>",
-        u32::from(c)
+        "\"{c}\" (column {column}, code point U+{}). The available delimiters are: //, ||, \"\", '', (), [], {{}}, <>",
+        code_point_field(c)
     )
 }
 
