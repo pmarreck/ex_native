@@ -174,6 +174,7 @@ tests/parser/cases/reject-closer-closing-do.exs
 tests/parser/cases/reject-closer-closing-nothing.exs
 tests/parser/cases/reject-code-point-beyond-bmp.exs
 tests/parser/cases/reject-colon-starting-no-atom.exs
+tests/parser/cases/reject-do-after-comma-in-interpolation.exs
 tests/parser/cases/reject-do-block-before-loose-operator-in-head.exs
 tests/parser/cases/reject-do-block-clause-head.exs
 tests/parser/cases/reject-do-block-in-single-argument-guard.exs
@@ -185,6 +186,7 @@ tests/parser/cases/reject-dot-run-without-operand.exs
 tests/parser/cases/reject-double-semicolon.exs
 tests/parser/cases/reject-ellipsis-before-range-step.exs
 tests/parser/cases/reject-empty-access.exs
+tests/parser/cases/reject-end-after-dot-newline.exs
 tests/parser/cases/reject-end-closing-parenthesis.exs
 tests/parser/cases/reject-escape-at-end.exs
 tests/parser/cases/reject-exponent-without-digit.exs
@@ -199,6 +201,7 @@ tests/parser/cases/reject-map-type-key-without-value.exs
 tests/parser/cases/reject-map-update-without-pairs.exs
 tests/parser/cases/reject-mismatched-closer-in-interpolation.exs
 tests/parser/cases/reject-mismatched-closer.exs
+tests/parser/cases/reject-missing-end-after-dot-newline.exs
 tests/parser/cases/reject-mixed-script-atom-with-suggestion.exs
 tests/parser/cases/reject-mixed-script-atom-without-suggestion.exs
 tests/parser/cases/reject-mixed-script-chunk-without-suggestion.exs

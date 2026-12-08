@@ -181,7 +181,7 @@ pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), Par
 /// Elixir's tokenizer rejects `do` directly after `,` or `;`, a newline
 /// after them included (it joins them), and after the keyword `fn` (after a
 /// `.`, `fn` names a call).
-fn invalid_do(tokens: &[Token], token: &Token) -> Result<(), ParseError> {
+pub(crate) fn invalid_do(tokens: &[Token], token: &Token) -> Result<(), ParseError> {
     let mut previous = tokens.iter().rev().map(|t| &t.kind);
     let suffix = match previous.next() {
         Some(
@@ -298,6 +298,9 @@ pub(crate) fn after_comment(tokens: &mut [Token]) {
 
 #[cfg(test)]
 mod limits_tests;
+
+#[cfg(test)]
+mod rescan_tests;
 
 #[cfg(test)]
 mod tests {

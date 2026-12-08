@@ -301,11 +301,14 @@ impl<'a> Scanner<'a> {
             '\n' => {
                 self.advance();
                 // `tokenize_eol/4`: the next line's indentation is its
-                // leading spaces and tabs.
-                self.indentation = self.chars[self.position..]
-                    .iter()
-                    .take_while(|&&c| c == ' ' || c == '\t')
-                    .count();
+                // leading spaces and tabs. After a `.`, `tokenize_dot/6`
+                // skips the newline and keeps the indentation it had.
+                if !self.after_dot {
+                    self.indentation = self.chars[self.position..]
+                        .iter()
+                        .take_while(|&&c| c == ' ' || c == '\t')
+                        .count();
+                }
                 Ok(Kind::Separator {
                     newlines: 1,
                     count: 1,

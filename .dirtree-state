@@ -467,6 +467,7 @@ annotate=[
 	crates/exnative-syntax/src/lexer/messages.rs = Elixir's wording of tokenizer errors (adapted, Apache-2.0)
 	crates/exnative-syntax/src/lexer/nfc.rs = Unicode NFC normalization as OTP applies it to identifiers
 	crates/exnative-syntax/src/lexer/nfc_tables.rs = Generated NFC decompositions (tests/parser/nfc_tables.exs)
+	crates/exnative-syntax/src/lexer/rescan_tests.rs = Unit tests for an invalid do in interpolated code and the indentation kept across a newline after a dot, against pinned Elixir
 	crates/exnative-syntax/src/lexer/scan = Scanners for each literal and operator class
 	crates/exnative-syntax/src/lexer/scan.rs = Character-level scanner driving the lexer's token scanning
 	crates/exnative-syntax/src/lexer/scan/errors.rs = Scanner error constructors: positions, tokens, missing terminators, and Elixir's atom length limit

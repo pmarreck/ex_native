@@ -181,6 +181,10 @@ impl Scanner<'_> {
             if std::mem::take(&mut self.comment) {
                 crate::lexer::after_comment(&mut tokens);
             }
+            // The code is tokenized as any other, `do` checked as it comes.
+            if token.kind == Kind::Do {
+                crate::lexer::invalid_do(&tokens, &token)?;
+            }
             match token.kind {
                 // A delimiter left open in the code is missing first, else
                 // the interpolation, whose end Elixir places at its `#`.
