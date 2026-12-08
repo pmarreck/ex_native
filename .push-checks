@@ -35,6 +35,7 @@ checks.x86_64-linux.phoenixBeam
 checks.x86_64-linux.parserOracle
 checks.x86_64-linux.parserComparison
 checks.x86_64-linux.parserAliases
+checks.x86_64-linux.parserAliasJoin
 checks.x86_64-linux.parserMutations
 checks.x86_64-linux.parserEnumeration
 checks.x86_64-linux.parserNormalization
@@ -233,6 +234,7 @@ checks.x86_64-linux.preferSafe-phoenixBeam
 checks.x86_64-linux.preferSafe-parserOracle
 checks.x86_64-linux.preferSafe-parserComparison
 checks.x86_64-linux.preferSafe-parserAliases
+checks.x86_64-linux.preferSafe-parserAliasJoin
 checks.x86_64-linux.preferSafe-parserMutations
 checks.x86_64-linux.preferSafe-parserEnumeration
 checks.x86_64-linux.preferSafe-parserNormalization
