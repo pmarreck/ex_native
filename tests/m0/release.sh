@@ -65,7 +65,27 @@ check_source_license() {
     fi
 }
 
+# OTP's float formatting, which programs link: d2s.c (Apache-2.0 OR BSL-1.0)
+# and the to_chars.h it includes (Apache-2.0 WITH LLVM-exception AND
+# BSL-1.0, recorded in OTP's vendor.info) need all three texts.
+check_float_notices() {
+    local notices=$1/otp-ryu file
+    for file in LICENSE-Boost LICENSE-Apache2 LICENSE-LLVM-exception vendor.info; do
+        if [[ ! -s $notices/$file ]]; then
+            printf 'The application notices lack otp-ryu/%s\n' "$file" >&2
+            return 1
+        fi
+    done
+    if ! grep -q 'LLVM Exceptions to the Apache 2.0 License' "$notices/LICENSE-LLVM-exception" ||
+        ! grep -v '^//' "$notices/vendor.info" | jq -e 'any(.[]; .ID == "ryu-to_chars" and .licenseDeclared == "Apache-2.0 WITH LLVM-exception AND BSL-1.0")' \
+            >/dev/null; then
+        printf "The application notices must carry to_chars.h's license as OTP records it\n" >&2
+        return 1
+    fi
+}
+
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     check_source_license "$2" "$3" "$4" || exit
+    check_float_notices "$4" || exit
     check_matrix "$1" yes
 fi

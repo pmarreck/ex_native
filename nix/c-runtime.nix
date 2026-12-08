@@ -54,6 +54,8 @@
       install -Dm644 libexnative_float_short.a "$out/lib/libexnative_float_short.a"
       runHook postInstall
     '';
-    meta.license = pkgs.lib.licenses.boost;
+    # d2s.c is Apache-2.0 OR BSL-1.0 (BSL-1.0 chosen); the to_chars.h it
+    # includes is Apache-2.0 WITH LLVM-exception AND BSL-1.0.
+    meta.license = with pkgs.lib.licenses; [ boost asl20 llvm-exception ];
   };
 }

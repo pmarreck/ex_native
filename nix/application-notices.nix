@@ -34,7 +34,12 @@ pkgs.runCommand "exnative-application-notices" {
   done
 
   install -Dm644 ${fastAllocator.src}/LICENSE "$out/mimalloc/LICENSE"
+  # OTP's d2s.c (Apache-2.0 OR BSL-1.0) includes to_chars.h from Microsoft's
+  # STL (Apache-2.0 WITH LLVM-exception AND BSL-1.0, Microsoft Corporation
+  # and Ulf Adams), as vendor.info records: all three texts come along.
   install -Dm644 ${erlang.src}/erts/emulator/ryu/LICENSE-Boost "$out/otp-ryu/LICENSE-Boost"
+  install -Dm644 ${erlang.src}/erts/emulator/ryu/LICENSE-Apache2 "$out/otp-ryu/LICENSE-Apache2"
+  install -Dm644 ${rust}/share/doc/rust/licenses/LLVM-exception.txt "$out/otp-ryu/LICENSE-LLVM-exception"
   install -Dm644 ${erlang.src}/erts/emulator/ryu/vendor.info "$out/otp-ryu/vendor.info"
   install -Dm644 ${../LICENSE} "$out/exnative/LICENSE"
   install -Dm644 ${elixir.src}/LICENSE "$out/elixir/LICENSE"

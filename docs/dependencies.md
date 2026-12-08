@@ -19,7 +19,8 @@ fixtures also use components with their own terms, listed below.
 | `dlmalloc` | 0.2.14 | MIT or Apache-2.0 | Small native builds with reached persistent map updates |
 | mimalloc | 3.5.3 | MIT in the pinned source's `LICENSE` and allocator source headers | Static `--fast` allocator |
 | PCRE2 | 10.47 | BSD-3-Clause with the PCRE2 exception | Reached regex paths on Linux, macOS, and WASI, with JIT disabled |
-| Ryu from Erlang/OTP | 28.5.0.8 | BSL-1.0 or Apache-2.0, with BSL-1.0 selected in the Nix derivation | Reached float formatting paths on Linux, macOS, and WASI |
+| Ryu from Erlang/OTP (`d2s.c`) | 28.5.0.8 | BSL-1.0 or Apache-2.0, with BSL-1.0 selected in the Nix derivation | Reached float formatting paths on Linux, macOS, and WASI |
+| `to_chars` from Microsoft's STL, which OTP's `d2s.c` includes (`to_chars.h`) | 28.5.0.8 (STL msvc-build-tools-14.50) | Apache-2.0 WITH LLVM-exception AND BSL-1.0; Microsoft Corporation and Ulf Adams | The same float formatting paths |
 
 MPFR and GMP are test-only inputs for checking portable math against independently rounded binary64 results.
 
