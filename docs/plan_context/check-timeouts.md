@@ -727,3 +727,64 @@ compilation. An I/O wait calls for inspecting the caller's device monitor,
 the `:user_drv_writer` stack, and the dirty I/O wait channels. Preserve
 whether the dump was complete when comparing the result with the saved
 controls.
+
+## 2026-12-08 project-loading deadlines under build memory pressure
+
+A changed-checks verification of a packaging stage built 354 changed
+Nix checks with 16 concurrent builds of 8 cores each. Four
+project-loading derivations exited 124; every other check and all five
+host checks passed. The stage changed only notices and license
+metadata, and its base had passed the same checks with the same
+compiler. The watchdog reports show memory starvation:
+
+- logger-app-disabled-default: the BEAM frontend had finished. The
+  `exnative emit-rust` process was runnable but used 1.1 s of CPU
+  before the 90-second deadline. Memory pressure was 42.37 percent and
+  IO pressure 26.09 percent over the previous ten seconds.
+- logger-primary, twice: `cargo build` passed its five-minute deadline
+  with rustc at 317 and 321 s of CPU and 81,748 and 39,647 major
+  faults, reading pages back from swap. Memory pressure stayed between
+  12 and 19 percent.
+- application-concurrent: BEAM used 85 s of CPU in 90, 61 s of it on a
+  dirty CPU scheduler, with no major faults, at load 95.
+
+Every Nix build runs in the nix-daemon's cgroup, which has MemoryHigh
+48 GiB, MemoryMax 64 GiB and MemorySwapMax 8 GiB, on a host with 128
+threads and 125 GB. Builds are throttled and reclaimed at the daemon's
+limit while the host still reports free memory. The Mechatron Prime CI
+ledger shows an ExNative CI attempt from 23:20 to 23:37 EST, which
+reached its own execution timeout, and three dirtree runs in the
+incident window. The same session was generating the parser's
+token-text vectors. The kernel logged no OOM kill. A follow-up at 00:43,
+with about 53 GiB available on the host, saw the daemon's memory.events
+high count rise by 459 in three seconds and its full memory pressure at
+16 to 19 percent. This shows reclaim under the daemon's limit, not how
+much each build used during the incident.
+
+Rerun alone at load 5, the four checks passed: 61 s for
+application-concurrent, 60 s for logger-app-disabled-default, and 134
+and 135 s for the logger-primary builds, each the whole check. The
+complete verification then passed again.
+
+The first two are starvation: a runnable process without CPU, and a
+compiler paging from swap. The application-concurrent CPU growth is
+inferred, not measured. Reclaim done for an allocating thread is
+charged to that thread as system time, which would add CPU to the dirty
+scheduler's large garbage collections without major faults. The report
+summed user and system time, so it cannot confirm this.
+
+The watchdog now reports user and system time apart, each process's
+resident and swapped-out memory, the build's cgroup, and the host's
+available memory and swap. A build cannot read its cgroup's limits or
+memory.events, because the sandbox has no /sys. Those come from the
+host, as in the follow-up above. The M1 deadline test requires each new
+field, and checks that user and system time add up to the total.
+
+Do not run memory-heavy work beside a verification that builds
+hundreds of checks. Mechatron Prime proposes running the next heavy
+verification that is needed anyway with `--max-jobs 4 --cores 4`, with
+coverage and deadlines unchanged. That run should record deadline
+results, wall time, the daemon's memory.current and peak, memory.events
+deltas, and memory, swap and IO pressure.
+
+[Failed receipt](../local/elixir-stdlib-prerequisites/notices-1.koinNC/changed-verification.0x8iFD/) [Watchdog reports](../local/elixir-stdlib-prerequisites/notices-1.koinNC/timeouts/) [Isolated rerun](../local/elixir-stdlib-prerequisites/notices-1.koinNC/timeouts/rerun.log)

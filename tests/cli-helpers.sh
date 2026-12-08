@@ -21,9 +21,12 @@ setup() {
 # COMMAND...). When the deadline passes, timeout signals only this wrapper
 # (--foreground), which records the state of every process the command
 # started before ending them, so a timed-out check shows where it stalled:
-# each thread's scheduling state, kernel wait channel, CPU ticks and major
-# page faults (reads from disk or swap), with the
-# machine's load and pressure. The command keeps the wrapper's stdin and
+# each thread's scheduling state, kernel wait channel, CPU ticks (user and
+# system apart, since reclaim done for an allocating thread counts as its
+# system time) and major page faults (reads from disk or swap), each
+# process's resident and swapped-out memory, the cgroup (whose limits a
+# Nix build cannot read: the sandbox has no /sys), and the host's load,
+# available memory, swap and pressure. The command keeps the wrapper's stdin and
 # stderr and its exit status; the wrapper's own stderr is silenced so that
 # bash's reports of commands killed by signals do not reach the check.
 # shellcheck disable=SC2016
@@ -63,6 +66,7 @@ read_task() {
 }
 snapshot() {
     local pid stat comm state ppid majflt utime stime task wchan birth command arg pressure
+    local key value total available swap_total swap_free rss swapped
     printf "deadline of %s passed; processes the command started:\n" "$limit"
     for pid in "${started[@]}"; do
         read_task "/proc/$pid" || continue
@@ -71,17 +75,36 @@ snapshot() {
             command+="$arg "
             ((${#command} < 300)) || break
         done < "/proc/$pid/cmdline"
-        printf "  pid %s (parent %s, start %s) %s: state %s, wchan %s, cpu ticks %s, major faults %s\n    %.300s\n" \
-            "$pid" "$ppid" "$birth" "$comm" "$state" "$wchan" "$((utime + stime))" "$majflt" "$command"
+        rss="?" swapped="?"
+        while read -r key value _; do
+            case $key in
+                VmRSS:) rss=$value ;;
+                VmSwap:) swapped=$value ;;
+            esac
+        done < "/proc/$pid/status"
+        printf "  pid %s (parent %s, start %s) %s: state %s, wchan %s, cpu ticks %s (user %s, system %s), major faults %s, rss %s kB, swapped %s kB\n    %.300s\n" \
+            "$pid" "$ppid" "$birth" "$comm" "$state" "$wchan" "$((utime + stime))" "$utime" "$stime" \
+            "$majflt" "$rss" "$swapped" "$command"
         for task in /proc/"$pid"/task/*/stat; do
             task=${task%/stat}
             [[ ${task##*/} != "$pid" ]] || continue
             read_task "$task" || continue
-            printf "    tid %s %s: state %s, wchan %s, cpu ticks %s, major faults %s\n" \
-                "${task##*/}" "$comm" "$state" "$wchan" "$((utime + stime))" "$majflt"
+            printf "    tid %s %s: state %s, wchan %s, cpu ticks %s (user %s, system %s), major faults %s\n" \
+                "${task##*/}" "$comm" "$state" "$wchan" "$((utime + stime))" "$utime" "$stime" "$majflt"
         done
     done
     read -r stat < /proc/loadavg && printf "load %s\n" "$stat"
+    read -r stat < /proc/self/cgroup && printf "cgroup %s\n" "${stat#0::}"
+    while read -r key value _; do
+        case $key in
+            MemTotal:) total=$value ;;
+            MemAvailable:) available=$value ;;
+            SwapTotal:) swap_total=$value ;;
+            SwapFree:) swap_free=$value ;;
+        esac
+    done < /proc/meminfo
+    printf "host memory: available %s of %s kB, swap free %s of %s kB\n" \
+        "${available-?}" "${total-?}" "${swap_free-?}" "${swap_total-?}"
     for pressure in io memory cpu; do
         read -r stat < "/proc/pressure/$pressure" && printf "%s pressure: %s\n" "$pressure" "$stat"
     done

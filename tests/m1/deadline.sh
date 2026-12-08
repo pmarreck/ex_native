@@ -39,9 +39,27 @@ wait "$wrapper" || status=$?
 [[ $status == 124 ]] || die "expected deadline exit 124, got $status"
 
 grep -Eq "^  pid $compiler \(parent $wrapper, start [0-9]+\) exnative: state " "$stderr" &&
-    grep -Eq '^    tid [0-9]+ exnative: state ., wchan [^,]+, cpu ticks [0-9]+, major faults [0-9]+$' "$stderr" &&
+    grep -Eq '^    tid [0-9]+ exnative: state ., wchan [^,]+, cpu ticks [0-9]+ \(user [0-9]+, system [0-9]+\), major faults [0-9]+$' "$stderr" &&
     grep -Eq "^  pid $frontend \(parent $compiler, start [0-9]+\) .*: state " "$stderr" ||
     { cat "$stderr" >&2; die 'deadline snapshot lost the compiler worker or its process ancestry'; }
+
+# User and system time are reported apart, since reclaim on behalf of an
+# allocating thread counts as its system time, and they add up to the
+# total. Each process's resident and swapped-out memory follow, then its
+# cgroup (a build's limits are not readable inside the sandbox) and the
+# host's available memory and swap.
+line=$(grep -Em1 '^    tid [0-9]+ exnative: ' "$stderr")
+[[ $line =~ cpu\ ticks\ ([0-9]+)\ \(user\ ([0-9]+),\ system\ ([0-9]+)\) ]] &&
+    ((BASH_REMATCH[1] == BASH_REMATCH[2] + BASH_REMATCH[3])) ||
+    { cat "$stderr" >&2; die 'deadline snapshot CPU ticks are not user plus system time'; }
+grep -Eq "^  pid $compiler \(parent $wrapper, start [0-9]+\) exnative: .*, major faults [0-9]+, rss [1-9][0-9]* kB, swapped [0-9]+ kB$" "$stderr" ||
+    { cat "$stderr" >&2; die 'deadline snapshot lacks the compiler process memory'; }
+grep -Eq '^cgroup /' "$stderr" ||
+    { cat "$stderr" >&2; die 'deadline snapshot lacks the cgroup'; }
+line=$(grep -Em1 '^host memory: ' "$stderr")
+[[ $line =~ ^host\ memory:\ available\ ([0-9]+)\ of\ ([0-9]+)\ kB,\ swap\ free\ ([0-9]+)\ of\ ([0-9]+)\ kB$ ]] &&
+    ((BASH_REMATCH[1] <= BASH_REMATCH[2] && BASH_REMATCH[3] <= BASH_REMATCH[4])) ||
+    { cat "$stderr" >&2; die 'deadline snapshot lacks the host memory and swap'; }
 
 # The VM announces readiness only after its caller has a stable waiting stack.
 cat > "$work/waiting.exs" <<'ELIXIR' || exit
