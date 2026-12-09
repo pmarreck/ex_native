@@ -233,10 +233,14 @@ defmodule ExNative.Frontend.Closures do
     lift_anonymous(expr, identity, state, :source)
   end
 
+  # A map's entries are visited in key order, which fixes the order in which
+  # lifted functions are named. :lists.sort/1 sorts the entry list itself;
+  # Enum.sort/1 on the map would merge-sort it as a generic enumerable.
   defp lower(term, module, state) when is_map(term) do
     {entries, state} =
       term
-      |> Enum.sort()
+      |> :maps.to_list()
+      |> :lists.sort()
       |> Enum.map_reduce(state, fn {key, value}, state ->
         {value, state} = lower(value, module, state)
         {{key, value}, state}

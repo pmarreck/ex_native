@@ -912,3 +912,32 @@ The first two do the same work on every run for a given OTP and
 ExNative, so doing them once in the Nix build, as compiledFrontend
 already does for the frontend's own scripts, would remove them from
 every project check, not only this one.
+
+### Discarded and repeated work in the walks (2026-12-09)
+
+Profiles of the step with the frontend before and after this change,
+run back to back on one scheduler, counted these samples in the parts it
+touches. An earlier pair agreed: 63 to 23, 26 to 5, and 78 to 61 with
+the experiment below added to closure lifting.
+
+| part | before | after |
+| --- | --- | --- |
+| clause heads for function clause errors | 61 | 21 |
+| naming the Erlang translator's fresh variables | 40 | 4 |
+| closure lifting | 76 | 65 |
+
+Clause heads were formatted for every clause of every translated Erlang
+function and then dropped, since Elixir shows them only for Elixir
+modules; they are now formatted only where they are kept. The translator
+named each fresh variable through a regular expression; a loop over the
+name's bytes gives the same text. Closure lifting sorted each map's
+entries with `Enum.sort/1`, which merge-sorts a map in Elixir as a
+generic enumerable; `:lists.sort/1` on its entry list gives the same
+order.
+
+Rebuilding the program tree, which the earlier profile seemed to blame
+for closure lifting and map path rewriting, was not the cost: returning
+every term with nothing to change as itself, so that only the paths to
+changes were copied, left map path rewriting at 37 of its 38 samples in
+the earlier pair. Walking the tree is the cost, so that change was not
+kept.

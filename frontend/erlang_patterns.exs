@@ -39,8 +39,16 @@ defmodule ExNative.Frontend.Erlang.Patterns do
   def fresh(name) do
     version = Process.get(@version) + 1
     Process.put(@version, version)
-    text = name |> to_string() |> String.replace(~r/[^A-Za-z0-9_]/, "_")
-    {:"v#{version}_#{text}", [version: version], nil}
+    {:"v#{version}_#{identifier_text(to_string(name))}", [version: version], nil}
+  end
+
+  # Each byte outside [A-Za-z0-9_] becomes an underscore, so a character of
+  # several bytes becomes several, as a regular expression without the
+  # unicode flag gave; this is cheaper than running one per variable.
+  defp identifier_text(text) do
+    for <<byte <- text>>, into: "" do
+      if byte in ?A..?Z or byte in ?a..?z or byte in ?0..?9 or byte == ?_, do: <<byte>>, else: "_"
+    end
   end
 
   def lookup(env, var) do

@@ -349,8 +349,11 @@ defmodule ExNative.Frontend.Exchange do
         origin = span(file, meta, nil)
         id = "#{module}.#{name}/#{arity}"
         {clauses, constructor_fields} = struct_constructor(key, meta, clauses, module_key, modules)
-        body = implementation(prepare_struct_calls(clauses, module_key, modules), id, file, origin)
-        body = if Map.has_key?(info, :erlang_natives), do: without_clause_heads(body), else: body
+        # Elixir blames clauses only for Elixir modules; a function clause
+        # error in Erlang code reports just the arguments.
+        heads? = not Map.has_key?(info, :erlang_natives)
+        clauses = prepare_struct_calls(clauses, module_key, modules)
+        body = implementation(clauses, id, file, origin, heads?)
         body = annotate_receive_timeout(body, Map.get(info.receive_timeout_frames, key), file)
         frames = Map.get(info.with_frames, key, [])
         {body, with_helpers} = annotate_with_frames(body, frames)
@@ -1025,38 +1028,32 @@ defmodule ExNative.Frontend.Exchange do
   defp spec_type({:integer, _, value}), do: unsupported(Integer.to_string(value))
   defp spec_type(_type), do: unsupported("typespec expression")
 
-  defp implementation([{_meta, params, [], body}] = clauses, id, file, origin) do
+  defp implementation([{_meta, params, [], body}] = clauses, id, file, origin, heads?) do
     bindings = Enum.map(params, &parameter/1)
 
     if Enum.all?(bindings, &is_integer/1) and length(Enum.uniq(bindings)) == length(bindings) do
       %{kind: "direct", params: bindings, body: expression(body, id, file, origin)}
     else
-      clause_implementation(clauses, id, file, origin)
+      clause_implementation(clauses, id, file, origin, heads?)
     end
   end
 
-  defp implementation(clauses, id, file, origin),
-    do: clause_implementation(clauses, id, file, origin)
+  defp implementation(clauses, id, file, origin, heads?),
+    do: clause_implementation(clauses, id, file, origin, heads?)
 
-  defp clause_implementation(clauses, id, file, origin) do
+  defp clause_implementation(clauses, id, file, origin, heads?) do
     %{
       kind: "clauses",
       clauses: Enum.with_index(clauses, fn {meta, params, guards, body}, index ->
         clause(params, guards, body, "#{id}.clause.#{index}", file, span(file, meta, origin))
-        |> Map.put(:head, %{
-          patterns: Enum.map(params, &Macro.to_string/1),
-          guards: Enum.map(guards, &guard_head(&1, 0))
-        })
+        |> Map.put(:head, if(heads?, do: clause_head(params, guards)))
       end)
     }
   end
 
-  # Elixir blames clauses only for Elixir modules; a function clause error
-  # in Erlang code reports just the arguments.
-  defp without_clause_heads(%{kind: "clauses", clauses: clauses} = body),
-    do: %{body | clauses: Enum.map(clauses, &Map.put(&1, :head, nil))}
-
-  defp without_clause_heads(body), do: body
+  defp clause_head(params, guards) do
+    %{patterns: Enum.map(params, &Macro.to_string/1), guards: Enum.map(guards, &guard_head(&1, 0))}
+  end
 
   defp guard_head({{:., _, [:erlang, operation]}, _, [left, right]}, parent)
        when operation in [:andalso, :orelse] do
