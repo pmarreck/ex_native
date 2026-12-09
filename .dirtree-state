@@ -543,6 +543,7 @@ annotate=[
 	docs/plan_context/rust-linting.md = Adding Clippy to the Rust lint suite
 	docs/plan_context/singleton-atoms.md = Singleton atom types in the analysis
 	docs/plan_context/suite-time.md = Why ./test is slow and how to shorten it safely
+	docs/plan_context/work-budgets.md = Work budgets and progress checks in place of wall-clock deadlines
 	docs/release-checklist.md = Version 1 release checklist of builds and checks
 	docs/windows-compiler-host.md = Windows compiler host package qualification
 	docs/windows-gnu-sources.md = GNU source materials supplementing the Windows SDK

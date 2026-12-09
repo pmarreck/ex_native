@@ -1020,3 +1020,23 @@ compiler before them, at load 20 to 41:
 Runs of one configuration differed by up to 6 s of wall time, as much
 as the walks change saves, so the profiles measure that change better.
 Every run with stored translations used less CPU than any run without.
+
+### logger-primary's cargo build under CPU load (2026-12-09)
+
+The verification of the three changes above failed one check in its
+first run: logger-primary's `cargo build` of the generated native
+program passed its five-minute deadline. rustc had used 346 s of CPU and
+was optimizing its one codegen unit, at host load 116, with memory
+pressure at 2 to 3 percent and 330 major faults. On 2026-12-08 the same
+build failed at 317 and 321 s of CPU while paging from swap; this time
+the host had memory to spare, and the build was short of CPU. The check's
+prefer-safe copy passed in the same run (162 s for the whole check), the
+frontends before and after the changes emit the same 5.4 MB `main.rs`
+for it, and the failed check passed when rebuilt alone at load 20
+(142 s for the whole check, two builds and six runs). The verification
+then passed.
+
+Its deadline, like the 90-second one, is a wall-clock limit on work
+that takes longer whenever the host is busier, so it fails a healthy
+build under enough load. [Work budgets](work-budgets.md) describes the
+replacement for both, approved on 2026-12-09.
