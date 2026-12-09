@@ -21,6 +21,9 @@ struct Layout {
     cargo: PathBuf,
     rustc: PathBuf,
     vendor: PathBuf,
+    /// The core_math_rs sources that programs calling a transcendental
+    /// `:math` function build.
+    core_math: PathBuf,
     native: Target,
     dynamic: Option<Target>,
     wasi: Option<Target>,
@@ -98,6 +101,10 @@ impl Toolchain {
             self.path(&self.layout.elixir)?,
             self.path(&self.layout.erlang_bin)?,
         ))
+    }
+
+    pub fn core_math(&self) -> Result<PathBuf, Failure> {
+        self.path(&self.layout.core_math)
     }
 
     pub fn has_native_float_archive(&self) -> bool {

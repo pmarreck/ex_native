@@ -196,6 +196,22 @@
         elixir ${./nix/grapheme-break-data.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/grapheme_break.rs"
         elixir ${./nix/atom-identifiers.exs} ${elixir.src}/lib/elixir/unicode "$out/atom_identifiers.rs"
       '';
+      # The sources of core_math_rs, the Rust translation of CORE-MATH, which
+      # the compiler copies into the generated project of each program that
+      # calls a transcendental :math function
+      # (docs/decisions/0014-correctly-rounded-math.md). The compiler does
+      # not carry them: the build environment names them (EXN_CORE_MATH_SOURCE
+      # or an SDK's layout), so a new pin changes only what uses them.
+      coreMathSourceWith = buildPkgs: buildPkgs.runCommand "exnative-core-math-source" { } ''
+        mkdir "$out"
+        cp -r --no-preserve=mode ${core-math-rs}/Cargo.toml ${core-math-rs}/LICENSE ${core-math-rs}/NOTICE ${core-math-rs}/src "$out/"
+      '';
+      coreMathSource = coreMathSourceWith pkgs;
+      # The notice bundles read each package's notices from a vendor
+      # directory.
+      coreMathVendor = pkgs.linkFarm "exnative-core-math-vendor" [
+        { name = "core_math_rs"; path = coreMathSource; }
+      ];
       elixirDerivedUnicodeProperties = pkgs.fetchurl {
         url = "https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt";
         hash = "sha256-JMf+0RlcSC+q79XB5+uCHF7h+23gfs26pktWqZ2iLAg=";
@@ -249,6 +265,12 @@
         EXN_FRONTEND = if portable then null else compiledFrontend;
         EXN_ELIXIR = if portable then null else "${elixir}/bin/elixir";
         EXN_UNICODE_CASE_DATA = unicodeCaseData;
+        # Only the packaged compiler names the core_math_rs sources: it
+        # changes with every commit anyway. The compiler the checks use
+        # leaves them out, so that a new pin rebuilds only the checks that
+        # build programs calling a transcendental function, which name them
+        # themselves.
+        EXN_CORE_MATH_SOURCE = if labeled && !portable then coreMathSource else null;
         EXN_ERLANG_BIN = if portable then null else "${beam.erlang}/bin";
         EXN_OTP_RELEASE = otpRelease;
         EXN_APP_BUILDER = if portable then null else appBuilder;
@@ -5518,8 +5540,12 @@
       portableMath = pkgs.runCommand "exnative-portable-math-check" {
         nativeBuildInputs = [ pkgs.gnugrep pkgs.gnused ];
       } ''
+        # The generated program's own code. The core_math_rs sources beside
+        # it are a dependency, like libm's, held by their own check, which
+        # allows mul_add only where the target has the instruction.
+        test -d ${mathApplications.musl.src}/core_math_rs
         bash ${./tests/portable-math/check.sh} ${./tests/portable-math/scan.sh} \
-          ${./crates/exnative-cli/src} ${mathApplications.musl.src}
+          ${./crates/exnative-cli/src} ${mathApplications.musl.src}/src
         touch "$out"
       '';
       # The project-loading check runs in parts, each its own derivation, so
@@ -5661,7 +5687,7 @@
         enum_reductions = applicationFor ./tests/stdlib/native "enum_reductions" "EnumReductionsContract.main/0" bigintVendor;
         enum_extrema = applicationFor ./tests/stdlib/native "enum_extrema" "EnumExtremaContract.main/0" bigintVendor;
         enum_module_order = applicationWith ./tests/stdlib/native "enum_module_order" "NativeModuleOrderContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        enum_random = applicationWith ./tests/stdlib/native "enum_random" "NativeEnumRandomContract.main/0" { cargoVendor = bigintVendor; inherit mathVendor; ryu = floatShort; };
+        enum_random = applicationWith ./tests/stdlib/native "enum_random" "NativeEnumRandomContract.main/0" { cargoVendor = bigintVendor; inherit mathVendor; ryu = floatShort; coreMath = true; };
         enum_slide = applicationFor ./tests/stdlib/native "enum_slide" "NativeEnumSlideContract.main/0" bigintVendor;
         enum_sum_bounded = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.bounded/0" bigintVendor;
         enum_sum_wide = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.wide/0" bigintVendor;
@@ -6280,6 +6306,7 @@
         beam = macosPortableOtp;
         rust = macosPortableRust;
         vendor = sdkVendor;
+        coreMath = coreMathSourceWith darwin;
         pcre2 = (macosCRuntime.buildRegexPcre2 darwin).out;
         ryu = macosCRuntime.buildFloatShort darwin;
         notices = applicationNotices;
@@ -6304,6 +6331,7 @@
         erlang = macosBeam.erlang;
         frontend = ./frontend;
         vendor = sdkVendor;
+        coreMath = coreMathSourceWith darwin;
         triple = macosArm64Target;
         rustflags = macosRustFlags;
       };
@@ -6365,6 +6393,7 @@
         rust = windowsAmd64Rust;
         cargo = rust;
         vendor = sdkVendor;
+        coreMath = coreMathSource;
         erlang = beam.erlang;
       };
       windowsAmd64GnuSources = import ./nix/sdk-windows-gnu-sources.nix {
@@ -6397,6 +6426,7 @@
         cargo = "rust/bin/cargo";
         rustc = "rust/bin/rustc";
         vendor = "vendor";
+        core_math = "core-math";
         native = {
           triple = target;
           rustflags = muslRustFlags;
@@ -6457,6 +6487,7 @@
         dynamicPcre2 = dynamicRegexPcre2.out;
         dynamicRyu = dynamicFloatShort;
         vendor = sdkVendor;
+        coreMath = coreMathSource;
         pcre2 = regexPcre2.out;
         ryu = floatShort;
         notices = applicationNotices;
@@ -6562,6 +6593,7 @@
           hostPackages = crossMuslArm64;
         };
         vendor = sdkVendor;
+        coreMath = coreMathSource;
         pcre2 = arm64Pcre2.out;
         ryu = arm64Ryu;
         notices = import ./nix/application-notices.nix {
@@ -6569,7 +6601,7 @@
           erlang = arm64Otp;
           regexPcre2 = arm64Pcre2;
           fastAllocator = arm64FastAllocator;
-          vendors = [ bigintVendor graphemeVendor mathVendor smallAllocatorVendor networkVendor ];
+          vendors = [ bigintVendor graphemeVendor mathVendor coreMathVendor smallAllocatorVendor networkVendor ];
           platformLabel = "Linux ARM64";
           includeGlibc = false;
         };
@@ -6685,11 +6717,15 @@
           source = "${fixtureRoot}/${fixture}.ex";
           relativeSource = dependencies.relativeSource or false;
           absoluteLocalSource = dependencies.absoluteLocalSource or false;
+          # A program that calls a transcendental :math function builds the
+          # core_math_rs sources; only such fixtures name them.
+          coreMath = dependencies.coreMath or false;
           sourceArgument = if absoluteLocalSource then ''"$PWD/${fixture}.ex"''
             else if relativeSource then "${fixture}.ex" else source;
-        in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" ] // {
+        in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" "coreMath" ] // {
           src = pkgs.runCommand "exnative-generated-${fixture}" {
             nativeBuildInputs = [ compiler ];
+            EXN_CORE_MATH_SOURCE = if coreMath then coreMathSource else null;
             ERL_FLAGS = "+S 2:2";
             LANG = "C.UTF-8";
           } ''
@@ -6777,13 +6813,32 @@
         musl = applicationWith mathFixtures "fixture" "NativeMathFixture.main/0" {
           cargoVendor = bigintVendor;
           inherit mathVendor;
+          coreMath = true;
         };
         glibc = applicationWith mathFixtures "fixture" "NativeMathFixture.main/0" {
           dynamic = true;
           cargoVendor = bigintVendor;
           inherit mathVendor;
+          coreMath = true;
         };
         constants = applicationFor mathFixtures "fixture" "NativeMathFixture.constants/0" null;
+        # The size budgets: programs that differ only in the functions they
+        # call. The libm-only one names no core_math_rs sources, so it
+        # cannot build if it needed them.
+        size_floor = applicationWith mathFixtures "size" "NativeMathSize.floor_only/0" {
+          cargoVendor = bigintVendor;
+          inherit mathVendor;
+        };
+        size_exp = applicationWith mathFixtures "size" "NativeMathSize.exp_only/0" {
+          cargoVendor = bigintVendor;
+          inherit mathVendor;
+          coreMath = true;
+        };
+        size_all = applicationWith mathFixtures "size" "NativeMathSize.all_twenty/0" {
+          cargoVendor = bigintVendor;
+          inherit mathVendor;
+          coreMath = true;
+        };
       };
       m2Math = pkgs.runCommand "exnative-m2-math-check" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.binutils pkgs.jq pkgs.qemu-user pkgs.wasmtime pkgs.stdenv.cc ];
@@ -6793,6 +6848,7 @@
         LANG = "C.UTF-8";
       } ''
         ${stageCrossSdk portableCompiler}
+        ln -s ${coreMathSource} sdk/lib/exnative/core-math
         build_math_target() {
           jq --arg triple "$1" --argjson flags "$2" '.native = {triple: $triple, rustflags: $flags}' \
             ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
@@ -6805,7 +6861,7 @@
         tail -n +2 ${mathFixtures}/accuracy-vectors.tsv | cut -f4 > mpfr-expected
         diff -u mpfr-expected mpfr-observed
         bash ${mathFixtures}/check.sh ${./tests/cli-helpers.sh} ${mathFixtures} ${applicationPaths "m2-math" mathApplications} \
-          "$PWD/math.wasm" "$PWD/math-arm64" ${gnuLoader} "${gnuLibraryPath}"
+          "$PWD/math.wasm" "$PWD/math-arm64" ${gnuLoader} "${gnuLibraryPath}" ${applicationNotices} ${mathApplications.musl.src}
         touch "$out"
       '';
       patternFixtures = ./tests/m3;
@@ -8877,7 +8933,7 @@
       applicationNotices = import ./nix/application-notices.nix {
         inherit pkgs rust elixir regexPcre2 fastAllocator;
         erlang = beam.erlang;
-        vendors = [ bigintVendor graphemeVendor mathVendor smallAllocatorVendor networkVendor ];
+        vendors = [ bigintVendor graphemeVendor mathVendor coreMathVendor smallAllocatorVendor networkVendor ];
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
         inherit src;

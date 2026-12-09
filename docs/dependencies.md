@@ -14,7 +14,8 @@ fixtures also use components with their own terms, listed below.
 | glibc | 2.44 | LGPL-2.0-or-later for GNU C Library code, with component-specific terms in `LICENSES` | Shared runtime dependency of the explicit `--dynamic` profile |
 | `ibig` | 0.3.6 | MIT or Apache-2.0 | Reached arbitrary-precision integer paths |
 | `unicode-segmentation` | 1.12.0 | MIT or Apache-2.0 | Reached Unicode grapheme paths |
-| `libm` | 0.2.16 | MIT | Reached OTP math operations with a shared portable implementation |
+| `libm` | 0.2.16 | MIT | Reached `ceil`, `floor`, `fmod` and `sqrt`, and the software fused multiply-add of `core_math_rs` |
+| [`core_math_rs`](https://github.com/pmarreck/core_math_rs), a Rust translation of [CORE-MATH](https://core-math.gitlabpages.inria.fr/) | 0.1.0 at the revision in [the Nix pins](../flake.lock) | MIT, with CORE-MATH's copyright notices in its `NOTICE` | Reached transcendental `:math` functions, correctly rounded |
 | Tokio | 1.48.0 | MIT | Actor target |
 | `dlmalloc` | 0.2.14 | MIT or Apache-2.0 | Small native builds with reached persistent map updates |
 | mimalloc | 3.5.3 | MIT in the pinned source's `LICENSE` and allocator source headers | Static `--fast` allocator |
@@ -116,9 +117,8 @@ Unicode 17.0 release source and its database readme.
   is pinned in [the Nix pins](../flake.lock). The `coreMathPort` check
   compares it bit for bit with the MIT-licensed CORE-MATH C at the
   revision it pins, checks the CORE-MATH notices of its translated files,
-  and builds it for every ExNative target. Programs do not call it yet:
-  until the emitter routes `:math` to it, they keep the `libm` crate
-  ([decision 0014](decisions/0014-correctly-rounded-math.md)).
+  and builds it for every ExNative target. The compiler copies its
+  sources into the programs that call a transcendental `:math` function ([decision 0014](decisions/0014-correctly-rounded-math.md)).
 - Wasmtime 50.0.1 runs the WASI application fixture during qualification. It
   uses Apache-2.0 with the LLVM exception and is a development test input.
 - QEMU 11.1.2 runs the Linux arm64 application fixture during qualification.

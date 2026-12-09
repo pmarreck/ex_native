@@ -1,4 +1,4 @@
-{ pkgs, fixture, rust, cargo, vendor, erlang }:
+{ pkgs, fixture, rust, cargo, vendor, coreMath, erlang }:
 let
   target = "x86_64-pc-windows-gnu";
   mingwNotice = path: hash: pkgs.fetchurl {
@@ -23,6 +23,7 @@ let
     cargo = "rust/bin/cargo.exe";
     rustc = "rust/bin/rustc.exe";
     vendor = "vendor";
+    core_math = "core-math";
     native = {
       triple = target;
       linker = "rust/lib/rustlib/${target}/bin/self-contained/ld.exe";
@@ -48,6 +49,7 @@ pkgs.runCommand "exnative-sdk-mswin-amd64" {
   cp -R ${fixture}/lib/exnative/{frontend,elixir,erlang} "$sdk/"
   cp -R ${rust} "$sdk/rust"
   cp -RL ${vendor} "$sdk/vendor"
+  cp -R ${coreMath} "$sdk/core-math"
   mkdir -p "$out/share/exnative/notices"
   notices="$out/share/exnative/notices"
   install -Dm644 ${../LICENSE} "$notices/exnative/LICENSE"
@@ -77,7 +79,8 @@ GNU Binutils 2.44 upstream source https://ftp.gnu.org/gnu/binutils/binutils-2.44
 GCC 14.2.0 upstream source https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/gcc-14.2.0.tar.xz
 MinGW-w64 sources and build recipes https://github.com/niXman/mingw-builds
 SOURCES
-  bash ${./application-notices.sh} "$notices" "Windows AMD64" ${vendor}
+  mkdir core-math-vendor && ln -s ${coreMath} core-math-vendor/core_math_rs
+  bash ${./application-notices.sh} "$notices" "Windows AMD64" ${vendor} "$PWD/core-math-vendor"
   (cd "$notices" && sha256sum --check --strict SHA256SUMS >/dev/null)
   if [[ -n $(find "$out" -type l -print -quit) ]]; then
     printf '%s\n' 'Windows SDK needs an ordinary relocatable directory tree.' >&2

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::sandbox;
 use std::collections::BTreeMap;
 
 fn variables(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + use<> {
@@ -7,15 +8,6 @@ fn variables(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + use<
         .map(|(name, value)| ((*name).to_owned(), OsString::from(value)))
         .collect();
     move |name| map.get(name).cloned()
-}
-
-// A temporary directory, under EXN_TEST_TMPDIR where set, since a WASI test
-// run has no system temporary directory (as in diagnostic.rs).
-fn sandbox() -> tempfile::TempDir {
-    let root = std::env::var_os("EXN_TEST_TMPDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    tempfile::tempdir_in(root).unwrap()
 }
 
 fn write(path: &Path, text: &str) {

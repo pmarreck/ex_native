@@ -16,6 +16,7 @@ let
     cargo = "rust/bin/cargo.exe";
     rustc = "rust/bin/rustc.exe";
     vendor = "vendor";
+    core_math = "core-math";
     native = {
       triple = "x86_64-pc-windows-gnu";
       rustflags = [ ];

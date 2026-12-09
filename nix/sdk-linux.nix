@@ -1,5 +1,5 @@
 {
-  pkgs, compiler, layout, frontend, beam, rust, vendor, pcre2, ryu,
+  pkgs, compiler, layout, frontend, beam, rust, vendor, coreMath, pcre2, ryu,
   smallSysroot, fastAllocator, notices,
   platform, triple,
   gnu ? null, dynamicPcre2 ? null, dynamicRyu ? null, wasi ? null,
@@ -27,6 +27,7 @@ pkgs.runCommand "exnative-sdk-${platform}" {
     cp -R -- ${wasi}/wasi "$sdk/"
   ''}
   cp -RL -- ${vendor} "$sdk/vendor"
+  cp -R -- ${coreMath} "$sdk/core-math"
   install -Dm644 ${pcre2}/lib/libpcre2-8.a "$sdk/pcre2/lib/libpcre2-8.a"
   install -Dm644 ${ryu}/lib/libexnative_float_short.a "$sdk/ryu/lib/libexnative_float_short.a"
   install -Dm644 ${fastAllocator}/lib/libmimalloc.a "$sdk/fast-allocator/lib/libmimalloc.a"

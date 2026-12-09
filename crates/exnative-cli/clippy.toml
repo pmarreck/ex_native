@@ -1,0 +1,13 @@
+# The compiler's unit tests also run under WASI, which has no system temporary
+# directory: std::env::temp_dir and tempfile's constructors that use it panic
+# there. Tests use test_support::sandbox; code that only runs natively states
+# why where it allows the lint.
+disallowed-methods = [
+    { path = "std::env::temp_dir", reason = "panics under WASI: use test_support::sandbox in tests" },
+    { path = "tempfile::tempdir", reason = "panics under WASI: use test_support::sandbox in tests" },
+    { path = "tempfile::tempfile", reason = "panics under WASI: create files in test_support::sandbox" },
+    { path = "tempfile::TempDir::new", reason = "panics under WASI: use test_support::sandbox in tests" },
+    { path = "tempfile::NamedTempFile::new", reason = "panics under WASI: create files in test_support::sandbox" },
+    { path = "tempfile::Builder::tempdir", reason = "panics under WASI: use Builder::tempdir_in with test_support::sandbox" },
+    { path = "tempfile::Builder::tempfile", reason = "panics under WASI: use Builder::tempfile_in with test_support::sandbox" },
+]

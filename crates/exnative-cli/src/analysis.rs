@@ -115,7 +115,8 @@ pub use dictionary::DictAction;
 pub use gen_server::{GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest};
 pub use inspection::InspectionDocumentLayout;
 pub use maps::{MapPart, MapsOperation};
-pub use math::MathFunction;
+pub use math::COMPUTED as COMPUTED_MATH;
+pub use math::{MathCall, MathFunction, MathLibrary};
 pub use pattern::{
     BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, ClausePatternChecks,
     FunctionClauseAttempts, FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException,
@@ -2746,7 +2747,7 @@ impl Adapter {
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
             Self::Math(MathFunction::Constant { .. }) => "math-constants",
-            Self::Math(MathFunction::Libm { .. }) => "portable-math",
+            Self::Math(MathFunction::Computed { call, .. }) => call.library.capability(),
             Self::ParseInteger
             | Self::ParseIntegerRadix
             | Self::ParseIntegerPrefix { .. }
@@ -3262,7 +3263,15 @@ impl Program {
     }
 
     pub fn uses_math(&self) -> bool {
-        self.reachability.capabilities.contains_key("portable-math")
+        MathLibrary::ALL
+            .into_iter()
+            .any(|library| self.uses_math_library(library))
+    }
+
+    pub fn uses_math_library(&self, library: MathLibrary) -> bool {
+        self.reachability
+            .capabilities
+            .contains_key(library.capability())
     }
 
     pub fn uses_local_calendar(&self) -> bool {
@@ -5058,7 +5067,7 @@ pub enum ExprKind {
     IntegerUnary(Unary, Box<TypedExpr>),
     IntegerBinary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     FloatUnary(Unary, Box<TypedExpr>),
-    Math(&'static str, Vec<TypedExpr>),
+    Math(MathCall, Vec<TypedExpr>),
     FloatBinary(FloatOp, Box<TypedExpr>, Box<TypedExpr>),
     IntegerRadix {
         operation: RadixOp,
@@ -5862,8 +5871,19 @@ pub fn analyze(
     if program.uses_float_text() {
         program.reachability.dependencies.push("otp-ryu".to_owned());
     }
-    if program.uses_math() {
-        program.reachability.dependencies.push("libm".to_owned());
+    for library in MathLibrary::ALL {
+        if program.uses_math_library(library) {
+            for name in library.linked_crates() {
+                if !program
+                    .reachability
+                    .dependencies
+                    .iter()
+                    .any(|known| known == name)
+                {
+                    program.reachability.dependencies.push((*name).to_owned());
+                }
+            }
+        }
     }
     if target == Target::Actor {
         program.reachability.capabilities.insert(
@@ -9760,8 +9780,8 @@ impl Analyzer<'_> {
             Adapter::Math(MathFunction::Constant { bits, .. }) => {
                 (Type::Float, ExprKind::Float(bits))
             }
-            Adapter::Math(MathFunction::Libm { function, .. }) => {
-                (Type::Float, ExprKind::Math(function, args.collect()))
+            Adapter::Math(MathFunction::Computed { call, .. }) => {
+                (Type::Float, ExprKind::Math(call, args.collect()))
             }
             Adapter::FileHandle(operation) => {
                 return self.lower_file_handle(operation, args.collect());

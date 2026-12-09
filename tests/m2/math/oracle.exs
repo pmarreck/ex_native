@@ -18,11 +18,13 @@ defmodule MathResultOracle do
     for {{name, left, right, expected}, actual} <- Enum.zip(rows, read_results(candidate, rows, true)) do
       case {expected, actual} do
         {"badarith", :badarith} -> :ok
+        # Every function is exact or correctly rounded
+        # (docs/decisions/0014-correctly-rounded-math.md), so each result is
+        # MPFR's to the bit.
         {hexadecimal, actual} when is_integer(actual) and hexadecimal != "badarith" ->
           expected = String.to_integer(hexadecimal, 16)
-          distance = abs(ordered_bits(actual) - ordered_bits(expected))
 
-          unless distance <= 2 and (actual &&& @sign) == (expected &&& @sign) do
+          unless actual == expected do
             raise "#{name}(#{left}, #{right}) returned #{hex(actual)}, MPFR returned #{hex(expected)}"
           end
 

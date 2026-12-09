@@ -196,13 +196,7 @@ impl SourceExcerpt {
 #[cfg(test)]
 mod tests {
     use super::{SourceExcerpt, Span};
-
-    fn sandbox() -> tempfile::TempDir {
-        let root = std::env::var_os("EXN_TEST_TMPDIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        tempfile::tempdir_in(root).unwrap()
-    }
+    use crate::test_support::sandbox;
 
     fn span(file: &std::path::Path) -> Span {
         Span {

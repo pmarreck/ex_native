@@ -1,5 +1,5 @@
 {
-  pkgs, compiler, frontend, beam, rust, vendor, pcre2, ryu, notices, rustflags,
+  pkgs, compiler, frontend, beam, rust, vendor, coreMath, pcre2, ryu, notices, rustflags,
 }:
 let
   layout = pkgs.writeText "exnative-macos-arm64-toolchain.json" (builtins.toJSON {
@@ -10,6 +10,7 @@ let
     cargo = "rust/bin/cargo";
     rustc = "rust/bin/rustc";
     vendor = "vendor";
+    core_math = "core-math";
     native = {
       triple = "aarch64-apple-darwin";
       inherit rustflags;
@@ -28,6 +29,7 @@ pkgs.runCommand "exnative-sdk-macos-arm64" {
   cp -pR ${beam}/elixir ${beam}/erlang "$sdk/"
   cp -pR ${rust} "$sdk/rust"
   cp -pRL ${vendor} "$sdk/vendor"
+  cp -pR ${coreMath} "$sdk/core-math"
   install -Dm644 ${pcre2}/lib/libpcre2-8.a "$sdk/pcre2/lib/libpcre2-8.a"
   install -Dm644 ${ryu}/lib/libexnative_float_short.a "$sdk/ryu/lib/libexnative_float_short.a"
   mkdir -p "$out/share/exnative/notices"

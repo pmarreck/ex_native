@@ -24,6 +24,7 @@ mod local_nodes;
 mod map_keys;
 mod map_replacement;
 mod maps;
+mod math;
 mod moves;
 mod nested_codepoint;
 mod nested_grapheme;
@@ -72,8 +73,8 @@ use crate::analysis::{
     cond_failure_span, puts_types,
 };
 use crate::analysis::{
-    ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, RawErrorKind,
-    SystemEnvOp, UdpCall, UdpOperation,
+    ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, MathLibrary,
+    RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -118,8 +119,6 @@ const BIGINT_DEPENDENCY: &str =
     "ibig = { version = \"=0.3.6\", default-features = false, features = [\"std\"] }";
 const GRAPHEME_DEPENDENCY: &str = "unicode-segmentation = \"=1.12.0\"";
 const DLMALLOC_DEPENDENCY: &str = "dlmalloc = { version = \"=0.2.14\", features = [\"global\"] }";
-const MATH_DEPENDENCY: &str =
-    r#"libm = { version = "=0.2.16", default-features = false, features = ["force-soft-floats"] }"#;
 const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"rt-multi-thread\", \"sync\", \"time\"] }";
 const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"net\", \"rt-multi-thread\", \"sync\", \"time\"] }";
 const SOCKET2_DEPENDENCY: &str = "socket2 = { version = \"=0.6.5\", default-features = false }";
@@ -187,6 +186,7 @@ pub fn package(
     profile: ApplicationProfile,
     preference: crate::runtime_alternatives::Preference,
     map_order: crate::map_order::MapOrder,
+    core_math: Option<&Path>,
 ) -> io::Result<()> {
     let indices: BTreeMap<_, _> = program
         .functions
@@ -1752,6 +1752,15 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     let source_map = serde_json::to_vec_pretty(&mappings)?;
     let report = serde_json::to_vec_pretty(&*reachability)?;
 
+    // The libraries' sources are checked before anything is written, so a
+    // refusal leaves no partial project.
+    let math_libraries: Vec<MathLibrary> = MathLibrary::ALL
+        .into_iter()
+        .filter(|library| program.uses_math_library(*library))
+        .collect();
+    for library in &math_libraries {
+        math::check_sources(*library, core_math)?;
+    }
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
     let mut runtime_features = crate::runtime_alternatives::enabled_features(preference);
@@ -1785,7 +1794,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         graphemes,
         actors,
         small_allocator,
-        math,
+        &math_libraries,
         PlatformDependencies {
             tcp: program.uses_tcp(),
             udp: program.uses_udp(),
@@ -1799,6 +1808,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     };
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
+    for library in &math_libraries {
+        math::write_sources(*library, directory, core_math)?;
+    }
     fs::write(directory.join("source-map.json"), source_map)?;
     fs::write(directory.join("reachability.json"), report)
 }
@@ -2012,7 +2024,7 @@ fn runtime_package(
     graphemes: bool,
     actors: bool,
     small_allocator: bool,
-    math: bool,
+    math_libraries: &[MathLibrary],
     PlatformDependencies {
         tcp,
         udp,
@@ -2032,11 +2044,6 @@ fn runtime_package(
             BIGINT_DEPENDENCY,
             include_str!("runtime/Cargo.bigint.lock"),
         )),
-        math.then_some((
-            "libm",
-            MATH_DEPENDENCY,
-            include_str!("runtime/Cargo.math.lock"),
-        )),
         (actors && !network).then_some((
             "tokio",
             TOKIO_DEPENDENCY,
@@ -2054,7 +2061,15 @@ fn runtime_package(
             GRAPHEME_DEPENDENCY,
             include_str!("runtime/Cargo.graphemes.lock"),
         )),
-    ];
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        math_libraries
+            .iter()
+            .map(|library| math::dependency(*library)),
+    )
+    .collect::<Vec<_>>();
     let mut manifest = [MANIFEST, WORKSPACE].concat();
     if actors {
         manifest = manifest.replace("panic = \"abort\"", "panic = \"unwind\"");
@@ -2081,7 +2096,7 @@ fn runtime_package(
     if !defaults.is_empty() {
         writeln!(manifest, "default = {defaults:?}").unwrap();
     }
-    if dependencies.iter().all(Option::is_none) {
+    if dependencies.is_empty() {
         return (manifest, LOCK.into());
     }
 
@@ -2090,7 +2105,7 @@ fn runtime_package(
     let mut root = format!("{root}dependencies = [\n");
     manifest.push_str("\n[dependencies]\n");
     let mut packages = Vec::new();
-    for (name, dependency, lock) in dependencies.into_iter().flatten() {
+    for (name, dependency, lock) in dependencies {
         writeln!(manifest, "{dependency}").unwrap();
         writeln!(root, " {name:?},").unwrap();
         packages.extend(
@@ -2099,6 +2114,9 @@ fn runtime_package(
                 .filter(|entry| !entry.starts_with("name = \"exnative-application\"\n"))
                 .map(|entry| entry.trim_end().to_owned()),
         );
+    }
+    for library in math_libraries {
+        manifest.push_str(math::profile(*library));
     }
     root.push(']');
     packages.push(root);
@@ -6466,7 +6484,7 @@ fn expression<'a>(
             write!(rust, "Integer::from_decimal({decimal:?})?").unwrap();
         }
         ExprKind::Float(bits) => write!(rust, "Float({bits}u64)").unwrap(),
-        ExprKind::Math(function, arguments) => {
+        ExprKind::Math(call, arguments) => {
             rust.push_str("{ ");
             let mut invalid = Vec::new();
             let mut numeric = Vec::new();
@@ -6493,15 +6511,15 @@ fn expression<'a>(
                     name
                 })
                 .collect();
-            if *function == "acosh" {
-                // This libm release can return a finite value for large
-                // negative inputs. OTP rejects every input below one.
+            if call.function == "acosh" {
+                // OTP rejects every input below one. Checking here keeps
+                // that independent of what a library returns for them.
                 rust.push_str("if _math_number0 < 1.0 { return Err(RuntimeError::Arithmetic); } ");
             }
             write!(
                 rust,
-                "Float(checked_float(libm::{function}({}))?.to_bits()) }}",
-                numbers.join(", ")
+                "Float(checked_float({})?.to_bits()) }}",
+                math::call(*call, &numbers)
             )
             .unwrap();
         }

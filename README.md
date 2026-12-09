@@ -113,7 +113,7 @@ rather than every function in a module or every application using that module.
 | Area | Verified scope |
 | --- | --- |
 | Language | Macro expansion, selected built-in and custom sigils, default arguments, lexical closures, pattern matching, guards, `with`, comprehensions, and the listed exception and tail-call forms. |
-| Data and libraries | Checked integers with overflow promotion, finite IEEE 754 floats, the listed portable `:math` operations, byte and bitstring layouts, Unicode, PCRE2, typed `Enum` and `Stream` operations, and finite protocol dispatch. |
+| Data and libraries | Checked integers with overflow promotion, finite IEEE 754 floats, the listed `:math` operations with correctly rounded results, byte and bitstring layouts, Unicode, PCRE2, typed `Enum` and `Stream` operations, and finite protocol dispatch. |
 | Concurrency | Cooperative actors, selective receive, links and monitors, supervision, worker controls, and passive IPv4 TCP and UDP. |
 | BEAM interoperability | Framed ETF messages with typed payloads. Opaque PIDs, references, and functions can travel back to BEAM with their original bytes. |
 | C interoperability | Declared scalar and struct calls, borrowed binary buffers, selected callbacks, static linkage, and the supported Linux AMD64 dynamic loader. |
@@ -274,8 +274,12 @@ Selected upstream test cases are attributed in the compatibility documentation.
 OTP's [binary handling documentation](https://www.erlang.org/doc/system/binaryhandling.html)
 and compiler implementation also inform the optimization work. The generated
 programs use [Rust](https://www.rust-lang.org/), with
-[Tokio](https://tokio.rs/) for the actor scheduler. These projects' mature
-implementations and documentation make this experiment possible.
+[Tokio](https://tokio.rs/) for the actor scheduler, and compute the
+transcendental `:math` functions with
+[CORE-MATH](https://core-math.gitlabpages.inria.fr/)'s correctly rounded
+algorithms, translated into Rust as
+[core_math_rs](https://github.com/pmarreck/core_math_rs). These projects'
+mature implementations and documentation make this experiment possible.
 
 Original ExNative code is [MIT licensed](LICENSE). Adapted upstream files
 retain their license notices. ExNative's own parser runs on tables generated

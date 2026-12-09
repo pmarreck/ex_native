@@ -30,6 +30,8 @@ mod list {
 mod numeric;
 mod runtime_alternatives;
 mod shapes;
+#[cfg(test)]
+mod test_support;
 mod toolchain;
 mod type_predicate;
 #[cfg(test)]
@@ -463,6 +465,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             fs::create_dir(&path).map_err(|error| {
                 build_error(format!("cannot create {}: {error}", path.display()))
             })?;
+            let core_math = core_math_source(&program, sdk.as_ref())?;
             emit::package(
                 &program,
                 &path,
@@ -470,6 +473,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 ApplicationProfile::Release,
                 options.preference,
                 map_order::MapOrder::default(),
+                core_math.as_deref(),
             )
             .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))?;
         }
@@ -503,6 +507,10 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             )?;
         }
         Action::Run => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "native only: the WASI compiler refuses run before this point"
+            )]
             let scratch = tempfile::tempdir().map_err(internal)?;
             let executable = scratch.path().join("application");
             // A run passes its worker count to the program at start instead.
@@ -882,6 +890,10 @@ fn capture(
     if let Some(frame) = supplied_frame {
         return read_frame(frame, source, json);
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "native only: the WASI compiler requires a frontend frame and returns above"
+    )]
     let scratch = tempfile::tempdir().map_err(internal)?;
     let frame = scratch.path().join("frontend.frame");
     let (frontend, elixir, erlang) = if let Some(sdk) = sdk {
@@ -998,6 +1010,33 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
     }
 }
 
+/// The directory of the core_math_rs sources that a program calling a
+/// transcendental `:math` function builds: the SDK's, else
+/// `EXN_CORE_MATH_SOURCE`, else the one the packaged compiler was built
+/// with. The compiler does not carry them, so that a new core_math_rs pin
+/// changes only the programs that use it
+/// (docs/decisions/0014-correctly-rounded-math.md).
+fn core_math_source(
+    program: &analysis::Program,
+    sdk: Option<&toolchain::Toolchain>,
+) -> Result<Option<PathBuf>, Failure> {
+    if !program.uses_math_library(analysis::MathLibrary::CoreMath) {
+        return Ok(None);
+    }
+    let source = match sdk {
+        Some(sdk) => Some(sdk.core_math()?),
+        None => env::var_os("EXN_CORE_MATH_SOURCE")
+            .map(PathBuf::from)
+            .or_else(|| option_env!("EXN_CORE_MATH_SOURCE").map(PathBuf::from)),
+    };
+    source.map(Some).ok_or_else(|| {
+        build_error(
+            "this program calls a transcendental :math function, which needs the core_math_rs \
+             sources: set EXN_CORE_MATH_SOURCE to their directory",
+        )
+    })
+}
+
 fn build(
     program: &analysis::Program,
     path: &Path,
@@ -1052,6 +1091,10 @@ fn build(
             )));
         }
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "native only: the WASI compiler refuses build before this point"
+    )]
     let scratch = tempfile::tempdir().map_err(internal)?;
     let small_allocator = profile == ApplicationProfile::Small
         && program.target == Target::Native
@@ -1060,6 +1103,7 @@ fn build(
                 .reachability
                 .capabilities
                 .contains_key("enum-map-join"));
+    let core_math = core_math_source(program, sdk)?;
     emit::package(
         program,
         scratch.path(),
@@ -1067,6 +1111,7 @@ fn build(
         profile,
         preference,
         map_order::MapOrder::default(),
+        core_math.as_deref(),
     )
     .map_err(internal)?;
     if let Some(sdk) = sdk {
@@ -1206,6 +1251,10 @@ fn build(
             .args(["--argstr", "actorWorkers"])
             .arg(workers.to_string());
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "native only: the WASI compiler refuses build before this point"
+    )]
     let archive_storage = (!program.foreign.is_empty() && !archives.is_empty())
         .then(tempfile::tempdir)
         .transpose()
