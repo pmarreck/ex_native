@@ -788,3 +788,86 @@ results, wall time, the daemon's memory.current and peak, memory.events
 deltas, and memory, swap and IO pressure.
 
 [Failed receipt](../local/elixir-stdlib-prerequisites/notices-1.koinNC/changed-verification.0x8iFD/) [Watchdog reports](../local/elixir-stdlib-prerequisites/notices-1.koinNC/timeouts/) [Isolated rerun](../local/elixir-stdlib-prerequisites/notices-1.koinNC/timeouts/rerun.log)
+
+### Later verifications the same day
+
+A second changed-checks verification that day built 381 changed checks
+with `--max-jobs 4 --cores 4`. It failed logger-app-disabled-default
+the same way, while heavy work from this project ran beside it, against
+the rule above:
+
+- a `nix build --rebuild` of the CORE-MATH port's oracle check, which
+  repeats 20 functions' comparisons on every core;
+- a parser sweep round, with four BEAMs generating inputs;
+- an `emit-rust` comparison of 146 programs, eight at a time.
+
+At the deadline, `exnative emit-rust` was waiting on the BEAM frontend.
+BEAM had used 61 s of CPU (50 user, 11 system) in 90 s, with no major
+faults, and one dirty CPU scheduler was runnable. Load was 128 on 128
+threads, memory pressure 26.55 percent over ten seconds, and the host
+had 44 of 131 GB available. This time the cause was CPU contention, not
+paging. Alone, the frontend's work fits the deadline with about a third
+to spare (60 s of 90). Contention like this exhausts that margin.
+
+The next verification, of the same change with one more fix, ran with
+nothing else beside it. It built 385 changed checks in 2 h 21 min, and
+all 398 required checks passed. logger-app-disabled-default ran in 63 s
+and 61 s (default and safe configurations). Load peaked at 89 and memory
+pressure at 6.49 percent.
+
+The same evening a third verification (the raising-call stage, 379
+changed checks, `--max-jobs 4 --cores 4`) failed
+logger-app-disabled-default once more, at its 90 s deadline in the
+default configuration. This time nothing of this project ran beside it.
+Other projects' builds shared the daemon: several CORE-MATH port test
+builds (one per branch revision) and another project's gate build. At
+the deadline BEAM had used 54 s of CPU (44 user, 11 system) with 7
+major faults and one dirty CPU scheduler runnable. Load was 103 to 111
+on 128 threads. The daemon's cgroup sat at its 48 GiB MemoryHigh, with
+all 8 GiB of swap in use, full memory pressure 15 to 40 percent over ten
+seconds, and the high-event count rising by about 20,000 a minute.
+
+The change under test touched only the Rust compiler's analysis and its
+tests, not the BEAM frontend where the 90 s went. With the daemon at
+7.7 GiB, load 27 and memory pressure under 1 percent, the same
+verification was run again. Nix rebuilt only the three failed
+derivations.
+
+It failed the same check again. The frontend had finished this time
+("Generated native_logger_boot app"), and `exnative` was finishing its
+own work: one thread runnable, 2.2 s of CPU (0.9 user, 1.3 system). Load
+had risen from 27 to 83 within two minutes as other projects' builds
+started. Over those two minutes the daemon's cgroup grew from 8 to 35
+GiB, below its 48 GiB MemoryHigh and with no new high events, yet full
+memory pressure stayed at 33 to 43 percent. The host had 22 GB of swap
+in use. Its buddy allocator had no free blocks of order 8 or above, and
+since boot it had counted 54 million direct compaction stalls, 99.5
+percent of them failed, and 18 million direct reclaim stalls. So this
+stall came from host-wide fragmentation and reclaim, not the daemon's
+limit.
+
+To rule out the change, its emit step was timed outside Nix, with the
+stage's compiler and the base's alternately, four runs each, at load 22
+to 35. Stage: 50.7 to 57.4 s wall, 90.0 to 95.1 s of CPU. Base: 50.9 to
+59.4 s wall, 87.8 to 98.9 s of CPU. The change does not slow it. About a
+quarter of the CPU is system time (23 to 25 s per run).
+
+A third run, started at load 24 with the daemon at 33 GiB (two CORE-MATH
+port test builds running), passed. logger-app-disabled-default took 70 s
+for the whole part, and the stage was committed. That run also saw load
+peak at 117, full memory pressure at 51.5 percent and the daemon at its
+48 GiB limit; the check ran between those peaks. Passing was a matter of
+timing, which is the problem the next paragraph describes.
+
+A verification must run alone, but the daemon is shared across
+projects, so this project cannot ensure that by itself. While the check
+needs two thirds of its deadline alone, contention from any source can
+fail it. That makes it a flaky check, to be fixed by construction: the
+PLAN item finds where the frontend's 90 s of CPU (a quarter of it system
+time) goes and removes enough of it to restore the margin, with the
+deadline unchanged. Isolating the daemon from other projects' builds,
+and the host's memory settings (transparent huge pages, compaction),
+are the owner's decisions; they would reduce contention but cannot make
+a two-thirds margin safe.
+
+[First raising-call failure](../local/elixir-stdlib-prerequisites/diverge-5.9A7y6Z/changed-verification.b67RNb/) [Second failure](../local/elixir-stdlib-prerequisites/diverge-5.9A7y6Z/changed-verification.rYYj13/) [Passing run](../local/elixir-stdlib-prerequisites/diverge-5.9A7y6Z/changed-verification.nIHTay/) [Emit timings](../local/elixir-stdlib-prerequisites/logger-timing/pairs.log)

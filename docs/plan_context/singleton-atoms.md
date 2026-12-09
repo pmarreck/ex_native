@@ -194,3 +194,181 @@ The quality and speed criteria now favor B, which reverses the decision
 recorded above. But B also departs from the representation the owner
 approved on 2026-12-06, `Type::Atom` carrying the set, so the choice goes
 back to the owner, with B recommended. Stage 2 waits for it.
+
+## Option C: semantic types and representations as distinct Rust types (2026-12-08)
+
+An independent architectural review proposed a third option: make the
+semantic type and the runtime representation structurally distinct
+compiler types, so that Rust's type system enforces the distinction
+rather than an audit of every comparison. The owner asked for an
+evaluation on its merits under the decision criteria, with evidence, a
+comparison, a bounded proposal and a recommendation before any
+migration. The owner's argument: a compiler enforcing the distinction
+is substantially preferable to an agent remembering it at 740
+locations. Measured at 27dbafd5; C (staged) is recommended, which
+reverses the recommendation of B above, and stage 2 waits for the
+owner's decision on C1 to C3.
+
+### Evidence
+
+- `Type` is a `Copy` enum of seven variants (analysis.rs:163) that derives
+  `PartialEq, Eq, PartialOrd, Ord`. `Type::Shape(id)` indexes a table
+  interned by the whole `ShapeLayout` (shapes.rs:108), which holds storage
+  and semantic facts together: `first_tuple_atom`, per-member
+  `tuple_tags`, `iso_inspection`, `distinct_float_keys`,
+  `io_scan_callback`, and in `Shape::Closure` the `literal_captures`. One
+  id is both the semantic and the representation identity.
+- The emitter treats `Type` equality as representation identity:
+  `coerce` (emit.rs:2519) returns the value when `source == destination`
+  and injects into a union by `position(|ty| *ty == source)`; `type_name`
+  names every atom `&'static str` and every shape `Shape{id}`.
+- The analysis treats the same equality as semantic overlap:
+  `Shapes::overlaps` uses `contains` on alternatives, and
+  `may_match_exactly` decides scalar overlap with `left == right`. With
+  sets in `Type`, `Atom({ok})` against `Atom(ANY)` would be judged unable
+  to match: unsound.
+- Removing the four derives from `Type` and running `cargo check` (a
+  scratch tree, [check.json](../local/elixir-stdlib-prerequisites/typesplit-dev.Ug7NAZ/check.json)): 653 errors at 594 distinct
+  sites. E0369 (`==`, `!=`, `<`) 385; E0277 (missing `Eq`/`Ord`: map and
+  set keys, `contains`, derives) 233; E0599 (`sort`, `dedup` and similar)
+  33; E0308 2. By layer: analysis 318, emitter 188, shapes 74, other 14.
+  The derived `PartialEq`/`Ord` of `Shape` fail too, so whole-layout
+  identity (interning by `ShapeLayout`, `Vec<Type>` keys such as
+  `InstanceKey`) is a further layer rustc reports once per derive.
+- A reproducible sample of 40 analysis sites (shuf with a fixed source):
+  20 compare with a scalar constant (`ty == Type::Integer`, `!=
+  Type::Binary`), mechanical to rewrite as predicates; 11 gather types
+  into sets (exit reasons, observed messages), joins in disguise; 9
+  compare two inferred types (did a narrowing change the type, did an
+  accumulator converge, can two function types be shared), which need
+  judgment. Extrapolated: about 80 judgment sites in the analysis.
+- Ten mechanisms already carry atom facts beside `Type` because it cannot:
+  `known_atoms` (6 uses), `first_tuple_atom` (23), `tuple_tags` (25),
+  `literal_captures` (9), `module_params` (3), `literal_module` (30, 14
+  files), `actor_tuple_tags` (5), `iso_inspection` (20),
+  `distinct_float_keys` (20), `io_scan_callback` (13).
+- Semantic facts in the layout already split representation identity: the
+  logger-boot program emitted for the timing comparison has 77 generated
+  enums, 2 of them with the exact variant list of another (Shape99 and
+  Shape393, Shape360 and Shape373). No conversion between those pairs
+  appears in that program, so the cost there is code size.
+- There is no bottom: a diverging expression gets a placeholder type
+  (analysis.rs, `raising_call`, 27dbafd5).
+- Convergence is whole-program: an unstable return layout restarts the
+  analysis, at most 16 times, then fails with EXN-TYPE-UNRESOLVED
+  (analysis.rs around 6195). Any semantic refinement that feeds back into
+  inference adds restart risk and compile time, in A, B or C.
+- The specification already separates the two: section 5.2 requires each
+  node to carry an inferred native type and representation; section 6.3
+  maps source types to representations, including specialized boolean
+  and nil representations "retaining their atom semantics at joins";
+  section 5.3 requires bounded specialization with a diagnostic.
+
+### What this changes in the earlier recommendation of B
+
+- "Nothing checks the audit for completeness" was wrong as a matter of
+  mechanism. Withholding the traits makes rustc list every identity use at
+  once: 594 sites in one check. Stage 1 used the same technique for
+  `Type::Atom`.
+- "Sound by default" holds for a missing refinement only. A stale or
+  partial one is unsound, and the analysis restarts whole-program while
+  shapes and layouts are still being discovered, so a refinement read
+  before every construction has been joined is a real risk. A table keyed
+  by shape and field is per type, not per value: values sharing a layout
+  share the entry, so it is either a global join (imprecise) or wrong.
+- B does not reach the blocked features cheaply. The Logger formatter atom
+  crosses a tuple; EXN-CONFIG-MODULE needs application environment cells
+  to reach dispatch sites; Registry match specifications cross lists. Each
+  needs refinements through structures and returns: a second lattice
+  threaded through the same ~400 analysis sites, without the compiler's
+  help. The ten existing mechanisms show that pattern accreting.
+
+### Comparison
+
+| | A: sets in Type, erase before emission | B: refinements beside Type | C: semantic type and representation as distinct Rust types |
+| --- | --- | --- | --- |
+| Soundness | ~400 analysis sites silently change meaning | stale or partial refinements unsound; nothing forces invalidation | each identity use must choose an operation; rustc rejects the rest |
+| Completeness check | exhaustive erasure pass covers emission only | none | rustc, through the withheld traits; module privacy keeps semantic operations out of the emitter |
+| Implementation effort | the audit of C without the checks, plus the pass | smallest first step; grows to a second lattice for the blocked features | largest up front, mostly mechanical, staged byte-identical |
+| Compile time | more distinct types, more restarts | a second fixed point beside the first | same as A; two interners and a memoized mapping |
+| Runtime, code size | unchanged (erased) | unchanged | unchanged at first; later can drop duplicate enums and dead union alternatives |
+| Future refinements (ranges, nonempty lists, map-field presence, booleans, module kinds, bottom) | each repeats the audit | each adds tables | each extends the semantic type only |
+| Standing | defensible, but the audit cannot be shown complete | the pattern the review warns about | the separation the specification describes |
+
+Speed of the first consumer favors B; quality, standing and every later
+refinement favor C; A is dominated by C, which costs about the same and
+checks itself.
+
+### Problems the review did not name
+
+1. Determinism needs ordered keys. Sets and maps keyed by types must
+   iterate deterministically, which conflicts with "no identity". Use an
+   explicit key type (the interned id, `ty.key()`), named so a reader sees
+   it is canonical-form identity, not semantic equivalence, and keep
+   comparisons of keys out of the emitter and the semantic operations by a
+   check like stage 1's.
+2. Canonical identity is not equivalence once unions keep correlations.
+   Use it only for caching, convergence and collections; decisions about
+   values go through overlap, subtyping and join.
+3. The analysis makes representation decisions too (where coercions go,
+   union layouts, instance keys), so it legitimately needs both kinds of
+   operation. Enforcement is per site by explicit choice, plus privacy at
+   the emitter, not a clean module split.
+4. Byte-identical Rust cannot hold through every stage: moving semantic
+   facts out of the representation interner merges duplicate enums. That
+   stage changes emitted Rust by design and needs BEAM differentials
+   instead.
+5. Integers will hit the same trap: about half the sampled sites compare
+   with `Type::Integer` or `Type::Binary` and would change meaning under
+   range analysis. The first stage removes that hazard too.
+6. The largest commit (withholding the traits) touches hundreds of lines
+   at once. Doing the mechanical rewrites first keeps it near the
+   judgment sites only.
+
+### Bounded proposal
+
+Each stage verifies the full suite. C1 to C3 must emit byte-identical
+Rust for every program the flake builds; each is reversible by reverting
+its commits.
+
+- C1. Predicates for scalar tests (`is_integer`, `is_binary`, ...), with a
+  check that rejects new comparisons with scalar `Type` constants, as
+  stage 1 did for atoms. Mechanical, about 300 sites.
+- C2. `Repr` at the emission boundary: a newtype over today's `Type` with
+  identity; `type_name`, `coerce` and the other emitter functions take
+  `Repr`; the emitter obtains it through `shapes.repr(ty)`, the identity
+  map for now. About 190 sites.
+- C3. Withhold identity from the semantic type: no `PartialEq`/`Ord`;
+  every remaining site chooses `repr(a) == repr(b)`, an explicit
+  canonical key, or a semantic operation (`overlaps`, `subtype`, `join`).
+  About 80 judgment sites, each listed with its classification. Go/no-go:
+  if many sites need both meanings at once, stop and report.
+- C4. Two interners: semantic layouts and representation layouts, with a
+  memoized total mapping. Classify every `ShapeLayout` fact as semantic,
+  representation, optimization evidence or provenance. Emitted Rust may
+  change only by merging duplicate enums; BEAM differentials on the
+  programs that change.
+- C5. Atom sets in the semantic type (stage 2 step 6): literal singletons,
+  instance keys over representations so `f(:a)` and `f(:b)` share an
+  instance analyzed with the widened argument, returns keeping the sets
+  their bodies build, widening 64 names to kinds to any atom. The review's
+  adversarial tests against pinned BEAM, lattice property tests (exact
+  joins commutative, associative, idempotent; monotone; widening
+  conservative only), and mutation controls (drop a join input, reuse a
+  stale fact, compare representations where semantics were meant, skip an
+  IR traversal). Measure restarts and compile time on the 146 programs;
+  stop if either grows past an agreed bound.
+- C6. Consumers one at a time, each with its own evidence: case
+  narrowing (retires `known_atoms`), closed-world dispatch restriction
+  (the Logger default-handler control), EXN-CONFIG-MODULE value flow. Then
+  retire `tuple_tags` and `first_tuple_atom` once subsumed. A bottom type
+  replaces the divergence placeholder here or in C5.
+
+Not in scope until evidence asks for it: correlation-preserving semantic
+unions (C5 keeps today's per-layout merge as an explicit conservative
+widening), parameterized return summaries, and compact atom enums at run
+time.
+
+Estimates (agent-hours, before verification time): C1 4 to 6, C2 4 to 6,
+C3 12 to 20, C4 8 to 12, C5 15 to 25, C6 4 to 10 per consumer. Each
+stage adds one full-suite verification (about 2.5 hours of machine time).
