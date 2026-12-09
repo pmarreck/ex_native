@@ -855,6 +855,7 @@ annotate=[
 	tests/m2/values.sh = Harness for tests/m2/values: native output must match BEAM
 	tests/m3 = M3 clauses, control flow, closures and errors: fixtures compared with BEAM by check.sh
 	tests/m3/check.sh = Runs each m3 fixture natively and under Elixir and compares output and errors
+	tests/m3/raising-calls.ex = Calls to functions that always raise: the code after them never runs and needs no type
 	tests/m4 = M4 mandatory tail-call lowering
 	tests/m4/check.sh = Runs tail programs under tight stack and memory limits across profiles
 	tests/m4/cycles.ex = Mutually tail-recursive even/odd across modules

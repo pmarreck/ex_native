@@ -4017,6 +4017,7 @@ impl TypedExpr {
             | ExprKind::Variable(_)
             | ExprKind::FunctionRef
             | ExprKind::TryValue
+            | ExprKind::Unreachable
             | ExprKind::TryReason
             | ExprKind::TryStacktrace { .. }
             | ExprKind::CaseValue { .. }
@@ -4229,6 +4230,19 @@ impl TypedExpr {
         }
     }
 
+    /// The index of a block's item in tail position: its last item, or,
+    /// when the block ends in `Unreachable`, the call before it. A call to
+    /// a function that always raises is followed by `Unreachable`
+    /// (`raising_call`), and is still the tail call BEAM makes, which leaves
+    /// no frame for its caller.
+    pub fn block_tail(items: &[Self]) -> Option<usize> {
+        match items {
+            [] => None,
+            [.., _, last] if matches!(last.kind, ExprKind::Unreachable) => Some(items.len() - 2),
+            _ => Some(items.len() - 1),
+        }
+    }
+
     pub fn diverges(&self) -> bool {
         match &self.kind {
             ExprKind::BadBoolean { .. }
@@ -4246,7 +4260,8 @@ impl TypedExpr {
             | ExprKind::BadFunction(_)
             | ExprKind::TailCall { .. }
             | ExprKind::Raise(..)
-            | ExprKind::Transfer(..) => true,
+            | ExprKind::Transfer(..)
+            | ExprKind::Unreachable => true,
             ExprKind::MapField { members, .. } => members
                 .iter()
                 .all(|member| matches!(member, DotFieldAccess::Missing | DotFieldAccess::BadMap)),
@@ -4760,6 +4775,8 @@ pub enum ExprKind {
         caught: Vec<(CatchReason, Box<TypedExpr>)>,
     },
     TryValue,
+    /// After a call to a function whose body always raises: never runs.
+    Unreachable,
     ExceptionMessage {
         exception: Box<TypedExpr>,
         call: Box<TypedExpr>,
@@ -8306,12 +8323,43 @@ impl Analyzer<'_> {
             let args = self.collection_items(args, caller, params)?;
             self.lower_call(id, adapter, args, &expr.span)?
         };
-        Ok(TypedExpr {
+        Ok(self.raising_call(TypedExpr {
             id: expr.id.clone(),
             span: expr.span.clone(),
             ty,
             kind,
-        })
+        }))
+    }
+
+    /// A call to a function whose body always raises raises too, as a raise
+    /// in place does: nothing after it runs. The call is followed by an
+    /// unreachable marker, so it diverges for its callers, and code that
+    /// would use its value (a placeholder type) is never analyzed. The
+    /// callee's body is known once it is lowered; a recursive call to a
+    /// function still being lowered stays an ordinary call.
+    fn raising_call(&self, call: TypedExpr) -> TypedExpr {
+        let ExprKind::Call(instance, _) = &call.kind else {
+            return call;
+        };
+        if !self
+            .lowered
+            .get(instance)
+            .is_some_and(|lowered| lowered.body.diverges())
+        {
+            return call;
+        }
+        let unreachable = TypedExpr {
+            id: format!("{}.unreachable", call.id),
+            span: call.span.clone(),
+            ty: call.ty,
+            kind: ExprKind::Unreachable,
+        };
+        TypedExpr {
+            id: format!("{}.raises", call.id),
+            span: call.span.clone(),
+            ty: call.ty,
+            kind: ExprKind::Block(vec![call, unreachable]),
+        }
     }
 
     fn lower_caught_stack_prefix(

@@ -710,6 +710,7 @@ impl Proof<'_> {
             | ExprKind::FunctionRef
             | ExprKind::ListMyersInput(_)
             | ExprKind::TryValue
+            | ExprKind::Unreachable
             | ExprKind::TryReason
             | ExprKind::TryStacktrace { .. }
             | ExprKind::Bitstring { .. }

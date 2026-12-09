@@ -188,9 +188,10 @@ fn mark_tail(
             };
             true
         }
-        ExprKind::Block(items) => items
-            .last_mut()
-            .is_some_and(|result| mark_tail(result, members, mechanism)),
+        ExprKind::Block(items) => match TypedExpr::block_tail(items) {
+            Some(tail) => mark_tail(&mut items[tail], members, mechanism),
+            None => false,
+        },
         // Every clause's tail call is marked, so these must not stop at the
         // first clause that has one, as `any` would.
         ExprKind::Case { clauses, .. } => {

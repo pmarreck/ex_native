@@ -5,8 +5,6 @@
 # an entry once a program that stdlibNative or upstream compares with BEAM
 # calls the function; the check fails while a covered function stays here.
 %{
-  "Config.__env__!/0" => "expected a fixed-shape tuple",
-  "Config.__target__!/0" => "expected a fixed-shape tuple",
   "List.zip/1" => "tuple-returning grouped zip requires a known number of sources",
   "Process.flag/3" => "actor: erlang.process_flag/3 is not available in the actor backend yet",
   "Process.hibernate/3" => "no native definition or adapter for erlang.hibernate/3",

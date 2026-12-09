@@ -659,6 +659,7 @@ check list-unions list-unions NativeListUnions.main $'empty\n' empty
 check list-unions list-unions NativeListUnions.main $'not a list\n' atom
 check list-unions list-unions NativeListUnions.main $'repeated pair\n' repeat
 no_dependencies list-unions list-pattern-union
+check_clean raising-calls raising-calls NativeRaisingCalls.main $'no options\n2\n{:error, "bad -1"}\n'
 
 apply_result() {
     check apply apply NativeApplyProbe.main "$@"

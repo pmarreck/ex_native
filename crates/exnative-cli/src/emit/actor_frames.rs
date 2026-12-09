@@ -168,7 +168,9 @@ fn actor_failure(expression: &TypedExpr) -> bool {
 
 fn is_tail_child(kind: &ExprKind, child: &TypedExpr) -> bool {
     match kind {
-        ExprKind::Block(items) => items.last().is_some_and(|last| ptr::eq(last, child)),
+        ExprKind::Block(items) => {
+            TypedExpr::block_tail(items).is_some_and(|tail| ptr::eq(&items[tail], child))
+        }
         ExprKind::Case { clauses, .. } => clauses.iter().any(|clause| ptr::eq(&clause.body, child)),
         ExprKind::Cond(clauses) => clauses.iter().any(|(_, body)| ptr::eq(body, child)),
         ExprKind::ShortBoolean(_, _, right) | ExprKind::ActorWait { after: right, .. } => {

@@ -1,6 +1,7 @@
 # The Config functions that build natively, from ExNative's own Config,
 # compared with BEAM's output (flake check stdlibNative). Outside a
-# configuration file, config/2,3, read_config/1 and import_config/1
+# configuration file, config/2,3, read_config/1, config_env/0 and
+# config_target/0 (__env__!/0, __target__!/0) and import_config/1
 # (__import__!/1) raise; Config.Reader evaluates the files on BEAM when
 # ExNative loads a project, and the BEAM differential covers that.
 defmodule NativeStdlibConfig do
@@ -21,6 +22,18 @@ defmodule NativeStdlibConfig do
 
     try do
       Config.read_config(:app)
+    rescue
+      error in RuntimeError -> IO.puts(Exception.message(error))
+    end
+
+    try do
+      Config.__env__!()
+    rescue
+      error in RuntimeError -> IO.puts(Exception.message(error))
+    end
+
+    try do
+      Config.__target__!()
     rescue
       error in RuntimeError -> IO.puts(Exception.message(error))
     end

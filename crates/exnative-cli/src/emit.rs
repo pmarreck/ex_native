@@ -5023,6 +5023,9 @@ fn expression<'a>(
             write!(rust, "{outcome} }}").unwrap();
         }
         ExprKind::TryValue => rust.push_str("_try_value"),
+        ExprKind::Unreachable => {
+            rust.push_str("unreachable!(\"a call to a function that always raises returned\")")
+        }
         ExprKind::TryReason => rust.push_str("_try_reason"),
         ExprKind::TryStacktrace { stop_before } => {
             let module = stop_before
