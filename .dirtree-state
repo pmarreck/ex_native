@@ -759,6 +759,7 @@ annotate=[
 	nix/small-sysroot.nix = Builds a minimal Rust std sysroot from the pinned lockfile
 	nix/stage-portable-macos-otp.sh = Stages the relocatable macOS OTP tree
 	nix/stage-portable-otp.sh = Stages the relocatable Linux OTP tree with its loader
+	nix/translate-otp.exs = Stores the frontend's translations of OTP kernel and stdlib modules at build time
 	nix/unicode-case.exs = Generator: Unicode case mapping tables from the Elixir runtime
 	nix/unicode-normalization.exs = Generator: Unicode normalization tables from UCD data
 	nix/windows-arm64-wine-check.nix = Runs a Windows arm64 build under Wine as a check

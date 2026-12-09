@@ -22,7 +22,30 @@ defmodule ExNative.Frontend.Erlang do
   import ExNative.Frontend.Erlang.Ast
   import ExNative.Frontend.Erlang.Patterns
 
+  # The Nix build stores this translator's result for the OTP modules
+  # programs reach most (nix/translate-otp.exs) in otp/ beside the
+  # frontend. A stored result stands only for the module it was made from:
+  # same name, same MD5.
+  @stored Path.join(__DIR__, "otp")
+
   def from_beam(binary) do
+    case stored(binary) do
+      {:ok, translated} -> {:ok, translated}
+      :error -> translate(binary)
+    end
+  end
+
+  def stored(binary) do
+    with {:ok, {module, md5}} <- :beam_lib.md5(binary),
+         {:ok, contents} <- File.read(Path.join(@stored, Atom.to_string(module) <> ".etf")),
+         {^md5, translated} <- :erlang.binary_to_term(contents) do
+      {:ok, translated}
+    else
+      _ -> :error
+    end
+  end
+
+  def translate(binary) do
     case :beam_lib.chunks(binary, [:debug_info]) do
       {:ok, {module, [debug_info: {:debug_info_v1, :erl_abstract_code, data}]}} ->
         {:ok, forms} = :erl_abstract_code.debug_info(:erlang_v1, module, data, [])

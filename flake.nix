@@ -256,6 +256,7 @@
         mkdir "$out"
         cp -R --no-preserve=mode ${./frontend}/. "$out"
         elixir ${./nix/compile-frontend.exs} "$out"
+        elixir ${./nix/translate-otp.exs} "$out"
       '';
       # labeled = false builds the same compiler without the rN-abcdef
       # revision, which changes with every commit, so that what depends on
@@ -5602,6 +5603,15 @@
         bash ${./tests/erlang/check.sh} ${./tests/cli-helpers.sh} ${./tests/erlang} ${./frontend}
         touch "$out"
       '';
+      # The packaged frontend carries the OTP translations its build stores
+      # (nix/translate-otp.exs); without them every run translates these
+      # modules again.
+      storedOtpTranslations = pkgs.runCommand "exnative-stored-otp-translations-check" { } ''
+        for module in erl_parse unicode_util string gen_server supervisor; do
+          test -s ${compiledFrontend}/otp/$module.etf
+        done
+        touch "$out"
+      '';
       stdlibInventory = pkgs.runCommand "exnative-erlang-stdlib-inventory" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -9129,7 +9139,7 @@
         inherit registryLockEvidence registryTypedLockEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
-        inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
+        inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserEnumeration parserTables upstreamNotices;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;

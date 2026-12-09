@@ -46,6 +46,7 @@ checks.x86_64-linux.parserTables
 checks.x86_64-linux.upstreamNotices
 checks.x86_64-linux.projectLoading
 checks.x86_64-linux.erlangTranslation
+checks.x86_64-linux.storedOtpTranslations
 checks.x86_64-linux.erlangNative
 checks.x86_64-linux.stdlibDifferential
 checks.x86_64-linux.stdlibNative
@@ -246,6 +247,7 @@ checks.x86_64-linux.preferSafe-parserTables
 checks.x86_64-linux.preferSafe-upstreamNotices
 checks.x86_64-linux.preferSafe-projectLoading
 checks.x86_64-linux.preferSafe-erlangTranslation
+checks.x86_64-linux.preferSafe-storedOtpTranslations
 checks.x86_64-linux.preferSafe-erlangNative
 checks.x86_64-linux.preferSafe-stdlibDifferential
 checks.x86_64-linux.preferSafe-stdlibNative

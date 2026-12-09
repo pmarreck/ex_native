@@ -941,3 +941,40 @@ every term with nothing to change as itself, so that only the paths to
 changes were copied, left map path rewriting at 37 of its 38 samples in
 the earlier pair. Walking the tree is the cost, so that change was not
 kept.
+
+### OTP translations stored at build time (2026-12-09)
+
+The frontend translates each Erlang module a program reaches from its
+BEAM file: OTP's compiler lowers the module to Core Erlang, and the
+translator converts every function. Compiling to Core Erlang alone was
+about 150 samples of a profile of 712 to 809, the largest single cost
+left. The work depends only on the module and the translator, so
+compiledFrontend now does it once for all 199 modules of OTP's kernel
+and stdlib ([nix/translate-otp.exs](../../nix/translate-otp.exs)) and
+stores each result with the module's MD5 in `otp/` beside the frontend,
+4.4 MB, in about 5 s of build time on two schedulers. The translator
+rejects `net` and `shell_docs_markdown` at build time as it does at run
+time, so they are not stored.
+
+`ExNative.Frontend.Erlang.from_beam/1` uses a stored result only for a
+module of the same name and MD5 and translates any other module as
+before: a project's own Erlang modules, other OTP applications, and
+every module when the frontend runs from its sources, as the
+translator's own checks and the SDKs do. The build fails unless the
+frontend finds every stored translation for its module and the slowest
+modules of the profile are among them, and the storedOtpTranslations
+check fails if the packaged frontend lacks them.
+
+With stored translations a profile counted 21 samples in the
+translator. One pair of runs of the step on one scheduler, beside a
+verification, took 41.5 s wall and 33.0 s of user CPU without and
+34.8 s and 26.4 s with, and emitted the same project. The profile's
+earlier 7.5 s for 95 modules overstated the cost: sampling every
+process's stack slows the run.
+
+What remains per run is compiling the modules of ExNative's standard
+library a program uses: 14 for the Logger program, 2.5 s in all, the
+largest `Enumerable` (0.56 s), `List` (0.30 s) and `:lists` (0.29 s).
+Storing those needs more than a file per module, since the compiled
+module must also be loaded for `Stdlib.own/1` and carry the macro
+origins its compilation records, so it stays a separate PLAN item.
