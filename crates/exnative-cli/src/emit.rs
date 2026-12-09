@@ -16,6 +16,7 @@ mod file_handle;
 mod file_info;
 mod filelib_name;
 mod flat_codepoint;
+mod frame_file;
 mod gen_server;
 mod inspect;
 mod iodata;
@@ -10682,9 +10683,10 @@ fn located_error(
 }
 
 fn source_frame(origin: &FunctionId, span: &Span, representation: Representation<'_>) -> String {
-    let file = representation
-        .compiled_frame_files
+    let files = representation.compiled_frame_files;
+    let file = files
         .get(origin)
+        .or_else(|| files.get(&frame_file::enclosing_definition(origin)?))
         .filter(|(source, _)| *source == span.file.as_str())
         .map_or(span.file.as_str(), |(_, file)| *file);
     format!(

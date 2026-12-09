@@ -164,6 +164,7 @@ annotate=[
 	crates/exnative-cli/src/emit/file_info.rs = Emits file info outcomes
 	crates/exnative-cli/src/emit/filelib_name.rs = Emits filelib name argument conversion
 	crates/exnative-cli/src/emit/flat_codepoint.rs = Emits flat :unicode_util codepoint calls
+	crates/exnative-cli/src/emit/frame_file.rs = The definition enclosing an anonymous function, whose compiled file its native frames name
 	crates/exnative-cli/src/emit/gen_server = GenServer emission: actions, service, termination
 	crates/exnative-cli/src/emit/gen_server.rs = Emits GenServer start and callback dispatch
 	crates/exnative-cli/src/emit/gen_server/actions.rs = Emits GenServer next-action handling

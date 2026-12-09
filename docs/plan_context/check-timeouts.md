@@ -898,15 +898,17 @@ What remains, from a profile of the fixed frontend (about 39 s sampled):
 
 - translating 95 whole OTP modules the program reaches (`:erl_parse`
   1.9 s, `:unicode_util` 1.3 s, 7.5 s in all), every run;
-- compiling Elixir modules in spawned compiler processes, about 5 s: the
-  frontend's own scripts and ExNative's standard library modules, every
-  run;
+- compiling, every run, the modules of ExNative's standard library the
+  program uses (the profile ran the frontend from its sources, so its
+  5 s in spawned compiler processes also includes the frontend's own
+  scripts, which the packaged compiler loads precompiled from
+  compiledFrontend);
 - rebuilding the whole program tree in closure lifting (3.5 s) and map
   path rewriting (2 s), including subtrees with nothing to change;
 - formatting clause heads for function clause errors (2.4 s), walking
   reachability (3 s), and encoding the frame as JSON (3 s).
 
 The first two do the same work on every run for a given OTP and
-ExNative, so building them once with the compiler, as the Nix build
-does for the compiler itself, would remove them from every project
-check, not only this one.
+ExNative, so doing them once in the Nix build, as compiledFrontend
+already does for the frontend's own scripts, would remove them from
+every project check, not only this one.

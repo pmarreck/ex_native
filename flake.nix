@@ -5885,6 +5885,14 @@
         test -s ${stdlibRange}/native.out
         test -s ${stdlibVersion}/native.out
         set -eu
+        # Native frames name ExNative's standard library files as
+        # frontend/stdlib/..., never by where the frontend is installed.
+        for project in ${pkgs.lib.concatMapStringsSep " " (app: "${app.src}") (builtins.attrValues stdlibNativeApplications)}; do
+          if grep -Eo 'file: "/[^"]*frontend/stdlib/[^"]*"' "$project/src/main.rs" | head -n 1 | grep .; then
+            echo "$project: a native frame names ExNative's standard library by an absolute path" >&2
+            exit 1
+          fi
+        done
         elixir -r ${./tests/stdlib/mix-version/lib/native_version_mix.ex} -e 'NativeVersionMix.main()' > version-project-beam.out
         env -i PATH=/unavailable ${stdlibVersionMixApp} > version-project-native.out
         diff -u version-project-beam.out version-project-native.out

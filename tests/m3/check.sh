@@ -492,6 +492,8 @@ check_graph float-multiply-blame '.dependencies == ["otp-ryu"] and (.capabilitie
     run 0 exn emit-rust "$PWD/src/failure.ex" --entry NativeFloatMultiplyBlame.main/0 --native --out-dir generated
     grep -Eq 'function: "multiply", arity: 2, file: "src/failure.ex"' generated/src/main.rs ||
         die 'compiled native frame lost the pinned relative filename'
+    grep -Eq 'function: "-main/0-fun-0-", arity: 3, file: "src/failure.ex"' generated/src/main.rs ||
+        die 'the native frame of an anonymous function lost the pinned relative filename'
     jq -e --arg file "$PWD/src/failure.ex" 'any(.[]; .source.file == $file)' generated/source-map.json >/dev/null ||
         die 'diagnostic frame filename replaced the original source map path'
 ) || exit

@@ -24,6 +24,12 @@ defmodule NativeFloatMultiplyBlame do
         catch
           :error, :badarith -> IO.puts("raw badarith")
         end
+
+      "anonymous" ->
+        {:done, product} =
+          Enumerable.reduce([right], {:cont, 0.0}, fn right, _ -> {:cont, multiply(left, right)} end)
+
+        IO.puts(Float.to_string(product))
     end
   end
 
