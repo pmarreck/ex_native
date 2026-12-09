@@ -9,7 +9,7 @@
     };
     # The Rust port of CORE-MATH (docs/decisions/0014-correctly-rounded-math.md).
     core-math-rs = {
-      url = "github:pmarreck/core_math_rs/24e8949a0a7e5885f581056b236f55386a04a748";
+      url = "github:pmarreck/core_math_rs/65e949d8ae0eb1af2daa58a16686dded8e15ad89";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.rust-overlay.follows = "rust-overlay";
     };
@@ -212,6 +212,18 @@
       coreMathVendor = pkgs.linkFarm "exnative-core-math-vendor" [
         { name = "core_math_rs"; path = coreMathSource; }
       ];
+      # The pinned port with its table of the atan2 inputs on which CORE-MATH
+      # gives up bypassed, so try_atan2 reports RoundingUnproven on them again.
+      # No known input reaches that error in the pinned port, and the math
+      # check needs one to show that a program raises ArithmeticError there.
+      # The table is still consulted (its answer is dropped), so the edit
+      # leaves nothing unused, and the build fails if the line ever changes.
+      coreMathUnproven = pkgs.runCommand "exnative-core-math-unproven" { } ''
+        cp -r --no-preserve=mode ${coreMathSource} "$out"
+        substituteInPlace "$out/src/atan2/mod.rs" --replace-fail \
+          'known::correctly_rounded(y0, x0, Nearest::MODE)' \
+          'known::correctly_rounded(y0, x0, Nearest::MODE).filter(|_| false)'
+      '';
       elixirDerivedUnicodeProperties = pkgs.fetchurl {
         url = "https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt";
         hash = "sha256-JMf+0RlcSC+q79XB5+uCHF7h+23gfs26pktWqZ2iLAg=";
@@ -6718,14 +6730,18 @@
           relativeSource = dependencies.relativeSource or false;
           absoluteLocalSource = dependencies.absoluteLocalSource or false;
           # A program that calls a transcendental :math function builds the
-          # core_math_rs sources; only such fixtures name them.
+          # core_math_rs sources; only such fixtures name them (coreMath =
+          # true), or name other sources in their place (coreMath = a path).
           coreMath = dependencies.coreMath or false;
+          coreMathPath = if builtins.isBool coreMath
+            then (if coreMath then coreMathSource else null)
+            else coreMath;
           sourceArgument = if absoluteLocalSource then ''"$PWD/${fixture}.ex"''
             else if relativeSource then "${fixture}.ex" else source;
         in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" "coreMath" ] // {
           src = pkgs.runCommand "exnative-generated-${fixture}" {
             nativeBuildInputs = [ compiler ];
-            EXN_CORE_MATH_SOURCE = if coreMath then coreMathSource else null;
+            EXN_CORE_MATH_SOURCE = coreMathPath;
             ERL_FLAGS = "+S 2:2";
             LANG = "C.UTF-8";
           } ''
@@ -6822,6 +6838,13 @@
           coreMath = true;
         };
         constants = applicationFor mathFixtures "fixture" "NativeMathFixture.constants/0" null;
+        # The fixture with the port whose atan2 table is bypassed, for the
+        # input that reaches RoundingUnproven there.
+        unproven = applicationWith mathFixtures "fixture" "NativeMathFixture.main/0" {
+          cargoVendor = bigintVendor;
+          inherit mathVendor;
+          coreMath = coreMathUnproven;
+        };
         # The size budgets: programs that differ only in the functions they
         # call. The libm-only one names no core_math_rs sources, so it
         # cannot build if it needed them.

@@ -96,15 +96,18 @@ bits, and no implementation can be more accurate.
   criteria).
 - **Inputs whose rounding cannot be established:** CORE-MATH's accurate
   path for `atan2` and `pow` can fail to prove the rounding of a result
-  (25 `atan2` inputs are known, none for `pow`); the C then gives up, and
-  the port's `try_atan2` and `try_pow` report the input with the closest
-  result reached, the correctly rounded one or a double next to it.
-  Programs call these checked forms and raise `ArithmeticError` on such an
-  input rather than return a result that may be off by an ulp. BEAM
-  returns a float there, so this is a second deliberate difference, made
-  to be more correct (owner decision, 2026-12-08). core_math_rs is adding
-  MPFR-verified correctly rounded results for the 25 known inputs, after
-  which no known input raises.
+  (25 `atan2` inputs are known, none for `pow`), and the C then gives up.
+  core_math_rs holds MPFR-verified correctly rounded results for those 25
+  and their negations (since its commit 86926a3, pinned from 2026-12-08),
+  and the MPFR corpus requires them. On any other such input, the port's
+  `try_atan2` and `try_pow` report it with the closest result reached, the
+  correctly rounded one or a double next to it. Programs call these
+  checked forms and raise `ArithmeticError` on such an input rather than
+  return a result that may be off by an ulp. BEAM returns a float there,
+  so this is a second deliberate difference, made to be more correct
+  (owner decision, 2026-12-08). No known input reaches it now, so the math
+  check builds one program against the port with its table of the 25
+  bypassed and requires the raise there.
 - **Where the translation lives:** the port has its own public repository,
   [core_math_rs](https://github.com/pmarreck/core_math_rs) (owner decision
   2026-12-07), and ExNative pins it as the `core-math-rs` flake input. The

@@ -10,17 +10,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1796752256,
-        "narHash": "sha256-AWRKnDN6g4FpPLuuNuce8+/XbdXYayJDVHzSRdA4H4w=",
+        "lastModified": 1796774625,
+        "narHash": "sha256-N1fCW9O4W9F7Abxrkf9jsT9TsZikxyESCpq9Fk83V2E=",
         "owner": "pmarreck",
         "repo": "core_math_rs",
-        "rev": "24e8949a0a7e5885f581056b236f55386a04a748",
+        "rev": "65e949d8ae0eb1af2daa58a16686dded8e15ad89",
         "type": "github"
       },
       "original": {
         "owner": "pmarreck",
         "repo": "core_math_rs",
-        "rev": "24e8949a0a7e5885f581056b236f55386a04a748",
+        "rev": "65e949d8ae0eb1af2daa58a16686dded8e15ad89",
         "type": "github"
       }
     },

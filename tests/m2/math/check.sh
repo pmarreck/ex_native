@@ -129,27 +129,25 @@ while IFS=$'\t' read -r function left right class; do
 done < "$fixtures/errors.tsv"
 
 # A deliberate difference from BEAM (docs/decisions/0014-correctly-rounded-math.md):
-# where CORE-MATH cannot establish the correctly rounded result, the native
-# call raises ArithmeticError instead of returning a result that may be off
-# by an ulp. This input is one of the 25 in the pinned CORE-MATH's atan2.wc
-# on which it gives up; BEAM returns a float.
+# where core_math_rs cannot establish the correctly rounded result, the
+# native call raises ArithmeticError instead of returning a result that may
+# be off by an ulp. No known input reaches that in the pinned port: the 25
+# pairs of CORE-MATH's atan2.wc on which it gives up are in the accuracy
+# vectors with MPFR's results. This input is the first of them. BEAM returns
+# a float, the pinned port MPFR's result, and the port with its table of
+# those pairs bypassed (the unproven application) raises.
 unproven=(atan2 f:3CC8000000000003 f:3FF0000000000003)
 oracle 0 main error "${unproven[@]}"
 [[ $(<"$stdout") =~ ^before$'\n'[0-9]+$ ]] || die 'BEAM did not return a float for the unproven atan2 input'
 expect_bytes "$stderr" ''
-unproven_run() {
-    case $1 in
-        musl | glibc) run_profile 1 "$1" error "${unproven[@]}" ;;
-        wasm) run 1 wasmtime run "$wasm" error "${unproven[@]}" ;;
-        arm64) run 1 qemu-aarch64 "$arm64" error "${unproven[@]}" ;;
-    esac
-}
-for profile in musl glibc wasm arm64; do
-    unproven_run "$profile"
-    expect_bytes "$stdout" $'before\n'
-    grep -Fq '** (ArithmeticError)' "$stderr" ||
-        die "the $profile build did not raise ArithmeticError for the unproven atan2 input"
-done
+run_profile 0 musl error "${unproven[@]}"
+expect_bytes "$stdout" "before"$'\n'"$((0x3cc7ffffffffffff))"$'\n'
+expect_bytes "$stderr" ''
+unproven_build=$(artifact unproven executable) || exit
+run 1 "$unproven_build" error "${unproven[@]}"
+expect_bytes "$stdout" $'before\n'
+grep -Fq '** (ArithmeticError)' "$stderr" ||
+    die 'the port without its atan2 table did not raise ArithmeticError on an input it cannot round'
 
 oracle 0 constants
 expect_bytes "$stdout" $'true\ntrue\n'
