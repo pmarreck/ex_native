@@ -871,3 +871,42 @@ are the owner's decisions; they would reduce contention but cannot make
 a two-thirds margin safe.
 
 [First raising-call failure](../local/elixir-stdlib-prerequisites/diverge-5.9A7y6Z/changed-verification.b67RNb/) [Second failure](../local/elixir-stdlib-prerequisites/diverge-5.9A7y6Z/changed-verification.rYYj13/) [Passing run](../local/elixir-stdlib-prerequisites/diverge-5.9A7y6Z/changed-verification.nIHTay/) [Emit timings](../local/elixir-stdlib-prerequisites/logger-timing/pairs.log)
+
+### Where the emit step's time goes (2026-12-09)
+
+The step that misses the deadline is `exnative emit-rust` on the
+72-line fixture, which captures the Logger application and the parts of
+Elixir and OTP it reaches. Timed outside Nix at load 22 to 36:
+
+| frontend VM flags | wall | user | system |
+| --- | --- | --- | --- |
+| default (128 schedulers, busy waiting) | 52.6 s | 66.6 s | 23.9 s |
+| `+S 4:4` | 58.9 s | 48.7 s | 12.4 s |
+| `+sbwt none +sbwtdcpu none +sbwtdio none` | 52.4 s | 43.5 s | 11.0 s |
+| `+S 1:1` | 53.1 s | 43.7 s | 10.3 s |
+
+Busy-waiting schedulers burn about 37 s of CPU but do not set the wall
+time: the work is sequential, one process running throughout. A sampling
+profiler in a local copy of the frontend (the stacks of all runnable
+processes every 20 ms) attributed it. The largest part, 13 s, went to
+deciding which of ExNative's standard library modules the program needs:
+for each of the 113 modules, the frontend walked every definition's
+whole tree looking for a reference. Gathering the referenced names in
+one walk removed it without changing any emitted program.
+
+What remains, from a profile of the fixed frontend (about 39 s sampled):
+
+- translating 95 whole OTP modules the program reaches (`:erl_parse`
+  1.9 s, `:unicode_util` 1.3 s, 7.5 s in all), every run;
+- compiling Elixir modules in spawned compiler processes, about 5 s: the
+  frontend's own scripts and ExNative's standard library modules, every
+  run;
+- rebuilding the whole program tree in closure lifting (3.5 s) and map
+  path rewriting (2 s), including subtrees with nothing to change;
+- formatting clause heads for function clause errors (2.4 s), walking
+  reachability (3 s), and encoding the frame as JSON (3 s).
+
+The first two do the same work on every run for a given OTP and
+ExNative, so building them once with the compiler, as the Nix build
+does for the compiler itself, would remove them from every project
+check, not only this one.

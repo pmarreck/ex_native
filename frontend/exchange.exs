@@ -629,10 +629,12 @@ defmodule ExNative.Frontend.Exchange do
   # Reachability keeps the used definitions. A Mix project can already hold
   # some definitions from an owned module discovered through a direct call.
   defp stdlib_definitions(source, modules, added, supplement \\ false) do
+    references = module_references(source)
+
     called =
       for module <- Stdlib.provided(), module not in added,
           supplied_by_stdlib?(Map.get(modules, module), supplement),
-          needed?(module_name(module), source),
+          needed?(module_name(module), source, references),
           do: module
 
     if called == [] do
@@ -653,11 +655,11 @@ defmodule ExNative.Frontend.Exchange do
   defp supplied_by_stdlib?(%{stdlib: true}, supplement), do: supplement
   defp supplied_by_stdlib?(_, _), do: false
 
-  defp needed?(module, definitions) do
+  defp needed?(module, definitions, references) do
     case module do
-      "String.Chars." <> target -> referenced?(definitions, module) or referenced?(definitions, target)
-      "proplists" -> referenced?(definitions, module) or application_environment_options?(definitions)
-      _ -> referenced?(definitions, module)
+      "String.Chars." <> target -> MapSet.member?(references, module) or MapSet.member?(references, target)
+      "proplists" -> MapSet.member?(references, module) or application_environment_options?(definitions)
+      _ -> MapSet.member?(references, module)
     end
   end
 
@@ -676,18 +678,25 @@ defmodule ExNative.Frontend.Exchange do
     end)
   end
 
-  defp referenced?(definitions, module),
-    do: Enum.any?(definitions, &module_reference?(&1.implementation, module))
+  # The names of the modules the definitions refer to, gathered in one walk,
+  # so that deciding whether each module of ExNative's standard library is
+  # needed is a set lookup instead of a walk of every definition per module,
+  # which took 13 of the 52 seconds of a Logger application's capture. A
+  # call or function reference contributes its owner as written and its
+  # arguments are walked; a struct or an atom naming an Elixir module
+  # contributes the name without the Elixir. prefix, and its contents are
+  # not walked.
+  defp module_references(definitions),
+    do: Enum.reduce(definitions, MapSet.new(), &referenced_modules(&1.implementation, &2))
 
-  defp module_reference?(%{kind: kind, module: owner}, module) when kind in ["call", "function_ref"] and owner == module,
-    do: true
+  defp referenced_modules(%{kind: kind, module: owner} = value, names) when kind in ["call", "function_ref"],
+    do: referenced_modules(Map.values(value), MapSet.put(names, owner))
 
-  defp module_reference?(%{kind: "struct", module: "Elixir." <> owner}, module), do: owner == module
-  defp module_reference?(%{kind: "atom", value: "Elixir." <> owner}, module), do: owner == module
-
-  defp module_reference?(value, module) when is_map(value), do: module_reference?(Map.values(value), module)
-  defp module_reference?(value, module) when is_list(value), do: Enum.any?(value, &module_reference?(&1, module))
-  defp module_reference?(_value, _module), do: false
+  defp referenced_modules(%{kind: "struct", module: "Elixir." <> owner}, names), do: MapSet.put(names, owner)
+  defp referenced_modules(%{kind: "atom", value: "Elixir." <> owner}, names), do: MapSet.put(names, owner)
+  defp referenced_modules(value, names) when is_map(value), do: referenced_modules(Map.values(value), names)
+  defp referenced_modules(value, names) when is_list(value), do: Enum.reduce(value, names, &referenced_modules/2)
+  defp referenced_modules(_value, names), do: names
 
   defp with_macro_origins(definition, %{original_macro_origins: origins}, function) when is_map(origins) do
     entries =
