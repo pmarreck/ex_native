@@ -978,3 +978,45 @@ largest `Enumerable` (0.56 s), `List` (0.30 s) and `:lists` (0.29 s).
 Storing those needs more than a file per module, since the compiled
 module must also be loaded for `Stdlib.own/1` and carry the macro
 origins its compilation records, so it stays a separate PLAN item.
+
+### Schedulers that do not spin, and the step after these changes (2026-12-09)
+
+An idle Erlang scheduler spins on its CPU for a while before it sleeps,
+so that new work starts sooner. The frontend's VM starts one scheduler
+per hardware thread and mostly runs one process at a time, so on a
+128-thread host the spinning cost CPU without shortening the step (the
+table in "Where the emit step's time goes"). The compiler now starts
+the frontend's VM with `+sbwt none +sbwtdcpu none +sbwtdio none` in
+`ERL_AFLAGS`, which a setting the user gives in `ERL_FLAGS`,
+`ELIXIR_ERL_OPTIONS`, `ERL_ZFLAGS` or `ERL_AFLAGS` still overrides.
+
+Three runs of the step in each of four configurations, in rotation so
+that drifting load falls on all of them, at host load 20 to 36; the
+"frontend changes" are the two sections above:
+
+| compiler | frontend | wall | user | system |
+| --- | --- | --- | --- | --- |
+| before | before | 36.5 s | 51.8 s | 22.4 s |
+| quiet schedulers | before | 38.8 s | 31.0 s | 10.2 s |
+| before | with frontend changes | 34.9 s | 48.4 s | 22.4 s |
+| quiet schedulers | with frontend changes | 35.7 s | 28.0 s | 10.2 s |
+
+Quiet schedulers used 44 to 46% less CPU. At this load they took about
+1 to 2 s longer, since a sleeping scheduler wakes more slowly than a
+spinning one finds work. In one pair at load 136 to 141, where spinning
+schedulers compete with the rest of the host for its cores, the step
+took 57.9 s quiet against 69.7 s spinning; the check missed its
+deadline under load of that kind.
+
+A second rotation timed the frontend changes one at a time, with the
+compiler before them, at load 20 to 41:
+
+| frontend | wall | user | system |
+| --- | --- | --- | --- |
+| before | 42.8 s | 57.0 s | 23.1 s |
+| walks | 38.3 s | 53.6 s | 23.1 s |
+| walks and stored OTP translations | 31.3 s | 46.9 s | 21.1 s |
+
+Runs of one configuration differed by up to 6 s of wall time, as much
+as the walks change saves, so the profiles measure that change better.
+Every run with stored translations used less CPU than any run without.

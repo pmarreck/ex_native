@@ -216,6 +216,7 @@ annotate=[
 	crates/exnative-cli/src/emit/wildcard.rs = Emits filelib wildcard matching
 	crates/exnative-cli/src/emit/window.rs = Fused loads of adjacent fixed-width integer fields
 	crates/exnative-cli/src/ffi.rs = Native FFI prototypes: scalar types, parameters, Rust/Elixir mapping
+	crates/exnative-cli/src/frontend_vm.rs = Starts the frontend's Erlang VM with schedulers that do not spin while idle
 	crates/exnative-cli/src/inspect_modes.rs = Inspect option modes (radix, binaries, charlists, color), shared template
 	crates/exnative-cli/src/main.rs = CLI entry: parses commands/options, drives analyze, emit, build, run
 	crates/exnative-cli/src/map_order.rs = Map iteration order choices: insertion, sorted, hash

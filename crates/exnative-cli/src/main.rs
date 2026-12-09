@@ -5,6 +5,7 @@ mod contracts;
 mod diagnostic;
 mod emit;
 mod ffi;
+mod frontend_vm;
 // A runtime template compiled into the compiler for its shared types;
 // generated programs use the parts the compiler does not.
 #[expect(
@@ -912,7 +913,7 @@ fn capture(
             option_env!("EXN_ERLANG_BIN").map(PathBuf::from),
         )
     };
-    let mut command = Command::new(elixir);
+    let mut command = frontend_vm::command(&elixir, env::var_os("ERL_AFLAGS"));
     command.env("EXN_ADAPTER_QUERY", env::current_exe().map_err(internal)?);
     command.env(
         "EXN_ADAPTER_TARGET",
