@@ -120,21 +120,28 @@ places:
 What the frontend needs from the parser beyond the tree:
 
 - **Warnings.** `:elixir.string_to_quoted/5` emits the tokenizer's
-  warnings (18 sites in `elixir_tokenizer.erl`, such as single quotes
-  around charlists, atoms and calls, the deprecated operators `^^^`,
-  `<|>` and `~~~`, and needless escapes after `?`, plus the Unicode
-  lint of mixed scripts and confusable identifiers) and the parser's
-  seven kinds (trailing commas in call arguments, pipes into calls
-  without parentheses, `not expr1 in expr2` and `!expr1 in expr2`,
-  empty parentheses, a stab clause with nothing after `->`, a call
-  without parentheses as a keyword's value, and an operator followed by
-  a call without parentheses after a `do` block). Our parser reproduces none of
-  them (`crates/exnative-syntax/src/lalr/actions.rs`), so taking its tree
-  as it stands would silently drop them from a user's diagnostics. The
-  oracle should record each corpus file's parse warnings, message and
-  position, with `Code.with_diagnostics/1` around
-  `Code.string_to_quoted/2`, and the comparison should require ours to
-  be the same. The frontend then emits them through Elixir's own
+  warnings (18 sites in `elixir_tokenizer.erl`: needless quotes around
+  atoms, keywords and calls, single quotes around charlists, atoms,
+  keywords and calls, the deprecated operators `^^^`, `<|>` and `~~~`,
+  and needless escapes after `?`, plus the Unicode lint of mixed scripts
+  and confusable identifiers) and the parser's seven kinds (trailing
+  commas in call arguments, pipes into calls without parentheses,
+  `not expr1 in expr2` and `!expr1 in expr2`, empty parentheses, a stab
+  clause with nothing after `->`, a call without parentheses as a
+  keyword's value, and an operator followed by a call without
+  parentheses after a `do` block). The tokenizer's are emitted once
+  tokenizing succeeds, even when parsing then fails; the parser's only
+  when parsing succeeds. Our parser reproduces none of them
+  (`crates/exnative-syntax/src/lalr/actions.rs`), so taking its tree as
+  it stands would silently drop them from a user's diagnostics. The
+  oracle should record each input's warnings as Elixir collects them,
+  `{location, message}` pairs from `:elixir.string_to_tokens/5` and
+  `:elixir.tokens_to_quoted/3` (both exported), and the comparison
+  should require ours to be the same. A survey on 2026-12-10 found them
+  in only 16 of 1,632 corpus files, 13 kinds in all, so the enumerated
+  and derived inputs carry most of that comparison, ratcheted by files
+  and counts that must keep matching, as placed and worded errors were.
+  The frontend then emits them through Elixir's own
   `:elixir.emit_warnings/3`, so they read as Elixir's do.
 - **Errors.** When source is rejected, the frontend must report what
   Elixir reports: a `SyntaxError`, `TokenMissingError` or
@@ -156,15 +163,49 @@ Proposed order:
    our error. The compiler then depends on the parser crate, so a parser
    change rebuilds the compiler and every check: the cost the separate
    workspace avoids today, unavoidable from this step on.
-3. Mix projects: until our own compile driver exists, Elixir's parser
-   still feeds `Kernel.ParallelCompiler`. The frontend already parses
-   each project file a second time with Elixir's parser, in
-   `OriginalMacroEvidence.from_project`; it would require that tree to
-   equal ours, failing the build at the first difference with both
-   subtrees, as `parser-compare` does, so every project build exercises
-   our parser at the cost of our parse alone. Our own driver, which
-   compiles each file's tree with `:elixir_compiler.quoted/3`, belongs
-   with the expander, which needs a driver of its own anyway.
+3. Mix projects: the frontend compiles a project's Elixir files itself,
+   in place of Mix's Elixir compiler, with a scheduler of our own around
+   `:elixir_compiler.quoted/3`. A worker per file compiles our tree for
+   it, and the scheduler answers the messages Elixir's compiler sends
+   while it compiles, a small closed set:
+   - a worker that needs a module not yet defined sends `{:waiting, ...}`
+     from `Kernel.ErrorHandler.ensure_compiled/4` and waits for `:found`
+     or `:not_found`;
+   - each module defined sends `{:module_available, ...}` from
+     `elixir_module:make_module_available/3` and waits for an
+     acknowledgment, which also releases the workers waiting for it;
+   - each file ends with `{:file_ok, ...}` or `{:file_error, ...}`;
+   - when every running worker waits, the scheduler answers
+     `:not_found`, which turns a module nothing defines into the error
+     Elixir reports.
+
+   Mix keeps its other compilers (Erlang sources, the application file,
+   protocol consolidation), and `OriginalMacroEvidence.from_project`
+   reads the same tree in place of a parse of its own. The root project
+   comes first, then dependencies. `Kernel.ParallelCompiler` (1,187
+   lines, with checking, profiling and long-compilation reports) is the
+   oracle for what a build produces: the same modules, binaries and
+   diagnostics for every project the checks build. The scheduler is ours
+   and gives way to our expander's own when that lands.
+
+   The messages are internal to Elixir's compiler, between its expander
+   and its scheduler, not between Mix and Elixir: Mix only calls
+   `Kernel.ParallelCompiler`. We speak them only while we borrow Elixir's
+   expander, and a later Elixir may change them. So the scheduler fails
+   on any message it does not know, and its workers run under the idle
+   limit, so that a changed protocol fails the checks loudly, never
+   hanging or compiling something else. It waits for the move to
+   Elixir 1.21, so that it is written against one version of the
+   protocol (owner decision 2026-12-10).
+
+Our parser is then the only parser on the compile path, for single files
+and projects alike. A disagreement with Elixir's parser is a parser bug,
+which the corpus comparison and `exn-parse --compare` find, not a check
+run on every user build (owner direction 2026-12-10: be bold in the
+steps and precise in the landings). Elixir's behavior is the reference,
+not the definition of ExNative's scope: where that scope calls for a
+different answer, the departure is made deliberately, recorded with its
+reason where it is made, and accounted for by name in the comparison.
 
 Trying the parser on a file needs none of this. `exn-parse FILE` is the
 parser crate's own program, which `./build` installs beside `exn`; its
