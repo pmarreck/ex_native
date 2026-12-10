@@ -15,6 +15,29 @@ parent_of() {
     printf '%s\n' "$parent"
 }
 
+# Prints the line that the command of a run in the background (RUNNER)
+# writes to FIFO, waiting as long as the run lasts, which its own limits
+# end, rather than for a fixed time a throttled host can exceed; prints
+# nothing if the run ends first. Opening the FIFO for reading and writing
+# does not wait for the writer.
+read_announcement() {
+    local runner=$2 fifo line='' part=''
+    exec {fifo}<> "$1" || return 1
+    while :; do
+        # A read that times out keeps the part of a line it got.
+        if read -r -t 1 -u "$fifo" part; then line+=$part; break; fi
+        line+=$part
+        if ! kill -0 "$runner" 2>/dev/null; then
+            # The command may have written just before the run ended, after
+            # the last read gave up: read once more before deciding.
+            if read -r -t 1 -u "$fifo" part; then line+=$part; else line=; fi
+            break
+        fi
+    done
+    exec {fifo}<&-
+    printf '%s\n' "$line"
+}
+
 mkfifo "$work/ready" "$work/held" || exit
 shim=$work/held-frontend
 {
@@ -94,8 +117,8 @@ check_dump() (
 
     deadline_beam_dump=1 test_idle_limit=600 run 124 elixir "$work/waiting.exs" "$ready" &
     runner=$!
-    beam=$(timeout --kill-after=2s 45s cat "$ready") ||
-        { wait "$runner"; die 'BEAM did not announce its waiting stack'; }
+    beam=$(read_announcement "$ready" "$runner") || exit
+    [[ -n $beam ]] || { wait "$runner"; die 'BEAM did not announce its waiting stack'; }
     [[ $beam =~ ^[0-9]+$ ]] || die 'invalid readiness PID'
     counter=$(parent_of "$beam") || die 'the waiting VM has no instruction counter'
     [[ $(< "/proc/$counter/comm") == count-work ]] || die 'the waiting VM is not counted'
@@ -153,6 +176,42 @@ grep -Fxq 'backstop of 6s passed; processes the command started:' "$stderr" ||
 if grep -Fq 'no CPU for' "$stderr"; then
     die 'the idle limit ended a command that used CPU'
 fi
+
+# A process that has left the command's tree, as a daemon's double fork
+# leaves it, ends with the command: it keeps the command's process group,
+# which the stop kills. The orphan holds the only writer of a FIFO, so the
+# test learns of its end as an event: end of file.
+check_orphan() (
+    local ready=$work/orphan-ready alive=$work/orphan-alive runner command counter wrapper orphan line
+    mkfifo "$ready" "$alive" || exit
+    test_idle_limit=600 run 124 bash -c '
+        (sleep 1000 9> "$1/orphan-alive" & printf "%s\n" "$!" > "$1/orphan.pid")
+        printf "%s\n" "$$" > "$1/orphan-ready"
+        exec sleep 1000
+    ' orphan "$work" &
+    runner=$!
+    # The command announces itself once the orphan's parent has exited; the
+    # orphan's open of the FIFO waits for this reader.
+    command=$(read_announcement "$ready" "$runner") || exit
+    [[ -n $command ]] || { wait "$runner"; die 'the command did not announce itself'; }
+    exec {orphan_alive}< "$alive" || exit
+    orphan=$(< "$work/orphan.pid") || exit
+    [[ $(parent_of "$orphan") != "$command" ]] || die 'the orphan did not leave the command tree'
+    counter=$(parent_of "$command") || die 'the command has no instruction counter'
+    [[ $(< "/proc/$counter/comm") == count-work ]] || die 'the command is not counted'
+    wrapper=$(parent_of "$counter") || die 'the command has no watchdog'
+    cat "/proc/$wrapper/stat" "/proc/$wrapper/cmdline" "/proc/$orphan/stat" >> "$work/operations.log" || exit
+    kill -TERM "$wrapper" || exit
+    wait "$runner" || exit
+    # End of file at once when the stop ended the orphan; a minute bounds
+    # only the failure, an orphan the stop left running.
+    if read -r -t 60 -u "$orphan_alive" line || (($? > 128)); then
+        kill -KILL "$orphan"
+        die 'a process outside the command tree outlived the stop'
+    fi
+    exec {orphan_alive}<&-
+)
+check_orphan || exit
 
 # Fixed amounts of work a second apart: the command progresses however
 # slowly a busy host runs it, and runs past the idle limit.

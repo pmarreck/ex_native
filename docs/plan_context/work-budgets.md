@@ -135,6 +135,26 @@ Controls the change must show:
   command. Each check reports its longest command when it ends, and a
   check that leaves its budgets prints a new backstop row with its rows.
   Setting the retired `test_timeout` fails the check.
+- Stopping a command has no tight limit of its own. The wrapper ends
+  the command at the backstop itself, counted from its own start, and
+  its first statement makes a TERM signal set a flag its loop reads, so
+  neither can come before it is ready to report. `timeout` is a last
+  resort for a wrapper that hangs: it signals ten minutes past the
+  backstop and kills a minute later. A VM asked for its crash dump has
+  60 s to write it, and the wrapper waits for it to end. A host whose
+  cgroup sits at its memory limit throttles every allocation, and there
+  both earlier limits failed the deadline controls' busy loop (2026-12-10):
+  the wrapper's bash took longer than the 6 s backstop to reach its
+  first statement, so `timeout`'s signal ended it silently, and when it
+  did start, a ten-second grace killed it before it reported. A thread
+  throttled that way sleeps without CPU, but for at most two seconds at
+  a time, so a running command still gets CPU within the idle limit.
+- The command runs in a process group of its own, and a stop kills the
+  group as well as the processes it found in the command's tree. A
+  process that left the tree, such as one whose parent exited, or that
+  was started after the wrapper looked, keeps the group and ends too:
+  under throttling a busy loop forked while the wrapper was stopping its
+  parent once outlived the stop.
 - The test environment sets `ERL_AFLAGS` to schedulers that do not spin,
   as the compiler does for its frontend, since a spinning scheduler
   retires instructions for as long as it waits. Any other source of VM

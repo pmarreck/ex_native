@@ -77,19 +77,43 @@ finish_check() {
 # (docs/plan_context/work-budgets.md). Every second the wrapper adds up the
 # CPU time of the command and every process it started, and ends them when
 # they have used none for IDLE_SECONDS: a busy host still gives runnable
-# work some CPU, so they are blocked waiting. timeout signals only this
-# wrapper (--foreground) at BACKSTOP of wall time, which ends a command
-# that keeps polling without finishing. Either way the wrapper records the
-# state of every process the command started before ending them, so a
-# stopped check shows where it stalled:
+# work some CPU, so they are blocked waiting. The same loop ends a command
+# that keeps working without finishing at BACKSTOP of wall time (timeout's
+# syntax), and a TERM signal ends it the same way. The wrapper's first
+# statement makes TERM set a flag that the loop reads, so neither a signal
+# nor the backstop can come before the wrapper can report: under memory
+# throttling its start once outlasted a 6 s backstop. Either way the
+# wrapper records the state of every process the command started before
+# ending them, so a stopped check shows where it stalled:
 # each thread's scheduling state, kernel wait channel, CPU ticks (user and
 # system apart, since reclaim done for an allocating thread counts as its
 # system time) and major page faults (reads from disk or swap), each
 # process's resident and swapped-out memory, the cgroup (whose limits a
 # Nix build cannot read: the sandbox has no /sys), and the host's load,
-# available memory, swap and pressure. The command keeps the wrapper's stdin and
+# available memory, swap and pressure. It then kills the command's process
+# group, which the command runs in alone, and every process it found, so
+# that a process outside the tree, or started while the wrapper looked,
+# ends too. The command keeps the wrapper's stdin and
 # stderr and its exit status; the wrapper's own stderr is silenced so that
 # bash's reports of commands killed by signals do not reach the check.
+
+# Prints a duration in timeout's syntax (whole numbers, with s, m, h or d)
+# in seconds; fails on anything else. run and the wrapper share it.
+# shellcheck disable=SC2016
+deadline_duration='
+duration_seconds() {
+    local number=${1%[smhd]} unit=${1##*[0-9]}
+    [[ $number =~ ^[0-9]+$ ]] || return 1
+    case $unit in
+        "" | s) printf "%s\n" "$number" ;;
+        m) printf "%s\n" "$((number * 60))" ;;
+        h) printf "%s\n" "$((number * 3600))" ;;
+        d) printf "%s\n" "$((number * 86400))" ;;
+        *) return 1 ;;
+    esac
+}
+'
+eval "$deadline_duration"
 # shellcheck disable=SC2016
 deadline_wrapper='
 exec 3>&2 2>/dev/null
@@ -213,9 +237,11 @@ capture_beam_waiters() {
         printf "Requesting BEAM crash snapshot from pid %s (start %s)\n" "$pid" "$birth"
         kill -USR1 "$pid" || continue
 
-        # The check has already expired. Use part of its cleanup interval
-        # to let the VM write its stack information.
-        stop=$((SECONDS + 4))
+        # The VM writes its stack information and then ends, and
+        # ERL_CRASH_DUMP_SECONDS ends it if writing takes longer. Wait for
+        # it to end, a little past that, however slowly a throttled host
+        # lets it write.
+        stop=$((SECONDS + ${ERL_CRASH_DUMP_SECONDS:-60} + 10))
         while ((SECONDS < stop)) && read_task "/proc/$pid" &&
             [[ $state != Z && $birth == "$original_birth" ]]; do
             sleep 0.1
@@ -275,6 +301,9 @@ stop_command() {
             snapshot "$1" >&3
         fi
     fi
+    # The process group of the command, then the processes found in its tree,
+    # some of which may have moved to groups of their own.
+    kill -KILL -- "-$command"
     if ((${#started[@]} > 0)); then
         kill -KILL "${started[@]}"
     fi
@@ -284,13 +313,26 @@ stop_command() {
 idle_limit=$1
 backstop=$2
 shift 2
-trap "stop_command \"backstop of $backstop passed\"" TERM
+backstop_seconds=$(duration_seconds "$backstop") || {
+    printf "deadline: the backstop %s is not a duration\n" "$backstop" >&3
+    exit 2
+}
+start=$SECONDS
+# The command gets a process group of its own (job control, set -m), which
+# every process it starts keeps unless it asks for another, so stopping it
+# also ends a process that has left its tree, such as one whose parent
+# exited, or that it started after stop_command looked.
+set -m
 "$@" <&0 2>&3 3>&- &
 command=$!
+set +m
 idle=0
 tree_ticks "$command"
 last=$ticks
 while :; do
+    if [[ -n ${deadline_term-} ]] || ((SECONDS - start >= backstop_seconds)); then
+        stop_command "backstop of $backstop passed"
+    fi
     sleep 1 &
     sleeper=$!
     finished=
@@ -311,6 +353,16 @@ while :; do
     fi
 done
 '
+deadline_wrapper="trap \"deadline_term=1\" TERM
+$deadline_duration$deadline_wrapper"
+
+# Prints the duration after which run's timeout ends a wrapper that hangs:
+# ten minutes past BACKSTOP, which the wrapper itself enforces.
+deadline_guard() {
+    local seconds
+    seconds=$(duration_seconds "$1") || die "the backstop $1 is not a duration"
+    printf '%ss\n' "$((seconds + 600))"
+}
 
 # Runs a command with the limits of deadline_wrapper: test_idle_limit seconds
 # without CPU (60) and test_backstop of wall time, the check's backstop
@@ -326,7 +378,7 @@ run() {
     if [[ ${deadline_beam_dump:-0} == 1 ]]; then
         dump_dir=$(mktemp -d "$work/deadline-beam.XXXXXXXX") || die 'could not isolate the BEAM dump'
         deadline_env=("EXN_TEST_BEAM_DUMP=$dump_dir/beam.dump"
-            "ERL_CRASH_DUMP=$dump_dir/beam.dump" ERL_CRASH_DUMP_SECONDS=3)
+            "ERL_CRASH_DUMP=$dump_dir/beam.dump" ERL_CRASH_DUMP_SECONDS=60)
         if [[ -n ${deadline_mix_lock_report:-} ]]; then
             deadline_env+=("EXN_TEST_MIX_LOCK_REPORT=$deadline_mix_lock_report")
         fi
@@ -334,8 +386,13 @@ run() {
     [[ -x $work_counter ]] || die "the instruction counter $work_counter is missing"
     report=$(mktemp "$work/work-report.XXXXXXXX") || die 'could not create a work report'
     start=$SECONDS
+    # The wrapper ends the command at its backstop itself. timeout is a
+    # last resort for a wrapper that hangs, ten minutes past the backstop:
+    # with its cgroup held at its memory limit, a wrapper that timeout
+    # signaled at the backstop, and killed ten seconds later, did not
+    # report a busy loop.
     env -i "${test_env[@]}" "${deadline_env[@]}" EXN_WORK_REPORT="$report" \
-        timeout --foreground --kill-after=10s "$backstop" \
+        timeout --foreground --kill-after=1m "$(deadline_guard "$backstop")" \
         bash -c "$deadline_wrapper" deadline "${test_idle_limit:-60}" "$backstop" \
         "$work_counter" "$report" "$@" >"$stdout" 2>"$stderr" || status=$?
     if [[ $status != "$wanted" ]]; then
