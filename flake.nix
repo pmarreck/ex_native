@@ -6326,6 +6326,7 @@
         tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner \
           -C ${labeledCompiler}/bin -cf "$out/exn.tar" exn
         ln -s ${labeledCompiler} "$out/compiler"
+        install -m755 ${exnParse} "$out/exn-parse"
       '';
       portableCompiler = compilerFor {
         triple = target;
@@ -7760,8 +7761,24 @@
           install -Dm755 target/release/alias-join "$out/bin/alias-join"
           install -Dm755 target/release/nfc-check "$out/bin/nfc-check"
           install -Dm755 target/release/token-text-check "$out/bin/token-text-check"
+          install -Dm755 target/release/exn-parse "$out/bin/exn-parse"
         '';
       };
+      # exn-parse for the package ./build installs: Elixir defaults to the
+      # pinned one, which --compare runs (tests/parser/exn-parse.sh).
+      exnParse = pkgs.writeShellScript "exn-parse" ''
+        export EXN_ELIXIR="''${EXN_ELIXIR:-${elixir}/bin/elixir}"
+        exec ${parserSyntax}/bin/exn-parse "$@"
+      '';
+      parserExnParse = pkgs.runCommand "exnative-parser-exn-parse" {
+        nativeBuildInputs = [ elixir beam.erlang parserSyntax ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        export HOME="$TMPDIR"
+        bash ${./tests/parser/exn-parse.sh} ${parserSyntax}/bin/exn-parse
+        touch "$out"
+      '';
       # ExNative's LALR(1) table generator (decision 0013), its own workspace
       # like the parser's.
       parserLalr = pkgs.stdenv.mkDerivation {
@@ -9203,7 +9220,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserEnumeration parserTables upstreamNotices;
+        inherit parserOracle parserComparison parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserTables upstreamNotices;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

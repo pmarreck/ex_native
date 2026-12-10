@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Checks exn-parse (crates/exnative-syntax/src/bin/parse.rs), the program
+# that lets anyone try ExNative's parser on a file of their own: it prints
+# the parser's tree or syntax error, and with --compare reports a match
+# with pinned Elixir in each option set, both for source both parse and for
+# source both reject with the same error. The parser agrees with Elixir on
+# every file at hand, so a stand-in Elixir that parses another file in place
+# of the one named produces each kind of disagreement, which must be
+# reported with status 1.
+#
+#   exn-parse.sh EXN_PARSE
+#
+# Pinned Elixir must be on the PATH.
+set -uo pipefail
+exn_parse=$1
+fail() {
+    printf 'exn-parse check failed: %s\n' "$*" >&2
+    exit 1
+}
+elixir=$(command -v elixir) || fail 'no elixir on the PATH'
+work=$(mktemp -d) || exit
+trap 'rm -rf -- "$work"' EXIT
+
+printf 'defmodule Greeter do\n  def hello(name), do: "Hello, #{name}"\nend\n' > "$work/valid.ex"
+printf 'defmodule Other do\n  def hi, do: :hi\nend\n' > "$work/other.ex"
+printf 'defmodule Broken do\n  def oops(, do: 1\nend\n' > "$work/broken.ex"
+printf 'list = [1, 2\n' > "$work/unclosed.ex"
+
+# expect STATUS PATTERN ARGUMENT...: runs exn-parse with the arguments and
+# requires the exit status and a line of its output matching PATTERN.
+expect() {
+    local want=$1 pattern=$2 status=0
+    shift 2
+    "$exn_parse" "$@" > "$work/out" 2> "$work/err" || status=$?
+    if ((status != want)) || ! grep -Eq -- "$pattern" "$work/out" "$work/err"; then
+        cat "$work/out" "$work/err" >&2
+        fail "exn-parse $* exited $status (expected $want) or printed no line matching: $pattern"
+    fi
+}
+
+expect 0 '^\{:defmodule, \[line: 1\], ' "$work/valid.ex"
+expect 0 '^\{:defmodule, \[.*column: 1' --tokens "$work/valid.ex"
+expect 1 ': syntax error: ' "$work/broken.ex"
+version='Elixir [0-9]+\.[0-9]+\.[0-9]+'
+expect 0 "matches $version \(plain options\): the same tree\$" --compare "$work/valid.ex"
+expect 0 "matches $version \(tokens options\): the same tree\$" --compare --tokens "$work/valid.ex"
+expect 0 "matches $version \(plain options\): both reject it with the same error: " --compare "$work/broken.ex"
+expect 0 "matches $version \(tokens options\): both reject it with the same error: " --compare --tokens "$work/unclosed.ex"
+
+# The stand-in receives exn-parse's arguments (-e SCRIPT -- FILE SET) and
+# has pinned Elixir parse STAND_IN in place of FILE.
+# shellcheck disable=SC2016 # the stand-in's own arguments stay unexpanded
+printf '#!%s\nexec "%s" "$1" "$2" "$3" "$STAND_IN" "$5"\n' "$BASH" "$elixir" > "$work/stand-in"
+chmod +x "$work/stand-in"
+disagree() {
+    local stand_in=$1
+    shift
+    STAND_IN=$stand_in expect 1 "$@"
+}
+disagree "$work/other.ex" "differs from $version \(plain options\): the trees differ at " \
+    --compare --elixir "$work/stand-in" "$work/valid.ex"
+grep -Eq '^  Elixir context: ' "$work/out" && grep -Eq '^  parser context: ' "$work/out" ||
+    fail 'a tree difference was reported without both contexts'
+disagree "$work/broken.ex" 'differs from .*: Elixir rejects the source, the parser returns a tree$' \
+    --compare --elixir "$work/stand-in" "$work/valid.ex"
+disagree "$work/valid.ex" 'differs from .*: Elixir parses the source, the parser reports a syntax error: ' \
+    --compare --elixir "$work/stand-in" "$work/broken.ex"
+disagree "$work/unclosed.ex" 'differs from .*: both reject it, with different errors at another position$' \
+    --compare --tokens --elixir "$work/stand-in" "$work/broken.ex"
+
+# Help is status 0; failures of its own are status 2: no file, a missing
+# file, no Elixir.
+expect 0 '^Exit status: 0 for a tree or a match' --help
+expect 2 '^usage: exn-parse '
+expect 2 'missing\.ex: ' "$work/missing.ex"
+expect 2 'could not run .*/no-elixir' --compare --elixir "$work/no-elixir" "$work/valid.ex"
+printf 'exn-parse prints trees and errors and reports matches and each kind of disagreement with pinned Elixir\n'

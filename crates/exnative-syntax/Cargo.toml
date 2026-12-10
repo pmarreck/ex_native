@@ -17,7 +17,7 @@ name = "alias-compare"
 path = "src/bin/alias-compare.rs"
 
 [[bin]]
-name = "parse"
+name = "exn-parse"
 path = "src/bin/parse.rs"
 
 [[bin]]

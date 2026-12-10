@@ -19,6 +19,7 @@ flock -x "$publish_lock"
 staging=$(mktemp -d "$PWD/bin/.exn-build.XXXXXXXX")
 cleanup() {
     if [[ -e "$staging/exn" ]]; then unlink -- "$staging/exn"; fi
+    if [[ -e "$staging/exn-parse" ]]; then unlink -- "$staging/exn-parse"; fi
     if [[ -L "$staging/package" ]]; then unlink -- "$staging/package"; fi
     rmdir -- "$staging"
 }
@@ -27,6 +28,8 @@ trap cleanup EXIT
 nix build .#path-export --out-link "$staging/package"
 package=$(readlink -f -- "$staging/package")
 tar -xf "$package/exn.tar" -C "$staging"
+# exn-parse runs the parser on one file (exn-parse --help).
+install -m 755 -- "$package/exn-parse" "$staging/exn-parse"
 executable="$staging/exn"
 if [[ ! -f "$executable" || -L "$executable" ||
       $(od -An -tx1 -N6 -- "$executable") != ' 7f 45 4c 46 02 01' ||
@@ -43,4 +46,5 @@ fi
 # The copied compiler still uses the pinned frontend and toolchain in the store.
 nix-store --add-root "$retention/release" --realise "$package" >/dev/null
 mv -fT -- "$staging/exn" bin/exn
-printf '%s\n' bin/exn
+mv -fT -- "$staging/exn-parse" bin/exn-parse
+printf '%s\n' bin/exn bin/exn-parse

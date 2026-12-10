@@ -115,6 +115,12 @@ ln -s -- "$fixture" hello.ex || fail 'could not link hello fixture'
 run 0 exn --about
 [[ $(<"$stdout") == *'PF=linux-amd64 VARIANT=musl' ]] || fail 'unexpected build identity'
 
+# exn-parse, the parser for trying on any file, ships beside exn and
+# compares with the pinned Elixir its package names.
+[[ -f $distribution/exn-parse && -x $distribution/exn-parse ]] || fail 'the package has no exn-parse'
+run 0 "$distribution/exn-parse" --compare --tokens hello.ex
+contains "$stdout" 'hello.ex: the parser matches Elixir '
+
 # /dev/full deterministically reproduces ENOSPC without filling the filesystem.
 # A diagnostic write failure must preserve the invocation error, not SIGABRT.
 for format in human json; do

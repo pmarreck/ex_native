@@ -166,11 +166,14 @@ Proposed order:
    compiles each file's tree with `:elixir_compiler.quoted/3`, belongs
    with the expander, which needs a driver of its own anyway.
 
-`exn parse FILE` needs none of this. It can ship as the parser crate's
-`parse` program beside `exn` in the package `./build` installs, with
-`exn parse` running it, so that before step 2 a parser change still
-rebuilds no check. Its `--compare` runs the frontend's Elixir for
-Elixir's tree.
+Trying the parser on a file needs none of this. `exn-parse FILE` is the
+parser crate's own program, which `./build` installs beside `exn`; its
+`--compare` runs pinned Elixir with the oracle's options and reports the
+first difference, and `tests/parser/exn-parse.sh` checks it, including
+each kind of disagreement. An `exn parse` subcommand would link the
+parser into the compiler, so that every parser change rebuilt the
+compiler and every check; it can come with step 2, which takes that
+dependency anyway.
 
 ## Alias fact table
 

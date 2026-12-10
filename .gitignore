@@ -4,6 +4,7 @@
 /.nix-out/
 /bin/.exn-build.*/
 /bin/exn
+/bin/exn-parse
 
 # Crash dumps emitted by Erlang/OTP.
 erl_crash.dump
