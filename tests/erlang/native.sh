@@ -11,7 +11,6 @@ project=$2
 application=$3
 manifest=$4
 setup erlang-native
-test_timeout=600s
 entries=$(grep -cv '^\(#.*\)\?$' "$manifest")
 (( entries >= 60 )) || die "expected at least 60 native oracle entries, found $entries"
 cp -r --no-preserve=mode,ownership "$project" "$work/project" || exit

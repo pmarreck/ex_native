@@ -11,7 +11,6 @@ fixtures=$2
 frontend=$3
 otp_suite=$4
 setup stdlib-differential
-test_timeout=600s
 modules=(Base Config Enumerable Keyword Integer List Logger.App Map MapSet OptionParser OptionParser.ParseError Process Range Version
     Version.InvalidVersionError Version.InvalidRequirementError String.Chars.Version String.Chars.Version.Requirement
     :base64 :lists :orddict :ordsets :proplists :queue :timer)

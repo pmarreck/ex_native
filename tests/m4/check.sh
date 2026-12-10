@@ -5,7 +5,6 @@ set -uo pipefail
 source "$1" || exit
 fixtures=$(realpath -e "$2") && paths=$(realpath -e "$3") && control=$(realpath -e "$4") || exit
 setup tail
-test_timeout=45s
 
 artifact() {
     jq -er --arg name "$1" --arg field "$2" '.[$name][$field]' "$paths"
@@ -16,7 +15,7 @@ bounded() {
         ulimit -c 0 || exit
         ulimit -Ss 256 || exit
         ulimit -Sv 32768 || exit
-        exec env -i "${test_env[@]}" timeout "$test_timeout" "$@"
+        exec env -i "${test_env[@]}" timeout "${test_backstop:-10m}" "$@"
     )
 }
 

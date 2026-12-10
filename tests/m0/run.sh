@@ -14,7 +14,6 @@ profile=$'\n[profile.release]\nopt-level = "s"\nlto = "fat"\ncodegen-units = 1\n
 # shellcheck source=tests/m0/release.sh
 source "$fixtures/release.sh" || exit
 setup m0
-test_timeout=120s
 private=$work/private
 mkdir -m 700 -- "$private" "$private"/{config,data,state,cache,runtime} || exit
 mkdir -p -- "$out/bin" "$out/share/exnative-m0" || exit
@@ -54,7 +53,7 @@ tail_probes() {
     local binary name optimization measurement mode transfers checksum span other subtotal
     local -a rustc=(rustc --edition=2024 --target "$target" "${link_flags[@]}")
     local status=0
-    env -i "${test_env[@]}" timeout "$test_timeout" "${rustc[@]}" \
+    env -i "${test_env[@]}" timeout "${test_backstop:-10m}" "${rustc[@]}" \
         "$fixtures/tail-incompatible.rs" --emit=metadata -o bad.rmeta >"$stdout" 2>"$stderr" || status=$?
     (( status != 0 && status != 124 )) || die 'incompatible tail call did not fail as expected'
     if ! grep -Fq become "$stderr" || ! grep -Fq signature "$stderr"; then

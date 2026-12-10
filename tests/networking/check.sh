@@ -28,7 +28,7 @@ compare shared-udp NativeSharedUdp.main
 
 http_server=$(jq -er '."http-loopback".executable' "$paths") || exit
 coproc HTTP_SERVER {
-    timeout "${test_timeout:-20s}" env EXN_WORKER_THREADS=1 "$http_server" 0 2 2>http-server.err
+    timeout "${test_backstop:-10m}" env EXN_WORKER_THREADS=1 "$http_server" 0 2 2>http-server.err
 }
 server_pid=${HTTP_SERVER_PID:-}
 if [[ -z $server_pid ]] || ! IFS= read -r -t 15 port <&"${HTTP_SERVER[0]}" ||

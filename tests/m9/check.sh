@@ -7,7 +7,6 @@ sources=$2
 paths=$3
 setup local-processes
 test_env+=(EXN_WORKER_THREADS=2)
-test_timeout=20s
 logger='Logger.configure(level: :none); '
 
 artifact() {

@@ -6,7 +6,6 @@ source "$1" || exit
 compiler=$(realpath -e "$2") && source=$(realpath -e "$3") && executable=$(realpath -e "$4") || exit
 setup supervision
 test_env+=(EXN_WORKER_THREADS=2)
-test_timeout=20s
 
 check_trace() {
     local mode=$1 trace=$2

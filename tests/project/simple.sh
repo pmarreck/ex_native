@@ -60,7 +60,12 @@ check_json 'all(.[]; .severity != "error")'
 
 cp -r --no-preserve=mode,ownership "$fixtures/simple" "$work/broken" || exit
 printf 'defmodule BrokenProject do\n  def main(\n' > "$work/broken/lib/a_entry.ex" || exit
-run 1 exnative check "$work/broken" --native --diagnostics json
+# One scheduler, so that Mix compiles one file at a time and a_entry.ex,
+# the first, stops the compilation before another file starts. With two,
+# the work done before the error depends on how far the other file got:
+# the frontend's reductions varied by 17% between runs, and by 0.03% with
+# one (docs/plan_context/work-budgets.md).
+run 1 env 'ERL_FLAGS=+S 1:1' exnative check "$work/broken" --native --diagnostics json
 check_json 'any(.[]; .code == "EXN-SOURCE" and .severity == "error" and (.span.file | endswith("/broken/lib/a_entry.ex")) and .span.line >= 1 and (.message | contains("terminator")))'
 
 cp -r --no-preserve=mode,ownership "$fixtures/simple" "$work/missing" || exit

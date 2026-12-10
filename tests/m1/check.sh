@@ -10,7 +10,6 @@ baseline=$4
 frontend=$5
 out=$6
 setup m1
-test_timeout=60s
 for variable in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR; do
     mkdir -m 700 -- "$work/$variable" || exit
     test_env+=("$variable=$work/$variable")

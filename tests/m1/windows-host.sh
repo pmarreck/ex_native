@@ -10,7 +10,6 @@ ffi=${5:?FFI fixture}
 pe_check=${6:?PE inspector}
 wine_check=${7:?Wine comparison}
 setup windows
-test_timeout=180s
 exn=$compiler/bin/exn
 
 cat >regex.ex <<'ELIXIR'

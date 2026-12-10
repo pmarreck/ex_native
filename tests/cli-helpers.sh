@@ -6,21 +6,82 @@ die() {
     exit 1
 }
 
+# The work budget table, tests/work-budgets.tsv, travels with this file; a
+# Nix check gets only its own rows of it (check_work_budgets), and
+# count-work, built from tests/count-work.c, which counts the instructions a
+# command retires.
+work_helpers=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+work_budget_table=$work_helpers/work-budgets.tsv
+work_counter=$work_helpers/count-work
+# In a Nix check the flake names the rows, one name per derivation, and the
+# check's configuration, whose column of the rows holds its baselines:
+# default, or safe where the compiler prefers the safe side of every pair.
+# Outside it the name a check gives setup does, in the default column.
+work_budget_flake_name=''
+work_configuration=default
+if [[ -f $work_helpers/work-budget-name ]]; then
+    read -r work_budget_flake_name < "$work_helpers/work-budget-name"
+fi
+if [[ -f $work_helpers/work-configuration ]]; then
+    read -r work_configuration < "$work_helpers/work-configuration"
+fi
+
 setup() {
     check_name=$1
+    work_budget_name=${work_budget_flake_name:-$1}
+    [[ $work_configuration =~ ^(default|safe)$ ]] || die "unknown work budget configuration $work_configuration"
+    # A backstop row sets the check's backstop: at least ten times its
+    # longest command (check_work_budgets prints one), else 10 minutes.
+    work_check_backstop=10m
+    if [[ -f $work_budget_table ]]; then
+        local check kind seconds
+        while IFS=$'\t' read -r check kind seconds _; do
+            if [[ $check == "$work_budget_name" && $kind == backstop && $seconds =~ ^[1-9][0-9]*$ ]]; then
+                work_check_backstop=${seconds}s
+            fi
+        done < "$work_budget_table"
+    fi
     work=$(mktemp -d -t "exnative-$check_name-XXXXXXXX") || exit
-    trap 'rm -rf -- "$work"' EXIT
+    trap 'finish_check "$?"' EXIT
     cd -- "$work" || exit
     stdout=$work/stdout
     stderr=$work/stderr
     expected=$work/expected
-    test_env=(PATH="$PATH" HOME="$work" TMPDIR="$work" LANG=C.UTF-8 'ERL_FLAGS=+S 2:2')
+    work_measured=$work/work-measured.tsv
+    work_longest=$work/work-longest
+    # Idle schedulers that spin retire instructions for as long as they wait,
+    # which a busy host makes longer. Every other source of VM flags,
+    # ERL_FLAGS included, overrides ERL_AFLAGS.
+    test_env=(PATH="$PATH" HOME="$work" TMPDIR="$work" LANG=C.UTF-8 'ERL_FLAGS=+S 2:2'
+        'ERL_AFLAGS=+sbwt none +sbwtdcpu none +sbwtdio none')
 }
 
-# Runs a command under timeout's deadline (bash -c "$deadline_wrapper" LIMIT
-# COMMAND...). When the deadline passes, timeout signals only this wrapper
-# (--foreground), which records the state of every process the command
-# started before ending them, so a timed-out check shows where it stalled:
+# Ends a check: one that passed must also have stayed within its work
+# budgets.
+finish_check() {
+    local status=$1 seconds label
+    if [[ -s $work_longest ]]; then
+        IFS=$'\t' read -r seconds label < "$work_longest"
+        printf 'ExNative %s check: the longest command took %s s: %s\n' "$check_name" "$seconds" "$label" >&2
+    fi
+    if ((status == 0)); then
+        check_work_budgets || status=1
+    fi
+    rm -rf -- "$work"
+    exit "$status"
+}
+
+# Runs a command with two limits (bash -c "$deadline_wrapper" deadline
+# IDLE_SECONDS BACKSTOP COMMAND...), neither of which limits how long
+# healthy work may take, since a busy host makes the same work take longer
+# (docs/plan_context/work-budgets.md). Every second the wrapper adds up the
+# CPU time of the command and every process it started, and ends them when
+# they have used none for IDLE_SECONDS: a busy host still gives runnable
+# work some CPU, so they are blocked waiting. timeout signals only this
+# wrapper (--foreground) at BACKSTOP of wall time, which ends a command
+# that keeps polling without finishing. Either way the wrapper records the
+# state of every process the command started before ending them, so a
+# stopped check shows where it stalled:
 # each thread's scheduling state, kernel wait channel, CPU ticks (user and
 # system apart, since reclaim done for an allocating thread counts as its
 # system time) and major page faults (reads from disk or swap), each
@@ -64,10 +125,31 @@ read_task() {
     read -r wchan < "$1/wchan"
     wchan=${wchan:-unavailable}
 }
+# Sets ticks to the CPU time, in clock ticks, that process $1 and every
+# process descended from it have used, with the descendants that have ended
+# and been waited for, which their parents count. The kernel lists the
+# children of each thread, so this reads only the tree.
+tree_ticks() {
+    local queue=("$1") pid stat utime stime cutime cstime task
+    local -a children
+    ticks=0
+    while ((${#queue[@]})); do
+        pid=${queue[0]}
+        queue=("${queue[@]:1}")
+        read -r stat < "/proc/$pid/stat" || continue
+        read -r _ _ _ _ _ _ _ _ _ _ _ utime stime cutime cstime _ <<< "${stat##*) }"
+        ticks=$((ticks + utime + stime + cutime + cstime))
+        for task in /proc/"$pid"/task/*/children; do
+            children=()
+            read -r -a children < "$task"
+            queue+=("${children[@]}")
+        done
+    done
+}
 snapshot() {
     local pid stat comm state ppid majflt utime stime task wchan birth command arg pressure
     local key value total available swap_total swap_free rss swapped
-    printf "deadline of %s passed; processes the command started:\n" "$limit"
+    printf "%s; processes the command started:\n" "$1"
     for pid in "${started[@]}"; do
         read_task "/proc/$pid" || continue
         command=""
@@ -170,9 +252,18 @@ capture_beam_waiters() {
     return 1
 }
 
-deadline_exceeded() {
+stop_command() {
+    if [[ -n ${sleeper-} ]]; then
+        kill "$sleeper"
+        wait "$sleeper"
+    fi
+    # The work of a stopped command depends on when it was stopped, so run
+    # records none of it.
+    if [[ -n ${EXN_WORK_REPORT-} ]]; then
+        printf "stopped\n" >> "$EXN_WORK_REPORT"
+    fi
     descendants "$$"
-    snapshot >&3
+    snapshot "$1" >&3
     if [[ -n ${EXN_TEST_MIX_LOCK_REPORT-} ]]; then
         timeout --kill-after=1s 1s bash "$EXN_TEST_MIX_LOCK_REPORT" >&3 ||
             printf "Mix lock report did not finish\n" >&3
@@ -181,7 +272,7 @@ deadline_exceeded() {
         descendants "$$"
         if ((${#started[@]} > 0)); then
             printf "Processes remaining after BEAM capture:\n" >&3
-            snapshot >&3
+            snapshot "$1" >&3
         fi
     fi
     if ((${#started[@]} > 0)); then
@@ -190,17 +281,48 @@ deadline_exceeded() {
     exit 124
 }
 
-limit=$1
-shift
-trap deadline_exceeded TERM
+idle_limit=$1
+backstop=$2
+shift 2
+trap "stop_command \"backstop of $backstop passed\"" TERM
 "$@" <&0 2>&3 3>&- &
-wait "$!"
+command=$!
+idle=0
+tree_ticks "$command"
+last=$ticks
+while :; do
+    sleep 1 &
+    sleeper=$!
+    finished=
+    wait -n -p finished "$sleeper" "$command"
+    status=$?
+    if [[ $finished == "$command" ]]; then
+        kill "$sleeper"
+        wait "$sleeper"
+        exit "$status"
+    fi
+    sleeper=
+    tree_ticks "$command"
+    if ((ticks != last)); then
+        idle=0
+        last=$ticks
+    elif ((++idle >= idle_limit)); then
+        stop_command "no CPU for $idle_limit s"
+    fi
+done
 '
 
+# Runs a command with the limits of deadline_wrapper: test_idle_limit seconds
+# without CPU (60) and test_backstop of wall time, the check's backstop
+# unless set. Its exit status must
+# be WANTED. count-work counts the instructions it retires, and the work it
+# does is recorded for check_work_budgets.
 run() {
-    local wanted=$1 status=0 dump_dir
+    local wanted=$1 status=0 dump_dir report start backstop=${test_backstop:-$work_check_backstop}
     local -a deadline_env=()
     shift
+    [[ -z ${test_timeout+set} ]] ||
+        die 'test_timeout is retired: a command ends after test_idle_limit seconds without CPU or at test_backstop (docs/plan_context/work-budgets.md)'
     if [[ ${deadline_beam_dump:-0} == 1 ]]; then
         dump_dir=$(mktemp -d "$work/deadline-beam.XXXXXXXX") || die 'could not isolate the BEAM dump'
         deadline_env=("EXN_TEST_BEAM_DUMP=$dump_dir/beam.dump"
@@ -209,12 +331,259 @@ run() {
             deadline_env+=("EXN_TEST_MIX_LOCK_REPORT=$deadline_mix_lock_report")
         fi
     fi
-    env -i "${test_env[@]}" "${deadline_env[@]}" timeout --foreground --kill-after=10s "${test_timeout:-30s}" \
-        bash -c "$deadline_wrapper" deadline "${test_timeout:-30s}" "$@" >"$stdout" 2>"$stderr" || status=$?
+    [[ -x $work_counter ]] || die "the instruction counter $work_counter is missing"
+    report=$(mktemp "$work/work-report.XXXXXXXX") || die 'could not create a work report'
+    start=$SECONDS
+    env -i "${test_env[@]}" "${deadline_env[@]}" EXN_WORK_REPORT="$report" \
+        timeout --foreground --kill-after=10s "$backstop" \
+        bash -c "$deadline_wrapper" deadline "${test_idle_limit:-60}" "$backstop" \
+        "$work_counter" "$report" "$@" >"$stdout" 2>"$stderr" || status=$?
     if [[ $status != "$wanted" ]]; then
         cat "$stdout" "$stderr" >&2
         die "expected exit $wanted, got $status from $*"
     fi
+    record_longest "$((SECONDS - start))" "$@"
+    record_work "$report" "$@"
+}
+
+# Keeps the longest command of the check and its seconds, which finish_check
+# reports, so that a check's backstop can be sized to its work.
+record_longest() {
+    local seconds=$1 longest=-1
+    shift
+    if [[ -s $work_longest ]]; then
+        IFS=$'\t' read -r longest _ < "$work_longest"
+    fi
+    if ((seconds > longest)); then
+        printf '%s\t%s\n' "$seconds" "$(work_label "$@")" > "$work_longest" || die 'could not record a duration'
+    fi
+}
+
+# Records the work of a command for check_work_budgets, in this order: the
+# reductions the compiler reported for its frontend (EXN_WORK_REPORT),
+# summed over the compiler runs of the command; the instructions count-work
+# counted; and the bytes of Rust a cargo build compiles. A command the
+# wrapper stopped records nothing.
+record_work() {
+    local report=$1 kind value extra total=0 frontend=0 instructions='' manifest bytes
+    shift
+    if grep -Fxq stopped "$report"; then
+        return 0
+    fi
+    if ((BASH_SUBSHELL == 0)) && [[ $(trap -p EXIT) != *finish_check* ]]; then
+        die 'the EXIT trap no longer checks work budgets (finish_check)'
+    fi
+    while IFS=$'\t' read -r kind value extra; do
+        [[ $value =~ ^[0-9]+$ && -z $extra ]] || die "malformed work report line: $kind $value $extra"
+        case $kind in
+            frontend)
+                frontend=1
+                total=$((total + value))
+                ;;
+            instructions)
+                [[ -z $instructions ]] || die "a repeated instruction count from $*"
+                instructions=$value
+                ;;
+            *) die "malformed work report line: $kind $value $extra" ;;
+        esac
+    done < "$report"
+    if ((frontend)); then
+        work_row frontend "$total" "$@"
+    fi
+    if [[ -n $instructions ]]; then
+        work_row instructions "$instructions" "$@"
+    fi
+    if manifest=$(cargo_manifest "$@"); then
+        bytes=$(find "$(dirname -- "$manifest")/src" -type f -name '*.rs' -printf '%s\n' |
+            awk '{ bytes += $1 } END { print bytes + 0 }') || die "could not measure the Rust of $manifest"
+        work_row rust-bytes "$bytes" "$@"
+    fi
+}
+
+# Prints the manifest of the cargo build a command runs, the current
+# directory's when it names none, and fails when the command runs none.
+cargo_manifest() {
+    local word cargo=0 build=0 next=0
+    for word; do
+        if ((next)); then
+            printf '%s\n' "$word"
+            return 0
+        fi
+        case $word in
+            cargo | */cargo) cargo=1 ;;
+            build) ((cargo == 0)) || build=1 ;;
+            --manifest-path) ((build == 0)) || next=1 ;;
+            --manifest-path=*)
+                if ((build)); then
+                    printf '%s\n' "${word#--manifest-path=}"
+                    return 0
+                fi
+                ;;
+        esac
+    done
+    ((build)) || return 1
+    printf '%s\n' "$PWD/Cargo.toml"
+}
+
+# Appends KIND VALUE and the command to the measured table.
+work_row() {
+    local kind=$1 value=$2
+    shift 2
+    printf '%s\t%s\t%s\n' "$kind" "$value" "$(work_label "$@")" >>"$work_measured" ||
+        die 'could not record work'
+}
+
+# Prints a command's words with the check's directory and store hashes taken
+# out, on one line of printable ASCII: tabs and newlines become spaces and
+# other bytes "?", a word longer than 64 bytes keeps its first 48 and its
+# length, and so does a line longer than 200 bytes its first 160. The label
+# names a row for people and keeps the rows of a check in step with its
+# commands; the work, not the label, shows what changed.
+work_label() {
+    local LC_ALL=C word label
+    local -a words=()
+    for word; do
+        word=${word//"$work"/WORK}
+        while [[ $word =~ ^(.*)/nix/store/[0-9a-z]{32}-(.*)$ ]]; do
+            word=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
+        done
+        word=${word//[$'\t\n']/ }
+        word=${word//[^[:print:]]/?}
+        if ((${#word} > 64)); then
+            word="${word:0:48}...(${#word} bytes)"
+        fi
+        words+=("$word")
+    done
+    label=${words[*]}
+    if ((${#label} > 200)); then
+        label="${label:0:160}...(${#label} bytes)"
+    fi
+    printf '%s\n' "$label"
+}
+
+# Prints the check's backstop row: ten times its longest command, at least
+# two minutes, in whole minutes, and never less than its current backstop.
+work_backstop_row() {
+    local seconds=0 label='' backstop current=${work_check_backstop%s}
+    if [[ -s $work_longest ]]; then
+        IFS=$'\t' read -r seconds label < "$work_longest"
+    fi
+    backstop=$(((seconds * 10 + 59) / 60 * 60))
+    ((backstop >= 120)) || backstop=120
+    [[ $current =~ ^[0-9]+$ ]] && ((current > backstop)) && backstop=$current
+    printf '%s\tbackstop\t%s\t-\tten times the longest command, %s s: %s\n' \
+        "$work_budget_name" "$backstop" "$seconds" "$label" >&2
+}
+
+# Compares the work the check measured with its rows of the work budget
+# table, which name the check: one row for each measured command, in order,
+# holding its kind, its baseline in each configuration (default and safe,
+# "-" for none) and the command. Work above 1.25 times its baseline fails,
+# and so does work below the baseline divided by 1.25, so that an
+# improvement becomes the baseline before a later regression can hide under
+# the old one. A missing or extra row fails too, and so does a row of
+# another kind or command, whose baseline belongs to other work. A failure
+# prints the
+# measured rows, keeping the other configuration's baselines, to replace the
+# check's rows once the change in work is understood.
+check_work_budgets() {
+    local check kind value label default safe configuration
+    local base column i rows=0 failed=0 cells change largest=-1 largest_row=0
+    local -a t_kind=() t_default=() t_safe=() t_label=()
+    local -a m_kind=() m_value=() m_label=() same=()
+    if [[ -f $work_measured ]]; then
+        while IFS=$'\t' read -r kind value label; do
+            m_kind+=("$kind") m_value+=("$value") m_label+=("$label")
+        done < "$work_measured"
+    fi
+    if ((${#m_kind[@]})) && [[ ! -f $work_budget_table ]]; then
+        printf 'ExNative %s check failed: no work budget table %s\n' "$check_name" "$work_budget_table" >&2
+        return 1
+    fi
+    if [[ -f $work_budget_table ]]; then
+        while IFS=$'\t' read -r check kind default safe label; do
+            [[ $check == "$work_budget_name" && $kind != backstop ]] || continue
+            t_kind+=("$kind") t_default+=("$default") t_safe+=("$safe") t_label+=("$label")
+        done < "$work_budget_table"
+    fi
+    # same[i] is 1 when row i measured the work of the table's row i.
+    for ((i = 0; i < ${#m_kind[@]}; i++)); do
+        same[i]=0
+        if ((i < ${#t_kind[@]})) && [[ ${t_kind[i]} == "${m_kind[i]}" && ${t_label[i]} == "${m_label[i]}" ]]; then
+            same[i]=1
+        fi
+    done
+    rows=${#m_kind[@]}
+    ((${#t_kind[@]} > rows)) && rows=${#t_kind[@]}
+    for ((i = 0; i < rows; i++)); do
+        if ((i >= ${#m_kind[@]})); then
+            printf 'work row %d (%s) was not measured\n' "$((i + 1))" "${t_kind[i]}" >&2
+            failed=1
+            continue
+        fi
+        if ((i >= ${#t_kind[@]})); then
+            printf 'work row %d (%s) has no baseline row: %s\n' "$((i + 1))" "${m_kind[i]}" "${m_label[i]}" >&2
+            failed=1
+            continue
+        fi
+        if ((same[i] == 0)); then
+            printf 'work row %d (%s) is not the baseline row (%s): %s\n    baseline row: %s\n' "$((i + 1))" \
+                "${m_kind[i]}" "${t_kind[i]}" "${m_label[i]}" "${t_label[i]}" >&2
+            failed=1
+            continue
+        fi
+        column="t_$work_configuration[$i]"
+        base=${!column}
+        value=${m_value[i]}
+        if [[ ! $base =~ ^[1-9][0-9]*$ ]]; then
+            printf 'work row %d (%s) has no %s baseline: %s\n' "$((i + 1))" "${m_kind[i]}" "$work_configuration" "${m_label[i]}" >&2
+            failed=1
+        elif ((value * 4 > base * 5)); then
+            printf 'work row %d (%s, %s) is %d, over 1.25 times its baseline %d: %s\n' \
+                "$((i + 1))" "${m_kind[i]}" "$work_configuration" "$value" "$base" "${m_label[i]}" >&2
+            failed=1
+        elif ((value * 5 < base * 4)); then
+            printf 'work row %d (%s, %s) is %d, under its baseline %d divided by 1.25: %s\n' \
+                "$((i + 1))" "${m_kind[i]}" "$work_configuration" "$value" "$base" "${m_label[i]}" >&2
+            failed=1
+        else
+            # The largest change from a baseline, in parts per million.
+            change=$(((value - base) * 1000000 / base))
+            if ((${change#-} > largest)); then
+                largest=${change#-} largest_row=$i
+            fi
+        fi
+    done
+    if ((failed == 0)); then
+        if ((largest >= 0)); then
+            column="t_$work_configuration[$largest_row]"
+            base=${!column}
+            change=$(((m_value[largest_row] - base) * 1000000 / base))
+            printf 'ExNative %s check: work within its budgets; the largest change, %s%d.%04d%%, is row %d (%s): %s\n' \
+                "$check_name" "$( ((change < 0)) && printf -- - || printf + )" "$((${change#-} / 10000))" \
+                "$((${change#-} % 10000))" "$((largest_row + 1))" "${m_kind[largest_row]}" "${m_label[largest_row]}" >&2
+        fi
+        return 0
+    fi
+    printf 'ExNative %s check failed: work outside its budgets; its measured rows of work-budgets.tsv:\n' \
+        "$check_name" >&2
+    for ((i = 0; i < ${#m_kind[@]}; i++)); do
+        cells=''
+        for configuration in default safe; do
+            if [[ $configuration == "$work_configuration" ]]; then
+                value=${m_value[i]}
+            elif ((same[i])); then
+                column="t_$configuration[$i]"
+                value=${!column}
+            else
+                value=-
+            fi
+            cells+=$'\t'$value
+        done
+        printf '%s\t%s%s\t%s\n' "$work_budget_name" "${m_kind[i]}" "$cells" "${m_label[i]}" >&2
+    done
+    work_backstop_row
+    return 1
 }
 
 expect_bytes() {

@@ -14,7 +14,6 @@ vendor=$4
 frontend=$5
 actor_vendor=$6
 setup project
-test_timeout=90s
 mkdir -p "$work/cargo" || exit
 cat > "$work/cargo/config.toml" <<TOML
 [source.crates-io]
@@ -32,9 +31,9 @@ check_json() {
 build_generated() {
     local name=$1
     shift
-    # Give Rust compilation its own deadline. The surrounding project checks
-    # and executions of the generated programs use the ordinary deadline.
-    test_timeout=5m run 0 env "$@" cargo build --manifest-path "$work/$name/Cargo.toml" \
+    # Like every command, Rust compilation ends only when it stops using CPU
+    # or at the backstop, and run budgets the size of the Rust it compiles.
+    run 0 env "$@" cargo build --manifest-path "$work/$name/Cargo.toml" \
         --frozen --release --target x86_64-unknown-linux-musl
 }
 

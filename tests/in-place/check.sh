@@ -10,7 +10,6 @@ set -uo pipefail
 source "$1" || exit
 executable=$(realpath -e "$2") || exit
 setup in-place-updates
-test_timeout=300s
 
 measurement='^actor allocations ([0-9]+) ([0-9]+) ([0-9]+)$'
 declare -A allocations

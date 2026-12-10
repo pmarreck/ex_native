@@ -58,6 +58,7 @@ mod typed_map_hashed;
 mod typed_map_sorted;
 mod unicode_normalization;
 mod wire;
+mod work_report;
 
 use analysis::{FunctionId, Target};
 use diagnostic::Diagnostic;
@@ -914,6 +915,11 @@ fn capture(
         )
     };
     let mut command = frontend_vm::command(&elixir, env::var_os("ERL_AFLAGS"));
+    let report = env::var_os(work_report::REPORT);
+    let frontend_work = work_report::frontend_file(report.as_deref(), scratch.path());
+    if let Some(path) = &frontend_work {
+        command.env(work_report::FRONTEND_WORK, path);
+    }
     command.env("EXN_ADAPTER_QUERY", env::current_exe().map_err(internal)?);
     command.env(
         "EXN_ADAPTER_TARGET",
@@ -963,6 +969,9 @@ fn capture(
                 format!("Elixir frontend exited with {}", result.status),
             ),
         ));
+    }
+    if let (Some(report), Some(path)) = (report, frontend_work) {
+        work_report::append_frontend(Path::new(&report), &path).map_err(internal)?;
     }
     read_frame(&frame, source, json)
 }

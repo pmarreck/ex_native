@@ -9,7 +9,6 @@ actor=$4
 ffi=$5
 libraries=$6
 setup portable-builds
-test_timeout=120s
 
 if command -v nix >/dev/null; then die 'nix is available to the compiler under test'; fi
 exn="$work/portable toolchain/bin/exn"

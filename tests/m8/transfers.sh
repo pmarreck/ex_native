@@ -7,7 +7,6 @@ executable=$(realpath -e "$2") || exit
 profile=$3
 setup actor-transfers
 test_env+=(EXN_WORKER_THREADS=1 RUST_MIN_STACK=262144)
-test_timeout=900s
 ulimit -Ss 256 || die 'could not set stack limit'
 ulimit -Sv 65536 || die 'could not set address space limit'
 

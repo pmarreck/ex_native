@@ -34,32 +34,52 @@ that spin.
 
 ## Design (owner approval 2026-12-09)
 
-1. **Work budgets limit performance.** When `EXN_WORK_REPORT` names a
-   file, the frontend appends the reductions its VM executed. `run`
-   gives each command its own report file. A check records, in order,
-   the reductions of each frontend run and the bytes of each generated
-   program's Rust before cargo builds it, and compares them with the
-   baselines in a table beside the check. A value above 1.25 times its
-   baseline fails, and so does one below the baseline divided by 1.25,
-   so that an improvement is recorded before a later regression can
-   hide under the old baseline. A missing, extra or relabeled row fails,
-   and the failure prints the measured table. The default and prefer-safe
-   configurations get one baseline each, since their compilers differ.
+1. **Work budgets limit performance.** Each command a check runs is
+   measured in counts that load does not change: the reductions of each
+   frontend run, the user-space instructions the command and every
+   process it starts retire, and the bytes of Rust each cargo build
+   compiles. A check compares them, in order, with its baselines in a
+   table. A value above 1.25 times its baseline fails, and so does one
+   below the baseline divided by 1.25, so that an improvement is recorded
+   before a later regression can hide under the old baseline. A missing
+   or extra row fails, and so does a row whose command or kind of work
+   changed, since its baseline belongs to other work; the failure prints
+   the measured rows. Each of the suite's two configurations, the default
+   one and the one whose compiler prefers the safe side of every pair,
+   has its own column of baselines, since their code differs.
 2. **Progress detects hangs.** `run` fails a command whose processes
    together used no CPU for 60 s, with the report of every process's
-   state that the deadline gives now. A healthy command under load keeps
+   state that the deadline gave. A healthy command under load keeps
    getting some CPU; one blocked waiting gets none.
-3. **A backstop ends everything.** Ten minutes of wall time per command,
-   or more where a check's healthy runs need it, guarantees that a
-   command that polls without finishing still ends.
+3. **A backstop ends everything.** A limit of wall time per command,
+   ten times the check's longest command and at least two minutes,
+   guarantees that a command that keeps running without finishing ends:
+   a check whose commands take seconds stops a runaway loop in minutes,
+   and one with a cargo build of minutes keeps its tenfold margin.
+
+The first approval covered the frontend's reductions and the Rust bytes.
+Generated programs then had only the progress check and the backstop, so
+a program ten times slower would have passed; the instruction budgets
+and the per-check backstops were approved the same day to close that.
+
+Instructions retired count the same for the same work whatever the load:
+`sort` of a fixed file retired 1,577,002,179 instructions sharing its CPU
+with three busy loops and 1,577,002,142 alone, two plain runs differed by
+0.0005%, and three runs of an Elixir VM by 0.08%. The kernel counts them
+for one's own processes when kernel.perf_event_paranoid is 2 or less, as
+on the machines that run the suite, inside the Nix sandbox too. A
+command whose count does move with load is doing work in proportion to
+time, polling or waiting on real timers, which tests should not do: the
+budget shows such a test, and the fix is to inject tiny timer durations
+or wait for an event, not to loosen its row.
 
 What each part covers:
 
-- the frontend's work: its budget, independent of load;
-- rustc's work: the size of its input, independent of load; its time
-  has only the progress check and the backstop;
-- generated programs, reference BEAM runs and other tools: the progress
-  check and the backstop only, as approved.
+- the frontend's work: its reductions and its instructions;
+- generated programs, reference VM runs and tools such as rustc: their
+  instructions, and for cargo builds also the size of their input;
+- a command that stops making progress: the progress check;
+- a command that keeps working without finishing: the backstop.
 
 Controls the change must show:
 
@@ -69,6 +89,119 @@ Controls the change must show:
 - a command that progresses slowly for longer than the progress window
   passes;
 - work above the budget, below the lower bound, or a missing, extra or
-  relabeled row fails the check;
+  changed row fails the check, for each kind of work;
+- a check compares its work with its own configuration's column, and a
+  check shared by both configurations stays shared;
+- the same work counts the same instructions, and twice the work in a
+  child process twice as many;
 - the frontend writes a report only when asked;
 - a healthy check under load passes where its wall-clock deadline failed.
+
+## How it works
+
+- When `EXN_WORK_REPORT` names a file, the compiler has the frontend's
+  VM write its reductions to a scratch file (`EXN_FRONTEND_WORK`, at the
+  end of `frontend/main.exs`) and appends `frontend` and the count,
+  separated by a tab, to the report
+  ([work_report.rs](../../crates/exnative-cli/src/work_report.rs)).
+- `run` in [cli-helpers.sh](../../tests/cli-helpers.sh) gives each command
+  its own report and runs it under
+  [count-work](../../tests/count-work.c), which appends the instructions
+  the command and its descendants retired, counted by the kernel from
+  the command's exec to its end. A counter the kernel refuses, or one it
+  had to share, fails the run instead of giving no count or an estimate.
+- For each command `run` records, in order, the frontend's reductions
+  summed over the command's compiler runs, its instructions, and for a
+  cargo build the bytes of the `src/*.rs` files it compiles, each with
+  the command's label: its words without the check's directory and store
+  hashes, in printable ASCII, with long words and lines shortened. A
+  command the wrapper stopped records nothing, since its work depends on
+  when it was stopped. When a check passes, it compares its rows with its
+  rows of [work-budgets.tsv](../../tests/work-budgets.tsv), in its
+  configuration's column. The flake gives each check only its own rows,
+  chosen while the flake is evaluated, so that changing them rebuilds only
+  that check, and names its configuration beside them.
+- A check that does the same work in both configurations is one
+  derivation that both share (`independentChecks` in the flake), with the
+  default configuration's helpers in both. Evaluation compares it with its
+  counterpart in the other configuration and fails if they differ, so a
+  shared check that comes to depend on the configuration cannot measure
+  the safe side's work against the default column.
+- `run` ends a command after `test_idle_limit` seconds (60) in which the
+  command and every process it started used no CPU, or at its check's
+  backstop: the `backstop` row of its table rows, ten times the longest
+  command measured when its baselines were taken and at least two
+  minutes, or ten minutes without one; `test_backstop` overrides it for a
+  command. Each check reports its longest command when it ends, and a
+  check that leaves its budgets prints a new backstop row with its rows.
+  Setting the retired `test_timeout` fails the check.
+- The test environment sets `ERL_AFLAGS` to schedulers that do not spin,
+  as the compiler does for its frontend, since a spinning scheduler
+  retires instructions for as long as it waits. Any other source of VM
+  flags overrides it.
+- [tests/m1/work-budgets.sh](../../tests/m1/work-budgets.sh),
+  [tests/m1/count-work.sh](../../tests/m1/count-work.sh) and
+  [tests/m1/deadline.sh](../../tests/m1/deadline.sh) hold the controls.
+
+## Run-to-run spread (2026-12-09)
+
+A replicate of the suite at load 102 to 131, against 59 when the
+baselines were taken, compared every row with its baseline. Of the 181
+checks that passed, 168 stayed within 2% and 10 more within 5%. The rows
+that moved more, and why:
+
+- **The frontend's garbage collection.** The VM collects a large heap on
+  a dirty CPU scheduler while other processes run, so when collections
+  happen and how much they copy varies from run to run, and they are
+  most of the frontend's instructions: in application-concurrent's emit,
+  about 15 s of CPU on that scheduler against 8 s on the one running
+  Elixir code. That emit counted 121 to 129 billion instructions in 15
+  runs: alone, pinned beside busy loops, and with one scheduler or two.
+  Load does not push it one way; two runs that shared their two CPUs
+  with four busy loops, 2.4 times slower, counted 1 to 2% less than runs
+  alone. Its reductions varied by 0.2%. One run, the default column's
+  first baseline, counted 111 billion, which put the others 11 to 16%
+  above it; the replicate's 123.8 billion replaced it.
+- **A race in a test.** project-simple's broken project has a syntax
+  error in its first file. With two schedulers Mix compiles two files at
+  once, and the work done before the error stops it depended on how far
+  the other file got: the frontend's reductions varied by 17% at load 20.
+  With one scheduler Mix compiles one file at a time, and four runs
+  agreed within 0.03%; the step now runs that way.
+- **Generated programs with two worker threads**, whose work stealing
+  interleaves differently each run: up to 8% for programs of a few
+  million instructions.
+- **A reference VM collecting two million binaries** (the tail check's
+  `replace_state`): 5%.
+
+None of these is polling or a real timer. A step whose work depends on
+how a race comes out, like the broken project, is fixed in the test; the
+collector's and the work stealer's interleaving belong to the measured
+programs and stay well inside the bounds.
+
+## Updating a baseline
+
+A check whose work leaves its budget prints its measured rows in the
+table's format: its own configuration's column measured, the other one's
+kept from the table. Once the change in work is understood, an intended
+cost or an improvement, its rows replace the check's rows in the table.
+When both configurations of a check fail, each column comes from its own
+configuration's rows.
+
+A baseline is one run. Before taking one, compare it with another run of
+the same work, such as the other configuration's column for a reference
+VM or a later verification: a value far from the rest, like the 111
+billion above, leaves less of the bounds for ordinary spread.
+
+The baselines are counts on Linux amd64, the platform that runs the
+suite. Another platform retires other instructions for the same work and
+would need its own baselines; a PLAN item covers keying them by platform
+when one runs these checks. On another x86-64 processor, code that the C
+library or the BEAM's JIT chooses by processor feature can move a count a
+little, well inside the bounds.
+
+The flake's own `timeout` calls, such as 120 s around programs that run
+in well under a second, are outside `run` and keep their wall-clock
+limits. Their margins make them backstops in effect; an audit of those
+with less than ten times the time their command needs is a separate PLAN
+item.

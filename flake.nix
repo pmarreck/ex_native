@@ -75,6 +75,76 @@
           ${elixir.version} ${beam.erlang.version}
       '';
       tools = [ rust elixir beam.erlang pkgs.jq pkgs.binutils ];
+      # Counts the instructions a command retires (tests/count-work.c).
+      countWork = pkgs.runCommandCC "exnative-count-work" { } ''
+        mkdir -p "$out/bin"
+        $CC -O2 -Wall -Wextra -Werror -o "$out/bin/count-work" ${./tests/count-work.c}
+      '';
+      # The checks' shared helpers, with the instruction counter, the name of
+      # one check derivation, its configuration (which column of its rows
+      # holds its baselines: default, or safe where the compiler prefers the
+      # safe side of every pair) and its rows of the work budget table beside
+      # them (docs/plan_context/work-budgets.md). The rows are chosen while
+      # the flake is evaluated, so that changing one check's rows rebuilds
+      # only that check.
+      #
+      # A check that does the same work in both configurations stays one
+      # derivation that both share (independentChecks), with helpers that
+      # name the default configuration in both. independentCheck compares it
+      # with its counterpart in the other configuration, so that one which
+      # comes to depend on the preference fails evaluation instead of
+      # measuring the safe side's work against the default column.
+      inherit (let
+        helpersIn = configuration: name: pkgs.runCommand "exnative-cli-helpers-${name}" {
+          rows = pkgs.lib.concatMapStrings (row: row + "\n")
+            (builtins.filter (pkgs.lib.hasPrefix "${name}\t")
+              (pkgs.lib.splitString "\n" (builtins.readFile ./tests/work-budgets.tsv)));
+          passAsFile = [ "rows" ];
+        } ''
+          mkdir "$out"
+          cp ${./tests/cli-helpers.sh} "$out/cli-helpers.sh"
+          cp "$rowsPath" "$out/work-budgets.tsv"
+          cp ${countWork}/bin/count-work "$out/count-work"
+          printf '%s\n' ${pkgs.lib.escapeShellArg name} > "$out/work-budget-name"
+          printf '%s\n' ${configuration} > "$out/work-configuration"
+        '';
+        shared = builtins.mapAttrs (_: check: check (helpersIn "default")) independentChecks;
+      in {
+        cliHelpersFor = helpersIn ({ "" = "default"; safe = "safe"; }.${preference});
+        independentCheckDerivations = shared;
+        independentCheck = name:
+          let
+            other = (if preference == "" then safeConfiguration else defaultConfiguration)
+              .independentCheckDerivations.${name};
+          in
+          if shared.${name}.drvPath == other.drvPath then shared.${name}
+          else throw "the ${name} check differs between the runtime preference configurations, so the two cannot share it: build it with cliHelpersFor";
+      }) cliHelpersFor independentCheckDerivations independentCheck;
+      # The checks that do the same work in both configurations, each given
+      # the helpers for a check name.
+      independentChecks = {
+        m0 = helpersFor: pkgs.runCommand "exnative-m0" {
+          inherit src;
+          nativeBuildInputs = tools;
+          allowedReferences = [ ];
+        } ''
+          bash "$src/tests/m0/run.sh" ${helpersFor "m0"}/cli-helpers.sh "$src" "$out" ${cargoVendor}
+        '';
+        erlangTranslation = helpersFor: pkgs.runCommand "exnative-erlang-translation-check" {
+          nativeBuildInputs = [ elixir beam.erlang ];
+        } ''
+          bash ${./tests/erlang/check.sh} ${helpersFor "erlang-translation"}/cli-helpers.sh ${./tests/erlang} ${./frontend}
+          touch "$out"
+        '';
+        stdlibDifferential = helpersFor: pkgs.runCommand "exnative-stdlib-differential-check" {
+          nativeBuildInputs = [ elixir beam.erlang ];
+        } ''
+          test -s ${stdlibInventory}/public-functions.tsv
+          bash ${./tests/stdlib/check.sh} ${helpersFor "stdlib-differential"}/cli-helpers.sh ${./tests/stdlib} ${./frontend} \
+            ${beam.erlang.src}/lib/stdlib/test/lists_SUITE.erl
+          touch "$out"
+        '';
+      };
       src = pkgs.lib.fileset.toSource {
         root = ./.;
         fileset = pkgs.lib.fileset.unions [
@@ -88,13 +158,7 @@
       cargoVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./tests/m0/dependency-control/Cargo.lock;
       };
-      m0 = pkgs.runCommand "exnative-m0" {
-        inherit src;
-        nativeBuildInputs = tools;
-        allowedReferences = [ ];
-      } ''
-        bash "$src/tests/m0/run.sh" ${./tests/cli-helpers.sh} "$src" "$out" ${cargoVendor}
-      '';
+      m0 = independentCheck "m0";
       target = "x86_64-unknown-linux-musl";
       muslRustFlags = [ "-Clinker=rust-lld" "-Clinker-flavor=ld.lld" "-Clink-self-contained=yes" ];
       allocatorSource = ./crates/exnative-cli/src/runtime/mimalloc.rs;
@@ -5584,7 +5648,7 @@
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
         start=$SECONDS
-        bash ${./tests/project + "/${part}.sh"} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${if part == "logger-standard-device" then actorBigintGraphemeVendor else actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
+        bash ${./tests/project + "/${part}.sh"} ${cliHelpersFor "project-${part}"}/cli-helpers.sh ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${if part == "logger-standard-device" then actorBigintGraphemeVendor else actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
         printf 'project-loading ${part}: %ds wall time\n' "$((SECONDS - start))"
       '';
       # Discover every part, so adding a section cannot omit it from the gate.
@@ -5597,12 +5661,7 @@
       } ''
         bash ${./tests/project/aggregate.sh} "$out" ${./tests/original-code/measure.sh} ${pkgs.lib.concatStringsSep " " projectLoadingParts}
       '';
-      erlangTranslation = pkgs.runCommand "exnative-erlang-translation-check" {
-        nativeBuildInputs = [ elixir beam.erlang ];
-      } ''
-        bash ${./tests/erlang/check.sh} ${./tests/cli-helpers.sh} ${./tests/erlang} ${./frontend}
-        touch "$out"
-      '';
+      erlangTranslation = independentCheck "erlangTranslation";
       # The packaged frontend carries the OTP translations its build stores
       # (nix/translate-otp.exs); without them every run translates these
       # modules again.
@@ -5642,14 +5701,7 @@
           END { exit !(matches && normalization) }
         ' "$out/static-boundaries.tsv"
       '';
-      stdlibDifferential = pkgs.runCommand "exnative-stdlib-differential-check" {
-        nativeBuildInputs = [ elixir beam.erlang ];
-      } ''
-        test -s ${stdlibInventory}/public-functions.tsv
-        bash ${./tests/stdlib/check.sh} ${./tests/cli-helpers.sh} ${./tests/stdlib} ${./frontend} \
-          ${beam.erlang.src}/lib/stdlib/test/lists_SUITE.erl
-        touch "$out"
-      '';
+      stdlibDifferential = independentCheck "stdlibDifferential";
       # The standard library built natively answers as BEAM does on ordinary
       # input to every function that compiles natively (tests/stdlib/native).
       # The programs that check ExNative's own standard library natively
@@ -6258,7 +6310,7 @@
         nativeBuildInputs = [ elixir beam.erlang ];
         LANG = "C.UTF-8";
       } ''
-        bash ${./tests/erlang/native.sh} ${./tests/cli-helpers.sh} ${erlangNativeProject} ${erlangNativeApplication} ${./tests/erlang/native-manifest.txt}
+        bash ${./tests/erlang/native.sh} ${cliHelpersFor "erlang-native"}/cli-helpers.sh ${erlangNativeProject} ${erlangNativeApplication} ${./tests/erlang/native-manifest.txt}
         touch "$out"
       '';
       pathExport = pkgs.runCommand "exnative-path-export" {
@@ -6487,7 +6539,7 @@
       portableBuilds = pkgs.runCommand "exnative-offline-application-builds" {
         nativeBuildInputs = [ pkgs.binutils pkgs.jq ];
       } ''
-        bash ${./tests/m1/portable.sh} ${./tests/cli-helpers.sh} ${sdkFixture} \
+        bash ${./tests/m1/portable.sh} ${cliHelpersFor "portable-builds"}/cli-helpers.sh ${sdkFixture} \
           ${./tests/m1/fixtures/hello.ex} ${./examples/actor-lifecycle.ex} ${./tests/ffi/scalars.ex} ${cFixtures}
         touch "$out"
       '';
@@ -6785,8 +6837,10 @@
         # A compiler that prefers the safe side enables the alternate features.
         EXN_EXPECTED_FEATURES = if preference == "safe" then ''["default","safe-list-cell"]'' else "[]";
       } ''
-        timeout --kill-after=5s 60s bash ${./tests/m1/deadline.sh} ${./tests/cli-helpers.sh} ${./tests/m0/hello.ex}
-        bash ${./tests/m1/check.sh} ${./tests/cli-helpers.sh} ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
+        timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex}
+        bash ${./tests/m1/count-work.sh} ${cliHelpersFor "count-work"}/cli-helpers.sh
+        bash ${./tests/m1/work-budgets.sh} ${cliHelpersFor "work-budgets"}/cli-helpers.sh
+        bash ${./tests/m1/check.sh} ${cliHelpersFor "m1"}/cli-helpers.sh ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
       '';
       numericFixtures = ./tests/m2/fixtures;
       numericApplications = {
@@ -6810,7 +6864,7 @@
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
       } ''
-        bash ${./tests/m2/numeric.sh} ${./tests/cli-helpers.sh} ${numericFixtures} ${applicationPaths "m2-numeric" numericApplications}
+        bash ${./tests/m2/numeric.sh} ${cliHelpersFor "numeric"}/cli-helpers.sh ${numericFixtures} ${applicationPaths "m2-numeric" numericApplications}
         touch "$out"
       '';
       valueFixtures = ./tests/m2/values;
@@ -6839,7 +6893,7 @@
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m2/values.sh} ${./tests/cli-helpers.sh} ${valueFixtures} ${applicationPaths "m2-values" valueApplications}
+        bash ${./tests/m2/values.sh} ${cliHelpersFor "values"}/cli-helpers.sh ${valueFixtures} ${applicationPaths "m2-values" valueApplications}
         touch "$out"
       '';
       mathFixtures = ./tests/m2/math;
@@ -6901,7 +6955,7 @@
         tail -n +2 ${mathFixtures}/accuracy-vectors.tsv | cut -f1-3 | ./mpfr-reference > mpfr-observed
         tail -n +2 ${mathFixtures}/accuracy-vectors.tsv | cut -f4 > mpfr-expected
         diff -u mpfr-expected mpfr-observed
-        bash ${mathFixtures}/check.sh ${./tests/cli-helpers.sh} ${mathFixtures} ${applicationPaths "m2-math" mathApplications} \
+        bash ${mathFixtures}/check.sh ${cliHelpersFor "math"}/cli-helpers.sh ${mathFixtures} ${applicationPaths "m2-math" mathApplications} \
           "$PWD/math.wasm" "$PWD/math-arm64" ${gnuLoader} "${gnuLibraryPath}" ${applicationNotices} ${mathApplications.musl.src}
         touch "$out"
       '';
@@ -7011,7 +7065,7 @@
       m3Case = pkgs.runCommand "exnative-m3-case-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m3/check.sh} ${./tests/cli-helpers.sh} ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
+        bash ${./tests/m3/check.sh} ${cliHelpersFor "case"}/cli-helpers.sh ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
         export ERL_FLAGS="+S 2:2"
         elixir -r ${patternFixtures}/conditionals.ex -e "NativeCondScope.loop()" -- 1000000 > cond-loop-beam.out
         (ulimit -s 256; ${applicationFor patternFixtures "conditionals" "NativeCondScope.loop/0" bigintVendor} 1000000) > cond-loop-native.out
@@ -7044,7 +7098,7 @@
       } ''
         rustc ${tailFixtures}/stack-control.rs --edition=2024 --target ${target} \
           -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes -o stack-control
-        bash ${./tests/m4/check.sh} ${./tests/cli-helpers.sh} ${tailFixtures} ${applicationPaths "m4-tail" tailApplications} "$PWD/stack-control"
+        bash ${./tests/m4/check.sh} ${cliHelpersFor "tail"}/cli-helpers.sh ${tailFixtures} ${applicationPaths "m4-tail" tailApplications} "$PWD/stack-control"
         touch "$out"
       '';
       bitFixtures = ./tests/m5;
@@ -7131,7 +7185,7 @@
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
       } ''
-        bash ${./tests/m5/check.sh} ${./tests/cli-helpers.sh} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples}
+        bash ${./tests/m5/check.sh} ${cliHelpersFor "bit-segments"}/cli-helpers.sh ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples}
         touch "$out"
       '';
       comprehensionFixtures = ./tests/m6;
@@ -7208,7 +7262,7 @@
       m6Comprehensions = pkgs.runCommand "exnative-m6-comprehensions-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m6/check.sh} ${./tests/cli-helpers.sh} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications} ${./examples/event-index.ex}
+        bash ${./tests/m6/check.sh} ${cliHelpersFor "comprehensions"}/cli-helpers.sh ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications} ${./examples/event-index.ex}
         touch "$out"
       '';
       pruningFixtures = pkgs.runCommand "exnative-expanded-pruning-fixtures" { } ''
@@ -7219,7 +7273,7 @@
       m7Pruning = pkgs.runCommand "exnative-m7-pruning-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m7/check.sh} ${./tests/cli-helpers.sh} ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
+        bash ${./tests/m7/check.sh} ${cliHelpersFor "pruning"}/cli-helpers.sh ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
           # Both compilations use the same logical source name for the byte comparison.
           original = applicationWith comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" { relativeSource = true; };
           expanded = applicationWith pruningFixtures "collectable" "NativeCustomCollection.filtering/0" { relativeSource = true; };
@@ -7258,7 +7312,7 @@
       actorNetworking = pkgs.runCommand "exnative-actor-networking-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${networkFixtures}/check.sh ${./tests/cli-helpers.sh} ${networkFixtures} ${applicationPaths "actor-networking" networkApplications}
+        bash ${networkFixtures}/check.sh ${cliHelpersFor "networking"}/cli-helpers.sh ${networkFixtures} ${applicationPaths "actor-networking" networkApplications}
         touch "$out"
       '';
       m8Mailbox = pkgs.runCommand "exnative-m8-mailbox-check" {
@@ -7416,7 +7470,7 @@
         };
       in pkgs.runCommand "exnative-m8-actor-transfers-${profile}" {
       } ''
-        bash ${./tests/m8/transfers.sh} ${./tests/cli-helpers.sh} ${executable} ${profile} > "$out" && cat "$out"
+        bash ${./tests/m8/transfers.sh} ${cliHelpersFor "actor-transfers-${profile}"}/cli-helpers.sh ${executable} ${profile} > "$out" && cat "$out"
       '';
       # Updates that reach a uniquely owned map change it in place: the
       # allocation count of the in-place program grows far slower than its
@@ -7435,7 +7489,7 @@
           cargoVendor = bigintVendor;
         };
       in pkgs.runCommand "exnative-in-place-updates" { } ''
-        bash ${./tests/in-place/check.sh} ${./tests/cli-helpers.sh} ${executable} > "$out" && cat "$out"
+        bash ${./tests/in-place/check.sh} ${cliHelpersFor "in-place-updates"}/cli-helpers.sh ${executable} > "$out" && cat "$out"
       '';
       m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
         mkdir "$out"
@@ -7445,7 +7499,7 @@
       m9Processes = pkgs.runCommand "exnative-m9-processes-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m9/check.sh} ${./tests/cli-helpers.sh} ${./tests/m9} ${applicationPaths "m9-processes" {
+        bash ${./tests/m9/check.sh} ${cliHelpersFor "local-processes"}/cli-helpers.sh ${./tests/m9} ${applicationPaths "m9-processes" {
           references = applicationTargetWith "actor" ./tests/m9 "references" "NativeActorReferences.main/0" {
             inherit actorVendor;
           };
@@ -7590,7 +7644,7 @@
       m10Supervision = pkgs.runCommand "exnative-m10-supervision-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m10/check.sh} ${./tests/cli-helpers.sh} ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" { inherit actorVendor; cargoVendor = bigintVendor; }}
+        bash ${./tests/m10/check.sh} ${cliHelpersFor "supervision"}/cli-helpers.sh ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" { inherit actorVendor; cargoVendor = bigintVendor; }}
         touch "$out"
       '';
       etfBinaryWorker = applicationFor ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" null;
@@ -8690,7 +8744,7 @@
       etf = pkgs.runCommand "exnative-etf-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/etf/check.sh} ${./tests/cli-helpers.sh} ${applicationPaths "etf" {
+        bash ${./tests/etf/check.sh} ${cliHelpersFor "etf"}/cli-helpers.sh ${applicationPaths "etf" {
           bounded = etfWorker;
           binary = etfBinaryWorker;
           integer = etfIntegerWorker;
@@ -8777,7 +8831,7 @@
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         passthru = { inherit cFixtures sharedLibraries; };
       } ''
-        bash ${./tests/ffi/check.sh} ${./tests/cli-helpers.sh} ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
+        bash ${./tests/ffi/check.sh} ${cliHelpersFor "ffi"}/cli-helpers.sh ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
           ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle ${./tests/ffi/callbacks.ex} ${cCallbacks}
         env -i PATH=/unavailable ${rustCrateExample} > rust-crate.actual
         printf '%s\n' 1819 0 2147516416 18446744073709551615 14 1819 true > rust-crate.expected
@@ -8916,7 +8970,7 @@
       snippets = pkgs.runCommand "exnative-snippets-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${snippetFixtures}/check.sh ${./tests/cli-helpers.sh} ${snippetFixtures} ${applicationPaths "snippets" snippetApplications}
+        bash ${snippetFixtures}/check.sh ${cliHelpersFor "snippets"}/cli-helpers.sh ${snippetFixtures} ${applicationPaths "snippets" snippetApplications}
         touch "$out"
       '';
       hostCheck = pkgs.writeShellApplication {
@@ -8935,7 +8989,7 @@
           pkgs.llvmPackages.llvm pkgs.wine64Packages.minimal elixir beam.erlang
         ];
         text = ''
-          exec bash ${./tests/m1/windows-host.sh} ${./tests/cli-helpers.sh} ${compiler} ${sdkFixture} \
+          exec bash ${./tests/m1/windows-host.sh} ${cliHelpersFor "windows"}/cli-helpers.sh ${compiler} ${sdkFixture} \
             ${./tests/m1/cross-target.ex} ${./tests/ffi/scalars.ex} \
             ${./tests/m1/check-windows-pe.sh} ${./tests/m1/check-windows-wine.sh}
         '';
@@ -9002,6 +9056,7 @@
       };
     in
     {
+      inherit independentCheckDerivations;
       devShells.${system}.default = pkgs.mkShell { packages = tools; };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {
@@ -9212,7 +9267,7 @@
           echo "$(wc -l < closure) derivations reached; $covered undeclared checks covered as inputs" | tee "$out"
           exit "$status"
         '';
-    in defaultConfiguration // {
+    in removeAttrs defaultConfiguration [ "independentCheckDerivations" ] // {
       checks = defaultConfiguration.checks // {
         x86_64-linux = linuxChecks // { inherit declaredChecks; };
       };

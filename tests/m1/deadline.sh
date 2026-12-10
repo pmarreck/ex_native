@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Hold the frontend at a FIFO and deliver the deadline signal after it starts.
+# Hold the frontend at a FIFO and deliver the backstop signal after it starts.
 # The compiler worker must appear separately from the sleeping main thread.
+# Then end a waiting VM for lack of CPU, a busy loop at its backstop, and
+# let work that progresses slowly run past the idle limit.
 set -uo pipefail
 source "$1" || exit
 source_file=$2
@@ -26,7 +28,7 @@ stat -c '%n %a' "$shim" > "$work/operations.log" || exit
 chmod u+x "$shim" || exit
 
 env -i "${test_env[@]}" EXN_ELIXIR="$shim" \
-    bash -c "$deadline_wrapper" deadline 60s exnative check "$source_file" --native \
+    bash -c "$deadline_wrapper" deadline 600 10m exnative check "$source_file" --native \
     > "$stdout" 2> "$stderr" &
 wrapper=$!
 read -r frontend < "$work/ready" || exit
@@ -90,12 +92,14 @@ check_dump() (
     mkfifo "$ready" || exit
     if [[ -n $byte_limit ]]; then test_env+=("ERL_CRASH_DUMP_BYTES=$byte_limit"); fi
 
-    deadline_beam_dump=1 test_timeout=50s run 124 elixir "$work/waiting.exs" "$ready" &
+    deadline_beam_dump=1 test_idle_limit=600 run 124 elixir "$work/waiting.exs" "$ready" &
     runner=$!
     beam=$(timeout --kill-after=2s 45s cat "$ready") ||
         { wait "$runner"; die 'BEAM did not announce its waiting stack'; }
     [[ $beam =~ ^[0-9]+$ ]] || die 'invalid readiness PID'
-    wrapper=$(parent_of "$beam") || die 'the waiting VM has no watchdog'
+    counter=$(parent_of "$beam") || die 'the waiting VM has no instruction counter'
+    [[ $(< "/proc/$counter/comm") == count-work ]] || die 'the waiting VM is not counted'
+    wrapper=$(parent_of "$counter") || die 'the waiting VM has no watchdog'
     timer=$(parent_of "$wrapper") || die 'the watchdog has no timer'
     [[ $(parent_of "$timer") == "$runner" ]] || die 'the waiting VM belongs to another command'
     [[ $(readlink "/proc/$wrapper/cwd") == "$work" ]] || die 'the watchdog is outside the fixture'
@@ -132,3 +136,26 @@ check_dump() (
 
 check_dump complete || exit
 check_dump incomplete 2048 || exit
+
+# A VM that waits uses no CPU: it is ended after test_idle_limit seconds,
+# with the same report and BEAM snapshot as at the backstop.
+deadline_beam_dump=1 test_idle_limit=3 run 124 elixir "$work/waiting.exs" "$work/idle-ready" || exit
+grep -Fxq 'no CPU for 3 s; processes the command started:' "$stderr" &&
+    grep -Fxq 'BEAM crash snapshot complete' "$stderr" &&
+    grep -Fq "'Elixir.Process':sleep/1" "$stderr" ||
+    { cat "$stderr" >&2; die 'the idle limit did not end and report the waiting VM'; }
+
+# A busy loop uses CPU throughout, so only its backstop ends it, after it
+# has run longer than the idle limit.
+test_idle_limit=3 test_backstop=6s run 124 bash -c 'while :; do :; done' || exit
+grep -Fxq 'backstop of 6s passed; processes the command started:' "$stderr" ||
+    { cat "$stderr" >&2; die 'the backstop did not end and report the busy loop'; }
+if grep -Fq 'no CPU for' "$stderr"; then
+    die 'the idle limit ended a command that used CPU'
+fi
+
+# Fixed amounts of work a second apart: the command progresses however
+# slowly a busy host runs it, and runs past the idle limit.
+start=$SECONDS
+test_idle_limit=4 run 0 bash -c 'for piece in 1 2 3 4 5 6; do for ((n = 0; n < 200000; n++)); do :; done; sleep 1; done' || exit
+((SECONDS - start > 4)) || die 'the slowly progressing command ended within the idle limit'

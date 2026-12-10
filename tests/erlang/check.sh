@@ -8,7 +8,6 @@ source "$1" || exit
 fixtures=$2
 frontend=$3
 setup erlang-translation
-test_timeout=600s
 modules=(translation_basics translation_effects lists string base64 proplists orddict queue sets gb_trees calendar uri_string)
 
 mkdir ebin || exit
