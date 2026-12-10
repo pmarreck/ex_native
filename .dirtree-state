@@ -1202,4 +1202,5 @@ annotate=[
 	tests/upstream = Tests extracted from Elixir's own suites, run natively against BEAM
 	tests/upstream/extract.exs = Generates native fixture programs from upstream Elixir test files
 	tests/upstream/selection.exs = Lists which upstream test files and tests extract.exs selects
+	tests/work-budgets.tsv = Each check's baselines, per configuration, of frontend reductions, instructions, Rust bytes and backstop
 ]
