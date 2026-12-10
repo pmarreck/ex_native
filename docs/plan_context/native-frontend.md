@@ -92,6 +92,86 @@ it.
    evaluator follow as a separate milestone. Until they land, Elixir still
    expands programs.
 
+## Parsing with our parser in the frontend
+
+Until the expander exists, our parser can still take over parsing: the
+frontend would hand its tree to Elixir's compiler in place of the tree
+from Elixir's parser. Every build and check would then exercise the
+parser, not just the corpus. The current frontend parses at four
+places:
+
+- `Capture.compile` (`frontend/capture.exs`), for a single file:
+  `Code.string_to_quoted!/2` with columns and token metadata, then
+  `Code.compile_quoted/2`;
+- `OriginalMacroEvidence.from_project`
+  (`frontend/original_macro_evidence.exs`), which parses each project
+  file again, with columns and token metadata, to attribute the macro
+  calls the compiler traced to the definitions as written;
+- `frontend/runtime_config.exs`, for a project's `config/runtime.exs`,
+  in the plain option set;
+- a Mix project's own files, which Mix compiles through
+  `Kernel.ParallelCompiler`. Its workers call `:elixir_compiler.file/2`,
+  which reads the file and runs Elixir's parser itself, with no option
+  to supply a tree. `:elixir_compiler.quoted/3`, which compiles a tree, is
+  exported, but the worker protocol around it (the callback after each
+  file, the deadlock handling of `Kernel.ErrorHandler`) and Mix's
+  manifests are not open to a substitute parser.
+
+What the frontend needs from the parser beyond the tree:
+
+- **Warnings.** `:elixir.string_to_quoted/5` emits the tokenizer's
+  warnings (18 sites in `elixir_tokenizer.erl`, such as single quotes
+  around charlists, atoms and calls, the deprecated operators `^^^`,
+  `<|>` and `~~~`, and needless escapes after `?`, plus the Unicode
+  lint of mixed scripts and confusable identifiers) and the parser's
+  seven kinds (trailing commas in call arguments, pipes into calls
+  without parentheses, `not expr1 in expr2` and `!expr1 in expr2`,
+  empty parentheses, a stab clause with nothing after `->`, a call
+  without parentheses as a keyword's value, and an operator followed by
+  a call without parentheses after a `do` block). Our parser reproduces none of
+  them (`crates/exnative-syntax/src/lalr/actions.rs`), so taking its tree
+  as it stands would silently drop them from a user's diagnostics. The
+  oracle should record each corpus file's parse warnings, message and
+  position, with `Code.with_diagnostics/1` around
+  `Code.string_to_quoted/2`, and the comparison should require ours to
+  be the same. The frontend then emits them through Elixir's own
+  `:elixir.emit_warnings/3`, so they read as Elixir's do.
+- **Errors.** When source is rejected, the frontend must report what
+  Elixir reports: a `SyntaxError`, `TokenMissingError` or
+  `MismatchedDelimiterError` with its code snippet. Our parser already
+  returns Elixir's whole `{meta, message, token}` for every rejected
+  corpus file, and `:elixir_errors.parse_error/5`, which
+  `string_to_quoted!` calls with that triple, is exported, so the
+  frontend raises the same exception from ours.
+- **The encoding.** The tree crosses from the compiler to the VM in the
+  external term format; `crates/exnative-syntax/src/etf.rs` reproduces
+  `term_to_binary` byte for byte on the whole corpus.
+
+Proposed order:
+
+1. Reproduce and compare the parse warnings, as above.
+2. Single files and `config/runtime.exs`: the compiler parses the file,
+   writes the tree for the frontend, and the frontend decodes it in place
+   of calling `Code.string_to_quoted!/2`, raising Elixir's exception from
+   our error. The compiler then depends on the parser crate, so a parser
+   change rebuilds the compiler and every check: the cost the separate
+   workspace avoids today, unavoidable from this step on.
+3. Mix projects: until our own compile driver exists, Elixir's parser
+   still feeds `Kernel.ParallelCompiler`. The frontend already parses
+   each project file a second time with Elixir's parser, in
+   `OriginalMacroEvidence.from_project`; it would require that tree to
+   equal ours, failing the build at the first difference with both
+   subtrees, as `parser-compare` does, so every project build exercises
+   our parser at the cost of our parse alone. Our own driver, which
+   compiles each file's tree with `:elixir_compiler.quoted/3`, belongs
+   with the expander, which needs a driver of its own anyway.
+
+`exn parse FILE` needs none of this. It can ship as the parser crate's
+`parse` program beside `exn` in the package `./build` installs, with
+`exn parse` running it, so that before step 2 a parser change still
+rebuilds no check. Its `--compare` runs the frontend's Elixir for
+Elixir's tree.
+
 ## Alias fact table
 
 Every alias names one atom across the whole program, and the program is
