@@ -10,7 +10,7 @@ publish = false
 
 [[bin]]
 name = "parser-compare"
-path = "src/bin/parser-compare.rs"
+path = "src/bin/parser-compare/main.rs"
 
 [[bin]]
 name = "alias-compare"
