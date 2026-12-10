@@ -80,6 +80,12 @@
         mkdir -p "$out/bin"
         $CC -O2 -Wall -Wextra -Werror -o "$out/bin/count-work" ${./tests/count-work.c}
       '';
+      # Runs a derivation's command outside the checks' run helper with
+      # run's limits: 60 s without CPU and a backstop of at least ten times
+      # the command's time, usage: ${progressLimit} IDLE BACKSTOP COMMAND...
+      # (tests/progress-limit.sh). For commands whose timeout left them less
+      # than ten times the time they take (docs/plan_context/work-budgets.md).
+      progressLimit = "bash ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh}";
       # The checks' shared helpers, with the instruction counter, the name of
       # one check derivation, its configuration (which column of its rows
       # holds its baselines: default, or safe where the compiler prefers the
@@ -1051,7 +1057,7 @@
         mkdir "$out" beam
         elixir ${./tests/stdlib/unicode_grapheme/emoji_corpus.exs} ${unicodeEmojiTest} "$out/inputs" > "$out/corpus.txt"
         elixirc -o beam ${./tests/stdlib/unicode_grapheme/emoji_conformance.ex}
-        timeout 120 xargs -r -d '\n' -s 98304 elixir -pa beam \
+        ${progressLimit} 60 2m xargs -r -d '\n' -s 98304 elixir -pa beam \
           -e 'NativeEmojiGraphemeConformance.main()' -- < "$out/inputs" \
           > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
         timeout 120 xargs -r -d '\n' -s 98304 env -i PATH=/unavailable ${emojiGraphemeApp} \
@@ -4221,7 +4227,7 @@
           ${unicodeNormalizationConformance}/native.txt > "$out/conformance.txt"
         corpus=${unicodeNormalizationPublicConformance}
         cat "$corpus/scalars.txt" "$corpus/ordering.txt" "$corpus/public.txt" >> "$out/conformance.txt"
-        timeout 120 xargs -r -d '\n' -s 98304 env -i PATH=/unavailable \
+        ${progressLimit} 60 4m xargs -r -d '\n' -s 98304 env -i PATH=/unavailable \
           ${stringNormalizationConformanceApp} < "$corpus/string.inputs" \
           > "$out/string.native" 2> "$out/string.native.stderr"
         test ! -s "$out/string.native.stderr"
@@ -6837,7 +6843,8 @@
         # A compiler that prefers the safe side enables the alternate features.
         EXN_EXPECTED_FEATURES = if preference == "safe" then ''["default","safe-list-cell"]'' else "[]";
       } ''
-        timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex}
+        timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex} \
+          ${./tests/progress-limit.sh}
         bash ${./tests/m1/count-work.sh} ${cliHelpersFor "count-work"}/cli-helpers.sh
         bash ${./tests/m1/work-budgets.sh} ${cliHelpersFor "work-budgets"}/cli-helpers.sh
         bash ${./tests/m1/check.sh} ${cliHelpersFor "m1"}/cli-helpers.sh ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
@@ -7380,9 +7387,9 @@
         directory = "${actorVendor}"
         EOF
         export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
-        timeout 60s cargo test --frozen --target ${target}
-        timeout 60s cargo test --frozen --target ${target} --features actor-aliases
-        timeout 60s cargo test --frozen --target ${target} --features actor-aliases,actor-timers,actor-ets
+        ${progressLimit} 60 2m cargo test --frozen --target ${target}
+        ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases
+        ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases,actor-timers,actor-ets
         touch "$out"
       '';
       actorPanicSource = pkgs.runCommand "exnative-generated-actor-panic-probe" {

@@ -966,6 +966,7 @@ annotate=[
 	tests/portable-math = Enforcement of the portable-math decision
 	tests/portable-math/check.sh = Proves scan.sh fails on forbidden forms and passes allowed ones, then scans roots
 	tests/portable-math/scan.sh = Scans Rust sources for float calls that reach the host math library
+	tests/progress-limit.sh = Runs a derivation's command with run's idle limit and backstop, outside run
 	tests/project = Project-loading fixtures and part scripts, one flake derivation each
 	tests/project/access-struct-rejected = Fixture: struct bracket access rejected, plain map matches OTP
 	tests/project/access-struct-rejected.sh = Part: struct bracket access rejected, plain map matches OTP

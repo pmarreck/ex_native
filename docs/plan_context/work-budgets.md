@@ -232,10 +232,38 @@ suite. Another platform retires other instructions for the same work and
 would need its own baselines; a PLAN item covers keying them by platform
 when one runs these checks. On another x86-64 processor, code that the C
 library or the BEAM's JIT chooses by processor feature can move a count a
-little, well inside the bounds.
+little, well inside the bounds. The counts are also those of the
+sandbox's tools: run outside it, a check's commands find other programs
+on the PATH, and the deadline controls' shell loop counted 29.5 billion
+instructions under a locally built bash against 20.0 billion under the
+sandbox's, each the same in two runs.
 
-The flake's own `timeout` calls, such as 120 s around programs that run
-in well under a second, are outside `run` and keep their wall-clock
-limits. Their margins make them backstops in effect; an audit of those
-with less than ten times the time their command needs is a separate PLAN
-item.
+## The flake's own timeouts (audit, 2026-12-10)
+
+The flake's derivations call `timeout` outside `run` 465 times: 459 at
+120 s, mostly around reference VMs and generated programs; three at 60 s
+around `cargo test`; 10 minutes around the deadline controls; and 720 s
+around an emulated arm64 system, whose package check the suite does not
+build. A command takes no longer than its derivation, so the build time
+of each of the 289 derivations in the checks' closure that hold such a
+call bounds its commands: 279 took under 12 s in their last build, which
+leaves each of their calls ten times its time or more. In the other ten,
+each call was timed alone at load 44 to 105, except the mailbox check's
+compiles, which its sandbox log times:
+
+- unicode-normalization's batch of string inputs took 19.5 s of its
+  120, six times;
+- unicode-emoji-grapheme's batch of reference VMs took 10.8 s of its
+  120, eleven times, and less under more load;
+- the mailbox check's three `cargo test` runs compiled in 5.4 to 7.4 s
+  of their 60, eight to eleven times;
+- the rest took at most 3 s of 120, and the deadline controls about 30 s
+  of their 10 minutes.
+
+Those three now run under
+[progress-limit.sh](../../tests/progress-limit.sh), which gives a
+command outside `run` the same limits: 60 s without CPU, and a backstop
+of at least ten times its time (2 minutes, or 4 for the normalization
+batch), each with the report of its processes. Its controls are in
+[tests/m1/deadline.sh](../../tests/m1/deadline.sh). The rest keep their
+timeouts, which are backstops in effect.

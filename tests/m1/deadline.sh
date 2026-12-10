@@ -2,7 +2,8 @@
 # Hold the frontend at a FIFO and deliver the backstop signal after it starts.
 # The compiler worker must appear separately from the sleeping main thread.
 # Then end a waiting VM for lack of CPU, a busy loop at its backstop, and
-# let work that progresses slowly run past the idle limit.
+# let work that progresses slowly run past the idle limit, and give
+# progress-limit.sh (the third argument) the same controls.
 set -uo pipefail
 source "$1" || exit
 source_file=$2
@@ -218,3 +219,26 @@ check_orphan || exit
 start=$SECONDS
 test_idle_limit=4 run 0 bash -c 'for piece in 1 2 3 4 5 6; do for ((n = 0; n < 200000; n++)); do :; done; sleep 1; done' || exit
 ((SECONDS - start > 4)) || die 'the slowly progressing command ended within the idle limit'
+
+# progress-limit.sh gives a derivation's commands outside run the same
+# limits. It passes the command's input, output, error output and exit
+# status through, and ends a command that waits at its idle limit and one
+# that keeps working only at its backstop, each with the report of its
+# processes.
+limit=$3
+output=$(printf 'b\na\n' | bash "$limit" "$1" 5 30s sort) && [[ $output == $'a\nb' ]] ||
+    die 'progress-limit.sh did not pass input and output through'
+status=0
+bash "$limit" "$1" 5 30s bash -c 'echo kept >&2; exit 3' 2> "$work/limit.err" || status=$?
+((status == 3)) && grep -Fxq kept "$work/limit.err" ||
+    { cat "$work/limit.err" >&2; die "progress-limit.sh did not pass error output and exit status 3 through (got $status)"; }
+status=0
+bash "$limit" "$1" 2 60s sleep 100 2> "$work/limit.err" || status=$?
+((status == 124)) && grep -Fxq 'no CPU for 2 s; processes the command started:' "$work/limit.err" &&
+    ! grep -Fq 'backstop of' "$work/limit.err" ||
+    { cat "$work/limit.err" >&2; die "progress-limit.sh did not end a waiting command at its idle limit (got $status)"; }
+status=0
+bash "$limit" "$1" 3 5s bash -c 'while :; do :; done' 2> "$work/limit.err" || status=$?
+((status == 124)) && grep -Fxq 'backstop of 5s passed; processes the command started:' "$work/limit.err" &&
+    ! grep -Fq 'no CPU for' "$work/limit.err" ||
+    { cat "$work/limit.err" >&2; die "progress-limit.sh did not end a busy command at its backstop (got $status)"; }
