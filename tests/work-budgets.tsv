@@ -11,6 +11,19 @@
 # its rows here once the change is understood. A last row, backstop, holds
 # the check's backstop in seconds: ten times its longest command, at least
 # two minutes.
+#
+# Editing a test changes its rows. A row belongs to the exact text of its
+# command, shortened as shown, so a check also fails when a command it
+# measures is edited, added, removed or reordered, even with the same
+# work, and its failure says so. To update a check's rows, build it
+# (nix build .#checks.x86_64-linux.NAME) and replace its rows here with
+# the rows its failure prints, taken from nix log of the failed
+# derivation: the output of nix build -L turns their tabs into spaces.
+# Where the check also runs in the other configuration (preferSafe-NAME,
+# whose rows have numbers in the safe column), a changed row prints "-"
+# there; build preferSafe-NAME too and take that column from its
+# failure. A check both configurations share keeps "-" as its safe
+# baselines.
 # check	kind	default	safe	command
 m0	instructions	14304735	-	rustfmt --check --edition 2024 source/tests/m0/dependency-control/src/main.rs source/tests/m0/handwritten-hello.rs source/tests/m0/tail-incompatible.rs source/tests/m0/tail.rs
 m0	instructions	8015033	-	rustc -vV

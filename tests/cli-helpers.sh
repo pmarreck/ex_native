@@ -368,7 +368,9 @@ deadline_guard() {
 # without CPU (60) and test_backstop of wall time, the check's backstop
 # unless set. Its exit status must
 # be WANTED. count-work counts the instructions it retires, and the work it
-# does is recorded for check_work_budgets.
+# does is recorded for check_work_budgets. The command's text names its rows
+# of tests/work-budgets.tsv, so a test that edits, adds, removes or reorders
+# a run must replace its check's rows too (that file's header says how).
 run() {
     local wanted=$1 status=0 dump_dir report start backstop=${test_backstop:-$work_check_backstop}
     local -a deadline_env=()
@@ -539,13 +541,14 @@ work_backstop_row() {
 # and so does work below the baseline divided by 1.25, so that an
 # improvement becomes the baseline before a later regression can hide under
 # the old one. A missing or extra row fails too, and so does a row of
-# another kind or command, whose baseline belongs to other work. A failure
-# prints the
-# measured rows, keeping the other configuration's baselines, to replace the
-# check's rows once the change in work is understood.
+# another kind or command, whose baseline belongs to other work: editing,
+# adding, removing or reordering a command a test runs fails its check even
+# when the work stays the same, and the failure says so. A failure prints
+# the measured rows, keeping the other configuration's baselines, to
+# replace the check's rows once the change in work is understood.
 check_work_budgets() {
     local check kind value label default safe configuration
-    local base column i rows=0 failed=0 cells change largest=-1 largest_row=0
+    local base column i rows=0 failed=0 unmatched=0 cells change largest=-1 largest_row=0
     local -a t_kind=() t_default=() t_safe=() t_label=()
     local -a m_kind=() m_value=() m_label=() same=()
     if [[ -f $work_measured ]]; then
@@ -574,19 +577,19 @@ check_work_budgets() {
     ((${#t_kind[@]} > rows)) && rows=${#t_kind[@]}
     for ((i = 0; i < rows; i++)); do
         if ((i >= ${#m_kind[@]})); then
-            printf 'work row %d (%s) was not measured\n' "$((i + 1))" "${t_kind[i]}" >&2
-            failed=1
+            printf 'work row %d (%s) was not measured: %s\n' "$((i + 1))" "${t_kind[i]}" "${t_label[i]}" >&2
+            failed=1 unmatched=1
             continue
         fi
         if ((i >= ${#t_kind[@]})); then
             printf 'work row %d (%s) has no baseline row: %s\n' "$((i + 1))" "${m_kind[i]}" "${m_label[i]}" >&2
-            failed=1
+            failed=1 unmatched=1
             continue
         fi
         if ((same[i] == 0)); then
-            printf 'work row %d (%s) is not the baseline row (%s): %s\n    baseline row: %s\n' "$((i + 1))" \
-                "${m_kind[i]}" "${t_kind[i]}" "${m_label[i]}" "${t_label[i]}" >&2
-            failed=1
+            printf 'work row %d (%s) has another command or kind than its baseline row (%s):\n    measured: %s\n    baseline: %s\n' \
+                "$((i + 1))" "${m_kind[i]}" "${t_kind[i]}" "${m_label[i]}" "${t_label[i]}" >&2
+            failed=1 unmatched=1
             continue
         fi
         column="t_$work_configuration[$i]"
@@ -622,8 +625,21 @@ check_work_budgets() {
         fi
         return 0
     fi
-    printf 'ExNative %s check failed: work outside its budgets; its measured rows of work-budgets.tsv:\n' \
-        "$check_name" >&2
+    if ((unmatched)); then
+        # The usual cause is an edit to the test, not a change in work.
+        printf '%s\n' \
+            "The commands this check ran no longer match its rows of tests/work-budgets.tsv. A row" \
+            "belongs to the exact text of its command, in order, so editing, adding, removing or" \
+            "reordering a command fails the check even when its work is the same. Once that change" \
+            "is intended, replace the check's rows with the rows below. A \"-\" left in the other" \
+            "configuration's column, where the check has a preferSafe- counterpart, comes from that" \
+            "check's own failure (see the header of tests/work-budgets.tsv)." >&2
+        printf 'ExNative %s check failed: its commands do not match its rows of work-budgets.tsv; its measured rows:\n' \
+            "$check_name" >&2
+    else
+        printf 'ExNative %s check failed: work outside its budgets; its measured rows of work-budgets.tsv:\n' \
+            "$check_name" >&2
+    fi
     for ((i = 0; i < ${#m_kind[@]}; i++)); do
         cells=''
         for configuration in default safe; do

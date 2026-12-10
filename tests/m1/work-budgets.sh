@@ -77,6 +77,21 @@ case_check() {
 # A run of the stand-in compiler that reports the given frontend counts.
 report() { printf 'test_env+=("FAKE_FRONTEND=%s"); run 0 fake-compiler\n' "$1"; }
 
+# A failure because the commands no longer match the rows says that an edit
+# to the test is the usual cause and what to do; one because of the amount
+# of work says neither.
+unmatched_rows='no longer match its rows of tests/work-budgets.tsv'
+unmatched_header='case check failed: its commands do not match its rows of work-budgets.tsv'
+expect_unmatched() {
+    grep -Fq "$unmatched_rows" "$work/case.err" && grep -Fq "$unmatched_header" "$work/case.err" ||
+        { cat "$work/case.err" >&2; die "$1: the failure does not say the commands no longer match the rows"; }
+}
+refuse_unmatched() {
+    ! grep -Fq "$unmatched_rows" "$work/case.err" && ! grep -Fq 'its commands do not match' "$work/case.err" &&
+        grep -Fq 'case check failed: work outside its budgets' "$work/case.err" ||
+        { cat "$work/case.err" >&2; die "$1: a failure in the amount of work blames the commands"; }
+}
+
 # A check that runs nothing needs no table; one that runs a command needs it.
 case_check 'nothing run' 0 '' ':'
 case_check 'no table' 1 'no work budget table' 'run 0 true'
@@ -84,6 +99,7 @@ case_check 'no table' 1 'no work budget table' 'run 0 true'
 # the frontend's reductions, then the instructions of the command.
 table
 case_check 'no rows' 1 'work row 1 \(frontend\) has no baseline row' "$(report 100)"
+expect_unmatched 'no rows'
 grep -Fxq "case${tab}frontend${tab}100${tab}-${tab}fake-compiler" "$work/case.err" &&
     grep -Fxq "case${tab}instructions${tab}1000${tab}-${tab}fake-compiler" "$work/case.err" ||
     { cat "$work/case.err" >&2; die 'no rows: the measured rows lack the rows to add'; }
@@ -127,12 +143,17 @@ case_check 'stopped command' 0 '' "test_idle_limit=2 run 124 sleep 30; $(report 
 # A row's baseline belongs to its command: another command, or another kind
 # of work, in its place fails, and the printed rows keep none of its
 # baselines.
-case_check 'another command' 1 'work row 1 \(frontend\) is not the baseline row \(frontend\): fake-compiler --other' \
+case_check 'another command' 1 'work row 1 \(frontend\) has another command or kind than its baseline row \(frontend\):' \
     'test_env+=(FAKE_FRONTEND=100); run 0 fake-compiler --other'
+grep -Fxq '    measured: fake-compiler --other' "$work/case.err" && grep -Fxq '    baseline: fake-compiler' "$work/case.err" ||
+    { cat "$work/case.err" >&2; die 'another command: the failure does not show both commands'; }
+expect_unmatched 'another command'
 grep -Fxq "case${tab}frontend${tab}100${tab}-${tab}fake-compiler --other" "$work/case.err" ||
     { cat "$work/case.err" >&2; die 'another command: the printed row is not the measured one'; }
 table 'instructions 1000 -' 'frontend 100 -'
-case_check 'another kind' 1 'work row 1 \(frontend\) is not the baseline row \(instructions\)' "$(report 100)"
+case_check 'another kind' 1 'work row 1 \(frontend\) has another command or kind than its baseline row \(instructions\)' \
+    "$(report 100)"
+expect_unmatched 'another kind'
 
 # A check of the configuration whose compiler prefers the safe side of every
 # pair has its own column, here measuring work the default column would
@@ -142,6 +163,7 @@ printf 'safe\n' > "$copy/work-configuration" || exit
 case_check 'safe column' 0 '' "$(report 50)"
 case_check 'safe column over its bound' 1 'work row 1 \(frontend, safe\) is 100, over 1.25 times its baseline 50' \
     "$(report 100)"
+refuse_unmatched 'safe column over its bound'
 table 'frontend 100 -' 'instructions 1000 -'
 case_check 'no safe baseline' 1 'has no safe baseline' "$(report 101)"
 grep -Fxq "case${tab}frontend${tab}100${tab}101${tab}fake-compiler" "$work/case.err" ||
@@ -156,10 +178,12 @@ case_check 'default column' 1 'work row 1 \(frontend, default\) is 50, under its
 
 # Rows are compared in order, and a missing or extra row fails.
 table 'frontend 100 -' 'instructions 1000 -' 'frontend 200 -' 'instructions 1000 -'
-case_check 'missing rows' 1 'work row 3 \(frontend\) was not measured' "$(report 100)"
+case_check 'missing rows' 1 'work row 3 \(frontend\) was not measured: fake-compiler$' "$(report 100)"
+expect_unmatched 'missing rows'
 case_check 'all rows' 0 '' "$(report 100); $(report 200)"
 table 'frontend 100 -' 'instructions 1000 -'
 case_check 'extra rows' 1 'work row 3 \(frontend\) has no baseline row' "$(report 100); $(report 100)"
+expect_unmatched 'extra rows'
 
 # A cargo build records its instructions and the bytes of the Rust it
 # compiles, 13 here.
@@ -176,6 +200,7 @@ table 'frontend 100 -' 'instructions 1000 -' \
     'rust-bytes 10 - cargo build --manifest-path WORK/crate/Cargo.toml'
 case_check 'too much rust' 1 'is 13, over 1.25 times its baseline 10' \
     "$(report 100); run 0 cargo build --manifest-path \"\$crate/Cargo.toml\""
+refuse_unmatched 'too much rust'
 
 # A check that fails for its own reason reports that, not its budgets.
 case_check 'failing check' 1 'case check failed: its own reason' "$(report 999); die 'its own reason'"

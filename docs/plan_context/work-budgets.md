@@ -208,6 +208,20 @@ cost or an improvement, its rows replace the check's rows in the table.
 When both configurations of a check fail, each column comes from its own
 configuration's rows.
 
+Editing a test changes its rows even when its work stays the same. A row
+belongs to the exact text of its command, shortened as the table shows
+it, so a check fails when a command it measures is edited, added,
+removed or reordered: the row's baseline belonged to other work, and
+taking it over would let a changed command borrow another's numbers.
+Such a failure says that the commands no longer match the rows, names
+each row that differs with both commands, and prints the measured rows
+to paste in. A changed row prints "-" for the other configuration, so a
+check that runs in both (`NAME` and `preferSafe-NAME`) needs both built
+to fill its two columns. Take the rows from `nix log` of the failed
+derivation: the output of `nix build -L` turns their tabs into spaces.
+The header of `tests/work-budgets.tsv` says the same for whoever opens
+the table.
+
 A baseline is one run. Before taking one, compare it with another run of
 the same work, such as the other configuration's column for a reference
 VM or a later verification: a value far from the rest, like the 111
