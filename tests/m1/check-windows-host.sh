@@ -18,8 +18,19 @@ run_windows() {
     timeout 45s wine "$@"
 }
 
+# A build under wine compiles the program's Rust, and for an actor program
+# the crates it uses, with the SDK's tools under emulation, which takes
+# minutes on a busy host. So instead of a deadline it gets the idle limit
+# and a backstop (tests/progress-limit.sh): it ends after 60 s in which it
+# and every process it started used no CPU, or at 20 minutes. Each build's
+# wall time goes to the evidence, which shows the backstop's margin.
+# EXN_PROGRESS_LIMIT and EXN_CLI_HELPERS name tests/progress-limit.sh and
+# tests/cli-helpers.sh.
 run_windows_build() {
-    timeout --verbose 120s wine "$@"
+    local start=$SECONDS status=0
+    bash "${EXN_PROGRESS_LIMIT:?}" "${EXN_CLI_HELPERS:?}" 60 20m wine "$@" || status=$?
+    printf '%s\t%s %s\n' "$((SECONDS - start))" "$2" "${3##*\\}" >> "$out/build-seconds.tsv"
+    return "$status"
 }
 
 audit_application() {

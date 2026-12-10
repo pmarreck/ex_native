@@ -6460,6 +6460,8 @@
       windowsAmd64WineCheck = mode: product: pkgs.runCommand "exnative-mswin-amd64-${mode}-wine-check" {
         nativeBuildInputs = [ pkgs.wine64Packages.minimal pkgs.llvmPackages.llvm ];
         allowedReferences = [ ];
+        EXN_PROGRESS_LIMIT = ./tests/progress-limit.sh;
+        EXN_CLI_HELPERS = ./tests/cli-helpers.sh;
       } ''
         bash ${./tests/m1/check-windows-host.sh} ${mode} ${product} "$out" ${./tests/m1/windows-host-macro.ex} \
           ${./tests/m1/windows-sdk-app.ex} \
