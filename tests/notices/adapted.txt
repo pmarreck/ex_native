@@ -36,6 +36,12 @@ crates/exnative-syntax/src/lexer/suggestion.rs elixir:lib/elixir/src/elixir_toke
 crates/exnative-syntax/src/lexer/messages.rs elixir:lib/elixir/src/elixir_tokenizer.erl
 crates/exnative-syntax/src/lexer/messages.rs elixir:lib/elixir/src/elixir_interpolation.erl
 crates/exnative-syntax/src/lexer/messages.rs elixir:lib/elixir/unicode/tokenizer.ex
+crates/exnative-syntax/src/lexer/warnings.rs elixir:lib/elixir/src/elixir_tokenizer.erl
+crates/exnative-syntax/src/lexer/warnings.rs elixir:lib/elixir/src/elixir_interpolation.erl
+crates/exnative-syntax/src/lexer/warnings.rs elixir:lib/elixir/unicode/tokenizer.ex
+crates/exnative-syntax/src/elixir_tokens/lint.rs elixir:lib/elixir/unicode/security.ex
+crates/exnative-syntax/src/elixir_tokens/lint.rs elixir:lib/elixir/src/elixir_tokenizer.erl
+crates/exnative-syntax/src/lalr/warn.rs elixir:lib/elixir/src/elixir_parser.yrl
 crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/parsetools/include/yeccpre.hrl
 crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/stdlib/src/io_lib.erl
 crates/exnative-syntax/src/lalr/erl_print.rs otp:lib/stdlib/src/io_lib_pretty.erl

@@ -7855,7 +7855,9 @@
       # in tests/parser/matching-SET.txt keep matching, and those in
       # tests/parser/placed-SET.txt keep being rejected at Elixir's line and
       # column, and those in tests/parser/worded-SET.txt with Elixir's whole
-      # error, its metadata, message and token.
+      # error, its metadata, message and token. The parser warns as Elixir
+      # does on every file, in the order Elixir emits its warnings
+      # (crates/exnative-syntax/src/warnings.rs).
       parserComparison = pkgs.runCommand "exnative-parser-comparison" {
         nativeBuildInputs = [ parserSyntax ];
       } ''
@@ -7864,6 +7866,7 @@
             --matching ${./tests/parser}/matching-$set.txt --require-accepted \
             --placed ${./tests/parser}/placed-$set.txt --errors \
             --worded ${./tests/parser}/worded-$set.txt \
+            --warnings ${parserOracle}/$set.warnings \
             elixir=${elixir.src}/lib \
             frontend=${parserCorpusFrontend} \
             phoenix=${phoenixAcceptance.dependencies} \
@@ -8039,13 +8042,15 @@
       '';
       # The parser on every mutated file, in both option sets: a tree other
       # than Elixir's, a tree where Elixir reports an error, or a file Elixir
-      # parses that the parser reports as unsupported fails.
+      # parses that the parser reports as unsupported fails, and so do
+      # warnings other than Elixir's.
       parserMutations = pkgs.runCommand "exnative-parser-mutations" {
         nativeBuildInputs = [ parserSyntax ];
       } ''
         for kind in lines chars; do for seed in 1 2 3 4 5 6 7 8 9 10; do run=$kind$seed
           for set in tokens plain; do
             parser-compare --frames ${parserMutationOracle}/$run/oracle/$set.frames \
+              --warnings ${parserMutationOracle}/$run/oracle/$set.warnings \
               --set "$set" --require-accepted mutated=${parserMutationOracle}/$run/src \
               | sed "s/^/$run $set: /" | tee -a "$out"
             test "''${PIPESTATUS[0]}" = 0
@@ -8163,8 +8168,9 @@
       # fewer rejected with Elixir's whole error, its metadata, message and
       # token, than tests/parser/enumeration-worded.txt records, and fewer
       # inputs Elixir accepts, the only ones whose trees are compared, than
-      # tests/parser/enumeration-accepted.txt records. Each file must name
-      # every run in both option sets and nothing else.
+      # tests/parser/enumeration-accepted.txt records, and so do warnings
+      # other than Elixir's. Each file must name every run in both option
+      # sets and nothing else.
       parserEnumeration = pkgs.runCommand "exnative-parser-enumeration" {
         nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
         LANG = "C.UTF-8";
@@ -8194,6 +8200,7 @@
             parser-compare --frames "$oracle/$run/$set.frames" \
               --set "$set" --require-accepted --errors --placed-at-least "$floor" \
               --worded-at-least "$words" \
+              --warnings "$oracle/$run/$set.warnings" \
               --accepted-at-least "$least" enum="$TMPDIR/$run.bundle" \
               | sed "s/^/$run $set: /" | tee -a "$out"
             test "''${PIPESTATUS[0]}" = 0

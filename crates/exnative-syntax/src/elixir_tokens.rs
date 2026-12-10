@@ -13,7 +13,9 @@
 //! `add_token_with_eol`), recording the newlines before them. `not in` is
 //! one `in_op`, and the `{` of `%{` sits at the `%`, as there.
 
+mod lint;
 mod literals;
+pub(crate) use lint::unicode_lint;
 
 use crate::lexer::{self, DOT_OPERATORS, Kind, Token};
 use crate::parse::ParseError;

@@ -2153,9 +2153,11 @@ tests/parser/cases/bitstring-clause-head-across-lines.exs
 tests/parser/cases/bitstring-trailing-keywords.exs
 tests/parser/cases/bracketed-struct-name.exs
 tests/parser/cases/capture-of-a-character.exs
+tests/parser/cases/character-backslash-at-end.exs
 tests/parser/cases/clause-arrow-after-separator.exs
 tests/parser/cases/clause-head-call-without-parentheses.exs
 tests/parser/cases/clauses-as-head-argument.exs
+tests/parser/cases/confusable-lint-scope.exs
 tests/parser/cases/do-block-after-when-keywords.exs
 tests/parser/cases/do-block-in-parenthesized-guard.exs
 tests/parser/cases/dot-call-after-space.exs
@@ -2216,6 +2218,10 @@ tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
 tests/parser/cases/reject-capture-in-slash-struct-name.exs
 tests/parser/cases/reject-capture-of-a-float.exs
 tests/parser/cases/reject-capture-under-at-in-struct-name.exs
+tests/parser/cases/reject-character-backslash-carriage-return.exs
+tests/parser/cases/reject-character-carriage-return.exs
+tests/parser/cases/reject-character-hex-escape.exs
+tests/parser/cases/reject-character-unicode-escape.exs
 tests/parser/cases/reject-closer-after-interpolation.exs
 tests/parser/cases/reject-closer-closing-do.exs
 tests/parser/cases/reject-closer-closing-nothing.exs
@@ -2292,6 +2298,14 @@ tests/parser/cases/struct-name-across-lines-in-clause-head.exs
 tests/parser/cases/struct-name-after-newline-operator.exs
 tests/parser/cases/struct-name-after-space.exs
 tests/parser/cases/struct-names-any-base-term.exs
+tests/parser/cases/warn-ambiguous-before-equals.exs
+tests/parser/cases/warn-character-literals.exs
+tests/parser/cases/warn-confusable-identifiers.exs
+tests/parser/cases/warn-deprecated-operators.exs
+tests/parser/cases/warn-grammar.exs
+tests/parser/cases/warn-outdented-heredocs.exs
+tests/parser/cases/warn-quotes.exs
+tests/parser/cases/warn-tripled-operators.exs
 tests/parser/cases/when-keywords-beside-do-blocks.exs
 tests/parser/cases/when-keywords-in-first-argument.exs
 tests/parser/cases/whole-guard-after-parenthesized-head.exs

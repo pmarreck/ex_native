@@ -53,8 +53,13 @@ impl Scanner<'_> {
         // As in strings, segments are cut before escapes apply; the first
         // always counts, since Elixir reads the body after a newline.
         let mut pending = true;
+        // The first line indented less than the closing delimiter, which
+        // Elixir warns of (`maybe_heredoc_warn/4`): a non-blank line whose
+        // first character other than a space or tab comes before the
+        // closing indentation. Space before an interpolation is no line.
+        let mut outdented: Option<usize> = None;
         for piece in pieces {
-            let (raw, starts_line, ends_line) = match piece {
+            let (raw, starts_line, ends_line, piece_line) = match piece {
                 Piece::Code(part) => {
                     if pending {
                         parts.push(Part::Text(text.take()));
@@ -67,11 +72,16 @@ impl Scanner<'_> {
                     raw,
                     starts_line,
                     ends_line,
-                } => (raw, starts_line, ends_line),
+                    line,
+                } => (raw, starts_line, ends_line, line),
             };
             // A line loses up to the closing indentation in spaces or tabs;
             // text after an interpolation's `}` is not at a line's start.
             let spaces = raw.iter().take_while(|&&c| c == ' ' || c == '\t').count();
+            let blank = raw[spaces..].is_empty() || (ends_line && raw[spaces..] == ['\r']);
+            if starts_line && spaces < indent && !blank && outdented.is_none() {
+                outdented = Some(piece_line);
+            }
             let content = if starts_line {
                 &raw[spaces.min(indent)..]
             } else {
@@ -120,6 +130,9 @@ impl Scanner<'_> {
         if pending && !parts.is_empty() {
             parts.push(Part::Text(text.take()));
         }
+        if let Some(outdented) = outdented {
+            self.note_warning(outdented, column, warnings::outdented_heredoc(quote));
+        }
         Ok((text, parts, indent))
     }
 
@@ -150,6 +163,7 @@ impl Scanner<'_> {
                     return Ok((pieces, spaces));
                 }
             }
+            let piece_line = self.line;
             let mut raw = String::new();
             let ends_line = loop {
                 match self.peek(0) {
@@ -176,6 +190,7 @@ impl Scanner<'_> {
                 raw: raw.chars().collect(),
                 starts_line,
                 ends_line,
+                line: piece_line,
             });
             if !ends_line {
                 pieces.push(Piece::Code(
@@ -194,6 +209,8 @@ enum Piece {
         raw: Vec<char>,
         starts_line: bool,
         ends_line: bool,
+        /// The line it starts on.
+        line: usize,
     },
     Code(Part),
 }

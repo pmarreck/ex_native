@@ -5,8 +5,8 @@
 //! of its bytes read as UTF-8, which they must be.
 
 use super::{Opened, Scanner, atom_from_name, atom_from_quoted, error_with, syntax, unsupported};
-use crate::lexer::messages;
 use crate::lexer::{Kind, Part, push};
+use crate::lexer::{messages, warnings};
 use crate::parse::ParseError;
 
 mod heredoc;
@@ -57,7 +57,19 @@ impl Scanner<'_> {
         column: usize,
     ) -> Result<Kind, ParseError> {
         if quoting == Quoting::Expression && (0..3).all(|offset| self.peek(offset) == Some(quote)) {
+            if quote == '\'' {
+                self.note_warning(line, column, warnings::SINGLE_QUOTED_HEREDOC);
+            }
             return self.heredoc(quote, line, column);
+        }
+        // Elixir warns of single quotes around an atom or a call before it
+        // reads the text, and of the rest once it has.
+        if quote == '\'' {
+            match quoting {
+                Quoting::Atom => self.note_warning(line, column, warnings::SINGLE_QUOTED_ATOM),
+                Quoting::Name => self.note_warning(line, column, warnings::SINGLE_QUOTED_CALL),
+                Quoting::Expression => {}
+            }
         }
         let what = match quoting {
             Quoting::Expression => "string",
@@ -71,6 +83,10 @@ impl Scanner<'_> {
         };
         let opened = Opened::new(quote, quote, what, line, quote_column);
         self.advance();
+        // The text as written, escapes included, which decides whether the
+        // quotes were needed.
+        let raw_start = self.position;
+        let raw_end;
         let mut text = Text::default();
         let mut parts = Vec::new();
         // Segments are cut from the source before escapes are applied, so a
@@ -90,6 +106,7 @@ impl Scanner<'_> {
                     return opened.unterminated(self.line, self.column);
                 }
                 Some(c) if c == quote => {
+                    raw_end = self.position;
                     self.advance();
                     break;
                 }
@@ -147,6 +164,17 @@ impl Scanner<'_> {
             line,
             column,
         )?;
+        let raw: String = self.chars[raw_start..raw_end].iter().collect();
+        let needless = parts.is_empty() && warnings::unquoted_name(&raw);
+        match quoting {
+            Quoting::Atom if needless => {
+                self.note_warning(line, column, warnings::needless_atom_quotes(&raw))
+            }
+            Quoting::Name if needless => {
+                self.note_warning(line, column, warnings::needless_call_quotes(&raw))
+            }
+            _ => {}
+        }
         // `"key": value` needs whitespace after the `:`; otherwise the
         // string ends there and the `:` starts the next token, as in
         // `x."q":c`, a call of `q` with the atom `:c`. A quoted atom is
@@ -156,6 +184,11 @@ impl Scanner<'_> {
             && self.peek(1) != Some(':')
             && self.keyword_colon()
         {
+            if needless {
+                self.note_warning(line, column, warnings::needless_keyword_quotes(&raw));
+            } else if quote == '\'' {
+                self.note_warning(line, column, warnings::SINGLE_QUOTED_KEYWORD);
+            }
             if !parts.is_empty() {
                 return Ok(Kind::InterpolatedKey(parts, quote));
             }
@@ -163,6 +196,9 @@ impl Scanner<'_> {
                 return unsupported("keyword key that is not UTF-8", line, column);
             };
             return atom_from_quoted(&key, line, column).map(|()| Kind::KeywordKey(key));
+        }
+        if quoting == Quoting::Expression && quote == '\'' {
+            self.note_warning(line, column, warnings::SINGLE_QUOTED_CHARLIST);
         }
         finish(quote, text, parts, None, line, column)
     }
@@ -232,31 +268,43 @@ impl Scanner<'_> {
         }
     }
 
-    /// What the escape at the current position (after `\`) denotes.
-    fn escape(&mut self, line: usize, column: usize) -> Result<Escaped, ParseError> {
-        let mut index = self.position;
-        let c = escape_at(&self.chars, &mut index);
-        for _ in self.position..index {
-            self.advance();
-        }
-        c.or_else(|_| unsupported("string escape", line, column))
-    }
-
-    /// A character literal after `?`: the codepoint, or an escape's; any
-    /// character may follow `?`, a line break included, and `?\` before a
-    /// line break is that line break.
+    /// A character literal after `?`, as Elixir's tokenizer reads it: the
+    /// character after `?`, any but a carriage return, or after `?\` the one
+    /// character after the backslash, mapped as
+    /// `elixir_interpolation:unescape_map/1` maps it. There are no `\x` or
+    /// `\u` escapes here: `?\x41` is `?x` before `41`. A `?\` that ends the
+    /// source is the backslash.
     pub(super) fn character(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
         self.advance();
-        let code = match self.advance() {
-            Some('\\') => match self.escape(line, column)? {
-                Escaped::Char(c) => u32::from(c),
-                Escaped::Byte(byte) => u32::from(byte),
-                Escaped::Join => u32::from('\n'),
-            },
-            Some(c) => u32::from(c),
-            _ => return unsupported("character literal", line, column),
+        let code = match (self.peek(0), self.peek(1)) {
+            (Some('\\'), Some('\r')) => {
+                return error_with(warnings::BARE_CR_AFTER_BACKSLASH, "\\u000D", line, column);
+            }
+            (Some('\r'), _) => {
+                return error_with(warnings::BARE_CR, "\\u000D", line, column);
+            }
+            (Some('\\'), Some(escaped)) => {
+                self.advance();
+                self.advance();
+                let c = warnings::unescape_map(escaped);
+                if c == escaped
+                    && escaped != '\\'
+                    && let Some(message) = warnings::character_after_backslash(c)
+                {
+                    self.note_warning(line, column, message);
+                }
+                c
+            }
+            (Some(c), _) => {
+                self.advance();
+                if let Some(message) = warnings::character_after_question_mark(c) {
+                    self.note_warning(line, column, message);
+                }
+                c
+            }
+            (None, _) => return unsupported("character literal", line, column),
         };
-        Ok(Kind::Integer(i64::from(code).into()))
+        Ok(Kind::Integer(i64::from(u32::from(code)).into()))
     }
 }
 

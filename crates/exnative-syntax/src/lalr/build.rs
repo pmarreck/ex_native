@@ -72,6 +72,7 @@ impl Context {
             && (is_atom(&l[0], "not") || is_atom(&l[0], "!"))
             && matches!(&l[2], Term::List { items, tail: None } if items.len() == 1)
         {
+            self.warn_unary_in(&l[0], op);
             let inner = items(&l[2])[0].clone();
             let in_node = node(
                 Term::atom("in"),

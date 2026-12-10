@@ -1,6 +1,7 @@
 //! Prints the tree ExNative's parser returns for a file, in Elixir's
-//! notation, or the error it reports; with `--compare`, compares it with
-//! what pinned Elixir's parser returns instead. A tool for trying the
+//! notation, or the error it reports, and its warnings on stderr; with
+//! `--compare`, compares them with what pinned Elixir's parser returns
+//! instead. A tool for trying the
 //! parser on any file, installed as `exn-parse` beside `exn`.
 //!
 //!   exn-parse [--tokens] [--compare] [--elixir PATH] FILE
@@ -10,7 +11,7 @@
 //! Elixir's `Code.string_to_quoted/2` on the file with the options the
 //! parser oracle uses (tests/parser/oracle.exs) and reports whether the
 //! parser returns the same tree, or rejects the source with the same error,
-//! and otherwise the first difference. It runs `--elixir`, or `EXN_ELIXIR`,
+//! and the same warnings, and otherwise the first difference. It runs `--elixir`, or `EXN_ELIXIR`,
 //! or `elixir` on the PATH.
 //!
 //! Exit status: 0 for a tree printed or a match, 1 for a syntax error,
@@ -20,37 +21,57 @@
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
 use exnative_syntax::errors::elixir_position;
 use exnative_syntax::etf;
-use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
+use exnative_syntax::parse::{Options, ParseError, string_to_quoted_with_warnings};
 use exnative_syntax::term::Term;
+use exnative_syntax::warnings::{self, Outcome, Warning};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage: exn-parse [--tokens] [--compare] [--elixir PATH] FILE";
 const HELP: &str = "Prints the tree ExNative's own parser returns for FILE, in Elixir's
-notation, or the syntax error it reports.
+notation, or the syntax error it reports, and its warnings on stderr.
 
   --tokens       parse with columns and token metadata, as the compiler does
-  --compare      compare with pinned Elixir's Code.string_to_quoted/2 instead,
-                 and report the first difference
+  --compare      compare the tree or error and the warnings with pinned
+                 Elixir's Code.string_to_quoted/2 instead, and report the
+                 first difference
   --elixir PATH  the Elixir to compare with (default: EXN_ELIXIR, or elixir)
 
 Exit status: 0 for a tree or a match, 1 for a syntax error, unsupported
 source or a difference, 2 for a usage or input error.";
 
-/// What Elixir is asked to do: parse the file as the oracle does and print
-/// its version, the status (0 for a tree, 1 for an error) and the result in
-/// the external term format, in hexadecimal so that stdout stays text.
+/// What Elixir is asked to do: parse the file as the oracle does, in the
+/// two steps `Code.string_to_quoted/2` takes, and print its version, the
+/// status (0 for a tree, 1 for an error), the result and the warnings it
+/// would emit (src/warnings.rs) in the external term format, in
+/// hexadecimal so that stdout stays text.
 const ELIXIR_SCRIPT: &str = r#"
 [file, set] = System.argv()
 extra = if set == "tokens", do: [columns: true, token_metadata: true], else: []
 options = [file: file, emit_warnings: false] ++ extra
-{status, term} =
-  case Code.string_to_quoted(File.read!(file), options) do
-    {:ok, ast} -> {0, ast}
-    {:error, reason} -> {1, reason}
+emitted = fn warnings ->
+  for {location, message} <- Enum.reverse(warnings) do
+    {line, column} =
+      case location do
+        {line, column} -> {line, column}
+        line when is_integer(line) -> {line, nil}
+      end
+
+    {line, column, IO.chardata_to_string(message)}
+  end
+end
+{status, term, warnings} =
+  case :elixir.string_to_tokens(to_charlist(File.read!(file)), 1, 1, file, options) do
+    {:ok, tokens, tokenizer} ->
+      case :elixir.tokens_to_quoted(tokens, file, options) do
+        {:ok, ast, parser} -> {0, ast, emitted.(tokenizer) ++ emitted.(parser)}
+        {:error, reason} -> {1, reason, emitted.(tokenizer)}
+      end
+    {:error, reason} -> {1, reason, []}
   end
 IO.puts(System.version())
 IO.puts(status)
 IO.puts(Base.encode16(:erlang.term_to_binary(term, [:deterministic])))
+IO.puts(Base.encode16(:erlang.term_to_binary(warnings, [:deterministic])))
 "#;
 
 struct Arguments {
@@ -110,8 +131,17 @@ fn main() -> ExitCode {
         columns: args.tokens,
         token_metadata: args.tokens,
     };
-    let ours = string_to_quoted(&source, &args.file, options);
+    let (ours, our_warnings) = string_to_quoted_with_warnings(&source, &args.file, options);
     if !args.compare {
+        for warning in &our_warnings {
+            let column = warning
+                .column
+                .map_or(String::new(), |column| format!(":{column}"));
+            eprintln!(
+                "warning: {}\n  {}:{}{column}",
+                warning.message, args.file, warning.line
+            );
+        }
         return match ours {
             Ok(tree) => {
                 println!("{}", elixir_like(&tree));
@@ -128,20 +158,24 @@ fn main() -> ExitCode {
         };
     }
     let set = if args.tokens { "tokens" } else { "plain" };
-    let (version, status, payload) = match elixir_result(&args.elixir, &args.file, set) {
-        Ok(result) => result,
-        Err(error) => {
-            eprintln!("exn-parse: {error}");
-            return ExitCode::from(2);
-        }
+    let (version, status, payload, warnings_payload) =
+        match elixir_result(&args.elixir, &args.file, set) {
+            Ok(result) => result,
+            Err(error) => {
+                eprintln!("exn-parse: {error}");
+                return ExitCode::from(2);
+            }
+        };
+    let (Ok(expected), Ok(expected_warnings)) =
+        (etf::decode(&payload), etf::decode(&warnings_payload))
+    else {
+        eprintln!("exn-parse: could not decode Elixir's result");
+        return ExitCode::from(2);
     };
-    let (same, report) = match etf::decode(&payload) {
-        Ok(expected) => compare(status, &payload, &expected, &ours),
-        Err(error) => {
-            eprintln!("exn-parse: could not decode Elixir's result: {error:?}");
-            return ExitCode::from(2);
-        }
-    };
+    let (same_tree, report) = compare(status, &payload, &expected, &ours);
+    let (same_warnings, warnings_report) = compare_warnings(&expected_warnings, &our_warnings);
+    let same = same_tree && same_warnings;
+    let report = report + &warnings_report;
     let verdict = if same { "matches" } else { "differs from" };
     println!(
         "{}: the parser {verdict} Elixir {version} ({set} options): {report}",
@@ -154,9 +188,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// Elixir's version, status and result for the file, the result in the
-/// external term format as Elixir encoded it.
-fn elixir_result(elixir: &str, file: &str, set: &str) -> Result<(String, u8, Vec<u8>), String> {
+/// Elixir's version, status, result and warnings for the file, the result
+/// and the warnings in the external term format as Elixir encoded them.
+fn elixir_result(
+    elixir: &str,
+    file: &str,
+    set: &str,
+) -> Result<(String, u8, Vec<u8>, Vec<u8>), String> {
     let output = Command::new(elixir)
         .args(["-e", ELIXIR_SCRIPT, "--", file, set])
         .output()
@@ -177,7 +215,8 @@ fn elixir_result(elixir: &str, file: &str, set: &str) -> Result<(String, u8, Vec
         "1" => 1,
         other => return Err(format!("Elixir printed the status {other:?}")),
     };
-    Ok((version, status, hex(next("result")?)?))
+    let result = hex(next("result")?)?;
+    Ok((version, status, result, hex(next("warnings")?)?))
 }
 
 fn hex(text: &str) -> Result<Vec<u8>, String> {
@@ -197,6 +236,29 @@ fn hex(text: &str) -> Result<Vec<u8>, String> {
         .chunks(2)
         .map(|pair| Ok(digit(pair[0])? << 4 | digit(pair[1])?))
         .collect()
+}
+
+/// Whether the parser's warnings are Elixir's, in Elixir's order, and what
+/// to add to the report: nothing when neither warns.
+fn compare_warnings(expected: &Term, ours: &[Warning]) -> (bool, String) {
+    match warnings::compare(expected, ours) {
+        Outcome::Same if ours.is_empty() => (true, String::new()),
+        Outcome::Same => {
+            let plural = if ours.len() == 1 { "" } else { "s" };
+            (
+                true,
+                format!(", and the same {} warning{plural}", ours.len()),
+            )
+        }
+        Outcome::Missing | Outcome::Spurious => (
+            false,
+            format!(
+                "\n  but not the same warnings\n  Elixir: {}\n  parser: {}",
+                elixir_like(expected),
+                elixir_like(&warnings::to_term(ours))
+            ),
+        ),
+    }
 }
 
 /// Whether the parser's result is Elixir's, and what to say about it.

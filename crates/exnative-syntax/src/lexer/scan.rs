@@ -9,11 +9,12 @@ mod sigil;
 mod text;
 use text::Quoting;
 
-use super::messages;
 use super::word::{self, Word, WordError, WordKind};
 use super::{Kind, Token};
+use super::{messages, warnings};
 use crate::errors::{Message, SyntaxError};
 use crate::parse::ParseError;
+use crate::warnings::Warning;
 use errors::{
     Opened, atom_from_identifier, atom_from_name, atom_from_quoted, error_with, forbidden_error,
     invalid_character, keyword_without_space, syntax, unsupported,
@@ -40,6 +41,8 @@ pub struct Scanner<'a> {
     /// Elixir's indentation: the leading spaces and tabs of the line the
     /// last newline outside any text began (0 before the first).
     pub(crate) indentation: usize,
+    /// The warnings Elixir's tokenizer gives, in order.
+    pub(crate) warnings: Vec<Warning>,
 }
 
 /// Characters Elixir rejects in comments and strings: bidirectional
@@ -71,7 +74,14 @@ impl<'a> Scanner<'a> {
             after_dot: false,
             forbidden_at: None,
             indentation: 0,
+            warnings: Vec::new(),
         }
+    }
+
+    /// `prepend_warning/4`: Elixir's tokenizer collects its warnings in order.
+    pub(super) fn note_warning(&mut self, line: usize, column: usize, message: impl Into<String>) {
+        self.warnings
+            .push(Warning::new(line, Some(column), message));
     }
 
     fn peek(&self, offset: usize) -> Option<char> {
@@ -346,8 +356,10 @@ impl<'a> Scanner<'a> {
             // left of it.
             ':' if self.peek(1).is_some_and(word::starts) => {
                 self.advance();
-                let name = self.word(line, column)?.name;
-                Ok(Kind::Atom(name))
+                let word = self.word(line, column)?;
+                let written = format!(":{}", self.written(word.length));
+                self.warn_ambiguous_before_equals("atom", &written, line, column);
+                Ok(Kind::Atom(word.name))
             }
             '.' if !self.starts_with("..") => single(Kind::Dot, self),
             c if c.is_ascii_digit() => self.number(line, column),
@@ -396,6 +408,9 @@ impl<'a> Scanner<'a> {
             // `:+`, `:==`, `:%{}` and the other operator atoms; `:::` is `::`.
             ':' if self.operator_atom().is_some() => {
                 let (written, name) = self.operator_atom().unwrap();
+                if self.starts_with(":::") {
+                    self.note_warning(line, column, warnings::TRIPLE_COLON_ATOM);
+                }
                 for _ in 0..=written.chars().count() {
                     self.advance();
                 }
@@ -531,6 +546,7 @@ impl<'a> Scanner<'a> {
 
     fn identifier(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
         let word = self.word(line, column)?;
+        let length = word.length;
         let name = word.name;
         if self.keyword_colon() {
             return Ok(Kind::KeywordKey(name));
@@ -570,8 +586,36 @@ impl<'a> Scanner<'a> {
             word => match WORD_OPERATORS.iter().find(|&&operator| operator == word) {
                 Some(_) if self.slash_follows() => Kind::Identifier(name),
                 Some(operator) => Kind::Operator(operator),
-                None => Kind::Identifier(name),
+                None => {
+                    let written = self.written(length);
+                    self.warn_ambiguous_before_equals("identifier", &written, line, column);
+                    Kind::Identifier(name)
+                }
             },
         })
+    }
+
+    /// The source of the `length` characters before the current position,
+    /// as written.
+    fn written(&self, length: usize) -> String {
+        self.chars[self.position - length..self.position]
+            .iter()
+            .collect()
+    }
+
+    /// `maybe_warn_for_ambiguous_bang_before_equals/6`: a name ending in `!`
+    /// or `?` directly before `=`.
+    fn warn_ambiguous_before_equals(
+        &mut self,
+        what: &str,
+        written: &str,
+        line: usize,
+        column: usize,
+    ) {
+        if self.peek(0) == Some('=')
+            && let Some(message) = warnings::ambiguous_before_equals(what, written)
+        {
+            self.note_warning(line, column, message);
+        }
     }
 }

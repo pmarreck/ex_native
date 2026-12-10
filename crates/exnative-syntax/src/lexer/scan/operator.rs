@@ -3,7 +3,7 @@
 
 use super::Scanner;
 use crate::errors::SyntaxError;
-use crate::lexer::Kind;
+use crate::lexer::{Kind, warnings};
 use crate::parse::ParseError;
 
 /// Operators by spelling, longest first so the first prefix match wins.
@@ -112,6 +112,9 @@ impl Scanner<'_> {
                 for _ in 0..operator.chars().count() {
                     self.advance();
                 }
+                if let Some(message) = warnings::too_many_of_same_char(operator, self.peek(0)) {
+                    self.note_warning(line, column, message);
+                }
                 // `==: x` is a keyword pair (though not `=>:` or `//:`, which
                 // Elixir's tokenizer reads apart); `&+/2` names the operator.
                 if !matches!(*operator, "=>" | "//") && self.keyword_colon() {
@@ -126,6 +129,9 @@ impl Scanner<'_> {
                 // errors, `=>//x` an arrow before a unary `//`).
                 if self.slash_follows() && !capture_of_slash && !matches!(*operator, "=>" | "//") {
                     return Ok(Kind::Identifier(operator.to_string()));
+                }
+                if let Some(deprecation) = warnings::deprecated_operator(operator) {
+                    self.note_warning(line, column, deprecation);
                 }
                 return Ok(Kind::Operator(operator));
             }

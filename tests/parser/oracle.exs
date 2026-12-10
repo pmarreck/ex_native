@@ -14,9 +14,13 @@
 #   u8 status (0 for {:ok, ast}, 1 for {:error, reason}),
 #   u32 payload length, payload (deterministic external term format).
 #
-# Lengths are big-endian. OUT/<set>.errors lists the files Elixir could not
-# parse, one corpus path per line, and OUT/summary.json counts files and
-# outcomes per corpus and option set.
+# Lengths are big-endian. OUT/<set>.warnings holds, in frames of the same
+# layout and order, the warnings Elixir's tokenizer and parser report for
+# each file that has any, in the order Elixir emits them: status 1, and the
+# payload a list of {line, column or nil, message}. A file it does not name
+# has none. OUT/<set>.errors lists
+# the files Elixir could not parse, one corpus path per line, and
+# OUT/summary.json counts files and outcomes per corpus and option set.
 
 defmodule ParserOracle do
   # The options the current frontend parses with, and Elixir's defaults.
@@ -90,27 +94,47 @@ defmodule ParserOracle do
 
   defp record(prefix, files, options) do
     device = File.open!(prefix <> ".frames", [:write, :binary])
+    warnings_device = File.open!(prefix <> ".warnings", [:write, :binary])
 
-    errors =
+    {errors, warned} =
       files
       |> Task.async_stream(&parse(&1, options), ordered: true, timeout: :infinity)
-      |> Enum.reduce([], fn {:ok, {name, status, payload}}, errors ->
-        IO.binwrite(device, [
-          <<byte_size(name)::32>>,
-          name,
-          <<status::8, byte_size(payload)::32>>,
-          payload
-        ])
+      |> Enum.reduce({[], 0}, fn {:ok, {name, status, payload, warnings}}, {errors, warned} ->
+        IO.binwrite(device, frame(name, status, payload))
 
-        if status == 0, do: errors, else: [name | errors]
+        warned =
+          if warnings == [] do
+            warned
+          else
+            warnings_payload = :erlang.term_to_binary(warnings, [:deterministic])
+            IO.binwrite(warnings_device, frame(name, 1, warnings_payload))
+            warned + 1
+          end
+
+        errors = if status == 0, do: errors, else: [name | errors]
+        {errors, warned}
       end)
-      |> Enum.reverse()
 
+    errors = Enum.reverse(errors)
     File.close(device)
+    File.close(warnings_device)
     File.write!(prefix <> ".errors", Enum.map(errors, &[&1, ?\n]))
-    %{"ok" => length(files) - length(errors), "error" => length(errors)}
+    %{"ok" => length(files) - length(errors), "error" => length(errors), "warned" => warned}
   end
 
+  defp frame(name, status, payload) do
+    [<<byte_size(name)::32>>, name, <<status::8, byte_size(payload)::32>>, payload]
+  end
+
+  # What Code.string_to_quoted/2 returns, and the warnings it would emit,
+  # in the order it would emit them. Code.string_to_quoted/2 is
+  # :elixir.string_to_quoted/5, which tokenizes with
+  # :elixir.string_to_tokens/5, emits the tokenizer's warnings, parses with
+  # :elixir.tokens_to_quoted/3 and emits the parser's; these are its steps,
+  # so the result is the same by construction. The tokenizer's warnings
+  # stand even when parsing then fails. Each warning is recorded as
+  # {line, column or nil, message}, with the message as a binary: Elixir
+  # builds some as charlists and some as binaries, which a user never sees.
   defp parse({name, file}, options) do
     source =
       case file do
@@ -121,14 +145,37 @@ defmodule ParserOracle do
     # The corpus path, not the store path, so recordings do not depend on
     # where the corpus lives.
     options = [file: name, emit_warnings: false] ++ options
+    chars = to_charlist(source)
 
-    {status, result} =
-      case Code.string_to_quoted(source, options) do
-        {:ok, ast} -> {0, ast}
-        {:error, reason} -> {1, reason}
+    {status, result, warnings} =
+      case :elixir.string_to_tokens(chars, 1, 1, name, options) do
+        {:ok, tokens, tokenizer_warnings} ->
+          case :elixir.tokens_to_quoted(tokens, name, options) do
+            {:ok, ast, parser_warnings} ->
+              {0, ast, emitted(tokenizer_warnings) ++ emitted(parser_warnings)}
+
+            {:error, reason} ->
+              {1, reason, emitted(tokenizer_warnings)}
+          end
+
+        {:error, reason} ->
+          {1, reason, []}
       end
 
-    {name, status, :erlang.term_to_binary(result, [:deterministic])}
+    {name, status, :erlang.term_to_binary(result, [:deterministic]), warnings}
+  end
+
+  # :elixir.emit_warnings/3 emits a step's warnings in reverse.
+  defp emitted(warnings) do
+    for {location, message} <- Enum.reverse(warnings) do
+      {line, column} =
+        case location do
+          {line, column} -> {line, column}
+          line when is_integer(line) -> {line, nil}
+        end
+
+      {line, column, IO.chardata_to_string(message)}
+    end
   end
 
   defp fail(message) do

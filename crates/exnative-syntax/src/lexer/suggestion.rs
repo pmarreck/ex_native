@@ -118,6 +118,16 @@ fn direction(c: char) -> Direction {
     }
 }
 
+/// The name of the direction `String.Tokenizer.dir/1` gives a character.
+pub(crate) fn direction_name(c: char) -> &'static str {
+    match direction(c) {
+        Direction::Ltr => "ltr",
+        Direction::Rtl => "rtl",
+        Direction::Neutral => "neutral",
+        Direction::WeakNumber => "weak_number",
+    }
+}
+
 /// The prototype of a character: what confusables.txt maps it to, or itself.
 fn prototype(c: char) -> Vec<char> {
     let point = u32::from(c);

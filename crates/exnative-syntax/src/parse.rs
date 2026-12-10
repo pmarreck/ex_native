@@ -2,6 +2,7 @@
 //! the parser on the tables generated from Elixir's grammar (decision 0013).
 
 use crate::term::Term;
+use crate::warnings::Warning;
 use crate::{elixir_tokens, lalr, lexer};
 
 /// The Unicode version of the grapheme rules, which follow pinned OTP.
@@ -30,13 +31,39 @@ pub enum ParseError {
 }
 
 /// Parses Elixir source into quoted expressions.
-pub fn string_to_quoted(source: &str, _file: &str, options: Options) -> Result<Term, ParseError> {
-    let (tokens, graphemes) = lexer::tokenize_noting_graphemes(source)?;
+pub fn string_to_quoted(source: &str, file: &str, options: Options) -> Result<Term, ParseError> {
+    string_to_quoted_with_warnings(source, file, options).0
+}
+
+/// Parses Elixir source into quoted expressions, with the warnings
+/// `Code.string_to_quoted/2` would emit, in its order: the tokenizer's
+/// whenever tokenizing succeeds, then the parser's when parsing succeeds
+/// (src/warnings.rs). The comparison lists the inputs whose warnings the
+/// parser still lacks.
+pub fn string_to_quoted_with_warnings(
+    source: &str,
+    _file: &str,
+    options: Options,
+) -> (Result<Term, ParseError>, Vec<Warning>) {
+    let (tokens, graphemes, mut warnings) = match lexer::tokenize_with_warnings(source) {
+        Ok(scanned) => scanned,
+        Err(error) => return (Err(error), Vec::new()),
+    };
     if graphemes && options.columns {
-        return Err(ParseError::Unsupported(
-            "columns after a Prepend character in a string at 1:1".into(),
-        ));
+        let error = "columns after a Prepend character in a string at 1:1";
+        return (Err(ParseError::Unsupported(error.into())), warnings);
     }
-    let tokens = elixir_tokens::from_tokens(&tokens, source)?;
-    lalr::parse(tokens, options)
+    let tokens = match elixir_tokens::from_tokens(&tokens, source) {
+        Ok(tokens) => tokens,
+        Err(error) => return (Err(error), warnings),
+    };
+    // The confusable identifiers end the tokenizer's warnings.
+    warnings.extend(elixir_tokens::unicode_lint(&tokens));
+    match lalr::parse(tokens, options) {
+        Ok((tree, parser_warnings)) => {
+            warnings.extend(parser_warnings);
+            (Ok(tree), warnings)
+        }
+        Err(error) => (Err(error), warnings),
+    }
 }

@@ -4,6 +4,8 @@
 //!                  [--write-matching FILE] [--placed FILE] [--write-placed FILE]
 //!                  [--placed-at-least N] [--accepted-at-least N] [--context N]
 //!                  [--list-unsupported] [--errors] [--messages] [--require-accepted]
+//!                  [--warnings FILE [--unwarned FILE] [--write-unwarned FILE]
+//!                   [--unwarned-at-most N]]
 //!                  NAME=DIR|NAME=FILE.bundle...
 //!
 //! A corpus is a directory, or a bundle (a name ending in `.bundle`): one
@@ -34,6 +36,14 @@
 //! files, and `--worded-at-least N` fails when fewer than N inputs are
 //! worded.
 //!
+//! `--warnings FILE` compares the parser's warnings with the oracle's
+//! warnings frames (src/warnings.rs): a warning Elixir does not report, or
+//! out of its order, always fails; an input lacking some of Elixir's
+//! warnings fails unless `--unwarned FILE` lists it, or while there are at
+//! most `--unwarned-at-most N` such inputs, and with neither given, always.
+//! A listed input that no longer lacks one fails until it leaves the list.
+//! `--write-unwarned FILE` writes the inputs that lack one.
+//!
 //! It prints how many of the inputs Elixir accepts, the only ones whose
 //! trees are compared (the rest test rejection), and `--accepted-at-least N`
 //! fails when fewer than N are, so that inputs drifting toward invalid code
@@ -53,9 +63,10 @@ use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
 use exnative_syntax::errors::elixir_position;
 use exnative_syntax::parse::{
     IDENTIFIER_UNICODE_VERSION, NFC_UNICODE_VERSION, Options, ParseError, UNICODE_VERSION,
-    string_to_quoted,
+    string_to_quoted_with_warnings,
 };
 use exnative_syntax::term::Term;
+use exnative_syntax::warnings::{Ledger, read_recorded, recorded_for};
 use exnative_syntax::{etf, frames};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
@@ -77,7 +88,19 @@ struct Arguments {
     require_accepted: bool,
     errors: bool,
     messages: bool,
+    warnings: WarningArguments,
     corpora: BTreeMap<String, String>,
+}
+
+/// The warnings comparison: the oracle's warnings frames, the inputs
+/// whose warnings the parser does not reproduce yet, and for a bundle, how
+/// many such inputs there may be at most.
+#[derive(Default)]
+struct WarningArguments {
+    frames: Option<String>,
+    unwarned: Option<String>,
+    write_unwarned: Option<String>,
+    unwarned_at_most: Option<usize>,
 }
 
 fn arguments() -> Result<Arguments, String> {
@@ -91,6 +114,7 @@ fn arguments() -> Result<Arguments, String> {
     let mut require_accepted = false;
     let mut errors = false;
     let mut messages = false;
+    let mut warnings = WarningArguments::default();
     let mut corpora = BTreeMap::new();
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -125,6 +149,16 @@ fn arguments() -> Result<Arguments, String> {
             "--require-accepted" => require_accepted = true,
             "--errors" => errors = true,
             "--messages" => messages = true,
+            "--warnings" => warnings.frames = Some(value()?),
+            "--unwarned" => warnings.unwarned = Some(value()?),
+            "--write-unwarned" => warnings.write_unwarned = Some(value()?),
+            "--unwarned-at-most" => {
+                let text = value()?;
+                warnings.unwarned_at_most = Some(
+                    text.parse()
+                        .map_err(|_| format!("--unwarned-at-most needs a number, got {text}"))?,
+                );
+            }
             "--context" => {
                 let text = value()?;
                 context = Some(
@@ -168,6 +202,7 @@ fn arguments() -> Result<Arguments, String> {
         require_accepted,
         messages,
         errors,
+        warnings,
         corpora,
     })
 }
@@ -248,6 +283,9 @@ fn run() -> Result<bool, String> {
     let mut message_forms: BTreeMap<String, (usize, String)> = BTreeMap::new();
     // Files Elixir parses that the parser reports as unsupported.
     let mut unparsed = Vec::new();
+    let recorded_warnings = read_warnings(&args.warnings, &recorded)?;
+    let mut ledger = Ledger::default();
+    let no_warnings = Term::list(Vec::new());
     for frame in &recorded {
         if let Some((corpus, _)) = frame.name.split_once('/') {
             *framed.entry(corpus.to_owned()).or_default() += 1;
@@ -293,7 +331,12 @@ fn run() -> Result<bool, String> {
             }
             continue;
         };
-        match string_to_quoted(&source, &frame.name, args.options) {
+        let (result, warnings) = string_to_quoted_with_warnings(&source, &frame.name, args.options);
+        if let Some(recorded) = &recorded_warnings {
+            let expected = recorded_for(recorded, &frame.name, &no_warnings);
+            ledger.record(&frame.name, expected, &warnings);
+        }
+        match result {
             Ok(actual) if frame.status == 0 && etf::encode(&actual) == frame.payload => {
                 matched.insert(frame.name.clone());
             }
@@ -492,6 +535,9 @@ fn run() -> Result<bool, String> {
         );
         ok = false;
     }
+    if recorded_warnings.is_some() {
+        ok &= check_warnings(&args.warnings, &ledger)?;
+    }
     if let Some(path) = &args.write_placed {
         let text: String = placed.iter().map(|name| format!("{name}\n")).collect();
         std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
@@ -516,6 +562,49 @@ fn run() -> Result<bool, String> {
         IDENTIFIER_UNICODE_VERSION,
         NFC_UNICODE_VERSION
     );
+    Ok(ok)
+}
+
+/// The oracle's warnings for each input, when the comparison is asked for.
+fn read_warnings(
+    args: &WarningArguments,
+    recorded: &[frames::Frame],
+) -> Result<Option<BTreeMap<String, Term>>, String> {
+    let Some(path) = &args.frames else {
+        return Ok(None);
+    };
+    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+    let names: Vec<&str> = recorded.iter().map(|frame| frame.name.as_str()).collect();
+    read_recorded(&bytes, &names).map(Some)
+}
+
+/// Reports the warnings comparison and whether it passes (src/warnings.rs).
+fn check_warnings(args: &WarningArguments, ledger: &Ledger) -> Result<bool, String> {
+    let listed = match &args.unwarned {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+            Some(
+                text.lines()
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            )
+        }
+        None => None,
+    };
+    let (ok, problems, summary) = ledger.verdict(listed.as_ref(), args.unwarned_at_most);
+    for problem in &problems {
+        eprintln!("{problem}");
+    }
+    println!("{summary}");
+    if let Some(path) = &args.write_unwarned {
+        let text: String = ledger
+            .missing
+            .iter()
+            .map(|name| format!("{name}\n"))
+            .collect();
+        std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
+    }
     Ok(ok)
 }
 

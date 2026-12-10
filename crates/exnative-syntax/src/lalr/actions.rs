@@ -9,8 +9,8 @@
 //! one arm per group of productions with the same action, matched without
 //! a wildcard, so a production without an action does not compile. Each
 //! arm does what its Erlang action does (`'$1'` is `a[0]`); the literal
-//! encoder is never set, so `handle_literal/2,3` returns the literal, and
-//! warnings are not reproduced.
+//! encoder is never set, so `handle_literal/2,3` returns the literal. The
+//! warnings its actions give are in `warn`.
 
 use super::build::{pair_of, triple, with_from_brackets};
 use super::messages;
@@ -184,9 +184,13 @@ impl Context {
                 let [list, eoe] = take(a);
                 self.annotate_eoe(&eoe, list)
             }
-            MatchedExpr1 | UnmatchedExpr1 | UnmatchedExpr2 | UnmatchedExpr3 | UnmatchedExpr4
-            | NoParensExpr1 => {
+            MatchedExpr1 | UnmatchedExpr1 | UnmatchedExpr2 | UnmatchedExpr3 | NoParensExpr1 => {
                 let [left, op] = take(a);
+                self.build_op_pair(left, op)?
+            }
+            UnmatchedExpr4 => {
+                let [left, op] = take(a);
+                self.warn_no_parens_after_do_op(&op);
                 self.build_op_pair(left, op)?
             }
             MatchedExpr2 | MatchedExpr3 | MatchedExpr4 | MatchedExpr5 | UnmatchedExpr5
@@ -229,7 +233,6 @@ impl Context {
             | MatchedOpExpr16
             | MatchedOpExpr17
             | MatchedOpExpr18
-            | MatchedOpExpr19
             | UnmatchedOpExpr1
             | UnmatchedOpExpr2
             | UnmatchedOpExpr3
@@ -265,16 +268,24 @@ impl Context {
             | NoParensOpExpr15
             | NoParensOpExpr16
             | NoParensOpExpr17
-            | NoParensOpExpr18
             | NoParensOpExpr19
             | StabOpEolAndExpr1
             | EmptyParen1
             | CallArgsNoParensKwExpr1
-            | CallArgsNoParensKwExpr2
             | MapClose1
             | MapClose2 => {
                 let [first, second] = take(a);
                 pair(first, second)
+            }
+            MatchedOpExpr19 | NoParensOpExpr18 => {
+                let [op, expr] = take(a);
+                self.warn_pipe(&op, &expr);
+                pair(op, expr)
+            }
+            CallArgsNoParensKwExpr2 => {
+                let [key, value] = take(a);
+                self.warn_nested_no_parens_keyword(&key, &value);
+                pair(key, value)
             }
             NoParensOneAmbigExpr1
             | NoParensOneAmbigExpr2
@@ -315,7 +326,16 @@ impl Context {
                 let [open, _, close] = take(a);
                 self.build_paren_stab(&open, Term::list(vec![]), &close)?
             }
-            AccessExpr8 => empty_block(self.parens_meta(&take::<1>(a)[0])),
+            KwCall2 => {
+                let [base, comma] = take(a);
+                self.warn_trailing_comma(&comma);
+                reverse(base)
+            }
+            AccessExpr8 => {
+                let [empty] = take(a);
+                self.warn_empty_paren(&empty);
+                empty_block(self.parens_meta(&empty))
+            }
             AccessExpr9 | AccessExpr10 => number_value(&take::<1>(a)[0]),
             AccessExpr11 | AccessExpr24 | AccessExpr25 | KwEol1 | KwEol2 | BlockItem2 => {
                 let token = a.into_iter().next().unwrap();
@@ -420,7 +440,11 @@ impl Context {
                 let guard = node(Term::atom("when"), self.meta_from_token(&when), args);
                 self.build_op_with_meta(Term::list(vec![guard]), op, meta)?
             }
-            StabOpEolAndExpr2 => pair(one(a), nil()),
+            StabOpEolAndExpr2 => {
+                let stab = one(a);
+                self.warn_empty_stab_clause(&stab);
+                pair(stab, nil())
+            }
             BlockItem1 => {
                 let [token, stab] = take(a);
                 pair(third(&token).clone(), self.build_stab(stab, vec![])?)
@@ -487,7 +511,6 @@ impl Context {
             | ContainerArgs1
             | ContainerArgs2
             | KwCall1
-            | KwCall2
             | KwData1
             | KwData2
             | ListArgs2

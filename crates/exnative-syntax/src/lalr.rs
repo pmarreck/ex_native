@@ -16,20 +16,25 @@ mod strings;
 #[allow(clippy::all, dead_code)]
 mod tables;
 mod terms;
+mod warn;
 
 use crate::errors::SyntaxError;
 pub(crate) use crate::parse::ParseError as Failure;
 use crate::parse::{Options, ParseError};
 use crate::term::Term;
+use crate::warnings::Warning;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use tables::{ACTIONS, Action, DEFAULTS, GOTOS, RULES, TERMINALS};
 use terms::{el, small};
 
-/// The options the grammar's actions read.
+/// The options the grammar's actions read, and the warnings they give.
 pub(crate) struct Context {
     columns: bool,
     token_metadata: bool,
+    /// The grammar's warnings, in the order its actions give them.
+    warnings: RefCell<Vec<Warning>>,
 }
 
 /// yecc's error where the tables have no action: "syntax error before: "
@@ -140,11 +145,17 @@ impl Context {
     }
 }
 
-/// Parses Elixir's tokens (`elixir_tokens`) into quoted expressions.
-pub(crate) fn parse(tokens: Vec<Term>, options: Options) -> Result<Term, ParseError> {
+/// Parses Elixir's tokens (`elixir_tokens`) into quoted expressions, with
+/// the grammar's warnings, which Elixir reports only when parsing succeeds.
+pub(crate) fn parse(
+    tokens: Vec<Term>,
+    options: Options,
+) -> Result<(Term, Vec<Warning>), ParseError> {
     let context = Context {
         columns: options.columns,
         token_metadata: options.token_metadata,
+        warnings: RefCell::default(),
     };
-    context.parse(tokens)
+    let tree = context.parse(tokens)?;
+    Ok((tree, context.warnings.into_inner()))
 }

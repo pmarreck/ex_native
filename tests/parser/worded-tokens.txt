@@ -169,6 +169,10 @@ tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
 tests/parser/cases/reject-capture-in-slash-struct-name.exs
 tests/parser/cases/reject-capture-of-a-float.exs
 tests/parser/cases/reject-capture-under-at-in-struct-name.exs
+tests/parser/cases/reject-character-backslash-carriage-return.exs
+tests/parser/cases/reject-character-carriage-return.exs
+tests/parser/cases/reject-character-hex-escape.exs
+tests/parser/cases/reject-character-unicode-escape.exs
 tests/parser/cases/reject-closer-after-interpolation.exs
 tests/parser/cases/reject-closer-closing-do.exs
 tests/parser/cases/reject-closer-closing-nothing.exs

@@ -106,10 +106,11 @@ uses the host's glibc loader and enables shared-library FFI.
 
 `./build` also writes `./bin/exn-parse`, ExNative's own Elixir parser on its
 own. It prints the tree the parser returns for a file, in Elixir's notation,
-or the syntax error it reports. With `--compare` it runs pinned Elixir's
+or the syntax error it reports, and the warnings Elixir's parser would give
+on stderr. With `--compare` it runs pinned Elixir's
 `Code.string_to_quoted/2` on the file too and reports whether the parser
-returns the same tree, or rejects the source with the same error, and
-otherwise the first difference. `--tokens` adds columns and token metadata,
+returns the same tree, or rejects the source with the same error, with the
+same warnings, and otherwise the first difference. `--tokens` adds columns and token metadata,
 as the compiler parses. The compiler itself still parses with pinned Elixir
 for now ([own frontend](docs/plan_context/native-frontend.md)).
 

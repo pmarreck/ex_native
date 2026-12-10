@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Checks exn-parse (crates/exnative-syntax/src/bin/parse.rs), the program
 # that lets anyone try ExNative's parser on a file of their own: it prints
-# the parser's tree or syntax error, and with --compare reports a match
-# with pinned Elixir in each option set, both for source both parse and for
-# source both reject with the same error. The parser agrees with Elixir on
+# the parser's tree or syntax error, and its warnings, and with --compare
+# reports a match with pinned Elixir in each option set, both for source
+# both parse and for source both reject with the same error, warnings
+# included. The parser agrees with Elixir on
 # every file at hand, so a stand-in Elixir that parses another file in place
 # of the one named produces each kind of disagreement, which must be
 # reported with status 1.
@@ -25,6 +26,8 @@ printf 'defmodule Greeter do\n  def hello(name), do: "Hello, #{name}"\nend\n' > 
 printf 'defmodule Other do\n  def hi, do: :hi\nend\n' > "$work/other.ex"
 printf 'defmodule Broken do\n  def oops(, do: 1\nend\n' > "$work/broken.ex"
 printf 'list = [1, 2\n' > "$work/unclosed.ex"
+printf 'f(a, b: 1,)\n' > "$work/warned.ex"
+printf 'f(a, b: 1)\n' > "$work/quiet.ex"
 
 # expect STATUS PATTERN ARGUMENT...: runs exn-parse with the arguments and
 # requires the exit status and a line of its output matching PATTERN.
@@ -46,6 +49,10 @@ expect 0 "matches $version \(plain options\): the same tree\$" --compare "$work/
 expect 0 "matches $version \(tokens options\): the same tree\$" --compare --tokens "$work/valid.ex"
 expect 0 "matches $version \(plain options\): both reject it with the same error: " --compare "$work/broken.ex"
 expect 0 "matches $version \(tokens options\): both reject it with the same error: " --compare --tokens "$work/unclosed.ex"
+# Warnings go to stderr with the file, line and column, and must be Elixir's.
+expect 0 '^warning: trailing commas are not allowed inside function/macro call arguments$' "$work/warned.ex"
+grep -Fxq "  $work/warned.ex:1:10" "$work/err" || fail 'a warning was printed without its place'
+expect 0 "matches $version \(plain options\): the same tree, and the same 1 warning\$" --compare "$work/warned.ex"
 
 # The stand-in receives exn-parse's arguments (-e SCRIPT -- FILE SET) and
 # has pinned Elixir parse STAND_IN in place of FILE.
@@ -67,6 +74,8 @@ disagree "$work/valid.ex" 'differs from .*: Elixir parses the source, the parser
     --compare --elixir "$work/stand-in" "$work/broken.ex"
 disagree "$work/unclosed.ex" 'differs from .*: both reject it, with different errors at another position$' \
     --compare --tokens --elixir "$work/stand-in" "$work/broken.ex"
+# The same tree in the plain options, but only the parser warns.
+disagree "$work/quiet.ex" '^  but not the same warnings$' --compare --elixir "$work/stand-in" "$work/warned.ex"
 
 # Help is status 0; failures of its own are status 2: no file, a missing
 # file, no Elixir.

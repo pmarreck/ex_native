@@ -131,17 +131,24 @@ What the frontend needs from the parser beyond the tree:
   keyword's value, and an operator followed by a call without
   parentheses after a `do` block). The tokenizer's are emitted once
   tokenizing succeeds, even when parsing then fails; the parser's only
-  when parsing succeeds. Our parser reproduces none of them
-  (`crates/exnative-syntax/src/lalr/actions.rs`), so taking its tree as
-  it stands would silently drop them from a user's diagnostics. The
-  oracle should record each input's warnings as Elixir collects them,
-  `{location, message}` pairs from `:elixir.string_to_tokens/5` and
-  `:elixir.tokens_to_quoted/3` (both exported), and the comparison
-  should require ours to be the same. A survey on 2026-12-10 found them
-  in only 16 of 1,632 corpus files, 13 kinds in all, so the enumerated
-  and derived inputs carry most of that comparison, ratcheted by files
-  and counts that must keep matching, as placed and worded errors were.
-  The frontend then emits them through Elixir's own
+  when parsing succeeds; the lint comes after the tokenizer's others.
+  Our parser reproduces them all: the tokenizer's in
+  `crates/exnative-syntax/src/lexer/warnings.rs` and the scanner, the
+  lint in `src/elixir_tokens/lint.rs`, over the tokens Elixir's parser
+  sees (an identifier before `do` is not compared), and the grammar's
+  in `src/lalr/warn.rs`, each where Elixir's code gives it, in Elixir's
+  order. The oracle records each input's warnings as Elixir collects
+  them, `{location, message}` pairs from the exported
+  `:elixir.string_to_tokens/5` and `:elixir.tokens_to_quoted/3` (the
+  steps of `Code.string_to_quoted/2`, so its trees are the same by
+  construction), with each message as a binary, whether Elixir built it
+  as a binary or a charlist. Every comparison, of the corpus and the
+  mutated, enumerated and derived inputs, requires the parser's
+  warnings to be Elixir's exactly (`src/warnings.rs`). A survey on
+  2026-12-10 found warnings in only 16 of 1,632 corpus files, so the
+  enumerated and derived inputs carry most of that comparison:
+  in each option set it covers 1,219,971 of the 8,638,292 enumerated and
+  derived inputs, besides 1,816 mutated inputs and 35 corpus files. The frontend will emit them through Elixir's own
   `:elixir.emit_warnings/3`, so they read as Elixir's do.
 - **Errors.** When source is rejected, the frontend must report what
   Elixir reports: a `SyntaxError`, `TokenMissingError` or
@@ -156,7 +163,8 @@ What the frontend needs from the parser beyond the tree:
 
 Proposed order:
 
-1. Reproduce and compare the parse warnings, as above.
+1. Reproduce and compare the parse warnings, as above (done
+   2026-12-10).
 2. Single files and `config/runtime.exs`: the compiler parses the file,
    writes the tree for the frontend, and the frontend decodes it in place
    of calling `Code.string_to_quoted!/2`, raising Elixir's exception from
