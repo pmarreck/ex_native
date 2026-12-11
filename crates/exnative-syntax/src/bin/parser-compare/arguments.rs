@@ -114,8 +114,16 @@ pub(crate) fn arguments() -> Result<Arguments, String> {
             columns: true,
             token_metadata: true,
         },
+        Some("columns") => Options {
+            columns: true,
+            token_metadata: false,
+        },
         Some("plain") => Options::default(),
-        other => return Err(format!("--set must be tokens or plain, got {other:?}")),
+        other => {
+            return Err(format!(
+                "--set must be tokens, columns or plain, got {other:?}"
+            ));
+        }
     };
     let frames = frames.ok_or("--frames is required")?;
     Ok(Arguments {

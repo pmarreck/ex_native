@@ -7710,10 +7710,11 @@
           phoenix=${phoenixAcceptance.dependencies} \
           snippets=${parserSnippets} \
           tests=${parserCorpusTests}
-        # Both option sets cover every file, and Elixir fails on exactly the
-        # files the repository expects it to.
+        # Every option set covers every file, and Elixir fails on exactly the
+        # files the repository expects it to, in each.
         jq -e '.files > 0 and ([.option_sets[] | .ok + .error == $files] | all)' \
           --argjson files "$(jq .files "$out/summary.json")" "$out/summary.json" > /dev/null
+        cmp "$out/tokens.errors" "$out/columns.errors"
         cmp "$out/tokens.errors" "$out/plain.errors"
         if ! cmp -s "$out/tokens.errors" ${./tests/parser/expected-errors.txt}; then
           diff -u ${./tests/parser/expected-errors.txt} "$out/tokens.errors" >&2 || true
@@ -7871,7 +7872,7 @@
       parserComparison = pkgs.runCommand "exnative-parser-comparison" {
         nativeBuildInputs = [ parserSyntax ];
       } ''
-        for set in tokens plain; do
+        for set in tokens columns plain; do
           parser-compare --frames ${parserOracle}/$set.frames --set "$set" \
             --matching ${./tests/parser}/matching-$set.txt --require-accepted \
             --placed ${./tests/parser}/placed-$set.txt --errors \
@@ -8050,7 +8051,7 @@
           done
         done
       '';
-      # The parser on every mutated file, in both option sets: a tree other
+      # The parser on every mutated file, in each option set: a tree other
       # than Elixir's, a tree where Elixir reports an error, or a file Elixir
       # parses that the parser reports as unsupported fails, and so do
       # warnings other than Elixir's.
@@ -8058,7 +8059,7 @@
         nativeBuildInputs = [ parserSyntax ];
       } ''
         for kind in lines chars; do for seed in 1 2 3 4 5 6 7 8 9 10; do run=$kind$seed
-          for set in tokens plain; do
+          for set in tokens columns plain; do
             parser-compare --frames ${parserMutationOracle}/$run/oracle/$set.frames \
               --warnings ${parserMutationOracle}/$run/oracle/$set.warnings \
               --set "$set" --require-accepted mutated=${parserMutationOracle}/$run/src \
@@ -8179,8 +8180,8 @@
       # token, than tests/parser/enumeration-worded.txt records, and fewer
       # inputs Elixir accepts, the only ones whose trees are compared, than
       # tests/parser/enumeration-accepted.txt records, and so do warnings
-      # other than Elixir's. Each file must name every run in both option
-      # sets and nothing else.
+      # other than Elixir's. Each file must name every run in each of the
+      # three option sets and nothing else.
       parserEnumeration = pkgs.runCommand "exnative-parser-enumeration" {
         nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
         LANG = "C.UTF-8";
@@ -8191,15 +8192,15 @@
         accepted=${./tests/parser/enumeration-accepted.txt}
         worded=${./tests/parser/enumeration-worded.txt}
         for file in "$floors" "$accepted" "$worded"; do
-          if test "$(grep -c . "$file")" != "$((2 * (''${#runs[@]} + ''${#derived[@]})))"; then
+          if test "$(grep -c . "$file")" != "$((3 * (''${#runs[@]} + ''${#derived[@]})))"; then
             echo "parser enumeration: $file must hold one floor per run and option set" >&2
             exit 1
           fi
         done
-        # Compares run "$1", recorded in "$2", in both option sets.
+        # Compares run "$1", recorded in "$2", in each option set.
         compare() {
           local run=$1 oracle=$2 set floor least words
-          for set in tokens plain; do
+          for set in tokens columns plain; do
             floor=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$floors")
             least=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$accepted")
             words=$(awk -v run="$run" -v set="$set" '$1 == run && $2 == set { print $3 }' "$worded")

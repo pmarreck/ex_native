@@ -24,8 +24,11 @@
 
 defmodule ParserOracle do
   # The options the current frontend parses with, and Elixir's defaults.
+  # columns alone is what Elixir's compiler parses project files with (its
+  # default parser_options), which the frontend's scheduler parses with too.
   @option_sets [
     {"tokens", [columns: true, token_metadata: true]},
+    {"columns", [columns: true]},
     {"plain", []}
   ]
 

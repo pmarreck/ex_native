@@ -153,6 +153,12 @@ What the frontend needs from the parser beyond the tree:
   derived inputs, besides 1,816 mutated inputs and 35 corpus files. The
   frontend emits them through Elixir's own `:elixir.emit_warnings/3`, so
   they read as Elixir's do.
+- **Option sets.** The frontend parses a single file with columns and
+  token metadata, but Elixir's compiler parses a project's files with
+  columns alone, its default `parser_options`, and so will the project
+  scheduler. Every comparison therefore runs in three option sets:
+  `tokens`, `columns` and `plain`. Columns alone matched on the whole
+  corpus when it was added (2026-12-10).
 - **Errors.** When source is rejected, the frontend must report what
   Elixir reports: a `SyntaxError`, `TokenMissingError` or
   `MismatchedDelimiterError` with its code snippet. Our parser already

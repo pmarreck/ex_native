@@ -664,6 +664,7 @@ frontend/native_helpers/task.ex
 frontend/native_helpers/time.ex
 frontend/native_helpers/unicode_error.ex
 frontend/original_macro_evidence.exs
+frontend/parser.exs
 frontend/project.exs
 frontend/reach.exs
 frontend/runtime_config.exs
@@ -1990,6 +1991,7 @@ tests/m2/fixtures/zero-big.ex
 tests/m2/fixtures/zero.ex
 tests/m2/math/fixture.ex
 tests/m2/math/oracle.exs
+tests/m2/math/size.ex
 tests/m2/values/collections.ex
 tests/m2/values/contracts.ex
 tests/m2/values/deep-maps.ex
@@ -2029,6 +2031,7 @@ tests/m3/map-dot.ex
 tests/m3/map-key-guard.ex
 tests/m3/map-size.ex
 tests/m3/maps.ex
+tests/m3/raising-calls.ex
 tests/m3/raw-catch.ex
 tests/m3/recursive-maps.ex
 tests/m3/source-frames.ex

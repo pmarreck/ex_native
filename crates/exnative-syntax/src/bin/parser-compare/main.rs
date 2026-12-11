@@ -1,12 +1,17 @@
 //! Compares ExNative's parser with pinned Elixir's recorded parser output.
 //!
-//!   parser-compare --frames FILE --set tokens|plain [--matching FILE]
+//!   parser-compare --frames FILE --set tokens|columns|plain [--matching FILE]
 //!                  [--write-matching FILE] [--placed FILE] [--write-placed FILE]
 //!                  [--placed-at-least N] [--accepted-at-least N] [--context N]
 //!                  [--list-unsupported] [--errors] [--messages] [--require-accepted]
 //!                  [--warnings FILE [--unwarned FILE] [--write-unwarned FILE]
 //!                   [--unwarned-at-most N]]
 //!                  NAME=DIR|NAME=FILE.bundle...
+//!
+//! The option sets are those of the oracle (tests/parser/oracle.exs):
+//! `tokens` (columns and token metadata, as the frontend parses single
+//! files), `columns` (columns alone, Elixir's default parser options, with
+//! which its compiler parses a project's files) and `plain` (neither).
 //!
 //! A corpus is a directory, or a bundle (a name ending in `.bundle`): one
 //! file of records as tests/parser/enumerate.exs writes them, each a u32
