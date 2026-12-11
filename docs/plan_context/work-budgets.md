@@ -267,3 +267,49 @@ of at least ten times its time (2 minutes, or 4 for the normalization
 batch), each with the report of its processes. Its controls are in
 [tests/m1/deadline.sh](../../tests/m1/deadline.sh). The rest keep their
 timeouts, which are backstops in effect.
+
+## The scripts' timeouts (audit, 2026-12-11)
+
+The audit above counted the calls written in `flake.nix`. The scripts
+the derivations and host checks run hold more, and two ran out under
+load while their commands were healthy: each build under wine in
+[check-windows-host.sh](../../tests/m1/check-windows-host.sh) at its
+120 s (2026-12-10), and the release build of the first program in the
+ARM64 SDK host check, compiled under qemu-user, at its 240 s
+(2026-12-11, load near 180). Each call was classed by how long its
+command takes:
+
+- Builds and slow starts now run under
+  [progress-limit.sh](../../tests/progress-limit.sh), with a backstop
+  of 20 minutes, an hour under qemu, or 10 minutes around programs that
+  only start: every command of the three SDK host checks
+  ([ARM64](../../tests/m1/sdk-arm64-host.sh),
+  [musl](../../tests/m1/sdk-host.sh) and the builds of
+  [GNU](../../tests/m1/sdk-gnu-host.sh)), of the deployment
+  [host check](../../tests/m1/host.sh), every command under wine in the
+  Windows check, and the release in the Phoenix
+  [release smoke](../../tests/phoenix/release-smoke.sh), whose wait for
+  its port now ends when the release does. Each host check prints its
+  commands' wall times at the end; the Windows check writes them to
+  `command-seconds.tsv` in its evidence. In a focused run the longest
+  were 63 s for a GNU build at a load of 145, 52 s for a musl build at
+  53, and 225 s for the ARM64 actor's release build at 23.
+- Two waits lost what they covered instead. The host check's 120 s for
+  a worker program's first line covered the build of the first
+  `exn run` of an actor program, which a plain run now does
+  beforehand. `wineserver -w` waits on the server's exit timer and its
+  own process does no work, which the idle limit would read as a hang,
+  so it keeps a plain backstop, raised from 45 s to 5 minutes.
+- The rest are many times their commands' time: m8's 30 s around runs
+  of the BEAM oracle (0.5 to 1.1 s at load 136), ten-minute backstops
+  around small programs (m0, m4, networking), 10 s for a loopback HTTP
+  reply, 20 s around the suite runner's stubbed `./test` and around runs
+  of the GNU SDK's built programs, and `pg_ctl`'s 30 s for a fresh
+  PostgreSQL cluster. The 600 s around the emulated ARM64 Windows guest
+  is in a check the suite does not build.
+
+The idle limit sees through the SDK checks' sandboxes: a control ran it
+around a bwrap sandbox with its own PID namespace, where an 8-second
+busy loop under a 3-second idle limit finished, and an idle `sleep` was
+stopped after 3 s with a report naming its bwrap and sleep processes,
+leaving nothing running.

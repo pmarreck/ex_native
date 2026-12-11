@@ -7,7 +7,17 @@ abi=${3:?Debian 12 runtime root}
 shared_source=${4:?ExNative FFI input}
 shared_libraries=${5:?FFI fixture directory}
 scratch=$(mktemp -d -t exnative-sdk-gnu-XXXXXXXX)
-trap 'rm -rf -- "$scratch"' EXIT
+cleanup() {
+    local status=$?
+    trap - EXIT
+    if [[ -s $scratch/build-seconds ]]; then
+        printf 'GNU SDK build wall times, in seconds:\n' >&2
+        cat -- "$scratch/build-seconds" >&2
+    fi
+    rm -rf -- "$scratch"
+    exit "$status"
+}
+trap cleanup EXIT
 
 mkdir -p "$scratch"/{bin,work}
 : > "$scratch/bin/busybox"
@@ -26,8 +36,23 @@ end
 ELIXIR
 
 sdk_path='/SDK with spaces'
+# A build runs under tests/progress-limit.sh instead of a deadline, as
+# release builds take minutes on a busy host: it ends after 60 s in which
+# it and every process it started used no CPU, or at a backstop of 20
+# minutes, either way with a report of its processes. Each build's wall
+# time is reported at the end, which shows the backstop's margin.
+# EXN_PROGRESS_LIMIT and EXN_CLI_HELPERS name tests/progress-limit.sh and
+# tests/cli-helpers.sh. A run of a built program keeps its deadline, which
+# is many times what the program takes.
 build() {
-    timeout 180s bwrap --unshare-all --die-with-parent --clearenv \
+    local start=$SECONDS status=0
+    build_limited "$@" || status=$?
+    printf '%s\t%s\n' "$((SECONDS - start))" "$1" >> "$scratch/build-seconds"
+    return "$status"
+}
+
+build_limited() {
+    bash "${EXN_PROGRESS_LIMIT:?}" "${EXN_CLI_HELPERS:?}" 60 20m bwrap --unshare-all --die-with-parent --clearenv \
         --ro-bind "$scratch/bin" /bin --ro-bind "$busybox" /bin/busybox \
         --ro-bind "$sdk" "$sdk_path" --bind "$scratch/work" /work \
         --ro-bind "$shared_source" /work/shared.ex \

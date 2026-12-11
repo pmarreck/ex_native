@@ -14,8 +14,25 @@ unset DISPLAY WAYLAND_DISPLAY WINEPATH
 mkdir -p "$HOME" "$out"
 install -d -m700 "$XDG_RUNTIME_DIR"
 
+# A command under wine (the compiler, its Elixir frontend on a Windows
+# BEAM, Rust's tools, a built program) starts slowly on a busy host, so it
+# gets the idle limit too, with a backstop of 10 minutes, and its wall time
+# goes to command-seconds.tsv in the evidence. The label keeps the last
+# component of each path, so the evidence names no store path (the
+# derivation allows no references).
+limited() {
+    local backstop=$1 start=$SECONDS status=0 label='' word
+    shift
+    for word in "$@"; do
+        label+="${word##*[\\/]} "
+    done
+    bash "${EXN_PROGRESS_LIMIT:?}" "${EXN_CLI_HELPERS:?}" 60 "$backstop" "$@" || status=$?
+    printf '%s\t%.120s\n' "$((SECONDS - start))" "${label//$'\n'/ }" >> "$out/command-seconds.tsv"
+    return "$status"
+}
+
 run_windows() {
-    timeout 45s wine "$@"
+    limited 10m wine "$@"
 }
 
 # A build under wine compiles the program's Rust, and for an actor program
@@ -53,7 +70,7 @@ audit_application() {
 }
 
 wine --version > "$out/wine.txt"
-timeout 45s wineboot --init
+limited 10m wineboot --init
 sdk="$WINEPREFIX/drive_c/Moved Windows SDK"
 win_sdk='C:\Moved Windows SDK'
 mkdir -p "$sdk"
@@ -182,9 +199,9 @@ if [[ $mode == sdk-actors ]]; then
         cat actor-build.stderr >&2
         exit 1
     fi
-    env -u ERL_FLAGS timeout 45s wine "$actor_exe" | tr -d '\r' > "$out/actor.default.stdout"
+    limited 10m env -u ERL_FLAGS wine "$actor_exe" | tr -d '\r' > "$out/actor.default.stdout"
     diff -u "$out/actor.beam.stdout" "$out/actor.default.stdout"
-    env -u ERL_FLAGS EXN_WORKER_THREADS=1 timeout 45s wine "$actor_exe" |
+    limited 10m env -u ERL_FLAGS EXN_WORKER_THREADS=1 wine "$actor_exe" |
         tr -d '\r' > "$out/actor.app.stdout"
     diff -u "$out/actor.beam.stdout" "$out/actor.app.stdout"
     worker_status=0
@@ -208,7 +225,7 @@ if [[ $mode == sdk-actors ]]; then
         cat tcp-build.stderr >&2
         exit 1
     fi
-    env -u ERL_FLAGS timeout 45s wine "$tcp_exe" | tr -d '\r' > "$out/tcp.app.stdout"
+    limited 10m env -u ERL_FLAGS wine "$tcp_exe" | tr -d '\r' > "$out/tcp.app.stdout"
     diff -u "$out/tcp.beam.stdout" "$out/tcp.app.stdout"
 
     audit_application 'Actor lifecycle.exe' actor
@@ -224,11 +241,14 @@ if [[ $mode == sdk-actors ]]; then
         cat udp-build.stderr >&2
         exit 1
     fi
-    env -u ERL_FLAGS timeout 45s wine "$udp_exe" | tr -d '\r' > "$out/udp.app.stdout"
+    limited 10m env -u ERL_FLAGS wine "$udp_exe" | tr -d '\r' > "$out/udp.app.stdout"
     diff -u "$out/udp.beam.stdout" "$out/udp.app.stdout"
     audit_application 'Passive UDP.exe' udp
     grep -Fx 'ws2_32.dll' "$out/udp.imports.txt"
 fi
 
 test ! -L "$host_drive"
-timeout 45s wineserver -w
+# wineserver -w waits for the server to exit, a few seconds after its last
+# client; its own process does no work, which the idle limit would read as
+# a hang, so a plain backstop many times that bounds it.
+timeout 5m wineserver -w

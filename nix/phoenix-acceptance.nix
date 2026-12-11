@@ -151,6 +151,8 @@ let
     EXN_TEST_ESBUILD_VERSION = pkgs.esbuild.version;
     EXN_TEST_TAILWIND_PATH = "${pkgs.tailwindcss_4}/bin/tailwindcss";
     EXN_TEST_TAILWIND_VERSION = pkgs.tailwindcss_4.version;
+    EXN_PROGRESS_LIMIT = ../tests/progress-limit.sh;
+    EXN_CLI_HELPERS = ../tests/cli-helpers.sh;
   } ''
     bash ${../tests/phoenix/beam.sh} ${source} ${dependencies} ${lexbor} "$out" \
       ${reference} ${../tests/phoenix/release-smoke.sh} ${../tests/phoenix/release-smoke.exs}

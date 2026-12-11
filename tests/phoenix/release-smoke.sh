@@ -35,14 +35,20 @@ export RELEASE_DISTRIBUTION=none
 export RELEASE_COOKIE=exnative_reference_test_only
 export EXN_PHOENIX_SMOKE=$smoke
 mkfifo "$work/stdin" || exit
-timeout 60s "$release/bin/exnative_phoenix" eval \
+# The release boots, migrates its database and starts its endpoint, which
+# takes long on a busy host, so it runs under tests/progress-limit.sh
+# instead of a deadline: it ends after 60 s in which it and every process
+# it started used no CPU, or at a backstop of 10 minutes, with a report of
+# its processes in server.log. The wait for its port ends when it does.
+# EXN_PROGRESS_LIMIT and EXN_CLI_HELPERS name tests/progress-limit.sh and
+# tests/cli-helpers.sh.
+bash "${EXN_PROGRESS_LIMIT:?}" "${EXN_CLI_HELPERS:?}" 60 10m "$release/bin/exnative_phoenix" eval \
     'Code.eval_file(System.fetch_env!("EXN_PHOENIX_SMOKE"))' \
     < "$work/stdin" > "$work/server.log" 2>&1 &
 server=$!
 exec {server_input}> "$work/stdin" || exit
-deadline=$((SECONDS + 45))
 port=
-while [[ $SECONDS -lt $deadline ]]; do
+while :; do
     port=$(sed -n 's/^EXN_PHOENIX_READY \([0-9][0-9]*\)$/\1/p' "$work/server.log")
     [[ -z $port ]] || break
     kill -0 "$server" 2>/dev/null || fail 'server exited before readiness'

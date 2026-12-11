@@ -6611,6 +6611,7 @@
         name = "exnative-sdk-linux-amd64-host-check";
         runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.wasmtime ];
         text = ''
+          export EXN_PROGRESS_LIMIT=${./tests/progress-limit.sh} EXN_CLI_HELPERS=${./tests/cli-helpers.sh}
           exec bash ${./tests/m1/sdk-host.sh} ${sdkLinuxAmd64} ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkHostFixtures}
         '';
       };
@@ -6618,6 +6619,7 @@
         name = "exnative-sdk-linux-amd64-gnu-host-check";
         runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.coreutils pkgs.diffutils pkgs.gnugrep pkgs.gnused ];
         text = ''
+          export EXN_PROGRESS_LIMIT=${./tests/progress-limit.sh} EXN_CLI_HELPERS=${./tests/cli-helpers.sh}
           exec bash ${./tests/m1/sdk-gnu-host.sh} ${sdkLinuxAmd64} \
             ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkGnu.runtimeRoot} \
             ${./tests/ffi/shared.ex} ${sharedLibraries}
@@ -6712,6 +6714,7 @@
         name = "exnative-sdk-linux-arm64-host-check";
         runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.coreutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.gnused ];
         text = ''
+          export EXN_PROGRESS_LIMIT=${./tests/progress-limit.sh} EXN_CLI_HELPERS=${./tests/cli-helpers.sh}
           exec bash ${./tests/m1/sdk-arm64-host.sh} ${sdkLinuxArm64} \
             ${pkgs.pkgsStatic.qemu-user}/bin/qemu-aarch64 ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkLinuxArm64Fixtures} "$@"
         '';
@@ -9073,6 +9076,7 @@
         name = "exnative-host-check";
         runtimeInputs = [ pkgs.jq pkgs.gnutar pkgs.bubblewrap pkgs.binutils pkgs.wasmtime elixir beam.erlang ];
         text = ''
+          export EXN_PROGRESS_LIMIT=${./tests/progress-limit.sh} EXN_CLI_HELPERS=${./tests/cli-helpers.sh}
           exec bash ${./tests/m1/host.sh} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures} \
             ${./tests/ffi/shared.ex} ${sharedLibraries} ${./examples/actor-lifecycle.ex} \
             ${gnuLoader} "${gnuLibraryPath}"

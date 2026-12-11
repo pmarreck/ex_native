@@ -8,6 +8,10 @@ scratch=$(mktemp -d -t exnative-sdk-XXXXXXXX) || exit
 cleanup() {
     local status=$?
     trap - EXIT
+    if [[ -s $scratch/command-seconds ]]; then
+        printf 'SDK command wall times, in seconds:\n' >&2
+        cat -- "$scratch/command-seconds" >&2
+    fi
     if ! rm -rf -- "$scratch"; then
         printf 'ExNative SDK scratch cleanup failed: %s\n' "$scratch" >&2
         exit 1
@@ -27,8 +31,22 @@ mkdir -p -- "$scratch"/{bin,work} || exit
     [[ $applet == busybox ]] || ln -s -- busybox "$scratch/bin/$applet" || exit
 done || exit
 
+# Every command runs under tests/progress-limit.sh instead of a deadline:
+# the SDK's compiler builds release and actor programs here, which takes
+# minutes on a busy host. A command ends after 60 s in which it and every
+# process it started used no CPU, or at a backstop of 20 minutes, either
+# way with a report of its processes. Each command's wall time is reported
+# at the end, which shows the backstop's margin. EXN_PROGRESS_LIMIT and
+# EXN_CLI_HELPERS name tests/progress-limit.sh and tests/cli-helpers.sh.
 inside() {
-    timeout 180s bwrap --unshare-all --die-with-parent --clearenv \
+    local start=$SECONDS status=0 label=$*
+    inside_limited "$@" || status=$?
+    printf '%s\t%s\n' "$((SECONDS - start))" "${label//$'\n'/ }" >> "$scratch/command-seconds" || exit
+    return "$status"
+}
+
+inside_limited() {
+    bash "${EXN_PROGRESS_LIMIT:?}" "${EXN_CLI_HELPERS:?}" 60 20m bwrap --unshare-all --die-with-parent --clearenv \
         --ro-bind "$scratch/bin" /bin --ro-bind "$busybox" /bin/busybox \
         --ro-bind "$sdk" '/portable SDK' --ro-bind "$fixtures" /fixtures \
         --bind "$scratch/work" /work --chdir /work --dev /dev --proc /proc \

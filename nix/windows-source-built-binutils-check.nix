@@ -22,5 +22,5 @@ pkgs.runCommand "exnative-mswin-amd64-source-built-binutils-check" {
   run_windows "''${win_ld%ld.exe}dlltool.exe" --version |
     tr -d '\r' > "$out/dlltool.txt"
   grep -E '^GNU .*dlltool.*2\.44$' "$out/dlltool.txt"
-  timeout 45s wineserver -w
+  timeout 5m wineserver -w
 ''

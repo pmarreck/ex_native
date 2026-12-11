@@ -8,12 +8,23 @@ fail() {
 
 if [[ ${1-} != --isolated ]]; then
     scratch=$(mktemp -d -t exnative-build-check-XXXXXXXX) || exit
-    trap 'rm -rf -- "$scratch"' EXIT
+    cleanup() {
+        local status=$?
+        trap - EXIT
+        if [[ -s $scratch/command-seconds ]]; then
+            printf 'Host check command wall times, in seconds:\n' >&2
+            cat -- "$scratch/command-seconds" >&2
+        fi
+        rm -rf -- "$scratch"
+        exit "$status"
+    }
+    trap cleanup EXIT
     mkdir -m 700 -- "$scratch"/{bin,work,tmp,home,config,data,state,cache,runtime} || exit
     env -i -C "$scratch/work" PATH="$scratch/bin:$PATH" LANG=C.UTF-8 ERL_FLAGS='+S 2:2' \
         TMPDIR="$scratch/tmp" HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" \
         XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" \
         XDG_CACHE_HOME="$scratch/cache" XDG_RUNTIME_DIR="$scratch/runtime" \
+        EXN_PROGRESS_LIMIT="${EXN_PROGRESS_LIMIT:?}" EXN_CLI_HELPERS="${EXN_CLI_HELPERS:?}" \
         bash "$(realpath "$0")" --isolated "$scratch" "$@"
     exit $?
 fi
@@ -32,10 +43,20 @@ stdout=$scratch/stdout
 stderr=$scratch/stderr
 expected=$scratch/expected
 
+# A command runs under tests/progress-limit.sh instead of a deadline: many
+# build release and actor programs, which takes minutes on a busy host. It
+# ends after 60 s in which it and every process it started used no CPU, or
+# at a backstop of 20 minutes, either way with a report of its processes.
+# Each command's wall time is reported at the end, which shows the
+# backstop's margin. EXN_PROGRESS_LIMIT and EXN_CLI_HELPERS name
+# tests/progress-limit.sh and tests/cli-helpers.sh.
 run() {
-    local want=$1 status=0
+    local want=$1 status=0 start=$SECONDS label
     shift
-    timeout 120s "$@" >"$stdout" 2>"$stderr" || status=$?
+    label=$*
+    bash "${EXN_PROGRESS_LIMIT:?}" "${EXN_CLI_HELPERS:?}" 60 20m "$@" >"$stdout" 2>"$stderr" || status=$?
+    printf '%s\t%s\n' "$((SECONDS - start))" "${label//$'\n'/ }" >> "$scratch/command-seconds" ||
+        fail 'could not record a wall time'
     if [[ $status != "$want" ]]; then
         cat "$stdout" "$stderr" >&2
         fail "expected exit $want, got $status from $*"
@@ -69,6 +90,8 @@ isolated() {
     [[ ! -s $stderr ]] || fail "stderr from isolated $2"
 }
 
+# Starts a program that is built already (a run's executable is cached
+# first), so its deadline for the first line is many times its start.
 application_threads() {
     local wanted=$1 wrapper=$2
     shift 2
@@ -276,6 +299,10 @@ application_threads 4 no env -u ERL_FLAGS "${direct[@]}"
 application_threads 3 no env -u ERL_FLAGS TOKIO_WORKER_THREADS=2 "${direct[@]}"
 application_threads 5 no env 'ERL_FLAGS=+S "7:4" -extra +S 1' TOKIO_WORKER_THREADS=2 "${direct[@]}"
 application_threads 6 no env ERL_FLAGS='+S 7:4' TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 "${direct[@]}"
+# Build and cache the run's executable under run's limits, so that the same
+# run below, which waits for the program's first line, builds nothing.
+run 0 env TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 exn run "${worker_args[@]}" -- --workers 42
+output $'--workers|42\n'
 application_threads 6 yes env TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 \
     "$compiler" run "${worker_args[@]}" -- --workers 42
 cached=$binary

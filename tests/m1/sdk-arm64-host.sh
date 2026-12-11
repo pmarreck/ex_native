@@ -11,6 +11,10 @@ mode=${5:-profiles}
 scratch=$(mktemp -d -t exnative-arm64-sdk-XXXXXXXX)
 cleanup() {
     local status=$?
+    if [[ -s $scratch/command-seconds ]]; then
+        printf 'ARM64 SDK command wall times, in seconds:\n' >&2
+        cat -- "$scratch/command-seconds" >&2
+    fi
     if (( status == 0 )); then
         rm -rf -- "$scratch"
     else
@@ -69,8 +73,25 @@ done < <(find "$sdk/lib/exnative/erlang" -type f -name '.*.elf' -print0)
 printf '#!/bin/sh\nexec %s "%s/bin/exn" "$@"\n' "$runner" "$mount" >"$scratch/exn-parser"
 chmod +x "$scratch/exn-parser"
 
+# Every command runs under tests/progress-limit.sh instead of a deadline:
+# the SDK's compiler, and the Rust and Erlang tools it starts, run under
+# qemu-user here, and at a load average near 180 a healthy release build
+# ran out the 240 s it had. A command ends after 60 s in which it and every
+# process it started used no CPU, or at a backstop of an hour (the actor's
+# release build took 225 s at a load of 23), either way with a report of
+# its processes. Each command's wall time is reported
+# at the end, which shows the backstop's margin. EXN_PROGRESS_LIMIT and
+# EXN_CLI_HELPERS name tests/progress-limit.sh and tests/cli-helpers.sh.
 inside() {
-    timeout "${probe_timeout:-240s}" bwrap --unshare-all --die-with-parent --clearenv --tmpfs / \
+    local start=$SECONDS status=0 label=$*
+    label=${label#"$runner "}
+    inside_limited "$@" || status=$?
+    printf '%s\t%s\n' "$((SECONDS - start))" "${label//$'\n'/ }" >> "$scratch/command-seconds"
+    return "$status"
+}
+
+inside_limited() {
+    bash "${EXN_PROGRESS_LIMIT:?}" "${EXN_CLI_HELPERS:?}" 60 60m bwrap --unshare-all --die-with-parent --clearenv --tmpfs / \
         --ro-bind "$scratch/bin" /bin --ro-bind "$busybox" /bin/busybox \
         --ro-bind "$sdk" "$mount" "${launchers[@]}" --ro-bind "$fixtures" /fixtures \
         --ro-bind "$qemu" "$runner" --ro-bind "$scratch/exn-parser" /test/exn-parser \
@@ -108,8 +129,7 @@ static_elf() {
 
 build_actor() {
     printf '%s\n' 'Building and running the offline actor example'
-    # Optimized Tokio and application codegen take longer under QEMU.
-    probe_timeout=420s inside "$runner" "$exn" build /fixtures/actor.ex --actor --release --workers 1 --out actor
+    inside "$runner" "$exn" build /fixtures/actor.ex --actor --release --workers 1 --out actor
     static_elf "$scratch/work/actor"
     expect $'worker ready\nhellohello\nworker stopped\n' "$runner" ./actor
 }
