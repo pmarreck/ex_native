@@ -2309,6 +2309,7 @@ tests/parser/cases/warn-grammar.exs
 tests/parser/cases/warn-outdented-heredocs.exs
 tests/parser/cases/warn-quotes.exs
 tests/parser/cases/warn-tripled-operators.exs
+tests/parser/cases/warn-uppercase-sigil-escapes.exs
 tests/parser/cases/when-keywords-beside-do-blocks.exs
 tests/parser/cases/when-keywords-in-first-argument.exs
 tests/parser/cases/whole-guard-after-parenthesized-head.exs
