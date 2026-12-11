@@ -6,6 +6,7 @@ shared_files = [
   "default_macro_origins.exs",
   "original_macro_evidence.exs",
   "static_map_paths.exs",
+  "parser.exs",
   "capture.exs",
   "bindings.exs",
   "closures.exs",

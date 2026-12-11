@@ -248,12 +248,10 @@
         root = ./.;
         fileset = pkgs.lib.fileset.unions [
           ./Cargo.toml ./Cargo.lock ./frontend/native_helpers/list_to_string_argument.txt
-          # The parser's workspaces, the parser and the generator of its
-          # tables, join once the compiler depends on them.
-          (pkgs.lib.fileset.difference ./crates (pkgs.lib.fileset.unions [
-            (pkgs.lib.fileset.maybeMissing ./crates/exnative-syntax)
-            (pkgs.lib.fileset.maybeMissing ./crates/exnative-lalr)
-          ]))
+          # The compiler links the parser (crates/exnative-syntax), with
+          # which the frontend parses (`exn parsed`); the generator of the
+          # parser's tables stays a workspace of its own.
+          (pkgs.lib.fileset.difference ./crates (pkgs.lib.fileset.maybeMissing ./crates/exnative-lalr))
         ];
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
@@ -6747,6 +6745,11 @@
         jq '.native |= {triple: "aarch64-unknown-linux-musl", rustflags}' \
           ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
         readelf -h sdk/bin/exn | grep -Eq 'Machine:[[:space:]]+AArch64'
+        # The frontend parses with the compiler (`exn parsed`), which only the
+        # emulator runs here.
+        printf '#!%s\nexec qemu-aarch64 %s "$@"\n' "$(command -v bash)" "$PWD/sdk/bin/exn" > exn-parser
+        chmod +x exn-parser
+        export EXN_PARSER="$PWD/exn-parser"
         qemu-aarch64 sdk/bin/exn --about | grep -F 'PF=linux-arm64 VARIANT=musl'
         qemu-aarch64 sdk/bin/exn version --verbose | grep -F 'aarch64-unknown-linux-musl'
         qemu-aarch64 sdk/bin/exn check ${./tests/m1/cross-target.ex} --native
@@ -6839,6 +6842,16 @@
       applicationPaths = name: apps: pkgs.writeText "exnative-${name}-applications.json" (builtins.toJSON (builtins.mapAttrs
         (_: app: { executable = "${app}"; evidence = "${app.evidence}"; })
         apps));
+      # The frontend parses with the compiler's parser (frontend/parser.exs).
+      frontendParser = pkgs.runCommand "exnative-frontend-parser-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        export HOME="$TMPDIR"
+        bash ${./tests/parser/frontend-parse.sh} ${compiler}/bin/exn ${./frontend} \
+          ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} | tee "$out"
+      '';
       m1 = pkgs.runCommand "exnative-m1-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         ERL_FLAGS = "+S 2:2";
@@ -9230,7 +9243,7 @@
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserTables upstreamNotices;
-        inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
+        inherit frontendParser m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
         windowsSdk = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;

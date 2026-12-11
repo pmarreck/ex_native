@@ -1,18 +1,20 @@
 Code.require_file("default_macro_origins.exs", __DIR__)
 Code.require_file("original_macro_evidence.exs", __DIR__)
 Code.require_file("static_map_paths.exs", __DIR__)
+Code.require_file("parser.exs", __DIR__)
 
 defmodule ExNative.Frontend.Capture do
   @moduledoc """
   M0 capture of original tokens and compiler-expanded Elixir definitions.
   """
   alias ExNative.Frontend.OriginalMacroEvidence
+  alias ExNative.Frontend.Parser
 
   def compile(source, file) when is_binary(source) and is_binary(file) do
     {result, diagnostics} =
       Code.with_diagnostics(fn ->
         try do
-          quoted = Code.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
+          quoted = Parser.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
           {quoted, tagged} = entry_annotations(quoted, file)
           {compilation, entry} = split_script_entry(quoted, file)
           {modules, trace} =

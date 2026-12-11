@@ -1,6 +1,9 @@
+Code.require_file("parser.exs", __DIR__)
+
 defmodule ExNative.Frontend.RuntimeConfig do
   @moduledoc false
   alias ExNative.Frontend.OriginalMacroEvidence
+  alias ExNative.Frontend.Parser
   # Builds a module that evaluates config/runtime.exs natively before the
   # entry runs, as `mix run` does before running a project.
   #
@@ -31,7 +34,7 @@ defmodule ExNative.Frontend.RuntimeConfig do
   # Return the compiled loader and the stock macro events attributed to its definitions.
   def build(path, applications) do
     source = File.read!(path)
-    body = Code.string_to_quoted!(source, file: path)
+    body = Parser.string_to_quoted!(source, file: path)
 
     with {:ok, body, keys} <- rewrite(body) do
       keys = keys |> Enum.uniq() |> Enum.filter(fn {app, _key} -> app in applications end)

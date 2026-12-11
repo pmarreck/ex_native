@@ -90,11 +90,14 @@ defmodule ExNative.Frontend.OriginalMacroEvidence do
     end
   end
 
+  # The project's compiler parsed the file and reported its warnings; this
+  # parse only attributes the macro calls the trace saw, so it emits none.
   def from_project(evidence, module, beam, file) when is_binary(file) do
     with %{beam: fingerprint} <- Map.get(evidence, module),
          true <- fingerprint == digest(beam),
          {:ok, source} <- File.read(file),
-         {:ok, ast} <- Code.string_to_quoted(source, columns: true, token_metadata: true) do
+         {:ok, ast} <-
+           Code.string_to_quoted(source, columns: true, token_metadata: true, emit_warnings: false) do
       definitions(evidence, module, beam, ast, file)
     else
       _ -> :unmeasured

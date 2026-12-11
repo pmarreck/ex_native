@@ -61,11 +61,20 @@ while IFS= read -r -d '' payload; do
     launchers+=(--ro-bind "$shims" "$mount/$relative")
 done < <(find "$sdk/lib/exnative/erlang" -type f -name '.*.elf' -print0)
 
+# The frontend runs the compiler's parser as a program, EXN_PARSER, which
+# the compiler sets to itself when it is unset. Here the compiler runs under
+# qemu-user, and the kernel cannot start its ARM64 executable directly, so
+# EXN_PARSER names a launcher that runs it the same way (on an ARM64 host
+# the SDK needs none).
+printf '#!/bin/sh\nexec %s "%s/bin/exn" "$@"\n' "$runner" "$mount" >"$scratch/exn-parser"
+chmod +x "$scratch/exn-parser"
+
 inside() {
     timeout "${probe_timeout:-240s}" bwrap --unshare-all --die-with-parent --clearenv --tmpfs / \
         --ro-bind "$scratch/bin" /bin --ro-bind "$busybox" /bin/busybox \
         --ro-bind "$sdk" "$mount" "${launchers[@]}" --ro-bind "$fixtures" /fixtures \
-        --ro-bind "$qemu" "$runner" --bind "$scratch/work" /work --chdir /work \
+        --ro-bind "$qemu" "$runner" --ro-bind "$scratch/exn-parser" /test/exn-parser \
+        --setenv EXN_PARSER /test/exn-parser --bind "$scratch/work" /work --chdir /work \
         --dev /dev --proc /proc --tmpfs /tmp --dir /home \
         --setenv HOME /home --setenv PATH /bin --setenv TMPDIR /tmp \
         --setenv LANG C.UTF-8 --setenv ERL_FLAGS '+S 2:2 +SDcpu 1 +SDio 1' \

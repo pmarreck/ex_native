@@ -29,6 +29,7 @@ mod list {
     include!("runtime/list.rs");
 }
 mod numeric;
+mod parsed;
 mod runtime_alternatives;
 mod shapes;
 #[cfg(test)]
@@ -160,6 +161,9 @@ fn main() -> ExitCode {
     let mut args: Vec<_> = env::args_os().skip(1).collect();
     if args.first().is_some_and(|command| command == "adapted") {
         return adapted(args.get(1));
+    }
+    if args.first().is_some_and(|command| command == "parsed") {
+        return parsed::run(&args[1..]);
     }
     let application = args
         .iter()
@@ -920,7 +924,13 @@ fn capture(
     if let Some(path) = &frontend_work {
         command.env(work_report::FRONTEND_WORK, path);
     }
-    command.env("EXN_ADAPTER_QUERY", env::current_exe().map_err(internal)?);
+    let compiler = env::current_exe().map_err(internal)?;
+    // The frontend parses with this compiler's parser (`exn parsed`), or
+    // with the program EXN_PARSER names when it is set: a compiler run under
+    // an emulator needs one that runs it the same way.
+    let parser = env::var_os("EXN_PARSER").unwrap_or_else(|| compiler.clone().into_os_string());
+    command.env("EXN_PARSER", parser);
+    command.env("EXN_ADAPTER_QUERY", compiler);
     command.env(
         "EXN_ADAPTER_TARGET",
         if target == Target::Native {

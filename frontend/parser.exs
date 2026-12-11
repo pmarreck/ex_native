@@ -1,0 +1,76 @@
+defmodule ExNative.Frontend.Parser do
+  @moduledoc """
+  The frontend's parse of Elixir source, in place of `Code.string_to_quoted!/2`.
+
+  The compiler names itself in `EXN_PARSER`, and the frontend parses with
+  ExNative's own parser through it (`exn parsed`,
+  crates/exnative-cli/src/parsed.rs): the same tree, the same warnings,
+  emitted through Elixir's `:elixir.emit_warnings/3`, and for rejected
+  source the same exception, raised through `:elixir_errors.parse_error/5`
+  from the parser's `{meta, message, token}`, as `Code.string_to_quoted!/2`
+  gives. Source the parser does not handle yet is reported as unsupported,
+  never parsed some other way.
+
+  Only a frontend run without the compiler, as some test harnesses run it,
+  has no `EXN_PARSER` and parses with Elixir's parser.
+  """
+
+  @doc """
+  The quoted form of `source`, as `Code.string_to_quoted!(source, options)`
+  gives it. The options are the ones the frontend uses: `:file`, and
+  `columns: true, token_metadata: true` together or neither.
+  """
+  def string_to_quoted!(source, options) when is_binary(source) do
+    tokens? = Keyword.get(options, :columns, false)
+
+    if Keyword.get(options, :token_metadata, false) != tokens? or
+         Keyword.keys(options) -- [:file, :columns, :token_metadata] != [] do
+      raise ArgumentError, "unsupported parser options #{inspect(options)}"
+    end
+
+    case System.get_env("EXN_PARSER") do
+      nil -> Code.string_to_quoted!(source, options)
+      parser -> parse(parser, source, Keyword.get(options, :file, "nofile"), tokens?, options)
+    end
+  end
+
+  defp parse(parser, source, file, tokens?, options) do
+    # As in Code.string_to_quoted!/2, which raises here for bytes that are
+    # not UTF-8; the error snippet reads the source as this charlist.
+    chars = to_charlist(source)
+    {status, value, warnings} = parsed(parser, source, tokens?)
+    :elixir.emit_warnings(warnings, file, options)
+
+    case {status, value} do
+      {:ok, quoted} ->
+        quoted
+
+      {:error, {meta, message, token}} ->
+        :elixir_errors.parse_error(meta, file, message, token, {chars, 1, 1, 0})
+
+      {:unsupported, reason} ->
+        raise ArgumentError, "unsupported source for ExNative's parser: #{reason}"
+    end
+  end
+
+  # The parser writes its term to a file, which arrives whole on every
+  # host (see crates/exnative-cli/src/parsed.rs for a pipe that did not).
+  defp parsed(parser, source, tokens?) do
+    name = "exnative-parse-#{System.pid()}-#{System.unique_integer([:positive])}"
+    path = Path.join(System.tmp_dir!(), name <> ".ex")
+    out = Path.join(System.tmp_dir!(), name <> ".etf")
+    File.write!(path, source, [:exclusive, :raw])
+
+    try do
+      arguments = if tokens?, do: ["parsed", "--tokens", path, out], else: ["parsed", path, out]
+
+      case System.cmd(parser, arguments) do
+        {_, 0} -> :erlang.binary_to_term(File.read!(out))
+        {_, status} -> raise "#{parser} parsed exited with #{status}"
+      end
+    after
+      File.rm(path)
+      File.rm(out)
+    end
+  end
+end

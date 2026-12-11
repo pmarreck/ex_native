@@ -28,10 +28,15 @@ dependencies = [
 name = "exnative"
 version = "0.1.0"
 dependencies = [
+ "exnative-syntax",
  "serde",
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "exnative-syntax"
+version = "0.1.0"
 
 [[package]]
 name = "fastrand"

@@ -95,20 +95,19 @@ it.
 ## Parsing with our parser in the frontend
 
 Until the expander exists, our parser can still take over parsing: the
-frontend would hand its tree to Elixir's compiler in place of the tree
-from Elixir's parser. Every build and check would then exercise the
-parser, not just the corpus. The current frontend parses at four
-places:
+frontend hands its tree to Elixir's compiler in place of the tree from
+Elixir's parser, so that every build and check exercises the parser, not
+just the corpus. The frontend parses at four places:
 
-- `Capture.compile` (`frontend/capture.exs`), for a single file:
-  `Code.string_to_quoted!/2` with columns and token metadata, then
-  `Code.compile_quoted/2`;
+- `Capture.compile` (`frontend/capture.exs`), for a single file, with
+  columns and token metadata, then `Code.compile_quoted/2` (our parser
+  since 2026-12-10, step 2 below);
 - `OriginalMacroEvidence.from_project`
   (`frontend/original_macro_evidence.exs`), which parses each project
   file again, with columns and token metadata, to attribute the macro
   calls the compiler traced to the definitions as written;
 - `frontend/runtime_config.exs`, for a project's `config/runtime.exs`,
-  in the plain option set;
+  in the plain option set (our parser since 2026-12-10);
 - a Mix project's own files, which Mix compiles through
   `Kernel.ParallelCompiler`. Its workers call `:elixir_compiler.file/2`,
   which reads the file and runs Elixir's parser itself, with no option
@@ -122,9 +121,12 @@ What the frontend needs from the parser beyond the tree:
 - **Warnings.** `:elixir.string_to_quoted/5` emits the tokenizer's
   warnings (18 sites in `elixir_tokenizer.erl`: needless quotes around
   atoms, keywords and calls, single quotes around charlists, atoms,
-  keywords and calls, the deprecated operators `^^^`, `<|>` and `~~~`,
-  and needless escapes after `?`, plus the Unicode lint of mixed scripts
-  and confusable identifiers) and the parser's seven kinds (trailing
+  keywords, calls and heredocs, the deprecated operators `^^^`, `<|>` and
+  `~~~`, character literals of control characters or with needless
+  escapes, a name ending in `!` or `?` before `=`, the atom `::` written
+  `:::`, `&&&`, `|||`, `^^^`, `+++` or `---` before its own character,
+  and a heredoc line indented less than its closing delimiter, plus the
+  Unicode lint of confusable identifiers) and the parser's seven kinds (trailing
   commas in call arguments, pipes into calls without parentheses,
   `not expr1 in expr2` and `!expr1 in expr2`, empty parentheses, a stab
   clause with nothing after `->`, a call without parentheses as a
@@ -148,8 +150,9 @@ What the frontend needs from the parser beyond the tree:
   2026-12-10 found warnings in only 16 of 1,632 corpus files, so the
   enumerated and derived inputs carry most of that comparison:
   in each option set it covers 1,219,971 of the 8,638,292 enumerated and
-  derived inputs, besides 1,816 mutated inputs and 35 corpus files. The frontend will emit them through Elixir's own
-  `:elixir.emit_warnings/3`, so they read as Elixir's do.
+  derived inputs, besides 1,816 mutated inputs and 35 corpus files. The
+  frontend emits them through Elixir's own `:elixir.emit_warnings/3`, so
+  they read as Elixir's do.
 - **Errors.** When source is rejected, the frontend must report what
   Elixir reports: a `SyntaxError`, `TokenMissingError` or
   `MismatchedDelimiterError` with its code snippet. Our parser already
@@ -165,12 +168,32 @@ Proposed order:
 
 1. Reproduce and compare the parse warnings, as above (done
    2026-12-10).
-2. Single files and `config/runtime.exs`: the compiler parses the file,
-   writes the tree for the frontend, and the frontend decodes it in place
-   of calling `Code.string_to_quoted!/2`, raising Elixir's exception from
-   our error. The compiler then depends on the parser crate, so a parser
-   change rebuilds the compiler and every check: the cost the separate
-   workspace avoids today, unavoidable from this step on.
+2. Single files and `config/runtime.exs` (done 2026-12-10): the compiler
+   links the parser and names itself to the frontend in `EXN_PARSER`; the
+   frontend's `ExNative.Frontend.Parser` (`frontend/parser.exs`) runs
+   `exn parsed` (`crates/exnative-cli/src/parsed.rs`) on the source and
+   decodes the tree, the error or a refusal, with the warnings, in place of
+   calling `Code.string_to_quoted!/2`. It emits the warnings through
+   `:elixir.emit_warnings/3`, raises Elixir's exception from our error
+   through `:elixir_errors.parse_error/5`, and reports source the parser
+   does not handle as unsupported, never parsing it some other way. The
+   term comes back in a file: under wine a Windows pipe delivered only its
+   first 932 of 3,195 bytes, with exit status 0. A compiler run under an
+   emulator, as the Linux arm64 check runs it, is told in `EXN_PARSER`
+   which program runs it the same way; the compiler sets `EXN_PARSER` to
+   itself only when it is unset. A
+   process per parse costs milliseconds; the frontend asks for it, rather
+   than the compiler parsing ahead, so that the project scheduler of step 3
+   can ask for each file the same way. A frontend run without the compiler,
+   as some test harnesses run it, has no `EXN_PARSER` and parses with
+   Elixir's parser. A parser change now rebuilds the compiler and every
+   check. Before the switch, the parser matched Elixir on all 1,102 of the
+   project's own Elixir files (its test fixtures, examples and frontend),
+   trees, errors and warnings, in both option sets, so no check changed;
+   `tests/parser/frontend-parse.sh` checks the path itself. One kind of
+   input that Elixir accepts is declined: a Prepend character (such as
+   U+0600) in a string before a delimiter, an escape or an
+   interpolation, with columns, whose columns are unverified (PLAN).
 3. Mix projects: the frontend compiles a project's Elixir files itself,
    in place of Mix's Elixir compiler, with a scheduler of our own around
    `:elixir_compiler.quoted/3`. A worker per file compiles our tree for
@@ -219,10 +242,8 @@ Trying the parser on a file needs none of this. `exn-parse FILE` is the
 parser crate's own program, which `./build` installs beside `exn`; its
 `--compare` runs pinned Elixir with the oracle's options and reports the
 first difference, and `tests/parser/exn-parse.sh` checks it, including
-each kind of disagreement. An `exn parse` subcommand would link the
-parser into the compiler, so that every parser change rebuilt the
-compiler and every check; it can come with step 2, which takes that
-dependency anyway.
+each kind of disagreement. Now that the compiler links the parser, it
+can become `exn parse` (PLAN).
 
 ## Alias fact table
 

@@ -38,8 +38,7 @@ pub fn string_to_quoted(source: &str, file: &str, options: Options) -> Result<Te
 /// Parses Elixir source into quoted expressions, with the warnings
 /// `Code.string_to_quoted/2` would emit, in its order: the tokenizer's
 /// whenever tokenizing succeeds, then the parser's when parsing succeeds
-/// (src/warnings.rs). The comparison lists the inputs whose warnings the
-/// parser still lacks.
+/// (src/warnings.rs), which every comparison requires to be Elixir's.
 pub fn string_to_quoted_with_warnings(
     source: &str,
     _file: &str,

@@ -110,9 +110,12 @@ or the syntax error it reports, and the warnings Elixir's parser would give
 on stderr. With `--compare` it runs pinned Elixir's
 `Code.string_to_quoted/2` on the file too and reports whether the parser
 returns the same tree, or rejects the source with the same error, with the
-same warnings, and otherwise the first difference. `--tokens` adds columns and token metadata,
-as the compiler parses. The compiler itself still parses with pinned Elixir
-for now ([own frontend](docs/plan_context/native-frontend.md)).
+same warnings, and otherwise the first difference. `--tokens` adds columns
+and token metadata, as the compiler parses. The compiler parses a single
+file, and a project's `config/runtime.exs`, with this parser, and reports
+the same warnings and errors Elixir would; a Mix project's own files
+still go through Mix's Elixir compiler for now
+([own frontend](docs/plan_context/native-frontend.md)).
 
 ```sh
 ./bin/exn-parse examples/binary-codec.ex
@@ -304,8 +307,8 @@ from Elixir's grammar, `lib/elixir/src/elixir_parser.yrl`
 ([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md)),
 with the grammar's actions and helper functions adapted from the Erlang code
 in that file. The generated tables and the adapted modules, `tables.rs`,
-`actions.rs`, `build.rs`, `messages.rs`, `meta.rs`, `stab.rs` and `strings.rs` in
-`crates/exnative-syntax/src/lalr/`, are under Elixir's
+`actions.rs`, `build.rs`, `messages.rs`, `meta.rs`, `stab.rs`, `strings.rs`
+and `warn.rs` in `crates/exnative-syntax/src/lalr/`, are under Elixir's
 [Apache 2.0 license](LICENSES/Apache-2.0.txt) and keep its copyright
 notices. Two functions of the table generator, in
 `crates/exnative-lalr/src/table.rs`, are adapted from OTP's `yecc.erl` and
@@ -313,10 +316,13 @@ are marked as an Apache 2.0 snippet with its copyright notice. The
 lexer's `crates/exnative-syntax/src/lexer/suggestion.rs`, which decides
 where an identifier that mixes scripts is reported, adapts Elixir's
 `security.ex` and `elixir_tokenizer.erl` and is under the same license.
-So is the lexer's `messages.rs`, which holds the wording of the tokenizer's
-errors, from Elixir's `elixir_tokenizer.erl`, `elixir_interpolation.erl` and
+So are the lexer's `messages.rs` and `warnings.rs`, which hold the wording
+of the tokenizer's errors and warnings, from Elixir's
+`elixir_tokenizer.erl`, `elixir_interpolation.erl` and
 `unicode/tokenizer.ex`; the check also fails when that wording appears in a
-file not marked as adapted.
+file not marked as adapted. So is `crates/exnative-syntax/src/elixir_tokens/lint.rs`,
+the warning for confusable identifiers, from `security.ex` and
+`elixir_tokenizer.erl`.
 `crates/exnative-syntax/src/lalr/erl_print.rs` and its `layout.rs`, which write the token a
 syntax error names as yecc and `io_lib` do, adapt OTP's `yeccpre.hrl`,
 `io_lib.erl` and `io_lib_pretty.erl` and keep OTP's Apache 2.0 notice.

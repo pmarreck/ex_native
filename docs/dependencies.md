@@ -76,13 +76,16 @@ Unicode 17.0 release source and its database readme.
   [Upstream change](https://github.com/elixir-lang/elixir/commit/b703302cd1fc91dd1b2df51659daf9b8d6053776)
   The Myers diff runtime (`list_myers.rs` and `list_myers_nested.rs`)
   adapts the pinned Elixir list search and edit compaction.
-  ExNative's parser adapts the grammar actions and helper functions of
-  Elixir's `elixir_parser.yrl` and runs on tables generated from it, and
-  its table generator adapts the conflict resolution of OTP's `yecc.erl`.
-  Its lexer adapts the bidi skeleton of Elixir's `security.ex` and the
-  order in which `elixir_tokenizer.erl` tries simpler spellings, and
-  holds the wording of the tokenizer's errors from `elixir_tokenizer.erl`,
-  `elixir_interpolation.erl` and `unicode/tokenizer.ex`. The
+  ExNative's parser, which the compiler links and parses with, adapts the
+  grammar actions, helper functions and warnings of Elixir's
+  `elixir_parser.yrl` and runs on tables generated from it, and its table
+  generator, which stays outside the compiler, adapts the conflict
+  resolution of OTP's `yecc.erl`. Its lexer adapts the bidi skeleton of
+  Elixir's `security.ex` and the order in which `elixir_tokenizer.erl`
+  tries simpler spellings, and holds the wording of the tokenizer's
+  errors and warnings from `elixir_tokenizer.erl`,
+  `elixir_interpolation.erl` and `unicode/tokenizer.ex`, and that of its
+  lint of confusable identifiers. The
   parser writes the token a syntax error names as yecc's `yeccpre.hrl`
   and OTP's `io_lib.erl` and `io_lib_pretty.erl` do. It writes floats
   in such a token with a port of OTP's Ryu shortest-digits writer:
