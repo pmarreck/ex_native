@@ -280,3 +280,44 @@ The two are not alike: Elixir compiles to BEAM bytecode in the VM that
 runs its tests, while ExNative's checks build native executables of
 about 1,600 programs, each in two configurations, and run checks under
 emulators for other platforms.
+
+## A read-only audit of the suite, 2026-12-11
+
+At the owner's request another agent audited the suite's cost without
+changing anything. Its findings, with what was checked here:
+
+- **CI runs out of time after a compiler change.** CI gives a job 30
+  minutes, and a full run after a compiler change takes about 164, so of
+  CI's last 50 runs the one that passed found its builds cached, and at
+  least seven stopped at 30 minutes. Early cutoff is the largest lever
+  (above); the job budget is CI's to set.
+- **CI did not build six required checks.** `.mechatron-prime/targets`,
+  the list CI builds, lacked parserExnParse, frontendParser and
+  projectScheduler in both configurations, and `./test` refuses to run
+  when that list differs from `.push-checks`. Checked and fixed: the two
+  lists are equal again and declaredChecks now fails when they differ.
+- **The evidence checks repeat one shape.** 149 of them, each in both
+  configurations, are literal build steps of about 30 lines that differ
+  in a fixture, an entry point, arguments and the adapters their
+  reachability names; one table-driven helper, `fileStreamEvidenceFor`,
+  already serves two. A table would cut the flake by thousands of lines,
+  and grouping their programs would cut builds, provided each case keeps
+  its oracle run, diff, stderr check and reachability assertion.
+- **Programs built more than once.** 55 fixtures are built as a separate
+  program for each entry point, 65 extra builds in each configuration.
+- **The safe configuration.** About half the suite's work is the
+  preferSafe- configuration. A check whose programs' generated Rust is the
+  same under both preferences could be shared as the three
+  independentChecks are; whether the rest runs on every push or nightly
+  is the owner's decision.
+- **No unit tier.** The compiler's 137 Rust unit tests run only inside the
+  compiler's build, and `./test` builds every check or none.
+- **Each program compiles its vendored crates again.** A shared prebuilt
+  runtime layer might cut the median program build; the programs'
+  cargo-build.jsonl records per-crate times to size that first.
+- **Host and emulated checks.** On a cached run the host lanes are the
+  critical path; moving all but the native AMD64 SDK and deployment
+  checks out of the per-push gate is the owner's decision.
+
+The audit's projections (164 minutes to 60 to 75 after early cutoff,
+evidence tables and shared safe checks) are estimates, not measurements.
