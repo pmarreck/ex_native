@@ -249,7 +249,7 @@ Proposed order:
    modules nothing defines), so that a module nothing defines becomes the
    error Elixir reports.
 
-   The oracle is direct (`tests/project/scheduler/oracle.sh`, the
+   The oracle is direct (`tests/scheduler/oracle.sh`, the
    `projectScheduler` check). Every Mix project among the test fixtures,
    found by its `mix.exs`, the scheduler's own fixtures and the Phoenix
    acceptance application with its fetched dependencies (about 40 Mix and
@@ -258,7 +258,7 @@ Proposed order:
    Elixir's scheduler and parser and once with ours. Every beam in
    `_build`, root and dependencies, must agree with Elixir's wherever
    Elixir's two builds agree, with the same status and diagnostics. Three
-   fixtures of its own (`tests/project/scheduler/`) cover struct, macro
+   fixtures of its own (`tests/scheduler/`) cover struct, macro
    and `Code.ensure_compiled/1` waits, `pmap/2`, warnings from the parser,
    the expander and the group pass, a deadlock and a raise. With Phoenix,
    21 projects compiled to 1201 beams, all but 4 byte for byte the same as
@@ -307,7 +307,7 @@ Proposed order:
    modules unmeasured, as a cached beam does. The scheduler oracle
    compares the evidence of every module of its projects, Phoenix and its
    dependencies among them, with the evidence from a parse by Elixir's
-   parser (`tests/project/scheduler/macro_evidence.exs`), and
+   parser (`tests/scheduler/macro_evidence.exs`), and
    `tests/parser/frontend-parse.sh` checks that a default's macro call
    counts in the function the default makes and that a file compiled by
    Elixir's `Code.compile_file/1`, which records nothing, is unmeasured.

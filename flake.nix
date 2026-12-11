@@ -6859,7 +6859,7 @@
           ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} | tee "$out"
       '';
       # The frontend's project scheduler (frontend/parallel_compiler.exs)
-      # against Elixir's (tests/project/scheduler/oracle.sh): every Mix
+      # against Elixir's (tests/scheduler/oracle.sh): every Mix
       # project among the test fixtures, found by their mix.exs files, and
       # the scheduler's own fixtures, compiled from clean twice by Elixir's
       # scheduler and once by ours (after a first build whose atoms each then
@@ -6869,7 +6869,9 @@
       # application comes with its fetched dependencies, which Mix compiles
       # with it, in the same VM and through the same scheduler: about 40
       # projects that wait on each other's modules. Hex provides their SCM,
-      # and rebar3 builds the Erlang ones.
+      # and rebar3 builds the Erlang ones. The oracle and its own fixtures
+      # live apart from tests/project, which every project-loading part takes
+      # whole, so that editing them reruns this check alone.
       projectScheduler = pkgs.runCommand "exnative-project-scheduler-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
         LANG = "C.UTF-8";
@@ -6888,14 +6890,14 @@
           fi
           projects+=("$project")
         done < <(find ${./tests/project} ${./tests/stdlib} -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort
-          find ${./tests/project}/scheduler -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort)
+          find ${./tests/scheduler} -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort)
         mkdir "$TMPDIR/phoenix"
         cp -r --no-preserve=mode,ownership ${phoenixAcceptance.source}/. "$TMPDIR/phoenix/"
         cp -r --no-preserve=mode,ownership ${phoenixAcceptance.dependencies} "$TMPDIR/phoenix/deps"
         projects+=("$TMPDIR/phoenix")
-        # The oracle runs from the copy of tests/project, so that it finds
-        # compile.exs, atoms.exs and compare.exs beside it.
-        bash ${./tests/project}/scheduler/oracle.sh ${compiler}/bin/exn ${./frontend} \
+        # The oracle runs from the copy of tests/scheduler, so that it finds
+        # compile.exs, atoms.exs, compare.exs and macro_evidence.exs beside it.
+        bash ${./tests/scheduler}/oracle.sh ${compiler}/bin/exn ${./frontend} \
           ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} "''${projects[@]}" | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
