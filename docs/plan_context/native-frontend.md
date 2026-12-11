@@ -219,10 +219,17 @@ Proposed order:
    check. Before the switch, the parser matched Elixir on all 1,102 of the
    project's own Elixir files (its test fixtures, examples and frontend),
    trees, errors and warnings, in both option sets, so no check changed;
-   `tests/parser/frontend-parse.sh` checks the path itself. One kind of
-   input that Elixir accepts is declined: a Prepend character (such as
-   U+0600) in a string before a delimiter, an escape or an
-   interpolation, with columns, whose columns are unverified (PLAN).
+   `tests/parser/frontend-parse.sh` checks the path itself. Until
+   2026-12-11 one kind of input Elixir accepts was declined with columns:
+   a Prepend character (such as U+0600), which joins the next character
+   into its grapheme cluster, in a string before a delimiter, an escape or
+   an interpolation. Generated cases of each literal and each such
+   character (`tests/parser/prepend-cases.lua`) are now part of the
+   corpus. They also found that a backslash the Prepend character takes
+   into its cluster still escapes what follows, as Elixir unescapes a
+   string's text only once it is read (`lexer/scan/text/swallowed.rs`),
+   and that an escaped closing delimiter of an uppercase sigil lacked
+   Elixir's deprecation warning.
 3. Mix projects, with a scheduler of our own around
    `:elixir_compiler.quoted/3` (done 2026-12-10). Where it plugs in, from reading pinned
    Elixir 1.20.5 and its Mix: Mix's Elixir compiler

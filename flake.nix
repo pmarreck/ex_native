@@ -7769,9 +7769,18 @@
           "frontend=${parserCorpusFrontend}"
           "nix=${parserCorpusRoot ./nix}"
           "phoenix=${phoenixAcceptance.dependencies}"
+          "prepend=${parserPrependCases}"
           "snippets=${parserSnippets}"
           "tests=${parserCorpusTests}"
         ] ++ pkgs.lib.mapAttrsToList (name: source: "generated-${name}=${source}") parserCorpusGenerated);
+      # A Prepend character before each character that changes how Elixir
+      # reads a string-like literal (tests/parser/prepend-cases.lua).
+      parserPrependCases = pkgs.runCommand "exnative-parser-prepend-cases" {
+        nativeBuildInputs = [ pkgs.luajit ];
+      } ''
+        mkdir "$out"
+        luajit ${./tests/parser/prepend-cases.lua} "$out"
+      '';
       # The source snippets of pinned Elixir's own parser and tokenizer tests,
       # one file each, so every documented case is recorded on its own.
       parserSnippets = pkgs.runCommand "exnative-parser-snippets" {

@@ -6,10 +6,10 @@
 #   parse steps (those of Code.string_to_quoted/2) in each option set, and
 #   declines source the parser does not handle;
 # - `exn check` reports a single file's parse warnings and syntax errors as
-#   Elixir words and places them, and reports as unsupported a string that
-#   Elixir's parser takes but this parser declines (a Prepend character
-#   before an interpolation, with columns), which shows that the compiler's
-#   parser, not Elixir's, parsed it; when the parser handles that string,
+#   Elixir words and places them, and reports as unsupported an atom this
+#   parser declines (one whose escapes are not UTF-8, which Elixir rejects
+#   with its own message), which shows that the compiler's parser, not
+#   Elixir's, parsed it; when the parser handles that atom as Elixir does,
 #   this case needs another such input;
 # - the frontend run on its own parses with the program EXN_PARSER names;
 # - a captured compile parses a file once, with the compiler's parser: the
@@ -47,8 +47,11 @@ ELIXIR
 cat > rejected.ex <<'ELIXIR'
 f(1 2)
 ELIXIR
-# parser corpus: not compared, as ExNative's parser reports it unsupported (columns after a Prepend character), which this check requires.
-printf 'defmodule Prepend do\n  def main, do: IO.puts("\xd8\x80#{1}")\nend\n' > prepend.ex
+cat > encoding.ex <<'ELIXIR'
+defmodule Encoding do
+  def main, do: :"\xFF"
+end
+ELIXIR
 
 # `exn parsed` against Elixir's parse steps, warnings included, in the order
 # :elixir.emit_warnings/3 takes them.
@@ -85,8 +88,8 @@ for file <- files, {set, options, flags} <- sets do
   ours = :erlang.binary_to_term(File.read!("parsed.etf"))
 
   cond do
-    file == "prepend.ex" and options != [] ->
-      match?({:unsupported, "columns after a Prepend character" <> _, []}, ours) ||
+    file == "encoding.ex" ->
+      match?({:unsupported, "atom that is not UTF-8" <> _, []}, ours) ||
         raise "exn parsed did not decline #{file} (#{set}): #{inspect(ours)}"
 
     texts.(ours) == texts.(expected.(file, options)) ->
@@ -102,7 +105,7 @@ end
 3 = length(warnings)
 IO.puts("exn parsed gives Elixir's trees, errors and warnings")
 EOF
-limited elixir compare.exs "$exn" warned.ex unclosed.ex rejected.ex prepend.ex > compare.out ||
+limited elixir compare.exs "$exn" warned.ex unclosed.ex rejected.ex encoding.ex > compare.out ||
     fail "exn parsed: $(cat compare.out)"
 
 expect_check() {
@@ -129,8 +132,8 @@ expect_check unclosed.ex 1 \
 expect_check rejected.ex 1 \
     'error[EXN-SOURCE]: invalid syntax found on rejected.ex:1:5:' \
     '    error: syntax error before: "2"'
-expect_check prepend.ex 1 \
-    "error[EXN-SOURCE]: unsupported source for ExNative's parser: columns after a Prepend character in a string at 1:1"
+expect_check encoding.ex 1 \
+    "error[EXN-SOURCE]: unsupported source for ExNative's parser: atom that is not UTF-8 at 2:17"
 
 # The frontend on its own: EXN_PARSER names the parser, and without it the
 # frontend parses with Elixir's.

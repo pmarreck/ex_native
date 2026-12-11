@@ -10,6 +10,7 @@ mod sigil;
 mod text;
 use text::Quoting;
 
+use super::grapheme::cluster_len;
 use super::word::{self, Word, WordError, WordKind};
 use super::{Kind, Token};
 use super::{messages, warnings};
@@ -30,9 +31,6 @@ pub struct Scanner<'a> {
     _source: &'a str,
     /// Set when a comment is skipped; the tokenizer clears it.
     pub comment: bool,
-    /// Set when a string-like literal holds a Prepend character, whose
-    /// cluster Elixir may extend past the closing delimiter.
-    pub graphemes: bool,
     /// Whether the last token other than a newline was a `.`, after which
     /// quotes open no heredoc.
     after_dot: bool,
@@ -71,7 +69,6 @@ impl<'a> Scanner<'a> {
             column: 1,
             _source: source,
             comment: false,
-            graphemes: false,
             after_dot: false,
             forbidden_at: None,
             indentation: 0,
@@ -107,7 +104,7 @@ impl<'a> Scanner<'a> {
     /// Appends the grapheme cluster at the current position to `text`; inside
     /// strings Elixir advances the column once per cluster.
     fn text_cluster(&mut self, text: &mut String) {
-        let length = crate::lexer::grapheme::cluster_len(&self.chars[self.position..]);
+        let length = cluster_len(&self.chars[self.position..]);
         if length <= 1 || matches!(self.peek(0), Some('\r' | '\n')) {
             text.extend(self.advance());
             return;
@@ -231,17 +228,6 @@ impl<'a> Scanner<'a> {
         // Placed at the character, as Elixir reports it while reading.
         if string_like && let Some((at_index, at_line, at_column)) = self.forbidden_since(start) {
             return forbidden_error(self.chars[at_index], true, at_line, at_column);
-        }
-        // A Prepend character joins the next cluster; before a delimiter, an
-        // escape or an interpolation that changes how Elixir reads the string.
-        let prepend_before_special = (0..text.len()).any(|index| {
-            crate::lexer::grapheme::is_prepend(text[index])
-                && text
-                    .get(index + 1)
-                    .is_none_or(|next| "\"'\\#/|)]}>".contains(*next))
-        });
-        if string_like && prepend_before_special {
-            self.graphemes = true;
         }
         Ok(Token {
             kind,

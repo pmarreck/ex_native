@@ -2,7 +2,8 @@
 //! placing of its errors, and how it reads names, charlists, escapes and
 //! separators.
 
-use super::*;
+use super::{Kind, Token, tokenize, tokenize_with_warnings, warnings};
+use crate::parse::ParseError;
 
 fn kinds(source: &str) -> Vec<Kind> {
     tokenize(source)
@@ -302,14 +303,52 @@ fn counts_string_columns_in_grapheme_clusters() {
 }
 
 #[test]
-fn notes_prepend_characters_in_strings() {
-    let noted = |source: &str| tokenize_noting_graphemes(source).unwrap().1;
-    assert!(!noted("f(\"e\u{301}\")"));
-    // A Prepend character joins the next cluster: before a letter that is
-    // counted, before `#` (or a delimiter) it changes how Elixir reads the
-    // string, which is reported.
-    assert!(!noted("f(\"\u{600}a\")"));
-    assert!(noted("f(\"\u{600}#{x}\")"));
-    // A comment moves no column at all.
-    assert!(!noted("a # \u{600}\nb"));
+fn applies_a_backslash_a_prepend_character_takes_as_elixir_does() {
+    // A Prepend character (U+0600) takes the backslash after it into its
+    // grapheme cluster, so Elixir reads what follows as if no backslash came
+    // before; the backslash then escapes it when Elixir unescapes the text.
+    // The values are pinned Elixir's.
+    let string = |source: &str| match &tokenize(source).unwrap()[0].kind {
+        Kind::String(text) => String::from_utf8(text.clone()).unwrap(),
+        other => panic!("{source:?} gave {other:?}"),
+    };
+    assert_eq!(string("\"x\u{600}\\n\""), "x\u{600}\n");
+    assert_eq!(string("\"x\u{600}\\x41\""), "x\u{600}A");
+    assert_eq!(string("\"x\u{600}\\u{41}\""), "x\u{600}A");
+    assert_eq!(string("\"x\u{600}\\q\""), "x\u{600}q");
+    assert_eq!(string("\"x\u{600}\\\u{301}\""), "x\u{600}\u{301}");
+    assert_eq!(string("\"x\u{600}\\\ny\""), "x\u{600}y");
+    assert_eq!(string("\"x\u{600}\\\r\ny\""), "x\u{600}y");
+    // Before the closing quote the backslash escapes nothing.
+    assert_eq!(string("\"x\u{600}\\\""), "x\u{600}\\");
+    // Elixir reads an escaped quote as the quote, which it escapes.
+    assert_eq!(string("\"x\u{600}\\\\\"y\""), "x\u{600}\"y");
+    // It escapes another backslash, and what follows is text.
+    assert_eq!(string("\"x\u{600}\\\\n\""), "x\u{600}\\n");
+    assert_eq!(string("\"x\u{600}\\\\#{1}\""), "x\u{600}\\#{1}");
+    assert_eq!(string("\"x\u{600}\\\\\ny\""), "x\u{600}\\\ny");
+    assert_eq!(string("\"x\u{600}\\\\\r\ny\""), "x\u{600}\\\r\ny");
+}
+
+#[test]
+fn warns_of_an_escaped_closing_delimiter_in_an_uppercase_sigil() {
+    let warned = |source: &str| {
+        tokenize_with_warnings(source)
+            .unwrap()
+            .1
+            .into_iter()
+            .map(|warning| (warning.line, warning.column, warning.message))
+            .collect::<Vec<_>>()
+    };
+    // At the backslash, as Elixir places it; a lowercase sigil escapes its
+    // closing delimiter without one.
+    assert_eq!(
+        warned("v = ~S(x\\))"),
+        vec![(1, Some(9), warnings::escaped_uppercase_sigil_close(')'))]
+    );
+    assert_eq!(
+        warned("~S|a\\|b|"),
+        vec![(1, Some(5), warnings::escaped_uppercase_sigil_close('|'))]
+    );
+    assert!(warned("v = ~s(x\\))").is_empty());
 }

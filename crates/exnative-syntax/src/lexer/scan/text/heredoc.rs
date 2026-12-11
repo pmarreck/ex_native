@@ -2,7 +2,11 @@
 //! closing delimiter's indentation, as text and interpolations; sigil
 //! heredocs read their bodies here too.
 
-use super::*;
+use super::{Text, escape_at, finish};
+use crate::lexer::grapheme::is_prepend;
+use crate::lexer::scan::{Opened, Scanner, error_with};
+use crate::lexer::{Kind, Part, messages, warnings};
+use crate::parse::ParseError;
 
 impl Scanner<'_> {
     /// A `"""` or `'''` heredoc: lines after the opening delimiter's line up
@@ -41,7 +45,7 @@ impl Scanner<'_> {
         // Elixir places text after the opening delimiter just past it.
         if self.advance() != Some('\n') {
             return error_with(
-                crate::lexer::messages::HEREDOC_HEADER,
+                messages::HEREDOC_HEADER,
                 &quote.to_string().repeat(3),
                 line,
                 column + 3,
@@ -94,8 +98,13 @@ impl Scanner<'_> {
                 index += 1;
                 match c {
                     // An escaped closing delimiter loses its backslash even
-                    // where other escapes stay as written.
-                    '\\' if raw_escapes && content[index..].starts_with(&[quote, quote, quote]) => {
+                    // where other escapes stay as written, unless a Prepend
+                    // character took the backslash into its cluster, which
+                    // Elixir reads as text.
+                    '\\' if raw_escapes
+                        && !after_prepend(content, index - 1)
+                        && content[index..].starts_with(&[quote, quote, quote]) =>
+                    {
                         (0..3).for_each(|_| text.push_char(quote));
                         index += 3;
                     }
@@ -112,6 +121,10 @@ impl Scanner<'_> {
                         joined = true;
                         index = content.len();
                     }
+                    // Before an interpolation only a backslash a Prepend
+                    // character took into its cluster can end the text,
+                    // and with nothing to escape Elixir keeps it.
+                    '\\' if index == content.len() && !ends_line => text.push_char('\\'),
                     '\\' => match escape_at(content, &mut index) {
                         Ok(escaped) => text.push_escaped(escaped),
                         Err(error) => return error.report(line, column),
@@ -213,4 +226,11 @@ enum Piece {
         line: usize,
     },
     Code(Part),
+}
+
+/// Whether the character at `at` follows a Prepend character, whose
+/// grapheme cluster it then belongs to.
+fn after_prepend(content: &[char], at: usize) -> bool {
+    at.checked_sub(1)
+        .is_some_and(|before| is_prepend(content[before]))
 }

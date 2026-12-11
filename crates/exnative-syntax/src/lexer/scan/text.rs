@@ -5,11 +5,13 @@
 //! of its bytes read as UTF-8, which they must be.
 
 use super::{Opened, Scanner, atom_from_name, atom_from_quoted, error_with, syntax, unsupported};
-use crate::lexer::{Kind, Part, push};
+use crate::lexer::grapheme::cluster_len;
+use crate::lexer::{Delimiters, Kind, Part, Token, after_comment, invalid_do, push};
 use crate::lexer::{messages, warnings};
 use crate::parse::ParseError;
 
 mod heredoc;
+mod swallowed;
 
 /// What quoted text starts, which decides how it may go on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,32 +122,13 @@ impl Scanner<'_> {
                 Some('\\') => {
                     self.advance();
                     pending = true;
-                    let escaped_char = self.peek(0);
-                    match self.string_escape() {
-                        Ok(escaped) => text.push_escaped(escaped),
-                        Err(error) => {
-                            invalid_escape.get_or_insert(error);
-                        }
-                    }
-                    // Elixir reads a backslash and the grapheme cluster after
-                    // it, then the rest as text, and unescapes the string only
-                    // once it is read (elixir_interpolation:extract/8). So the
-                    // characters that extend the cluster of an escape's last
-                    // character take no column of their own, except after an
-                    // escaped quote, which Elixir reads with its backslash,
-                    // and `\#{`, whose `{` it reads with them.
-                    if escaped_char == Some('#') && self.peek(0) == Some('{') {
-                        text.push_char('{');
-                        self.advance();
-                    } else if escaped_char != Some(quote) {
-                        self.escape_cluster_tail(&mut text);
-                    }
+                    self.after_backslash(quote, &mut text, &mut invalid_escape);
                 }
                 Some(_) => {
                     pending = true;
                     let mut cluster = String::new();
                     self.text_cluster(&mut cluster);
-                    cluster.chars().for_each(|c| text.push_char(c));
+                    self.push_text_cluster(&cluster, quote, &mut text, &mut invalid_escape);
                 }
             }
         }
@@ -154,7 +137,7 @@ impl Scanner<'_> {
         }
         if quoting == Quoting::Name && !parts.is_empty() {
             return error_with(
-                crate::lexer::messages::INTERPOLATION_IN_CALL,
+                messages::INTERPOLATION_IN_CALL,
                 &quote.to_string(),
                 line,
                 column,
@@ -225,15 +208,15 @@ impl Scanner<'_> {
         let mut tokens = Vec::new();
         // Elixir tokenizes the code with no openers, and the first `}`
         // closing nothing ends it; other delimiter errors stand.
-        let mut delimiters = crate::lexer::Delimiters::default();
+        let mut delimiters = Delimiters::default();
         loop {
             let token = self.next_token()?;
             if std::mem::take(&mut self.comment) {
-                crate::lexer::after_comment(&mut tokens);
+                after_comment(&mut tokens);
             }
             // The code is tokenized as any other, `do` checked as it comes.
             if token.kind == Kind::Do {
-                crate::lexer::invalid_do(&tokens, &token)?;
+                invalid_do(&tokens, &token)?;
             }
             match token.kind {
                 // A delimiter left open in the code is missing first, else
@@ -244,7 +227,7 @@ impl Scanner<'_> {
                 }
                 Kind::CloseBrace if delimiters.is_empty() => {
                     let (close_line, close_column) = (token.line, token.column);
-                    tokens.push(crate::lexer::Token {
+                    tokens.push(Token {
                         kind: Kind::Eof,
                         ..token
                     });
@@ -262,13 +245,43 @@ impl Scanner<'_> {
         }
     }
 
+    /// The escape after a backslash in a string, which the scanner has
+    /// passed, and the characters that extend the grapheme cluster of its
+    /// last character.
+    fn after_backslash(
+        &mut self,
+        quote: char,
+        text: &mut Text,
+        invalid_escape: &mut Option<EscapeError>,
+    ) {
+        let escaped_char = self.peek(0);
+        match self.string_escape() {
+            Ok(escaped) => text.push_escaped(escaped),
+            Err(error) => {
+                invalid_escape.get_or_insert(error);
+            }
+        }
+        // Elixir reads a backslash and the grapheme cluster after it, then
+        // the rest as text, and unescapes the string only once it is read
+        // (elixir_interpolation:extract/8). So the characters that extend the
+        // cluster of an escape's last character take no column of their own,
+        // except after an escaped quote, which Elixir reads with its
+        // backslash, and `\#{`, whose `{` it reads with them.
+        if escaped_char == Some('#') && self.peek(0) == Some('{') {
+            text.push_char('{');
+            self.advance();
+        } else if escaped_char != Some(quote) {
+            self.escape_cluster_tail(text);
+        }
+    }
+
     /// After an escape, the characters that extend the grapheme cluster of
     /// its last character, which Elixir counts in that character's column.
     fn escape_cluster_tail(&mut self, text: &mut Text) {
         let Some(last) = self.position.checked_sub(1) else {
             return;
         };
-        let length = crate::lexer::grapheme::cluster_len(&self.chars[last..]);
+        let length = cluster_len(&self.chars[last..]);
         let column = self.column;
         for _ in 1..length {
             match self.peek(0) {

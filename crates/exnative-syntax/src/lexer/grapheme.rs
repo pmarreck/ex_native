@@ -192,15 +192,15 @@ fn count(chars: &[char]) -> usize {
     clusters
 }
 
-/// Whether `c` is a Prepend code point: in a string it can join the closing
-/// delimiter into its cluster, which the parser does not reproduce.
+/// Whether `c` is a Prepend code point, which joins the character after it
+/// (any but a control character or a line break) into its cluster.
 pub fn is_prepend(c: char) -> bool {
     within(tables::PREPEND, c)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::count;
 
     fn clusters(text: &str) -> usize {
         count(&text.chars().collect::<Vec<_>>())

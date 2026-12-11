@@ -158,6 +158,14 @@ pub(crate) fn ambiguous_before_equals(what: &str, written: &str) -> Option<Strin
     ))
 }
 
+/// `\` and the closing delimiter of an uppercase sigil, which Elixir reads
+/// as the delimiter (elixir_interpolation:extract/8).
+pub(crate) fn escaped_uppercase_sigil_close(close: char) -> String {
+    format!(
+        "using \\{close} to escape the closing of an uppercase sigil is deprecated, please use another delimiter or a lowercase sigil instead"
+    )
+}
+
 pub(crate) fn needless_atom_quotes(name: &str) -> String {
     format!(
         "found quoted atom \"{name}\" but the quotes are not required. Atoms made exclusively of ASCII letters, numbers, underscores, beginning with a letter or underscore, and optionally ending with ! or ? do not require quotes"

@@ -28,7 +28,8 @@ mod warnings;
 pub(crate) use scan::DOT_OPERATORS;
 mod word;
 
-use crate::errors::SyntaxError;
+use crate::errors::{Message, SyntaxError};
+use crate::lalr::messages::{INVALID_DO, INVALID_DO_WITH_FN};
 use crate::parse::ParseError;
 use crate::term::Integer;
 use crate::warnings::Warning;
@@ -150,22 +151,12 @@ pub struct Token {
 /// Splits source into tokens, ending with `Kind::Eof` (for tests).
 #[cfg(test)]
 pub fn tokenize(source: &str) -> Result<Vec<Token>, ParseError> {
-    Ok(tokenize_noting_graphemes(source)?.0)
+    Ok(tokenize_with_warnings(source)?.0)
 }
 
-/// The tokens, and whether a string-like literal's columns may depend on
-/// grapheme clusters, which this tokenizer does not segment yet.
-pub fn tokenize_noting_graphemes(source: &str) -> Result<(Vec<Token>, bool), ParseError> {
-    let (tokens, graphemes, _) = tokenize_with_warnings(source)?;
-    Ok((tokens, graphemes))
-}
-
-/// The tokens, whether a string-like literal's columns may depend on
-/// grapheme clusters, and the warnings Elixir's tokenizer gives, in its
-/// order, which it reports only when tokenizing succeeds.
-pub fn tokenize_with_warnings(
-    source: &str,
-) -> Result<(Vec<Token>, bool, Vec<Warning>), ParseError> {
+/// The tokens, and the warnings Elixir's tokenizer gives, in its order,
+/// which it reports only when tokenizing succeeds.
+pub fn tokenize_with_warnings(source: &str) -> Result<(Vec<Token>, Vec<Warning>), ParseError> {
     let mut scanner = scan::Scanner::new(source);
     let mut tokens: Vec<Token> = Vec::new();
     let mut delimiters = Delimiters::default();
@@ -185,7 +176,7 @@ pub fn tokenize_with_warnings(
         }
         push(&mut tokens, token)?;
         if done {
-            return Ok((tokens, scanner.graphemes, scanner.warnings));
+            return Ok((tokens, scanner.warnings));
         }
     }
 }
@@ -201,18 +192,14 @@ pub(crate) fn invalid_do(tokens: &[Token], token: &Token) -> Result<(), ParseErr
             | Kind::Separator {
                 semicolon: true, ..
             },
-        ) => Some(crate::lalr::messages::INVALID_DO),
-        Some(Kind::Separator { .. }) if previous.next() == Some(&Kind::Comma) => {
-            Some(crate::lalr::messages::INVALID_DO)
-        }
-        Some(Kind::Fn) if previous.next() != Some(&Kind::Dot) => {
-            Some(crate::lalr::messages::INVALID_DO_WITH_FN)
-        }
+        ) => Some(INVALID_DO),
+        Some(Kind::Separator { .. }) if previous.next() == Some(&Kind::Comma) => Some(INVALID_DO),
+        Some(Kind::Fn) if previous.next() != Some(&Kind::Dot) => Some(INVALID_DO_WITH_FN),
         _ => None,
     };
     match suffix {
         Some(suffix) => Err(ParseError::Syntax(SyntaxError {
-            message: crate::errors::Message::Pair(
+            message: Message::Pair(
                 messages::UNEXPECTED_RESERVED_WORD.to_owned(),
                 suffix.to_owned(),
             ),

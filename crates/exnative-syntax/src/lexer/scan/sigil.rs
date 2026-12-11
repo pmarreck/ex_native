@@ -4,7 +4,7 @@
 //! other escape is kept. Lowercase sigils interpolate; delimiters do not nest.
 
 use super::{Opened, Scanner, error_with, syntax, unsupported};
-use crate::lexer::{Kind, Part};
+use crate::lexer::{Kind, Part, messages, warnings};
 use crate::parse::ParseError;
 
 impl Scanner<'_> {
@@ -33,7 +33,7 @@ impl Scanner<'_> {
         if self.peek(0).is_some_and(|c| c.is_ascii_lowercase()) {
             let rest: String = self.chars[self.position..].iter().collect();
             return error_with(
-                crate::lexer::messages::SIGIL_NAME,
+                messages::SIGIL_NAME,
                 &format!("~{name}{rest}"),
                 line,
                 column,
@@ -74,8 +74,8 @@ impl Scanner<'_> {
                 // error at the `~`.
                 let at = column + 1 + name.chars().count();
                 return error_with(
-                    crate::lexer::messages::SIGIL_DELIMITER,
-                    &crate::lexer::messages::sigil_delimiter(c, at),
+                    messages::SIGIL_DELIMITER,
+                    &messages::sigil_delimiter(c, at),
                     line,
                     column,
                 );
@@ -105,9 +105,19 @@ impl Scanner<'_> {
                     break;
                 }
                 Some('\\') => {
+                    let (escape_line, escape_column) = (self.line, self.column);
                     self.advance();
                     match self.peek(0) {
                         Some(c) if c == close => {
+                            // Elixir deprecates escaping an uppercase sigil's
+                            // closing delimiter, and warns at the backslash.
+                            if !interpolate {
+                                self.note_warning(
+                                    escape_line,
+                                    escape_column,
+                                    warnings::escaped_uppercase_sigil_close(close),
+                                );
+                            }
                             self.advance();
                             text.push(c);
                         }

@@ -137,7 +137,7 @@ fn identifier_category(next: Option<&Token>, source: &Source) -> &'static str {
 
 /// The tokens of `source`, as Elixir's tokenizer gives them to its parser.
 pub fn elixir_tokens(source: &str) -> Result<Vec<Term>, ParseError> {
-    let (tokens, _) = lexer::tokenize_noting_graphemes(source)?;
+    let (tokens, _) = lexer::tokenize_with_warnings(source)?;
     from_tokens(&tokens, source)
 }
 
