@@ -106,11 +106,22 @@ impl Scanner<'_> {
                 }
                 Some('\\') => {
                     self.advance();
-                    match self.advance() {
-                        Some(c) if c == close => text.push(c),
-                        Some(c) => {
-                            text.push('\\');
+                    match self.peek(0) {
+                        Some(c) if c == close => {
+                            self.advance();
                             text.push(c);
+                        }
+                        // Elixir reads `\#{` as three characters, and after
+                        // any other backslash the grapheme cluster that
+                        // follows, in one column (elixir_interpolation:extract/8).
+                        Some('#') if interpolate && self.peek(1) == Some('{') => {
+                            text.push('\\');
+                            text.extend(self.advance());
+                            text.extend(self.advance());
+                        }
+                        Some(_) => {
+                            text.push('\\');
+                            self.text_cluster(&mut text);
                         }
                         None => return opened.unterminated(self.line, self.column),
                     }

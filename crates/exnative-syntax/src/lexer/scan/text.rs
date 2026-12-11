@@ -120,11 +120,25 @@ impl Scanner<'_> {
                 Some('\\') => {
                     self.advance();
                     pending = true;
+                    let escaped_char = self.peek(0);
                     match self.string_escape() {
                         Ok(escaped) => text.push_escaped(escaped),
                         Err(error) => {
                             invalid_escape.get_or_insert(error);
                         }
+                    }
+                    // Elixir reads a backslash and the grapheme cluster after
+                    // it, then the rest as text, and unescapes the string only
+                    // once it is read (elixir_interpolation:extract/8). So the
+                    // characters that extend the cluster of an escape's last
+                    // character take no column of their own, except after an
+                    // escaped quote, which Elixir reads with its backslash,
+                    // and `\#{`, whose `{` it reads with them.
+                    if escaped_char == Some('#') && self.peek(0) == Some('{') {
+                        text.push_char('{');
+                        self.advance();
+                    } else if escaped_char != Some(quote) {
+                        self.escape_cluster_tail(&mut text);
                     }
                 }
                 Some(_) => {
@@ -246,6 +260,27 @@ impl Scanner<'_> {
             }
             push(&mut tokens, token)?;
         }
+    }
+
+    /// After an escape, the characters that extend the grapheme cluster of
+    /// its last character, which Elixir counts in that character's column.
+    fn escape_cluster_tail(&mut self, text: &mut Text) {
+        let Some(last) = self.position.checked_sub(1) else {
+            return;
+        };
+        let length = crate::lexer::grapheme::cluster_len(&self.chars[last..]);
+        let column = self.column;
+        for _ in 1..length {
+            match self.peek(0) {
+                None | Some('\r' | '\n') => break,
+                Some(_) => {
+                    if let Some(c) = self.advance() {
+                        text.push_char(c);
+                    }
+                }
+            }
+        }
+        self.column = column;
     }
 
     /// The escape at the current position (after `\`) in a string, or why

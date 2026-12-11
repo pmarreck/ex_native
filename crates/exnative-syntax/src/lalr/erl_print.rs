@@ -168,7 +168,9 @@ fn list_length(items: &[Node], tail: Option<&Node>) -> i64 {
 
 /// `print_length_binary/7` for list output: a string when every character
 /// is printable in the Latin-1 range (with `/utf8` when it is UTF-8 beyond
-/// ASCII), numbers otherwise.
+/// ASCII), numbers otherwise. Bytes that are not UTF-8 are read as Latin-1
+/// characters only when no character before them stops the reading, as
+/// `printable_unicode_bin/3` reads them.
 fn binary(bytes: &[u8], bits: Option<u8>) -> Node {
     if bits.is_none() {
         match std::str::from_utf8(bytes) {
@@ -181,8 +183,13 @@ fn binary(bytes: &[u8], bits: Option<u8>) -> Node {
             }
             // Valid UTF-8 with a character outside Latin-1: numbers.
             Ok(_) => {}
-            // Not UTF-8: each byte a Latin-1 character, if all print.
-            Err(_) if bytes.iter().all(|&b| printable_char(u32::from(b))) => {
+            // Not UTF-8 where every character before prints: each byte a
+            // Latin-1 character, if all print. A character that does not
+            // print before that point makes numbers, as above.
+            Err(error)
+                if printable_prefix(&bytes[..error.valid_up_to()])
+                    && bytes.iter().all(|&b| printable_char(u32::from(b))) =>
+            {
                 let chars: Vec<char> = bytes.iter().map(|&b| char::from(b)).collect();
                 return flat(format!("<<{}>>", write_string(&chars, '"')));
             }
@@ -236,6 +243,11 @@ fn write(node: &Node) -> String {
 
 fn join(items: &[Node]) -> String {
     items.iter().map(write).collect::<Vec<_>>().join(",")
+}
+
+/// Whether every character of `prefix`, valid UTF-8, prints.
+fn printable_prefix(prefix: &[u8]) -> bool {
+    std::str::from_utf8(prefix).is_ok_and(|text| text.chars().all(|c| printable_char(u32::from(c))))
 }
 
 /// Characters that print in a string in the Latin-1 printable range.
@@ -361,6 +373,37 @@ fn decimal(n: &Integer) -> String {
             }
             let sign = if *negative { "-" } else { "" };
             format!("{sign}{}", digits.iter().rev().collect::<String>())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::print;
+    use crate::term::Term;
+
+    #[test]
+    fn prints_binaries_as_otp_does() {
+        // Each text is pinned OTP's io_lib:format("~tp", [Binary]).
+        let cases: [(&[u8], &str); 7] = [
+            // A character that does not print stops the reading before the
+            // bytes that are not UTF-8 are reached.
+            (&[215, 182, 161], "<<215,182,161>>"),
+            (&[217, 179, 248], "<<217,179,248>>"),
+            (&[97, 215, 182], "<<97,215,182>>"),
+            // Bytes that are not UTF-8 after characters that print: each
+            // byte a Latin-1 character.
+            (&[97, 98, 99, 255], "<<\"abcÿ\">>"),
+            (&[195, 169, 255], "<<\"Ã©ÿ\">>"),
+            (&[233], "<<\"é\">>"),
+            (&[195, 169], "<<\"é\"/utf8>>"),
+        ];
+        for (bytes, text) in cases {
+            assert_eq!(
+                print(&Term::Binary(bytes.to_vec())).as_deref(),
+                Some(text),
+                "{bytes:?}"
+            );
         }
     }
 }
