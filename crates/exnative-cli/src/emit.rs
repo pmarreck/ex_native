@@ -60,7 +60,6 @@ mod view;
 mod wildcard;
 mod window;
 
-use crate::ApplicationProfile;
 use crate::analysis::UnitSource;
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
@@ -77,6 +76,7 @@ use crate::analysis::{
     ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, MathLibrary,
     RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
 };
+use crate::command_line::ApplicationProfile;
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};

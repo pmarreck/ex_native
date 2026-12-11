@@ -1,7 +1,6 @@
-use crate::{
-    ApplicationProfile, CrossTarget, Failure, LinkTarget, analysis::Program, build_error, internal,
-    static_archive,
-};
+use crate::command_line::{ApplicationProfile, CrossTarget, LinkTarget};
+use crate::program_build::static_archive;
+use crate::{Failure, analysis::Program, build_error, internal};
 use serde::Deserialize;
 use std::env;
 use std::fs::{self, OpenOptions};
