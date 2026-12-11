@@ -1,3 +1,5 @@
+Code.require_file("original_macro_evidence.exs", __DIR__)
+
 defmodule ExNative.Frontend.Parser do
   @moduledoc """
   The frontend's parse of Elixir source, in place of `Code.string_to_quoted!/2`.
@@ -35,6 +37,23 @@ defmodule ExNative.Frontend.Parser do
       nil -> Code.string_to_quoted!(source, options)
       parser -> parse(parser, source, Keyword.get(options, :file, "nofile"), flags, options)
     end
+  end
+
+  @doc """
+  Compiles the file at `path` as `Code.compile_file/1` does, except that
+  it parses the file with `string_to_quoted!/2`, in the compiler's parser
+  options as Elixir's compiler does, and records the default arguments of
+  the tree for the macro evidence of a captured compile
+  (`ExNative.Frontend.OriginalMacroEvidence.parsed/2`). The file must
+  exist: this raises `File.Error` where `Code.compile_file/1` raises
+  `Code.LoadError`.
+  """
+  def compile_file(path) when is_binary(path) do
+    file = Path.expand(path)
+    options = [file: file] ++ Code.get_compiler_option(:parser_options)
+    forms = string_to_quoted!(File.read!(file), options)
+    ExNative.Frontend.OriginalMacroEvidence.parsed(file, forms)
+    Code.compile_quoted(forms, file)
   end
 
   defp parse(parser, source, file, flags, options) do

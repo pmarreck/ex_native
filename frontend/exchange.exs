@@ -3,7 +3,7 @@ Code.require_file("native_helper_selection.exs", __DIR__)
 Code.require_file("map_paths.exs", __DIR__)
 
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, MapPaths, NativeHelperSelection, OriginalMacroEvidence, Stdlib}
+  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, MapPaths, NativeHelperSelection, OriginalMacroEvidence, Parser, Stdlib}
 
   # Matches the compiler's frame limit.
   @max_frame 512 * 1024 * 1024
@@ -320,7 +320,7 @@ defmodule ExNative.Frontend.Exchange do
     source = Path.join("native_helpers", file)
     {{compiled, trace}, diagnostics} =
       Code.with_diagnostics(fn ->
-        OriginalMacroEvidence.capture(fn -> Code.compile_file(Path.join(__DIR__, source)) end)
+        OriginalMacroEvidence.capture(fn -> Parser.compile_file(Path.join(__DIR__, source)) end)
       end)
     if diagnostics != [], do: raise(ArgumentError, "#{source} failed to compile cleanly")
 

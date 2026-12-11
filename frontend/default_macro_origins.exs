@@ -1,9 +1,10 @@
 defmodule ExNative.Frontend.DefaultMacroOrigins do
   @moduledoc false
 
-  def attribute(quoted, file, events) do
-    defaults = default_arguments(quoted)
-
+  # Attributes the macro calls the compiler traced in file to the
+  # definitions as written, given the default arguments its tree declares
+  # (defaults/1), which is all of the tree this needs.
+  def attribute(defaults, file, events) when is_map(defaults) do
     Enum.reduce(events, {%{}, []}, fn
       {{^file, module, {name, arity} = function, source, {line, column} = position}, count},
       {origins, ambiguous} ->
@@ -37,7 +38,10 @@ defmodule ExNative.Frontend.DefaultMacroOrigins do
     end)
   end
 
-  defp default_arguments(quoted) do
+  # The source positions of the default arguments of each definition in a
+  # file's tree, by {name, arity}: only line and column, which the tree
+  # parsed with columns alone gives as it does with token metadata.
+  def defaults(quoted) do
     {_, definitions} =
       Macro.prewalk(quoted, %{}, fn
         {kind, _metadata, [form | _rest]} = declaration, definitions when kind in [:def, :defp] ->

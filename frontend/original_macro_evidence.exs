@@ -1,3 +1,5 @@
+Code.require_file("default_macro_origins.exs", __DIR__)
+
 defmodule ExNative.Frontend.OriginalMacroEvidence do
   @moduledoc false
   alias ExNative.Frontend.DefaultMacroOrigins
@@ -44,7 +46,36 @@ defmodule ExNative.Frontend.OriginalMacroEvidence do
 
       {{:beam, module}, observed}, evidence ->
         Map.update(evidence, module, %{beam: observed}, &Map.put(&1, :beam, observed))
+
+      # Keyed by file, beside the modules, which are atoms.
+      {{:defaults, _file} = key, defaults}, evidence ->
+        Map.put(evidence, key, defaults)
     end)
+  end
+
+  # The project scheduler's worker and Parser.compile_file/1 call this with
+  # each tree they parse for the compiler. While a compile is captured, it
+  # records the default arguments the tree declares, all that from_project/4
+  # needs of it, so the file is not parsed again. Two parses of one file in
+  # a capture that declare other defaults make its record ambiguous.
+  def parsed(file, forms) when is_binary(file) do
+    case :persistent_term.get(@state, nil) do
+      {table, _standard} ->
+        key = {:defaults, Path.expand(file)}
+        defaults = DefaultMacroOrigins.defaults(forms)
+
+        if not :ets.insert_new(table, {key, defaults}) do
+          case :ets.lookup(table, key) do
+            [{^key, ^defaults}] -> :ok
+            _ -> :ets.insert(table, {key, :ambiguous})
+          end
+        end
+
+      nil ->
+        :ok
+    end
+
+    :ok
   end
 
   def trace({:on_module, beam, _warnings}, env) do
@@ -83,22 +114,27 @@ defmodule ExNative.Frontend.OriginalMacroEvidence do
     # Require a trace from the compiler that emitted these exact bytes.
     with {:ok, %{beam: observed} = captured} <- Map.fetch(evidence, module),
          true <- observed == digest(beam),
-         {:ok, origins} <- source_definitions(Map.get(captured, :events, %{}), ast, Path.expand(file)) do
+         {:ok, origins} <-
+           source_definitions(Map.get(captured, :events, %{}), DefaultMacroOrigins.defaults(ast), Path.expand(file)) do
       {:ok, observed, origins}
     else
       _ -> :unmeasured
     end
   end
 
-  # The project's compiler parsed the file and reported its warnings; this
-  # parse only attributes the macro calls the trace saw, so it emits none.
+  # The project's compiler parsed the file, and the scheduler's worker or
+  # Parser.compile_file/1 recorded the default arguments of the tree as it
+  # did (parsed/2): the tree the compiler traced, read once, by our parser.
+  # A file no parse recorded in this capture, as one a cached build did not
+  # compile, is unmeasured, as is the module of a cached beam.
   def from_project(evidence, module, beam, file) when is_binary(file) do
-    with %{beam: fingerprint} <- Map.get(evidence, module),
-         true <- fingerprint == digest(beam),
-         {:ok, source} <- File.read(file),
-         {:ok, ast} <-
-           Code.string_to_quoted(source, columns: true, token_metadata: true, emit_warnings: false) do
-      definitions(evidence, module, beam, ast, file)
+    file = Path.expand(file)
+
+    with {:ok, %{beam: observed} = captured} <- Map.fetch(evidence, module),
+         true <- observed == digest(beam),
+         {:ok, defaults} when is_map(defaults) <- Map.fetch(evidence, {:defaults, file}),
+         {:ok, origins} <- source_definitions(Map.get(captured, :events, %{}), defaults, file) do
+      {:ok, observed, origins}
     else
       _ -> :unmeasured
     end
@@ -114,8 +150,8 @@ defmodule ExNative.Frontend.OriginalMacroEvidence do
 
   defp digest(beam), do: :crypto.hash(:sha256, beam)
 
-  defp source_definitions(events, ast, file) do
-    case DefaultMacroOrigins.attribute(ast, file, events) do
+  defp source_definitions(events, defaults, file) do
+    case DefaultMacroOrigins.attribute(defaults, file, events) do
       {origins, []} -> {:ok, origins}
       {_origins, _ambiguous} -> :unmeasured
     end

@@ -7,6 +7,7 @@
 # with ExNative's parser, and the end of a compilation cycle, which checks
 # the modules and writes their beams.
 
+Code.require_file("original_macro_evidence.exs", __DIR__)
 Code.require_file("parser.exs", __DIR__)
 Code.require_file("parallel_compiler_report.exs", __DIR__)
 
@@ -56,11 +57,14 @@ defmodule ExNative.Frontend.ParallelCompiler.Worker do
 
   # :elixir_compiler.file/2 reads the file and parses it with the compiler's
   # parser options before compiling its forms; this parses it with
-  # ExNative's parser instead, with the same options and warnings.
+  # ExNative's parser instead, with the same options and warnings. The
+  # tree's default arguments go to the macro evidence of a captured
+  # compile, which then need not parse the file again.
   defp compile_forms(file, parent) do
     source = File.read!(file)
     options = [file: file] ++ Code.get_compiler_option(:parser_options)
     forms = ExNative.Frontend.Parser.string_to_quoted!(source, options)
+    ExNative.Frontend.OriginalMacroEvidence.parsed(file, forms)
     :elixir_compiler.quoted(forms, file, &each_file(&1, &2, parent))
   end
 

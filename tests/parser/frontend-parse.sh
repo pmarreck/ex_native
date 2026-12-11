@@ -12,8 +12,12 @@
 #   parser, not Elixir's, parsed it; when the parser handles that string,
 #   this case needs another such input;
 # - the frontend run on its own parses with the program EXN_PARSER names;
-# - the macro evidence of a project's module, which parses its file again,
-#   emits none of the file's warnings a second time.
+# - a captured compile parses a file once, with the compiler's parser: the
+#   macro evidence of its module reads the default arguments that parse
+#   recorded, so that a macro call in one counts in the function the
+#   default makes, and emits none of the file's warnings a second time,
+#   while a module whose file no parse recorded stays unmeasured, which
+#   shows that the evidence does not parse the file itself.
 #
 # Usage: frontend-parse.sh EXN FRONTEND PROGRESS_LIMIT CLI_HELPERS
 # EXN is the compiler, FRONTEND the frontend's sources, and PROGRESS_LIMIT
@@ -134,19 +138,36 @@ grep -Fxq '[FromParser]' stubbed.out || fail "the frontend did not parse with EX
 env -u EXN_PARSER bash "$limit" "$helpers" 60 5m elixir -r "$frontend/capture.exs" capture.exs > alone.out
 grep -Fxq '[FromSource]' alone.out || fail "the frontend alone did not parse with Elixir's parser: $(cat alone.out)"
 
-# A project's module: compiling its file reports the warning once; the
-# macro evidence parses the file again and must report nothing.
+# A project's module: compiling its file parses it once, with the
+# compiler's parser, which reports the warning once. Elixir expands a
+# default argument in the function that declares it, tag/1, and the
+# evidence counts the if/2 in it in tag/0, the function the default makes,
+# from the defaults the parse recorded, reporting nothing. The same module
+# compiled by Elixir's own Code.compile_file/1, which records nothing, is
+# unmeasured.
 cat > evidence.exs <<'EOF'
-alias ExNative.Frontend.OriginalMacroEvidence
-File.write!("model.ex", "defmodule Model do\n  def tag, do: :\"ok\"\nend\n")
+alias ExNative.Frontend.{OriginalMacroEvidence, Parser}
+source = "defmodule Model do\n  def tag(value \\\\ if(Code.ensure_loaded?(Kernel), do: :\"ok\", else: :other)), do: value\nend\n"
+File.write!("model.ex", source)
 {{[{module, beam}], trace}, [_compiled]} =
-  Code.with_diagnostics(fn -> OriginalMacroEvidence.capture(fn -> Code.compile_file("model.ex") end) end)
+  Code.with_diagnostics(fn -> OriginalMacroEvidence.capture(fn -> Parser.compile_file("model.ex") end) end)
 {result, again} = Code.with_diagnostics(fn -> OriginalMacroEvidence.from_project(trace, module, beam, "model.ex") end)
-match?({:ok, _, _}, result) || raise "the macro evidence did not parse model.ex: #{inspect(result)}"
+attributed = OriginalMacroEvidence.by_function(result, module)
+attributed == %{{:tag, 0} => %{{Kernel, :if, 2} => 1}} ||
+  raise "the macro evidence did not count the default's if/2 in tag/0: #{inspect(result)}"
 again == [] || raise "the macro evidence reported warnings again: #{inspect(again)}"
-IO.puts("the macro evidence reports no warning again")
+:code.purge(module)
+:code.delete(module)
+File.write!("plain.ex", source)
+{{[{^module, plain}], plain_trace}, [_warned]} =
+  Code.with_diagnostics(fn -> OriginalMacroEvidence.capture(fn -> Code.compile_file("plain.ex") end) end)
+OriginalMacroEvidence.from_project(plain_trace, module, plain, "plain.ex") == :unmeasured ||
+  raise "the macro evidence measured a file no parse recorded"
+IO.puts("the macro evidence reads the parse's defaults and reports no warning again")
 EOF
-limited elixir -r "$frontend/capture.exs" evidence.exs > evidence.out ||
+EXN_PARSER="$exn" limited elixir -r "$frontend/capture.exs" evidence.exs > evidence.out ||
+    fail "macro evidence: $(cat evidence.out)"
+grep -Fxq 'the macro evidence reads the parse'"'"'s defaults and reports no warning again' evidence.out ||
     fail "macro evidence: $(cat evidence.out)"
 
 printf 'the frontend parses with the compiler'"'"'s parser: Elixir'"'"'s trees, warnings and errors, and unsupported source declined\n'

@@ -1,9 +1,10 @@
 Code.require_file("default_macro_origins.exs", __DIR__)
 Code.require_file("original_macro_evidence.exs", __DIR__)
+Code.require_file("parser.exs", __DIR__)
 
 defmodule ExNative.Frontend.Stdlib do
   @moduledoc false
-  alias ExNative.Frontend.OriginalMacroEvidence
+  alias ExNative.Frontend.{OriginalMacroEvidence, Parser}
   # ExNative's own standard library (decision 0010,
   # docs/plan_context/own-stdlib.md). Its modules live in frontend/stdlib as
   # ExNative.Std.<Name>, or in frontend/stdlib/erlang as
@@ -102,10 +103,10 @@ defmodule ExNative.Frontend.Stdlib do
     case :persistent_term.get({__MODULE__, module}, nil) do
       nil ->
         # Our modules compile cleanly. A diagnostic would otherwise reach the
-        # user as if it were about their program.
+        # user as if it were about their program. Our parser parses them, once.
         {{compiled, trace}, diagnostics} =
           Code.with_diagnostics(fn ->
-            OriginalMacroEvidence.capture(fn -> Code.compile_file(path) end)
+            OriginalMacroEvidence.capture(fn -> Parser.compile_file(path) end)
           end)
 
         if diagnostics != [] do

@@ -25,6 +25,12 @@
 # a macro produced in another order and fails clauses whose order changes
 # what runs. A project that compiles without writing a beam fails.
 #
+# The frontend's build is also captured as the frontend captures a
+# project's compile, and its macro evidence, read from the default
+# arguments the scheduler recorded as it parsed each file, must equal for
+# every module the evidence from a parse of the file by Elixir's parser,
+# which is how the frontend took it before (macro_evidence.exs).
+#
 # Every build compiles with ERL_COMPILER_OPTIONS=deterministic, without
 # which Elixir writes its checker chunk with term_to_binary, whose encoding
 # of a map follows when its atoms were created.
@@ -78,7 +84,7 @@ fi
 grep -q 'chunk Code differs' "$c/swapped.out" ||
     { cat "$c/swapped.out" >&2; fail 'compare.exs did not find swapped clauses in the Code chunk'; }
 
-projects=0 beams=0 differing=0 varied=0
+projects=0 beams=0 differing=0 varied=0 evidence_modules=0 evidence_measured=0
 for project in "$@"; do
     name=$(basename "$project")
     source=$work/$name
@@ -128,6 +134,12 @@ for project in "$@"; do
             { diff -u "$work/elixir-$name.beams" "$work/$mode-$name.beams" >&2 || true
               fail "$name: the $mode build wrote other beams than the elixir build"; }
     done
+    # The frontend's build compared the macro evidence of its modules and
+    # counted them; a build that did not has compared nothing.
+    counts=$(sed -n 's/^macro evidence \([0-9]*\) \([0-9]*\)$/\1 \2/p' "$work/ours-$name.out")
+    [[ $counts =~ ^[0-9]+\ [0-9]+$ ]] || fail "$name: the ours build did not report its macro evidence"
+    evidence_modules=$((evidence_modules + ${counts% *}))
+    evidence_measured=$((evidence_measured + ${counts#* }))
     if grep -qx 'status ok' "$work/ours-$name.diagnostics" && [[ ! -s $work/ours-$name.beams ]]; then
         fail "$name: no beams were written"
     fi
@@ -155,5 +167,8 @@ for project in "$@"; do
     projects=$((projects + 1))
 done
 ((projects > 0)) || fail 'no projects given'
+((evidence_measured > 0)) || fail 'the macro evidence of no module was measured'
 printf 'project scheduler: %d projects, %d beams the same as with Elixir'"'"'s scheduler and parser (%d of them chunk by chunk, the rest byte for byte), with the same diagnostics; Elixir'"'"'s own two builds differ in %d chunks\n' \
     "$projects" "$beams" "$differing" "$varied"
+printf 'macro evidence: %d modules attributed from the scheduler'"'"'s parse as from a parse by Elixir'"'"'s parser, %d of them measured\n' \
+    "$evidence_modules" "$evidence_measured"

@@ -97,15 +97,23 @@ it.
 Until the expander exists, our parser can still take over parsing: the
 frontend hands its tree to Elixir's compiler in place of the tree from
 Elixir's parser, so that every build and check exercises the parser, not
-just the corpus. The frontend parses at four places:
+just the corpus. The frontend parsed at these places:
 
 - `Capture.compile` (`frontend/capture.exs`), for a single file, with
   columns and token metadata, then `Code.compile_quoted/2` (our parser
   since 2026-12-10, step 2 below);
 - `OriginalMacroEvidence.from_project`
-  (`frontend/original_macro_evidence.exs`), which parses each project
-  file again, with columns and token metadata, to attribute the macro
-  calls the compiler traced to the definitions as written;
+  (`frontend/original_macro_evidence.exs`), which parsed each project
+  file again, with Elixir's parser and with columns and token metadata,
+  to attribute the macro calls the compiler traced to the definitions as
+  written. Since 2026-12-11 it reads instead what the parse that compiled
+  the file recorded (`OriginalMacroEvidence.parsed/2`), and parses
+  nothing (step 3 below);
+- ExNative's own standard library (`frontend/stdlib.exs`) and native
+  helpers (`frontend/exchange.exs`), which `Code.compile_file/1`
+  compiled, parsing them with Elixir's parser. Since 2026-12-11
+  `Parser.compile_file/1` parses them with our parser, in the compiler's
+  parser options as Elixir's compiler does, and compiles the tree;
 - `frontend/runtime_config.exs`, for a project's `config/runtime.exs`,
   in the plain option set (our parser since 2026-12-10);
 - a Mix project's own files, which Mix compiles through
@@ -283,10 +291,26 @@ Proposed order:
    reports varies from run to run.
 
    Mix keeps its other compilers (Erlang sources, the application file,
-   protocol consolidation). `OriginalMacroEvidence.from_project` still
-   parses the project's files again itself, and is to read the same tree
-   instead (PLAN). The scheduler is ours and gives way to our expander's
-   own when that lands.
+   protocol consolidation). The scheduler is ours and gives way to our
+   expander's own when that lands.
+
+   A Mix project is parsed once, by our parser (2026-12-11).
+   `OriginalMacroEvidence.from_project` needs of a file's tree only the
+   source positions of its default arguments, lines and columns, which
+   the tree parsed with columns alone gives as it does with token
+   metadata. The scheduler's worker records them as it parses each file
+   (`OriginalMacroEvidence.parsed/2`), while a compile is captured, and
+   from_project reads them where it parsed the file again with Elixir's
+   parser. Keeping the positions rather than the trees keeps the trees of
+   a Phoenix application and its dependencies out of memory. A file no
+   parse recorded, as one a cached build did not compile, leaves its
+   modules unmeasured, as a cached beam does. The scheduler oracle
+   compares the evidence of every module of its projects, Phoenix and its
+   dependencies among them, with the evidence from a parse by Elixir's
+   parser (`tests/project/scheduler/macro_evidence.exs`), and
+   `tests/parser/frontend-parse.sh` checks that a default's macro call
+   counts in the function the default makes and that a file compiled by
+   Elixir's `Code.compile_file/1`, which records nothing, is unmeasured.
 
    The messages are internal to Elixir's compiler, between its expander
    and its scheduler, not between Mix and Elixir: Mix only calls
