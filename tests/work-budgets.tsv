@@ -5092,38 +5092,38 @@ m1	frontend	1536280	1536886	exnative check fixtures/duplicate-default.ex --entry
 m1	instructions	2138339857	2136982141	exnative check fixtures/duplicate-default.ex --entry DuplicateDefault.main/0 --target native --diagnostics json
 m1	frontend	1705204	1705822	exnative check WORK/macro-failure.ex --entry BrokenExpansion.main/0 --target native --diagnostics json
 m1	instructions	2289906365	2289393843	exnative check WORK/macro-failure.ex --entry BrokenExpansion.main/0 --target native --diagnostics json
-m1	instructions	79253	79253	exnative check
-m1	instructions	92697	92423	exnative check cfg/app/hello.ex --diagnostics json
-m1	instructions	85445	84819	exnative check cfg/app/hello.ex --save --diagnostics json
+m1	instructions	97272	97270	exnative check
+m1	instructions	110712	110711	exnative check cfg/app/hello.ex --diagnostics json
+m1	instructions	103460	102592	exnative check cfg/app/hello.ex --save --diagnostics json
 m1	frontend	50837582	50855362	exnative check cfg/app/hello.ex --native --persist --diagnostics json
 m1	instructions	6396783827	6391222457	exnative check cfg/app/hello.ex --native --persist --diagnostics json
 m1	frontend	50843453	50877177	exnative check cfg/app/hello.ex --diagnostics json
 m1	instructions	6411490544	6416363620	exnative check cfg/app/hello.ex --diagnostics json
-m1	instructions	161750	161750	exnative config cfg/app --json
-m1	instructions	190916	191014	exnative configs cfg/app --actor --save-global --json
-m1	instructions	166465	167201	exnative config cfg/app --json
+m1	instructions	179474	178579	exnative config cfg/app --json
+m1	instructions	207805	207995	exnative configs cfg/app --actor --save-global --json
+m1	instructions	184912	185173	exnative config cfg/app --json
 m1	instructions	7128163	7127017	env EXN_TARGET=actor exnative config cfg/app --json
-m1	instructions	164284	163138	exnative config cfg/app --json
-m1	instructions	126127	125497	exnative config cfg/app
+m1	instructions	182256	182255	exnative config cfg/app --json
+m1	instructions	144623	144622	exnative config cfg/app
 m1	instructions	7040927	7041297	env EXN_TARGET=beam exnative check cfg/app/hello.ex --diagnostics json
-m1	instructions	101922	101922	exnative config cfg/app --json
-m1	instructions	203639	204786	exnative config cfg/app --native --save --json
+m1	instructions	119926	118779	exnative config cfg/app --json
+m1	instructions	222706	222715	exnative config cfg/app --native --save --json
 m1	instructions	7038028	7038598	env PF=mswin-arm64 exnative --about
-m1	instructions	108680	108933	exnative check --help
-m1	instructions	107734	108879	exnative check -h
-m1	instructions	110224	110222	exnative build --help
-m1	instructions	111315	111315	exnative build -h
-m1	instructions	111232	111233	exnative run --help
-m1	instructions	111170	111179	exnative run -h
-m1	instructions	115465	115464	exnative emit-rust --help
-m1	instructions	114243	114243	exnative emit-rust -h
-m1	instructions	109940	109941	exnative explain-reachability --help
-m1	instructions	109922	109922	exnative explain-reachability -h
-m1	instructions	108979	107834	exnative config --help
-m1	instructions	107733	107734	exnative config -h
-m1	instructions	108879	108088	exnative version --help
-m1	instructions	108804	108804	exnative version -h
-m1	instructions	92720	92720	exnative frobnicate --help
+m1	instructions	128431	128431	exnative check --help
+m1	instructions	128378	128268	exnative check -h
+m1	instructions	130869	130866	exnative build --help
+m1	instructions	129668	130813	exnative build -h
+m1	instructions	129911	130723	exnative run --help
+m1	instructions	130573	130670	exnative run -h
+m1	instructions	133810	134957	exnative emit-rust --help
+m1	instructions	134211	134882	exnative emit-rust -h
+m1	instructions	128971	129434	exnative explain-reachability --help
+m1	instructions	129227	129412	exnative explain-reachability -h
+m1	instructions	128478	128477	exnative config --help
+m1	instructions	128379	128377	exnative config -h
+m1	instructions	128367	127641	exnative version --help
+m1	instructions	127171	128291	exnative version -h
+m1	instructions	111498	111497	exnative frobnicate --help
 m1	frontend	50887364	50855743	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted --diagnostics json
 m1	instructions	6403217709	6398900089	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted --diagnostics json
 m1	frontend	50873106	50857566	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted

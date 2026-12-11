@@ -238,6 +238,20 @@ on the PATH, and the deadline controls' shell loop counted 29.5 billion
 instructions under a locally built bash against 20.0 billion under the
 sandbox's, each the same in two runs.
 
+## Accepted changes
+
+- **m1's startup rows, 2026-12-11, accepted by the owner.** Linking
+  ExNative's parser into the compiler (5131709b) added a fixed cost to
+  every run of the compiler: 16,900 to 20,600 instructions, 18,900 on
+  average. It shows in the 25 m1 rows whose commands do little else
+  (usage and help text, `exnative config`, checks that stop early), of
+  80,000 to 200,000 instructions each, which rose 9 to 23 percent. The
+  bare `exnative check` rose 22.7 percent, near the bound. The owner
+  accepted the cost, and those 25 rows took the values of one run each of
+  m1 and preferSafe-m1 at 8cbb9c39, whose two columns agree within 1
+  percent. The other 84 rows, among them the compilations of billions of
+  instructions, moved at most 2.7 percent and keep their baselines.
+
 ## The flake's own timeouts (audit, 2026-12-10)
 
 The flake's derivations call `timeout` outside `run` 465 times: 459 at
