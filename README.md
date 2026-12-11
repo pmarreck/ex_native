@@ -284,6 +284,9 @@ Use the release checklist for package output names, qualification commands,
 and the distinction between hardware and emulator evidence. `./test`
 runs the canonical differential and deployment suite. `./test --release`
 also requires the complete release matrix, which still has an open G11 row.
+`./test CHECK...` builds only the named checks of `.push-checks`, each in
+both configurations where it runs in both, or one with `--one`, to iterate
+on a change; a commit still needs the whole suite.
 [Release checklist](docs/release-checklist.md)
 
 ## License

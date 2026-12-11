@@ -51,4 +51,33 @@ for mode in success build-fails host-fails native-host-fails; do
   sed -n 's/^run \.#//p' "$SUITE_STATE/calls.txt" | sort > "$SUITE_STATE/hosts" || exit
   cmp "$work/expected-hosts" "$SUITE_STATE/hosts" || fail 'host check omitted, duplicated or abandoned on failure'
 done
+# Named checks: ./test CHECK builds CHECK and preferSafe-CHECK and nothing
+# else, --one or a preferSafe- name one configuration, an undeclared name
+# nothing, and a failed build fails it.
+first=${default[0]#.#checks.x86_64-linux.}
+grep -qxF "checks.x86_64-linux.preferSafe-$first" "$declarations" || fail "no preferSafe-$first to name"
+case_number=0
+named() {
+  local want_status=$1 want_build=$2 mode=$3 status=0
+  shift 3
+  case_number=$((case_number + 1))
+  export SUITE_MODE=$mode SUITE_STATE=$work/named-$case_number
+  mkdir -p "$SUITE_STATE/calls" || exit
+  (cd "$work/tree" && timeout 20s bash ./test "$@") > "$SUITE_STATE/stdout" 2> "$SUITE_STATE/stderr" || status=$?
+  [[ $status == "$want_status" ]] || { cat "$SUITE_STATE/stderr" >&2; fail "./test $* returned $status instead of $want_status"; }
+  : > "$SUITE_STATE/calls.txt"
+  for call in "$SUITE_STATE"/calls/call.*; do
+    [[ -e $call ]] && cat "$call" >> "$SUITE_STATE/calls.txt"
+  done
+  printf '%s' "$want_build" > "$SUITE_STATE/expected" || exit
+  [[ -z $want_build ]] || printf '\n' >> "$SUITE_STATE/expected"
+  cmp "$SUITE_STATE/expected" "$SUITE_STATE/calls.txt" || fail "./test $* built other than: $want_build"
+}
+both="build .#checks.x86_64-linux.$first .#checks.x86_64-linux.preferSafe-$first --no-link --keep-going -L"
+named 0 "$both" named "$first"
+named 0 "build .#checks.x86_64-linux.$first --no-link --keep-going -L" named --one "$first"
+named 0 "build .#checks.x86_64-linux.preferSafe-$first --no-link --keep-going -L" named "preferSafe-$first"
+named 2 '' named not-a-declared-check
+named 1 "$both" named-fails "$first"
 printf 'Nix and both host lanes overlap, cover every declaration and propagate failures in either host lane\n'
+printf 'Named checks build alone, in the configurations asked for, and fail as their builds do\n'

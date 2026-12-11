@@ -84,5 +84,26 @@ if [[ $# == 1 && $1 == --release ]]; then
     .#compiler-mswin-arm64-wine-check \
     .#sdk-mswin-amd64-source-built-binutils-check
 fi
-echo "Usage: ./test [--release]" >&2
+# ./test [--one] CHECK...: builds only the named required checks, each in
+# both configurations where it runs in both (CHECK and preferSafe-CHECK),
+# or in one when --one or a preferSafe- name asks, to iterate on a change.
+# A commit still needs the whole suite.
+declared() { grep -qxF "checks.x86_64-linux.$1" .push-checks; }
+one=
+if [[ $1 == --one ]]; then
+  one=1
+  shift
+fi
+if (($# > 0)) && [[ $1 != -* ]]; then
+  targets=()
+  for name in "$@"; do
+    declared "$name" || { printf 'Not a required check in .push-checks: %s\n' "$name" >&2; exit 2; }
+    targets+=(".#checks.x86_64-linux.$name")
+    if [[ -z $one && $name != preferSafe-* ]] && declared "preferSafe-$name"; then
+      targets+=(".#checks.x86_64-linux.preferSafe-$name")
+    fi
+  done
+  exec nix build "${targets[@]}" --no-link --keep-going -L
+fi
+echo "Usage: ./test [--release | [--one] CHECK...]" >&2
 exit 2

@@ -8,6 +8,11 @@ call_record=$(mktemp "$SUITE_STATE/calls/call.XXXXXXXX") || exit
 printf '%s\n' "$*" > "$call_record" || exit
 case "$1" in
   build)
+    # Named checks build alone, with no host lanes to meet.
+    if [[ $SUITE_MODE == named* ]]; then
+      [[ $SUITE_MODE != named-fails ]]
+      exit
+    fi
     if [[ $* == *--print-out-paths* ]]; then
       printf '%s\n' "$SUITE_STATE/project"
       exit 0
