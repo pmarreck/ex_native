@@ -30,7 +30,13 @@ it.
    to compile (Elixir's extracted tests, joined fixtures, the Erlang
    translation's generated project, Phoenix's generated app) is a root too
    (`parserCorpusGenerated`), and the program builder refuses a fixture
-   root that is neither a repository path nor one of these. A Nix
+   root that is neither a repository path nor one of these. The Elixir the
+   shell scripts write is compared by a check of its own,
+   `parserScriptCorpus`: `tests/parser/script-elixir.lua` takes each quoted
+   heredoc that `cat` writes whole to a `.ex` or `.exs` file, and fails on
+   any other such write unless the comment before it says why it is not
+   compared (`# parser corpus: not compared, REASON`). Elixir that an Elixir
+   script writes while a check runs is the part no check sees. A Nix
    check compares our parser's output with the recording and reports each
    mismatch by file, line, and first differing node. Pinned Elixir runs only
    in tests and never ships.

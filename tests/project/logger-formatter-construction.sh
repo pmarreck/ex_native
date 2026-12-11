@@ -3,6 +3,7 @@
 source "$2/common.sh" "$@" || exit
 fixture=$fixtures/logger-formatter-construction/fixture.ex
 mkdir "$work/reference" || exit
+# parser corpus: not compared, as only Elixir reads it: elixirc compiles the reference.
 sed 's/ExNative.Native.LoggerFormatterConfiguration.build/Logger.Formatter.new/g' "$fixture" > "$work/reference.ex" || exit
 run 0 elixirc -o "$work/reference" "$work/reference.ex"
 expect_bytes "$stderr" ''

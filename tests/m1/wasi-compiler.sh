@@ -48,7 +48,9 @@ expect_failure() {
     test ! -s stdout
 }
 
-printf 'defmodule Incomplete do\n' > broken.ex
+cat > broken.ex <<'ELIXIR'
+defmodule Incomplete do
+ELIXIR
 capture broken.ex broken.frame
 expect_failure 1 check broken.ex --native --frontend-frame broken.frame --diagnostics json
 grep -F '"file":"broken.ex"' stderr

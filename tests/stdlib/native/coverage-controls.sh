@@ -46,9 +46,11 @@ add_pending() {
     printf 'Map.put((\n' && cat "$pending" && printf '\n), "%s", "coverage control")\n' "$1"
 }
 
+# parser corpus: not compared, as only Elixir reads it: the coverage script evaluates the pending list.
 add_pending 'Keyword.size/1' > stale.exs || exit
 must_reject 'pending but native, remove it from pending.exs: Keyword.size/1' stale.exs "${reports[@]}"
 
+# parser corpus: not compared, as only Elixir reads it: the coverage script evaluates the pending list.
 add_pending 'Map.nonexistent/9' > unknown.exs || exit
 must_reject 'pending names no exported function: Map.nonexistent/9' unknown.exs "${reports[@]}"
 printf 'Native coverage controls rejected missing collection coverage, missing definitions, and stale or unknown entries\n'

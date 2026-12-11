@@ -31,9 +31,23 @@ fail() { printf 'frontend parse check failed: %s\n' "$*" >&2; exit 1; }
 limited() { bash "$limit" "$helpers" 60 5m "$@"; }
 cd "$work"
 
-printf 'defmodule Warned do\n  def main do\n    IO.puts(:"ok")\n    IO.puts('"'"'abc'"'"')\n    IO.puts(not 1 in [2])\n  end\nend\n' > warned.ex
-printf 'x = [1, 2\n' > unclosed.ex
-printf 'f(1 2)\n' > rejected.ex
+# The parser corpus compares these heredocs too (tests/parser/script-elixir.lua).
+cat > warned.ex <<'ELIXIR'
+defmodule Warned do
+  def main do
+    IO.puts(:"ok")
+    IO.puts('abc')
+    IO.puts(not 1 in [2])
+  end
+end
+ELIXIR
+cat > unclosed.ex <<'ELIXIR'
+x = [1, 2
+ELIXIR
+cat > rejected.ex <<'ELIXIR'
+f(1 2)
+ELIXIR
+# parser corpus: not compared, as ExNative's parser reports it unsupported (columns after a Prepend character), which this check requires.
 printf 'defmodule Prepend do\n  def main, do: IO.puts("\xd8\x80#{1}")\nend\n' > prepend.ex
 
 # `exn parsed` against Elixir's parse steps, warnings included, in the order
@@ -120,7 +134,11 @@ expect_check prepend.ex 1 \
 
 # The frontend on its own: EXN_PARSER names the parser, and without it the
 # frontend parses with Elixir's.
-printf 'defmodule FromSource do\n  def main, do: :ok\nend\n' > source.ex
+cat > source.ex <<'ELIXIR'
+defmodule FromSource do
+  def main, do: :ok
+end
+ELIXIR
 cat > stub-tree.exs <<'EOF'
 quoted = Code.string_to_quoted!("defmodule FromParser do\n  def main, do: :ok\nend\n", columns: true, token_metadata: true)
 File.write!("stub.etf", :erlang.term_to_binary({:ok, quoted, []}))

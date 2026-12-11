@@ -93,8 +93,17 @@ done
 # A native program is one process whose mailbox nothing can fill, so a
 # receive without clauses only waits; a receive with clauses needs actors.
 run 0 discarded.out exn check "$wait_source" --native --entry NativeActorWait.main/0 --diagnostics json
-printf 'defmodule NativeReceiveClauses do\n  def main do\n    receive do\n      :ping -> IO.puts("pong")\n    after\n      1 -> IO.puts("idle")\n    end\n  end\nend\n' \
-    > receive-clauses.ex || exit
+cat > receive-clauses.ex <<'ELIXIR' || exit
+defmodule NativeReceiveClauses do
+  def main do
+    receive do
+      :ping -> IO.puts("pong")
+    after
+      1 -> IO.puts("idle")
+    end
+  end
+end
+ELIXIR
 run 1 discarded.out exn check receive-clauses.ex --native --entry NativeReceiveClauses.main/0 --diagnostics json
 jq -e '.code == "EXN-TARGET" and (.path | index("receive") != null)' diagnostics >/dev/null ||
     { cat diagnostics >&2; fail 'missing native receive rejection'; }

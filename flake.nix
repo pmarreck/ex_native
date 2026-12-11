@@ -7947,6 +7947,32 @@
         bash "$src/tests/notices/check.sh" "$src" ${elixir.src} ${beam.erlang.src} | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
+      # The Elixir the repository's shell scripts write, which only the
+      # scripts hold: tests/parser/script-elixir.lua takes each quoted heredoc
+      # of it and fails on any other write of Elixir that no comment exempts
+      # with a reason, and Elixir's parser and ours are compared on it as on
+      # the corpus, warnings included. A check of its own, so that editing a
+      # script rebuilds this alone rather than the oracle of the corpus.
+      parserScriptCorpus = pkgs.runCommand "exnative-parser-script-corpus" {
+        nativeBuildInputs = [ pkgs.luajit elixir beam.erlang parserSyntax ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+        scripts = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "sh") ./.;
+        };
+      } ''
+        mkdir "$out"
+        find "$scripts" -name '*.sh' | LC_ALL=C sort > scripts.txt
+        xargs luajit ${./tests/parser/script-elixir.lua} corpus "$scripts" < scripts.txt > "$out/scripts"
+        cat "$out/scripts"
+        elixir ${./tests/parser/oracle.exs} oracle scripts=corpus
+        for set in tokens columns plain; do
+          parser-compare --frames oracle/$set.frames --set "$set" --require-accepted --errors \
+            --warnings oracle/$set.warnings scripts=corpus | sed "s/^/$set: /" | tee -a "$out/comparison"
+          test "''${PIPESTATUS[0]}" = 0
+        done
+      '';
       # The parser against the oracle: the encoder reproduces every recorded
       # tree, every tree the parser returns equals Elixir's, the files listed
       # in tests/parser/matching-SET.txt keep matching, and those in
@@ -9317,7 +9343,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserTables upstreamNotices;
+        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserTables upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

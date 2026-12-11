@@ -35,20 +35,32 @@ compile_and_compare test test $'49\n'
 test_env+=(MIX_ENV=dev)
 
 # A cached project must invalidate changed path-dependency bytecode.
-sed 's/value \* 2/value * 3/' "$project/packages/util/lib/util.ex" > "$work/updated-util.ex" || exit
-cp "$work/updated-util.ex" "$project/packages/util/lib/util.ex" || exit
+cat > "$project/packages/util/lib/util.ex" <<'ELIXIR' || exit
+defmodule ProjectUtility do
+  def twice(value), do: value * 3
+end
+ELIXIR
 compile_and_compare updated dev $'61\n'
 
 # Honor Mix source-path configuration rather than assuming lib/.
 mv "$project/lib" "$project/source" || exit
+# parser corpus: not compared, as only Elixir reads it: Mix loads mix.exs.
 sed 's/app: :native_project,/app: :native_project, elixirc_paths: ["source"],/' \
     "$project/mix.exs" > "$work/configured-project.exs" || exit
 cp "$work/configured-project.exs" "$project/mix.exs" || exit
 compile_and_compare configured dev $'61\n'
 
 # A dependency's main/0 must not become the application entry.
-sed 's/def main/def start/' "$project/source/a_entry.ex" > "$work/entry.ex" || exit
-cp "$work/entry.ex" "$project/source/a_entry.ex" || exit
+cat > "$project/source/a_entry.ex" <<'ELIXIR' || exit
+defmodule ProjectEntrypoint do
+  require ProjectDependency
+  @seed Application.compile_env(:native_project, :seed)
+  def start do
+    value = ProjectDependency.twice(ProjectDependency.offset(@seed))
+    IO.puts(:project_atom_helper.adjust(ProjectModel.new(value).value))
+  end
+end
+ELIXIR
 run 1 exnative check "$project" --native --diagnostics json
 check_json 'any(.[]; .code == "EXN-ENTRY" and (.message | contains("no public main/0")))'
 run 0 exnative check "$project" --native --entry ProjectEntrypoint.start/0 --diagnostics json
@@ -59,7 +71,10 @@ run 0 exnative check "$project" --native --entry ProjectDependency.main/0 --diag
 check_json 'all(.[]; .severity != "error")'
 
 cp -r --no-preserve=mode,ownership "$fixtures/simple" "$work/broken" || exit
-printf 'defmodule BrokenProject do\n  def main(\n' > "$work/broken/lib/a_entry.ex" || exit
+cat > "$work/broken/lib/a_entry.ex" <<'ELIXIR' || exit
+defmodule BrokenProject do
+  def main(
+ELIXIR
 # One scheduler, so that Mix compiles one file at a time and a_entry.ex,
 # the first, stops the compilation before another file starts. With two,
 # the work done before the error depends on how far the other file got:
@@ -69,6 +84,7 @@ run 1 env 'ERL_FLAGS=+S 1:1' exnative check "$work/broken" --native --diagnostic
 check_json 'any(.[]; .code == "EXN-SOURCE" and .severity == "error" and (.span.file | endswith("/broken/lib/a_entry.ex")) and .span.line >= 1 and (.message | contains("terminator")))'
 
 cp -r --no-preserve=mode,ownership "$fixtures/simple" "$work/missing" || exit
+# parser corpus: not compared, as only Elixir reads it: Mix loads mix.exs.
 sed 's@packages/helper@missing-helper@' "$fixtures/simple/mix.exs" > "$work/missing/mix.exs" || exit
 run 1 exnative check "$work/missing" --native --diagnostics json
 check_json 'any(.[]; .code == "EXN-SOURCE" and (.message | contains("dependencies")))'

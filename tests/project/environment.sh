@@ -196,20 +196,36 @@ popd >/dev/null || exit
 # Values config/runtime.exs would set must never be silently skipped: a
 # config call whose application or key is not literal cannot be hydrated.
 cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-runtime-dynamic" || exit
-printf 'import Config\napp = :native_env\nconfig app, greeting: "runtime"\n' > "$work/env-runtime-dynamic/config/runtime.exs" || exit
+cat > "$work/env-runtime-dynamic/config/runtime.exs" <<'EXS' || exit
+import Config
+app = :native_env
+config app, greeting: "runtime"
+EXS
 run 1 exnative check "$work/env-runtime-dynamic" --native --diagnostics json
 check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("runtime.exs")) and (.message | contains("not a literal atom")))'
+# env_reject NAME CODE TEXT: the project $work/NAME, the app environment
+# fixture with its entry point written just before, is rejected with CODE
+# and a message containing TEXT.
 env_reject() {
-    local name=$1 body=$2 code=$3 text=$4
-    cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/$name" || exit
-    printf 'defmodule EnvEntrypoint do\n%s\nend\n' "$body" > "$work/$name/lib/env_entrypoint.ex" || exit
+    local name=$1 code=$2 text=$3
     run 1 exnative check "$work/$name" --native --diagnostics json
     check_json "any(.[]; .code == \"$code\" and (.message | contains(\"$text\")))"
 }
-env_reject env-dynamic-key $'  def main, do: IO.inspect(Application.get_env(:native_env, key()))\n  defp key, do: :greeting' \
-    EXN-TYPE 'needs a literal key'
-env_reject env-unknown-app '  def main, do: IO.inspect(Application.get_env(:not_in_project, :greeting))' \
-    EXN-CALL 'not part of this Mix project'
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-dynamic-key" || exit
+cat > "$work/env-dynamic-key/lib/env_entrypoint.ex" <<'EX' || exit
+defmodule EnvEntrypoint do
+  def main, do: IO.inspect(Application.get_env(:native_env, key()))
+  defp key, do: :greeting
+end
+EX
+env_reject env-dynamic-key EXN-TYPE 'needs a literal key'
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-unknown-app" || exit
+cat > "$work/env-unknown-app/lib/env_entrypoint.ex" <<'EX' || exit
+defmodule EnvEntrypoint do
+  def main, do: IO.inspect(Application.get_env(:not_in_project, :greeting))
+end
+EX
+env_reject env-unknown-app EXN-CALL 'not part of this Mix project'
 
 # Process.sleep/1 and :timer.sleep/1 compile from their definitions:
 # receives without clauses, one in the `receive after:` keyword form with no

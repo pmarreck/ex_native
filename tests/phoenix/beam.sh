@@ -72,6 +72,7 @@ grep -Fq "LEXBOR_LIB := $lexbor/lib/liblexbor_static.a" "$makefile" || fail 'Lex
 grep -Fq "CPPFLAGS += -I$lexbor/include" "$makefile" || fail 'Lexbor include patch missing'
 if grep -q 'git clone\|git fetch' "$makefile"; then fail 'network fetch remains in native build'; fi
 
+# parser corpus: not compared, as only Elixir reads it: the generated app runs on BEAM here.
 cat >> config/config.exs <<'ELIXIR'
 
 config :elixir_make, :force_build, lazy_html: true
@@ -82,6 +83,7 @@ config :tailwind,
   path: System.fetch_env!("EXN_TEST_TAILWIND_PATH"),
   version: System.fetch_env!("EXN_TEST_TAILWIND_VERSION")
 ELIXIR
+# parser corpus: not compared, as only Elixir reads it: the generated app runs on BEAM here.
 cat >> config/test.exs <<'ELIXIR'
 
 config :exnative_phoenix, ExNativePhoenix.Repo,

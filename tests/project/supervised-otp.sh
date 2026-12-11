@@ -38,7 +38,11 @@ done
 # A real stock macro in the configuration script must appear in provenance.
 control=$work/supervised-control
 cp -r --no-preserve=mode,ownership "$fixtures/supervised-application" "$control" || exit
-cat >> "$control/config/runtime.exs" <<'EXS' || exit
+# The fixture's configuration script with a stock macro added.
+cat > "$control/config/runtime.exs" <<'EXS' || exit
+import Config, warn: false
+
+config :native_otp_fixture, limit: 17
 
 if System.get_env("EXN_CONFIG_CONTROL") do
   config :native_otp_fixture, limit: 17

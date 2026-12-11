@@ -43,8 +43,9 @@ ELIXIR
     # Single-file compilation needs the standard library and its tracer.
     # Loading the Mix and Erlang project frontend here delays every check.
     cp -R --no-preserve=mode,ownership -- "$frontend" "$work/single-file-frontend" || exit
-    printf '%s\n' 'raise "single-file compilation loaded the project frontend"' \
-        > "$work/single-file-frontend/project.exs" || exit
+    cat > "$work/single-file-frontend/project.exs" <<'ELIXIR' || exit
+raise "single-file compilation loaded the project frontend"
+ELIXIR
     for frame in first.frame second.frame; do
         frontend_path=$frontend
         if [[ $frame == second.frame ]]; then

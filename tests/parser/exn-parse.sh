@@ -22,12 +22,31 @@ elixir=$(command -v elixir) || fail 'no elixir on the PATH'
 work=$(mktemp -d) || exit
 trap 'rm -rf -- "$work"' EXIT
 
-printf 'defmodule Greeter do\n  def hello(name), do: "Hello, #{name}"\nend\n' > "$work/valid.ex"
-printf 'defmodule Other do\n  def hi, do: :hi\nend\n' > "$work/other.ex"
-printf 'defmodule Broken do\n  def oops(, do: 1\nend\n' > "$work/broken.ex"
-printf 'list = [1, 2\n' > "$work/unclosed.ex"
-printf 'f(a, b: 1,)\n' > "$work/warned.ex"
-printf 'f(a, b: 1)\n' > "$work/quiet.ex"
+# The parser corpus compares these heredocs too (tests/parser/script-elixir.lua).
+cat > "$work/valid.ex" <<'ELIXIR'
+defmodule Greeter do
+  def hello(name), do: "Hello, #{name}"
+end
+ELIXIR
+cat > "$work/other.ex" <<'ELIXIR'
+defmodule Other do
+  def hi, do: :hi
+end
+ELIXIR
+cat > "$work/broken.ex" <<'ELIXIR'
+defmodule Broken do
+  def oops(, do: 1
+end
+ELIXIR
+cat > "$work/unclosed.ex" <<'ELIXIR'
+list = [1, 2
+ELIXIR
+cat > "$work/warned.ex" <<'ELIXIR'
+f(a, b: 1,)
+ELIXIR
+cat > "$work/quiet.ex" <<'ELIXIR'
+f(a, b: 1)
+ELIXIR
 
 # expect STATUS PATTERN ARGUMENT...: runs exn parse with the arguments and
 # requires the exit status and a line of its output matching PATTERN.

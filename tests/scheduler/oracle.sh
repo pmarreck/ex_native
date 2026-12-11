@@ -60,6 +60,7 @@ fail() { printf 'project scheduler check failed: %s\n' "$*" >&2; exit 1; }
 mkdir "$work/control"
 control() {
     local name=$1 body=$2
+    # parser corpus: not compared, as only Elixir reads it: elixirc compiles the control.
     printf 'defmodule ClauseControl do\n%s\nend\n' "$body" > "$work/control/control.ex"
     # Its warnings (guard has a clause that cannot match) are expected.
     (cd "$work/control" && ERL_COMPILER_OPTIONS=deterministic elixirc --ignore-module-conflict -o "$name" control.ex) \

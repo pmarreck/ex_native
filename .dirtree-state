@@ -979,6 +979,7 @@ annotate=[
 	tests/parser/placed-columns.txt = Rejected files whose error spot must match Elixir (columns set)
 	tests/parser/placed-plain.txt = Rejected files whose error spot must match Elixir (plain set)
 	tests/parser/placed-tokens.txt = Rejected files whose error spot must match Elixir (tokens set)
+	tests/parser/script-elixir.lua = Takes the Elixir heredocs the shell scripts write for the parser corpus; fails on other writes of Elixir not exempted with a reason
 	tests/parser/snippets.exs = Extracts source snippets from Elixir's own parser tests as a corpus
 	tests/parser/suggestion_tables.exs = Generator for lexer/suggestion_tables.rs, plus vectors
 	tests/parser/token_text.exs = Writes vectors of Erlang term text for syntax error messages
