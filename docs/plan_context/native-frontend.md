@@ -138,8 +138,10 @@ What the frontend needs from the parser beyond the tree:
   `~~~`, character literals of control characters or with needless
   escapes, a name ending in `!` or `?` before `=`, the atom `::` written
   `:::`, `&&&`, `|||`, `^^^`, `+++` or `---` before its own character,
-  and a heredoc line indented less than its closing delimiter, plus the
-  Unicode lint of confusable identifiers) and the parser's seven kinds (trailing
+  and a heredoc line indented less than its closing delimiter; and one in
+  `elixir_interpolation.erl`: an uppercase sigil's closing delimiter
+  escaped with a backslash, plus the Unicode lint of confusable
+  identifiers) and the parser's seven kinds (trailing
   commas in call arguments, pipes into calls without parentheses,
   `not expr1 in expr2` and `!expr1 in expr2`, empty parentheses, a stab
   clause with nothing after `->`, a call without parentheses as a

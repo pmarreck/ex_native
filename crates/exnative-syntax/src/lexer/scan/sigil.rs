@@ -4,6 +4,7 @@
 //! other escape is kept. Lowercase sigils interpolate; delimiters do not nest.
 
 use super::{Opened, Scanner, error_with, syntax, unsupported};
+use crate::lexer::warnings;
 use crate::lexer::{Kind, Part};
 use crate::parse::ParseError;
 
@@ -105,9 +106,21 @@ impl Scanner<'_> {
                     break;
                 }
                 Some('\\') => {
+                    let (line, column) = (self.line, self.column);
                     self.advance();
                     match self.advance() {
-                        Some(c) if c == close => text.push(c),
+                        Some(c) if c == close => {
+                            // Elixir deprecates the escape in sigils that
+                            // do not interpolate, at the backslash.
+                            if !interpolate {
+                                self.note_warning(
+                                    line,
+                                    column,
+                                    warnings::escaped_uppercase_sigil_delimiter(close),
+                                );
+                            }
+                            text.push(c);
+                        }
                         Some(c) => {
                             text.push('\\');
                             text.push(c);

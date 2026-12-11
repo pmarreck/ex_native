@@ -64,6 +64,15 @@ pub(crate) fn outdented_heredoc(quote: char) -> String {
     )
 }
 
+/// `extract/8` of `elixir_interpolation`: an uppercase sigil's closing
+/// delimiter `close` escaped with a backslash, as in `~S(a\)b)`. Heredoc
+/// sigils are not warned of.
+pub(crate) fn escaped_uppercase_sigil_delimiter(close: char) -> String {
+    format!(
+        "using \\{close} to escape the closing of an uppercase sigil is deprecated, please use another delimiter or a lowercase sigil instead"
+    )
+}
+
 /// The deprecation Elixir's tokenizer gives an operator it still reads,
 /// unless it names the operator (before `/`) or is a keyword.
 pub(crate) fn deprecated_operator(operator: &str) -> Option<&'static str> {
