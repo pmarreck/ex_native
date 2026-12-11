@@ -225,9 +225,11 @@ Proposed order:
    expander, and a later Elixir may change them. So the scheduler fails
    on any message it does not know, and its workers run under the idle
    limit, so that a changed protocol fails the checks loudly, never
-   hanging or compiling something else. It waits for the move to
-   Elixir 1.21, so that it is written against one version of the
-   protocol (owner decision 2026-12-10).
+   hanging or compiling something else. It is written now against
+   pinned Elixir 1.20, and the move to Elixir 1.21 updates it for any
+   change to the protocol when that release lands, on a date nobody
+   knows (owner decisions 2026-12-10: first to wait for 1.21, then at
+   17:34 EST not to wait).
 
 Our parser is then the only parser on the compile path, for single files
 and projects alike. A disagreement with Elixir's parser is a parser bug,
