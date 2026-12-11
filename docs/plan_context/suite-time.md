@@ -69,14 +69,30 @@ value.
 ## Owner decisions, 2026-12-11
 
 - Early cutoff: yes. `ca-derivations` is one of Nix's experimental
-  features. The machine's Nix enables `nix-command` and `flakes` alone,
-  and the owner is a trusted user, so a build may be able to ask for the
-  feature itself. The prototype finds out first whether that is enough or
-  the daemon needs it in its own configuration, and whether enabling it
-  changes the store database for the whole machine. A change to the
-  daemon's configuration needs the owner's admin password and restarts
-  the daemon, which interrupts other agents' builds, so the owner picks
-  the moment.
+  features, and the machine's Nix enables `nix-command` and `flakes`
+  alone. What enabling it takes, from the source of the installed Nix
+  (2.35.6):
+  - A build cannot ask for it. The daemon ignores the experimental
+    features a client sends, even a trusted one (`src/libstore/daemon.cc`,
+    `ClientSettings::apply`), so the feature goes in the daemon's own
+    configuration, which the client reads too.
+  - The store database gains one table and its index (migration
+    `20251017-ca-derivations`). Nothing else changes, and turning the
+    feature off later leaves them unused.
+  - With it on, the daemon records a row per output of every build on the
+    machine. Nothing becomes content-addressed unless its derivation
+    declares it.
+  - The migration needs exclusive access to the store. A daemon restarted
+    with the feature before the migration has run makes every new Nix
+    command wait until every build in flight has ended. So the migration
+    runs first, on its own (`nix store info --store local` as root with the
+    feature), which holds no lock while it waits, and the daemon restarts
+    after; running builds survive the restart.
+  - Both need the owner's admin password, in a window the owner attends.
+    The other builders run Nix 2.34, whose migration differs, and the
+    binary cache cannot serve content-addressed outputs yet, so the flake
+    keeps content addressing opt-in, and early cutoff is proven on one
+    machine's daemon before anything relies on reuse across machines.
 - A push confined to the parser is verified by the parser checks,
   frontendParser and projectScheduler; CI runs the full suite after it,
   and a failure there blocks the next push. This needs the generated
