@@ -194,6 +194,23 @@ that moved more, and why:
 - **A reference VM collecting two million binaries** (the tail check's
   `replace_state`): 5%.
 
+- **Two schedulers and a code purge** (2026-12-11). The project check's
+  application-concurrent emit failed its budget at 97.9 billion
+  instructions against a baseline of 123.8 billion, and passed on a rerun.
+  Outside the sandbox, 15 runs with two schedulers fell into two modes,
+  about 98.7 billion (11 runs) and 117 billion (3), with one between; 8
+  runs with one scheduler counted 97.9 to 98.2 billion. The two modes do
+  the same work on the normal schedulers (47.2 and 47.3 billion), load the
+  same 164 modules and produce the same output; the difference is all on a
+  dirty CPU scheduler, in the full sweeps of major collections (about 20
+  against 28 billion). Each code purge makes the VM check every heap for
+  the released literals (8.4 billion in every run) and collect the
+  processes that hold them, and how much those collections copy depends on
+  where the two schedulers are when the purge comes. The emit now runs
+  with one scheduler, as project-simple's broken project does. This
+  corrects the reading of 2026-12-09 above that one scheduler did not
+  matter.
+
 None of these is polling or a real timer. A step whose work depends on
 how a race comes out, like the broken project, is fixed in the test; the
 collector's and the work stealer's interleaving belong to the measured

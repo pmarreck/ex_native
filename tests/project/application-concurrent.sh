@@ -15,7 +15,14 @@ for workers in 1 2 4; do
 done
 popd >/dev/null || exit
 
-run 0 env MIX_BUILD_PATH="$work/native-mix" exnative emit-rust "$project" --actor \
+# One scheduler, so that the frontend's work is the same in every run. With
+# two, a code purge forces major collections on a dirty CPU scheduler whose
+# cost depends on where the two schedulers are when it comes: in 15 runs the
+# emit counted about 98.7 or 117 billion instructions, two modes, against 98.0
+# to 98.2 billion in 8 runs with one (docs/plan_context/work-budgets.md). The
+# check is about the native program's concurrent startup, which it still runs
+# with 1, 2 and 4 workers.
+run 0 env 'ERL_FLAGS=+S 1:1' MIX_BUILD_PATH="$work/native-mix" exnative emit-rust "$project" --actor \
     --entry 'NativeConcurrentStartupProbe.main/0' --diagnostics json --out-dir "$work/actor"
 check_json 'all(.[]; .severity != "error")'
 report=$work/actor/reachability.json
