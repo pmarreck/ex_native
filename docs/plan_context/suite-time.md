@@ -103,6 +103,52 @@ value.
   message says so. The push gate still verifies every required check at
   the pushed tip.
 
+## Early-cutoff pilot, 2026-12-11
+
+The local build host's daemon has had `ca-derivations` since that day's
+maintenance, and the fleet coordinator asked for a pilot on that host
+alone. The flake's `applicationTargetWith` takes `contentAddressed =
+true`, which makes the generated Rust (`exnative-generated-FIXTURE`,
+the output of `exnative emit-rust` that the program's cargo build
+consumes) a floating content-addressed output. Off, the derivation
+carries no `__contentAddressed` at all, and the checks, packages and
+every other derivation are the same as without the option. The pilot
+builds hello and the m1 check's test of it, outside `checks`, since an
+evaluator needs the feature too:
+
+    nix build --extra-experimental-features ca-derivations \
+      .#legacyPackages.x86_64-linux.caPilot.check
+
+The generated tree refers to no compiler path (hello's refers to its
+fixtures directory alone), and the cargo build takes the generated tree,
+the toolchain and vendored crates, never the compiler, so a compiler that
+emits the same Rust can leave the build as it was. Measured on that host,
+each step through its daemon:
+
+| Step | Built | Time |
+| --- | --- | --- |
+| Content-addressed, the compiler before the Prepend parser fix | generation, cargo build, test | 1.48, 2.78, 0.08 s |
+| The same with the parser fix, whose Rust for hello is unchanged | generation alone, to the same output path | 1.43 s |
+| Input-addressed, with the parser fix | generation, cargo build | 1.47, 2.95 s |
+| Content-addressed, the generated Rust changed (a comment appended) | generation, cargo build, test | 1.54, 4.55, 0.08 s |
+| The test expecting other output | the test, which fails | |
+
+Nix lists the cargo build and the test as to be built, since it cannot
+know a floating output in advance, then builds only the generation step
+and resolves the rest to the outputs it has. Generating content-addressed
+cost nothing measurable (1.48 against 1.47 s).
+
+Most of what it could save is in program builds. The stack verified that
+day built 1,388 programs as derivations of their own, from 1,370
+generation steps, nearly all through `applicationTargetWith`, and their
+cargo builds took 18,935 s (median 3.8 s, the longest 10 s). Over the
+stored history 55 to 60 percent of program builds would have been
+skipped. The checks that run those programs mostly call the compiler too,
+so they still run. Wider use needs the feature on every evaluator and
+builder the checks reach (CI's runners and the Darwin route among them)
+and the cache's support for content-addressed build traces; until then
+the default stays input-addressed.
+
 ## Parallel checks
 
 The project-loading check now discovers section scripts in `tests/project/`

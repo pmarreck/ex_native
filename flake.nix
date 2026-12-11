@@ -6824,22 +6824,45 @@
           # core_math_rs sources; only such fixtures name them (coreMath =
           # true), or name other sources in their place (coreMath = a path).
           coreMath = dependencies.coreMath or false;
+          # contentAddressed = true makes the generated Rust a floating
+          # content-addressed output, so that a compiler change which emits
+          # the same Rust reuses the program's cargo build (early cutoff).
+          # Off, the derivation carries no __contentAddressed at all: even a
+          # false one makes Nix require the ca-derivations feature.
+          contentAddressed = dependencies.contentAddressed or false;
           coreMathPath = if builtins.isBool coreMath
             then (if coreMath then coreMathSource else null)
             else coreMath;
           sourceArgument = if absoluteLocalSource then ''"$PWD/${fixture}.ex"''
             else if relativeSource then "${fixture}.ex" else source;
-        in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" "coreMath" ] // {
-          src = pkgs.runCommand "exnative-generated-${fixture}" {
+        in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" "coreMath" "contentAddressed" ] // {
+          src = pkgs.runCommand "exnative-generated-${fixture}" ({
             nativeBuildInputs = [ compiler ];
             EXN_CORE_MATH_SOURCE = coreMathPath;
             ERL_FLAGS = "+S 2:2";
             LANG = "C.UTF-8";
-          } ''
+          } // pkgs.lib.optionalAttrs contentAddressed {
+            __contentAddressed = true;
+            outputHashMode = "recursive";
+            outputHashAlgo = "sha256";
+          }) ''
             ${pkgs.lib.optionalString (relativeSource || absoluteLocalSource) "cp -- ${source} ${fixture}.ex\n"}exnative emit-rust ${sourceArgument} --entry '${entry}' --target ${mode} --out-dir "$out"
           '';
         });
       application = fixture: entry: applicationFor fixtures fixture entry null;
+      # The pilot of early cutoff (docs/plan_context/suite-time.md): hello
+      # built from content-addressed generated Rust, and the m1 check's test
+      # of it. Not every builder's daemon has the ca-derivations feature,
+      # and an evaluator needs it too, so nothing builds this by default:
+      #   nix build --extra-experimental-features ca-derivations \
+      #     .#legacyPackages.x86_64-linux.caPilot.check
+      caPilot = rec {
+        hello = applicationWith fixtures "hello" "Hello.main/0" { cargoVendor = null; contentAddressed = true; };
+        check = pkgs.runCommand "exnative-ca-pilot-check" { } ''
+          test "$(${hello})" = 'hello world'
+          touch "$out"
+        '';
+      };
       applications = {
         hello = application "hello" "Hello.main/0";
         pruned = application "pruned" "Hello.main/0";
@@ -9214,6 +9237,9 @@
     {
       inherit independentCheckDerivations;
       devShells.${system}.default = pkgs.mkShell { packages = tools; };
+      # Outside packages and checks, which every evaluation of the flake's
+      # outputs reaches: the pilot needs the ca-derivations feature.
+      legacyPackages.${system}.caPilot = caPilot;
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {
         math-libc-example = mathLibcExample;
