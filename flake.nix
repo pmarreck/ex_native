@@ -9318,7 +9318,9 @@
       # derivations). The build walks the .drv files themselves, which are
       # its inputs, so nothing is built; exportReferencesGraph would add
       # every derivation's outputs. Every declared name is a check, and this
-      # one is declared.
+      # one is declared. CI builds the checks .mechatron-prime/targets names,
+      # so that list must be .push-checks byte for byte, as ./test requires
+      # before it builds anything.
       declaredChecks =
         let
           lib = nixpkgs.lib;
@@ -9343,6 +9345,11 @@
           status=0
           if test "$selfDeclared" != yes; then
             echo "declared checks: declaredChecks itself is not in .push-checks" >&2
+            status=1
+          fi
+          if ! cmp -s ${./.push-checks} ${./.mechatron-prime/targets}; then
+            diff -u ${./.push-checks} ${./.mechatron-prime/targets} >&2 || true
+            echo "declared checks: .mechatron-prime/targets, the checks CI builds, differs from .push-checks" >&2
             status=1
           fi
           for name in $unknown; do
