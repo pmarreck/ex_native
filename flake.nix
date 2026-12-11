@@ -7733,14 +7733,31 @@
       # Pinned Elixir's parser output for every .ex and .exs file of the parser
       # corpus, the oracle that ExNative's own parser is compared with
       # (docs/plan_context/native-frontend.md). Tests only; nothing ships.
-      parserCorpusFrontend = pkgs.lib.fileset.toSource {
-        root = ./frontend;
-        fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") ./frontend;
-      };
-      parserCorpusTests = pkgs.lib.fileset.toSource {
-        root = ./tests;
-        fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") ./tests;
-      };
+      # The corpus holds every Elixir file of the repository, each top-level
+      # folder that has one a root of its own, so that a parser change that
+      # leaves every corpus tree as it was cannot change a program any check
+      # compiles from them. Evaluation fails when a tracked .ex or .exs file
+      # lies outside the roots.
+      parserCorpusFiles = root: pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") root;
+      parserCorpusRootPaths = [ ./benchmarks ./examples ./frontend ./nix ./tests ];
+      parserCorpusRoot = root: pkgs.lib.fileset.toSource { inherit root; fileset = parserCorpusFiles root; };
+      parserCorpusFrontend = parserCorpusRoot ./frontend;
+      parserCorpusTests = parserCorpusRoot ./tests;
+      parserCorpusUncovered = pkgs.lib.fileset.toList (pkgs.lib.fileset.difference (parserCorpusFiles ./.)
+        (pkgs.lib.fileset.unions (map parserCorpusFiles parserCorpusRootPaths)));
+      # The roots, NAME=DIR each, of every comparison of the whole corpus.
+      parserCorpusRoots = assert pkgs.lib.assertMsg (parserCorpusUncovered == [ ])
+        "Elixir files outside the parser corpus's roots (flake.nix, parserCorpusRootPaths): ${toString parserCorpusUncovered}";
+        pkgs.lib.concatStringsSep " " [
+          "benchmarks=${parserCorpusRoot ./benchmarks}"
+          "elixir=${elixir.src}/lib"
+          "examples=${parserCorpusRoot ./examples}"
+          "frontend=${parserCorpusFrontend}"
+          "nix=${parserCorpusRoot ./nix}"
+          "phoenix=${phoenixAcceptance.dependencies}"
+          "snippets=${parserSnippets}"
+          "tests=${parserCorpusTests}"
+        ];
       # The source snippets of pinned Elixir's own parser and tokenizer tests,
       # one file each, so every documented case is recorded on its own.
       parserSnippets = pkgs.runCommand "exnative-parser-snippets" {
@@ -7755,11 +7772,7 @@
         LANG = "C.UTF-8";
       } ''
         elixir ${./tests/parser/oracle.exs} "$out" \
-          elixir=${elixir.src}/lib \
-          frontend=${parserCorpusFrontend} \
-          phoenix=${phoenixAcceptance.dependencies} \
-          snippets=${parserSnippets} \
-          tests=${parserCorpusTests}
+          ${parserCorpusRoots}
         # Every option set covers every file, and Elixir fails on exactly the
         # files the repository expects it to, in each.
         jq -e '.files > 0 and ([.option_sets[] | .ok + .error == $files] | all)' \
@@ -7937,11 +7950,7 @@
             --placed ${./tests/parser}/placed-$set.txt --errors \
             --worded ${./tests/parser}/worded-$set.txt \
             --warnings ${parserOracle}/$set.warnings \
-            elixir=${elixir.src}/lib \
-            frontend=${parserCorpusFrontend} \
-            phoenix=${phoenixAcceptance.dependencies} \
-            snippets=${parserSnippets} \
-            tests=${parserCorpusTests} | sed "s/^/$set: /" | tee -a "$out"
+            ${parserCorpusRoots} | sed "s/^/$set: /" | tee -a "$out"
           test "''${PIPESTATUS[0]}" = 0
         done
       '';
@@ -8083,11 +8092,7 @@
           exit 1
         fi
         elixir ${./tests/parser/token_text.exs} vectors.bin \
-          elixir=${elixir.src}/lib \
-          frontend=${parserCorpusFrontend} \
-          phoenix=${phoenixAcceptance.dependencies} \
-          snippets=${parserSnippets} \
-          tests=${parserCorpusTests}
+          ${parserCorpusRoots}
         token-text-check vectors.bin | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';

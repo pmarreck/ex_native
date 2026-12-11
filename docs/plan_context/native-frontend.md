@@ -20,8 +20,13 @@ it.
 1. **Parser oracle harness (tests only).** For each corpus file, record what
    `Code.string_to_quoted/2` returns, with columns and token metadata, in a
    canonical serialized form. The corpus is Elixir's own library sources at the
-   pinned version, our standard library, the test fixtures, and the pinned
-   packages already among the build inputs, such as Phoenix and Plug. A Nix
+   pinned version, the pinned packages already among the build inputs, such
+   as Phoenix and Plug, and every Elixir file of the repository: our
+   standard library and frontend, the test fixtures, the examples, the
+   benchmarks and the Nix helpers. Each top-level folder holding one is a
+   root (`parserCorpusRootPaths` in `flake.nix`), and evaluation fails when a
+   tracked `.ex` or `.exs` file lies outside them, so a new file is compared
+   from the start (2026-12-11). A Nix
    check compares our parser's output with the recording and reports each
    mismatch by file, line, and first differing node. Pinned Elixir runs only
    in tests and never ships.
