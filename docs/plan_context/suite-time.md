@@ -52,8 +52,8 @@ value.
    and test result after a compiler change. This would have skipped 55
    to 60 percent of program builds over the stored history, and more for
    changes confined to the standard library. It needs the experimental
-   `ca-derivations` feature in the Nix daemon's configuration here and on
-   CI, a machine configuration change for the owner to decide.
+   `ca-derivations` feature here and on CI. The owner approved it on
+   2026-12-11 (below).
 2. Parallelism: more concurrent jobs with fewer cores each does not help.
    The owner is a trusted Nix user, so `./test` can pass `--max-jobs` and
    `--cores`; the r450 suite at 64 jobs and 2 cores took 1,014 and
@@ -65,6 +65,28 @@ value.
    projects one after another inside its sandbox (684 s at 2 cores); each
    gets only the job's cores, so fewer cores per job lengthened it while
    the extra slots idled.
+
+## Owner decisions, 2026-12-11
+
+- Early cutoff: yes. `ca-derivations` is one of Nix's experimental
+  features. The machine's Nix enables `nix-command` and `flakes` alone,
+  and the owner is a trusted user, so a build may be able to ask for the
+  feature itself. The prototype finds out first whether that is enough or
+  the daemon needs it in its own configuration, and whether enabling it
+  changes the store database for the whole machine. A change to the
+  daemon's configuration needs the owner's admin password and restarts
+  the daemon, which interrupts other agents' builds, so the owner picks
+  the moment.
+- A push confined to the parser is verified by the parser checks,
+  frontendParser and projectScheduler; CI runs the full suite after it,
+  and a failure there blocks the next push. This needs the generated
+  sources in the parser corpus first, so the parser checks see every file
+  a check compiles, then the push gate's change and a project-level
+  contract recording the exception.
+- A stack of commits may be verified once, at its tip: each commit's
+  message says so. The push gate still verifies every required check at
+  the pushed tip.
+
 ## Parallel checks
 
 The project-loading check now discovers section scripts in `tests/project/`
