@@ -200,38 +200,106 @@ Proposed order:
    input that Elixir accepts is declined: a Prepend character (such as
    U+0600) in a string before a delimiter, an escape or an
    interpolation, with columns, whose columns are unverified (PLAN).
-3. Mix projects: the frontend compiles a project's Elixir files itself,
-   in place of Mix's Elixir compiler, with a scheduler of our own around
-   `:elixir_compiler.quoted/3`. A worker per file compiles our tree for
-   it, and the scheduler answers the messages Elixir's compiler sends
-   while it compiles, a small closed set:
-   - a worker that needs a module not yet defined sends `{:waiting, ...}`
-     from `Kernel.ErrorHandler.ensure_compiled/4` and waits for `:found`
-     or `:not_found`;
-   - each module defined sends `{:module_available, ...}` from
-     `elixir_module:make_module_available/3` and waits for an
-     acknowledgment, which also releases the workers waiting for it;
-   - each file ends with `{:file_ok, ...}` or `{:file_error, ...}`;
-   - when every running worker waits, the scheduler answers
-     `:not_found`, which turns a module nothing defines into the error
-     Elixir reports.
+3. Mix projects, with a scheduler of our own around
+   `:elixir_compiler.quoted/3` (done 2026-12-10). Where it plugs in, from reading pinned
+   Elixir 1.20.5 and its Mix: Mix's Elixir compiler
+   (`Mix.Compilers.Elixir`, 1,100 lines of manifests, staleness and
+   compile-time dependency tracking) hands its stale files to
+   `Kernel.ParallelCompiler.compile_to_path/3`, its only call into the
+   scheduler on the build path, for the root project and, in the same VM,
+   for every Mix dependency. The scheduler's workers call
+   `:elixir_compiler.file/2`, which reads the file, parses it with
+   `elixir_config:get(parser_options)` and passes the forms to
+   `:elixir_compiler.quoted/3`. So the frontend replaces
+   `Kernel.ParallelCompiler` in its own VM, before Mix compiles, with
+   delegates to `ExNative.Frontend.ParallelCompiler`, a scheduler of our
+   own with the same public functions, whose worker parses with our
+   parser (the same options; others are refused) and calls
+   `:elixir_compiler.quoted/3`. The scheduler is Elixir's, adapted with
+   its notice (`frontend/parallel_compiler*.exs`, listed in
+   `tests/notices/adapted.txt`): a faithful port is what makes a byte
+   for byte oracle possible. `install/0` fails if Elixir's module has a
+   public function the delegates lack. Mix's manifests, incremental builds and
+   compile-time dependency tracking stay as they are, and dependencies
+   come with the root project at no extra cost; rewriting Mix's Elixir
+   compiler instead would have redone all of that.
+
+   The scheduler answers what Elixir's compiler sends while it compiles:
+   `{:waiting, ...}` from `Kernel.ErrorHandler` (a worker needs a module
+   or struct not yet defined, answered `:found`, `{:loading, pid}`,
+   `:not_found` or `:deadlock`), `{:module_available, ...}` (acknowledged,
+   releasing the workers waiting for the module, which is loaded first
+   when written to disk), `{:file_ok, ...}`, `{:file_error, ...}` and
+   `{:file_cancel, ...}`, `{:diagnostic, ...}` (each warning and error the
+   compiler reports), `{:async, pid}` and `{:available, kind, on}` (from
+   `Kernel.ParallelCompiler.async/1` and `pmap/2`), and the monitors of
+   its own workers and loaders. It runs `Module.ParallelChecker`'s group
+   pass, calls Mix's callbacks (`each_cycle`, `each_file`,
+   `each_module`, `after_compile`, the long compilation and verification
+   reports) and writes the beams. When every running worker waits, it
+   releases them in Elixir's order (soft deadlocks, then hard, then
+   modules nothing defines), so that a module nothing defines becomes the
+   error Elixir reports.
+
+   The oracle is direct (`tests/project/scheduler/oracle.sh`, the
+   `projectScheduler` check). Every Mix project among the test fixtures,
+   found by its `mix.exs`, the scheduler's own fixtures and the Phoenix
+   acceptance application with its fetched dependencies (about 40 Mix and
+   rebar3 projects compiled in one VM) are compiled from clean as `mix
+   deps.compile` and `mix compile` would, configuration loaded: twice with
+   Elixir's scheduler and parser and once with ours. Every beam in
+   `_build`, root and dependencies, must agree with Elixir's wherever
+   Elixir's two builds agree, with the same status and diagnostics. Three
+   fixtures of its own (`tests/project/scheduler/`) cover struct, macro
+   and `Code.ensure_compiled/1` waits, `pmap/2`, warnings from the parser,
+   the expander and the group pass, a deadlock and a raise. With Phoenix,
+   21 projects compiled to 1201 beams, all but 4 byte for byte the same as
+   Elixir's and those 4 the same chunk by chunk.
+
+   Elixir's own builds are not reproducible, and each measure the oracle
+   takes answers a difference between two builds with Elixir's scheduler:
+   `ERL_COMPILER_OPTIONS=deterministic`, without which the checker chunk
+   is written in an order that follows when its atoms were created; a
+   first build whose atoms every compared build creates first, in one
+   order, since a map orders its atom keys by creation and macros that
+   define functions from a map's entries (`Mint.HTTP2.Frame`, in a
+   private application) otherwise define them in another order; and in
+   `compare.exs`, debug info with the clauses of each definition, the
+   pairs of each map literal and the counters of variables in a canonical
+   order (`Postgrex.ErrorCode`, a `%Ecto.Query{}` expansion and
+   `Ecto.Association.BelongsTo` differ there), and checker types allowed
+   to differ in precision (Elixir infers a more precise type for
+   `DBConnection.Query.Postgrex.TextQuery.encode/3` when the struct was
+   compiled first). The atoms the VM creates as it starts come in an
+   order that differs from one start to the next, even with one scheduler
+   online, which is why the debug info still needs those forms. A chunk
+   on which Elixir's two builds still differ is reported, not compared.
+   Controls in each run check that the forms pass clauses and pairs a
+   macro produced in another order and fail clauses whose order changes
+   what runs, and a parser that drops columns, a scheduler that drops
+   warnings and a deadlock report naming the wrong file each fail the
+   check. A build that fails is no reference for warnings: Elixir stops
+   the other files wherever they are, so which of their warnings it
+   reports varies from run to run.
 
    Mix keeps its other compilers (Erlang sources, the application file,
-   protocol consolidation), and `OriginalMacroEvidence.from_project`
-   reads the same tree in place of a parse of its own. The root project
-   comes first, then dependencies. `Kernel.ParallelCompiler` (1,187
-   lines, with checking, profiling and long-compilation reports) is the
-   oracle for what a build produces: the same modules, binaries and
-   diagnostics for every project the checks build. The scheduler is ours
-   and gives way to our expander's own when that lands.
+   protocol consolidation). `OriginalMacroEvidence.from_project` still
+   parses the project's files again itself, and is to read the same tree
+   instead (PLAN). The scheduler is ours and gives way to our expander's
+   own when that lands.
 
    The messages are internal to Elixir's compiler, between its expander
    and its scheduler, not between Mix and Elixir: Mix only calls
    `Kernel.ParallelCompiler`. We speak them only while we borrow Elixir's
-   expander, and a later Elixir may change them. So the scheduler fails
-   on any message it does not know, and its workers run under the idle
-   limit, so that a changed protocol fails the checks loudly, never
-   hanging or compiling something else. It is written now against
+   expander, and a later Elixir may change them. The scheduler runs only
+   with the Elixir pinned beside it, so a change can arrive only with a
+   move to a newer Elixir, which reruns the oracle, and the oracle's
+   builds run under the idle limit, so that a changed protocol fails the
+   checks loudly instead of hanging. The loop does not fail on a message
+   it does not know: like Elixir's, it runs in the caller's process, Mix's,
+   and leaves other messages in that mailbox (a first version failed on
+   them, which an unrelated late reply would have turned into a failed
+   build). It is written now against
    pinned Elixir 1.20, and the move to Elixir 1.21 updates it for any
    change to the protocol when that release lands, on a date nobody
    knows (owner decisions 2026-12-10: first to wait for 1.21, then at

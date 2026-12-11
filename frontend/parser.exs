@@ -17,28 +17,31 @@ defmodule ExNative.Frontend.Parser do
 
   @doc """
   The quoted form of `source`, as `Code.string_to_quoted!(source, options)`
-  gives it. The options are the ones the frontend uses: `:file`, and
-  `columns: true, token_metadata: true` together or neither.
+  gives it. The options are the ones the frontend uses: `:file`,
+  `:columns` and `:token_metadata`; any other is refused.
   """
   def string_to_quoted!(source, options) when is_binary(source) do
-    tokens? = Keyword.get(options, :columns, false)
-
-    if Keyword.get(options, :token_metadata, false) != tokens? or
-         Keyword.keys(options) -- [:file, :columns, :token_metadata] != [] do
+    if Keyword.keys(options) -- [:file, :columns, :token_metadata] != [] or
+         not is_boolean(Keyword.get(options, :columns, false)) or
+         not is_boolean(Keyword.get(options, :token_metadata, false)) do
       raise ArgumentError, "unsupported parser options #{inspect(options)}"
     end
 
+    flags =
+      if(Keyword.get(options, :columns, false), do: ["--columns"], else: []) ++
+        if Keyword.get(options, :token_metadata, false), do: ["--token-metadata"], else: []
+
     case System.get_env("EXN_PARSER") do
       nil -> Code.string_to_quoted!(source, options)
-      parser -> parse(parser, source, Keyword.get(options, :file, "nofile"), tokens?, options)
+      parser -> parse(parser, source, Keyword.get(options, :file, "nofile"), flags, options)
     end
   end
 
-  defp parse(parser, source, file, tokens?, options) do
+  defp parse(parser, source, file, flags, options) do
     # As in Code.string_to_quoted!/2, which raises here for bytes that are
     # not UTF-8; the error snippet reads the source as this charlist.
     chars = to_charlist(source)
-    {status, value, warnings} = parsed(parser, source, tokens?)
+    {status, value, warnings} = parsed(parser, source, flags)
     :elixir.emit_warnings(warnings, file, options)
 
     case {status, value} do
@@ -55,14 +58,14 @@ defmodule ExNative.Frontend.Parser do
 
   # The parser writes its term to a file, which arrives whole on every
   # host (see crates/exnative-cli/src/parsed.rs for a pipe that did not).
-  defp parsed(parser, source, tokens?) do
+  defp parsed(parser, source, flags) do
     name = "exnative-parse-#{System.pid()}-#{System.unique_integer([:positive])}"
     path = Path.join(System.tmp_dir!(), name <> ".ex")
     out = Path.join(System.tmp_dir!(), name <> ".etf")
     File.write!(path, source, [:exclusive, :raw])
 
     try do
-      arguments = if tokens?, do: ["parsed", "--tokens", path, out], else: ["parsed", path, out]
+      arguments = ["parsed"] ++ flags ++ [path, out]
 
       case System.cmd(parser, arguments) do
         {_, 0} -> :erlang.binary_to_term(File.read!(out))

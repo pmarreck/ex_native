@@ -1,6 +1,7 @@
 Code.require_file("reach.exs", __DIR__)
 Code.require_file("erlang.exs", __DIR__)
 Code.require_file("runtime_config.exs", __DIR__)
+Code.require_file("parallel_compiler.exs", __DIR__)
 Code.require_file("stdlib.exs", __DIR__)
 
 defmodule ExNative.Frontend.MacroTracer do
@@ -57,6 +58,10 @@ defmodule ExNative.Frontend.Project do
       Code.with_diagnostics(fn ->
         try do
           Mix.start()
+          # Mix compiles the project and its Mix dependencies with the
+          # frontend's scheduler, which parses with ExNative's parser
+          # (frontend/parallel_compiler.exs).
+          ExNative.Frontend.ParallelCompiler.install()
           ExNative.Frontend.MacroTracer.start()
           Mix.Project.in_project(:exnative_capture, Path.expand(path), fn _project ->
             Mix.Task.run("loadconfig")

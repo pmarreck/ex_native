@@ -3959,51 +3959,51 @@ project-registry-parallel	instructions	12784053	12869743	env -i PATH=/unavailabl
 project-registry-parallel	instructions	13707445	13734071	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/registry-parallel/target/x86_64-unknown-lin...(84 bytes)
 project-registry-parallel	instructions	13978938	13970799	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/registry-parallel/target/x86_64-unknown-lin...(84 bytes)
 project-registry-parallel	backstop	240	-	ten times the longest command, 20 s: env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/registry-parallel/Cargo.toml --...(211 bytes)
-project-simple	frontend	60895353	60933266	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/dev
-project-simple	instructions	7804467664	7811993314	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/dev
-project-simple	instructions	21753251919	21755557813	env cargo build --manifest-path WORK/dev/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-simple	frontend	61444833	61447781	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/dev
+project-simple	instructions	7895927234	7897329843	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/dev
+project-simple	instructions	21750668602	21756251937	env cargo build --manifest-path WORK/dev/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-simple	rust-bytes	550794	550794	env cargo build --manifest-path WORK/dev/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-simple	instructions	6995069	6995066	env -i PATH=/unavailable WORK/dev/target/x86_64-unknown-linux-musl/releas...(70 bytes)
-project-simple	instructions	2398179875	2400674569	env MIX_ENV=dev mix run --no-start --no-compile -e ProjectEntrypoint.main()
-project-simple	instructions	20003831	20003662	bash project/diagnostics/mix-lock-report.sh
-project-simple	instructions	2666636669	2665589772	env TMPDIR=WORK/lock-listeners elixir project/diagnostics/mix-lock-report-check.exs project/diagnostics/mix-lock-report.sh
-project-simple	frontend	60940567	60926936	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/test
-project-simple	instructions	7822196245	7809850614	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/test
-project-simple	instructions	21755396584	21754217373	env cargo build --manifest-path WORK/test/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-simple	instructions	6995062	6995063	env -i PATH=/unavailable WORK/dev/target/x86_64-unknown-linux-musl/releas...(70 bytes)
+project-simple	instructions	2396826942	2398339513	env MIX_ENV=dev mix run --no-start --no-compile -e ProjectEntrypoint.main()
+project-simple	instructions	20003590	20003543	bash project/diagnostics/mix-lock-report.sh
+project-simple	instructions	2665255082	2665177031	env TMPDIR=WORK/lock-listeners elixir project/diagnostics/mix-lock-report-check.exs project/diagnostics/mix-lock-report.sh
+project-simple	frontend	61420225	61471913	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/test
+project-simple	instructions	7895243125	7907124095	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/test
+project-simple	instructions	21752732749	21750851273	env cargo build --manifest-path WORK/test/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-simple	rust-bytes	550794	550794	env cargo build --manifest-path WORK/test/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-simple	instructions	6995453	6995439	env -i PATH=/unavailable WORK/test/target/x86_64-unknown-linux-musl/relea...(71 bytes)
-project-simple	instructions	2397326781	2397183718	env MIX_ENV=test mix run --no-start --no-compile -e ProjectEntrypoint.main()
-project-simple	frontend	59457216	59463359	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/updated
-project-simple	instructions	7741105506	7739200503	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/updated
-project-simple	instructions	21755322598	21762927547	env cargo build --manifest-path WORK/updated/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-simple	instructions	6995437	6995438	env -i PATH=/unavailable WORK/test/target/x86_64-unknown-linux-musl/relea...(71 bytes)
+project-simple	instructions	2397447617	2396876639	env MIX_ENV=test mix run --no-start --no-compile -e ProjectEntrypoint.main()
+project-simple	frontend	59860494	59860080	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/updated
+project-simple	instructions	7793310433	7795632278	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/updated
+project-simple	instructions	21754446434	21756151213	env cargo build --manifest-path WORK/updated/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-simple	rust-bytes	550794	550794	env cargo build --manifest-path WORK/updated/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-simple	instructions	6995471	6995470	env -i PATH=/unavailable WORK/updated/target/x86_64-unknown-linux-musl/re...(74 bytes)
-project-simple	instructions	2397059198	2396698081	env MIX_ENV=dev mix run --no-start --no-compile -e ProjectEntrypoint.main()
-project-simple	frontend	60574669	60549320	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/configured
-project-simple	instructions	7792160654	7795042379	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/configured
-project-simple	instructions	21752705315	21749624614	env cargo build --manifest-path WORK/configured/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-simple	instructions	6995460	6995456	env -i PATH=/unavailable WORK/updated/target/x86_64-unknown-linux-musl/re...(74 bytes)
+project-simple	instructions	2398293289	2397750988	env MIX_ENV=dev mix run --no-start --no-compile -e ProjectEntrypoint.main()
+project-simple	frontend	61054432	61060458	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/configured
+project-simple	instructions	7824344678	7829153138	exnative emit-rust WORK/project --native --diagnostics json --out-dir WORK/configured
+project-simple	instructions	21746699723	21745274506	env cargo build --manifest-path WORK/configured/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-simple	rust-bytes	550794	550794	env cargo build --manifest-path WORK/configured/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-simple	instructions	6995480	6995485	env -i PATH=/unavailable WORK/configured/target/x86_64-unknown-linux-musl...(77 bytes)
-project-simple	instructions	2399416119	2403020550	env MIX_ENV=dev mix run --no-start --no-compile -e ProjectEntrypoint.main()
-project-simple	frontend	59726439	59760042	exnative check WORK/project --native --diagnostics json
-project-simple	instructions	7598804400	7608024613	exnative check WORK/project --native --diagnostics json
-project-simple	frontend	59250166	59238929	exnative check WORK/project --native --entry ProjectEntrypoint.start/0 --diagnostics json
-project-simple	instructions	7544367614	7552596953	exnative check WORK/project --native --entry ProjectEntrypoint.start/0 --diagnostics json
-project-simple	frontend	59209620	59221834	exnative check WORK/project --native --entry ProjectDependency.main/0 --diagnostics json
-project-simple	instructions	7535636276	7535950159	exnative check WORK/project --native --entry ProjectDependency.main/0 --diagnostics json
-project-simple	frontend	3363137	3363137	env ERL_FLAGS=+S 1:1 exnative check WORK/broken --native --diagnostics json
-project-simple	instructions	2925565678	2919736375	env ERL_FLAGS=+S 1:1 exnative check WORK/broken --native --diagnostics json
-project-simple	frontend	1861101	1860838	exnative check WORK/missing --native --diagnostics json
-project-simple	instructions	2570274940	2572673968	exnative check WORK/missing --native --diagnostics json
-project-simple	frontend	121006409	120984279	exnative check WORK/unsupported --native
-project-simple	instructions	13444258462	13415873469	exnative check WORK/unsupported --native
-project-simple	instructions	4378887982	4375669217	elixir -r frontend/reach.exs project/reach-test.exs
-project-simple	frontend	96420799	96423283	exnative emit-rust WORK/file-helper-overlay --native --diagnostics json --out-dir WORK/file-helper-emission
-project-simple	instructions	10747828891	10724181651	exnative emit-rust WORK/file-helper-overlay --native --diagnostics json --out-dir WORK/file-helper-emission
-project-simple	instructions	16227486202	16231797269	env cargo build --manifest-path WORK/file-helper-emission/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-simple	instructions	6995480	6995480	env -i PATH=/unavailable WORK/configured/target/x86_64-unknown-linux-musl...(77 bytes)
+project-simple	instructions	2397868740	2397631387	env MIX_ENV=dev mix run --no-start --no-compile -e ProjectEntrypoint.main()
+project-simple	frontend	60200501	60206395	exnative check WORK/project --native --diagnostics json
+project-simple	instructions	7655224302	7665929384	exnative check WORK/project --native --diagnostics json
+project-simple	frontend	59720885	59715133	exnative check WORK/project --native --entry ProjectEntrypoint.start/0 --diagnostics json
+project-simple	instructions	7604636083	7603456075	exnative check WORK/project --native --entry ProjectEntrypoint.start/0 --diagnostics json
+project-simple	frontend	59690737	59677458	exnative check WORK/project --native --entry ProjectDependency.main/0 --diagnostics json
+project-simple	instructions	7590538217	7595522702	exnative check WORK/project --native --entry ProjectDependency.main/0 --diagnostics json
+project-simple	frontend	3834806	3834731	env ERL_FLAGS=+S 1:1 exnative check WORK/broken --native --diagnostics json
+project-simple	instructions	2981975981	2982439176	env ERL_FLAGS=+S 1:1 exnative check WORK/broken --native --diagnostics json
+project-simple	frontend	2329907	2329759	exnative check WORK/missing --native --diagnostics json
+project-simple	instructions	2675891396	2676535356	exnative check WORK/missing --native --diagnostics json
+project-simple	frontend	121471273	121496466	exnative check WORK/unsupported --native
+project-simple	instructions	13514484278	13527629717	exnative check WORK/unsupported --native
+project-simple	instructions	4377459739	4378020130	elixir -r frontend/reach.exs project/reach-test.exs
+project-simple	frontend	96986542	97000131	exnative emit-rust WORK/file-helper-overlay --native --diagnostics json --out-dir WORK/file-helper-emission
+project-simple	instructions	10802625740	10805931818	exnative emit-rust WORK/file-helper-overlay --native --diagnostics json --out-dir WORK/file-helper-emission
+project-simple	instructions	16227476803	16228363509	env cargo build --manifest-path WORK/file-helper-emission/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-simple	rust-bytes	577668	577668	env cargo build --manifest-path WORK/file-helper-emission/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-simple	instructions	7003963	7003958	env -i PATH=/unavailable WORK/file-helper-emission/target/x86_64-unknown-...(87 bytes)
-project-simple	instructions	2351037370	2352364395	mix run --no-start --no-compile -e FileHelperOverlay.main()
+project-simple	instructions	7003955	7003955	env -i PATH=/unavailable WORK/file-helper-emission/target/x86_64-unknown-...(87 bytes)
+project-simple	instructions	2350923170	2352344760	mix run --no-start --no-compile -e FileHelperOverlay.main()
 project-simple	backstop	180	-	ten times the longest command, 13 s: env cargo build --manifest-path WORK/dev/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-string-atom-seeds	instructions	2205389052	2205647752	elixirc -o WORK/reference project/string-atom-seeds/fixture.ex
 project-string-atom-seeds	instructions	1241079705	1240927127	elixir -pa WORK/reference -e Enum.each([StringAtomSeeds, StringAtomSeedsUnref...(105 bytes)

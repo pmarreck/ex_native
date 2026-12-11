@@ -4,9 +4,10 @@
 # the upstream functions it follows is in the code that list marks.
 #
 # Usage: check.sh SOURCE ELIXIR_SRC OTP_SRC
-# SOURCE holds tests/notices/adapted.txt and the Rust sources it scans,
-# crates/exnative-syntax/src and crates/exnative-lalr/src; ELIXIR_SRC and
-# OTP_SRC are the pinned upstream source trees.
+# SOURCE holds tests/notices/adapted.txt and the sources it scans: the Rust
+# of crates/exnative-syntax/src and crates/exnative-lalr/src, and the Elixir
+# scripts of frontend; ELIXIR_SRC and OTP_SRC are the pinned upstream source
+# trees. Notice lines are // comments in Rust and # comments in Elixir.
 #
 # It fails when
 # - a listed file does not open with a block of SPDX lines that holds the
@@ -27,14 +28,15 @@
 #   tokenizer (a run of at least 32 characters and five spaces in a string
 #   literal of elixir_tokenizer.erl, elixir_interpolation.erl or
 #   unicode/tokenizer.ex) and is not listed as adapted from that file;
-# - a Rust file in either crate declares an SPDX-License-Identifier in a
-#   comment and is not listed;
+# - a Rust file in either crate, or an Elixir script of the frontend,
+#   declares an SPDX-License-Identifier in a comment and is not listed;
 # - a license or exception that an SPDX-License-Identifier names has no text
 #   in LICENSES/<id>.txt (or, for MIT, the root LICENSE).
 set -euo pipefail
 src=$1 elixir=$2 otp=$3
 manifest=$src/tests/notices/adapted.txt
 scanned=("$src/crates/exnative-syntax/src" "$src/crates/exnative-lalr/src")
+scripts=$src/frontend
 grammar=lib/elixir/src/elixir_parser.yrl
 yecc=lib/parsetools/src/yecc.erl
 tokenizer_sources=(lib/elixir/src/elixir_tokenizer.erl lib/elixir/src/elixir_interpolation.erl
@@ -165,7 +167,8 @@ while read -r path upstream functions; do
     if [[ -z ${functions:-} ]]; then
         whole[$path]=1
         # The opening block of SPDX lines holds each upstream's notice.
-        block=$(awk '/^\/\/ SPDX-(License-Identifier|FileCopyrightText): / { print; next } { exit }' "$file")
+        # A # comment (Elixir) is read as the // comment it would be in Rust.
+        block=$(awk '/^(\/\/|#) SPDX-(License-Identifier|FileCopyrightText): / { sub(/^#/, "//"); print; next } { exit }' "$file")
         if [[ $'\n'$block$'\n' != *$'\n'"$expected"$'\n'* ]]; then
             fail "$path: does not open with the notice of $upstream:"
             printf '%s\n' "$expected" >&2
@@ -292,7 +295,8 @@ while IFS= read -r file; do
     path=${file#"$src"/}
     [[ -n ${upstream_of[$path]+listed} ]] ||
         fail "$path: declares an SPDX-License-Identifier but is not listed in tests/notices/adapted.txt"
-done < <(grep -rlE --include='*.rs' '^[[:space:]]*// SPDX-License-Identifier:' "${scanned[@]}" || true)
+done < <(grep -rlE --include='*.rs' '^[[:space:]]*// SPDX-License-Identifier:' "${scanned[@]}" || true
+    grep -rlE --include='*.exs' '^# SPDX-License-Identifier:' "$scripts" || true)
 
 # Every license and exception an SPDX-License-Identifier names, in the
 # scanned crates or a listed file, has its text.
@@ -307,7 +311,7 @@ while IFS= read -r id; do
 done < <({
     grep -rhE --include='*.rs' '^[[:space:]]*// SPDX-License-Identifier:' "${scanned[@]}" || true
     for path in "${!upstream_of[@]}"; do
-        grep -hE '^[[:space:]]*// SPDX-License-Identifier:' "$src/$path" || true
+        grep -hE '^[[:space:]]*(//|#) SPDX-License-Identifier:' "$src/$path" || true
     done
 } | sed -E 's/.*SPDX-License-Identifier:[[:space:]]*//' | tr ' ()' '\n\n\n' |
     grep -vE '^(AND|OR|WITH)?$' | sort -u)

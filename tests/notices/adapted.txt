@@ -2,7 +2,8 @@
 # (README, License). Each line is PATH UPSTREAM [FUNCTIONS]. UPSTREAM is
 # elixir:PATH in pinned Elixir's source or otp:PATH in pinned Erlang/OTP's.
 # A listed file opens with the upstream file's SPDX lines, OTP's copyright
-# line written as SPDX-FileCopyrightText. With FUNCTIONS, a comma-separated
+# line written as SPDX-FileCopyrightText, in // comments (Rust) or # comments
+# (the frontend's Elixir scripts). With FUNCTIONS, a comma-separated
 # list, only those functions are adapted: they sit between the lines
 # `// SPDX-SnippetBegin` and `// SPDX-SnippetEnd`, and the same lines follow
 # SnippetBegin, with SPDX-SnippetCopyrightText for the copyright. A file
@@ -31,6 +32,10 @@ crates/exnative-syntax/src/lalr/tables.rs elixir:lib/elixir/src/elixir_parser.yr
 crates/exnative-lalr/src/table.rs otp:lib/parsetools/src/yecc.erl resolve,reduce_reduce
 crates/exnative-cli/src/runtime/list_myers.rs elixir:lib/elixir/lib/list.ex
 crates/exnative-cli/src/runtime/list_myers_nested.rs elixir:lib/elixir/lib/list.ex
+frontend/parallel_compiler.exs elixir:lib/elixir/lib/kernel/parallel_compiler.ex
+frontend/parallel_compiler_loop.exs elixir:lib/elixir/lib/kernel/parallel_compiler.ex
+frontend/parallel_compiler_report.exs elixir:lib/elixir/lib/kernel/parallel_compiler.ex
+frontend/parallel_compiler_worker.exs elixir:lib/elixir/lib/kernel/parallel_compiler.ex
 crates/exnative-syntax/src/lexer/suggestion.rs elixir:lib/elixir/unicode/security.ex
 crates/exnative-syntax/src/lexer/suggestion.rs elixir:lib/elixir/src/elixir_tokenizer.erl
 crates/exnative-syntax/src/lexer/messages.rs elixir:lib/elixir/src/elixir_tokenizer.erl

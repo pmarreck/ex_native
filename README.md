@@ -112,9 +112,11 @@ reports, and the warnings Elixir's parser would give on stderr. With
 returns the same tree, or rejects the source with the same error, with the
 same warnings, and otherwise the first difference. `--tokens` adds columns
 and token metadata, as the compiler parses. The compiler parses a single
-file, and a project's `config/runtime.exs`, with this parser, and reports
-the same warnings and errors Elixir would; a Mix project's own files
-still go through Mix's Elixir compiler for now
+file, a project's `config/runtime.exs` and a Mix project's files, its
+dependencies' included, with this parser, and reports the same warnings
+and errors Elixir would. Mix compiles a project with a scheduler of
+ExNative's own in place of Elixir's `Kernel.ParallelCompiler`, which
+parses each file with this parser
 ([own frontend](docs/plan_context/native-frontend.md)).
 
 ```sh
@@ -323,6 +325,9 @@ of the tokenizer's errors and warnings, from Elixir's
 file not marked as adapted. So is `crates/exnative-syntax/src/elixir_tokens/lint.rs`,
 the warning for confusable identifiers, from `security.ex` and
 `elixir_tokenizer.erl`.
+The frontend's project scheduler, `frontend/parallel_compiler.exs` and the
+three `parallel_compiler_*.exs` beside it, adapts Elixir's
+`lib/kernel/parallel_compiler.ex` and keeps its Apache 2.0 notice.
 `crates/exnative-syntax/src/lalr/erl_print.rs` and its `layout.rs`, which write the token a
 syntax error names as yecc and `io_lib` do, adapt OTP's `yeccpre.hrl`,
 `io_lib.erl` and `io_lib_pretty.erl` and keep OTP's Apache 2.0 notice.

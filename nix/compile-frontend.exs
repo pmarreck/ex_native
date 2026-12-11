@@ -23,6 +23,10 @@ project_files = [
   "erlang_patterns.exs",
   "erlang.exs",
   "runtime_config.exs",
+  "parallel_compiler_report.exs",
+  "parallel_compiler_worker.exs",
+  "parallel_compiler_loop.exs",
+  "parallel_compiler.exs",
   "project.exs"
 ]
 

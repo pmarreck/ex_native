@@ -190,3 +190,29 @@ toolchain, refresh the tracked lockfile from its Rust source revision.
 All 74 check derivations evaluate with import from derivation disabled.
 Focused builds passed on both Linux SDK architectures under the same
 restriction, and the full local suite passed in 19m28s on 2026-11-30.
+
+### A full run after a compiler change, 2026-12-10
+
+The verification of the change that put the parser in the compiler
+rebuilt 397 of 406 checks, as every compiler change has since the
+checks began depending on the compiler: 164 minutes of wall time at
+`--max-jobs 8 --cores 4`. Each derivation's Nix log gives its start (the
+file's birth time) and end (its last write):
+
+- 3,857 derivations of the project, 18.9 build-hours, about 7 at a time.
+- 1,632 generated programs took 12.1 of those hours: a median of 14 s, a
+  90th percentile of 42 s and a maximum of 27 minutes (generated
+  references and map access programs, each built in both
+  configurations). On 2026-11-28 the median was 3.4 s (PLAN).
+- Project loading took 1.6 hours over 172 derivations, the milestone
+  checks 0.85 hours, the parser's nine checks 0.33 hours (the
+  enumeration 12 minutes).
+- The load averaged 97 on 128 cores, other builds sharing the machine,
+  with memory pressure stalling some task 9 percent of the time.
+- On 2026-11-30 the full suite, then 74 check derivations, took 19m28s;
+  `.push-checks` now names 406.
+
+A change confined to the parser rebuilds the compiler, so it costs this
+whole run. Early cutoff (the owner decision above) would skip the
+program builds whose generated Rust is unchanged, which for a parser
+change that keeps every tree the same is all of them.

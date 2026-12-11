@@ -3,7 +3,7 @@
 # (frontend/parser.exs, through `exn parsed` in crates/exnative-cli/src/parsed.rs):
 #
 # - `exn parsed` gives the tree, error and warnings of pinned Elixir's two
-#   parse steps (those of Code.string_to_quoted/2) in both option sets, and
+#   parse steps (those of Code.string_to_quoted/2) in each option set, and
 #   declines source the parser does not handle;
 # - `exn check` reports a single file's parse warnings and syntax errors as
 #   Elixir words and places them, and reports as unsupported a string that
@@ -54,15 +54,20 @@ texts = fn {status, value, warnings} ->
   {status, value, Enum.map(warnings, fn {location, message} -> {location, IO.chardata_to_string(message)} end)}
 end
 
-for file <- files, tokens? <- [true, false] do
-  options = if tokens?, do: [columns: true, token_metadata: true], else: []
-  arguments = if tokens?, do: ["parsed", "--tokens", file, "parsed.etf"], else: ["parsed", file, "parsed.etf"]
-  {_, 0} = System.cmd(exn, arguments)
+# The three option sets of the parser comparisons: single files parse with
+# tokens, a project's files with columns alone.
+sets = [
+  {"tokens", [columns: true, token_metadata: true], ["--columns", "--token-metadata"]},
+  {"columns", [columns: true], ["--columns"]},
+  {"plain", [], []}
+]
+
+for file <- files, {set, options, flags} <- sets do
+  {_, 0} = System.cmd(exn, ["parsed"] ++ flags ++ [file, "parsed.etf"])
   ours = :erlang.binary_to_term(File.read!("parsed.etf"))
-  set = if tokens?, do: "tokens", else: "plain"
 
   cond do
-    file == "prepend.ex" and tokens? ->
+    file == "prepend.ex" and options != [] ->
       match?({:unsupported, "columns after a Prepend character" <> _, []}, ours) ||
         raise "exn parsed did not decline #{file} (#{set}): #{inspect(ours)}"
 

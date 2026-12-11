@@ -6851,6 +6851,47 @@
         bash ${./tests/parser/frontend-parse.sh} ${compiler}/bin/exn ${./frontend} \
           ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} | tee "$out"
       '';
+      # The frontend's project scheduler (frontend/parallel_compiler.exs)
+      # against Elixir's (tests/project/scheduler/oracle.sh): every Mix
+      # project among the test fixtures, found by their mix.exs files, and
+      # the scheduler's own fixtures, compiled from clean twice by Elixir's
+      # scheduler and once by ours (after a first build whose atoms each then
+      # creates first), to beams that agree wherever Elixir's two builds agree
+      # and the same diagnostics. environment-lifecycle is an overlay of appenv,
+      # assembled here as its check assembles it. The Phoenix acceptance
+      # application comes with its fetched dependencies, which Mix compiles
+      # with it, in the same VM and through the same scheduler: about 40
+      # projects that wait on each other's modules. Hex provides their SCM,
+      # and rebar3 builds the Erlang ones.
+      projectScheduler = pkgs.runCommand "exnative-project-scheduler-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
+        LANG = "C.UTF-8";
+        HEX_OFFLINE = "1";
+        MIX_REBAR3 = "${beam.rebar3}/bin/rebar3";
+      } ''
+        export HOME="$TMPDIR"
+        projects=()
+        while IFS= read -r project; do
+          if test "''${project##*/}" = environment-lifecycle; then
+            cp -r --no-preserve=mode,ownership "$project/../appenv" "$TMPDIR/environment-lifecycle"
+            cp "$project/env_lifecycle.ex" "$TMPDIR/environment-lifecycle/lib/"
+            cp "$project/runtime.exs" "$TMPDIR/environment-lifecycle/config/"
+            cp "$project/mix.exs" "$TMPDIR/environment-lifecycle/"
+            project=$TMPDIR/environment-lifecycle
+          fi
+          projects+=("$project")
+        done < <(find ${./tests/project} ${./tests/stdlib} -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort
+          find ${./tests/project}/scheduler -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort)
+        mkdir "$TMPDIR/phoenix"
+        cp -r --no-preserve=mode,ownership ${phoenixAcceptance.source}/. "$TMPDIR/phoenix/"
+        cp -r --no-preserve=mode,ownership ${phoenixAcceptance.dependencies} "$TMPDIR/phoenix/deps"
+        projects+=("$TMPDIR/phoenix")
+        # The oracle runs from the copy of tests/project, so that it finds
+        # compile.exs, atoms.exs and compare.exs beside it.
+        bash ${./tests/project}/scheduler/oracle.sh ${compiler}/bin/exn ${./frontend} \
+          ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} "''${projects[@]}" | tee "$out"
+        test "''${PIPESTATUS[0]}" = 0
+      '';
       m1 = pkgs.runCommand "exnative-m1-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         ERL_FLAGS = "+S 2:2";
@@ -7855,6 +7896,8 @@
             # but left out here fails the check as missing.
             ./crates/exnative-cli/src/runtime/list_myers.rs
             ./crates/exnative-cli/src/runtime/list_myers_nested.rs
+            # The frontend's Elixir scripts, which the check also scans.
+            ./frontend
           ];
         };
       } ''
@@ -9239,7 +9282,7 @@
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserTables upstreamNotices;
-        inherit frontendParser m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
+        inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
         windowsSdk = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;

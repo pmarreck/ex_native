@@ -1,4 +1,5 @@
-//! `exn parsed [--tokens] FILE OUT`: the frontend's parse of a source file
+//! `exn parsed [--columns] [--token-metadata] FILE OUT`: the frontend's parse
+//! of a source file
 //! with ExNative's own parser (crates/exnative-syntax) in place of Elixir's
 //! `Code.string_to_quoted/2`. The frontend runs it with the path the
 //! compiler gives it in `EXN_PARSER` (frontend/parser.exs).
@@ -21,8 +22,9 @@
 //! `Warnings` are the warnings Elixir's parser emits for the source, as
 //! `:elixir.emit_warnings/3` takes them: `{Location, Message}` pairs, the
 //! location `{Line, Column}` or a line, the last warning first.
-//! `--tokens` selects the options `columns: true, token_metadata: true`,
-//! without it none.
+//! `--columns` and `--token-metadata` select the options of those names:
+//! both as the frontend parses a single file, `--columns` alone as Elixir's
+//! compiler parses a project's files.
 
 use exnative_syntax::etf;
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted_with_warnings};
@@ -33,13 +35,18 @@ use std::process::ExitCode;
 
 /// Runs `exn parsed` with the arguments after `parsed`.
 pub(crate) fn run(args: &[OsString]) -> ExitCode {
-    let (tokens, file, out) = match args {
-        [file, out] => (false, file, out),
-        [flag, file, out] if flag == "--tokens" => (true, file, out),
-        _ => {
-            eprintln!("usage: exn parsed [--tokens] FILE OUT");
-            return ExitCode::from(2);
+    let mut options = Options::default();
+    let mut paths = Vec::new();
+    for arg in args {
+        match arg.to_str() {
+            Some("--columns") => options.columns = true,
+            Some("--token-metadata") => options.token_metadata = true,
+            _ => paths.push(arg),
         }
+    }
+    let [file, out] = paths[..] else {
+        eprintln!("usage: exn parsed [--columns] [--token-metadata] FILE OUT");
+        return ExitCode::from(2);
     };
     let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,
@@ -50,10 +57,6 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
             );
             return ExitCode::FAILURE;
         }
-    };
-    let options = Options {
-        columns: tokens,
-        token_metadata: tokens,
     };
     let term = parsed(&bytes, &file.to_string_lossy(), options);
     match std::fs::write(out, etf::encode(&term)) {
