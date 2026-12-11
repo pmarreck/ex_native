@@ -8,12 +8,13 @@
 //! side's tokenizer rejects the input; with `--list`, every difference.
 //! Exits 1 unless all agree.
 
-use exnative_syntax::corpus::Corpus;
 use exnative_syntax::diff::first_difference;
 use exnative_syntax::elixir_tokens::elixir_tokens;
+use exnative_syntax::etf;
 use exnative_syntax::parse::ParseError;
 use exnative_syntax::term::Term;
-use exnative_syntax::{etf, frames};
+use exnative_syntax_tools::corpus::Corpus;
+use exnative_syntax_tools::frames;
 use std::collections::{BTreeMap, HashMap};
 use std::process::ExitCode;
 

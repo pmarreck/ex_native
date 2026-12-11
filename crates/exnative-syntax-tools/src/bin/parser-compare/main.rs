@@ -66,16 +66,17 @@
 mod arguments;
 
 use arguments::{WarningArguments, arguments};
-use exnative_syntax::corpus::{Corpus, read_bundle};
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
 use exnative_syntax::errors::elixir_position;
+use exnative_syntax::etf;
 use exnative_syntax::parse::{
     IDENTIFIER_UNICODE_VERSION, NFC_UNICODE_VERSION, ParseError, UNICODE_VERSION,
     string_to_quoted_with_warnings,
 };
 use exnative_syntax::term::Term;
-use exnative_syntax::warnings::{Ledger, read_recorded, recorded_for};
-use exnative_syntax::{etf, frames};
+use exnative_syntax_tools::corpus::{Corpus, read_bundle};
+use exnative_syntax_tools::frames;
+use exnative_syntax_tools::recorded_warnings::{Ledger, read_recorded, recorded_for};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 

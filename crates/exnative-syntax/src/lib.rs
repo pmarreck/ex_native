@@ -6,12 +6,10 @@
 //! is reported as unsupported rather than guessed.
 
 pub mod aliases;
-pub mod corpus;
 pub mod diff;
 pub mod elixir_tokens;
 pub mod errors;
 pub mod etf;
-pub mod frames;
 mod lalr;
 mod lexer;
 pub mod parse;
