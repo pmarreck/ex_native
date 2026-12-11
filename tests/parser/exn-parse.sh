@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Checks exn-parse (crates/exnative-syntax/src/bin/parse.rs), the program
-# that lets anyone try ExNative's parser on a file of their own: it prints
-# the parser's tree or syntax error, and its warnings, and with --compare
-# reports a match with pinned Elixir in each option set, both for source
-# both parse and for source both reject with the same error, warnings
-# included. The parser agrees with Elixir on
-# every file at hand, so a stand-in Elixir that parses another file in place
-# of the one named produces each kind of disagreement, which must be
-# reported with status 1.
+# Checks exn parse (crates/exnative-cli/src/parse_command.rs), the
+# command that lets anyone try ExNative's parser on a file of their own: it
+# prints the parser's tree or syntax error, and its warnings, and with
+# --compare reports a match with the compiler's pinned Elixir in each
+# option set, both for source both parse and for source both reject with
+# the same error, warnings included. The parser agrees with Elixir on every
+# file at hand, so a stand-in Elixir that parses another file in place of
+# the one named produces each kind of disagreement, which must be reported
+# with status 1.
 #
-#   exn-parse.sh EXN_PARSE
+#   exn-parse.sh EXN
 #
-# Pinned Elixir must be on the PATH.
+# Pinned Elixir must be on the PATH, for the stand-in.
 set -uo pipefail
-exn_parse=$1
+exn=$1
 fail() {
-    printf 'exn-parse check failed: %s\n' "$*" >&2
+    printf 'exn parse check failed: %s\n' "$*" >&2
     exit 1
 }
 elixir=$(command -v elixir) || fail 'no elixir on the PATH'
@@ -29,15 +29,15 @@ printf 'list = [1, 2\n' > "$work/unclosed.ex"
 printf 'f(a, b: 1,)\n' > "$work/warned.ex"
 printf 'f(a, b: 1)\n' > "$work/quiet.ex"
 
-# expect STATUS PATTERN ARGUMENT...: runs exn-parse with the arguments and
+# expect STATUS PATTERN ARGUMENT...: runs exn parse with the arguments and
 # requires the exit status and a line of its output matching PATTERN.
 expect() {
     local want=$1 pattern=$2 status=0
     shift 2
-    "$exn_parse" "$@" > "$work/out" 2> "$work/err" || status=$?
+    "$exn" parse "$@" > "$work/out" 2> "$work/err" || status=$?
     if ((status != want)) || ! grep -Eq -- "$pattern" "$work/out" "$work/err"; then
         cat "$work/out" "$work/err" >&2
-        fail "exn-parse $* exited $status (expected $want) or printed no line matching: $pattern"
+        fail "exn parse $* exited $status (expected $want) or printed no line matching: $pattern"
     fi
 }
 
@@ -53,8 +53,13 @@ expect 0 "matches $version \(tokens options\): both reject it with the same erro
 expect 0 '^warning: trailing commas are not allowed inside function/macro call arguments$' "$work/warned.ex"
 grep -Fxq "  $work/warned.ex:1:10" "$work/err" || fail 'a warning was printed without its place'
 expect 0 "matches $version \(plain options\): the same tree, and the same 1 warning\$" --compare "$work/warned.ex"
+# --compare runs the compiler's pinned Elixir, not one on the PATH.
+mkdir "$work/path"
+printf '#!%s\nexit 3\n' "$BASH" > "$work/path/elixir"
+chmod +x "$work/path/elixir"
+PATH="$work/path:$PATH" expect 0 "matches $version \(plain options\): the same tree\$" --compare "$work/valid.ex"
 
-# The stand-in receives exn-parse's arguments (-e SCRIPT -- FILE SET) and
+# The stand-in receives exn parse's arguments (-e SCRIPT -- FILE SET) and
 # has pinned Elixir parse STAND_IN in place of FILE.
 # shellcheck disable=SC2016 # the stand-in's own arguments stay unexpanded
 printf '#!%s\nexec "%s" "$1" "$2" "$3" "$STAND_IN" "$5"\n' "$BASH" "$elixir" > "$work/stand-in"
@@ -80,7 +85,7 @@ disagree "$work/quiet.ex" '^  but not the same warnings$' --compare --elixir "$w
 # Help is status 0; failures of its own are status 2: no file, a missing
 # file, no Elixir.
 expect 0 '^Exit status: 0 for a tree or a match' --help
-expect 2 '^usage: exn-parse '
+expect 2 '^usage: exn parse '
 expect 2 'missing\.ex: ' "$work/missing.ex"
 expect 2 'could not run .*/no-elixir' --compare --elixir "$work/no-elixir" "$work/valid.ex"
-printf 'exn-parse prints trees and errors and reports matches and each kind of disagreement with pinned Elixir\n'
+printf 'exn parse prints trees and errors and reports matches and each kind of disagreement with pinned Elixir\n'

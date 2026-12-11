@@ -6324,7 +6324,6 @@
         tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner \
           -C ${labeledCompiler}/bin -cf "$out/exn.tar" exn
         ln -s ${labeledCompiler} "$out/compiler"
-        install -m755 ${exnParse} "$out/exn-parse"
       '';
       portableCompiler = compilerFor {
         triple = target;
@@ -7754,7 +7753,8 @@
           exit 1
         }
       '';
-      # ExNative's own parser, a separate workspace until the compiler uses it.
+      # ExNative's own parser as its own workspace: its tests, lints and the
+      # programs its checks run. The compiler links it as a path dependency.
       parserSyntax = pkgs.stdenv.mkDerivation {
         pname = "exnative-syntax";
         version = "0.1.0";
@@ -7776,22 +7776,17 @@
           install -Dm755 target/release/alias-join "$out/bin/alias-join"
           install -Dm755 target/release/nfc-check "$out/bin/nfc-check"
           install -Dm755 target/release/token-text-check "$out/bin/token-text-check"
-          install -Dm755 target/release/exn-parse "$out/bin/exn-parse"
         '';
       };
-      # exn-parse for the package ./build installs: Elixir defaults to the
-      # pinned one, which --compare runs (tests/parser/exn-parse.sh).
-      exnParse = pkgs.writeShellScript "exn-parse" ''
-        export EXN_ELIXIR="''${EXN_ELIXIR:-${elixir}/bin/elixir}"
-        exec ${parserSyntax}/bin/exn-parse "$@"
-      '';
+      # exn parse, the compiler's way to try the parser on a file, whose
+      # --compare runs the compiler's pinned Elixir.
       parserExnParse = pkgs.runCommand "exnative-parser-exn-parse" {
-        nativeBuildInputs = [ elixir beam.erlang parserSyntax ];
+        nativeBuildInputs = [ compiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
         export HOME="$TMPDIR"
-        bash ${./tests/parser/exn-parse.sh} ${parserSyntax}/bin/exn-parse
+        bash ${./tests/parser/exn-parse.sh} ${compiler}/bin/exn
         touch "$out"
       '';
       # ExNative's LALR(1) table generator (decision 0013), its own workspace

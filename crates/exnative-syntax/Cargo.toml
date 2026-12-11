@@ -17,10 +17,6 @@ name = "alias-compare"
 path = "src/bin/alias-compare.rs"
 
 [[bin]]
-name = "exn-parse"
-path = "src/bin/parse.rs"
-
-[[bin]]
 name = "nfc-check"
 path = "src/bin/nfc-check.rs"
 

@@ -104,10 +104,10 @@ uses the host's glibc loader and enables shared-library FFI.
 
 ### Trying ExNative's own parser
 
-`./build` also writes `./bin/exn-parse`, ExNative's own Elixir parser on its
-own. It prints the tree the parser returns for a file, in Elixir's notation,
-or the syntax error it reports, and the warnings Elixir's parser would give
-on stderr. With `--compare` it runs pinned Elixir's
+`exn parse FILE` runs ExNative's own Elixir parser on one file. It prints the
+tree the parser returns, in Elixir's notation, or the syntax error it
+reports, and the warnings Elixir's parser would give on stderr. With
+`--compare` it runs the compiler's pinned Elixir's
 `Code.string_to_quoted/2` on the file too and reports whether the parser
 returns the same tree, or rejects the source with the same error, with the
 same warnings, and otherwise the first difference. `--tokens` adds columns
@@ -118,8 +118,8 @@ still go through Mix's Elixir compiler for now
 ([own frontend](docs/plan_context/native-frontend.md)).
 
 ```sh
-./bin/exn-parse examples/binary-codec.ex
-./bin/exn-parse --compare --tokens examples/binary-codec.ex
+./bin/exn parse examples/binary-codec.ex
+./bin/exn parse examples/binary-codec.ex --compare --tokens
 ```
 
 ## Compatibility

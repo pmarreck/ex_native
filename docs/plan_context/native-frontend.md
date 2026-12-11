@@ -231,19 +231,20 @@ Proposed order:
 
 Our parser is then the only parser on the compile path, for single files
 and projects alike. A disagreement with Elixir's parser is a parser bug,
-which the corpus comparison and `exn-parse --compare` find, not a check
+which the corpus comparison and `exn parse --compare` find, not a check
 run on every user build (owner direction 2026-12-10: be bold in the
 steps and precise in the landings). Elixir's behavior is the reference,
 not the definition of ExNative's scope: where that scope calls for a
 different answer, the departure is made deliberately, recorded with its
 reason where it is made, and accounted for by name in the comparison.
 
-Trying the parser on a file needs none of this. `exn-parse FILE` is the
-parser crate's own program, which `./build` installs beside `exn`; its
-`--compare` runs pinned Elixir with the oracle's options and reports the
-first difference, and `tests/parser/exn-parse.sh` checks it, including
-each kind of disagreement. Now that the compiler links the parser, it
-can become `exn parse` (PLAN).
+Trying the parser on a file needs none of this. `exn parse FILE`
+(`crates/exnative-cli/src/parse_command.rs`) prints the parser's tree,
+error and warnings; its `--compare` runs the compiler's pinned Elixir, as
+the frontend does, with the oracle's options and reports the first
+difference, and `tests/parser/exn-parse.sh` checks it, including each
+kind of disagreement. It was the parser crate's own `exn-parse` program
+until the compiler linked the parser.
 
 ## Alias fact table
 

@@ -29,6 +29,7 @@ mod list {
     include!("runtime/list.rs");
 }
 mod numeric;
+mod parse_command;
 mod parsed;
 mod runtime_alternatives;
 mod shapes;
@@ -84,7 +85,11 @@ Usage:
   exn emit-rust SOURCE [--native|--actor] [--entry Module.function/0] [--prefer-safe|--prefer-unsafe|--prefer-default] --out-dir DIRECTORY
   exn explain-reachability SOURCE [--native|--actor] [--entry Module.function/0]
   exn config [PATH] [--native|--actor] [--save|--save-global] [--json]
+  exn parse FILE [--tokens] [--compare] [--elixir PATH]
   exn version [--verbose]
+
+exn parse prints the tree ExNative's own parser returns for FILE, or its
+syntax error, and its warnings; see exn parse --help.
 
 Options:
   --native, --actor         Short forms of --target native and --target actor
@@ -333,7 +338,8 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             );
             return Ok(ExitCode::SUCCESS);
         }
-        [command, "--help" | "-h"] if command_usage(command).is_some() => {
+        // exn parse describes its own options (parse_command.rs).
+        [command, "--help" | "-h"] if *command != "parse" && command_usage(command).is_some() => {
             println!("{}", command_usage(command).unwrap_or_default());
             return Ok(ExitCode::SUCCESS);
         }
@@ -360,6 +366,9 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 .map_err(configuration)?;
             print!("{output}");
             return Ok(ExitCode::SUCCESS);
+        }
+        [command, ..] if *command == "parse" => {
+            return Ok(parse_command::run(&args[1..], pinned_elixir));
         }
         ["version"] | ["version", "--verbose"] => {
             println!("exnative {} ({})", env!("CARGO_PKG_VERSION"), revision());
@@ -902,23 +911,8 @@ fn capture(
     )]
     let scratch = tempfile::tempdir().map_err(internal)?;
     let frame = scratch.path().join("frontend.frame");
-    let (frontend, elixir, erlang) = if let Some(sdk) = sdk {
-        let (frontend, elixir, erlang) = sdk.frontend()?;
-        (frontend, elixir, Some(erlang))
-    } else {
-        let frontend =
-            bundled_path("EXN_FRONTEND", option_env!("EXN_FRONTEND")).ok_or_else(|| {
-                invocation("cannot locate the ExNative toolchain or development frontend")
-            })?;
-        let elixir = bundled_path("EXN_ELIXIR", option_env!("EXN_ELIXIR"))
-            .ok_or_else(|| invocation("cannot locate pinned Elixir"))?;
-        (
-            frontend.into(),
-            elixir.into(),
-            option_env!("EXN_ERLANG_BIN").map(PathBuf::from),
-        )
-    };
-    let mut command = frontend_vm::command(&elixir, env::var_os("ERL_AFLAGS"));
+    let (frontend, elixir, erlang) = frontend_paths(sdk)?;
+    let mut command = elixir_command(&elixir, erlang)?;
     let report = env::var_os(work_report::REPORT);
     let frontend_work = work_report::frontend_file(report.as_deref(), scratch.path());
     if let Some(path) = &frontend_work {
@@ -939,11 +933,6 @@ fn capture(
             "actor"
         },
     );
-    if let Some(erlang) = erlang {
-        let ambient = env::var_os("PATH");
-        let paths = std::iter::once(erlang).chain(ambient.iter().flat_map(env::split_paths));
-        command.env("PATH", env::join_paths(paths).map_err(internal)?);
-    }
     let result = command
         .arg("-r")
         .arg(frontend.join("capture.exs"))
@@ -984,6 +973,51 @@ fn capture(
         work_report::append_frontend(Path::new(&report), &path).map_err(internal)?;
     }
     read_frame(&frame, source, json)
+}
+
+/// The frontend's directory, the pinned Elixir and the directory of its
+/// Erlang's programs: the SDK's, or those the compiler was built with.
+fn frontend_paths(
+    sdk: Option<&toolchain::Toolchain>,
+) -> Result<(PathBuf, PathBuf, Option<PathBuf>), Failure> {
+    if let Some(sdk) = sdk {
+        let (frontend, elixir, erlang) = sdk.frontend()?;
+        return Ok((frontend, elixir, Some(erlang)));
+    }
+    let frontend = bundled_path("EXN_FRONTEND", option_env!("EXN_FRONTEND")).ok_or_else(|| {
+        invocation("cannot locate the ExNative toolchain or development frontend")
+    })?;
+    let elixir = bundled_path("EXN_ELIXIR", option_env!("EXN_ELIXIR"))
+        .ok_or_else(|| invocation("cannot locate pinned Elixir"))?;
+    Ok((
+        frontend.into(),
+        elixir.into(),
+        option_env!("EXN_ERLANG_BIN").map(PathBuf::from),
+    ))
+}
+
+/// `elixir` started as the frontend is: its schedulers quiet
+/// (frontend_vm.rs) and its Erlang first on the PATH.
+fn elixir_command(elixir: &Path, erlang: Option<PathBuf>) -> Result<Command, Failure> {
+    let mut command = frontend_vm::command(elixir, env::var_os("ERL_AFLAGS"));
+    if let Some(erlang) = erlang {
+        let ambient = env::var_os("PATH");
+        let paths = std::iter::once(erlang).chain(ambient.iter().flat_map(env::split_paths));
+        command.env("PATH", env::join_paths(paths).map_err(internal)?);
+    }
+    Ok(command)
+}
+
+/// The command that starts the compiler's pinned Elixir, for `exn parse
+/// --compare`: the one its frontend runs.
+fn pinned_elixir() -> Result<Command, Failure> {
+    if cfg!(target_os = "wasi") {
+        return Err(invocation("the WASI compiler cannot run Elixir"));
+    }
+    let sdk = toolchain::Toolchain::discover()
+        .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?;
+    let (_, elixir, erlang) = frontend_paths(sdk.as_ref())?;
+    elixir_command(&elixir, erlang)
 }
 
 fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failure> {

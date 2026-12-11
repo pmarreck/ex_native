@@ -1,23 +1,24 @@
-//! Prints the tree ExNative's parser returns for a file, in Elixir's
-//! notation, or the error it reports, and its warnings on stderr; with
-//! `--compare`, compares them with what pinned Elixir's parser returns
-//! instead. A tool for trying the
-//! parser on any file, installed as `exn-parse` beside `exn`.
+//! `exn parse`: prints the tree ExNative's parser (crates/exnative-syntax)
+//! returns for a file, in Elixir's notation, or the error it reports, and
+//! its warnings on stderr; with `--compare`, compares them with what pinned
+//! Elixir's parser returns instead. A tool for trying the parser on any
+//! file.
 //!
-//!   exn-parse [--tokens] [--compare] [--elixir PATH] FILE
+//!   exn parse FILE [--tokens] [--compare] [--elixir PATH]
 //!
 //! `--tokens` parses with columns and token metadata, as the frontend does;
 //! without it, with Elixir's defaults (line numbers only). `--compare` runs
 //! Elixir's `Code.string_to_quoted/2` on the file with the options the
 //! parser oracle uses (tests/parser/oracle.exs) and reports whether the
 //! parser returns the same tree, or rejects the source with the same error,
-//! and the same warnings, and otherwise the first difference. It runs `--elixir`, or `EXN_ELIXIR`,
-//! or `elixir` on the PATH.
+//! and the same warnings, and otherwise the first difference. It runs the
+//! compiler's pinned Elixir, as the frontend does, or `--elixir`.
 //!
 //! Exit status: 0 for a tree printed or a match, 1 for a syntax error,
 //! source the parser does not support yet, or a difference from Elixir, and
 //! 2 for a usage or input error.
 
+use crate::Failure;
 use exnative_syntax::diff::{ancestor, elixir_like, first_difference};
 use exnative_syntax::errors::elixir_position;
 use exnative_syntax::etf;
@@ -26,7 +27,7 @@ use exnative_syntax::term::Term;
 use exnative_syntax::warnings::{self, Outcome, Warning};
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "usage: exn-parse [--tokens] [--compare] [--elixir PATH] FILE";
+const USAGE: &str = "usage: exn parse FILE [--tokens] [--compare] [--elixir PATH]";
 const HELP: &str = "Prints the tree ExNative's own parser returns for FILE, in Elixir's
 notation, or the syntax error it reports, and its warnings on stderr.
 
@@ -34,7 +35,8 @@ notation, or the syntax error it reports, and its warnings on stderr.
   --compare      compare the tree or error and the warnings with pinned
                  Elixir's Code.string_to_quoted/2 instead, and report the
                  first difference
-  --elixir PATH  the Elixir to compare with (default: EXN_ELIXIR, or elixir)
+  --elixir PATH  the Elixir to compare with (default: the compiler's pinned
+                 Elixir, which its frontend runs)
 
 Exit status: 0 for a tree or a match, 1 for a syntax error, unsupported
 source or a difference, 2 for a usage or input error.";
@@ -77,22 +79,22 @@ IO.puts(Base.encode16(:erlang.term_to_binary(warnings, [:deterministic])))
 struct Arguments {
     tokens: bool,
     compare: bool,
-    elixir: String,
+    elixir: Option<String>,
     file: String,
 }
 
-/// The arguments, or `None` when help was asked for.
-fn arguments() -> Result<Option<Arguments>, String> {
+/// The arguments after `parse`, or `None` when help was asked for.
+fn arguments(args: &[String]) -> Result<Option<Arguments>, String> {
     let mut tokens = false;
     let mut compare = false;
-    let mut elixir = std::env::var("EXN_ELIXIR").unwrap_or_else(|_| "elixir".to_owned());
+    let mut elixir = None;
     let mut file = None;
-    let mut args = std::env::args().skip(1);
+    let mut args = args.iter().cloned();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--tokens" => tokens = true,
             "--compare" => compare = true,
-            "--elixir" => elixir = args.next().ok_or("--elixir needs a path")?,
+            "--elixir" => elixir = Some(args.next().ok_or("--elixir needs a path")?),
             "--help" | "-h" => return Ok(None),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             _ if file.is_none() => file = Some(arg),
@@ -108,22 +110,25 @@ fn arguments() -> Result<Option<Arguments>, String> {
     }))
 }
 
-fn main() -> ExitCode {
-    let args = match arguments() {
+/// Runs `exn parse` with the arguments after `parse`. `pinned` gives the
+/// command that starts the compiler's pinned Elixir, for `--compare`
+/// without `--elixir`.
+pub(crate) fn run(args: &[String], pinned: impl FnOnce() -> Result<Command, Failure>) -> ExitCode {
+    let args = match arguments(args) {
         Ok(Some(args)) => args,
         Ok(None) => {
             println!("{USAGE}\n\n{HELP}");
             return ExitCode::SUCCESS;
         }
         Err(error) => {
-            eprintln!("exn-parse: {error}\n{USAGE}");
+            eprintln!("exn parse: {error}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
     let source = match std::fs::read_to_string(&args.file) {
         Ok(source) => source,
         Err(error) => {
-            eprintln!("exn-parse: {}: {error}", args.file);
+            eprintln!("exn parse: {}: {error}", args.file);
             return ExitCode::from(2);
         }
     };
@@ -158,18 +163,22 @@ fn main() -> ExitCode {
         };
     }
     let set = if args.tokens { "tokens" } else { "plain" };
-    let (version, status, payload, warnings_payload) =
-        match elixir_result(&args.elixir, &args.file, set) {
-            Ok(result) => result,
-            Err(error) => {
-                eprintln!("exn-parse: {error}");
-                return ExitCode::from(2);
-            }
-        };
+    let elixir = match &args.elixir {
+        Some(path) => Ok(Command::new(path)),
+        None => pinned().map_err(|(_, diagnostic)| diagnostic.message.clone()),
+    };
+    let result = elixir.and_then(|elixir| elixir_result(elixir, &args.file, set));
+    let (version, status, payload, warnings_payload) = match result {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("exn parse: {error}");
+            return ExitCode::from(2);
+        }
+    };
     let (Ok(expected), Ok(expected_warnings)) =
         (etf::decode(&payload), etf::decode(&warnings_payload))
     else {
-        eprintln!("exn-parse: could not decode Elixir's result");
+        eprintln!("exn parse: could not decode Elixir's result");
         return ExitCode::from(2);
     };
     let (same_tree, report) = compare(status, &payload, &expected, &ours);
@@ -191,17 +200,18 @@ fn main() -> ExitCode {
 /// Elixir's version, status, result and warnings for the file, the result
 /// and the warnings in the external term format as Elixir encoded them.
 fn elixir_result(
-    elixir: &str,
+    mut elixir: Command,
     file: &str,
     set: &str,
 ) -> Result<(String, u8, Vec<u8>, Vec<u8>), String> {
-    let output = Command::new(elixir)
+    let program = elixir.get_program().to_string_lossy().into_owned();
+    let output = elixir
         .args(["-e", ELIXIR_SCRIPT, "--", file, set])
         .output()
-        .map_err(|error| format!("could not run {elixir}: {error}"))?;
+        .map_err(|error| format!("could not run {program}: {error}"))?;
     if !output.status.success() {
         return Err(format!(
-            "{elixir} failed ({}): {}",
+            "{program} failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim_end()
         ));

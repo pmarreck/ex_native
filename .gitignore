@@ -4,6 +4,7 @@
 /.nix-out/
 /bin/.exn-build.*/
 /bin/exn
+# exn-parse, which ./build installed before exn parse replaced it.
 /bin/exn-parse
 
 # Crash dumps emitted by Erlang/OTP.
