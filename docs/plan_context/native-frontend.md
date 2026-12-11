@@ -26,7 +26,11 @@ it.
    benchmarks and the Nix helpers. Each top-level folder holding one is a
    root (`parserCorpusRootPaths` in `flake.nix`), and evaluation fails when a
    tracked `.ex` or `.exs` file lies outside them, so a new file is compared
-   from the start (2026-12-11). A Nix
+   from the start (2026-12-11). The Elixir the build generates for programs
+   to compile (Elixir's extracted tests, joined fixtures, the Erlang
+   translation's generated project, Phoenix's generated app) is a root too
+   (`parserCorpusGenerated`), and the program builder refuses a fixture
+   root that is neither a repository path nor one of these. A Nix
    check compares our parser's output with the recording and reports each
    mismatch by file, line, and first differing node. Pinned Elixir runs only
    in tests and never ships.
