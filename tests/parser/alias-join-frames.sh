@@ -3,7 +3,7 @@
 # every program under TESTS/m2, TESTS/m5 and TESTS/stdlib (each `.ex` and
 # `.exs` file but Mix's `mix.exs`), and writes, for each, the exchange's file
 # table and its remote calls and structs as alias-join reads them
-# (crates/exnative-syntax/src/bin/alias-join.rs) into OUT/NAME. A program
+# (crates/exnative-syntax-tools/src/bin/alias-join.rs) into OUT/NAME. A program
 # the frontend cannot compile fails the run.
 set -euo pipefail
 

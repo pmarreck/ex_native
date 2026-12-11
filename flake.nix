@@ -250,8 +250,12 @@
           ./Cargo.toml ./Cargo.lock ./frontend/native_helpers/list_to_string_argument.txt
           # The compiler links the parser (crates/exnative-syntax), with
           # which the frontend parses (`exn parsed`); the generator of the
-          # parser's tables stays a workspace of its own.
-          (pkgs.lib.fileset.difference ./crates (pkgs.lib.fileset.maybeMissing ./crates/exnative-lalr))
+          # parser's tables and the programs that check the parser stay
+          # workspaces of their own, which the compiler is not built from.
+          (pkgs.lib.fileset.difference ./crates (pkgs.lib.fileset.unions [
+            (pkgs.lib.fileset.maybeMissing ./crates/exnative-lalr)
+            (pkgs.lib.fileset.maybeMissing ./crates/exnative-syntax-tools)
+          ]))
         ];
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
@@ -7795,29 +7799,35 @@
           exit 1
         }
       '';
-      # ExNative's own parser as its own workspace: its tests, lints and the
-      # programs its checks run. The compiler links it as a path dependency.
+      # ExNative's own parser as its own workspace, with its tests and lints,
+      # and the programs its checks run, from crates/exnative-syntax-tools.
+      # The compiler links the parser as a path dependency and is not built
+      # from the tools, so editing a tool rebuilds only the parser's checks.
       parserSyntax = pkgs.stdenv.mkDerivation {
         pname = "exnative-syntax";
         version = "0.1.0";
-        src = ./crates/exnative-syntax;
+        src = pkgs.lib.fileset.toSource {
+          root = ./crates;
+          fileset = pkgs.lib.fileset.unions [ ./crates/exnative-syntax ./crates/exnative-syntax-tools ];
+        };
         nativeBuildInputs = [ rust ];
         buildPhase = ''
           export CARGO_HOME="$TMPDIR/cargo"
-          cargo build --offline --frozen --release
+          (cd exnative-syntax-tools && cargo build --offline --frozen --release)
         '';
         doCheck = true;
         checkPhase = ''
-          cargo fmt --check
-          cargo clippy --offline --frozen --all-targets -- -D warnings
-          cargo test --offline --frozen
+          for crate in exnative-syntax exnative-syntax-tools; do
+            (cd "$crate" &&
+              cargo fmt --check &&
+              cargo clippy --offline --frozen --all-targets -- -D warnings &&
+              cargo test --offline --frozen)
+          done
         '';
         installPhase = ''
-          install -Dm755 target/release/parser-compare "$out/bin/parser-compare"
-          install -Dm755 target/release/alias-compare "$out/bin/alias-compare"
-          install -Dm755 target/release/alias-join "$out/bin/alias-join"
-          install -Dm755 target/release/nfc-check "$out/bin/nfc-check"
-          install -Dm755 target/release/token-text-check "$out/bin/token-text-check"
+          for tool in parser-compare alias-compare alias-join nfc-check token-text-check; do
+            install -Dm755 "exnative-syntax-tools/target/release/$tool" "$out/bin/$tool"
+          done
         '';
       };
       # exn parse, the compiler's way to try the parser on a file, whose
@@ -7889,7 +7899,8 @@
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
-            ./tests/notices ./crates/exnative-syntax/src ./crates/exnative-lalr/src
+            ./tests/notices ./crates/exnative-syntax/src ./crates/exnative-syntax-tools/src
+            ./crates/exnative-lalr/src
             # The license texts the SPDX lines name.
             ./LICENSE ./LICENSES
             # The runtime files tests/notices/adapted.txt lists; one listed

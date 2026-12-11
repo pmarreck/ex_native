@@ -1,0 +1,41 @@
+[package]
+name = "exnative-syntax-tools"
+version = "0.1.0"
+edition = "2024"
+description = "The programs that check ExNative's parser against pinned Elixir's, kept out of the sources the compiler is built from"
+license = "MIT"
+publish = false
+
+[dependencies]
+exnative-syntax = { path = "../exnative-syntax" }
+
+[[bin]]
+name = "parser-compare"
+path = "src/bin/parser-compare/main.rs"
+
+[[bin]]
+name = "alias-compare"
+path = "src/bin/alias-compare.rs"
+
+[[bin]]
+name = "alias-facts"
+path = "src/bin/alias-facts.rs"
+
+[[bin]]
+name = "alias-join"
+path = "src/bin/alias-join.rs"
+
+[[bin]]
+name = "nfc-check"
+path = "src/bin/nfc-check.rs"
+
+[[bin]]
+name = "token-compare"
+path = "src/bin/token-compare.rs"
+
+[[bin]]
+name = "token-text-check"
+path = "src/bin/token-text-check.rs"
+
+# A workspace of its own, like the parser's (see the root Cargo.toml).
+[workspace]

@@ -6,31 +6,12 @@ description = "ExNative's own Elixir tokenizer and parser, checked against pinne
 license = "MIT"
 publish = false
 
+# The programs its checks run are in crates/exnative-syntax-tools, so that
+# editing them does not change the sources the compiler is built from.
+autobins = false
+
 [dependencies]
 
-[[bin]]
-name = "parser-compare"
-path = "src/bin/parser-compare/main.rs"
-
-[[bin]]
-name = "alias-compare"
-path = "src/bin/alias-compare.rs"
-
-[[bin]]
-name = "nfc-check"
-path = "src/bin/nfc-check.rs"
-
-[[bin]]
-name = "alias-facts"
-path = "src/bin/alias-facts.rs"
-
-# Its own workspace until the compiler depends on it (see the root Cargo.toml).
+# A workspace of its own, which the compiler links as a path dependency
+# (see the root Cargo.toml).
 [workspace]
-
-[[bin]]
-name = "token-compare"
-path = "src/bin/token-compare.rs"
-
-[[bin]]
-name = "alias-join"
-path = "src/bin/alias-join.rs"

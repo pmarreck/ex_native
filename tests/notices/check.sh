@@ -5,7 +5,8 @@
 #
 # Usage: check.sh SOURCE ELIXIR_SRC OTP_SRC
 # SOURCE holds tests/notices/adapted.txt and the sources it scans: the Rust
-# of crates/exnative-syntax/src and crates/exnative-lalr/src, and the Elixir
+# of crates/exnative-syntax/src, crates/exnative-syntax-tools/src (the
+# programs that check the parser) and crates/exnative-lalr/src, and the Elixir
 # scripts of frontend; ELIXIR_SRC and OTP_SRC are the pinned upstream source
 # trees. Notice lines are // comments in Rust and # comments in Elixir.
 #
@@ -16,26 +17,27 @@
 # - an upstream file's notice has no license line, or no copyright line
 #   although the file has SPDX lines of its own or a copyright-like line;
 # - a listed snippet function is outside its snippet;
-# - a function in crates/exnative-syntax/src has the name of a function in
+# - a function in the parser or its tools (crates/exnative-syntax/src,
+#   crates/exnative-syntax-tools/src) has the name of a function in
 #   the Erlang code of Elixir's grammar, outside the files listed as adapted
 #   from that grammar;
-# - a function in either crate is named, or a doc comment cites in
+# - a function in a scanned crate is named, or a doc comment cites in
 #   backquotes, a function of OTP's yecc.erl, outside code listed as adapted
 #   from yecc.erl (only names with an underscore: yecc also has short
 #   generic names, such as line and tokens, that ExNative's code uses for its
 #   own purposes);
-# - a Rust file in either crate holds a phrase of the messages of Elixir's
+# - a Rust file in a scanned crate holds a phrase of the messages of Elixir's
 #   tokenizer (a run of at least 32 characters and five spaces in a string
 #   literal of elixir_tokenizer.erl, elixir_interpolation.erl or
 #   unicode/tokenizer.ex) and is not listed as adapted from that file;
-# - a Rust file in either crate, or an Elixir script of the frontend,
+# - a Rust file in a scanned crate, or an Elixir script of the frontend,
 #   declares an SPDX-License-Identifier in a comment and is not listed;
 # - a license or exception that an SPDX-License-Identifier names has no text
 #   in LICENSES/<id>.txt (or, for MIT, the root LICENSE).
 set -euo pipefail
 src=$1 elixir=$2 otp=$3
 manifest=$src/tests/notices/adapted.txt
-scanned=("$src/crates/exnative-syntax/src" "$src/crates/exnative-lalr/src")
+scanned=("$src/crates/exnative-syntax/src" "$src/crates/exnative-syntax-tools/src" "$src/crates/exnative-lalr/src")
 scripts=$src/frontend
 grammar=lib/elixir/src/elixir_parser.yrl
 yecc=lib/parsetools/src/yecc.erl
@@ -219,7 +221,7 @@ while IFS=: read -r file line name; do
         continue
     fi
     fail "$path:$line: fn $name has the name of a function in the Erlang code of Elixir's $grammar; code adapted from it keeps Elixir's notice and is listed in tests/notices/adapted.txt"
-done < <(occurrences "$helpers" '\bfn [a-z_][a-z0-9_]*' "$src/crates/exnative-syntax/src")
+done < <(occurrences "$helpers" '\bfn [a-z_][a-z0-9_]*' "$src/crates/exnative-syntax/src" "$src/crates/exnative-syntax-tools/src")
 
 yecc_hits=0
 while IFS=: read -r file line name; do

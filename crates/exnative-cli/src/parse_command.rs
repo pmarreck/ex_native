@@ -274,7 +274,7 @@ fn compare_warnings(expected: &Term, ours: &[Warning]) -> (bool, String) {
 /// Whether the parser's result is Elixir's, and what to say about it.
 /// A tree must be Elixir's byte for byte once encoded, and an error
 /// Elixir's whole `{meta, message, token}`, as the corpus comparison
-/// requires (src/bin/parser-compare/main.rs).
+/// requires (crates/exnative-syntax-tools/src/bin/parser-compare/main.rs).
 fn compare(
     status: u8,
     payload: &[u8],

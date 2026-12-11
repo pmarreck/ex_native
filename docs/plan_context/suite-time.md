@@ -216,3 +216,29 @@ A change confined to the parser rebuilds the compiler, so it costs this
 whole run. Early cutoff (the owner decision above) would skip the
 program builds whose generated Rust is unchanged, which for a parser
 change that keeps every tree the same is all of them.
+
+### Elixir's own suite, 2026-12-10
+
+For comparison, pinned Elixir 1.20.5's own `make compile` and `make test`,
+from a clone of its v1.20.5 tag (the same files as the pinned source),
+with Erlang/OTP 28.5 on this machine, nothing else building (load 17 on
+128 cores):
+
+- `make compile`: 45 s.
+- `make test`: 952 s, 15.9 minutes. It runs the standard library's 7,464
+  tests and doctests in 53 s, ExUnit's 456, Logger's 164, EEx's 116,
+  IEx's, Erlang's 125 eunit tests, and Mix's 936 in 868 s, nearly all of
+  them one after another.
+- One Mix test failed: "listening to concurrent compilations", a
+  2-second `assert_receive` on a port.
+- Its distributed tests start peer nodes, which find each other through
+  epmd at the host's address. The machine's shared epmd listens on
+  127.0.0.1 alone and the host name resolves to 127.0.0.2, so the run
+  used an epmd of its own on loopback (`ERL_EPMD_PORT`).
+
+So Elixir's suite takes about 17 minutes from a clean checkout, where a
+full run of ExNative's checks after a compiler change took 164 minutes.
+The two are not alike: Elixir compiles to BEAM bytecode in the VM that
+runs its tests, while ExNative's checks build native executables of
+about 1,600 programs, each in two configurations, and run checks under
+emulators for other platforms.

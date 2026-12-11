@@ -1,9 +1,10 @@
 [workspace]
 members = ["crates/exnative-cli"]
-# ExNative's own parser keeps a workspace of its own, its lockfile and its
-# programs, and the compiler links it as a path dependency, with which the
-# frontend parses (docs/plan_context/native-frontend.md).
-exclude = ["crates/exnative-syntax"]
+# ExNative's own parser keeps a workspace of its own and its lockfile, and
+# the compiler links it as a path dependency, with which the frontend parses
+# (docs/plan_context/native-frontend.md). The programs that check it are a
+# crate of their own, which the compiler is not built from.
+exclude = ["crates/exnative-syntax", "crates/exnative-syntax-tools"]
 resolver = "3"
 
 [profile.release]
