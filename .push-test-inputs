@@ -1,0 +1,5 @@
+# Documentation the checks read. A change here is not a documentation-only
+# push: tests/m0/run.sh and tests/m0/release.sh open these files, so the
+# push gate requires fresh test evidence for it (git-push-evidence).
+docs/compatibility.md
+docs/ExNative-SPEC.md

@@ -11,6 +11,7 @@ annotate=[
 	.mechatron-prime = Local Nix CI configuration
 	.mechatron-prime/targets = Required Nix checks for CI; must match .push-checks
 	.push-checks = Required Nix checks for the push gate; must match CI targets
+	.push-test-inputs = Documentation the checks read, which the push gate treats as test input
 	Cargo.lock = Pinned Rust dependencies for the compiler workspace
 	Cargo.toml = Rust workspace for the CLI; the syntax crate is excluded on purpose
 	INTENT.md = Project purpose: compile a static Elixir subset to native executables
