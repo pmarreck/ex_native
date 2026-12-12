@@ -324,6 +324,24 @@ against 8 then, and the programs may have grown. Wall time per program
 is under a second above cargo's own (median 0.4 s), for unpacking and
 installing.
 
+### What a program build compiles, 2026-12-11
+
+A program's build compiles at most three vendored crates besides its
+own: `ibig` (for big integers), `cfg-if` and `static_assertions`. The
+runtime is not a crate: the compiler emits the runtime definitions a
+program needs into its `main.rs`, which for a median program
+(string_byte_slice, 624 KB of Rust) is built with fat LTO, one codegen
+unit and `opt-level = "s"`. Rebuilt outside the sandbox with the same
+toolchain, flags and vendored crates, four jobs, three times, from
+cargo's `--timings` report: 4.75 to 4.95 s in all, of which `ibig` 1.14
+to 1.17 s, the two small crates 0.05 s, and the program's own crate 3.42
+to 3.48 s, its fat-LTO link included. In the run of 2026-12-11 that
+ended 17:58, 702 of the 1,631 programs compiled `ibig`: about 800 s of
+the 16,129 s of cargo, 5 percent. A shared prebuilt layer of the
+vendored crates would save little, and under fat LTO the final link
+optimizes their code again anyway. The program's own crate, the code
+and runtime the compiler emits, is most of every build.
+
 ### Elixir's own suite, 2026-12-10
 
 For comparison, pinned Elixir 1.20.5's own `make compile` and `make test`,
@@ -382,8 +400,10 @@ changing anything. Its findings, with what was checked here:
 - **No unit tier.** The compiler's 137 Rust unit tests run only inside the
   compiler's build, and `./test` builds every check or none.
 - **Each program compiles its vendored crates again.** A shared prebuilt
-  runtime layer might cut the median program build; the programs'
-  cargo-build.jsonl records per-crate times to size that first.
+  runtime layer might cut the median program build. (Measured since: the
+  vendored crates are 5 percent of program builds, and the runtime is
+  emitted into each program's own crate; see "What a program build
+  compiles". cargo-build.jsonl records no times.)
 - **Host and emulated checks.** On a cached run the host lanes are the
   critical path; moving all but the native AMD64 SDK and deployment
   checks out of the per-push gate is the owner's decision.
