@@ -152,7 +152,9 @@ it.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
-   expands programs.
+   expands programs. [Our own macro expander](native-expander.md) proposes
+   its stages, starting from an oracle of Elixir's expansion, and asks the
+   owner three questions.
 
 ## Parsing with our parser in the frontend
 

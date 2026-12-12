@@ -553,6 +553,7 @@ annotate=[
 	docs/plan_context/erlang-native-coverage.md = Coverage of translated Erlang via the translation oracle
 	docs/plan_context/map-key-taint.md = Choose map hashing automatically from key taint
 	docs/plan_context/map-order-lint.md = Lint for code that assumes a map iteration order
+	docs/plan_context/native-expander.md = Proposed stages and owner questions for ExNative's own macro expander, with its oracle's evidence
 	docs/plan_context/native-frontend.md = Plan for ExNative's own Rust tokenizer, parser and expander
 	docs/plan_context/native-sorting.md = Native Enum.sort via translated OTP merge sort
 	docs/plan_context/networking-and-benchmarks.md = Socket compatibility and benchmark work

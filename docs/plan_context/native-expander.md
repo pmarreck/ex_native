@@ -1,0 +1,130 @@
+# ExNative's own macro expander
+
+Step 4 of [our own frontend](native-frontend.md), under
+[decision 0010](../decisions/0010-independent-implementation.md): a macro
+expander with our own `Kernel`, and a compile-time evaluator for the
+macros of user code and dependencies. This note proposes how to build it
+so that it reproduces Elixir exactly, as the parser does, and asks the
+owner three questions that shape it (at the end). Drafted 2026-12-12.
+
+## The target: what Elixir's expansion leaves
+
+The frontend already consumes Elixir's expansion. For each module it
+compiles it reads the debug info Elixir writes into the module's BEAM,
+`{:debug_info_v1, :elixir_erl, {:elixir_v1, info, typespecs}}`
+(`frontend/capture.exs`). `info.definitions` holds every function and
+macro's clauses after expansion; the rest of `info` holds the module's
+attributes, struct, behavior and `@impl` facts, deprecations, the
+clauses known unreachable, and its file and position.
+
+The expanded clauses show what an expander must reproduce. For
+
+```elixir
+defmacro twice(x), do: quote(do: unquote(x) + unquote(x))
+def a(x) when is_integer(x), do: twice(x) |> Integer.to_string()
+def c(map) do
+  with {:ok, v} <- Map.fetch(map, :k), true <- v > 0 do
+    if v > 10, do: :big, else: :small
+  end
+end
+```
+
+the debug info holds, among others:
+
+- the pipe and the user macro expanded, with the macro's code carrying
+  `context: Sample` and the imports it saw, `imports: [{1, Kernel},
+  {2, Kernel}]`;
+- `Integer.to_string/1` written as `:erlang.integer_to_binary/1`, one of
+  the inline rewrites of `elixir_rewrite.erl`, and `>` and `+` as calls
+  to `:erlang`;
+- `if` lowered to `case` with `optimize_boolean: true` and
+  `type_check: {:case, :if}`, and its clauses ordered `false` then
+  `true`;
+- every variable numbered, `{:v, [version: 1, line: 7, column: 16], nil}`,
+  and the `with` and `case` themselves carrying the version counter;
+- `with` kept as a special form.
+
+Measured 2026-12-12: compiling the 337 programs under `tests/m2`,
+`tests/m5` and `tests/stdlib` through the frontend's own
+`ExNative.Frontend.Capture.compile/2`, with a compilation tracer taking
+each module's bytecode as Elixir defines it (`{:on_module, bytecode, _}`),
+gives 455 modules (450 distinct names) with 1,907 definitions. Two
+recordings were byte for byte the same in deterministic external term
+format, and each module's file is the program's relative path, so a
+recording depends neither on the run nor on where the corpus lives. The
+payload is therefore an oracle in the parser's sense: our expander must
+produce the same `info` for each module.
+
+## Elixir's expansion, by part
+
+| part | where in Elixir | size |
+| --- | --- | --- |
+| special forms | `elixir_expand.erl` (and their documentation in `kernel/special_forms.ex`) | 1,353 lines |
+| definitions and clauses | `elixir_def.erl`, `elixir_clauses.erl` | 517 and 620 lines |
+| modules, attributes, compile order | `elixir_module.erl` | 677 lines |
+| imports, requires, macro dispatch | `elixir_dispatch.erl`, `elixir_import.erl` | 447 and 335 lines |
+| inline rewrites | `elixir_rewrite.erl` | 363 lines (161 entries) |
+| `Kernel` | `kernel.ex` | 7,111 lines, 91 macros |
+
+The special forms `elixir_expand.erl` handles are `=`, `^`, `_`, `|`,
+`::`, `{}`, `%{}`, `%`, `<<>>`, `&`, `fn`, `case`, `cond`, `receive`,
+`try`, `for`, `with`, `quote` and `unquote`, `alias`, `import`,
+`require`, `super`, `__block__`, `__aliases__`, `__MODULE__`, `__DIR__`,
+`__ENV__`, `__CALLER__`, `__STACKTRACE__` and `__cursor__`, besides
+variables, literals, local and remote calls. Everything else a program
+writes is a macro: `defmodule`, `def`, `if`, `|>` and the rest of
+`Kernel`, and the macros of the standard library and of the program and
+its dependencies, which run Elixir at compile time.
+
+## Proposed stages
+
+1. **The expansion oracle (tests only).** Record the payload of every
+   module the corpus compiles: the programs above, ExNative's own
+   standard library (`frontend/stdlib`), and the Mix projects the
+   project scheduler compiles, through the frontend's own compile path
+   with the tracer above. A check records twice and requires the two to
+   be equal, and the recordings become the comparison's input, as the
+   parser oracle's are.
+2. **Special forms and definitions.** An expander in Rust over our
+   parser's trees: the special forms, variable versions and hygiene, the
+   lexical environment (aliases, imports, requires), and collecting each
+   module's definitions into `info`. A comparison tool reads the oracle
+   and fails on a module whose `info` differs, keeping lists of the
+   modules that match, as the parser's comparisons keep
+   `matching-SET.txt`, with floors so that coverage only grows.
+3. **The compile-time evaluator.** Running macro bodies and the code in
+   module bodies (attribute values, module-level `for`, calls to
+   `Module`), which needs the functions those call at compile time.
+4. **Our `Kernel`.** Its 91 macros (question 1).
+5. **Library and dependency macros**: Logger, our standard library's
+   own macros, then the dependencies Phoenix needs.
+
+Until a module expands as Elixir expands it, the frontend keeps using
+Elixir's expansion for it. Our expansion can run beside Elixir's and be
+compared before it replaces it, as our parser did before it took over
+parsing.
+
+## Questions for the owner
+
+1. **Kernel in Rust, or in Elixir run by our evaluator?** Elixir's own
+   `Kernel` is Elixir source whose macros are mostly `quote` templates,
+   and the metadata those templates leave (`context: Kernel`, the
+   imports they saw) is part of what must match. Adapting `kernel.ex`
+   (Apache 2.0, as the grammar's actions are adapted) into our own
+   `Kernel` source and running it with our evaluator reproduces those
+   templates by construction, and needs the evaluator first. Writing the
+   91 macros in Rust gives results sooner but must reproduce each
+   template's metadata by hand. Recommendation: Elixir source run by our
+   evaluator, with the evaluator built before `Kernel`.
+2. **How the evaluator runs code: an interpreter over expanded trees, or
+   our native pipeline?** An interpreter in the compiler, like Erlang's
+   `erl_eval`, which Elixir's own evaluation (`elixir.erl`) runs after
+   translating to Erlang, needs no build per macro and runs at the start
+   of compilation. Compiling macros natively would
+   reuse the code generator but adds a build to every compilation that
+   defines a macro. Recommendation: an interpreter.
+3. **Where the expander runs.** In the compiler, in Rust, with the BEAM
+   frontend kept only for what it still does after expansion (the
+   translation to the exchange) until that moves too. Recommendation:
+   yes, and in the meantime run beside Elixir's expansion, comparing,
+   before replacing it module by module.
