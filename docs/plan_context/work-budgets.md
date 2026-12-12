@@ -266,6 +266,23 @@ adapter-query step went from 13.92 to 3.50 billion instructions with the
 same result. The portable compiler still runs the frontend from source,
 by design, and its rows carry the same cost.
 
+The two rows nearest the bound since then are not that cost. Row 39 of
+portable-builds (`exn check hello.ex --native --diagnostics json` from
+the portable toolchain) and row 44 of the Windows check (`exn run
+cross-target.ex --native --platform mswin-arm64 --diagnostics json`)
+stop at their arguments, at about 127,000 and 85,000 instructions, and
+start no frontend. They rose 13 to 15 and 21 to 23 percent in the first
+verification of 5131709b, which linked the parser into the compiler,
+from about -1 and +1.4 percent the run before, and have stayed there
+since: the fixed startup cost of m1's rows (see Accepted changes).
+Counted on 2026-12-12 on the same command that stops at its arguments,
+the compiler took 87,187 instructions before that commit, 105,179 at it
+and 105,242 at fe169bf8. The compiler is a static-PIE executable, which
+applies its own relative relocations as it starts: 3,798 before the
+commit and 5,084 at it. At 14 instructions each, the 1,286 the parser
+brought would account for the difference, which fits, but the startup
+code itself was not traced.
+
 ## The frontend's main heap (2026-12-11)
 
 The two modes above came from how the frontend VM's main process, where
