@@ -1,21 +1,35 @@
 #!/usr/bin/env bash
-# record.sh ORACLE FRONTEND TESTS OUT JOBS: records the expander's oracle
-# with ORACLE (tests/expander/oracle.exs) and the packaged frontend
-# FRONTEND: for every program under TESTS/m2, TESTS/m5 and TESTS/stdlib
-# (each `.ex` and `.exs` file but Mix's `mix.exs`), compiled in a VM and
-# working directory of its own, into OUT/programs/NAME.etf, NAME the
-# program's path with `/` as `_`, and for ExNative's own standard library
-# into OUT/stdlib.etf, JOBS at a time. OUT/programs.txt lists the
-# programs. A program the frontend cannot compile fails the run.
+# record.sh ORACLE FRONTEND TESTS OUT JOBS [PROJECT...]: records the
+# expander's oracle with ORACLE (tests/expander/oracle.exs) and the
+# packaged frontend FRONTEND: for every program under TESTS/m2, TESTS/m5
+# and TESTS/stdlib (each `.ex` and `.exs` file but Mix's `mix.exs`),
+# compiled in a VM and working directory of its own, into
+# OUT/programs/NAME.etf, NAME the program's path with `/` as `_`; for
+# ExNative's own standard library into OUT/stdlib.etf; and for each Mix
+# project directory PROJECT, built from a writable copy into a build
+# path, home and Mix home of its own, into OUT/projects/NAME.etf, NAME the
+# directory's name, with OUT/projects/NAME.etf.status. JOBS run at a
+# time. OUT/programs.txt lists the programs. A program the frontend cannot
+# compile fails the run; a project that fails to compile records its
+# status, as the scheduler's own fixtures do on purpose.
 set -euo pipefail
 
 jobs=$5
-mkdir -p "$4/programs"
+mkdir -p "$4/programs" "$4/projects"
 # Each recording runs in a directory of its own, so every path is absolute.
 oracle=$(realpath "$1")
 frontend=$(realpath "$2")
 tests=$(realpath "$3")
 out=$(realpath "$4")
+shift 5
+projects=()
+declare -A named=()
+for project in "$@"; do
+    project=$(realpath "$project")
+    [[ -z ${named[${project##*/}]:-} ]] || { echo "two projects are named ${project##*/}" >&2; exit 1; }
+    named[${project##*/}]=1
+    projects+=("$project")
+done
 
 # Runs the oracle with its arguments in a new working directory, which it
 # removes after; on failure, shows the end of the oracle's output.
@@ -34,11 +48,34 @@ one() {
     local oracle=$1 frontend=$2 tests=$3 out=$4 program=$5
     record "$oracle" program "$frontend" "$tests" "$program" "$out/programs/${program//\//_}.etf"
 }
-export -f record one
+# Builds a copy of the project in a directory of its own, whose paths no
+# recording may hold.
+project() {
+    local oracle=$1 frontend=$2 out=$3 source=$4
+    local name work status=0
+    name=$(basename "$source")
+    work=$(mktemp -d)
+    mkdir "$work/src"
+    cp -R -- "$source" "$work/src/$name"
+    chmod -R u+w -- "$work/src/$name"
+    (cd "$work" && MIX_BUILD_PATH="$work/build" HOME="$work/home" MIX_HOME="$work/mix-home" \
+        elixir "$oracle" project "$frontend" "$work/src/$name" "$out/projects/$name.etf") \
+        > "$work/oracle.log" 2>&1 || status=$?
+    if ((status != 0)); then
+        echo "expander oracle failed on the project $source" >&2
+        tail -n 20 "$work/oracle.log" >&2
+    fi
+    rm -r -- "${work:?}"
+    return "$status"
+}
+export -f record one project
 
 cd "$tests"
 find m2 m5 stdlib \( -name '*.ex' -o -name '*.exs' \) ! -name mix.exs | LC_ALL=C sort > "$out/programs.txt"
 test -s "$out/programs.txt"
 xargs -P "$jobs" -I{} bash -c 'one "$@"' _ "$oracle" "$frontend" "$tests" "$out" {} < "$out/programs.txt"
 record "$oracle" stdlib "$frontend" "$out/stdlib.etf"
-echo "$(wc -l < "$out/programs.txt") programs"
+if ((${#projects[@]} > 0)); then
+    printf '%s\0' "${projects[@]}" | xargs -0 -P "$jobs" -I{} bash -c 'project "$@"' _ "$oracle" "$frontend" "$out" {}
+fi
+echo "$(wc -l < "$out/programs.txt") programs, ${#projects[@]} projects"

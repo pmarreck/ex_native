@@ -6918,13 +6918,12 @@
       # and rebar3 builds the Erlang ones. The oracle and its own fixtures
       # live apart from tests/project, which every project-loading part takes
       # whole, so that editing them reruns this check alone.
-      projectScheduler = pkgs.runCommand "exnative-project-scheduler-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
-        LANG = "C.UTF-8";
-        HEX_OFFLINE = "1";
-        MIX_REBAR3 = "${beam.rebar3}/bin/rebar3";
-      } ''
-        export HOME="$TMPDIR"
+      # The fixture Mix projects projectScheduler checks and the expander's
+      # oracle records, in the Bash array "projects": every project under
+      # tests/project and tests/stdlib, with environment-lifecycle assembled
+      # over appenv in $TMPDIR as its check assembles it, and the scheduler's
+      # own fixtures under tests/scheduler.
+      schedulerProjects = ''
         projects=()
         while IFS= read -r project; do
           if test "''${project##*/}" = environment-lifecycle; then
@@ -6937,10 +6936,27 @@
           projects+=("$project")
         done < <(find ${./tests/project} ${./tests/stdlib} -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort
           find ${./tests/scheduler} -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort)
+      '';
+      # The Phoenix acceptance application, assembled in $TMPDIR with its
+      # fetched dependencies and appended to "projects". Building it needs
+      # Hex, rebar3, HEX_OFFLINE and MIX_REBAR3, as projectScheduler sets them.
+      # The expander's oracle leaves it out until its expansion records the
+      # same in every run (docs/plan_context/native-expander.md).
+      schedulerPhoenix = ''
         mkdir "$TMPDIR/phoenix"
         cp -r --no-preserve=mode,ownership ${phoenixAcceptance.source}/. "$TMPDIR/phoenix/"
         cp -r --no-preserve=mode,ownership ${phoenixAcceptance.dependencies} "$TMPDIR/phoenix/deps"
         projects+=("$TMPDIR/phoenix")
+      '';
+      projectScheduler = pkgs.runCommand "exnative-project-scheduler-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
+        LANG = "C.UTF-8";
+        HEX_OFFLINE = "1";
+        MIX_REBAR3 = "${beam.rebar3}/bin/rebar3";
+      } ''
+        export HOME="$TMPDIR"
+        ${schedulerProjects}
+        ${schedulerPhoenix}
         # The oracle runs from the copy of tests/scheduler, so that it finds
         # compile.exs, atoms.exs, compare.exs and macro_evidence.exs beside it.
         bash ${./tests/scheduler}/oracle.sh ${compiler}/bin/exn ${./frontend} \
@@ -8485,13 +8501,14 @@
           ${./tests/parser/tokenizer-unrun.txt} ${elixir.src}/lib/elixir/src > "$out"
       '';
       # The macro expander's oracle (docs/plan_context/native-expander.md,
-      # stage 1): for every module the test programs define and every module
-      # of ExNative's own standard library, the debug info Elixir writes as
-      # the packaged frontend compiles it, which holds the module's
-      # definitions as Elixir expanded them (tests/expander/oracle.exs and
-      # record.sh). The frontend runs without the compiler and so parses with
-      # Elixir's parser: the recordings depend on the frontend and the
-      # programs, not on ExNative's parser.
+      # stage 1): for every module the test programs define, every module of
+      # ExNative's own standard library and every module of Elixir the
+      # fixture Mix projects build, their dependencies' included, the debug
+      # info Elixir writes as the packaged frontend compiles it,
+      # which holds the module's definitions as Elixir expanded them
+      # (tests/expander/oracle.exs and record.sh). The frontend runs without
+      # the compiler and so parses with Elixir's parser: the recordings
+      # depend on the frontend and the sources, not on ExNative's parser.
       expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8499,14 +8516,16 @@
       } ''
         jobs=''${NIX_BUILD_CORES:-1}
         if test "$jobs" -lt 1; then jobs=$(nproc); fi
+        ${schedulerProjects}
         bash ${./tests/expander/record.sh} ${./tests/expander/oracle.exs} ${compiledFrontend} \
-          ${parserAliasJoinPrograms} "$out" "$jobs"
+          ${parserAliasJoinPrograms} "$out" "$jobs" "''${projects[@]}"
       '';
-      # The oracle recorded again, from a copy of the programs elsewhere, must
-      # be the first recording byte for byte, so that it depends neither on
-      # the run nor on where the programs are, as a comparison needs; each
-      # recording already fails when it holds the path of the frontend, of
-      # the programs or of its working directory.
+      # The oracle recorded again, from a copy of the programs elsewhere and
+      # each project's own new copy, must be the first recording byte for
+      # byte, so that it depends neither on the run nor on where the sources
+      # are, as a comparison needs; each recording already fails when it
+      # holds the path of the frontend, of what it compiles or of its
+      # working directory.
       expanderOracle = pkgs.runCommand "exnative-expander-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8514,10 +8533,11 @@
       } ''
         jobs=''${NIX_BUILD_CORES:-1}
         if test "$jobs" -lt 1; then jobs=$(nproc); fi
+        ${schedulerProjects}
         mkdir "$TMPDIR/moved"
         cp -R --no-preserve=mode ${parserAliasJoinPrograms} "$TMPDIR/moved/tests"
         bash ${./tests/expander/record.sh} ${./tests/expander/oracle.exs} ${compiledFrontend} \
-          "$TMPDIR/moved/tests" "$TMPDIR/again" "$jobs"
+          "$TMPDIR/moved/tests" "$TMPDIR/again" "$jobs" "''${projects[@]}"
         diff -r ${expanderRecordings} "$TMPDIR/again"
         elixir ${./tests/expander/oracle.exs} summary ${expanderRecordings} | tee "$out"
       '';

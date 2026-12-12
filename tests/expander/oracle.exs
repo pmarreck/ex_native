@@ -9,19 +9,30 @@
 #
 #   elixir oracle.exs program FRONTEND ROOT PROGRAM OUT
 #   elixir oracle.exs stdlib FRONTEND OUT
+#   elixir oracle.exs project FRONTEND PROJECT OUT
 #   elixir oracle.exs summary DIR
 #
-# FRONTEND is the frontend the compiler runs, compiled or as source. With
-# program, the frontend compiles PROGRAM, a path relative to ROOT, as it
-# compiles a single file (`ExNative.Frontend.Capture.compile/2`), under its
-# relative path, so that the recording names no directory. With stdlib, it
-# compiles every module of ExNative's own standard library as a program
-# that reaches it would (`ExNative.Frontend.Stdlib.binary/1`) and records
-# the `ExNative.Std` modules, with the directory of the frontend in each
-# recorded path made `frontend`, as native stack frames name those files. Either fails when a recording
-# still holds the frontend's, ROOT's or the working directory's path. Run
-# without the compiler, the frontend parses with Elixir's parser, so the
-# recordings depend on the frontend and the programs, not on ExNative's
+# FRONTEND is the packaged frontend the compiler runs (the flake's
+# compiledFrontend), whose capture.exs and project.exs load every module
+# of their layer. With program, the frontend compiles PROGRAM, a path
+# relative to ROOT, as it compiles a single file
+# (`ExNative.Frontend.Capture.compile/2`), under its relative path, so
+# that the recording names no directory. With stdlib, it compiles every
+# module of ExNative's own standard library as a program that reaches it
+# would (`ExNative.Frontend.Stdlib.binary/1`) and records the
+# `ExNative.Std` modules, with the directory of the frontend in each
+# recorded path made `frontend`, as native stack frames name those files.
+# With project, the frontend's project scheduler builds the Mix project in
+# PROJECT, a writable copy, into MIX_BUILD_PATH (its dependencies, then
+# the project, as the scheduler oracle in tests/scheduler builds one), and
+# it records every module the build writes whose debug info is Elixir's,
+# the project's and its dependencies', with PROJECT's directory in each
+# path made empty and the build path's `_build/`. A project that fails to
+# compile records nothing, and OUT.status says `error`, or `ok` when it
+# compiles. Each fails when a recording still holds the path of the
+# frontend, of what it compiles or of its working directory. Run without
+# the compiler, the frontend parses with Elixir's parser, so the
+# recordings depend on the frontend and the sources, not on ExNative's
 # parser. With summary, it prints how many modules and definitions the
 # recordings under DIR hold.
 defmodule ExpansionOracle do
@@ -66,8 +77,13 @@ defmodule ExpansionOracle do
   def relative(term, prefix, replacement) when is_tuple(term),
     do: term |> Tuple.to_list() |> relative(prefix, replacement) |> List.to_tuple()
 
-  def relative(term, prefix, replacement) when is_map(term),
-    do: Map.new(term, fn {key, value} -> {relative(key, prefix, replacement), relative(value, prefix, replacement)} end)
+  # A struct too is walked as the map it is: Map.new/2 would ask for its
+  # Enumerable implementation, which most structs lack.
+  def relative(term, prefix, replacement) when is_map(term) do
+    for {key, value} <- :maps.to_list(term),
+        do: {relative(key, prefix, replacement), relative(value, prefix, replacement)},
+        into: %{}
+  end
 
   def relative(term, _prefix, _replacement), do: term
 end
@@ -107,6 +123,49 @@ case System.argv() do
 
     ExpansionOracle.write(out, [directory, File.cwd!()])
 
+  ["project", frontend, project, out] ->
+    Code.require_file("project.exs", frontend)
+    ExNative.Frontend.ParallelCompiler.install()
+    project = Path.expand(project)
+    build = System.fetch_env!("MIX_BUILD_PATH") |> Path.expand()
+    Mix.start()
+    # As the mix command does: archives such as Hex, whose SCM fetched
+    # dependencies need, and MIX_PATH.
+    Mix.Local.append_archives()
+    Mix.Local.append_paths()
+
+    {status, _diagnostics} =
+      Mix.Project.in_project(:exnative_expander_oracle, project, fn _ ->
+        # The project's configuration, which code may read as it compiles.
+        Mix.Task.run("loadconfig")
+        Mix.Task.run("deps.compile")
+        Mix.Task.run("compile", ["--no-deps-check", "--return-errors", "--no-listeners"])
+      end)
+
+    :ets.new(ExpansionOracle, [:public, :named_table, :bag])
+
+    if status in [:ok, :noop] do
+      # Erlang dependencies carry Erlang's debug info, which is not the
+      # expander's to reproduce.
+      for path <- build |> Path.join("lib/*/ebin/*.beam") |> Path.wildcard(),
+          {:ok, {module, [debug_info: {:debug_info_v1, :elixir_erl, payload}]}} <-
+            [:beam_lib.chunks(String.to_charlist(path), [:debug_info])] do
+        payload =
+          payload
+          |> ExpansionOracle.relative(project <> "/", "")
+          |> ExpansionOracle.relative(build <> "/", "_build/")
+
+        :ets.insert(ExpansionOracle, {module, payload})
+      end
+
+      if :ets.info(ExpansionOracle, :size) == 0, do: raise("#{project} compiled no Elixir module")
+      absent = [project, build, Path.dirname(project), Path.expand(frontend), File.cwd!(), System.user_home!()]
+      ExpansionOracle.write(out, absent)
+      File.write!(out <> ".status", "ok\n")
+    else
+      File.write!(out <> ".status", "error\n")
+    end
+
   ["summary", dir] ->
     recordings = dir |> Path.join("**/*.etf") |> Path.wildcard()
 
@@ -117,12 +176,19 @@ case System.argv() do
         {modules, definitions} -> {modules + 1, definitions + length(info.definitions)}
       end
 
-    IO.puts("#{length(recordings)} recordings, #{modules} modules, #{definitions} definitions")
+    statuses = for path <- dir |> Path.join("**/*.etf.status") |> Path.wildcard(), do: File.read!(path)
+    failed = Enum.count(statuses, &(&1 == "error\n"))
+
+    IO.puts(
+      "#{length(recordings)} recordings, #{modules} modules, #{definitions} definitions; " <>
+        "#{length(statuses)} projects, #{failed} of them failing to compile"
+    )
 
   _ ->
     IO.puts(:stderr, """
     usage: elixir oracle.exs program FRONTEND ROOT PROGRAM OUT
            elixir oracle.exs stdlib FRONTEND OUT
+           elixir oracle.exs project FRONTEND PROJECT OUT
            elixir oracle.exs summary DIR\
     """)
 

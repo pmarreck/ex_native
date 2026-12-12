@@ -99,8 +99,32 @@ its dependencies, which run Elixir at compile time.
    check records everything again from a copy of the programs elsewhere
    and requires the same bytes. Controls: a program whose module body
    reads its working directory is refused, and one whose body draws a
-   random number records differently in two runs. Left: the Mix projects
-   the project scheduler compiles.
+   random number records differently in two runs.
+   The same day the recordings took in the 20 fixture Mix projects that
+   `projectScheduler` checks (under `tests/project`, `tests/stdlib` and
+   `tests/scheduler`): each is built from a copy of its own by the
+   frontend's project scheduler, dependencies first, and every module the
+   build writes with Elixir's debug info is recorded, with the project's
+   directory removed from its paths and the build path's written
+   `_build/`; Erlang dependencies carry Erlang's debug info and are left
+   to the Erlang frontend. A project that fails to compile, as two of the
+   scheduler's fixtures do on purpose, records only that it failed.
+   The Phoenix acceptance application is left out, because Elixir's own
+   expansion of it differs from run to run. Recorded twice in the sandbox,
+   4 of its 970 modules differed. In three template modules,
+   `__mix_recompile__?/0`, which `Phoenix.Template`'s `embed_templates`
+   defines, compares an MD5 hash of the absolute paths of the templates,
+   so it changes with where the application is built. In
+   `Postgrex.ErrorCode`, the 255 clauses of `name_to_code/1` came in
+   another order: they are defined by iterating the map
+   `Enum.group_by/2` returns, keyed by atoms, and a map's atom keys
+   iterate in the order the atoms were created (a map of two atoms lists
+   the one created first first, whatever their names), which a parallel
+   build does not fix. Recording it needs a build path that stays the
+   same and a fixed order of atom creation, as `tests/scheduler/atoms.exs`
+   gives the scheduler's oracle by creating a project's atoms first, in
+   order, or a comparison that accepts the clause orders Elixir itself
+   produces, named for each definition.
 2. **Special forms and definitions.** An expander in Rust over our
    parser's trees: the special forms, variable versions and hygiene, the
    lexical environment (aliases, imports, requires), and collecting each
