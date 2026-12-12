@@ -159,6 +159,24 @@ Elixir's expansion for it. Our expansion can run beside Elixir's and be
 compared before it replaces it, as our parser did before it took over
 parsing.
 
+## Owner decisions
+
+- **Differences Elixir itself makes between runs (2026-12-12).** On the
+  Phoenix finding the owner directed: "as we find these, whose
+  differences do make sense, we should allow those slippages." Where
+  Elixir's own expansion of the same source varies from run to run, the
+  oracle and the comparison accept that variation instead of demanding
+  one exact form, but only for a variation that cannot change what the
+  code does. Each such allowance is named, says why the variation cannot
+  matter, and has controls showing it hides no other difference. An input
+  that can be held fixed is held fixed instead, as every project's build
+  path is for the template hashes. The first allowance is the clause
+  order of a definition whose clauses all match literal arguments alone,
+  without guards, and never the same ones (`ExpansionOracle.canonical/1`
+  in `tests/expander/oracle.exs`, with `canonical-controls.exs`), for
+  `Postgrex.ErrorCode.name_to_code/1`. The parser stays held to identical
+  trees (the owner decision of 2026-12-06): its oracle does not vary.
+
 ## Questions for the owner
 
 1. **Kernel in Rust, or in Elixir run by our evaluator?** Elixir's own
