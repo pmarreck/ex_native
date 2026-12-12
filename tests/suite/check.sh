@@ -79,5 +79,10 @@ named 0 "build .#checks.x86_64-linux.$first --no-link --keep-going -L" named --o
 named 0 "build .#checks.x86_64-linux.preferSafe-$first --no-link --keep-going -L" named "preferSafe-$first"
 named 2 '' named not-a-declared-check
 named 1 "$both" named-fails "$first"
+# ./test --unit builds the unit-tests package alone and fails as it does.
+named 0 'build .#unit-tests --no-link -L' named --unit
+named 1 'build .#unit-tests --no-link -L' named-fails --unit
+named 2 '' named --unit "$first"
 printf 'Nix and both host lanes overlap, cover every declaration and propagate failures in either host lane\n'
 printf 'Named checks build alone, in the configurations asked for, and fail as their builds do\n'
+printf 'The unit tests build alone and fail as their build does\n'

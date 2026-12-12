@@ -422,6 +422,22 @@
       # asserts the revision's value.
       compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; labeled = false; };
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
+      # Every Rust test alone, for ./test --unit: the compiler's, with the
+      # unlabeled compiler's sources, environment and toolchain, in the test
+      # profile only, without the release build, Clippy or any check (the
+      # compiler's own build runs the same tests), and the parser crates',
+      # which parserSyntax's build runs with their lints.
+      unitTests = compiler.overrideAttrs (old: {
+        pname = "exnative-unit-tests";
+        buildPhase = "true";
+        checkPhase = ''
+          cargo test --frozen --target ${target}
+        '';
+        installPhase = ''
+          mkdir -p "$out"
+          printf '%s\n' ${parserSyntax} > "$out/parser-syntax"
+        '';
+      });
       unicodeNormalizationApp = applicationFor ./tests/stdlib/prerequisites "unicode_binary"
         "ErlangUnicodeNormalizationContract.main/0" bigintVendor;
       stringNormalizationConformanceApp = applicationFor ./tests/stdlib/unicode_normalization
@@ -9248,6 +9264,7 @@
       packages.${system} = macosPackages // {
         math-libc-example = mathLibcExample;
         default = labeledCompiler;
+        unit-tests = unitTests;
         prime-job-worker = primeJobWorker;
         rust-crate-archive = rustCrateArchive;
         rust-crate-example = rustCrateExample;

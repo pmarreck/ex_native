@@ -398,7 +398,9 @@ changing anything. Its findings, with what was checked here:
   independentChecks are; whether the rest runs on every push or nightly
   is the owner's decision.
 - **No unit tier.** The compiler's 137 Rust unit tests run only inside the
-  compiler's build, and `./test` builds every check or none.
+  compiler's build, and `./test` builds every check or none. (Since then
+  `./test CHECK...` builds named checks and `./test --unit` the tests
+  alone.)
 - **Each program compiles its vendored crates again.** A shared prebuilt
   runtime layer might cut the median program build. (Measured since: the
   vendored crates are 5 percent of program builds, and the runtime is
