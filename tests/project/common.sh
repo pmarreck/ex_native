@@ -5,7 +5,8 @@
 # original code together (tests/project/aggregate.sh).
 #
 # Usage, from a part: source "$2/common.sh" "$@", where the part takes
-# HELPERS FIXTURES OUT VENDOR FRONTEND ACTOR_VENDOR.
+# HELPERS FIXTURES OUT VENDOR FRONTEND ACTOR_VENDOR. FRONTEND is the packaged
+# frontend, whose capture.exs and project.exs load its compiled modules.
 set -uo pipefail
 source "$1" || exit
 fixtures=$2

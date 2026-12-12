@@ -5651,12 +5651,16 @@
         cc -O2 -Wall -Wextra -Werror -fPIC -shared ${./tests/project/diagnostics/reuse-loopback-port.c} \
           -o "$out/reuse.so" -ldl -pthread
       '';
+      # FRONTEND is the packaged frontend the compiler runs: its capture.exs
+      # and project.exs load modules compiled once, where the sources would
+      # be compiled again by every step that requires them
+      # (docs/plan_context/work-budgets.md).
       projectLoadingPart = part: pkgs.runCommand "exnative-project-loading-${part}" {
         EXN_PROJECT_RYU_LIB_DIR = "${floatShort}/lib";
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
         start=$SECONDS
-        bash ${./tests/project + "/${part}.sh"} ${cliHelpersFor "project-${part}"}/cli-helpers.sh ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${if part == "logger-standard-device" then actorBigintGraphemeVendor else actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
+        bash ${./tests/project + "/${part}.sh"} ${cliHelpersFor "project-${part}"}/cli-helpers.sh ${./tests/project} "$out" ${bigintVendor} ${compiledFrontend} ${if part == "logger-standard-device" then actorBigintGraphemeVendor else actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
         printf 'project-loading ${part}: %ds wall time\n' "$((SECONDS - start))"
       '';
       # Discover every part, so adding a section cannot omit it from the gate.

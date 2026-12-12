@@ -229,16 +229,42 @@ that moved more, and why:
   grows its heap in smaller steps. What makes that collection come
   early was not found: no persistent_term update or module load comes
   near it, and placing messages off the heap did not remove it. A
-  check's log names only its largest change; in the 7 sandbox runs since
+  check's log names only its largest change: in the 7 sandbox runs since
   2026-12-09 where that was this row, it was 6.2% below to 6.4% above
-  its baseline, well inside the bound, so the check is unchanged. The
-  owner decided on 2026-12-11 that such swings are the Erlang VM's,
-  which our own frontend replaces.
+  its baseline. Those runs did not bound it. The same day a sandbox run
+  of the safe configuration counted 45.45 billion, 20.4% under its
+  baseline of 57.07 billion, and failed. The row's sandbox values seen
+  run from 45.45 billion to between 57.3 and 60.7 billion (one log does
+  not say which configuration it measured), about 1.3 times apart, so a
+  baseline taken from one run fits only one mode. The owner decided on
+  2026-12-11 that such swings are the Erlang VM's, which our own
+  frontend replaces, and that the gate may be looser meanwhile. So this
+  row alone takes as its baseline, in both columns, the geometric
+  center of that range, 52,538,015,179, instead of a measured run: it
+  admits 42.0 to 65.7 billion, 15.6% beyond either end seen. The
+  step's frontend row (reductions) stays as measured: the two
+  configurations' runs agree on it within 0.01%.
 
 None of these is polling or a real timer. A step whose work depends on
 how a race comes out, like the broken project, is fixed in the test; the
 collector's and the work stealer's interleaving belong to the measured
 programs and stay well inside the bounds.
+
+## Steps that compiled the frontend (2026-12-11)
+
+Four steps of the project checks load the frontend into an `elixir`
+process of their own: the adapter-query script
+(`tests/project/capture_boundary.exs`) in the exceptions and environment
+parts, erlang.sh's two captures and simple.sh's reach test. Given the
+frontend's source directory, each compiled the frontend's sources every
+time it ran, and when the project scheduler added four files to them
+(ea18cb0a), the adapter-query rows rose 15 to 20% and stayed there,
+with 25% the bound. The parts are now given the packaged frontend the compiler runs
+(`compiledFrontend`), whose `capture.exs` and `project.exs` load modules
+compiled once at build time: outside the sandbox the exceptions part's
+adapter-query step went from 13.92 to 3.50 billion instructions with the
+same result. The portable compiler still runs the frontend from source,
+by design, and its rows carry the same cost.
 
 ## Updating a baseline
 
