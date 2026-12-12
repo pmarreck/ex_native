@@ -244,6 +244,9 @@ tests/parser/cases/reject-interpolated-name-after-dot.exs
 tests/parser/cases/reject-interpolation-at-end.exs
 tests/parser/cases/reject-keyword-key-not-utf8.exs
 tests/parser/cases/reject-keyword-key-past-atom-limit.exs
+tests/parser/cases/reject-keywords-then-cursor-variable-in-list.exs
+tests/parser/cases/reject-keywords-then-cursor-variable-in-parentheses.exs
+tests/parser/cases/reject-keywords-then-cursor-variable.exs
 tests/parser/cases/reject-later-nested-call-before-do-block.exs
 tests/parser/cases/reject-letter-after-number.exs
 tests/parser/cases/reject-map-comma-at-line-start.exs

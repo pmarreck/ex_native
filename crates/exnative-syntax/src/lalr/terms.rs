@@ -45,6 +45,12 @@ pub(super) fn is_list(term: &Term) -> bool {
     matches!(term, Term::List { tail: None, .. })
 }
 
+/// Whether `term` is `[]`, without assuming it is a list: a quoted node's
+/// arguments are `nil` for a variable.
+pub(super) fn is_empty_list(term: &Term) -> bool {
+    matches!(term, Term::List { items, tail: None } if items.is_empty())
+}
+
 /// `lists:reverse/1`.
 pub(super) fn reverse(term: Term) -> Term {
     let mut items = into_items(term);

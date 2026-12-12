@@ -10,7 +10,7 @@
 //! clauses arrives reversed, as the grammar collects it.
 
 use super::messages;
-use super::terms::{append, el, into_items, is_atom, items, location, node};
+use super::terms::{append, el, into_items, is_atom, is_empty_list, items, location, node};
 use super::{Context, Failure};
 use crate::term::Term;
 
@@ -164,7 +164,8 @@ pub(super) fn unwrap_when(args: Term) -> Term {
 
 /// `maybe_bad_keyword_*_follow_up/3`: an expression after keywords is an
 /// error at the comma, with the call's or the data's `message`, but for the
-/// cursor of code completion.
+/// cursor of code completion, the call `__cursor__()`: the variable
+/// `__cursor__`, whose arguments are `nil`, is an error like any other.
 pub(super) fn keyword_follow_up(
     comma: &Term,
     keywords: Term,
@@ -172,9 +173,7 @@ pub(super) fn keyword_follow_up(
     message: &str,
 ) -> Result<Term, Failure> {
     match &expr {
-        Term::Tuple(p)
-            if p.len() == 3 && is_atom(&p[0], "__cursor__") && items(&p[2]).is_empty() =>
-        {
+        Term::Tuple(p) if p.len() == 3 && is_atom(&p[0], "__cursor__") && is_empty_list(&p[2]) => {
             let mut list = into_items(keywords);
             list.insert(0, expr);
             list.reverse();

@@ -156,6 +156,37 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_variable_after_keywords_is_the_keyword_error() {
+        // Elixir lets keywords be followed only by the call `__cursor__()`
+        // (`maybe_bad_keyword_*_follow_up/3` match its empty argument
+        // list); the variable `__cursor__`, whose arguments are nil, is the
+        // error at the comma, as any other expression would be. The parser
+        // panicked on it (mutation seed lines 231).
+        for (source, column) in [
+            ("foo a: 1, __cursor__", 9),
+            ("f(a: 1, __cursor__)", 7),
+            ("[a: 1, __cursor__]", 6),
+        ] {
+            let options = Options {
+                columns: true,
+                token_metadata: false,
+            };
+            let Err(ParseError::Syntax(error)) = super::string_to_quoted(source, "nofile", options)
+            else {
+                panic!("{source} must be a syntax error");
+            };
+            assert_eq!(error.token, "','", "{source}");
+            let at: Vec<_> = error.meta.iter().map(|(key, _)| *key).collect();
+            assert_eq!(at, ["line", "column"], "{source}");
+            assert_eq!(
+                error.meta[1].1,
+                crate::term::Term::Integer(column.into()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn counts_nothing_for_source_the_tokenizer_rejects() {
         let unterminated = reductions("\"abc", Options::default());
         assert!(matches!(unterminated.result, Err(ParseError::Syntax(_))));
