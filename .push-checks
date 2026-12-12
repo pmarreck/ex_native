@@ -42,6 +42,7 @@ checks.x86_64-linux.parserAliasJoin
 checks.x86_64-linux.parserMutations
 checks.x86_64-linux.parserEnumeration
 checks.x86_64-linux.parserReductions
+checks.x86_64-linux.parserTokenizerCoverage
 checks.x86_64-linux.parserNormalization
 checks.x86_64-linux.parserTokenText
 checks.x86_64-linux.parserExnParse
@@ -248,6 +249,7 @@ checks.x86_64-linux.preferSafe-parserAliasJoin
 checks.x86_64-linux.preferSafe-parserMutations
 checks.x86_64-linux.preferSafe-parserEnumeration
 checks.x86_64-linux.preferSafe-parserReductions
+checks.x86_64-linux.preferSafe-parserTokenizerCoverage
 checks.x86_64-linux.preferSafe-parserNormalization
 checks.x86_64-linux.preferSafe-parserTokenText
 checks.x86_64-linux.preferSafe-parserExnParse

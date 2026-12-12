@@ -7807,6 +7807,7 @@
         "Elixir files outside the parser corpus's roots (flake.nix, parserCorpusRootPaths): ${toString parserCorpusUncovered}";
         pkgs.lib.concatStringsSep " " ([
           "benchmarks=${parserCorpusRoot ./benchmarks}"
+          "control=${parserControlCases}"
           "elixir=${elixir.src}/lib"
           "examples=${parserCorpusRoot ./examples}"
           "frontend=${parserCorpusFrontend}"
@@ -7823,6 +7824,15 @@
       } ''
         mkdir "$out"
         luajit ${./tests/parser/prepend-cases.lua} "$out"
+      '';
+      # A `?` before each control character Elixir's tokenizer reads as
+      # itself and warns about, generated so that no tracked file holds
+      # them (tests/parser/control-character-cases.lua).
+      parserControlCases = pkgs.runCommand "exnative-parser-control-cases" {
+        nativeBuildInputs = [ pkgs.luajit ];
+      } ''
+        mkdir "$out"
+        luajit ${./tests/parser/control-character-cases.lua} "$out"
       '';
       # The source snippets of pinned Elixir's own parser and tokenizer tests,
       # one file each, so every documented case is recorded on its own.
@@ -8411,6 +8421,31 @@
         parser-reductions --unreached ${./tests/parser/unreached-productions.txt} \
           --rejected-only ${./tests/parser/rejected-productions.txt} \
           "''${recordings[@]}" > "$out"
+      '';
+      # Every executable line of pinned Elixir's tokenizer runs for some
+      # input of the corpus or the derived runs, in the oracle's option
+      # sets, except those tests/parser/tokenizer-unrun.txt names with the
+      # reason none can. The oracle records the inputs under :cover
+      # (tests/parser/oracle_cover.exs), and tests/parser/tokenizer-unrun.lua
+      # fails on an unrun line the list does not name and on a named line
+      # that runs, so that tokenizer code no comparison reaches is found
+      # when the corpus or Elixir changes.
+      parserTokenizerCoverage = pkgs.runCommand "exnative-parser-tokenizer-coverage" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.luajit ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        ${parserDerivedGenerate}
+        corpora=( ${parserCorpusRoots} )
+        for spec in "''${derived[@]}"; do
+          read -r -a args <<< "$spec"
+          derive "''${args[@]}"
+          corpora+=( "''${args[0]}=$TMPDIR/''${args[0]}.bundle" )
+        done
+        elixir ${./tests/parser/oracle_cover.exs} "$TMPDIR/lines.tsv" ${./tests/parser/oracle.exs} \
+          "$TMPDIR/oracle" "''${corpora[@]}"
+        luajit ${./tests/parser/tokenizer-unrun.lua} "$TMPDIR/lines.tsv" \
+          ${./tests/parser/tokenizer-unrun.txt} ${elixir.src}/lib/elixir/src > "$out"
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -9426,7 +9461,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTables upstreamNotices;
+        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

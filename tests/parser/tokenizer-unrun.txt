@@ -1,0 +1,34 @@
+# The executable lines of pinned Elixir's tokenizer (elixir_tokenizer.erl
+# and elixir_interpolation.erl) that no input of the parser corpus and the
+# derived runs runs, in any of the oracle's option sets, each group with
+# the reason: MODULE, the lines (a range a-b names every executable line in
+# it) and the reason, tab-separated. The parserTokenizerCoverage check runs
+# the oracle under :cover (oracle_cover.exs) and fails on an unrun line no
+# entry names, and on a named line that runs (tokenizer-unrun.lua).
+
+# Options of Code.string_to_quoted/2 and the tokenizer that the frontend
+# never sets.
+elixir_tokenizer	123 1541	check_terminators: false
+elixir_tokenizer	125 146-149 579 598 719-722 1043 1801 1918-1938 1940-1941 1945-2008	cursor completion (check_terminators: {cursor, ...}), which only Code.Fragment sets
+elixir_interpolation	23 73-76 132-135	cursor completion (check_terminators: {cursor, ...}), which only Code.Fragment sets
+elixir_tokenizer	127 554 850 1099-1110 1129-1140	existing_atoms_only: true
+elixir_tokenizer	129 1079-1096	static_atoms_encoder
+elixir_tokenizer	131 1363	preserve_comments, which Code.string_to_quoted_with_comments sets
+elixir_tokenizer	133 1257-1261	unescape: false
+elixir_tokenizer	135	indentation
+elixir_tokenizer	143	tokenize/3, which Code.string_to_quoted does not call
+
+# The identifier tokenizer Elixir uses while it bootstraps, before
+# String.Tokenizer is compiled.
+elixir_tokenizer	1371-1388	the bootstrap identifier tokenizer
+
+# Unescaping with a map of the caller's own (Macro.unescape_string/1,2),
+# where the tokenizer always passes Elixir's.
+elixir_interpolation	160-168 179 185 191 197 202	Macro.unescape_string with a map of its own
+
+# Branches the clauses before them leave no input for.
+elixir_tokenizer	1122	binary_to_atom/2 fails on UTF-8 of at most 255 bytes, which the length check before it leaves none of
+elixir_tokenizer	1149-1155	list_to_atom/1 fails on a list of at most 255 characters, which the length check before it leaves none of
+elixir_tokenizer	1184	a heredoc's text is the source's own characters, which convert to UTF-8 since the source is UTF-8
+elixir_tokenizer	1623	every token handle_terminator/6 checks is an opener or closer an earlier clause takes
+elixir_tokenizer	1830-1838	no token is named not, and, or, when, in, after, else, catch or rescue: the tokenizer names them unary_op, and_op, or_op, when_op, in_op and block_identifier

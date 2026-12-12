@@ -137,7 +137,18 @@ it.
    for function names parsed. A charlist's bytes were checked in the
    tokenizer rather than in the parser, losing the tokenizer's warnings.
    A sigil name that `sigil_` makes longer than an atom may be was
-   accepted. All three now agree, with corpus cases.
+   accepted. All three now agree, with corpus cases. Corpus cases now
+   reach every line only the probes had reached (a `?` before each
+   control character Elixir warns about is generated, as the Prepend
+   cases are), and the `parserTokenizerCoverage` check runs the oracle
+   under `cover` (`tests/parser/oracle_cover.exs`) over the corpus and
+   the derived runs: 742 of the 875 executable lines run, and
+   `tests/parser/tokenizer-unrun.txt` names each of the other 133 with
+   the reason no input reaches it (options the frontend does not set,
+   the identifier tokenizer of Elixir's bootstrap, `Macro.unescape_string`
+   with a map of its own, and branches earlier clauses leave no input
+   for). The check fails on an unrun line the list does not name and on
+   a named line that runs.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
