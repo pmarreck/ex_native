@@ -1,3 +1,12 @@
+# The analysis runs in this process, whose heap grows to tens of millions
+# of words. From the default heap it collected it in hundreds of full
+# sweeps, and when they came depended on timing: one project check's step
+# counted 46 or 60 billion instructions from run to run. Starting at 16
+# million words (128 MB), it counted 38.3 to 38.7 billion and a small
+# program's check slightly less than before (docs/plan_context/
+# work-budgets.md).
+Process.flag(:min_heap_size, 16_777_216)
+
 [source, frame | entry] = System.argv()
 if File.dir?(source) do
   Code.require_file("project.exs", __DIR__)

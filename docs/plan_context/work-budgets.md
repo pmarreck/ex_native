@@ -239,11 +239,11 @@ that moved more, and why:
   baseline taken from one run fits only one mode. The owner decided on
   2026-12-11 that such swings are the Erlang VM's, which our own
   frontend replaces, and that the gate may be looser meanwhile. So this
-  row alone takes as its baseline, in both columns, the geometric
-  center of that range, 52,538,015,179, instead of a measured run: it
-  admits 42.0 to 65.7 billion, 15.6% beyond either end seen. The
-  step's frontend row (reductions) stays as measured: the two
-  configurations' runs agree on it within 0.01%.
+  row alone took as its baseline, in both columns, the geometric center
+  of that range, 52,538,015,179, instead of a measured run, admitting
+  42.0 to 65.7 billion. The same day a minimum heap for our
+  frontend's main process removed both modes, and the row is measured
+  again: see "The frontend's main heap" below.
 
 None of these is polling or a real timer. A step whose work depends on
 how a race comes out, like the broken project, is fixed in the test; the
@@ -265,6 +265,69 @@ compiled once at build time: outside the sandbox the exceptions part's
 adapter-query step went from 13.92 to 3.50 billion instructions with the
 same result. The portable compiler still runs the frontend from source,
 by design, and its rows carry the same cost.
+
+## The frontend's main heap (2026-12-11)
+
+The two modes above came from how the frontend VM's main process, where
+the analysis runs, collects its heap. A trace of that process's
+collections (`:erlang.trace` with `garbage_collection`) in
+logger-app-disabled-default's emit shows its live data growing to about
+80 million words (640 MB). From the default heap, after each full sweep
+the VM sized the young generation at a small fraction of the live data,
+so under two million words of allocation filled it and forced another
+full sweep of everything: between 3.5 and 5 s of one run, 14 full sweeps
+each copied about 7.7 million live words, and later ones about 20
+million. In six traced runs the 140 to 160 full sweeps copied 600 to
+1,200 million words in all, and the runs' instructions rose with that
+total. Purging code was not the cause there: the run purged seven
+protocols as their consolidated versions loaded, all in its first half
+second, while the heap was small.
+
+A minimum heap for that one process (`Process.flag(:min_heap_size,
+...)` in `frontend/main.exs`) keeps its young generation at least that
+large. Measured outside the sandbox with the compiler's frontend, eight
+runs each unless noted, instructions in billions:
+
+| Minimum heap (words) | exceptions' start_applications check | Spread | logger's emit | Spread |
+| --- | --- | --- | --- | --- |
+| default | 46.0 (1 run) or 60.2 (7) | 31% | 94.6 to 107.2 (6) | 13% |
+| 4 million (6 runs) | 43.3 to 45.3 | 4.7% | | |
+| 8 million (6 runs) | 41.1 to 42.3 | 2.9% | | |
+| 16 million | 38.3 to 38.7 | 1.0% | 86.1 to 86.5 (5) or 94.5 to 95.0 (3) | 10% |
+| 32 million | 38.2 to 39.3 | 2.9% | 81.8 to 83.5 | 2.0% |
+| 64 million | | | 78.4 to 80.8 | 3.1% |
+
+The larger project keeps two modes at 16 million words, closer together
+than its default runs. With 16 million words (128 MB)
+application-concurrent's emit, on one scheduler, counted 94.0 billion in
+4 runs within 0.04%, where the default counted 98.1 to 98.3 billion in 3
+and 111.6 billion in a fourth, so one scheduler had not removed its
+second mode either. hello's `exnative check` went from 6.48 to 6.40
+billion. The diagnostics were the same in every variant.
+
+Time and memory, three interleaved runs of each at a load near 5, peak
+resident memory by GNU time:
+
+| Variant | logger's emit | Peak | exceptions' check | Peak |
+| --- | --- | --- | --- | --- |
+| default heap | 26.4 to 28.8 s | 4.7 to 5.0 GB | 12.6 to 12.9 s | 1.1 GB |
+| 16 million words | 22.8 to 22.9 s | 4.7 to 4.8 GB | 9.4 to 9.7 s | 1.4 GB |
+| default, segment cache off | 30.5 to 32.6 s | 1.1 to 1.6 GB | 15.5 to 15.7 s | 0.5 GB |
+| 16 million, segment cache off | 27.6 to 28.0 s | 1.6 GB | 11.0 s | 0.5 GB |
+
+Most of those peaks are not live heaps: the VM's allocator keeps up to
+ten freed memory segments mapped for reuse, and the frontend frees heaps
+of hundreds of megabytes. Turning that cache off (`+MMmcs 0`) cut the
+peaks by 60 to 75%, but the system time of mapping and clearing fresh
+memory nearly doubled and the wall time rose 15 to 20%, so the frontend
+keeps it.
+
+The frontend now starts its main process at 16 million words. That
+removes project-exceptions' two modes, so its row is a measured run
+again, not the center of a range. logger-app-disabled-default's emit
+keeps two about 10% apart, inside the bounds; its verification counted
+80.3 billion in the default configuration and 88.0 billion in the safe
+one.
 
 ## Updating a baseline
 

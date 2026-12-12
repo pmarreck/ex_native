@@ -3343,117 +3343,117 @@ project-exception-format-mfa	instructions	4444494228	4421444093	env CARGO_PROFIL
 project-exception-format-mfa	rust-bytes	665608	665608	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exception-format-mfa	instructions	8134291	8173011	env -i PATH=/unavailable WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-exception-format-mfa	backstop	120	-	ten times the longest command, 2 s: exnative emit-rust project/exception-format-mfa/fixture.ex --native --entry NativeExceptionFormatMfa.main/0 --diagnostics json --out-dir WORK/native
-project-exceptions	frontend	129510251	129554562	exnative emit-rust WORK/erlangdep --native --entry Raising.built/0 --diagnostics json --out-dir WORK/erl-built
-project-exceptions	instructions	13906016902	13909416997	exnative emit-rust WORK/erlangdep --native --entry Raising.built/0 --diagnostics json --out-dir WORK/erl-built
-project-exceptions	instructions	16178455995	16155425918	env cargo build --manifest-path WORK/erl-built/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	frontend	129421454	129470642	exnative emit-rust WORK/erlangdep --native --entry Raising.built/0 --diagnostics json --out-dir WORK/erl-built
+project-exceptions	instructions	13607662525	13631119944	exnative emit-rust WORK/erlangdep --native --entry Raising.built/0 --diagnostics json --out-dir WORK/erl-built
+project-exceptions	instructions	16181777212	16143475464	env cargo build --manifest-path WORK/erl-built/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	587680	587680	env cargo build --manifest-path WORK/erl-built/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7024631	7024633	env -i PATH=/unavailable WORK/erl-built/target/x86_64-unknown-linux-musl/...(76 bytes)
-project-exceptions	instructions	2381944760	2381954293	mix run --no-start --no-compile -e Raising.built()
-project-exceptions	frontend	129573901	129562278	env LD_PRELOAD=exnative-mix-port-reuse-check-helper/reuse.so EXN_REUSE_LOOPBACK_REFERENCE=2 EXN_REUSE_LOOPBACK_RECEIPT=WORK/reuse-bind.tsv exnative emit-rust WO...(273 bytes)
-project-exceptions	instructions	13914177941	13915678023	env LD_PRELOAD=exnative-mix-port-reuse-check-helper/reuse.so EXN_REUSE_LOOPBACK_REFERENCE=2 EXN_REUSE_LOOPBACK_RECEIPT=WORK/reuse-bind.tsv exnative emit-rust WO...(273 bytes)
-project-exceptions	instructions	16186466253	16151414330	env cargo build --manifest-path WORK/reuse-build/erl-built/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7024643	7024632	env -i PATH=/unavailable WORK/erl-built/target/x86_64-unknown-linux-musl/...(76 bytes)
+project-exceptions	instructions	2382346301	2385782757	mix run --no-start --no-compile -e Raising.built()
+project-exceptions	frontend	129408348	129414473	env LD_PRELOAD=exnative-mix-port-reuse-check-helper/reuse.so EXN_REUSE_LOOPBACK_REFERENCE=2 EXN_REUSE_LOOPBACK_RECEIPT=WORK/reuse-bind.tsv exnative emit-rust WO...(273 bytes)
+project-exceptions	instructions	13610524766	13636713624	env LD_PRELOAD=exnative-mix-port-reuse-check-helper/reuse.so EXN_REUSE_LOOPBACK_REFERENCE=2 EXN_REUSE_LOOPBACK_RECEIPT=WORK/reuse-bind.tsv exnative emit-rust WO...(273 bytes)
+project-exceptions	instructions	16173046681	16140277824	env cargo build --manifest-path WORK/reuse-build/erl-built/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	587680	587680	env cargo build --manifest-path WORK/reuse-build/erl-built/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7024314	7024312	env -i PATH=/unavailable WORK/reuse-build/erl-built/target/x86_64-unknown...(88 bytes)
-project-exceptions	frontend	122486372	122515728	exnative emit-rust WORK/erlangdep --native --entry Raising.missing_key/0 --diagnostics json --out-dir WORK/raise-missing_key
-project-exceptions	instructions	14295442625	14304411594	exnative emit-rust WORK/erlangdep --native --entry Raising.missing_key/0 --diagnostics json --out-dir WORK/raise-missing_key
-project-exceptions	instructions	23933153462	23914159617	env cargo build --manifest-path WORK/raise-missing_key/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7024315	7024313	env -i PATH=/unavailable WORK/reuse-build/erl-built/target/x86_64-unknown...(88 bytes)
+project-exceptions	frontend	122430952	122389881	exnative emit-rust WORK/erlangdep --native --entry Raising.missing_key/0 --diagnostics json --out-dir WORK/raise-missing_key
+project-exceptions	instructions	13070100812	13060535065	exnative emit-rust WORK/erlangdep --native --entry Raising.missing_key/0 --diagnostics json --out-dir WORK/raise-missing_key
+project-exceptions	instructions	23936215017	23909438401	env cargo build --manifest-path WORK/raise-missing_key/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	586406	586406	env cargo build --manifest-path WORK/raise-missing_key/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7015098	7015641	env -i PATH=/unavailable WORK/raise-missing_key/target/x86_64-unknown-lin...(84 bytes)
-project-exceptions	instructions	2414151856	2416486641	mix run --no-start --no-compile -e Raising.missing_key()
-project-exceptions	frontend	122519975	122478615	exnative emit-rust WORK/erlangdep --native --entry Raising.near_keyword/0 --diagnostics json --out-dir WORK/raise-near_keyword
-project-exceptions	instructions	14298719203	14293504576	exnative emit-rust WORK/erlangdep --native --entry Raising.near_keyword/0 --diagnostics json --out-dir WORK/raise-near_keyword
-project-exceptions	instructions	23950458120	23923077645	env cargo build --manifest-path WORK/raise-near_keyword/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7015097	7015646	env -i PATH=/unavailable WORK/raise-missing_key/target/x86_64-unknown-lin...(84 bytes)
+project-exceptions	instructions	2418889317	2415838702	mix run --no-start --no-compile -e Raising.missing_key()
+project-exceptions	frontend	122374900	122386578	exnative emit-rust WORK/erlangdep --native --entry Raising.near_keyword/0 --diagnostics json --out-dir WORK/raise-near_keyword
+project-exceptions	instructions	13061310259	13060190020	exnative emit-rust WORK/erlangdep --native --entry Raising.near_keyword/0 --diagnostics json --out-dir WORK/raise-near_keyword
+project-exceptions	instructions	23958121013	23937976478	env cargo build --manifest-path WORK/raise-near_keyword/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	586589	586589	env cargo build --manifest-path WORK/raise-near_keyword/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7053682	7054541	env -i PATH=/unavailable WORK/raise-near_keyword/target/x86_64-unknown-li...(85 bytes)
-project-exceptions	instructions	2415141114	2415001361	mix run --no-start --no-compile -e Raising.near_keyword()
-project-exceptions	frontend	115706085	115714447	exnative emit-rust WORK/erlangdep --native --entry Raising.near_map/0 --diagnostics json --out-dir WORK/raise-near_map
-project-exceptions	instructions	12613454865	12614178583	exnative emit-rust WORK/erlangdep --native --entry Raising.near_map/0 --diagnostics json --out-dir WORK/raise-near_map
-project-exceptions	instructions	16892171034	16891882564	env cargo build --manifest-path WORK/raise-near_map/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7053683	7054512	env -i PATH=/unavailable WORK/raise-near_keyword/target/x86_64-unknown-li...(85 bytes)
+project-exceptions	instructions	2415521119	2418252599	mix run --no-start --no-compile -e Raising.near_keyword()
+project-exceptions	frontend	115509183	115510784	exnative emit-rust WORK/erlangdep --native --entry Raising.near_map/0 --diagnostics json --out-dir WORK/raise-near_map
+project-exceptions	instructions	12266815529	12261251831	exnative emit-rust WORK/erlangdep --native --entry Raising.near_map/0 --diagnostics json --out-dir WORK/raise-near_map
+project-exceptions	instructions	16903106477	16895474835	env cargo build --manifest-path WORK/raise-near_map/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	566595	566595	env cargo build --manifest-path WORK/raise-near_map/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7044364	7044360	env -i PATH=/unavailable WORK/raise-near_map/target/x86_64-unknown-linux-...(81 bytes)
-project-exceptions	instructions	2421408350	2420525635	mix run --no-start --no-compile -e Raising.near_map()
-project-exceptions	frontend	117827988	117827453	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn/0 --diagnostics json --out-dir WORK/raise-overdrawn
-project-exceptions	instructions	12888283780	12883619918	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn/0 --diagnostics json --out-dir WORK/raise-overdrawn
-project-exceptions	instructions	14701919112	14695044918	env cargo build --manifest-path WORK/raise-overdrawn/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7044367	7044369	env -i PATH=/unavailable WORK/raise-near_map/target/x86_64-unknown-linux-...(81 bytes)
+project-exceptions	instructions	2420624448	2427027928	mix run --no-start --no-compile -e Raising.near_map()
+project-exceptions	frontend	117735402	117788107	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn/0 --diagnostics json --out-dir WORK/raise-overdrawn
+project-exceptions	instructions	12581940251	12590715856	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn/0 --diagnostics json --out-dir WORK/raise-overdrawn
+project-exceptions	instructions	14696768133	14704887493	env cargo build --manifest-path WORK/raise-overdrawn/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	541460	541460	env cargo build --manifest-path WORK/raise-overdrawn/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	6996097	6996097	env -i PATH=/unavailable WORK/raise-overdrawn/target/x86_64-unknown-linux...(82 bytes)
-project-exceptions	instructions	2389846139	2388661704	mix run --no-start --no-compile -e Raising.overdrawn()
-project-exceptions	frontend	117834342	117870515	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn_message/0 --diagnostics json --out-dir WORK/raise-overdrawn_message
-project-exceptions	instructions	12895239273	12894753537	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn_message/0 --diagnostics json --out-dir WORK/raise-overdrawn_message
-project-exceptions	instructions	14684204277	14685530688	env cargo build --manifest-path WORK/raise-overdrawn_message/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	6996097	6996128	env -i PATH=/unavailable WORK/raise-overdrawn/target/x86_64-unknown-linux...(82 bytes)
+project-exceptions	instructions	2391421742	2389652566	mix run --no-start --no-compile -e Raising.overdrawn()
+project-exceptions	frontend	117762457	117746008	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn_message/0 --diagnostics json --out-dir WORK/raise-overdrawn_message
+project-exceptions	instructions	12597631217	12586086242	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn_message/0 --diagnostics json --out-dir WORK/raise-overdrawn_message
+project-exceptions	instructions	14689181657	14690506685	env cargo build --manifest-path WORK/raise-overdrawn_message/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	541715	541715	env cargo build --manifest-path WORK/raise-overdrawn_message/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	6995205	6995205	env -i PATH=/unavailable WORK/raise-overdrawn_message/target/x86_64-unkno...(90 bytes)
-project-exceptions	instructions	2389448306	2390604850	mix run --no-start --no-compile -e Raising.overdrawn_message()
-project-exceptions	frontend	118124894	118105122	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn_struct/0 --diagnostics json --out-dir WORK/raise-overdrawn_struct
-project-exceptions	instructions	12949958208	12939069824	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn_struct/0 --diagnostics json --out-dir WORK/raise-overdrawn_struct
-project-exceptions	instructions	14698251952	14707615364	env cargo build --manifest-path WORK/raise-overdrawn_struct/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	6995206	6995206	env -i PATH=/unavailable WORK/raise-overdrawn_message/target/x86_64-unkno...(90 bytes)
+project-exceptions	instructions	2390068100	2395397137	mix run --no-start --no-compile -e Raising.overdrawn_message()
+project-exceptions	frontend	118039685	118213158	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn_struct/0 --diagnostics json --out-dir WORK/raise-overdrawn_struct
+project-exceptions	instructions	12620928509	12636104223	exnative emit-rust WORK/erlangdep --native --entry Raising.overdrawn_struct/0 --diagnostics json --out-dir WORK/raise-overdrawn_struct
+project-exceptions	instructions	14706483812	14704863035	env cargo build --manifest-path WORK/raise-overdrawn_struct/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	541460	541460	env cargo build --manifest-path WORK/raise-overdrawn_struct/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	6996139	6996139	env -i PATH=/unavailable WORK/raise-overdrawn_struct/target/x86_64-unknow...(89 bytes)
-project-exceptions	instructions	2388751029	2389035585	mix run --no-start --no-compile -e Raising.overdrawn_struct()
-project-exceptions	frontend	117866478	117848558	exnative emit-rust WORK/erlangdep --native --entry Raising.odd_message/0 --diagnostics json --out-dir WORK/raise-odd_message
-project-exceptions	instructions	12885782829	12889496787	exnative emit-rust WORK/erlangdep --native --entry Raising.odd_message/0 --diagnostics json --out-dir WORK/raise-odd_message
-project-exceptions	instructions	14715721598	14713321774	env cargo build --manifest-path WORK/raise-odd_message/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	6996142	6996140	env -i PATH=/unavailable WORK/raise-overdrawn_struct/target/x86_64-unknow...(89 bytes)
+project-exceptions	instructions	2389766551	2394438751	mix run --no-start --no-compile -e Raising.overdrawn_struct()
+project-exceptions	frontend	117795201	117818482	exnative emit-rust WORK/erlangdep --native --entry Raising.odd_message/0 --diagnostics json --out-dir WORK/raise-odd_message
+project-exceptions	instructions	12581938365	12583913450	exnative emit-rust WORK/erlangdep --native --entry Raising.odd_message/0 --diagnostics json --out-dir WORK/raise-odd_message
+project-exceptions	instructions	14719234847	14714463867	env cargo build --manifest-path WORK/raise-odd_message/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	542630	542630	env cargo build --manifest-path WORK/raise-odd_message/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7006246	7006246	env -i PATH=/unavailable WORK/raise-odd_message/target/x86_64-unknown-lin...(84 bytes)
-project-exceptions	instructions	2396676275	2398160546	mix run --no-start --no-compile -e Raising.odd_message()
-project-exceptions	frontend	115706107	115700925	exnative emit-rust WORK/erlangdep --native --entry Raising.keyword_match/0 --diagnostics json --out-dir WORK/raise-keyword_match
-project-exceptions	instructions	12616821922	12608246181	exnative emit-rust WORK/erlangdep --native --entry Raising.keyword_match/0 --diagnostics json --out-dir WORK/raise-keyword_match
-project-exceptions	instructions	15376164288	15346494062	env cargo build --manifest-path WORK/raise-keyword_match/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7006247	7006250	env -i PATH=/unavailable WORK/raise-odd_message/target/x86_64-unknown-lin...(84 bytes)
+project-exceptions	instructions	2397657549	2399606875	mix run --no-start --no-compile -e Raising.odd_message()
+project-exceptions	frontend	115510105	115553919	exnative emit-rust WORK/erlangdep --native --entry Raising.keyword_match/0 --diagnostics json --out-dir WORK/raise-keyword_match
+project-exceptions	instructions	12255291987	12257679353	exnative emit-rust WORK/erlangdep --native --entry Raising.keyword_match/0 --diagnostics json --out-dir WORK/raise-keyword_match
+project-exceptions	instructions	15382299102	15346923761	env cargo build --manifest-path WORK/raise-keyword_match/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	560240	560240	env cargo build --manifest-path WORK/raise-keyword_match/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7013677	7014533	env -i PATH=/unavailable WORK/raise-keyword_match/target/x86_64-unknown-l...(86 bytes)
-project-exceptions	instructions	2398641244	2399301686	mix run --no-start --no-compile -e Raising.keyword_match()
-project-exceptions	frontend	122566634	122568147	exnative emit-rust WORK/erlangdep --native --entry Raising.rescues/0 --diagnostics json --out-dir WORK/erl-rescues
-project-exceptions	instructions	15941434598	15945788720	exnative emit-rust WORK/erlangdep --native --entry Raising.rescues/0 --diagnostics json --out-dir WORK/erl-rescues
-project-exceptions	instructions	26361236196	26388336794	env cargo build --manifest-path WORK/erl-rescues/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7013678	7014534	env -i PATH=/unavailable WORK/raise-keyword_match/target/x86_64-unknown-l...(86 bytes)
+project-exceptions	instructions	2398072343	2398953795	mix run --no-start --no-compile -e Raising.keyword_match()
+project-exceptions	frontend	122465197	122451012	exnative emit-rust WORK/erlangdep --native --entry Raising.rescues/0 --diagnostics json --out-dir WORK/erl-rescues
+project-exceptions	instructions	14016173370	14003083070	exnative emit-rust WORK/erlangdep --native --entry Raising.rescues/0 --diagnostics json --out-dir WORK/erl-rescues
+project-exceptions	instructions	26367202268	26388220629	env cargo build --manifest-path WORK/erl-rescues/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	629410	629410	env cargo build --manifest-path WORK/erl-rescues/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7064090	7073882	env -i PATH=/unavailable WORK/erl-rescues/target/x86_64-unknown-linux-mus...(78 bytes)
-project-exceptions	instructions	2402728064	2402084954	mix run --no-start --no-compile -e Raising.rescues()
-project-exceptions	frontend	122485009	122531587	exnative emit-rust WORK/erlangdep --native --entry Raising.mixed_rescue/0 --diagnostics json --out-dir WORK/erl-mixed
-project-exceptions	instructions	14315522535	14324116092	exnative emit-rust WORK/erlangdep --native --entry Raising.mixed_rescue/0 --diagnostics json --out-dir WORK/erl-mixed
-project-exceptions	instructions	29757179777	29782543917	env cargo build --manifest-path WORK/erl-mixed/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7064091	7073896	env -i PATH=/unavailable WORK/erl-rescues/target/x86_64-unknown-linux-mus...(78 bytes)
+project-exceptions	instructions	2402657366	2401801613	mix run --no-start --no-compile -e Raising.rescues()
+project-exceptions	frontend	122392004	122430907	exnative emit-rust WORK/erlangdep --native --entry Raising.mixed_rescue/0 --diagnostics json --out-dir WORK/erl-mixed
+project-exceptions	instructions	13084253605	13097128353	exnative emit-rust WORK/erlangdep --native --entry Raising.mixed_rescue/0 --diagnostics json --out-dir WORK/erl-mixed
+project-exceptions	instructions	29754336188	29779100658	env cargo build --manifest-path WORK/erl-mixed/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	644093	644093	env cargo build --manifest-path WORK/erl-mixed/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7068380	7067026	env -i PATH=/unavailable WORK/erl-mixed/target/x86_64-unknown-linux-musl/...(76 bytes)
-project-exceptions	instructions	2396245364	2396504223	mix run --no-start --no-compile -e Raising.mixed_rescue()
-project-exceptions	frontend	117829539	117851160	exnative emit-rust WORK/erlangdep --native --entry Raising.odd_messages/0 --diagnostics json --out-dir WORK/erl-odd
-project-exceptions	instructions	12888973751	12895071121	exnative emit-rust WORK/erlangdep --native --entry Raising.odd_messages/0 --diagnostics json --out-dir WORK/erl-odd
-project-exceptions	instructions	16269433788	16292813578	env cargo build --manifest-path WORK/erl-odd/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7068385	7067054	env -i PATH=/unavailable WORK/erl-mixed/target/x86_64-unknown-linux-musl/...(76 bytes)
+project-exceptions	instructions	2396855741	2400143221	mix run --no-start --no-compile -e Raising.mixed_rescue()
+project-exceptions	frontend	117740815	117805505	exnative emit-rust WORK/erlangdep --native --entry Raising.odd_messages/0 --diagnostics json --out-dir WORK/erl-odd
+project-exceptions	instructions	12584462220	12588417563	exnative emit-rust WORK/erlangdep --native --entry Raising.odd_messages/0 --diagnostics json --out-dir WORK/erl-odd
+project-exceptions	instructions	16260589396	16298948787	env cargo build --manifest-path WORK/erl-odd/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	587994	587994	env cargo build --manifest-path WORK/erl-odd/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7073172	7074912	env -i PATH=/unavailable WORK/erl-odd/target/x86_64-unknown-linux-musl/re...(74 bytes)
-project-exceptions	instructions	2392538862	2392997652	mix run --no-start --no-compile -e Raising.odd_messages()
-project-exceptions	frontend	122512741	122480185	exnative emit-rust WORK/erlangdep --native --entry Raising.caught_error/0 --diagnostics json --out-dir WORK/erl-caught
-project-exceptions	instructions	14329934694	14322448576	exnative emit-rust WORK/erlangdep --native --entry Raising.caught_error/0 --diagnostics json --out-dir WORK/erl-caught
-project-exceptions	instructions	29050300945	29025432828	env cargo build --manifest-path WORK/erl-caught/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7073170	7074950	env -i PATH=/unavailable WORK/erl-odd/target/x86_64-unknown-linux-musl/re...(74 bytes)
+project-exceptions	instructions	2392678874	2396913100	mix run --no-start --no-compile -e Raising.odd_messages()
+project-exceptions	frontend	122349100	122385467	exnative emit-rust WORK/erlangdep --native --entry Raising.caught_error/0 --diagnostics json --out-dir WORK/erl-caught
+project-exceptions	instructions	13120757564	13120193891	exnative emit-rust WORK/erlangdep --native --entry Raising.caught_error/0 --diagnostics json --out-dir WORK/erl-caught
+project-exceptions	instructions	29057131515	29046846675	env cargo build --manifest-path WORK/erl-caught/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	654392	654392	env cargo build --manifest-path WORK/erl-caught/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7083659	7088415	env -i PATH=/unavailable WORK/erl-caught/target/x86_64-unknown-linux-musl...(77 bytes)
-project-exceptions	instructions	2387725980	2386640074	mix run --no-start --no-compile -e Raising.caught_error()
-project-exceptions	frontend	117866707	117834211	exnative check WORK/erlangdep --native --entry Raising.map_reason/0 --diagnostics json
-project-exceptions	instructions	12760380123	12758828512	exnative check WORK/erlangdep --native --entry Raising.map_reason/0 --diagnostics json
-project-exceptions	frontend	116479213	116425496	exnative emit-rust WORK/erlangdep --native --entry Unreachable.run/0 --diagnostics json --out-dir WORK/erl-unreachable
-project-exceptions	instructions	13095943728	13090307101	exnative emit-rust WORK/erlangdep --native --entry Unreachable.run/0 --diagnostics json --out-dir WORK/erl-unreachable
-project-exceptions	instructions	39084230014	39703145244	env cargo build --manifest-path WORK/erl-unreachable/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7083663	7088414	env -i PATH=/unavailable WORK/erl-caught/target/x86_64-unknown-linux-musl...(77 bytes)
+project-exceptions	instructions	2389897627	2387978712	mix run --no-start --no-compile -e Raising.caught_error()
+project-exceptions	frontend	117775274	117780825	exnative check WORK/erlangdep --native --entry Raising.map_reason/0 --diagnostics json
+project-exceptions	instructions	12459527592	12468521243	exnative check WORK/erlangdep --native --entry Raising.map_reason/0 --diagnostics json
+project-exceptions	frontend	116309355	116289897	exnative emit-rust WORK/erlangdep --native --entry Unreachable.run/0 --diagnostics json --out-dir WORK/erl-unreachable
+project-exceptions	instructions	12505920779	12502843643	exnative emit-rust WORK/erlangdep --native --entry Unreachable.run/0 --diagnostics json --out-dir WORK/erl-unreachable
+project-exceptions	instructions	39107547073	39690077508	env cargo build --manifest-path WORK/erl-unreachable/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	760789	760789	env cargo build --manifest-path WORK/erl-unreachable/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7034389	7037725	env -i PATH=/unavailable WORK/erl-unreachable/target/x86_64-unknown-linux...(82 bytes)
-project-exceptions	instructions	2370797964	2369759994	mix run --no-start --no-compile -e Unreachable.run()
-project-exceptions	frontend	122478650	122481590	exnative emit-rust WORK/erlangdep --actor --entry ActorExceptions.run/0 --diagnostics json --out-dir WORK/erl-actor-exceptions
-project-exceptions	instructions	14345454218	14356695645	exnative emit-rust WORK/erlangdep --actor --entry ActorExceptions.run/0 --diagnostics json --out-dir WORK/erl-actor-exceptions
-project-exceptions	instructions	66161350160	66413092977	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/erl-actor-exceptions/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	7034388	7037727	env -i PATH=/unavailable WORK/erl-unreachable/target/x86_64-unknown-linux...(82 bytes)
+project-exceptions	instructions	2369556768	2370706874	mix run --no-start --no-compile -e Unreachable.run()
+project-exceptions	frontend	122389271	122439318	exnative emit-rust WORK/erlangdep --actor --entry ActorExceptions.run/0 --diagnostics json --out-dir WORK/erl-actor-exceptions
+project-exceptions	instructions	13149985561	13152366409	exnative emit-rust WORK/erlangdep --actor --entry ActorExceptions.run/0 --diagnostics json --out-dir WORK/erl-actor-exceptions
+project-exceptions	instructions	66169998945	66388192434	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/erl-actor-exceptions/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	726679	726679	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/erl-actor-exceptions/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	13724107	13733717	env -i PATH=/unavailable WORK/erl-actor-exceptions/target/x86_64-unknown-...(87 bytes)
-project-exceptions	instructions	2392165196	2392642093	mix run --no-start --no-compile -e Logger.configure(level: :none); ActorExceptions.run()
-project-exceptions	frontend	115829565	115789166	exnative emit-rust WORK/erlangdep --native --entry ErlangErrors.run/0 --diagnostics json --out-dir WORK/erl-errors
-project-exceptions	instructions	12632510277	12629500417	exnative emit-rust WORK/erlangdep --native --entry ErlangErrors.run/0 --diagnostics json --out-dir WORK/erl-errors
-project-exceptions	instructions	16102751746	16068343317	env cargo build --manifest-path WORK/erl-errors/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	13750815	13799445	env -i PATH=/unavailable WORK/erl-actor-exceptions/target/x86_64-unknown-...(87 bytes)
+project-exceptions	instructions	2391117844	2392699589	mix run --no-start --no-compile -e Logger.configure(level: :none); ActorExceptions.run()
+project-exceptions	frontend	115672717	115647375	exnative emit-rust WORK/erlangdep --native --entry ErlangErrors.run/0 --diagnostics json --out-dir WORK/erl-errors
+project-exceptions	instructions	12274328304	12282213665	exnative emit-rust WORK/erlangdep --native --entry ErlangErrors.run/0 --diagnostics json --out-dir WORK/erl-errors
+project-exceptions	instructions	16109482760	16071033785	env cargo build --manifest-path WORK/erl-errors/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	592836	592836	env cargo build --manifest-path WORK/erl-errors/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	7012356	7018768	env -i PATH=/unavailable WORK/erl-errors/target/x86_64-unknown-linux-musl...(77 bytes)
-project-exceptions	instructions	2391474471	2389919706	mix run --no-start --no-compile -e ErlangErrors.run()
-project-exceptions	frontend	115721702	115790783	exnative check WORK/erlangdep --native --entry ErlangErrors.unproven/0 --diagnostics json
-project-exceptions	instructions	12470804198	12481869893	exnative check WORK/erlangdep --native --entry ErlangErrors.unproven/0 --diagnostics json
-project-exceptions	frontend	381707432	381723581	exnative check WORK/erlangdep --native --entry NeedsActors.start_applications/0 --diagnostics json
-project-exceptions	instructions	52538015179	52538015179	exnative check WORK/erlangdep --native --entry NeedsActors.start_applications/0 --diagnostics json
-project-exceptions	frontend	115700385	115645741	exnative check WORK/erlangdep --native --entry NeedsActors.start_server/0 --diagnostics json
-project-exceptions	instructions	12479661391	12472547726	exnative check WORK/erlangdep --native --entry NeedsActors.start_server/0 --diagnostics json
-project-exceptions	instructions	3519859929	3522584531	env EXN_ADAPTER_QUERY=exnative-0.1.0/bin/exnative EXN_ADAPTER_TARGET=native elixir project/capture_boundary.exs exnative-compiled-frontend WORK/erlangdep NeedsA...(253 bytes)
-project-exceptions	backstop	420	-	ten times the longest command, 14 s: exnative check WORK/erlangdep --native --entry NeedsActors.start_applications/0 --diagnostics json
+project-exceptions	instructions	7012355	7018769	env -i PATH=/unavailable WORK/erl-errors/target/x86_64-unknown-linux-musl...(77 bytes)
+project-exceptions	instructions	2391017178	2389810009	mix run --no-start --no-compile -e ErlangErrors.run()
+project-exceptions	frontend	115569462	115632261	exnative check WORK/erlangdep --native --entry ErlangErrors.unproven/0 --diagnostics json
+project-exceptions	instructions	12121461863	12132644297	exnative check WORK/erlangdep --native --entry ErlangErrors.unproven/0 --diagnostics json
+project-exceptions	frontend	382041309	381715613	exnative check WORK/erlangdep --native --entry NeedsActors.start_applications/0 --diagnostics json
+project-exceptions	instructions	38797723850	38785835834	exnative check WORK/erlangdep --native --entry NeedsActors.start_applications/0 --diagnostics json
+project-exceptions	frontend	115536519	115507740	exnative check WORK/erlangdep --native --entry NeedsActors.start_server/0 --diagnostics json
+project-exceptions	instructions	12117812205	12121650012	exnative check WORK/erlangdep --native --entry NeedsActors.start_server/0 --diagnostics json
+project-exceptions	instructions	3524525926	3520584639	env EXN_ADAPTER_QUERY=exnative-0.1.0/bin/exnative EXN_ADAPTER_TARGET=native elixir project/capture_boundary.exs exnative-compiled-frontend WORK/erlangdep NeedsA...(253 bytes)
+project-exceptions	backstop	420	-	ten times the longest command, 18 s: env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/erl-actor-exceptions/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-file-sync-descriptors	instructions	2369750993	2368474687	elixirc -o WORK/reference project/file-sync-descriptors/fixture.ex
 project-file-sync-descriptors	frontend	86520214	86448679	exnative emit-rust project/file-sync-descriptors/fixture.ex --native --entry NativeFileSyncDescriptors.raw/0 --diagnostics json --out-dir WORK/native
 project-file-sync-descriptors	instructions	9509094276	9499889701	exnative emit-rust project/file-sync-descriptors/fixture.ex --native --entry NativeFileSyncDescriptors.raw/0 --diagnostics json --out-dir WORK/native
@@ -3557,18 +3557,18 @@ project-io-warn-explicit-stacktrace	instructions	6489392726	6466219841	env CARGO
 project-io-warn-explicit-stacktrace	rust-bytes	805242	805242	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-io-warn-explicit-stacktrace	instructions	7309166	7320357	env -i PATH=/unavailable WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-io-warn-explicit-stacktrace	backstop	120	-	ten times the longest command, 2 s: exnative emit-rust project/io-warn-explicit-stacktrace/fixture.ex --native --entry NativeWarningText.main/0 --diagnostics json --out-dir WORK/native
-project-logger-app-disabled-default	frontend	783363192	783335833	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-app-disabled-default	instructions	122298263750	121945211080	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-app-disabled-default	instructions	61858819933	61861158307	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-app-disabled-default	frontend	778110696	778148398	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
+project-logger-app-disabled-default	instructions	80328978528	87976205868	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
+project-logger-app-disabled-default	instructions	61813948117	61825036915	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-app-disabled-default	rust-bytes	1242695	1242695	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-logger-app-disabled-default	instructions	3157473900	3165500359	env MIX_BUILD_PATH=WORK/beam-mix mix compile
-project-logger-app-disabled-default	instructions	2389451183	2389486085	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 mix run --no-start --no-compile probe.exs
-project-logger-app-disabled-default	instructions	9375879	9384625	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
-project-logger-app-disabled-default	instructions	2408901727	2409706151	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 2:2 +SDcpu 1 +SDio 1 mix run --no-start --no-compile probe.exs
-project-logger-app-disabled-default	instructions	9661493	9673449	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
-project-logger-app-disabled-default	instructions	2427486247	2414671751	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 4:4 +SDcpu 1 +SDio 1 mix run --no-start --no-compile probe.exs
-project-logger-app-disabled-default	instructions	9850273	9845473	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
-project-logger-app-disabled-default	backstop	360	-	ten times the longest command, 36 s: env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
+project-logger-app-disabled-default	instructions	3166760713	3168315807	env MIX_BUILD_PATH=WORK/beam-mix mix compile
+project-logger-app-disabled-default	instructions	2389894389	2390220072	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 mix run --no-start --no-compile probe.exs
+project-logger-app-disabled-default	instructions	9375878	9384641	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
+project-logger-app-disabled-default	instructions	2410206659	2409851929	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 2:2 +SDcpu 1 +SDio 1 mix run --no-start --no-compile probe.exs
+project-logger-app-disabled-default	instructions	9665227	9670523	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
+project-logger-app-disabled-default	instructions	2416104793	2471575763	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 4:4 +SDcpu 1 +SDio 1 mix run --no-start --no-compile probe.exs
+project-logger-app-disabled-default	instructions	9843053	9843800	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
+project-logger-app-disabled-default	backstop	480	-	ten times the longest command, 47 s: env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-application-resource	frontend	79670901	79636289	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-resource-project --actor --entry NativeLoggerResource.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-application-resource	instructions	9592528449	9588431813	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-resource-project --actor --entry NativeLoggerResource.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-application-resource	instructions	12817984181	12795335707	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
