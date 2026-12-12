@@ -301,6 +301,29 @@ whole run. Early cutoff (the owner decision above) would skip the
 program builds whose generated Rust is unchanged, which for a parser
 change that keeps every tree the same is all of them.
 
+### Why program builds slowed: the machine, 2026-12-11
+
+Three full runs after compiler changes built the same 1,631 or 1,632
+programs at the same `--max-jobs 8 --cores 4`. Measured as above (each
+program's Nix log, from its birth to its last write), beside cargo's own
+`Finished ... in` time in the same log:
+
+| Run | Load (1 min) | Memory stall | Median | 90th pct. | Total | Cargo's median |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-10, ended 17:38 | 97 | 9.1% | 14.0 s | 42 s | 43,431 s | 13.1 s |
+| 2026-12-11, ended 07:18 | 65 | 2.9% | 8.0 s | 25 s | 28,429 s | 7.4 s |
+| 2026-12-11, ended 17:58 | 22 | 0.1% | 5.0 s | 13 s | 16,810 s | 4.65 s |
+
+The load and memory stall are the means of the nix-daemon samples taken
+during each run (some task stalled on memory, over 10 s). The same
+programs at the same parallelism took almost three times as long on the
+busiest machine, so the slowdown from the 3.4 s median of 2026-11-28 was
+mostly other builds sharing the machine, not larger programs. What
+remains (5.0 s against 3.4 s) is unmeasured: the jobs had 4 cores
+against 8 then, and the programs may have grown. Wall time per program
+is under a second above cargo's own (median 0.4 s), for unpacking and
+installing.
+
 ### Elixir's own suite, 2026-12-10
 
 For comparison, pinned Elixir 1.20.5's own `make compile` and `make test`,

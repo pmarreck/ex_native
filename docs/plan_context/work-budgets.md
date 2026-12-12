@@ -210,6 +210,30 @@ that moved more, and why:
   with one scheduler, as project-simple's broken project does. This
   corrects the reading of 2026-12-09 above that one scheduler did not
   matter.
+- **Two modes one scheduler does not remove** (2026-12-11). Of the two
+  frontend rows whose configurations disagreed most, supervised-otp's
+  provenance control emit has one mode: 10 runs outside the sandbox
+  within 0.03% of each other. project-exceptions' `exnative check` of
+  `NeedsActors.start_applications/0` has two: with two schedulers 7 of 10
+  runs counted about 45.6 billion instructions and 3 about 59.2 billion;
+  with one scheduler 9 of 10 and 1; with every process's messages off
+  the heap (`+hmqd off_heap`) 13 of 16 and 3. Under `perf` all 7 runs
+  were high. The extra work is the frontend VM's: our compiler's own
+  part stays at 2.18 billion, and the VM's main process does 7 to 8
+  million more reductions, with the same function calls (counted per
+  function) but more major collections, 198 to 209 against 173,
+  reclaiming 132 against 105 million words. Within a mode the sequence
+  of collections repeats exactly, heap sizes included. The two modes part
+  about 3.3 s into the run, when the main process collects with 2.05
+  rather than 2.25 million words of heap on the same live data, and then
+  grows its heap in smaller steps. What makes that collection come
+  early was not found: no persistent_term update or module load comes
+  near it, and placing messages off the heap did not remove it. A
+  check's log names only its largest change; in the 7 sandbox runs since
+  2026-12-09 where that was this row, it was 6.2% below to 6.4% above
+  its baseline, well inside the bound, so the check is unchanged. The
+  owner decided on 2026-12-11 that such swings are the Erlang VM's,
+  which our own frontend replaces.
 
 None of these is polling or a real timer. A step whose work depends on
 how a race comes out, like the broken project, is fixed in the test; the
