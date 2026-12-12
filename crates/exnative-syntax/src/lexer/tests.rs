@@ -2,8 +2,10 @@
 //! placing of its errors, and how it reads names, charlists, escapes and
 //! separators.
 
+use super::messages::{ATOM_ENCODING, ATOM_LENGTH};
 use super::{Kind, Token, tokenize, tokenize_with_warnings, warnings};
-use crate::parse::ParseError;
+use crate::errors::Message;
+use crate::parse::{Options, ParseError, string_to_quoted};
 
 fn kinds(source: &str) -> Vec<Kind> {
     tokenize(source)
@@ -168,15 +170,105 @@ fn reads_fn_after_a_dot_as_a_name_before_do() {
 }
 
 #[test]
-fn reads_charlists_as_the_code_points_of_their_bytes() {
-    // As in Elixir, `'\xC3\xA9\u{e9}'` is the bytes C3 A9 C3 A9 read as
-    // UTF-8, [233, 233]; bytes that are not UTF-8 are an error.
+fn keeps_a_charlists_bytes_for_the_parser_to_read() {
+    // As in Elixir, `'\xC3\xA9\u{e9}'` is the bytes C3 A9 C3 A9, which the
+    // parser reads as UTF-8, [233, 233]. Bytes that are not UTF-8 tokenize:
+    // Elixir's parser reports them (`build_list_string/2`).
     let tokens = tokenize("'\\xC3\\xA9\u{e9}'").unwrap();
     assert!(matches!(
         &tokens[0].kind,
-        Kind::Charlist { codes, parts, .. } if codes == &[233, 233] && parts.is_empty()
+        Kind::Charlist { bytes, parts, .. } if bytes == &[0xC3, 0xA9, 0xC3, 0xA9] && parts.is_empty()
     ));
-    assert!(matches!(tokenize("'\\xFF'"), Err(ParseError::Syntax(_))));
+    assert!(tokenize("'\\xFF'").is_ok());
+}
+
+/// The position, message and token of the error parsing `source`.
+fn whole_error(source: &str) -> (usize, usize, String, String) {
+    let Err(ParseError::Syntax(error)) = string_to_quoted(source, "nofile", Options::default())
+    else {
+        panic!("no syntax error for {source:?}");
+    };
+    let (line, Some(column)) = error.position().unwrap() else {
+        panic!("no column in {error}");
+    };
+    let Message::Text(message) = &error.message else {
+        panic!("a message with a suffix for {source:?}");
+    };
+    (line, column, message.clone(), error.token.clone())
+}
+
+#[test]
+fn reports_atoms_and_charlists_that_are_not_utf8_as_elixir_does() {
+    // Elixir's errors, as Code.string_to_quoted/1 returns them: the atom's
+    // at its `:`, the key's and the function name's at the quote, the
+    // charlist's at its quote with the message alone.
+    let atom = ATOM_ENCODING;
+    assert_eq!(
+        whole_error(":\"ab\\xFFcd\"\n"),
+        (
+            1,
+            1,
+            atom.into(),
+            "invalid encoding starting at <<255, 99, 100>>".into()
+        )
+    );
+    assert_eq!(
+        whole_error(":'\\xFF'\n"),
+        (
+            1,
+            1,
+            atom.into(),
+            "invalid encoding starting at <<255>>".into()
+        )
+    );
+    assert_eq!(
+        whole_error("[\"\\xFF\": 1]\n"),
+        (
+            1,
+            2,
+            atom.into(),
+            "invalid encoding starting at <<255>>".into()
+        )
+    );
+    assert_eq!(
+        whole_error("a.\"b\\xE2\\x82\"\n"),
+        (
+            1,
+            3,
+            atom.into(),
+            "incomplete encoding starting at <<226, 130>>".into()
+        )
+    );
+    assert_eq!(
+        whole_error("'a\\xE2\\x82'\n"),
+        (
+            1,
+            1,
+            "incomplete encoding starting at <<226, 130>>".into(),
+            "'".into()
+        )
+    );
+}
+
+#[test]
+fn limits_a_sigils_name_as_an_atom_once_its_contents_are_read() {
+    // `sigil_` and a name of 250 letters is past the 255 an atom allows;
+    // an unterminated sigil reports its contents first.
+    let name = "A".repeat(250);
+    assert_eq!(
+        whole_error(&format!("~{name}(x)abc\n")),
+        (1, 1, ATOM_LENGTH.into(), format!("sigil_{name}"))
+    );
+    assert!(
+        string_to_quoted(
+            &format!("~{}\"x\"\n", &name[1..]),
+            "nofile",
+            Options::default()
+        )
+        .is_ok()
+    );
+    let (_, _, message, _) = whole_error(&format!("~{name}(x\n"));
+    assert!(message.starts_with("missing terminator"), "{message}");
 }
 
 #[test]

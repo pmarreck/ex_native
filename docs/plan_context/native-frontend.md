@@ -124,6 +124,20 @@ it.
    2026-12-07). Elixir's whole error, `{meta, message, token}`, is now
    compared too, and reproduced for yecc's "syntax error before:" errors
    ([Elixir's syntax error messages](parser-messages.md)).
+   Running Elixir's tokenizer under `cover` over the corpus and the
+   derived runs (2026-12-12) left 146 of its 758 executable lines unrun,
+   and 18 of the 117 of `elixir_interpolation`, most for options the
+   frontend does not set (cursor completion, existing atoms only, a static
+   atom encoder, preserved comments). Probes of the others found three
+   disagreements. Quoted atoms, keyword keys and function names whose
+   escapes leave bytes that are not UTF-8, which Elixir rejects with the
+   message of the `UnicodeConversionError` it raises (Erlang's `unicode`
+   module calls the bytes incomplete or invalid by its own rule, and
+   `inspect/1` prints at most 200 of them), were reported unsupported, or
+   for function names parsed. A charlist's bytes were checked in the
+   tokenizer rather than in the parser, losing the tokenizer's warnings.
+   A sigil name that `sigil_` makes longer than an atom may be was
+   accepted. All three now agree, with corpus cases.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still
@@ -241,7 +255,12 @@ Proposed order:
    check. Before the switch, the parser matched Elixir on all 1,102 of the
    project's own Elixir files (its test fixtures, examples and frontend),
    trees, errors and warnings, in both option sets, so no check changed;
-   `tests/parser/frontend-parse.sh` checks the path itself. Until
+   `tests/parser/frontend-parse.sh` checks the path itself. Since
+   2026-12-12 it shows the parser `exn check` uses directly, rather than
+   by an input the parser declines, which parity with Elixir leaves none
+   of: a spy `elixir` (named in `EXN_ELIXIR`) records the `EXN_PARSER`
+   the compiler gives its frontend, the compiler itself, and a spy parser
+   records each parse the frontend runs through it. Until
    2026-12-11 one kind of input Elixir accepts was declined with columns:
    a Prepend character (such as U+0600), which joins the next character
    into its grapheme cluster, in a string before a delimiter, an escape or

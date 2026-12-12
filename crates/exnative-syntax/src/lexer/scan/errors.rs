@@ -3,7 +3,7 @@
 //! scanner's own descriptions of input it rejects or does not support yet.
 //! The wording is Elixir's, from `messages.rs`.
 
-use crate::errors::{Message, SyntaxError};
+use crate::errors::{Message, SyntaxError, unicode_conversion_message};
 use crate::lexer::messages;
 use crate::parse::ParseError;
 use crate::term::Term;
@@ -120,7 +120,7 @@ pub(super) fn atom_from_identifier(
 
 /// The same limit on an atom made from quoted text, which Elixir unescapes
 /// into a binary and so counts in UTF-8 bytes: a quoted atom, keyword key
-/// or function name.
+/// or function name, and a sigil's `sigil_` name.
 pub(super) fn atom_from_quoted(name: &str, line: usize, column: usize) -> Result<(), ParseError> {
     match name.len() > 255 {
         true => error_with(messages::ATOM_LENGTH, name, line, column),
@@ -128,18 +128,37 @@ pub(super) fn atom_from_quoted(name: &str, line: usize, column: usize) -> Result
     }
 }
 
-/// The limit for quoted text that names a function (`is_name`), as UTF-8;
-/// Elixir reports other bytes as an encoding error, which the parser does
-/// not handle here.
+/// The atom Elixir makes from quoted text, after its escapes
+/// (`unsafe_to_atom/4` with a binary): text whose escapes leave bytes that
+/// are not UTF-8 is reported with the message of the
+/// `UnicodeConversionError` Elixir raises converting it, before the limit
+/// on its length.
+pub(super) fn atom_from_bytes(
+    bytes: &[u8],
+    line: usize,
+    column: usize,
+) -> Result<String, ParseError> {
+    match std::str::from_utf8(bytes) {
+        Ok(name) => atom_from_quoted(name, line, column).map(|()| name.to_owned()),
+        Err(_) => error_with(
+            messages::ATOM_ENCODING,
+            &unicode_conversion_message(bytes),
+            line,
+            column,
+        ),
+    }
+}
+
+/// The atom check for quoted text that names a function (`is_name`).
 pub(super) fn atom_from_name(
     is_name: bool,
     bytes: &[u8],
     line: usize,
     column: usize,
 ) -> Result<(), ParseError> {
-    match std::str::from_utf8(bytes) {
-        Ok(name) if is_name => atom_from_quoted(name, line, column),
-        _ => Ok(()),
+    match is_name {
+        true => atom_from_bytes(bytes, line, column).map(|_| ()),
+        false => Ok(()),
     }
 }
 

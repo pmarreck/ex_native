@@ -190,7 +190,10 @@ tests/parser/cases/reject-arrow-after-continued-body.exs
 tests/parser/cases/reject-arrow-before-three-slashes.exs
 tests/parser/cases/reject-arrow-capture.exs
 tests/parser/cases/reject-arrow-keyword-key.exs
+tests/parser/cases/reject-atom-incomplete-utf8.exs
 tests/parser/cases/reject-atom-length.exs
+tests/parser/cases/reject-atom-not-utf8-past-inspect-limit.exs
+tests/parser/cases/reject-atom-not-utf8.exs
 tests/parser/cases/reject-attribute-before-range-step.exs
 tests/parser/cases/reject-base-prefix-without-digit.exs
 tests/parser/cases/reject-based-integer-before-name.exs
@@ -198,6 +201,7 @@ tests/parser/cases/reject-bidirectional-control-in-comment.exs
 tests/parser/cases/reject-bitstring-of-keywords.exs
 tests/parser/cases/reject-bracket-after-attribute-range.exs
 tests/parser/cases/reject-bracket-after-do-block.exs
+tests/parser/cases/reject-call-name-incomplete-utf8.exs
 tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
 tests/parser/cases/reject-capture-in-slash-struct-name.exs
 tests/parser/cases/reject-capture-of-a-float.exs
@@ -206,6 +210,7 @@ tests/parser/cases/reject-character-backslash-carriage-return.exs
 tests/parser/cases/reject-character-carriage-return.exs
 tests/parser/cases/reject-character-hex-escape.exs
 tests/parser/cases/reject-character-unicode-escape.exs
+tests/parser/cases/reject-charlist-incomplete-utf8.exs
 tests/parser/cases/reject-closer-after-interpolation.exs
 tests/parser/cases/reject-closer-closing-do.exs
 tests/parser/cases/reject-closer-closing-nothing.exs
@@ -231,6 +236,7 @@ tests/parser/cases/reject-float-out-of-range.exs
 tests/parser/cases/reject-guard-after-empty-parentheses-without-arrow.exs
 tests/parser/cases/reject-interpolated-name-after-dot.exs
 tests/parser/cases/reject-interpolation-at-end.exs
+tests/parser/cases/reject-keyword-key-not-utf8.exs
 tests/parser/cases/reject-later-nested-call-before-do-block.exs
 tests/parser/cases/reject-letter-after-number.exs
 tests/parser/cases/reject-map-comma-at-line-start.exs
@@ -263,6 +269,8 @@ tests/parser/cases/reject-range-step-keyword-key.exs
 tests/parser/cases/reject-range-step-name-without-slash.exs
 tests/parser/cases/reject-second-exponent.exs
 tests/parser/cases/reject-semicolons-across-a-newline.exs
+tests/parser/cases/reject-sigil-name-past-atom-limit.exs
+tests/parser/cases/reject-single-quoted-atom-not-utf8.exs
 tests/parser/cases/reject-slash-after-range-step.exs
 tests/parser/cases/reject-space-in-map-opener.exs
 tests/parser/cases/reject-spaced-keyword-arguments.exs

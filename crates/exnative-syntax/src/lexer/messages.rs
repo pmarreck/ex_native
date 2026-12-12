@@ -65,6 +65,10 @@ pub(super) fn invalid_character(what: &str, c: char) -> String {
 /// (from quoted text), `unsafe_to_atom/4`; the token is the atom's text.
 pub(super) const ATOM_LENGTH: &str = "atom length must be less than system limit: ";
 
+/// Quoted text whose escapes leave bytes that are not UTF-8, made an atom
+/// (`unsafe_to_atom/4`); the token is the `UnicodeConversionError` message.
+pub(super) const ATOM_ENCODING: &str = "invalid encoding in atom: ";
+
 /// A backslash with nothing after it but, at most, a newline.
 pub(super) const ESCAPE_AT_END: &str = "invalid escape \\ at end of file";
 

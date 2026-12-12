@@ -4,7 +4,7 @@
 //! byte, which above 0x7F is not a character; a charlist holds the code points
 //! of its bytes read as UTF-8, which they must be.
 
-use super::{Opened, Scanner, atom_from_name, atom_from_quoted, error_with, syntax, unsupported};
+use super::{Opened, Scanner, atom_from_bytes, atom_from_name, error_with, syntax, unsupported};
 use crate::lexer::grapheme::cluster_len;
 use crate::lexer::{Delimiters, Kind, Part, Token, after_comment, invalid_do, push};
 use crate::lexer::{messages, warnings};
@@ -189,15 +189,12 @@ impl Scanner<'_> {
             if !parts.is_empty() {
                 return Ok(Kind::InterpolatedKey(parts, quote));
             }
-            let Ok(key) = String::from_utf8(text.take()) else {
-                return unsupported("keyword key that is not UTF-8", line, column);
-            };
-            return atom_from_quoted(&key, line, column).map(|()| Kind::KeywordKey(key));
+            return atom_from_bytes(&text.take(), line, column).map(Kind::KeywordKey);
         }
         if quoting == Quoting::Expression && quote == '\'' {
             self.note_warning(line, column, warnings::SINGLE_QUOTED_CHARLIST);
         }
-        finish(quote, text, parts, None, line, column)
+        Ok(finish(quote, text, parts, None))
     }
 
     /// The tokens of the `#{...}` at the current position, up to its `}`.
@@ -497,36 +494,25 @@ fn escape_at(chars: &[char], index: &mut usize) -> Result<Escaped, EscapeError> 
 
 /// A plain string or charlist, or an interpolated one ending with any
 /// remaining text; `heredoc` holds a heredoc's indentation. A plain
-/// charlist's bytes must be UTF-8, as Elixir requires.
-fn finish(
-    quote: char,
-    mut text: Text,
-    mut parts: Vec<Part>,
-    heredoc: Option<usize>,
-    line: usize,
-    column: usize,
-) -> Result<Kind, ParseError> {
+/// charlist keeps its bytes: Elixir's parser, not its tokenizer, reports
+/// those that are not UTF-8.
+fn finish(quote: char, mut text: Text, mut parts: Vec<Part>, heredoc: Option<usize>) -> Kind {
     let literal = parts.is_empty();
     if !literal && !text.bytes.is_empty() {
         parts.push(Part::Text(text.take()));
     }
-    Ok(match (quote, literal) {
-        ('\'', true) => {
-            let Ok(chars) = String::from_utf8(text.bytes) else {
-                return syntax("a charlist that is not UTF-8", line, column);
-            };
-            Kind::Charlist {
-                codes: chars.chars().map(u32::from).collect(),
-                parts,
-                heredoc,
-            }
-        }
+    match (quote, literal) {
+        ('\'', true) => Kind::Charlist {
+            bytes: text.bytes,
+            parts,
+            heredoc,
+        },
         ('\'', false) => Kind::Charlist {
-            codes: Vec::new(),
+            bytes: Vec::new(),
             parts,
             heredoc,
         },
         (_, true) => Kind::String(text.bytes),
         (_, false) => Kind::Interpolated { parts, heredoc },
-    })
+    }
 }

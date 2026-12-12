@@ -18,8 +18,8 @@ use crate::errors::{Message, SyntaxError};
 use crate::parse::ParseError;
 use crate::warnings::Warning;
 use errors::{
-    Opened, atom_from_identifier, atom_from_name, atom_from_quoted, error_with, forbidden_error,
-    invalid_character, keyword_without_space, syntax, unsupported,
+    Opened, atom_from_bytes, atom_from_identifier, atom_from_name, atom_from_quoted, error_with,
+    forbidden_error, invalid_character, keyword_without_space, syntax, unsupported,
 };
 use operator::WORD_OPERATORS;
 
@@ -412,28 +412,12 @@ impl<'a> Scanner<'a> {
                     self.charlist(Quoting::Atom, line, column)?
                 };
                 match quoted {
-                    Kind::String(name) => match String::from_utf8(name) {
-                        Ok(name) => {
-                            atom_from_quoted(&name, line, column).map(|()| Kind::Atom(name))
-                        }
-                        Err(_) => unsupported("atom that is not UTF-8", line, column),
-                    },
+                    Kind::String(name) => atom_from_bytes(&name, line, column).map(Kind::Atom),
                     Kind::Charlist {
-                        codes,
+                        bytes,
                         parts,
                         heredoc: None,
-                    } if parts.is_empty() => {
-                        match codes
-                            .into_iter()
-                            .map(char::from_u32)
-                            .collect::<Option<String>>()
-                        {
-                            Some(name) => {
-                                atom_from_quoted(&name, line, column).map(|()| Kind::Atom(name))
-                            }
-                            None => unsupported("atom that is not text", line, column),
-                        }
-                    }
+                    } if parts.is_empty() => atom_from_bytes(&bytes, line, column).map(Kind::Atom),
                     Kind::Interpolated {
                         parts,
                         heredoc: None,

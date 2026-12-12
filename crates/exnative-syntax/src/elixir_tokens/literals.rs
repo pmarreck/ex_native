@@ -189,13 +189,12 @@ pub(super) fn literal(
             vec![Term::int(*indentation as i64), parts(items, nested)?],
         ),
         Kind::Charlist {
-            codes,
+            bytes,
             parts: items,
             heredoc: indentation,
         } => {
             let parts = if items.is_empty() {
-                let text: String = codes.iter().filter_map(|&c| char::from_u32(c)).collect();
-                Term::list(vec![Term::Binary(text.into_bytes())])
+                Term::list(vec![Term::Binary(bytes.clone())])
             } else {
                 parts(items, nested)?
             };

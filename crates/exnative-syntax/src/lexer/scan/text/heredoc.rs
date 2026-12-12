@@ -19,7 +19,7 @@ impl Scanner<'_> {
         column: usize,
     ) -> Result<Kind, ParseError> {
         let (text, parts, indentation) = self.heredoc_body(quote, false, true, line, column)?;
-        finish(quote, text, parts, Some(indentation), line, column)
+        Ok(finish(quote, text, parts, Some(indentation)))
     }
 
     /// The text and parts of a heredoc opened by three `quote` characters,

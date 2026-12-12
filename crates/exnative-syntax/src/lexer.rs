@@ -58,10 +58,11 @@ pub enum Kind {
         parts: Vec<Part>,
         heredoc: Option<usize>,
     },
-    /// Single-quoted text: the code points of its UTF-8 bytes, or its parts
-    /// when interpolated (`parts` is empty for a literal).
+    /// Single-quoted text: its bytes, which the parser reads as UTF-8 as
+    /// Elixir's does (`build_list_string/2`), or its parts when interpolated
+    /// (`parts` is empty for a literal).
     Charlist {
-        codes: Vec<u32>,
+        bytes: Vec<u8>,
         parts: Vec<Part>,
         heredoc: Option<usize>,
     },

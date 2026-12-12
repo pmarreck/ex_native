@@ -273,9 +273,7 @@ fn build(tokens: &[Token], source: &Source) -> Result<Vec<Term>, ParseError> {
                 let quote = source.char_at(token.start).unwrap_or('"');
                 let name = match &token.kind {
                     Kind::String(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-                    Kind::Charlist { codes, .. } => {
-                        codes.iter().filter_map(|&c| char::from_u32(c)).collect()
-                    }
+                    Kind::Charlist { bytes, .. } => String::from_utf8_lossy(bytes).into_owned(),
                     _ => {
                         return Err(ParseError::Unsupported(format!(
                             "an interpolated call name at {}:{}",

@@ -3,7 +3,7 @@
 //! stay as written: an escaped closing delimiter loses its backslash and every
 //! other escape is kept. Lowercase sigils interpolate; delimiters do not nest.
 
-use super::{Opened, Scanner, error_with, syntax, unsupported};
+use super::{Opened, Scanner, atom_from_quoted, error_with, syntax, unsupported};
 use crate::lexer::{Kind, Part, messages, warnings};
 use crate::parse::ParseError;
 
@@ -52,6 +52,7 @@ impl Scanner<'_> {
             let (text, parts, indent) =
                 self.heredoc_body(quote, true, interpolate, open_line, open_column)?;
             let parts = contents(text.into_bytes(), parts);
+            sigil_atom(&name, line, column)?;
             let modifiers = self.modifiers();
             let delimiter = quote.to_string().repeat(3);
             return Ok(Kind::Sigil {
@@ -146,6 +147,7 @@ impl Scanner<'_> {
             }
         }
         let parts = contents(text.into_bytes(), parts);
+        sigil_atom(&name, line, column)?;
         let modifiers = self.modifiers();
         let delimiter = open.unwrap().to_string();
         Ok(Kind::Sigil {
@@ -168,6 +170,16 @@ impl Scanner<'_> {
 }
 
 /// The parts inside the sigil's `<<>>`: always at least the text.
+/// The limit on the atom `sigil_NAME` names (`add_sigil_token/12`), which
+/// Elixir checks for a name of more than one letter once the contents are
+/// read, before the modifiers, and reports at the `~`.
+fn sigil_atom(name: &str, line: usize, column: usize) -> Result<(), ParseError> {
+    match name.len() > 1 {
+        true => atom_from_quoted(&format!("sigil_{name}"), line, column),
+        false => Ok(()),
+    }
+}
+
 fn contents(text: Vec<u8>, mut parts: Vec<Part>) -> Vec<Part> {
     // Empty contents are one empty segment, as in Elixir.
     if parts.is_empty() {

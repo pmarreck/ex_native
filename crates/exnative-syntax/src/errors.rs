@@ -111,9 +111,90 @@ pub fn elixir_position(reason: &Term) -> Option<Position> {
     Some((field("line")?, field("column")))
 }
 
+/// The message of the `UnicodeConversionError` that Elixir raises
+/// converting `bytes`, which are not UTF-8, with
+/// `elixir_utils:characters_to_list/1`, for a quoted atom or a charlist.
+/// From the first byte where they stop being UTF-8, on which Erlang and
+/// Rust agree, the rest is `incomplete` when it ends the input inside a
+/// sequence whose lead byte (0xC0 to 0xF7) the bytes after it so far
+/// continue, as Erlang's `unicode` module judges, even where no complete
+/// sequence could be valid, and `invalid` otherwise. It is printed as
+/// `inspect/1` prints a binary: its bytes in decimal, at most 200 of them.
+pub(crate) fn unicode_conversion_message(bytes: &[u8]) -> String {
+    let at = std::str::from_utf8(bytes).map_or_else(|error| error.valid_up_to(), |_| bytes.len());
+    let rest = &bytes[at..];
+    let needed = match rest.first() {
+        Some(0xC0..=0xDF) => 1,
+        Some(0xE0..=0xEF) => 2,
+        Some(0xF0..=0xF7) => 3,
+        _ => 0,
+    };
+    let incomplete =
+        needed > 0 && rest.len() <= needed && rest[1..].iter().all(|byte| byte & 0xC0 == 0x80);
+    let kind = if incomplete { "incomplete" } else { "invalid" };
+    let mut shown: Vec<String> = rest.iter().take(200).map(u8::to_string).collect();
+    if rest.len() > 200 {
+        shown.push("...".to_owned());
+    }
+    format!("{kind} encoding starting at <<{}>>", shown.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_an_invalid_encoding_as_erlang_and_elixir_do() {
+        // Each as :unicode.characters_to_list/1 classified it, measured over
+        // every input of one and two bytes and the edges of three and four.
+        let cases: [(&[u8], &str); 13] = [
+            (&[0xFF], "invalid encoding starting at <<255>>"),
+            (&[0x80], "invalid encoding starting at <<128>>"),
+            (
+                &[0x41, 0xFF, 0x42],
+                "invalid encoding starting at <<255, 66>>",
+            ),
+            (&[0xC0], "incomplete encoding starting at <<192>>"),
+            (&[0xC0, 0x80], "invalid encoding starting at <<192, 128>>"),
+            (
+                &[0xE0, 0x80],
+                "incomplete encoding starting at <<224, 128>>",
+            ),
+            (
+                &[0xE0, 0x80, 0x80],
+                "invalid encoding starting at <<224, 128, 128>>",
+            ),
+            (
+                &[0xED, 0xA0, 0x80],
+                "invalid encoding starting at <<237, 160, 128>>",
+            ),
+            (
+                &[0x61, 0xE2, 0x82],
+                "incomplete encoding starting at <<226, 130>>",
+            ),
+            (
+                &[0xE2, 0x82, 0x41],
+                "invalid encoding starting at <<226, 130, 65>>",
+            ),
+            (
+                &[0xF4, 0x90, 0x80],
+                "incomplete encoding starting at <<244, 144, 128>>",
+            ),
+            (
+                &[0xF4, 0x90, 0x80, 0x80],
+                "invalid encoding starting at <<244, 144, 128, 128>>",
+            ),
+            (&[0xF8], "invalid encoding starting at <<248>>"),
+        ];
+        for (bytes, message) in cases {
+            assert_eq!(unicode_conversion_message(bytes), message, "{bytes:?}");
+        }
+        // inspect/1 prints 200 bytes of a binary, then `...`.
+        let all = format!("<<{}>>", vec!["255"; 200].join(", "));
+        assert!(unicode_conversion_message(&[0xFF; 200]).ends_with(&all));
+        let cut = format!("<<{}, ...>>", vec!["255"; 200].join(", "));
+        assert!(unicode_conversion_message(&[0xFF; 201]).ends_with(&cut));
+    }
 
     fn reason(meta: Vec<(&str, Term)>) -> Term {
         Term::tuple(vec![

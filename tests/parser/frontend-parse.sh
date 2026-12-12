@@ -6,11 +6,12 @@
 #   parse steps (those of Code.string_to_quoted/2) in each option set, and
 #   declines source the parser does not handle;
 # - `exn check` reports a single file's parse warnings and syntax errors as
-#   Elixir words and places them, and reports as unsupported an atom this
-#   parser declines (one whose escapes are not UTF-8, which Elixir rejects
-#   with its own message), which shows that the compiler's parser, not
-#   Elixir's, parsed it; when the parser handles that atom as Elixir does,
-#   this case needs another such input;
+#   Elixir words and places them, and parses with the compiler's own
+#   parser: it names itself to the frontend in EXN_PARSER (a spy elixir,
+#   which EXN_ELIXIR names, records the name it is given), and the
+#   frontend parses with the program named there (a spy parser records
+#   each parse it runs: the file once, and the frontend's other files),
+#   which needs no input the parser declines, since it is to decline none;
 # - the frontend run on its own parses with the program EXN_PARSER names;
 # - a captured compile parses a file once, with the compiler's parser: the
 #   macro evidence of its module reads the default arguments that parse
@@ -88,10 +89,6 @@ for file <- files, {set, options, flags} <- sets do
   ours = :erlang.binary_to_term(File.read!("parsed.etf"))
 
   cond do
-    file == "encoding.ex" ->
-      match?({:unsupported, "atom that is not UTF-8" <> _, []}, ours) ||
-        raise "exn parsed did not decline #{file} (#{set}): #{inspect(ours)}"
-
     texts.(ours) == texts.(expected.(file, options)) ->
       :ok
 
@@ -133,7 +130,49 @@ expect_check rejected.ex 1 \
     'error[EXN-SOURCE]: invalid syntax found on rejected.ex:1:5:' \
     '    error: syntax error before: "2"'
 expect_check encoding.ex 1 \
-    "error[EXN-SOURCE]: unsupported source for ExNative's parser: atom that is not UTF-8 at 2:17"
+    'error[EXN-SOURCE]: invalid syntax found on encoding.ex:2:17:' \
+    '    error: invalid encoding in atom: invalid encoding starting at <<255>>'
+
+# exn check parses with the compiler's own parser. It names itself to the
+# frontend in EXN_PARSER, which a spy elixir (EXN_ELIXIR) records, or
+# "(unset)" without one; and the frontend parses with the program
+# EXN_PARSER names, which a spy parser records: the file once, with token
+# metadata as a single file parses, and the other files it compiles with
+# columns alone.
+# shellcheck disable=SC2016 # the spies' own variables stay unexpanded
+printf '#!%s\nprintf "%%s\\n" "${EXN_PARSER-(unset)}" >> %q\nexec %q "$@"\n' \
+    "$BASH" "$work/elixir.log" "$(command -v elixir)" > spy-elixir
+printf '#!%s\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$BASH" "$work/parser.log" "$exn" > spy-parser
+chmod +x spy-elixir spy-parser
+# Whether every frontend the log records was given the compiler itself.
+names_compiler() {
+    local name names=0
+    while IFS= read -r name; do
+        [[ $name -ef $exn ]] || return 1
+        names=$((names + 1))
+    done < "$1"
+    ((names > 0))
+}
+# The control: an elixir started without EXN_PARSER is told apart.
+env -u EXN_PARSER "$work/spy-elixir" -e ':ok' > /dev/null || fail 'the spy elixir did not run'
+if names_compiler elixir.log; then
+    fail "the spy elixir's control: a frontend without EXN_PARSER passed for one given the compiler"
+fi
+: > elixir.log
+env -u EXN_PARSER EXN_ELIXIR="$work/spy-elixir" HOME="$work" bash "$limit" "$helpers" 60 5m \
+    "$exn" check --native warned.ex > elixir-spied.out 2>&1 ||
+    { cat elixir-spied.out >&2; fail 'exn check warned.ex failed under the spy elixir'; }
+names_compiler elixir.log ||
+    { cat elixir.log >&2; fail 'exn check did not give its frontend itself in EXN_PARSER'; }
+EXN_PARSER="$work/spy-parser" HOME="$work" limited "$exn" check --native warned.ex > parser-spied.out 2>&1 ||
+    { cat parser-spied.out >&2; fail 'exn check warned.ex failed under the spy parser'; }
+cmp -s warned.ex.out parser-spied.out ||
+    { diff warned.ex.out parser-spied.out >&2; fail 'exn check warned.ex reported otherwise through the spy parser'; }
+if [[ $(grep -c -- --token-metadata parser.log) != 1 ]] ||
+    grep -Evq '^parsed --columns( --token-metadata)? [^ ]+\.ex [^ ]+\.etf$' parser.log; then
+    cat parser.log >&2
+    fail 'the frontend of exn check did not parse warned.ex once, and its other files, with the program EXN_PARSER names'
+fi
 
 # The frontend on its own: EXN_PARSER names the parser, and without it the
 # frontend parses with Elixir's.
@@ -191,4 +230,4 @@ EXN_PARSER="$exn" limited elixir -r "$frontend/capture.exs" evidence.exs > evide
 grep -Fxq 'the macro evidence reads the parse'"'"'s defaults and reports no warning again' evidence.out ||
     fail "macro evidence: $(cat evidence.out)"
 
-printf 'the frontend parses with the compiler'"'"'s parser: Elixir'"'"'s trees, warnings and errors, and unsupported source declined\n'
+printf 'the frontend parses with the compiler'"'"'s parser: Elixir'"'"'s trees, warnings and errors, through exn check too\n'

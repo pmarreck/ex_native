@@ -12,7 +12,7 @@
 
 use super::Failure;
 use super::terms::{keyfind, small};
-use crate::errors::{Message, SyntaxError};
+use crate::errors::{Message, SyntaxError, unicode_conversion_message};
 use crate::term::Term;
 
 /// `return_error/3`: an error at a token's location.
@@ -105,21 +105,7 @@ pub(crate) const INVALID_DO_WITH_FN: &str = ". Anonymous functions are written a
 pub(crate) const INVALID_DO: &str = ". In case you wanted to write a \"do\" expression, you must either use do-blocks or separate the keyword argument with comma. For example, you should either write:\n\n    if some_condition? do\n      :this\n    else\n      :that\n    end\n\nor the equivalent construct:\n\n    if(some_condition?, do: :this, else: :that)\n\nwhere \"some_condition?\" is the first argument and the second argument is a keyword list.\n\nYou may see this error if you forget a trailing comma before the \"do\" in a \"do\" block";
 
 /// The message of the `UnicodeConversionError` `build_list_string/2`
-/// catches for a charlist that is not valid UTF-8: the bytes from the
-/// first invalid one, or of an incomplete last character, as Elixir
-/// inspects a binary (at most 50 of them).
+/// catches for a charlist that is not valid UTF-8.
 pub(super) fn invalid_encoding(bytes: &[u8]) -> Message {
-    let (kind, rest) = match std::str::from_utf8(bytes) {
-        Ok(_) => ("invalid", &bytes[bytes.len()..]),
-        Err(error) => match error.error_len() {
-            Some(_) => ("invalid", &bytes[error.valid_up_to()..]),
-            None => ("incomplete", &bytes[error.valid_up_to()..]),
-        },
-    };
-    let shown: Vec<String> = rest.iter().take(50).map(|b| b.to_string()).collect();
-    let more = if rest.len() > 50 { ", ..." } else { "" };
-    Message::Text(format!(
-        "{kind} encoding starting at <<{}{more}>>",
-        shown.join(", ")
-    ))
+    Message::Text(unicode_conversion_message(bytes))
 }
