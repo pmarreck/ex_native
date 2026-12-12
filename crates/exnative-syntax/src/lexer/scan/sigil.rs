@@ -63,8 +63,10 @@ impl Scanner<'_> {
                 indentation: Some(indent),
             });
         }
-        let open = self.advance();
-        let close = match open {
+        // Elixir rejects a delimiter before it reads any text, so a
+        // character it forbids in text (a CR before no LF) is no line break
+        // in a string here, as passing over it would report.
+        let close = match self.peek(0) {
             Some('(') => ')',
             Some('[') => ']',
             Some('{') => '}',
@@ -83,6 +85,7 @@ impl Scanner<'_> {
             }
             None => return syntax("an invalid sigil delimiter", line, column),
         };
+        let open = self.advance();
         // Elixir names a sigil by `~`, the first letter of its name and
         // its opening delimiter.
         let opened = Opened::new(

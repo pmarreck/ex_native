@@ -149,6 +149,27 @@ it.
    with a map of its own, and branches earlier clauses leave no input
    for). The check fails on an unrun line the list does not name and on
    a named line that runs.
+   The enumeration joins whole tokens and ends every input with a
+   newline, so it never ended an input right after a token or held a
+   character that makes none. Comparing every input of one and two
+   characters, alone and after a few prefixes (2026-12-12), found three
+   disagreements, and every input of three characters three more. A `?`
+   that ends the input was reported unsupported, where Elixir reports an
+   unexpected token. A keyword's `:` that ends it made a keyword, where
+   Elixir needs whitespace after the `:` and rejects it alone. A
+   delimiter left open before a comment that ends the input was missing
+   after the comment, where Elixir's column stays at its `#`; after a dot
+   and a comment, Elixir's column goes back to 1 (`tokenize_dot/6`); and
+   after the name of an incomplete sigil, which Elixir drops, the input
+   ended at the `~` rather than after the name. A carriage return after a
+   sigil's name was a line break in a string, where Elixir rejects it as
+   the delimiter before reading any text. All six now agree, and the
+   character runs (`tests/parser/characters.lua`) hold them: every input
+   of one, two and three characters of printable ASCII, tab, newline and
+   carriage return (one character also after a few prefixes), each
+   ending where its characters end and with a newline after them,
+   1,902,768 inputs, which `parserEnumeration` compares in each option
+   set with every rejection placed and worded and every tree Elixir's.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still

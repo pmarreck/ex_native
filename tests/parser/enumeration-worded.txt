@@ -61,3 +61,12 @@ derived2 plain 27014
 derived3 tokens 26892
 derived3 columns 26892
 derived3 plain 26892
+chars1 tokens 639
+chars1 columns 639
+chars1 plain 639
+chars2 tokens 9635
+chars2 columns 9635
+chars2 plain 9635
+chars3 tokens 1162478
+chars3 columns 1162478
+chars3 plain 1162478

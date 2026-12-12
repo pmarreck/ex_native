@@ -9,14 +9,14 @@ use crate::errors::{Message, SyntaxError};
 use crate::parse::ParseError;
 use crate::term::{Integer, Term};
 
-fn error(source: &str) -> SyntaxError {
+pub(super) fn error(source: &str) -> SyntaxError {
     match tokenize(source) {
         Err(ParseError::Syntax(error)) => error,
         other => panic!("no syntax error for {source:?}: {other:?}"),
     }
 }
 
-fn field(error: &SyntaxError, name: &str) -> usize {
+pub(super) fn field(error: &SyntaxError, name: &str) -> usize {
     error
         .meta
         .iter()
@@ -28,7 +28,7 @@ fn field(error: &SyntaxError, name: &str) -> usize {
 }
 
 /// The error's line, column, message and token.
-fn described(source: &str) -> (usize, usize, String, String) {
+pub(super) fn described(source: &str) -> (usize, usize, String, String) {
     let error = error(source);
     let Message::Text(message) = &error.message else {
         panic!("a message in two parts for {source:?}");

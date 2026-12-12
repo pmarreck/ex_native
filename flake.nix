@@ -8337,8 +8337,34 @@
           rm -f "$TMPDIR/$run.bundle"
         done
       '';
-      # The parser on every enumerated and derived input, in both option
-      # sets: a tree other than Elixir's, a tree where Elixir reports an
+      # The character runs (tests/parser/characters.lua): every input of one,
+      # two and three characters of printable ASCII, tab, newline and
+      # carriage return (one character also after a few prefixes), each
+      # ending where its characters end and with a newline after them, which
+      # the enumeration, ending every input with a newline after whole
+      # tokens, leaves out. They are recorded apart from the enumeration.
+      parserCharacterRuns = [ "chars1" "chars2" "chars3" ];
+      # Writes character run "$1" to the bundle $TMPDIR/$1.bundle.
+      parserCharacterGenerate = ''
+        characters() {
+          luajit ${./tests/parser/characters.lua} "$1" "$TMPDIR/$1.bundle"
+        }
+        characterRuns=( ${pkgs.lib.concatMapStringsSep " " pkgs.lib.escapeShellArg parserCharacterRuns} )
+      '';
+      parserCharacterOracle = pkgs.runCommand "exnative-parser-character-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.luajit ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        ${parserCharacterGenerate}
+        for run in "''${characterRuns[@]}"; do
+          characters "$run"
+          elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run.bundle"
+          rm -f "$TMPDIR/$run.bundle"
+        done
+      '';
+      # The parser on every enumerated, derived and character input, in both
+      # option sets: a tree other than Elixir's, a tree where Elixir reports an
       # error, a file Elixir parses that the parser reports as unsupported, or
       # a crash fails, and so do fewer inputs rejected at Elixir's line and
       # column than tests/parser/enumeration-placed.txt records for the run,
@@ -8349,16 +8375,17 @@
       # other than Elixir's. Each file must name every run in each of the
       # three option sets and nothing else.
       parserEnumeration = pkgs.runCommand "exnative-parser-enumeration" {
-        nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
+        nativeBuildInputs = [ parserSyntax elixir beam.erlang pkgs.luajit ];
         LANG = "C.UTF-8";
       } ''
         ${parserEnumerationGenerate}
         ${parserDerivedGenerate}
+        ${parserCharacterGenerate}
         floors=${./tests/parser/enumeration-placed.txt}
         accepted=${./tests/parser/enumeration-accepted.txt}
         worded=${./tests/parser/enumeration-worded.txt}
         for file in "$floors" "$accepted" "$worded"; do
-          if test "$(grep -c . "$file")" != "$((3 * (''${#runs[@]} + ''${#derived[@]})))"; then
+          if test "$(grep -c . "$file")" != "$((3 * (''${#runs[@]} + ''${#derived[@]} + ''${#characterRuns[@]})))"; then
             echo "parser enumeration: $file must hold one floor per run and option set" >&2
             exit 1
           fi
@@ -8393,6 +8420,10 @@
           read -r -a args <<< "$spec"
           derive "''${args[@]}"
           compare "''${args[0]}" ${parserDerivedOracle}
+        done
+        for run in "''${characterRuns[@]}"; do
+          characters "$run"
+          compare "$run" ${parserCharacterOracle}
         done
       '';
       # Every production of Elixir's grammar is reached by an input Elixir

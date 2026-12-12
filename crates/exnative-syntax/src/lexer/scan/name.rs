@@ -59,12 +59,14 @@ impl Scanner<'_> {
         }
     }
 
-    /// Whether `:` and whitespace follow, making the previous word a keyword key.
+    /// Whether `:` and whitespace follow, making the previous word a keyword
+    /// key. The end of the input is not whitespace: Elixir reads `a:` there
+    /// as `a` and a `:` it rejects.
     pub(super) fn keyword_colon(&mut self) -> bool {
         if self.peek(0) == Some(':')
             && self
                 .peek(1)
-                .is_none_or(|c| c == ' ' || c == '\n' || c == '\t' || c == '\r')
+                .is_some_and(|c| c == ' ' || c == '\n' || c == '\t' || c == '\r')
         {
             self.advance();
             return true;

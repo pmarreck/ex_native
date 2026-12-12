@@ -4,7 +4,9 @@
 //! byte, which above 0x7F is not a character; a charlist holds the code points
 //! of its bytes read as UTF-8, which they must be.
 
-use super::{Opened, Scanner, atom_from_bytes, atom_from_name, error_with, syntax, unsupported};
+use super::{
+    Opened, Scanner, atom_from_bytes, atom_from_name, error_with, syntax, unexpected_token,
+};
 use crate::lexer::grapheme::cluster_len;
 use crate::lexer::{Delimiters, Kind, Part, Token, after_comment, invalid_do, push};
 use crate::lexer::{messages, warnings};
@@ -318,7 +320,7 @@ impl Scanner<'_> {
     /// character after the backslash, mapped as
     /// `elixir_interpolation:unescape_map/1` maps it. There are no `\x` or
     /// `\u` escapes here: `?\x41` is `?x` before `41`. A `?\` that ends the
-    /// source is the backslash.
+    /// source is the backslash, and a `?` that ends it an unexpected token.
     pub(super) fn character(&mut self, line: usize, column: usize) -> Result<Kind, ParseError> {
         self.advance();
         let code = match (self.peek(0), self.peek(1)) {
@@ -347,7 +349,7 @@ impl Scanner<'_> {
                 }
                 c
             }
-            (None, _) => return unsupported("character literal", line, column),
+            (None, _) => return unexpected_token('?', line, column),
         };
         Ok(Kind::Integer(i64::from(u32::from(code)).into()))
     }

@@ -297,6 +297,9 @@ pub(crate) fn after_comment(tokens: &mut [Token]) {
 }
 
 #[cfg(test)]
+mod end_of_input_tests;
+
+#[cfg(test)]
 mod limits_tests;
 
 #[cfg(test)]

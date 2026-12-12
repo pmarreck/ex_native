@@ -154,8 +154,9 @@ impl<'a> Scanner<'a> {
                     space_before = true;
                 }
                 // Elixir does not advance the column through a comment: the
-                // newline after one is positioned at its `#`, and so is a
-                // forbidden character in it.
+                // newline after one is positioned at its `#`, and so are a
+                // forbidden character in it and the end of the input after
+                // it, where a delimiter left open is missing.
                 Some('#') => {
                     self.comment = true;
                     let (hash_line, hash_column) = (self.line, self.column);
@@ -193,6 +194,7 @@ impl<'a> Scanner<'a> {
         }
         let (line, mut column) = (self.line, self.column);
         let start = self.position;
+        let after_dot = self.after_dot;
         // Elixir reads text left to right and stops at a forbidden
         // character, before any later error in the same text (no closing
         // delimiter, an invalid escape).
@@ -214,8 +216,15 @@ impl<'a> Scanner<'a> {
         ) {
             self.after_dot = kind == Kind::Dot;
         }
-        if let (Kind::Separator { .. }, Some(at)) = (&kind, comment_column.or(crlf_column)) {
-            column = at;
+        match (&kind, comment_column.or(crlf_column)) {
+            // After a dot Elixir reads a comment and goes on at column 1
+            // (tokenize_dot/6), where the input may end.
+            (Kind::Eof, Some(_)) if after_dot && comment_column.is_some() => column = 1,
+            (Kind::Separator { .. } | Kind::Eof, Some(at)) => column = at,
+            // The input ends where reading stopped, after the name of an
+            // incomplete sigil, which Elixir drops.
+            (Kind::Eof, None) => column = self.column,
+            _ => {}
         }
         let text = &self.chars[start..self.position];
         let string_like = matches!(
