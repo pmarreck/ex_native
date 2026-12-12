@@ -109,22 +109,37 @@ its dependencies, which run Elixir at compile time.
    `_build/`; Erlang dependencies carry Erlang's debug info and are left
    to the Erlang frontend. A project that fails to compile, as two of the
    scheduler's fixtures do on purpose, records only that it failed.
-   The Phoenix acceptance application is left out, because Elixir's own
-   expansion of it differs from run to run. Recorded twice in the sandbox,
-   4 of its 970 modules differed. In three template modules,
-   `__mix_recompile__?/0`, which `Phoenix.Template`'s `embed_templates`
-   defines, compares an MD5 hash of the absolute paths of the templates,
-   so it changes with where the application is built. In
-   `Postgrex.ErrorCode`, the 255 clauses of `name_to_code/1` came in
-   another order: they are defined by iterating the map
-   `Enum.group_by/2` returns, keyed by atoms, and a map's atom keys
-   iterate in the order the atoms were created (a map of two atoms lists
-   the one created first first, whatever their names), which a parallel
-   build does not fix. Recording it needs a build path that stays the
-   same and a fixed order of atom creation, as `tests/scheduler/atoms.exs`
-   gives the scheduler's oracle by creating a project's atoms first, in
-   order, or a comparison that accepts the clause orders Elixir itself
-   produces, named for each definition.
+   The Phoenix acceptance application joined them on 2026-12-12, once
+   Elixir's expansion of it recorded the same in every run. Recorded
+   twice in the sandbox before that, 4 of its 970 modules differed:
+   - In three template modules, `__mix_recompile__?/0`, which
+     `Phoenix.Template`'s `embed_templates` defines, compares an MD5 hash
+     of the absolute paths of the templates, so it changes with where the
+     application is built. Every project now builds under
+     `$TMPDIR/expander-projects/NAME`, the same path in every sandbox.
+   - In `Postgrex.ErrorCode`, the clauses of `name_to_code/1` came in
+     another order. They are defined by iterating the map
+     `Enum.group_by/2` returns, keyed by the error names as atoms, and on
+     the pinned OTP a map's atom keys, in a small map or a large one,
+     iterate in the order the atoms were created. Creating a project's
+     atoms first, in order, as `tests/scheduler/atoms.exs` does for the
+     scheduler's oracle, is not enough: 8 of the 257 names (`warning`,
+     `internal_error` and others) exist before anything runs, created as
+     the VM starts, in five different orders over 12 starts. The
+     recordings therefore put the clauses of a definition that runs the
+     same in any clause order in the order of their arguments: one whose
+     clauses all match literal arguments alone, without guards, and
+     never the same ones, so that any call matches at most one clause.
+     Any other definition keeps Elixir's order, which may change what
+     runs; controls run by the check show that a guard, a variable or a
+     repeated literal keeps it, and mutants that never or always reorder
+     fail them. Our expander will be compared in the same canonical form.
+   Each project still builds twice, the second build creating the first
+   one's atoms first, so that a macro iterating a map of atoms the
+   project itself creates defines its clauses in one order. After the
+   change the check's second recording and six rebuilds of the
+   recordings were each the same as the first; before it, the third
+   rebuild already differed.
 2. **Special forms and definitions.** An expander in Rust over our
    parser's trees: the special forms, variable versions and hygiene, the
    lexical environment (aliases, imports, requires), and collecting each

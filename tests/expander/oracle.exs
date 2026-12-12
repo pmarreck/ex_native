@@ -9,7 +9,8 @@
 #
 #   elixir oracle.exs program FRONTEND ROOT PROGRAM OUT
 #   elixir oracle.exs stdlib FRONTEND OUT
-#   elixir oracle.exs project FRONTEND PROJECT OUT
+#   elixir oracle.exs project FRONTEND PROJECT OUT ATOMS
+#   elixir oracle.exs atoms BUILD OUT
 #   elixir oracle.exs summary DIR
 #
 # FRONTEND is the packaged frontend the compiler runs (the flake's
@@ -29,8 +30,20 @@
 # the project's and its dependencies', with PROJECT's directory in each
 # path made empty and the build path's `_build/`. A project that fails to
 # compile records nothing, and OUT.status says `error`, or `ok` when it
-# compiles. Each fails when a recording still holds the path of the
-# frontend, of what it compiles or of its working directory. Run without
+# compiles. ATOMS is a file the atoms mode wrote from a first build of the
+# same project, whose atoms the build creates first, in that order, or
+# `-`: a map orders its atom keys by when each atom was created, and a
+# parallel build creates them in whatever order its workers reach them, so
+# a macro that defines clauses by iterating such a map (Postgrex's
+# `ErrorCode.name_to_code/1` iterates `Enum.group_by/2`'s result) defines
+# them in another order from one build to the next unless the atoms exist
+# first (tests/scheduler/atoms.exs, whose collection the atoms mode
+# repeats, says the same for the scheduler's oracle). With atoms, it writes
+# to OUT every atom the beams under BUILD hold, sorted, or none when BUILD
+# holds no beam. Every recording puts the clauses of a definition that
+# runs the same in any clause order in one order (ExpansionOracle.canonical
+# says which and why). Each fails when a recording still holds the path of
+# the frontend, of what it compiles or of its working directory. Run without
 # the compiler, the frontend parses with Elixir's parser, so the
 # recordings depend on the frontend and the sources, not on ExNative's
 # parser. With summary, it prints how many modules and definitions the
@@ -53,7 +66,7 @@ defmodule ExpansionOracle do
   end
 
   def write(out, absent) do
-    frames = Enum.sort(:ets.tab2list(__MODULE__))
+    frames = for {module, payload} <- Enum.sort(:ets.tab2list(__MODULE__)), do: {module, canonical(payload)}
     binary = :erlang.term_to_binary(frames, [:deterministic])
 
     for path <- absent, :binary.match(binary, path) != :nomatch do
@@ -62,6 +75,37 @@ defmodule ExpansionOracle do
 
     File.write!(out, binary)
   end
+
+  # The payload with the clauses of each definition that runs the same in
+  # any clause order put in the order of their arguments: a definition
+  # whose clauses all match literal arguments alone (atoms, numbers,
+  # binaries), without guards, and never the same ones, so that any call
+  # matches at most one clause. A macro may define such clauses by
+  # iterating a map whose atom keys the VM created as it started, in an
+  # order that differs from one start to the next and that no order of
+  # creating atoms afterwards can fix (Postgrex.ErrorCode.name_to_code/1,
+  # whose 257 names include eight the VM already holds, such as :warning
+  # and :internal_error). Any other definition keeps its clauses in
+  # Elixir's order, which may change what runs.
+  def canonical({:elixir_v1, %{definitions: definitions} = info, specs}) do
+    {:elixir_v1, %{info | definitions: Enum.map(definitions, &disjoint_order/1)}, specs}
+  end
+
+  def canonical(payload), do: payload
+
+  defp disjoint_order({name, kind, meta, clauses} = definition) do
+    patterns =
+      for {_meta, args, [], _body} <- clauses, Enum.all?(args, &literal?/1), do: args
+
+    if length(clauses) > 1 and length(patterns) == length(clauses) and
+         length(Enum.uniq(patterns)) == length(patterns) do
+      {name, kind, meta, Enum.sort_by(clauses, fn {_meta, args, _guards, _body} -> args end)}
+    else
+      definition
+    end
+  end
+
+  defp literal?(term), do: is_atom(term) or is_number(term) or is_binary(term)
 
   # Replaces the prefix in every binary of term.
   def relative(term, prefix, replacement) when is_binary(term) do
@@ -123,7 +167,12 @@ case System.argv() do
 
     ExpansionOracle.write(out, [directory, File.cwd!()])
 
-  ["project", frontend, project, out] ->
+  ["project", frontend, project, out, atoms] ->
+    # First, before the frontend or Mix creates any.
+    if atoms != "-" do
+      atoms |> File.read!() |> :erlang.binary_to_term() |> Enum.each(&String.to_atom/1)
+    end
+
     Code.require_file("project.exs", frontend)
     ExNative.Frontend.ParallelCompiler.install()
     project = Path.expand(project)
@@ -165,6 +214,16 @@ case System.argv() do
     else
       File.write!(out <> ".status", "error\n")
     end
+
+  ["atoms", build, out] ->
+    atoms =
+      for beam <- Path.wildcard(Path.join(build, "**/*.beam")),
+          {:ok, {_, [atoms: atoms]}} = :beam_lib.chunks(String.to_charlist(beam), [:atoms]),
+          {_, atom} <- atoms,
+          uniq: true,
+          do: Atom.to_string(atom)
+
+    File.write!(out, :erlang.term_to_binary(Enum.sort(atoms)))
 
   ["summary", dir] ->
     recordings = dir |> Path.join("**/*.etf") |> Path.wildcard()

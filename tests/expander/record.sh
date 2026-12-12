@@ -8,7 +8,14 @@
 # ExNative's own standard library into OUT/stdlib.etf; and for each Mix
 # project directory PROJECT, built from a writable copy into a build
 # path, home and Mix home of its own, into OUT/projects/NAME.etf, NAME the
-# directory's name, with OUT/projects/NAME.etf.status. JOBS run at a
+# directory's name, with OUT/projects/NAME.etf.status. Each project builds
+# twice: first to collect its beams' atoms, then from a new copy that
+# creates those atoms first, in order, which is the build recorded
+# (oracle.exs says why). Both build under $TMPDIR/expander-projects/NAME,
+# a path that is the same in every sandbox: a template module of Phoenix
+# compares a hash of its templates' absolute paths in
+# __mix_recompile__?/0, so the recording depends on where the project
+# builds. JOBS run at a
 # time. OUT/programs.txt lists the programs. A program the frontend cannot
 # compile fails the run; a project that fails to compile records its
 # status, as the scheduler's own fixtures do on purpose.
@@ -48,19 +55,31 @@ one() {
     local oracle=$1 frontend=$2 tests=$3 out=$4 program=$5
     record "$oracle" program "$frontend" "$tests" "$program" "$out/programs/${program//\//_}.etf"
 }
-# Builds a copy of the project in a directory of its own, whose paths no
-# recording may hold.
+# Builds the project twice in a directory of its own, whose paths no
+# recording may hold: the first build's beams give the atoms that the
+# second, recorded, creates first.
 project() {
     local oracle=$1 frontend=$2 out=$3 source=$4
     local name work status=0
     name=$(basename "$source")
-    work=$(mktemp -d)
-    mkdir "$work/src"
-    cp -R -- "$source" "$work/src/$name"
-    chmod -R u+w -- "$work/src/$name"
-    (cd "$work" && MIX_BUILD_PATH="$work/build" HOME="$work/home" MIX_HOME="$work/mix-home" \
-        elixir "$oracle" project "$frontend" "$work/src/$name" "$out/projects/$name.etf") \
-        > "$work/oracle.log" 2>&1 || status=$?
+    work=${TMPDIR:-/tmp}/expander-projects/$name
+    if [[ -e $work ]]; then
+        echo "$work exists; a project builds in a directory of its own" >&2
+        return 1
+    fi
+    mkdir -p "$work"
+    # copy, then build into $work/build: OUT and ATOMS as the oracle takes them.
+    build() {
+        rm -rf -- "${work:?}/src" "${work:?}/build" "${work:?}/home" "${work:?}/mix-home"
+        mkdir "$work/src"
+        cp -R -- "$source" "$work/src/$name"
+        chmod -R u+w -- "$work/src/$name"
+        (cd "$work" && MIX_BUILD_PATH="$work/build" HOME="$work/home" MIX_HOME="$work/mix-home" \
+            elixir "$oracle" project "$frontend" "$work/src/$name" "$1" "$2") > "$work/oracle.log" 2>&1
+    }
+    build "$work/first.etf" - &&
+        (cd "$work" && elixir "$oracle" atoms "$work/build" "$work/atoms") >> "$work/oracle.log" 2>&1 &&
+        build "$out/projects/$name.etf" "$work/atoms" || status=$?
     if ((status != 0)); then
         echo "expander oracle failed on the project $source" >&2
         tail -n 20 "$work/oracle.log" >&2
