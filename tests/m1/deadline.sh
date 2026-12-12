@@ -2,8 +2,9 @@
 # Hold the frontend at a FIFO and deliver the backstop signal after it starts.
 # The compiler worker must appear separately from the sleeping main thread.
 # Then end a waiting VM for lack of CPU, a busy loop at its backstop, and
-# let work that progresses slowly run past the idle limit, and give
-# progress-limit.sh (the third argument) the same controls.
+# let work that progresses slowly, or in a process that left the command's
+# tree, run past the idle limit, and give progress-limit.sh (the third
+# argument) the same controls.
 set -uo pipefail
 source "$1" || exit
 source_file=$2
@@ -214,6 +215,18 @@ check_orphan() (
 )
 check_orphan || exit
 
+# A process that has left the command's tree and keeps working is the
+# command's work, as every program wine starts is (wine forks twice to
+# start one): it keeps the command's process group, so its CPU counts, and
+# the idle limit does not end a command that only waits for it. Here the
+# command reads, through cat, a pipe that only the orphan holds open, while
+# the orphan does six fixed amounts of work a second apart: its CPU comes
+# within every idle limit, it runs at least 6 s however fast the host is,
+# and the instructions it retires do not depend on the host's speed.
+start=$SECONDS
+test_idle_limit=3 run 0 bash -c '(for piece in 1 2 3 4 5 6; do for ((n = 0; n < 200000; n++)); do :; done; sleep 1; done &) | cat' || exit
+((SECONDS - start >= 6)) || die 'the command that waited for its busy orphan ended early'
+
 # Fixed amounts of work a second apart: the command progresses however
 # slowly a busy host runs it, and runs past the idle limit.
 start=$SECONDS
@@ -242,3 +255,18 @@ bash "$limit" "$1" 3 5s bash -c 'while :; do :; done' 2> "$work/limit.err" || st
 ((status == 124)) && grep -Fxq 'backstop of 5s passed; processes the command started:' "$work/limit.err" &&
     ! grep -Fq 'no CPU for' "$work/limit.err" ||
     { cat "$work/limit.err" >&2; die "progress-limit.sh did not end a busy command at its backstop (got $status)"; }
+
+# The same through progress-limit.sh, which the builds under wine run in:
+# a command that waits for a busy orphan runs on, and one whose orphan
+# waits too ends at the idle limit, with the orphan in the report.
+status=0
+start=$SECONDS
+bash "$limit" "$1" 3 60s bash -c '(for piece in 1 2 3 4 5 6; do for ((n = 0; n < 200000; n++)); do :; done; sleep 1; done &) | cat' \
+    2> "$work/limit.err" || status=$?
+((status == 0 && SECONDS - start >= 6)) ||
+    { cat "$work/limit.err" >&2; die "progress-limit.sh ended a command whose orphan kept working (got $status)"; }
+status=0
+bash "$limit" "$1" 3 60s bash -c '(bash -c "sleep 100; :" waiting-orphan &) | cat' 2> "$work/limit.err" || status=$?
+((status == 124)) && grep -Fxq 'no CPU for 3 s; processes the command started:' "$work/limit.err" &&
+    grep -Fq 'sleep 100; : waiting-orphan' "$work/limit.err" ||
+    { cat "$work/limit.err" >&2; die "progress-limit.sh did not end and report a command whose orphan waits (got $status)"; }

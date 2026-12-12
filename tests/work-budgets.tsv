@@ -1866,8 +1866,9 @@ comprehensions	instructions	2657286199	2657033568	elixir -r m6/collector-union.e
 comprehensions	frontend	59680660	59683014	exn check m6/collector-union.ex --native --entry NativeCollectorUnionEntry.unsupported/0 --diagnostics json
 comprehensions	instructions	7106874062	7107784461	exn check m6/collector-union.ex --native --entry NativeCollectorUnionEntry.unsupported/0 --diagnostics json
 comprehensions	backstop	120	-	ten times the longest command, 3 s: exn check m6/comprehensions.ex --native --entry NativeComprehensions.tagged_map/0 --diagnostics json
-deadline	instructions	19887814863	19887812533	bash -c for piece in 1 2 3 4 5 6; do for ((n = 0; n < 20...(86 bytes)
-deadline	backstop	120	-	ten times the longest command, 9 s: bash -c for piece in 1 2 3 4 5 6; do for ((n = 0; n < 20...(86 bytes)
+deadline	instructions	19907265882	19907265814	bash -c (for piece in 1 2 3 4 5 6; do for ((n = 0; n < 2...(96 bytes)
+deadline	instructions	19887811025	19887811811	bash -c for piece in 1 2 3 4 5 6; do for ((n = 0; n < 20...(86 bytes)
+deadline	backstop	120	-	ten times the longest command, 9 s: bash -c (for piece in 1 2 3 4 5 6; do for ((n = 0; n < 2...(96 bytes)
 erlang-native	instructions	21090347	25991307	env -i PATH=/unavailable exnative-application-0.0.0
 erlang-native	instructions	5772540003	5777926497	mix compile
 erlang-native	instructions	2461547689	2462028127	mix run --no-start --no-compile -e NativeOracle.main()

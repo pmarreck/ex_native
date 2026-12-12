@@ -117,24 +117,41 @@ eval "$deadline_duration"
 # shellcheck disable=SC2016
 deadline_wrapper='
 exec 3>&2 2>/dev/null
-# Fills started with every process descended from $1, reading /proc with
-# builtins only, so that it stays fast however many processes there are.
+# Fills started with every process descended from $1, then every other
+# process of the process group of the command with those descended from
+# it, reading /proc with builtins only, so that it stays fast however many
+# processes there are. A program wine starts leaves the tree at once (wine
+# forks twice) and keeps the group.
 descendants() {
-    local -A children=()
-    local entry stat ppid queue=("$1") pid child
+    local -A children=() listed=()
+    local entry stat ppid pgrp queue=("$1") pid child
+    local -a group=()
     started=()
     for entry in /proc/[0-9]*/stat; do
         read -r stat < "$entry" || continue
-        read -r _ ppid _ <<< "${stat##*) }"
-        children[$ppid]+=" ${entry//[^0-9]/}"
+        read -r _ ppid pgrp _ <<< "${stat##*) }"
+        pid=${entry//[^0-9]/}
+        children[$ppid]+=" $pid"
+        [[ $pgrp != "${command-}" ]] || group+=("$pid")
     done
     while ((${#queue[@]})); do
         pid=${queue[0]}
         queue=("${queue[@]:1}")
         for child in ${children[$pid]-}; do
+            [[ -z ${listed[$child]-} ]] || continue
+            listed[$child]=1
             started+=("$child")
             queue+=("$child")
         done
+        if ((${#queue[@]} == 0)); then
+            for pid in "${group[@]}"; do
+                [[ -z ${listed[$pid]-} ]] || continue
+                listed[$pid]=1
+                started+=("$pid")
+                queue+=("$pid")
+            done
+            group=()
+        fi
     done
 }
 read_task() {
@@ -149,17 +166,19 @@ read_task() {
     read -r wchan < "$1/wchan"
     wchan=${wchan:-unavailable}
 }
-# Sets ticks to the CPU time, in clock ticks, that process $1 and every
-# process descended from it have used, with the descendants that have ended
-# and been waited for, which their parents count. The kernel lists the
-# children of each thread, so this reads only the tree.
-tree_ticks() {
-    local queue=("$1") pid stat utime stime cutime cstime task
+# Adds to ticks the CPU time, in clock ticks, of each process in the
+# trees under the processes given that seen does not hold yet, with the
+# descendants that have ended and been waited for, which their parents
+# count. The kernel lists the children of each thread, so this reads only
+# the trees.
+walk_ticks() {
+    local queue=("$@") pid stat utime stime cutime cstime task
     local -a children
-    ticks=0
     while ((${#queue[@]})); do
         pid=${queue[0]}
         queue=("${queue[@]:1}")
+        [[ -z ${seen[$pid]-} ]] || continue
+        seen[$pid]=1
         read -r stat < "/proc/$pid/stat" || continue
         read -r _ _ _ _ _ _ _ _ _ _ _ utime stime cutime cstime _ <<< "${stat##*) }"
         ticks=$((ticks + utime + stime + cutime + cstime))
@@ -169,6 +188,39 @@ tree_ticks() {
             queue+=("${children[@]}")
         done
     done
+}
+# Sets ticks to the CPU time that the command, process $1, has used: its
+# tree, and the processes of its process group that have left the tree
+# with theirs. Wine forks twice to start each program, so every program a
+# command under wine starts leaves the tree at once and keeps the group.
+# Only when the walks show no CPU since the last count, $2, does a pass
+# over /proc look for more of the group, since a pass costs half a second
+# of CPU on a host of 3,400 processes; a process it finds stays a root of
+# the later walks while it stays in the group, and counts as progress
+# once, when it is found.
+outside=()
+tree_ticks() {
+    local -A seen=()
+    local entry stat pgrp pid
+    local -a kept=() found=()
+    for pid in "${outside[@]}"; do
+        read -r stat < "/proc/$pid/stat" || continue
+        read -r _ _ pgrp _ <<< "${stat##*) }"
+        [[ $pgrp != "$1" ]] || kept+=("$pid")
+    done
+    outside=("${kept[@]}")
+    ticks=0
+    walk_ticks "$1" "${outside[@]}"
+    [[ -n ${2-} && $ticks == "$2" ]] || return 0
+    for entry in /proc/[0-9]*/stat; do
+        read -r stat < "$entry" || continue
+        read -r _ _ pgrp _ <<< "${stat##*) }"
+        pid=${entry//[^0-9]/}
+        [[ $pgrp != "$1" || -n ${seen[$pid]-} ]] || found+=("$pid")
+    done
+    ((${#found[@]})) || return 0
+    outside+=("${found[@]}")
+    walk_ticks "${found[@]}"
 }
 snapshot() {
     local pid stat comm state ppid majflt utime stime task wchan birth command arg pressure
@@ -344,7 +396,7 @@ while :; do
         exit "$status"
     fi
     sleeper=
-    tree_ticks "$command"
+    tree_ticks "$command" "$last"
     if ((ticks != last)); then
         idle=0
         last=$ticks

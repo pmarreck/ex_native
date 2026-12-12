@@ -457,3 +457,33 @@ around a bwrap sandbox with its own PID namespace, where an 8-second
 busy loop under a 3-second idle limit finished, and an idle `sleep` was
 stopped after 3 s with a report naming its bwrap and sleep processes,
 leaving nothing running.
+
+It did not see the programs wine starts (2026-12-12). Preparing the push
+evidence of a verified commit, the Windows SDK check's build of an actor
+program under wine was stopped for "no CPU for 60 s" at load 115, with
+memory pressure near 30 percent, while its Rust compiled: the report
+named only `exn.exe`, reading a pipe. The same check had passed in the
+commit's verification an hour before. Wine forks twice to start a
+program, so `cargo.exe` and every `rustc.exe` it ran had left the
+command's tree for the nearest subreaper (the sandbox's first process),
+and the idle limit, which counted the CPU of the tree, saw none of
+theirs. A healthy build failed whenever the compiler worked for a minute
+without output reaching `exn.exe`, which a busy host makes likely. A run
+of `wine cmd /c ping` with the check's wine showed it: `cmd.exe` and
+`ping` had the subreaper as their parent and kept the command's process
+group and session.
+
+The command already has a process group of its own, which the stop
+kills, so the idle limit now counts the group's processes too: each
+second it walks the command's tree and the group's processes found
+outside it, and only when those used no CPU does it pass over `/proc`
+for more of the group, which costs about half a second of CPU on a host
+of 3,400 processes and little in a sandbox. A process it finds counts as
+progress once, when found, and the stop's report lists the group's
+processes with the tree. Two controls in
+[tests/m1/deadline.sh](../../tests/m1/deadline.sh) hold it, through
+`run` and through `progress-limit.sh`: a command that only waits for an
+orphan that does six fixed amounts of work a second apart runs past a
+3-second idle limit, which the earlier limit stopped after 4 s, and a command whose orphan waits too is
+stopped at the idle limit with the orphan in its report, which the
+earlier report left out.
