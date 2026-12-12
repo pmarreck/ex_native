@@ -8484,6 +8484,43 @@
         luajit ${./tests/parser/tokenizer-unrun.lua} "$TMPDIR/lines.tsv" \
           ${./tests/parser/tokenizer-unrun.txt} ${elixir.src}/lib/elixir/src > "$out"
       '';
+      # The macro expander's oracle (docs/plan_context/native-expander.md,
+      # stage 1): for every module the test programs define and every module
+      # of ExNative's own standard library, the debug info Elixir writes as
+      # the packaged frontend compiles it, which holds the module's
+      # definitions as Elixir expanded them (tests/expander/oracle.exs and
+      # record.sh). The frontend runs without the compiler and so parses with
+      # Elixir's parser: the recordings depend on the frontend and the
+      # programs, not on ExNative's parser.
+      expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        jobs=''${NIX_BUILD_CORES:-1}
+        if test "$jobs" -lt 1; then jobs=$(nproc); fi
+        bash ${./tests/expander/record.sh} ${./tests/expander/oracle.exs} ${compiledFrontend} \
+          ${parserAliasJoinPrograms} "$out" "$jobs"
+      '';
+      # The oracle recorded again, from a copy of the programs elsewhere, must
+      # be the first recording byte for byte, so that it depends neither on
+      # the run nor on where the programs are, as a comparison needs; each
+      # recording already fails when it holds the path of the frontend, of
+      # the programs or of its working directory.
+      expanderOracle = pkgs.runCommand "exnative-expander-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        jobs=''${NIX_BUILD_CORES:-1}
+        if test "$jobs" -lt 1; then jobs=$(nproc); fi
+        mkdir "$TMPDIR/moved"
+        cp -R --no-preserve=mode ${parserAliasJoinPrograms} "$TMPDIR/moved/tests"
+        bash ${./tests/expander/record.sh} ${./tests/expander/oracle.exs} ${compiledFrontend} \
+          "$TMPDIR/moved/tests" "$TMPDIR/again" "$jobs"
+        diff -r ${expanderRecordings} "$TMPDIR/again"
+        elixir ${./tests/expander/oracle.exs} summary ${expanderRecordings} | tee "$out"
+      '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -9498,7 +9535,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables upstreamNotices;
+        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

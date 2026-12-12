@@ -85,6 +85,22 @@ its dependencies, which run Elixir at compile time.
    with the tracer above. A check records twice and requires the two to
    be equal, and the recordings become the comparison's input, as the
    parser oracle's are.
+   Since 2026-12-12 `expanderRecordings` records the programs and the
+   standard library (`tests/expander/oracle.exs` and `record.sh`) as the
+   packaged frontend compiles them, each program in a VM and working
+   directory of its own: 338 recordings, 480 modules, 2,801 definitions.
+   The frontend runs without the compiler, so it parses with Elixir's
+   parser and the recordings do not change with ours. In the standard
+   library's recordings the frontend's directory becomes `frontend`, as
+   native stack frames name those files, and only `ExNative.Std` modules
+   are kept, as compiling them also compiles a module of the frontend's
+   own. A recording that still holds the path of the frontend, of the
+   programs or of its working directory fails, and the `expanderOracle`
+   check records everything again from a copy of the programs elsewhere
+   and requires the same bytes. Controls: a program whose module body
+   reads its working directory is refused, and one whose body draws a
+   random number records differently in two runs. Left: the Mix projects
+   the project scheduler compiles.
 2. **Special forms and definitions.** An expander in Rust over our
    parser's trees: the special forms, variable versions and hygiene, the
    lexical environment (aliases, imports, requires), and collecting each
