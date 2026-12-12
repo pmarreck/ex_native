@@ -20,8 +20,12 @@
       # The whole configuration, built with a given default runtime preference
       # for the compiler: "" keeps each safe/unsafe pair's measured default and
       # "safe" makes the compiler choose the safe side of every pair (see
-      # runtime_alternatives.rs). Outputs are exposed for both below.
-      build = preference:
+      # runtime_alternatives.rs). Outputs are exposed for both below. With
+      # contentAddressedPrograms, every program's generated Rust is a
+      # content-addressed output (the measurement of early cutoff for every
+      # program, docs/plan_context/suite-time.md); only the opt-in
+      # legacyPackages caAll uses it.
+      buildWith = { preference, contentAddressedPrograms ? false }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
@@ -123,7 +127,9 @@
             other = (if preference == "" then safeConfiguration else defaultConfiguration)
               .independentCheckDerivations.${name};
           in
-          if shared.${name}.drvPath == other.drvPath then shared.${name}
+          # Content-addressed programs make every check that builds one differ
+          # from both configurations; that configuration is measured, not run.
+          if contentAddressedPrograms || shared.${name}.drvPath == other.drvPath then shared.${name}
           else throw "the ${name} check differs between the runtime preference configurations, so the two cannot share it: build it with cliHelpersFor";
       }) cliHelpersFor independentCheckDerivations independentCheck;
       # The checks that do the same work in both configurations, each given
@@ -6849,7 +6855,7 @@
           # the same Rust reuses the program's cargo build (early cutoff).
           # Off, the derivation carries no __contentAddressed at all: even a
           # false one makes Nix require the ca-derivations feature.
-          contentAddressed = dependencies.contentAddressed or false;
+          contentAddressed = dependencies.contentAddressed or contentAddressedPrograms;
           coreMathPath = if builtins.isBool coreMath
             then (if coreMath then coreMathSource else null)
             else coreMath;
@@ -9562,8 +9568,11 @@
         windowsSdk = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;
       };
     };
+      build = preference: buildWith { inherit preference; };
       defaultConfiguration = build "";
       safeConfiguration = build "safe";
+      contentAddressedConfiguration = buildWith { preference = ""; contentAddressedPrograms = true; };
+      contentAddressedSafeConfiguration = buildWith { preference = "safe"; contentAddressedPrograms = true; };
       prefixed = nixpkgs.lib.mapAttrs' (name: check: nixpkgs.lib.nameValuePair "preferSafe-${name}" check);
       # Every check once as configured (each pair on its measured default) and
       # once with the compiler preferring the safe side of every pair.
@@ -9636,6 +9645,17 @@
     in removeAttrs defaultConfiguration [ "independentCheckDerivations" ] // {
       checks = defaultConfiguration.checks // {
         x86_64-linux = linuxChecks // { inherit declaredChecks; };
+      };
+      # The checks of both configurations, named as in checks, with every
+      # program's generated Rust content-addressed, for measuring early cutoff
+      # over every program (docs/plan_context/suite-time.md). Outside checks:
+      # evaluating it needs the ca-derivations feature, and only its programs
+      # are built, never these checks.
+      legacyPackages = defaultConfiguration.legacyPackages // {
+        x86_64-linux = defaultConfiguration.legacyPackages.x86_64-linux // {
+          caAll = contentAddressedConfiguration.checks.x86_64-linux
+            // prefixed contentAddressedSafeConfiguration.checks.x86_64-linux;
+        };
       };
     };
 }

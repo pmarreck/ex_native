@@ -167,6 +167,15 @@ one time in seven although the binary was the same. The builder now
 stores the messages sorted; every reader selects them by reason or
 target. A content-addressed cargo build would need that too.
 
+The run builds from `legacyPackages.x86_64-linux.caAll`: every required
+check of both configurations, named as in `checks`, from a third and a
+fourth configuration (`buildWith` with `contentAddressedPrograms`) in
+which every program's generated Rust is content-addressed. The default
+configurations' derivations are the same as before, and nothing in
+`checks` reaches it; evaluating it needs the feature. Only the programs
+are built from it: the closure's 1,614 generation steps and the 1,632
+program builds that take them, never the checks.
+
 ## Parallel checks
 
 The project-loading check now discovers section scripts in `tests/project/`
