@@ -141,13 +141,31 @@ cost nothing measurable (1.48 against 1.47 s).
 Most of what it could save is in program builds. The stack verified that
 day built 1,388 programs as derivations of their own, from 1,370
 generation steps, nearly all through `applicationTargetWith`, and their
-cargo builds took 18,935 s (median 3.8 s, the longest 10 s). Over the
+cargo builds took 18,935 s (recorded as a median of 3.8 s and a longest
+of 10 s, which cannot both hold with that total, a mean of 13.6 s; 11
+programs rebuilt one at a time on 2026-12-12 took 3.6 to 79 s, median
+5 s, mean 16 s). Over the
 stored history 55 to 60 percent of program builds would have been
 skipped. The checks that run those programs mostly call the compiler too,
 so they still run. Wider use needs the feature on every evaluator and
 builder the checks reach (CI's runners and the Darwin route among them)
 and the cache's support for content-addressed build traces; until then
 the default stays input-addressed.
+
+The owner approved measuring every program the same way on 2026-12-12.
+The required checks then reached 1,614 generation steps, each feeding a
+program's cargo build; with generation at 2.5 s on average, the three
+builds (cold, a compiler edit that keeps the Rust, one that changes some
+programs' Rust) come to about three hours at 4 jobs of 4 cores, which
+waits for the CI coordinator to admit it as one run. Sizing it found the
+program builds themselves not reproducible: each kept cargo's JSON
+messages in its evidence output in the order units finished, and crates
+with no dependency between them finish in either order (across stored
+outputs of programs with the same dependencies, 487 listed `cfg_if`
+first and 75 `static_assertions`), so `nix build --rebuild` failed about
+one time in seven although the binary was the same. The builder now
+stores the messages sorted; every reader selects them by reason or
+target. A content-addressed cargo build would need that too.
 
 ## Parallel checks
 

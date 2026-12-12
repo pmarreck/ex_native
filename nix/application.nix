@@ -90,8 +90,13 @@ environment.mkDerivation ({
       cat ${allocatorSource} >> src/main.rs
     ''}
     export CARGO_TARGET_${targetEnv}_RUSTFLAGS="${linkerFlags}${pkgs.lib.optionalString (pcre2 != null) " -Lnative=${pcre2}/lib"}${pkgs.lib.optionalString (ryu != null) " -Lnative=${ryu}/lib"}${pkgs.lib.optionalString (smallSysroot != null) " --sysroot ${smallSysroot}"}${pkgs.lib.optionalString (vendor != null) " --remap-path-prefix=${vendor}=/exnative-vendor"}${pkgs.lib.optionalString (fastAllocator != null) " -Clink-arg=${fastAllocator}/lib/libmimalloc.a"}${pkgs.lib.concatMapStrings (archive: " -Clink-arg=${archive}") cArchives}"
+    # Cargo writes a message as each unit finishes, so crates that build in
+    # parallel come in either order. The evidence keeps the messages in one
+    # order, sorted, so that a rebuild writes the same output; every reader
+    # selects them by reason or target, never by position.
     cargo ${pkgs.lib.optionalString (smallSysroot != null) "-Z panic-immediate-abort "}build --frozen ${if release then "--release" else ""} \
-      --target ${target} --message-format=json-render-diagnostics > cargo-build.jsonl
+      --target ${target} --message-format=json-render-diagnostics > cargo-messages.jsonl
+    LC_ALL=C sort cargo-messages.jsonl > cargo-build.jsonl
     cargo ${pkgs.lib.optionalString (smallSysroot != null) "-Z panic-immediate-abort "}metadata --frozen --format-version=1 --filter-platform ${target} > cargo-metadata.json
     runHook postBuild
   '';
