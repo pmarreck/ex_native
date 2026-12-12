@@ -1,28 +1,37 @@
 //! Counts, for each rule of the grammar ExNative's parser runs on, how many
-//! of the inputs Elixir accepts reduce by it, so that a production no
-//! accepted input reaches is found rather than assumed covered
+//! of the inputs Elixir accepts reduce by it, and how many of those it
+//! rejects reduce by it on the way to the error, so that a production no
+//! input reaches is found rather than assumed covered
 //! (docs/plan_context/native-frontend.md).
 //!
-//!   parser-reductions [--unreached FILE]
+//!   parser-reductions [--unreached FILE] [--rejected-only FILE]
 //!                     (--frames FILE NAME=DIR|NAME=FILE.bundle...)...
 //!
 //! Each `--frames` is a parser oracle's recording (tests/parser/oracle.exs)
 //! of the corpora named after it, up to the next `--frames`, read as
 //! parser-compare reads one: a frame `NAME/PATH` is the input at PATH in
-//! corpus NAME, and it counts when Elixir accepted it (status 0). Giving
-//! each recording its own corpora lets runs recorded under one name, such
-//! as the derived runs' `enum`, be counted together. It prints one line per rule,
-//! tab-separated: the rule's index, its production as
-//! crates/exnative-syntax/src/lalr/tables.rs names and spells it, how many
-//! inputs reduce by it and how many reductions there are in all.
+//! corpus NAME, which Elixir accepted (status 0) or rejected with the
+//! error the frame holds. Giving each recording its own corpora lets runs
+//! recorded under one name, such as the derived runs' `enum`, be counted
+//! together. It prints one line per rule, tab-separated: the rule's index,
+//! its production as crates/exnative-syntax/src/lalr/tables.rs names and
+//! spells it, how many accepted inputs reduce by it, how many reductions
+//! they make by it in all, how many rejected inputs reduce by it, and how
+//! many of those the parser rejects with Elixir's whole error (worded, as
+//! parser-compare counts it).
 //!
-//! `--unreached FILE` lists the productions no accepted input may reach,
-//! one per line with its reason after a tab (`#` starts a comment): it
-//! fails when another production is not reached, and when a listed one is.
-//! An input Elixir accepts that the parser does not parse fails the run
-//! too, as it fails parser-compare.
+//! `--rejected-only FILE` lists the productions only inputs Elixir rejects
+//! reach, those whose action reports an error, one per line with its
+//! reason after a tab (`#` starts a comment): each must be reached by a
+//! worded input and by no accepted one. `--unreached FILE` lists, in the
+//! same form, the productions no input reaches at all. A production that
+//! no accepted input reaches and neither list names fails the run, as does
+//! a listed production that is reached otherwise than its list says, and
+//! an input Elixir accepts that the parser does not parse, or one it
+//! rejects that the parser parses, as they fail parser-compare.
 
-use exnative_syntax::parse::{Options, grammar_rules, reductions};
+use exnative_syntax::etf;
+use exnative_syntax::parse::{Options, ParseError, grammar_rules, reductions};
 use exnative_syntax_tools::corpus::Corpus;
 use exnative_syntax_tools::frames;
 use std::collections::BTreeMap;
@@ -37,11 +46,13 @@ struct Recording {
 struct Arguments {
     recordings: Vec<Recording>,
     unreached: Option<String>,
+    rejected_only: Option<String>,
 }
 
 fn arguments() -> Result<Arguments, String> {
     let mut args = std::env::args().skip(1);
-    let (mut recordings, mut unreached) = (Vec::<Recording>::new(), None);
+    let mut recordings = Vec::<Recording>::new();
+    let (mut unreached, mut rejected_only) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -50,6 +61,7 @@ fn arguments() -> Result<Arguments, String> {
                 corpora: BTreeMap::new(),
             }),
             "--unreached" => unreached = Some(value()?),
+            "--rejected-only" => rejected_only = Some(value()?),
             corpus => {
                 let (name, location) = corpus.split_once('=').ok_or_else(|| {
                     format!("expected NAME=DIR or NAME=FILE.bundle, got {corpus}")
@@ -69,17 +81,23 @@ fn arguments() -> Result<Arguments, String> {
             .any(|recording| recording.corpora.is_empty())
     {
         return Err(
-            "usage: parser-reductions [--unreached FILE] (--frames FILE NAME=DIR...)...".into(),
+            "usage: parser-reductions [--unreached FILE] [--rejected-only FILE] \
+                    (--frames FILE NAME=DIR...)..."
+                .into(),
         );
     }
     Ok(Arguments {
         recordings,
         unreached,
+        rejected_only,
     })
 }
 
-/// The productions `path` lists, each with its reason.
-fn read_unreached(path: &str) -> Result<BTreeMap<String, String>, String> {
+/// The productions `path` lists, each with its reason; none without one.
+fn read_listed(path: Option<&str>) -> Result<BTreeMap<String, String>, String> {
+    let Some(path) = path else {
+        return Ok(BTreeMap::new());
+    };
     let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
     let mut listed = BTreeMap::new();
     for line in text.lines() {
@@ -98,12 +116,34 @@ fn read_unreached(path: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(listed)
 }
 
-fn run() -> Result<bool, String> {
-    let args = arguments()?;
-    let rules = grammar_rules();
-    let (mut inputs, mut reduced) = (vec![0u64; rules.len()], vec![0u64; rules.len()]);
-    let (mut accepted, mut ok) = (0usize, true);
-    for recording in &args.recordings {
+/// Per rule, how many inputs of each kind reduce by it.
+struct Tally {
+    accepted: Vec<u64>,
+    reductions: Vec<u64>,
+    rejected: Vec<u64>,
+    worded: Vec<u64>,
+}
+
+impl Tally {
+    fn new(rules: usize) -> Tally {
+        Tally {
+            accepted: vec![0; rules],
+            reductions: vec![0; rules],
+            rejected: vec![0; rules],
+            worded: vec![0; rules],
+        }
+    }
+}
+
+/// Counts every frame of the recordings into `tally`; returns how many
+/// inputs Elixir accepts, how many it rejects, how many of those are
+/// worded, and whether every input parses as Elixir parses it.
+fn count(
+    recordings: &[Recording],
+    tally: &mut Tally,
+) -> Result<(usize, usize, usize, bool), String> {
+    let (mut accepted, mut rejected, mut worded, mut ok) = (0usize, 0usize, 0usize, true);
+    for recording in recordings {
         let mut corpora = BTreeMap::new();
         for (name, location) in &recording.corpora {
             corpora.insert(name.clone(), Corpus::open(location)?);
@@ -111,9 +151,6 @@ fn run() -> Result<bool, String> {
         let path = &recording.frames;
         let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
         for frame in frames::read(&bytes)? {
-            if frame.status != 0 {
-                continue;
-            }
             let (name, relative) = frame
                 .name
                 .split_once('/')
@@ -121,60 +158,167 @@ fn run() -> Result<bool, String> {
             let corpus = corpora
                 .get(name)
                 .ok_or_else(|| format!("{path}: frame {} is in no corpus given", frame.name))?;
-            let source = String::from_utf8(corpus.source(relative)?)
-                .map_err(|_| format!("{}: Elixir accepted source that is not UTF-8", frame.name))?;
-            accepted += 1;
-            match reductions(&source, Options::default()) {
-                Ok(counts) => {
-                    for (rule, &count) in counts.iter().enumerate() {
-                        if count > 0 {
-                            inputs[rule] += 1;
-                            reduced[rule] += u64::from(count);
-                        }
+            let Ok(source) = String::from_utf8(corpus.source(relative)?) else {
+                if frame.status == 0 {
+                    return Err(format!(
+                        "{}: Elixir accepted source that is not UTF-8",
+                        frame.name
+                    ));
+                }
+                continue;
+            };
+            let parsed = reductions(&source, Options::default());
+            let reached = parsed
+                .counts
+                .iter()
+                .enumerate()
+                .filter(|&(_, &count)| count > 0);
+            match (frame.status, &parsed.result) {
+                (0, Ok(())) => {
+                    accepted += 1;
+                    for (rule, &count) in reached {
+                        tally.accepted[rule] += 1;
+                        tally.reductions[rule] += u64::from(count);
                     }
                 }
-                Err(error) => {
+                (0, Err(error)) => {
                     eprintln!(
                         "{}: Elixir accepts it, the parser does not: {error:?}",
                         frame.name
                     );
                     ok = false;
                 }
+                (_, Ok(())) => {
+                    eprintln!(
+                        "{}: Elixir rejects it, the parser returns a tree",
+                        frame.name
+                    );
+                    ok = false;
+                }
+                (_, Err(error)) => {
+                    rejected += 1;
+                    let expected = etf::decode(&frame.payload).map_err(|error| {
+                        format!("{}: recorded error does not decode: {error:?}", frame.name)
+                    })?;
+                    let whole =
+                        matches!(error, ParseError::Syntax(reason) if reason.to_term() == expected);
+                    worded += usize::from(whole);
+                    for (rule, _) in reached {
+                        tally.rejected[rule] += 1;
+                        tally.worded[rule] += u64::from(whole);
+                    }
+                }
             }
         }
     }
-    for (rule, production) in rules.iter().enumerate() {
-        println!("{rule}\t{production}\t{}\t{}", inputs[rule], reduced[rule]);
-    }
-    // The accepting rule is never reduced by: the parser accepts instead.
-    let unreached: Vec<&String> = (1..rules.len())
-        .filter(|&rule| inputs[rule] == 0)
-        .map(|rule| &rules[rule])
-        .collect();
-    eprintln!(
-        "{accepted} inputs Elixir accepts; {} of the grammar's {} rules reached",
-        rules.len() - 1 - unreached.len(),
-        rules.len() - 1
-    );
-    if let Some(path) = &args.unreached {
-        let listed = read_unreached(path)?;
-        for production in &unreached {
-            if !listed.contains_key(*production) {
-                eprintln!("no accepted input reaches {production}, which {path} does not list");
-                ok = false;
-            }
-        }
+    Ok((accepted, rejected, worded, ok))
+}
+
+/// Whether every production is reached as the lists say, reporting each
+/// one that is not.
+fn check_lists(
+    rules: &[String],
+    tally: &Tally,
+    unreached: (&str, &BTreeMap<String, String>),
+    rejected_only: (&str, &BTreeMap<String, String>),
+) -> bool {
+    let mut ok = true;
+    for (path, listed) in [unreached, rejected_only] {
         for production in listed.keys() {
             if !rules.contains(production) {
                 eprintln!("{path} lists {production}, which is not a production of the grammar");
                 ok = false;
-            } else if !unreached.contains(&production) {
-                eprintln!("{path} lists {production}, which an accepted input now reaches");
-                ok = false;
             }
         }
     }
-    Ok(ok)
+    // The accepting rule is never reduced by: the parser accepts instead.
+    for (rule, production) in rules.iter().enumerate().skip(1) {
+        let (in_unreached, in_rejected) = (
+            unreached.1.contains_key(production),
+            rejected_only.1.contains_key(production),
+        );
+        let problem = if in_unreached && in_rejected {
+            Some(format!(
+                "both {} and {} list it",
+                unreached.0, rejected_only.0
+            ))
+        } else if tally.accepted[rule] > 0 {
+            match (in_unreached, in_rejected) {
+                (true, _) => Some(format!(
+                    "an accepted input reaches it, which {} denies",
+                    unreached.0
+                )),
+                (_, true) => Some(format!(
+                    "an accepted input reaches it, which {} denies",
+                    rejected_only.0
+                )),
+                _ => None,
+            }
+        } else if in_rejected {
+            (tally.worded[rule] == 0).then(|| {
+                format!(
+                    "no input Elixir rejects reaches it with Elixir's whole error ({} without)",
+                    tally.rejected[rule]
+                )
+            })
+        } else if in_unreached {
+            (tally.rejected[rule] > 0).then(|| {
+                format!(
+                    "{} inputs Elixir rejects reach it, {} with Elixir's whole error, which {} denies",
+                    tally.rejected[rule], tally.worded[rule], unreached.0
+                )
+            })
+        } else {
+            Some(format!(
+                "no accepted input reaches it ({} rejected inputs do, {} with Elixir's whole error), and no list names it",
+                tally.rejected[rule], tally.worded[rule]
+            ))
+        };
+        if let Some(problem) = problem {
+            eprintln!("{production}: {problem}");
+            ok = false;
+        }
+    }
+    ok
+}
+
+fn run() -> Result<bool, String> {
+    let args = arguments()?;
+    let rules = grammar_rules();
+    let mut tally = Tally::new(rules.len());
+    let (accepted, rejected, worded, parsed) = count(&args.recordings, &mut tally)?;
+    for (rule, production) in rules.iter().enumerate() {
+        println!(
+            "{rule}\t{production}\t{}\t{}\t{}\t{}",
+            tally.accepted[rule], tally.reductions[rule], tally.rejected[rule], tally.worded[rule]
+        );
+    }
+    let by_accepted = (1..rules.len())
+        .filter(|&rule| tally.accepted[rule] > 0)
+        .count();
+    let only_worded = (1..rules.len())
+        .filter(|&rule| tally.accepted[rule] == 0 && tally.worded[rule] > 0)
+        .count();
+    eprintln!(
+        "{accepted} inputs Elixir accepts, {rejected} it rejects ({worded} worded); \
+         of the grammar's {} rules, {by_accepted} reached by accepted input and {only_worded} more only by worded rejected input",
+        rules.len() - 1
+    );
+    let unreached = read_listed(args.unreached.as_deref())?;
+    let rejected_only = read_listed(args.rejected_only.as_deref())?;
+    let listed = check_lists(
+        &rules,
+        &tally,
+        (
+            args.unreached.as_deref().unwrap_or("--unreached"),
+            &unreached,
+        ),
+        (
+            args.rejected_only.as_deref().unwrap_or("--rejected-only"),
+            &rejected_only,
+        ),
+    );
+    Ok(parsed && listed)
 }
 
 fn main() -> ExitCode {

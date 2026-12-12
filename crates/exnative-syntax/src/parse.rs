@@ -43,13 +43,31 @@ pub fn grammar_rules() -> Vec<String> {
     lalr::rules()
 }
 
+/// What parsing some source reduced by, and how it ended.
+#[derive(Debug)]
+pub struct Reductions {
+    /// How many times the parse reduced by each of the grammar's rules, in
+    /// the order of `grammar_rules`. A rejected parse's counts include the
+    /// rule whose action rejected it; source the tokenizer rejects reduces
+    /// by none.
+    pub counts: Vec<u32>,
+    /// The error, when the source is rejected or not handled.
+    pub result: Result<(), ParseError>,
+}
+
 /// How many times parsing `source` reduced by each of the grammar's rules
-/// (`grammar_rules`), when it parses: for measuring which productions the
-/// inputs Elixir accepts reach. The options change no reduction.
-pub fn reductions(source: &str, options: Options) -> Result<Vec<u32>, ParseError> {
-    let (tokens, _) = lexer::tokenize_with_warnings(source)?;
-    let tokens = elixir_tokens::from_tokens(&tokens, source)?;
-    lalr::reductions(tokens, options)
+/// (`grammar_rules`), and whether it parses: for measuring which
+/// productions the inputs Elixir accepts reach, and which the inputs it
+/// rejects reach on the way to its error. The options change no reduction.
+pub fn reductions(source: &str, options: Options) -> Reductions {
+    let none = || vec![0; grammar_rules().len()];
+    let tokens = lexer::tokenize_with_warnings(source)
+        .and_then(|(tokens, _)| elixir_tokens::from_tokens(&tokens, source));
+    let (counts, result) = match tokens {
+        Ok(tokens) => lalr::reductions(tokens, options),
+        Err(error) => (none(), Err(error)),
+    };
+    Reductions { counts, result }
 }
 
 /// Parses Elixir source into quoted expressions, with the warnings
@@ -100,7 +118,9 @@ mod tests {
 
     #[test]
     fn counts_the_rules_a_parse_reduces_by() {
-        let bare = reductions("1 + 2", Options::default()).unwrap();
+        let parsed = reductions("1 + 2", Options::default());
+        assert_eq!(parsed.result, Ok(()));
+        let bare = parsed.counts;
         assert_eq!(bare.len(), grammar_rules().len());
         assert_eq!(
             bare[0], 0,
@@ -109,7 +129,7 @@ mod tests {
         // `grammar -> expr_list`, and with a final newline
         // `grammar -> expr_list eoe`.
         assert_eq!((count(&bare, "Grammar2"), count(&bare, "Grammar4")), (1, 0));
-        let ended = reductions("1 + 2\n", Options::default()).unwrap();
+        let ended = reductions("1 + 2\n", Options::default()).counts;
         assert_eq!(
             (count(&ended, "Grammar2"), count(&ended, "Grammar4")),
             (0, 1)
@@ -118,14 +138,28 @@ mod tests {
             columns: true,
             token_metadata: true,
         };
-        assert_eq!(reductions("1 + 2", detailed).unwrap(), bare);
+        assert_eq!(reductions("1 + 2", detailed).counts, bare);
     }
 
     #[test]
-    fn counts_nothing_for_source_elixir_rejects() {
-        assert!(matches!(
-            reductions("1 +", Options::default()),
-            Err(ParseError::Syntax(_))
-        ));
+    fn counts_a_rejected_parse_up_to_the_rule_that_rejects_it() {
+        // `bracket_arg -> open_bracket container_expr , container_args
+        // close_bracket` is reduced, and its action reports the error.
+        let rejected = reductions("a[1, 2]", Options::default());
+        assert!(matches!(rejected.result, Err(ParseError::Syntax(_))));
+        assert_eq!(count(&rejected.counts, "BracketArg4"), 1);
+        assert_eq!(count(&rejected.counts, "Grammar2"), 0);
+        // An error the parser reports at a token reduces only up to it.
+        let unfinished = reductions("1 +", Options::default());
+        assert!(matches!(unfinished.result, Err(ParseError::Syntax(_))));
+        assert_eq!(count(&unfinished.counts, "Grammar2"), 0);
+    }
+
+    #[test]
+    fn counts_nothing_for_source_the_tokenizer_rejects() {
+        let unterminated = reductions("\"abc", Options::default());
+        assert!(matches!(unterminated.result, Err(ParseError::Syntax(_))));
+        assert_eq!(unterminated.counts.len(), grammar_rules().len());
+        assert!(unterminated.counts.iter().all(|&count| count == 0));
     }
 }

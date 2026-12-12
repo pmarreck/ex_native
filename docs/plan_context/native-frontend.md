@@ -83,20 +83,27 @@ it.
    `tests/parser/enumeration-accepted.txt` records, so that inputs
    drifting toward invalid code cannot weaken the comparison unnoticed.
    Every production of the grammar is reached by an input Elixir accepts,
-   in the corpus or the derived runs, except the 14 that
-   `tests/parser/unreached-productions.txt` lists with the reason none
-   can be: nine whose action reports an error, two the tokenizer never
-   feeds (a newline after a dot, and one after `%{}`), and three whose
-   terminals come only from the `existing_atoms_only` option, which the
-   frontend does not set. The `parserReductions` check counts the rules
-   the parser reduces by on each accepted input (`parser-reductions`)
-   and fails on any other unreached production, and on a listed one that
-   an input reaches. When it came in (2026-12-11), seven productions
-   that valid code reaches had no accepted input: a newline after a
-   range's `//`, a step that is a call without parentheses, map pairs
-   whose value is a call with a do block, and `__cursor__()` after a
-   keyword list in three places. Three corpus cases reach them now, with
-   Elixir's trees.
+   in the corpus or the derived runs, except 14. The nine whose action
+   reports an error are listed in `tests/parser/rejected-productions.txt`,
+   and each is reached by an input Elixir rejects that the parser rejects
+   with Elixir's whole error. `tests/parser/unreached-productions.txt`
+   lists the other five with the reason no input reaches them: two the
+   tokenizer never feeds (a newline after a dot, and one after `%{}`),
+   and three whose terminals come only from the `existing_atoms_only`
+   option, which the frontend does not set. The `parserReductions` check
+   counts the rules the parser reduces by on each input
+   (`parser-reductions`) and fails on any other unreached production, on
+   an error production no worded rejection reaches, and on a listed one
+   that an input reaches otherwise than its list says. When it came in
+   (2026-12-11), seven productions that valid code reaches had no
+   accepted input: a newline after a range's `//`, a step that is a call
+   without parentheses, map pairs whose value is a call with a do block,
+   and `__cursor__()` after a keyword list in three places. Three corpus
+   cases reach them now, with Elixir's trees. The corpus and derived runs
+   then reached eight of the nine error productions, and the parser gave
+   all 81,191 of their rejections Elixir's whole error; a rejected corpus
+   case reaches the ninth, keywords in parentheses after a space
+   (`foo (a: 1)`).
    Since 2026-12-07 the parser runs on LALR(1) tables generated from
    Elixir's grammar ([decision 0013](../decisions/0013-grammar-derived-parser-tables.md)),
    with the grammar's actions adapted to Rust behind one exhaustive match

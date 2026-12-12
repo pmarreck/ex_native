@@ -8387,10 +8387,13 @@
       '';
       # Every production of Elixir's grammar is reached by an input Elixir
       # accepts, in the corpus or the derived runs, except those
-      # tests/parser/unreached-productions.txt lists with the reason none
-      # can be. parser-reductions counts the rules the parser reduces by on
-      # each accepted input, and fails on an unreached production the list
-      # does not name and on a listed one that an input reaches, so a
+      # tests/parser/rejected-productions.txt lists, whose actions report an
+      # error, and those tests/parser/unreached-productions.txt lists with
+      # the reason no input can reach them. parser-reductions counts the
+      # rules the parser reduces by on each input, and fails on an
+      # unreached production neither list names, on an error production no
+      # rejected input reaches with Elixir's whole error, and on a listed
+      # production an input reaches otherwise than its list says, so a
       # production no test exercises is found when the grammar or the
       # inputs change.
       parserReductions = pkgs.runCommand "exnative-parser-reductions" {
@@ -8406,6 +8409,7 @@
           recordings+=( --frames "${parserDerivedOracle}/''${args[0]}/plain.frames" enum="$TMPDIR/''${args[0]}.bundle" )
         done
         parser-reductions --unreached ${./tests/parser/unreached-productions.txt} \
+          --rejected-only ${./tests/parser/rejected-productions.txt} \
           "''${recordings[@]}" > "$out"
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {

@@ -168,19 +168,25 @@ pub(crate) fn parse(
 }
 
 /// How many times parsing `tokens` reduced by each of the grammar's rules,
-/// in the order of `rules`.
-pub(crate) fn reductions(tokens: Vec<Term>, options: Options) -> Result<Vec<u32>, ParseError> {
+/// in the order of `rules`, and how the parse ended. A rejected parse's
+/// counts include the rule whose action rejected it, which is counted
+/// before its action runs.
+pub(crate) fn reductions(
+    tokens: Vec<Term>,
+    options: Options,
+) -> (Vec<u32>, Result<(), ParseError>) {
     let context = Context {
         columns: options.columns,
         token_metadata: options.token_metadata,
         warnings: RefCell::default(),
         reductions: Some(RefCell::new(vec![0; RULES.len()])),
     };
-    context.parse(tokens)?;
-    Ok(context
+    let result = context.parse(tokens).map(|_| ());
+    let counts = context
         .reductions
         .map(RefCell::into_inner)
-        .unwrap_or_default())
+        .unwrap_or_default();
+    (counts, result)
 }
 
 /// The grammar's rules, each named by its production (`tables`, whose

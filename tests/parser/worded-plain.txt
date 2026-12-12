@@ -265,6 +265,7 @@ tests/parser/cases/reject-second-exponent.exs
 tests/parser/cases/reject-semicolons-across-a-newline.exs
 tests/parser/cases/reject-slash-after-range-step.exs
 tests/parser/cases/reject-space-in-map-opener.exs
+tests/parser/cases/reject-spaced-keyword-arguments.exs
 tests/parser/cases/reject-struct-name-after-newline.exs
 tests/parser/cases/reject-third-call-arguments.exs
 tests/parser/cases/reject-trailing-comma-in-clause-head.exs
