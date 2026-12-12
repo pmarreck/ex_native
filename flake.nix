@@ -8339,15 +8339,18 @@
       '';
       # The character runs (tests/parser/characters.lua): every input of one,
       # two and three characters of printable ASCII, tab, newline and
-      # carriage return (one character also after a few prefixes), each
+      # carriage return (one character also after a few prefixes), and
+      # 100,000 strings of four to six of them drawn from seed 1, each
       # ending where its characters end and with a newline after them, which
       # the enumeration, ending every input with a newline after whole
-      # tokens, leaves out. They are recorded apart from the enumeration.
-      parserCharacterRuns = [ "chars1" "chars2" "chars3" ];
-      # Writes character run "$1" to the bundle $TMPDIR/$1.bundle.
+      # tokens, leaves out: each a name and, for the drawn run, a count and
+      # a seed. They are recorded apart from the enumeration.
+      parserCharacterRuns = [ "chars1" "chars2" "chars3" "chars-sampled 100000 1" ];
+      # Writes character run "$1" (its count and seed after, if drawn) to
+      # the bundle $TMPDIR/$1.bundle.
       parserCharacterGenerate = ''
         characters() {
-          luajit ${./tests/parser/characters.lua} "$1" "$TMPDIR/$1.bundle"
+          luajit ${./tests/parser/characters.lua} "$1" "$TMPDIR/$1.bundle" "''${@:2}"
         }
         characterRuns=( ${pkgs.lib.concatMapStringsSep " " pkgs.lib.escapeShellArg parserCharacterRuns} )
       '';
@@ -8357,8 +8360,10 @@
         LANG = "C.UTF-8";
       } ''
         ${parserCharacterGenerate}
-        for run in "''${characterRuns[@]}"; do
-          characters "$run"
+        for spec in "''${characterRuns[@]}"; do
+          read -r -a args <<< "$spec"
+          run=''${args[0]}
+          characters "''${args[@]}"
           elixir ${./tests/parser/oracle.exs} "$out/$run" enum="$TMPDIR/$run.bundle"
           rm -f "$TMPDIR/$run.bundle"
         done
@@ -8421,9 +8426,10 @@
           derive "''${args[@]}"
           compare "''${args[0]}" ${parserDerivedOracle}
         done
-        for run in "''${characterRuns[@]}"; do
-          characters "$run"
-          compare "$run" ${parserCharacterOracle}
+        for spec in "''${characterRuns[@]}"; do
+          read -r -a args <<< "$spec"
+          characters "''${args[@]}"
+          compare "''${args[0]}" ${parserCharacterOracle}
         done
       '';
       # Every production of Elixir's grammar is reached by an input Elixir

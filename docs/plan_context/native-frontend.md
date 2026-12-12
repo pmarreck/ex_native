@@ -170,6 +170,17 @@ it.
    ending where its characters end and with a newline after them,
    1,902,768 inputs, which `parserEnumeration` compares in each option
    set with every rejection placed and worded and every tree Elixir's.
+   Past three characters every input is too many, so a run of their own
+   (`chars-sampled`) draws 100,000 strings of four to six of the same
+   characters from seed 1, each ending both ways: of its 200,000 inputs
+   Elixir rejects 151,106, each placed and worded, and accepts 48,894,
+   each with Elixir's tree, and a probe of 500,000 more found no
+   disagreement either. Under `:cover` the character runs alone run 537
+   of the tokenizer's 875 executable lines and none that
+   `tests/parser/tokenizer-unrun.txt` names, so adding them to the
+   coverage check would leave its list as it stands; they stay out of it,
+   where they would add about four and a half minutes of instrumented
+   recording for no line the corpus and the derived runs leave unrun.
 3. **Alias fact table.** See below.
 4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
    evaluator follow as a separate milestone. Until they land, Elixir still

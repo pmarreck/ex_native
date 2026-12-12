@@ -70,3 +70,6 @@ chars2 plain 9573
 chars3 tokens 719906
 chars3 columns 719906
 chars3 plain 719906
+chars-sampled tokens 48894
+chars-sampled columns 48894
+chars-sampled plain 48894

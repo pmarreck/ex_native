@@ -4,19 +4,22 @@
 -- tokens and ends every input with a newline, so it never ends an input
 -- right after a character, or holds a character that makes no token.
 --
---   luajit characters.lua RUN OUT.bundle
+--   luajit characters.lua RUN OUT.bundle [COUNT SEED]
 --
 -- RUN is chars1, each character alone and after each of a few prefixes,
--- chars2, every pair of characters, or chars3, every three characters;
--- each input is written twice, ending
--- where its characters end and with a newline after them. The characters
+-- chars2, every pair of characters, chars3, every three characters, or
+-- chars-sampled, COUNT strings of four to six characters drawn from SEED
+-- (a nonzero integer) with xorshift32, a uniform length and uniform
+-- characters, beyond where enumerating every string can go; each input is
+-- written twice, ending where its characters end and with a newline after
+-- them, so chars-sampled writes 2 * COUNT inputs. The characters
 -- are printable ASCII, tab, newline and carriage return. OUT is a bundle
 -- as enumerate.exs writes one, which tests/parser/oracle.exs and
 -- parser-compare read as a corpus: for each input, a u32 length and the
 -- relative path it would have as a file (0/0.exs), then a u32 length and
 -- its text, lengths big-endian. The output depends only on the arguments.
 local run, out = arg[1], arg[2]
-assert(run and out, "usage: luajit characters.lua chars1|chars2|chars3 OUT.bundle")
+assert(run and out, "usage: luajit characters.lua chars1|chars2|chars3 OUT.bundle | chars-sampled OUT.bundle COUNT SEED")
 
 local characters = { "\t", "\n", "\r" }
 for byte = 0x20, 0x7E do
@@ -51,6 +54,26 @@ elseif run == "chars3" then
         add(first .. second .. third)
       end
     end
+  end
+elseif run == "chars-sampled" then
+  local count, seed = tonumber(arg[3]), tonumber(arg[4])
+  assert(count and seed and seed % 1 == 0 and seed ~= 0, "characters.lua: chars-sampled needs COUNT and a nonzero integer SEED")
+  -- xorshift32 (Marsaglia), on LuaJIT's 32-bit bit operations, which wrap
+  -- the same on every platform; Lua's % keeps a negative state's draw in
+  -- 0 .. n - 1.
+  local state = bit.tobit(seed)
+  local function draw(n)
+    state = bit.bxor(state, bit.lshift(state, 13))
+    state = bit.bxor(state, bit.rshift(state, 17))
+    state = bit.bxor(state, bit.lshift(state, 5))
+    return state % n
+  end
+  for _ = 1, count do
+    local parts = {}
+    for _ = 1, 4 + draw(3) do
+      parts[#parts + 1] = characters[draw(#characters) + 1]
+    end
+    add(table.concat(parts))
   end
 else
   error("characters.lua: unknown run " .. run)
