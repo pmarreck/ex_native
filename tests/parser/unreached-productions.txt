@@ -1,0 +1,28 @@
+# The productions of Elixir's grammar that no input Elixir accepts can reach,
+# each with the reason after a tab. parser-reductions fails the parser
+# check when a production outside this list is reached by no accepted
+# input of the corpus and the derived runs, and when one listed here is
+# (crates/exnative-syntax-tools/src/bin/parser-reductions.rs). The names
+# and texts are those of crates/exnative-syntax/src/lalr/tables.rs.
+
+# The action reports an error, so every input that reaches it is rejected.
+SubMatchedExpr5	sub_matched_expr -> access_expr kw_identifier: error_invalid_kw_identifier
+BracketArg4	bracket_arg -> open_bracket container_expr , container_args close_bracket: error_too_many_access_syntax
+CallArgsNoParensExpr2	call_args_no_parens_expr -> no_parens_expr: error_no_parens_many_strict
+CallArgsNoParensManyStrict2	call_args_no_parens_many_strict -> open_paren call_args_no_parens_kw close_paren: error_no_parens_strict
+CallArgsNoParensManyStrict3	call_args_no_parens_many_strict -> open_paren call_args_no_parens_many close_paren: error_no_parens_strict
+ContainerExpr3	container_expr -> no_parens_expr: error_no_parens_container_strict
+CallArgsParensExpr3	call_args_parens_expr -> no_parens_expr: error_no_parens_many_strict
+Tuple2	tuple -> open_curly kw_data }: bad_keyword
+Bitstring2	bitstring -> open_bit kw_data >>: bad_keyword
+
+# The tokenizer never produces the sequence.
+DotOp2	dot_op -> . eol: after a dot the tokenizer skips spaces, comments and newlines (tokenize_dot)
+MapOp2	map_op -> %{} eol: the tokenizer emits %{} only together with the { after it
+
+# The terminal comes only from the existing_atoms_only option, which the
+# frontend never sets; quoted atoms and keys are atom_unsafe and
+# kw_identifier_unsafe without it.
+AccessExpr26	access_expr -> atom_safe: existing_atoms_only
+KwEol3	kw_eol -> kw_identifier_safe: existing_atoms_only
+KwEol4	kw_eol -> kw_identifier_safe eol: existing_atoms_only

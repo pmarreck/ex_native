@@ -36,6 +36,22 @@ pub fn string_to_quoted(source: &str, file: &str, options: Options) -> Result<Te
     string_to_quoted_with_warnings(source, file, options).0
 }
 
+/// The grammar's rules, in the order of `reductions`' counts, each named by
+/// its production (src/lalr/tables.rs gives each production's text). The
+/// first, the accepting rule, is never reduced by.
+pub fn grammar_rules() -> Vec<String> {
+    lalr::rules()
+}
+
+/// How many times parsing `source` reduced by each of the grammar's rules
+/// (`grammar_rules`), when it parses: for measuring which productions the
+/// inputs Elixir accepts reach. The options change no reduction.
+pub fn reductions(source: &str, options: Options) -> Result<Vec<u32>, ParseError> {
+    let (tokens, _) = lexer::tokenize_with_warnings(source)?;
+    let tokens = elixir_tokens::from_tokens(&tokens, source)?;
+    lalr::reductions(tokens, options)
+}
+
 /// Parses Elixir source into quoted expressions, with the warnings
 /// `Code.string_to_quoted/2` would emit, in its order: the tokenizer's
 /// whenever tokenizing succeeds, then the parser's when parsing succeeds
@@ -61,5 +77,55 @@ pub fn string_to_quoted_with_warnings(
             (Ok(tree), warnings)
         }
         Err(error) => (Err(error), warnings),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Options, ParseError, grammar_rules, reductions};
+    use std::collections::BTreeSet;
+
+    fn count(counts: &[u32], production: &str) -> u32 {
+        let rules = grammar_rules();
+        let rule = rules.iter().position(|name| name == production).unwrap();
+        counts[rule]
+    }
+
+    #[test]
+    fn names_every_rule_once_with_the_accepting_rule_first() {
+        let rules = grammar_rules();
+        assert_eq!(rules[0], "Accept");
+        assert_eq!(rules.iter().collect::<BTreeSet<_>>().len(), rules.len());
+    }
+
+    #[test]
+    fn counts_the_rules_a_parse_reduces_by() {
+        let bare = reductions("1 + 2", Options::default()).unwrap();
+        assert_eq!(bare.len(), grammar_rules().len());
+        assert_eq!(
+            bare[0], 0,
+            "the parser accepts rather than reducing by Accept"
+        );
+        // `grammar -> expr_list`, and with a final newline
+        // `grammar -> expr_list eoe`.
+        assert_eq!((count(&bare, "Grammar2"), count(&bare, "Grammar4")), (1, 0));
+        let ended = reductions("1 + 2\n", Options::default()).unwrap();
+        assert_eq!(
+            (count(&ended, "Grammar2"), count(&ended, "Grammar4")),
+            (0, 1)
+        );
+        let detailed = Options {
+            columns: true,
+            token_metadata: true,
+        };
+        assert_eq!(reductions("1 + 2", detailed).unwrap(), bare);
+    }
+
+    #[test]
+    fn counts_nothing_for_source_elixir_rejects() {
+        assert!(matches!(
+            reductions("1 +", Options::default()),
+            Err(ParseError::Syntax(_))
+        ));
     }
 }

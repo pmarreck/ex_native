@@ -37,5 +37,9 @@ path = "src/bin/token-compare.rs"
 name = "token-text-check"
 path = "src/bin/token-text-check.rs"
 
+[[bin]]
+name = "parser-reductions"
+path = "src/bin/parser-reductions.rs"
+
 # A workspace of its own, like the parser's (see the root Cargo.toml).
 [workspace]

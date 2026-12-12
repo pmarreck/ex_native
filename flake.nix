@@ -7909,7 +7909,7 @@
           done
         '';
         installPhase = ''
-          for tool in parser-compare alias-compare alias-join nfc-check token-text-check; do
+          for tool in parser-compare parser-reductions alias-compare alias-join nfc-check token-text-check; do
             install -Dm755 "exnative-syntax-tools/target/release/$tool" "$out/bin/$tool"
           done
         '';
@@ -8384,6 +8384,29 @@
           derive "''${args[@]}"
           compare "''${args[0]}" ${parserDerivedOracle}
         done
+      '';
+      # Every production of Elixir's grammar is reached by an input Elixir
+      # accepts, in the corpus or the derived runs, except those
+      # tests/parser/unreached-productions.txt lists with the reason none
+      # can be. parser-reductions counts the rules the parser reduces by on
+      # each accepted input, and fails on an unreached production the list
+      # does not name and on a listed one that an input reaches, so a
+      # production no test exercises is found when the grammar or the
+      # inputs change.
+      parserReductions = pkgs.runCommand "exnative-parser-reductions" {
+        nativeBuildInputs = [ parserSyntax elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        ${parserDerivedGenerate}
+        recordings=( --frames ${parserOracle}/plain.frames ${parserCorpusRoots} )
+        for spec in "''${derived[@]}"; do
+          read -r -a args <<< "$spec"
+          derive "''${args[@]}"
+          recordings+=( --frames "${parserDerivedOracle}/''${args[0]}/plain.frames" enum="$TMPDIR/''${args[0]}.bundle" )
+        done
+        parser-reductions --unreached ${./tests/parser/unreached-productions.txt} \
+          "''${recordings[@]}" > "$out"
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -9399,7 +9422,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserTables upstreamNotices;
+        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTables upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

@@ -35,6 +35,9 @@ pub(crate) struct Context {
     token_metadata: bool,
     /// The grammar's warnings, in the order its actions give them.
     warnings: RefCell<Vec<Warning>>,
+    /// When counting, how many times the parse reduced by each rule of
+    /// `RULES`, for measuring which productions inputs reach.
+    reductions: Option<RefCell<Vec<u32>>>,
 }
 
 /// yecc's error where the tables have no action: "syntax error before: "
@@ -125,6 +128,9 @@ impl Context {
                     states.push(target);
                 }
                 Action::Reduce(rule) => {
+                    if let Some(counts) = &self.reductions {
+                        counts.borrow_mut()[rule as usize] += 1;
+                    }
                     let rule = &RULES[rule as usize];
                     let length = rule.length as usize;
                     let args = values.split_off(values.len() - length);
@@ -155,7 +161,34 @@ pub(crate) fn parse(
         columns: options.columns,
         token_metadata: options.token_metadata,
         warnings: RefCell::default(),
+        reductions: None,
     };
     let tree = context.parse(tokens)?;
     Ok((tree, context.warnings.into_inner()))
+}
+
+/// How many times parsing `tokens` reduced by each of the grammar's rules,
+/// in the order of `rules`.
+pub(crate) fn reductions(tokens: Vec<Term>, options: Options) -> Result<Vec<u32>, ParseError> {
+    let context = Context {
+        columns: options.columns,
+        token_metadata: options.token_metadata,
+        warnings: RefCell::default(),
+        reductions: Some(RefCell::new(vec![0; RULES.len()])),
+    };
+    context.parse(tokens)?;
+    Ok(context
+        .reductions
+        .map(RefCell::into_inner)
+        .unwrap_or_default())
+}
+
+/// The grammar's rules, each named by its production (`tables`, whose
+/// documentation gives each production's text). The first is the accepting
+/// rule, which the parser never reduces by: it accepts instead.
+pub(crate) fn rules() -> Vec<String> {
+    RULES
+        .iter()
+        .map(|rule| format!("{:?}", rule.production))
+        .collect()
 }
