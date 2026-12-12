@@ -24,6 +24,7 @@ annotate=[
 	LICENSES/Unicode-3.0.txt = Unicode License v3 text, for tables generated from OTP's Unicode data
 	MEMORIES = Durable project lessons on testing, actors and BEAM probes
 	PLAN.md = Open work items, ordered, with worktree continuity notes
+	PROJECT_CONTRACT.md = Project additions to the shared agent contract: the approved parser-only push tier
 	README.md = Overview, scope, compatibility claims and usage
 	benchmarks = Benchmark programs comparing ExNative with Elixir
 	benchmarks/README.md = How to run and read the ExNative vs Elixir benchmark suite
