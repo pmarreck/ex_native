@@ -40,7 +40,7 @@ defmodule ExNative.Frontend.Exchange do
           packet = add_project(packet, project, source_path)
           packet = add_bootstrap_application_metadata(packet, source_path)
           packet = add_atom_seeds(packet)
-          packet = add_available_modules(packet)
+          packet = add_available_modules(packet, modules)
 
           case entry do
             {module, name} -> Map.put(packet, :script_entry, %{module: module_name(module), name: Atom.to_string(name)})
@@ -91,14 +91,32 @@ defmodule ExNative.Frontend.Exchange do
   ]
 
   # The modules a BEAM node running this project could load: the project, its
-  # dependencies, and the pinned Elixir and OTP applications. UndefinedFunctionError
-  # messages say whether a missing function's module is available.
-  # A single-file program's own modules are compiled in memory, not on the
-  # code path, so the packet's modules join the list.
-  defp add_available_modules(%{functions: functions} = packet) do
-    path = for {name, _file, _loaded} <- :code.all_available(), do: List.to_string(name)
-    own = for definition <- functions, do: definition.module_atom
-    Map.put(packet, :available_modules, (path ++ own) |> Enum.uniq() |> Enum.sort())
+  # dependencies, and the pinned Elixir and OTP applications, which are the
+  # modules preloaded in the VM and those whose BEAM file is in a directory of
+  # the code path. UndefinedFunctionError messages say whether a missing
+  # function's module is available. The frontend's own VM has also loaded
+  # modules no such node has, which are left out: the frontend's, ExNative's
+  # standard library and native helpers, and the modules Elixir compiles to
+  # evaluate code (elixir_compiler_N), whose number depends on how much the
+  # frontend compiled. A single-file program's own modules are compiled in
+  # memory, not on the code path, so the program's modules join the list.
+  # The code path's directories are listed as :code.all_available/0 lists
+  # them. Filtering that function's result by each file's directory instead
+  # took three times the reductions with the pinned Elixir's code path, 930
+  # thousand against 300 thousand.
+  defp add_available_modules(packet, modules) do
+    preloaded = for module <- :erlang.pre_loaded(), do: Atom.to_string(module)
+
+    path =
+      for directory <- :code.get_path(),
+          {:ok, names} <- [:erl_prim_loader.list_dir(directory)],
+          name <- names,
+          :filename.extension(name) == ~c".beam",
+          do: name |> :filename.rootname() |> List.to_string()
+
+    own = for module <- Map.keys(modules), do: Atom.to_string(module)
+    available = (preloaded ++ path ++ own) |> Enum.uniq() |> Enum.sort()
+    Map.put(packet, :available_modules, available)
   end
 
   defp add_atom_seeds(%{functions: functions} = packet) do
