@@ -222,3 +222,62 @@ fn fn_arity(args: &[Term]) -> usize {
         _ => args.len(),
     }
 }
+
+/// `elixir_clauses:'try'/4`: `try do ... rescue ... catch ... else ... after
+/// ... end`. `do` and `after` are bodies whose variables do not outlive
+/// them; `catch` and `rescue` may read `__STACKTRACE__`.
+pub fn expand_try(meta: &Term, opts: &Term, mut s: ExState, e: Env) -> Expanded<Out> {
+    if e.context != Context::None {
+        return error("invalid_pattern_in_match try");
+    }
+    let opts = options(opts)?;
+    match opts.as_slice() {
+        [] => return error("missing_option try do"),
+        [("do", _)] => return error("missing_option try catch rescue after"),
+        _ => {}
+    }
+    for key in ["do", "rescue", "catch", "else", "after"] {
+        at_most_once(&opts, key)?;
+    }
+    let mut expanded = Vec::with_capacity(opts.len());
+    for (key, value) in opts {
+        let value = match key {
+            "do" | "after" => {
+                let (value, se, _) = expand(value, s.clone(), e.clone())?;
+                s = ExState {
+                    read: s.read,
+                    write: s.write,
+                    ..se
+                };
+                value
+            }
+            "else" => {
+                let (clauses, next) = expand_clauses(Left::OneHead, value, s, &e)?;
+                s = next;
+                clauses
+            }
+            "catch" | "rescue" => {
+                let left = if key == "catch" {
+                    Left::Catch
+                } else {
+                    Left::Rescue
+                };
+                let stacktrace = s.stacktrace;
+                let (clauses, next) = expand_clauses(
+                    left,
+                    value,
+                    ExState {
+                        stacktrace: true,
+                        ..s
+                    },
+                    &e,
+                )?;
+                s = ExState { stacktrace, ..next };
+                clauses
+            }
+            _ => return error(format!("unexpected_option try {key}")),
+        };
+        expanded.push(pair(key, value));
+    }
+    Ok(versioned("try", meta, vec![Term::list(expanded)], s, e))
+}

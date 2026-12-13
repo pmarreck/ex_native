@@ -83,9 +83,20 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             Ok((module, s, e))
         }
         ("__DIR__", None) if context => Ok((Term::binary(&dirname(&e.file)), s, e)),
-        ("__CALLER__" | "__STACKTRACE__" | "__ENV__", None) if context => {
-            unsupported(name.to_owned())
+        ("__STACKTRACE__", None) if context => {
+            if e.context == Context::Match {
+                return error("invalid_pattern_in_match __STACKTRACE__");
+            }
+            if !s.stacktrace {
+                return error("stacktrace_not_allowed");
+            }
+            Ok((
+                Term::call(Term::atom(name), meta.clone(), args.clone()),
+                s,
+                e,
+            ))
         }
+        ("__CALLER__" | "__ENV__", None) if context => unsupported(name.to_owned()),
         ("__cursor__", Some(_)) => error("__cursor__"),
         ("unquote" | "unquote_splicing", Some([_])) => {
             error(format!("{name} called outside quote"))
@@ -96,7 +107,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         ("cond", Some([opts])) => branches::expand_cond(meta, opts, s, e),
         ("receive", Some([opts])) => branches::expand_receive(meta, opts, s, e),
         ("case", Some([expr, opts])) => branches::expand_case(meta, expr, opts, s, e),
-        ("try", Some([_])) => unsupported("try"),
+        ("try", Some([opts])) => branches::expand_try(meta, opts, s, e),
         ("for", Some(items)) if !items.is_empty() => {
             comprehensions::expand_for(meta, items, true, s, e)
         }

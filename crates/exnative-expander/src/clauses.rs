@@ -14,7 +14,7 @@ use exnative_syntax::term::Term;
 use crate::expand::{Out, expand, expand_args};
 use crate::meta::{atom, list, triple};
 use crate::state::{Context, Env, ExState, Prematch, Vars, merge_vars};
-use crate::{Expanded, error};
+use crate::{Expanded, error, unsupported};
 
 /// `elixir_clauses:match/6` with `fun elixir_expand:expand/3`: the pattern
 /// `expr`, expanded after the right side left the state `after`, reading
@@ -47,6 +47,7 @@ fn match_with<T: ?Sized, R>(
         read: after.read.clone(),
         write: after.write.clone(),
         version: after.version,
+        stacktrace: before.stacktrace,
     };
     let (expr, se, ee) = fun(expr, call_s, e.with_context(Context::Match))?;
     let end_s = ExState {
@@ -54,6 +55,7 @@ fn match_with<T: ?Sized, R>(
         read: se.read,
         write: se.write,
         version: se.version,
+        stacktrace: after.stacktrace,
     };
     Ok((expr, end_s, ee.with_context(context)))
 }
@@ -127,19 +129,7 @@ pub fn head(args: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, ExState, 
         && let Some(all) = list(all)
         && let Some((condition, args)) = all.split_last()
     {
-        let before = s.clone();
-        let (args, sa, ea) = match_with(
-            |args: &[Term], s, e| expand_args(args, s, e),
-            args,
-            s,
-            &before,
-            e,
-        )?;
-        let (condition, sg, eg) = guard(condition, sa, ea.with_context(Context::Guard))?;
-        let mut all = args;
-        all.push(condition);
-        let when = Term::call(Term::atom("when"), when_meta.clone(), Term::list(all));
-        return Ok((vec![when], sg, eg.with_context(Context::None)));
+        return guarded_head(when_meta, args, condition, s, e);
     }
     let before = s.clone();
     match_with(
@@ -149,6 +139,125 @@ pub fn head(args: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, ExState, 
         &before,
         e,
     )
+}
+
+/// `guarded_head/6`: arguments as a pattern, then their guard.
+fn guarded_head(
+    when_meta: &Term,
+    args: &[Term],
+    condition: &Term,
+    s: ExState,
+    e: Env,
+) -> Expanded<(Vec<Term>, ExState, Env)> {
+    let before = s.clone();
+    let (args, sa, ea) = match_with(
+        |args: &[Term], s, e| expand_args(args, s, e),
+        args,
+        s,
+        &before,
+        e,
+    )?;
+    let (condition, sg, eg) = guard(condition, sa, ea.with_context(Context::Guard))?;
+    let mut all = args;
+    all.push(condition);
+    let when = Term::call(Term::atom("when"), when_meta.clone(), Term::list(all));
+    Ok((vec![when], sg, eg.with_context(Context::None)))
+}
+
+/// `expand_catch/4`: `kind, value` or `value`, whose kind is `:throw`,
+/// guarded or not.
+fn catch_head(left: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, ExState, Env)> {
+    let throw = Term::atom("throw");
+    if let [when] = left
+        && let Some((Term::Atom(name), when_meta, all)) = triple(when)
+        && name == "when"
+        && let Some(all) = list(all)
+    {
+        return match all {
+            [kind, value, condition] => {
+                guarded_head(when_meta, &[kind.clone(), value.clone()], condition, s, e)
+            }
+            [value, condition] => guarded_head(when_meta, &[throw, value.clone()], condition, s, e),
+            [_, _, _, _, ..] => error("wrong_number_of_args_for_clause catch"),
+            _ => head(&[throw, when.clone()], s, e),
+        };
+    }
+    match left {
+        [value] => head(&[throw, value.clone()], s, e),
+        [_, _] => head(left, s, e),
+        _ => error("wrong_number_of_args_for_clause catch"),
+    }
+}
+
+/// `expand_rescue/3`: what a `rescue` clause matches: a variable, an
+/// exception alias or list of them, or `var in aliases`, written as Elixir
+/// normalizes it, `_ in [Alias]` for a bare alias.
+fn rescue_head(arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
+    let underscore_in = |right: &Term, e: &Env| {
+        let module = e
+            .module
+            .as_deref()
+            .map_or_else(|| Term::atom("nil"), Term::atom);
+        let underscore = Term::call(Term::atom("_"), Term::list(vec![]), module);
+        Term::call(
+            Term::atom("in"),
+            Term::list(vec![]),
+            Term::list(vec![underscore, right.clone()]),
+        )
+    };
+    match triple(arg) {
+        Some((Term::Atom(_), meta, Term::Atom(_))) => {
+            let before = s.clone();
+            match_pattern(meta, arg, s, &before, e)
+        }
+        Some((Term::Atom(name), _, parts))
+            if name == "__aliases__" && list(parts).is_some_and(|p| !p.is_empty()) =>
+        {
+            let normalized = underscore_in(arg, &e);
+            rescue_head(&normalized, s, e)
+        }
+        Some((Term::Atom(name), meta, args))
+            if name == "in" && list(args).is_some_and(|a| a.len() == 2) =>
+        {
+            let args = list(args).unwrap_or_default();
+            let (left, right) = (&args[0], &args[1]);
+            if let (
+                Some((Term::Atom(_), var_meta, Term::Atom(_))),
+                Some((Term::Atom(u), _, Term::Atom(_))),
+            ) = (triple(left), triple(right))
+                && u == "_"
+            {
+                let before = s.clone();
+                return match_pattern(var_meta, left, s, &before, e);
+            }
+            let before = s.clone();
+            let (left, sl, el) = match_pattern(meta, left, s, &before, e)?;
+            let (right, sr, er) = expand(right, sl, el)?;
+            if !matches!(triple(&left), Some((Term::Atom(_), _, Term::Atom(_)))) {
+                return error("invalid_rescue_clause");
+            }
+            let normalized = match &right {
+                Term::Atom(_) => Term::list(vec![right.clone()]),
+                Term::List { items, tail: None }
+                    if items.iter().all(|item| matches!(item, Term::Atom(_))) =>
+                {
+                    right.clone()
+                }
+                _ => return error("invalid_rescue_clause"),
+            };
+            let node = Term::call(
+                Term::atom("in"),
+                meta.clone(),
+                Term::list(vec![left, normalized]),
+            );
+            Ok((node, sr, er))
+        }
+        Some(_) => unsupported("a rescue clause a macro may expand"),
+        None => {
+            let normalized = underscore_in(arg, &e);
+            rescue_head(&normalized, s, e)
+        }
+    }
 }
 
 /// `elixir_clauses:guard/3`: a guard, `when` joining alternatives.
@@ -180,6 +289,10 @@ pub enum Left {
     /// `expand_one/4` with `elixir_expand:expand_args/3`: one argument,
     /// expanded as an expression.
     OneExpression,
+    /// `expand_catch/4`.
+    Catch,
+    /// `expand_rescue/4`: one argument.
+    Rescue,
 }
 
 /// `elixir_clauses:clause/6`: `left -> right`.
@@ -199,6 +312,11 @@ fn clause(left_kind: Left, clause: &Term, s: ExState, e: Env) -> Expanded<Out> {
         }
         (Left::OneHead, [_]) | (Left::Head, _) => head(left, s, e)?,
         (Left::OneExpression, [_]) => expand_args(left, s, e)?,
+        (Left::Catch, _) => catch_head(left, s, e)?,
+        (Left::Rescue, [arg]) => {
+            let (arg, sa, ea) = rescue_head(arg, s, e)?;
+            (vec![arg], sa, ea)
+        }
         _ => return error("wrong_number_of_args_for_clause"),
     };
     let (right, sr, er) = expand(right, sl, el)?;

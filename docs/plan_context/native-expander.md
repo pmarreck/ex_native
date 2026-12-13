@@ -225,6 +225,18 @@ its dependencies, which run Elixir at compile time.
    `catch`, `after` or `else` are now the first unsupported form of 85
    modules. Five mutants fail the check, three only on
    `tests/expander/cases/bitstrings.ex`.
+   `try` followed, with function bodies that rescue, which Elixir writes
+   as a `try` marked with the definition's kind: `rescue` in each form
+   Elixir normalizes (a bare alias or list becomes `_ in [...]`, a single
+   alias a list of one), `catch` with `:throw` as the kind it leaves out,
+   `else`, and `do` and `after` bodies whose variables do not outlive
+   them. `__STACKTRACE__` is readable only in `catch` and `rescue`. 210
+   of the 468 modules match and none differs; scripts, maps, captures
+   and structs are now the first unsupported forms. Four mutants fail
+   the check, two only on `tests/expander/cases/try.ex`; one, which
+   leaves `__STACKTRACE__` readable after a `rescue`, survives, because
+   it only accepts programs Elixir rejects, and the comparison does not
+   yet compare rejections.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's errors and warnings. The comparison starts from programs

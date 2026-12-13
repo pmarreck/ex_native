@@ -866,6 +866,7 @@ annotate=[
 	tests/expander/cases/patterns.ex = Case: nested and parallel matches, pins, underscores and repeated variables
 	tests/expander/cases/reachability.ex = Case: private functions reached through others and unreachable ones
 	tests/expander/cases/rewrites.ex = Case: remote calls rewritten as Erlang calls, and calls on aliases, atoms and the module
+	tests/expander/cases/try.ex = Case: rescue and catch forms, else, after, __STACKTRACE__, scoping, rescuing function bodies
 	tests/expander/kernel-info.exs = Prints Kernel's, Application's and the special forms' tables for the comparison to check
 	tests/expander/matching.txt = Modules the expander expands exactly as Elixir does; the comparison requires this list
 	tests/expander/oracle.exs = Records the debug info Elixir writes for each module the frontend compiles, its expansion

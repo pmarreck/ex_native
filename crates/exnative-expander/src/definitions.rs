@@ -240,7 +240,11 @@ fn store_definition(
                     .iter()
                     .any(|option| matches!(option, Term::Tuple(pair) if pair.len() == 2 && atom(&pair[0]) == Some("do"))) =>
             {
-                return unsupported("a function body with rescue, catch, after or else");
+                // `def_to_clauses/6`: a body with `rescue`, `catch`, `else`
+                // or `after` is a `try` marked as the definition's.
+                let meta = meta::prepend(&def_meta, "definition", Term::atom(kind));
+                let body = Term::call(Term::atom("try"), meta, Term::list(vec![body.clone()]));
+                vec![def(&def_meta, &args, &guards, &body, ExState::new(), fun_env)?]
             }
             _ => return error(format!("missing_option {kind} do")),
         },

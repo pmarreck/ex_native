@@ -49,6 +49,8 @@ pub struct ExState {
     pub write: Option<Vars>,
     /// The next version to give a variable or a case-like construct.
     pub version: i64,
+    /// Whether `__STACKTRACE__` may be read: in `catch` and `rescue`.
+    pub stacktrace: bool,
 }
 
 impl ExState {
@@ -59,6 +61,7 @@ impl ExState {
             read: Vars::new(),
             write: None,
             version: 0,
+            stacktrace: false,
         }
     }
 
