@@ -8,6 +8,7 @@
 # format. It runs only in tests; nothing it produces ships.
 #
 #   elixir oracle.exs program FRONTEND ROOT PROGRAM OUT
+#   elixir oracle.exs reject FRONTEND ROOT PROGRAM OUT
 #   elixir oracle.exs stdlib FRONTEND OUT
 #   elixir oracle.exs project FRONTEND PROJECT OUT ATOMS
 #   elixir oracle.exs atoms BUILD OUT
@@ -18,7 +19,10 @@
 # of their layer. With program, the frontend compiles PROGRAM, a path
 # relative to ROOT, as it compiles a single file
 # (`ExNative.Frontend.Capture.compile/2`), under its relative path, so
-# that the recording names no directory. With stdlib, it compiles every
+# that the recording names no directory. With reject, it compiles a
+# program Elixir must reject the same way, and records the errors Elixir
+# reports for it and the exception it stops with (ExpansionOracle.rejection
+# says how), failing when Elixir compiles it. With stdlib, it compiles every
 # module of ExNative's own standard library from its source
 # (`ExNative.Frontend.Stdlib.compile/1`, as a program that reaches it would
 # compile it where the packaged frontend's store does not hold it) and
@@ -65,6 +69,39 @@ defmodule ExpansionOracle do
     Code.require_file("capture.exs", frontend)
     :ets.new(__MODULE__, [:public, :named_table, :bag])
     Code.put_compiler_option(:tracers, [__MODULE__ | Code.get_compiler_option(:tracers)])
+  end
+
+  # A program Elixir rejects: `{:rejected, errors, raised}`, each error the
+  # line, column (or nil) and message of a diagnostic Elixir reported as an
+  # error, in order, and raised the exception's module when compilation
+  # ended with one other than CompileError, which ends every error Elixir
+  # reports, or nil. A program Elixir compiles fails the recording.
+  def rejection({{:ok, _}, _diagnostics}, program) do
+    raise "Elixir compiles #{program}, which tests/expander/rejects holds as rejected"
+  end
+
+  def rejection({{:error, error}, diagnostics}, _program) do
+    errors =
+      for %{severity: :error, position: position, message: message} <- diagnostics do
+        case position do
+          {line, column} -> {line, column, message}
+          line -> {line, nil, message}
+        end
+      end
+
+    raised =
+      case error do
+        %CompileError{} -> nil
+        %module{} -> module
+      end
+
+    :erlang.term_to_binary({:rejected, errors, raised}, [:deterministic])
+  end
+
+  def absent!(binary, absent) do
+    for path <- absent, :binary.match(binary, path) != :nomatch do
+      raise "the recording holds the path #{path}"
+    end
   end
 
   def write(out, absent) do
@@ -145,6 +182,13 @@ case System.argv() do
     end
 
     ExpansionOracle.write(out, [Path.expand(frontend), Path.expand(root), File.cwd!()])
+
+  ["reject", frontend, root, program, out] ->
+    ExpansionOracle.start(frontend)
+    source = File.read!(Path.join(root, program))
+    binary = ExpansionOracle.rejection(ExNative.Frontend.Capture.compile(source, program), program)
+    ExpansionOracle.absent!(binary, [Path.expand(frontend), Path.expand(root), File.cwd!()])
+    File.write!(out, binary)
 
   ["stdlib", frontend, out] ->
     ExpansionOracle.start(frontend)
@@ -232,24 +276,36 @@ case System.argv() do
   ["summary", dir] ->
     recordings = dir |> Path.join("**/*.etf") |> Path.wildcard()
 
-    {modules, definitions} =
-      for path <- recordings,
-          {_module, {:elixir_v1, info, _typespecs}} <- path |> File.read!() |> :erlang.binary_to_term(),
-          reduce: {0, 0} do
-        {modules, definitions} -> {modules + 1, definitions + length(info.definitions)}
+    # A program Elixir rejects is recorded as its errors, not as modules.
+    {modules, definitions, rejected} =
+      for path <- recordings, reduce: {0, 0, 0} do
+        {modules, definitions, rejected} ->
+          case path |> File.read!() |> :erlang.binary_to_term() do
+            {:rejected, _errors, _raised} ->
+              {modules, definitions, rejected + 1}
+
+            recorded ->
+              for {_module, {:elixir_v1, info, _typespecs}} <- recorded,
+                  reduce: {modules, definitions, rejected} do
+                {modules, definitions, rejected} ->
+                  {modules + 1, definitions + length(info.definitions), rejected}
+              end
+          end
       end
 
     statuses = for path <- dir |> Path.join("**/*.etf.status") |> Path.wildcard(), do: File.read!(path)
     failed = Enum.count(statuses, &(&1 == "error\n"))
 
     IO.puts(
-      "#{length(recordings)} recordings, #{modules} modules, #{definitions} definitions; " <>
+      "#{length(recordings)} recordings, #{modules} modules, #{definitions} definitions, " <>
+        "#{rejected} rejected programs; " <>
         "#{length(statuses)} projects, #{failed} of them failing to compile"
     )
 
   _ ->
     IO.puts(:stderr, """
     usage: elixir oracle.exs program FRONTEND ROOT PROGRAM OUT
+           elixir oracle.exs reject FRONTEND ROOT PROGRAM OUT
            elixir oracle.exs stdlib FRONTEND OUT
            elixir oracle.exs project FRONTEND PROJECT OUT
            elixir oracle.exs summary DIR\

@@ -14,7 +14,7 @@ use exnative_syntax::term::Term;
 use crate::expand::{Out, expand, expand_args};
 use crate::meta::{atom, list, triple};
 use crate::state::{Context, Env, ExState, Prematch, Vars, merge_vars};
-use crate::{Expanded, error, unsupported};
+use crate::{Expanded, file_error, unsupported};
 
 /// `elixir_clauses:match/6` with `fun elixir_expand:expand/3`: the pattern
 /// `expr`, expanded after the right side left the state `after`, reading
@@ -166,7 +166,12 @@ fn guarded_head(
 
 /// `expand_catch/4`: `kind, value` or `value`, whose kind is `:throw`,
 /// guarded or not.
-fn catch_head(left: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, ExState, Env)> {
+fn catch_head(
+    arrow_meta: &Term,
+    left: &[Term],
+    s: ExState,
+    e: Env,
+) -> Expanded<(Vec<Term>, ExState, Env)> {
     let throw = Term::atom("throw");
     if let [when] = left
         && let Some((Term::Atom(name), when_meta, all)) = triple(when)
@@ -178,21 +183,21 @@ fn catch_head(left: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, ExState
                 guarded_head(when_meta, &[kind.clone(), value.clone()], condition, s, e)
             }
             [value, condition] => guarded_head(when_meta, &[throw, value.clone()], condition, s, e),
-            [_, _, _, _, ..] => error("wrong_number_of_args_for_clause catch"),
+            [_, _, _, _, ..] => file_error(arrow_meta, "wrong_number_of_args_for_clause catch"),
             _ => head(&[throw, when.clone()], s, e),
         };
     }
     match left {
         [value] => head(&[throw, value.clone()], s, e),
         [_, _] => head(left, s, e),
-        _ => error("wrong_number_of_args_for_clause catch"),
+        _ => file_error(arrow_meta, "wrong_number_of_args_for_clause catch"),
     }
 }
 
 /// `expand_rescue/3`: what a `rescue` clause matches: a variable, an
 /// exception alias or list of them, or `var in aliases`, written as Elixir
 /// normalizes it, `_ in [Alias]` for a bare alias.
-fn rescue_head(arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
+fn rescue_head(arrow_meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
     let underscore_in = |right: &Term, e: &Env| {
         let module = e
             .module
@@ -214,7 +219,7 @@ fn rescue_head(arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
             if name == "__aliases__" && list(parts).is_some_and(|p| !p.is_empty()) =>
         {
             let normalized = underscore_in(arg, &e);
-            rescue_head(&normalized, s, e)
+            rescue_head(arrow_meta, &normalized, s, e)
         }
         Some((Term::Atom(name), meta, args))
             if name == "in" && list(args).is_some_and(|a| a.len() == 2) =>
@@ -234,7 +239,7 @@ fn rescue_head(arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
             let (left, sl, el) = match_pattern(meta, left, s, &before, e)?;
             let (right, sr, er) = expand(right, sl, el)?;
             if !matches!(triple(&left), Some((Term::Atom(_), _, Term::Atom(_)))) {
-                return error("invalid_rescue_clause");
+                return file_error(arrow_meta, "invalid_rescue_clause");
             }
             let normalized = match &right {
                 Term::Atom(_) => Term::list(vec![right.clone()]),
@@ -243,7 +248,7 @@ fn rescue_head(arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
                 {
                     right.clone()
                 }
-                _ => return error("invalid_rescue_clause"),
+                _ => return file_error(arrow_meta, "invalid_rescue_clause"),
             };
             let node = Term::call(
                 Term::atom("in"),
@@ -255,7 +260,7 @@ fn rescue_head(arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
         Some(_) => unsupported("a rescue clause a macro may expand"),
         None => {
             let normalized = underscore_in(arg, &e);
-            rescue_head(&normalized, s, e)
+            rescue_head(arrow_meta, &normalized, s, e)
         }
     }
 }
@@ -295,34 +300,35 @@ pub enum Left {
     Rescue,
 }
 
-/// `elixir_clauses:clause/6`: `left -> right`.
-fn clause(left_kind: Left, clause: &Term, s: ExState, e: Env) -> Expanded<Out> {
-    let Some((Term::Atom(arrow), meta, args)) = triple(clause) else {
-        return error("bad_or_missing_clauses");
+/// `elixir_clauses:clause/6`: `left -> right`. An error in a clause's head
+/// is placed at its arrow; one in the clause's shape, at the construct.
+fn clause(meta: &Term, left_kind: Left, clause: &Term, s: ExState, e: Env) -> Expanded<Out> {
+    let Some((Term::Atom(arrow), arrow_meta, args)) = triple(clause) else {
+        return file_error(meta, "bad_or_missing_clauses");
     };
     let Some([left, right]) = list(args).filter(|_| arrow == "->") else {
-        return error("bad_or_missing_clauses");
+        return file_error(meta, "bad_or_missing_clauses");
     };
     let Some(left) = list(left) else {
-        return error("bad_or_missing_clauses");
+        return file_error(meta, "bad_or_missing_clauses");
     };
     let (left, sl, el) = match (left_kind, left) {
         (Left::OneHead, [when]) if is_when_of_more_than_one(when) => {
-            return error("wrong_number_of_args_for_clause");
+            return file_error(arrow_meta, "wrong_number_of_args_for_clause");
         }
         (Left::OneHead, [_]) | (Left::Head, _) => head(left, s, e)?,
         (Left::OneExpression, [_]) => expand_args(left, s, e)?,
-        (Left::Catch, _) => catch_head(left, s, e)?,
+        (Left::Catch, _) => catch_head(arrow_meta, left, s, e)?,
         (Left::Rescue, [arg]) => {
-            let (arg, sa, ea) = rescue_head(arg, s, e)?;
+            let (arg, sa, ea) = rescue_head(arrow_meta, arg, s, e)?;
             (vec![arg], sa, ea)
         }
-        _ => return error("wrong_number_of_args_for_clause"),
+        _ => return file_error(arrow_meta, "wrong_number_of_args_for_clause"),
     };
     let (right, sr, er) = expand(right, sl, el)?;
     let arrow = Term::call(
         Term::atom("->"),
-        meta.clone(),
+        arrow_meta.clone(),
         Term::list(vec![Term::list(left), right]),
     );
     Ok((arrow, sr, er))
@@ -337,17 +343,18 @@ fn is_when_of_more_than_one(when: &Term) -> bool {
 /// the variables before the construct, which none of them leaves behind;
 /// the version counter keeps counting across them.
 pub fn expand_clauses(
+    meta: &Term,
     left: Left,
     clauses: &Term,
     mut s: ExState,
     e: &Env,
 ) -> Expanded<(Term, ExState)> {
     let Some(clauses) = list(clauses).filter(|clauses| !clauses.is_empty()) else {
-        return error("bad_or_missing_clauses");
+        return file_error(meta, "bad_or_missing_clauses");
     };
     let mut expanded = Vec::with_capacity(clauses.len());
     for item in clauses {
-        let (item, sc, _) = clause(left, item, s.clone(), e.clone())?;
+        let (item, sc, _) = clause(meta, left, item, s.clone(), e.clone())?;
         expanded.push(item);
         // `elixir_env:merge_and_check_unused_vars/3`: the clause's state
         // with the variables from before it.

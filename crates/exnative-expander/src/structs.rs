@@ -13,7 +13,7 @@
 use exnative_syntax::term::Term;
 
 use crate::structs_table::STRUCTS;
-use crate::{Expanded, error, unsupported};
+use crate::{Expanded, raise, unsupported};
 
 /// A field of a struct: its name, whether it is required, its default.
 pub type Field = (&'static str, bool, Value);
@@ -101,17 +101,19 @@ pub fn defaults(module: &str, given: &[&str]) -> Expanded<Vec<Term>> {
             "a struct built outside a pattern whose fields are unknown: {module}"
         ));
     };
-    if let Some(key) = given
+    if given
         .iter()
-        .find(|key| !fields.iter().any(|(field, _, _)| field == *key))
+        .any(|key| !fields.iter().any(|(field, _, _)| field == key))
     {
-        return error(format!("unknown_key_for_struct {module} {key}"));
+        // `__struct__/1` raises a KeyError for a key the struct lacks.
+        return raise("Elixir.KeyError");
     }
-    if let Some((field, _, _)) = fields
+    if fields
         .iter()
-        .find(|(field, required, _)| *required && !given.contains(field))
+        .any(|(field, required, _)| *required && !given.contains(field))
     {
-        return error(format!("enforced_struct_keys {module} {field}"));
+        // And an ArgumentError for a required key left out.
+        return raise("Elixir.ArgumentError");
     }
     let mut rest: Vec<&Field> = fields
         .iter()

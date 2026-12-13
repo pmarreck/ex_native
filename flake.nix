@@ -8605,10 +8605,11 @@
       # the compiler and so parses with Elixir's parser: the recordings
       # depend on the frontend and the sources, not on ExNative's parser.
       # The programs the expander's oracle records: the test programs the
-      # parser's alias join reads, and the expander's own cases.
+      # parser's alias join reads, the expander's own cases, and the programs
+      # Elixir rejects.
       expanderPrograms = pkgs.lib.fileset.toSource {
         root = ./tests;
-        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m5 ./tests/stdlib ./tests/expander/cases ];
+        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m5 ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects ];
       };
       expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {
         nativeBuildInputs = [ elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
@@ -8661,7 +8662,11 @@
       # rules of elixir_rewrite.erl, the guard functions and operators of
       # erl_internal.erl, and the fields and defaults of Elixir's structs,
       # crates/exnative-expander/src/structs_table.rs, which must be what
-      # tests/expander/structs.exs prints.
+      # tests/expander/structs.exs prints. The programs Elixir rejects
+      # (tests/expander/rejects) it must reject with Elixir's errors, those
+      # tests/expander/rejecting.txt lists, and every reason its source can
+      # reject for needs a case or a line of
+      # tests/expander/uncovered-reasons.txt.
       expanderComparison = pkgs.runCommand "exnative-expander-comparison" {
         nativeBuildInputs = [ expanderTools elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8677,7 +8682,10 @@
         expander-compare --recordings ${expanderRecordings} --tests ${expanderPrograms} \
           --matching ${./tests/expander/matching.txt} --kernel-info kernel-info.txt \
           --rewrite-source ${elixir.src}/lib/elixir/src/elixir_rewrite.erl \
-          --erl-internal ${beam.erlang.src}/lib/stdlib/src/erl_internal.erl | tee "$out"
+          --erl-internal ${beam.erlang.src}/lib/stdlib/src/erl_internal.erl \
+          --rejecting ${./tests/expander/rejecting.txt} \
+          --expander-source ${./crates/exnative-expander/src} \
+          --uncovered ${./tests/expander/uncovered-reasons.txt} | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {

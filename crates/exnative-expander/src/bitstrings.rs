@@ -13,9 +13,10 @@
 use exnative_syntax::term::{Integer, Term};
 
 use crate::expand::{Out, expand};
+use crate::kernel;
 use crate::meta::{self, atom, is_literal, list, triple};
 use crate::state::{Context, Env, ExState, Prematch};
-use crate::{Expanded, error, unsupported};
+use crate::{Expanded, function_error, raise, unsupported};
 
 /// `elixir_bitstring:expand/5`.
 pub fn expand_bitstring(
@@ -89,7 +90,7 @@ fn expand_segments(
             Some((meta, left, right)) => {
                 let before = (pair.0.read.clone(), pair.0.write.clone());
                 let (left, (sl, original), el) = expand_expr(left, pair, e)?;
-                validate_expr(&left, &el)?;
+                validate_expr(meta, &left, &el)?;
                 let after = (sl.read.clone(), sl.write.clone());
                 let match_or_require_size =
                     require_size || (rest_nonempty && el.context == Context::Match);
@@ -126,7 +127,7 @@ fn expand_segments(
                     None => bitstring_meta.clone(),
                 };
                 let (left, next, es) = expand_expr(arg, pair, e)?;
-                validate_expr(&left, &es)?;
+                validate_expr(&meta, &left, &es)?;
                 let match_or_require_size =
                     require_size || (rest_nonempty && es.context == Context::Match);
                 let spec = infer_spec(expr_type(&left), &meta);
@@ -174,8 +175,10 @@ fn expand_one(expr: &Term, (s, original): Pair, e: Env) -> Expanded<(Term, Pair,
     Ok((expr, (se, original), ee))
 }
 
-/// `validate_expr/3`: what a segment of a pattern may be.
-fn validate_expr(expr: &Term, e: &Env) -> Expanded<()> {
+/// `validate_expr/3`: what a segment of a pattern may be. Elixir logs
+/// anything else, at the segment's own metadata or the bitstring's, and
+/// goes on.
+fn validate_expr(meta: &Term, expr: &Term, e: &Env) -> Expanded<()> {
     if e.context != Context::Match {
         return Ok(());
     }
@@ -185,10 +188,10 @@ fn validate_expr(expr: &Term, e: &Env) -> Expanded<()> {
         _ => meta::is_number(expr) || matches!(expr, Term::Binary(_)),
     };
     if valid {
-        Ok(())
-    } else {
-        error("unknown_match")
+        return Ok(());
     }
+    let at = triple(expr).map_or(meta, |(_, expr_meta, _)| expr_meta);
+    function_error(at, e, "unknown_match")
 }
 
 fn is_pinned_var(expr: &Term) -> bool {
@@ -258,7 +261,12 @@ fn concat_or_prepend(
                     acc.extend(parts.iter().cloned());
                     return Ok(());
                 }
-                Some(Term::Integer(_)) => return error("unaligned_binary"),
+                // Logged, and spliced all the same.
+                Some(Term::Integer(_)) => {
+                    function_error(meta, e, "unaligned_binary")?;
+                    acc.extend(parts.iter().cloned());
+                    return Ok(());
+                }
                 _ => {}
             },
             Some("bitstring") => {
@@ -309,16 +317,24 @@ fn expand_specs(
     let (mut s, mut e) = (s, e);
     let mut items = Vec::new();
     unpack_specs(info, &mut items);
+    // `expand_each_spec/6`: Elixir logs each specification it cannot
+    // read and goes on without it.
     for item in items {
         let Some((Term::Atom(name), _, args)) = triple(&item) else {
-            return error("undefined_bittype");
+            function_error(meta, &e, "undefined_bittype")?;
+            continue;
         };
         let args = match args {
             Term::Atom(_) => None,
             other => list(other),
         };
         let Some((key, arg)) = validate_spec(name, args) else {
-            return unsupported(format!("the bitstring type {name}, perhaps a macro"));
+            // A name no macro defines; one of Kernel's would expand.
+            if kernel::contains(kernel::KERNEL_MACROS, name, args.map_or(0, <[Term]>::len)) {
+                return unsupported(format!("the bitstring type {name}, a macro"));
+            }
+            function_error(meta, &e, format!("undefined_bittype {name}"))?;
+            continue;
         };
         let value = match arg {
             Some(arg) => {
@@ -329,7 +345,7 @@ fn expand_specs(
             None => None,
         };
         if key == "unit" && !matches!(value, Some(Term::Integer(_))) {
-            return error("bad_unit_argument");
+            function_error(meta, &e, "bad_unit_argument")?;
         }
         let atom_value = || name.clone();
         let duplicate =
@@ -338,14 +354,14 @@ fn expand_specs(
             "size" => {
                 let value = value.unwrap_or_else(|| Term::atom("nil"));
                 if duplicate(specs.size.as_ref(), &value) {
-                    return error("bittype_mismatch size");
+                    function_error(meta, &e, "bittype_mismatch size")?;
                 }
                 specs.size = Some(value);
             }
             "unit" => {
                 let value = value.unwrap_or_else(|| Term::atom("nil"));
                 if duplicate(specs.unit.as_ref(), &value) {
-                    return error("bittype_mismatch unit");
+                    function_error(meta, &e, "bittype_mismatch unit")?;
                 }
                 specs.unit = Some(value);
             }
@@ -357,28 +373,29 @@ fn expand_specs(
                     _ => &mut specs.endianness,
                 };
                 if slot.as_ref().is_some_and(|stored| *stored != given) {
-                    return error(format!("bittype_mismatch {key}"));
+                    function_error(meta, &e, format!("bittype_mismatch {key}"))?;
                 }
                 let _ = atom_value;
                 *slot = Some(given);
             }
         }
     }
-    let merged = merge_type(expr_type, specs.kind.as_deref())?;
+    let merged = merge_type(meta, &e, expr_type, specs.kind.as_deref())?;
     if matches!(expect_size, ExpectSize::Required)
         && expr_type == ExprType::Default
         && matches!(merged.as_str(), "binary" | "bitstring")
         && specs.size.is_none()
     {
-        return error("unsized_binary");
+        function_error(meta, &e, "unsized_binary")?;
     }
+    // `size_and_unit/5`: a literal's size or unit is logged and dropped.
     let mut size_and_unit = Vec::new();
     match expr_type {
         ExprType::Bitstring if specs.size.is_some() || specs.unit.is_some() => {
-            return error("bittype_literal_bitstring");
+            function_error(meta, &e, "bittype_literal_bitstring")?;
         }
         ExprType::Binary if specs.size.is_some() || specs.unit.is_some() => {
-            return error("bittype_literal_string");
+            function_error(meta, &e, "bittype_literal_string")?;
         }
         _ => {
             if let Some(unit) = &specs.unit {
@@ -415,10 +432,12 @@ fn expand_specs(
             Term::list(vec![size]),
         )];
     }
-    let built = build_spec(&merged, &specs, size_and_unit)?;
+    let built = build_spec(meta, &e, &merged, &specs, size_and_unit)?;
     let mut built = built.into_iter();
+    // `[H | T] = build_spec(...)`: Elixir's own match fails on a spec its
+    // builder left empty.
     let Some(first) = built.next() else {
-        return error("bittype_mismatch");
+        return raise("Elixir.MatchError");
     };
     let spec = built.fold(first, |acc, item| {
         Term::call(Term::atom("-"), meta.clone(), Term::list(vec![acc, item]))
@@ -540,7 +559,8 @@ fn expand_spec_arg(arg: &Term, s: ExState, original: &ExState, e: Env) -> Expand
 }
 
 /// `type/4`: the segment's type from its value's and its specification's.
-fn merge_type(expr_type: ExprType, given: Option<&str>) -> Expanded<String> {
+/// `type/4`: a mismatch Elixir logs, and goes on with the type given.
+fn merge_type(meta: &Term, e: &Env, expr_type: ExprType, given: Option<&str>) -> Expanded<String> {
     let merged = match (expr_type, given) {
         (ExprType::Default, None) => "integer",
         (ExprType::Integer, None) => "integer",
@@ -552,7 +572,10 @@ fn merge_type(expr_type: ExprType, given: Option<&str>) -> Expanded<String> {
         (ExprType::Integer, Some(t @ ("integer" | "float" | "utf8" | "utf16" | "utf32"))) => t,
         (ExprType::Float, Some("float")) => "float",
         (ExprType::Default, Some(t)) => t,
-        _ => return error("bittype_mismatch type"),
+        (_, Some(t)) => {
+            function_error(meta, e, "bittype_mismatch type")?;
+            t
+        }
     };
     Ok(merged.to_owned())
 }
@@ -585,7 +608,16 @@ fn compute_alignment(kind: &str, size: Option<&Term>, unit: Option<&Term>) -> Al
 }
 
 /// `build_spec/8`: the type, endianness and sign, then the size and unit.
-fn build_spec(kind: &str, specs: &Specs, size_and_unit: Vec<Term>) -> Expanded<Vec<Term>> {
+/// `build_spec/8`: the specification Elixir writes. What it logs, it goes
+/// on past, but for a float's size or a unit without a size, after which
+/// it builds nothing.
+fn build_spec(
+    meta: &Term,
+    e: &Env,
+    kind: &str,
+    specs: &Specs,
+    size_and_unit: Vec<Term>,
+) -> Expanded<Vec<Term>> {
     let add = |name: Option<&String>, mut spec: Vec<Term>| {
         if let Some(name) = name {
             spec.insert(0, spec_call(name, None));
@@ -596,10 +628,9 @@ fn build_spec(kind: &str, specs: &Specs, size_and_unit: Vec<Term>) -> Expanded<V
     match kind {
         "utf8" | "utf16" | "utf32" => {
             if specs.size.is_some() || specs.unit.is_some() {
-                return error("bittype_utf");
-            }
-            if specs.sign.is_some() {
-                return error("bittype_signed");
+                function_error(meta, e, "bittype_utf")?;
+            } else if specs.sign.is_some() {
+                function_error(meta, e, "bittype_signed")?;
             }
             Ok(add(
                 Some(&kind_name),
@@ -609,14 +640,20 @@ fn build_spec(kind: &str, specs: &Specs, size_and_unit: Vec<Term>) -> Expanded<V
         "binary" | "bitstring" => {
             let unit_one = matches!(&specs.unit, Some(Term::Integer(Integer::Small(1))));
             if kind == "bitstring" && specs.unit.is_some() && !unit_one {
-                return error("bittype_mismatch unit");
-            }
-            if specs.sign.is_some() {
-                return error("bittype_signed");
+                function_error(meta, e, "bittype_mismatch unit")?;
+            } else if specs.sign.is_some() {
+                function_error(meta, e, "bittype_signed")?;
             }
             Ok(add(Some(&kind_name), size_and_unit))
         }
         _ => {
+            // `number_size/2` multiplies an integer size by the unit given,
+            // which raises when that unit, already logged, is no number.
+            if let (Some(Term::Integer(_)), Some(unit)) = (&specs.size, &specs.unit)
+                && !meta::is_number(unit)
+            {
+                return raise("Elixir.ArithmeticError");
+            }
             let number_size = match (&specs.size, &specs.unit) {
                 (Some(Term::Integer(Integer::Small(size))), None) => Some(*size),
                 (
@@ -629,10 +666,12 @@ fn build_spec(kind: &str, specs: &Specs, size_and_unit: Vec<Term>) -> Expanded<V
                 && let Some(size) = number_size
                 && !matches!(size, 16 | 32 | 64)
             {
-                return error("bittype_float_size");
+                function_error(meta, e, "bittype_float_size")?;
+                return Ok(Vec::new());
             }
             if specs.size.is_none() && specs.unit.is_some() {
-                return error("bittype_unit");
+                function_error(meta, e, "bittype_unit")?;
+                return Ok(Vec::new());
             }
             Ok(add(
                 Some(&kind_name),

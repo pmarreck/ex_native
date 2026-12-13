@@ -12,13 +12,13 @@
 //! variables and their versions, and the environment (`Macro.Env`), which
 //! holds the module, the function and the context.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
-use crate::{Expanded, unsupported};
+use crate::{Diagnostic, Expanded, unsupported};
 
 /// A variable: its name and its context (`meta::var_context`).
 pub type Var = (String, String);
@@ -148,6 +148,10 @@ pub struct Env {
     /// macro expansion and every capture's argument advances, shared by
     /// every environment of the module.
     pub counter: Rc<Cell<i64>>,
+    /// The errors logged in the module so far, which fail it at its end
+    /// (`elixir_errors:module_error/4`), shared by every environment of
+    /// the module.
+    pub errors: Rc<RefCell<Vec<Diagnostic>>>,
 }
 
 impl Env {
@@ -161,6 +165,7 @@ impl Env {
             context: Context::None,
             requires: vec!["Elixir.Application".to_owned(), "Elixir.Kernel".to_owned()],
             counter: Rc::new(Cell::new(0)),
+            errors: Rc::new(RefCell::new(Vec::new())),
         }
     }
 

@@ -1,0 +1,8 @@
+# Reasons the expander can reject for that no source text reaches yet,
+# each with why. The comparison fails when one gains a case or leaves
+# the source.
+invalid_quoted_expr Only a macro builds quoted code that is not code.
+non_map_after_struct The tokenizer reads % and an alias only before a map.
+undefined_function A local call outside a function needs a module body form other than a definition.
+undefined_local_capture A capture outside a function needs a module body form other than a definition.
+unquote_outside_quote In a definition unquote is a fragment; elsewhere it needs a module body form other than a definition.

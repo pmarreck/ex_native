@@ -14,8 +14,9 @@ use exnative_syntax::term::Term;
 use crate::dispatch::{self, Alias, Import};
 use crate::meta::{self, atom, is_literal, list, triple};
 use crate::rewrite;
+use crate::scope::{assert_no_guard_scope, assert_no_match_or_guard_scope, assert_no_match_scope};
 use crate::state::{Context, Env, ExState, Prematch};
-use crate::{Expanded, error, unsupported};
+use crate::{Expanded, file_error, function_error, module_error, unsupported};
 use crate::{bitstrings, branches, captures, clauses, comprehensions, maps};
 
 /// An expansion with the state and environment after it.
@@ -36,8 +37,13 @@ pub fn expand(ast: &Term, s: ExState, e: Env) -> Expanded<Out> {
             Ok((ast.clone(), s, e))
         }
         Term::List { .. } => unsupported("an improper list in quoted code"),
-        _ => error("invalid_quoted_expr"),
+        _ => file_error(&nowhere(), "invalid_quoted_expr"),
     }
+}
+
+/// The metadata of an error Elixir places at no line, `[{line, 0}]`.
+fn nowhere() -> Term {
+    Term::list(vec![])
 }
 
 fn expand_triple(name: &Term, meta: &Term, args: &Term, s: ExState, e: Env) -> Expanded<Out> {
@@ -48,9 +54,9 @@ fn expand_triple(name: &Term, meta: &Term, args: &Term, s: ExState, e: Env) -> E
         Term::Atom(name) => expand_named(name, meta, args, s, e),
         Term::Tuple(_) => match list(args) {
             Some(args) => expand_dot_call(name, meta, args, s, e),
-            None => error("invalid_quoted_expr"),
+            None => file_error(&nowhere(), "invalid_quoted_expr"),
         },
-        _ => error("invalid_call"),
+        _ => file_error(meta, "invalid_call"),
     }
 }
 
@@ -67,7 +73,9 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         ("%{}", Some(items)) => maps::expand_map(meta, items, s, e),
         ("%", Some([left, right])) => maps::expand_struct(meta, left, right, s, e),
         ("<<>>", Some(items)) => bitstrings::expand_bitstring(meta, items, false, s, e),
-        ("->" | "::" | "|", Some([_, _])) => error(format!("misplaced operator {name}")),
+        ("->", Some([_, _])) => file_error(meta, "unhandled_arrow_op"),
+        ("::", Some([_, _])) => file_error(meta, "unhandled_type_op"),
+        ("|", Some([_, _])) => file_error(meta, "unhandled_cons_op"),
         ("__block__", Some(items)) => expand_block(meta, items, s, e),
         ("__aliases__", Some(parts)) => expand_aliases(meta, parts, s, e),
         ("alias" | "require" | "import", Some(items))
@@ -84,11 +92,9 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         }
         ("__DIR__", None) if context => Ok((Term::binary(&dirname(&e.file)), s, e)),
         ("__STACKTRACE__", None) if context => {
-            if e.context == Context::Match {
-                return error("invalid_pattern_in_match __STACKTRACE__");
-            }
+            assert_no_match_scope(meta, "__STACKTRACE__", &e)?;
             if !s.stacktrace {
-                return error("stacktrace_not_allowed");
+                function_error(meta, &e, "stacktrace_not_allowed")?;
             }
             Ok((
                 Term::call(Term::atom(name), meta.clone(), args.clone()),
@@ -97,9 +103,9 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             ))
         }
         ("__CALLER__" | "__ENV__", None) if context => unsupported(name.to_owned()),
-        ("__cursor__", Some(_)) => error("__cursor__"),
+        ("__cursor__", Some(_)) => file_error(meta, "__cursor__"),
         ("unquote" | "unquote_splicing", Some([_])) => {
-            error(format!("{name} called outside quote"))
+            file_error(meta, format!("unquote_outside_quote {name}"))
         }
         ("quote", Some(items)) if items.len() == 1 || items.len() == 2 => unsupported("quote"),
         ("&", Some([arg])) => captures::expand_capture(meta, arg, s, e),
@@ -118,7 +124,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         (_, None) if context => expand_var(name, meta, args, s, e),
         (".", Some(_)) => unsupported("a dot outside a call"),
         (_, Some(items)) => expand_local_call(name, meta, items, s, e),
-        _ => error("invalid_quoted_expr"),
+        _ => file_error(&nowhere(), "invalid_quoted_expr"),
     }
 }
 
@@ -151,6 +157,7 @@ fn expand_match_operator(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
+    assert_no_guard_scope(meta, "=", &s, &e)?;
     match e.context {
         Context::Match => {
             let node = Term::call(
@@ -160,8 +167,7 @@ fn expand_match_operator(
             );
             clauses::parallel_match(meta, &node, s, e)
         }
-        Context::Guard => error("invalid_expr_in_guard ="),
-        Context::None => {
+        Context::Guard | Context::None => {
             let before = s.clone();
             let (right, sr, er) = expand(right, s, e)?;
             let (left, sl, el) = clauses::match_pattern(meta, left, sr, &before, er)?;
@@ -237,7 +243,7 @@ fn expand_aliases(meta: &Term, parts: &[Term], s: ExState, e: Env) -> Expanded<O
         Alias::Concat(head, tail) => {
             let (head, s, e) = expand(&head, s, e)?;
             if atom(&head).is_none() {
-                return error("invalid_alias");
+                return file_error(meta, "invalid_alias");
             }
             let mut all = vec![head];
             all.extend(tail);
@@ -247,10 +253,14 @@ fn expand_aliases(meta: &Term, parts: &[Term], s: ExState, e: Env) -> Expanded<O
     }
 }
 
-/// `^var`: the variable as it was before the match.
+/// `^var`: the variable as it was before the match. Elixir logs a pin
+/// outside a match, or of anything but a variable, and goes on with the
+/// pin as written.
 fn expand_pin(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
+    let as_written = || Term::call(Term::atom("^"), meta.clone(), Term::list(vec![arg.clone()]));
     let (Prematch::Match { read, .. } | Prematch::Bitsize { read, .. }) = &s.prematch else {
-        return error("pin_outside_of_match");
+        function_error(meta, &e, "pin_outside_of_match")?;
+        return Ok((as_written(), s, e));
     };
     let pinned = ExState {
         prematch: Prematch::Pin,
@@ -264,14 +274,18 @@ fn expand_pin(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
             s,
             e,
         )),
-        _ => error("invalid_arg_for_pin"),
+        _ => {
+            function_error(meta, &e, "invalid_arg_for_pin")?;
+            Ok((as_written(), s, e))
+        }
     }
 }
 
-/// `_`, which only a pattern may hold, with a version of its own.
+/// `_`, which only a pattern may hold, with a version of its own; Elixir
+/// logs one anywhere else and goes on with it.
 fn expand_underscore(meta: &Term, kind: &Term, mut s: ExState, e: Env) -> Expanded<Out> {
     if e.context != Context::Match {
-        return error("unbound_underscore");
+        function_error(meta, &e, "unbound_underscore")?;
     }
     let var = Term::call(
         Term::atom("_"),
@@ -282,8 +296,10 @@ fn expand_underscore(meta: &Term, kind: &Term, mut s: ExState, e: Env) -> Expand
     Ok((var, s, e))
 }
 
-/// A variable: defined by a pattern, or read with the version it has.
+/// A variable: defined by a pattern, or read with the version it has. An
+/// undefined one Elixir logs, and goes on with it unversioned.
 fn expand_var(name: &str, meta: &Term, kind: &Term, mut s: ExState, e: Env) -> Expanded<Out> {
+    let unversioned = || Term::call(Term::atom(name), meta.clone(), kind.clone());
     let var = (name.to_owned(), meta::var_context(meta, kind));
     let versioned = |version: i64| {
         Term::call(
@@ -323,20 +339,24 @@ fn expand_var(name: &str, meta: &Term, kind: &Term, mut s: ExState, e: Env) -> E
             && !read.contains_key(&var)
             && original.contains_key(&var)
         {
-            return error(format!("undefined_var {name}"));
+            function_error(meta, &e, format!("undefined_var {name}"))?;
+            return Ok((unversioned(), s, e));
         }
         return Ok((versioned(version), s, e));
     }
     if e.context == Context::Guard {
-        return error(format!("undefined_var {name}"));
+        function_error(meta, &e, format!("undefined_var {name}"))?;
+        return Ok((unversioned(), s, e));
     }
     if s.prematch == Prematch::Pin {
-        return error(format!("undefined_var_pin {name}"));
+        function_error(meta, &e, format!("undefined_var_pin {name}"))?;
+        return Ok((unversioned(), s, e));
     }
-    match meta::get(meta, "if_undefined").and_then(atom) {
-        Some("apply") => expand_local_call(name, meta, &[], s, e),
-        _ => error(format!("undefined_var {name}")),
+    if meta::get(meta, "if_undefined").and_then(atom) == Some("apply") {
+        return expand_local_call(name, meta, &[], s, e);
     }
+    function_error(meta, &e, format!("undefined_var {name}"))?;
+    Ok((unversioned(), s, e))
 }
 
 /// A local call: to an imported function, as a remote call, or to a
@@ -347,7 +367,7 @@ fn expand_local_call(name: &str, meta: &Term, args: &[Term], s: ExState, e: Env)
         && s.read
             .contains_key(&(name.to_owned(), exnative_syntax::diff::elixir_like(kind)))
     {
-        return error(format!("op_ambiguity {name}"));
+        return file_error(meta, format!("op_ambiguity {name}"));
     }
     match dispatch::dispatch_import(meta, name, args.len(), &e)? {
         Import::Function { receiver, name } => {
@@ -356,10 +376,16 @@ fn expand_local_call(name: &str, meta: &Term, args: &[Term], s: ExState, e: Env)
         }
         Import::Local => {
             if e.function.is_none() {
-                return error(format!("undefined_function {name}/{}", args.len()));
+                return file_error(meta, format!("undefined_function {name}/{}", args.len()));
             }
+            // `expand_local/5` logs a local call in a pattern or a guard,
+            // and expands on.
             if e.context != Context::None {
-                return error(format!("invalid_local_invocation {name}/{}", args.len()));
+                module_error(
+                    meta,
+                    &e,
+                    format!("invalid_local_invocation {name}/{}", args.len()),
+                )?;
             }
             let (args, s, e) = expand_args(args, s, e)?;
             Ok((
@@ -375,10 +401,10 @@ fn expand_local_call(name: &str, meta: &Term, args: &[Term], s: ExState, e: Env)
 /// `fun.(args)`.
 fn expand_dot_call(dot: &Term, meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Out> {
     let Some((Term::Atom(dot_name), dot_meta, dot_args)) = triple(dot) else {
-        return error("invalid_call");
+        return file_error(meta, "invalid_call");
     };
     if dot_name != "." {
-        return error("invalid_call");
+        return file_error(meta, "invalid_call");
     }
     match list(dot_args) {
         Some([left, Term::Atom(right)]) if matches!(left, Term::Tuple(_) | Term::Atom(_)) => {
@@ -408,9 +434,7 @@ fn expand_dot_call(dot: &Term, meta: &Term, args: &[Term], s: ExState, e: Env) -
             }
         }
         Some([fun]) => {
-            if e.context != Context::None {
-                return error("invalid_pattern_in_match anonymous call");
-            }
+            assert_no_match_or_guard_scope(meta, "anonymous call", &s, &e)?;
             let mut all = vec![fun.clone()];
             all.extend(args.iter().cloned());
             let (mut all, s, e) = expand_args(&all, s, e)?;
@@ -418,7 +442,7 @@ fn expand_dot_call(dot: &Term, meta: &Term, args: &[Term], s: ExState, e: Env) -
             let dot = Term::call(Term::atom("."), dot_meta.clone(), Term::list(vec![fun]));
             Ok((Term::call(dot, meta.clone(), Term::list(all)), s, e))
         }
-        _ => error("invalid_call"),
+        _ => file_error(meta, "invalid_call"),
     }
 }
 
@@ -436,12 +460,14 @@ fn expand_remote(
     e: Env,
 ) -> Expanded<Out> {
     if !matches!(receiver, Term::Atom(_) | Term::Tuple(_)) {
-        return error("invalid_call");
+        return file_error(meta, "invalid_call");
     }
     match e.context {
         Context::Guard if matches!(receiver, Term::Tuple(_)) => {
+            // Elixir logs `map.field()` in a guard and goes on with it as
+            // the field's read.
             if !meta::is_true(meta, "no_parens") {
-                return error("parens_map_lookup");
+                function_error(meta, &e, "parens_map_lookup")?;
             }
             Ok((
                 rewrite::remote(dot_meta, receiver.clone(), right, meta, vec![]),
@@ -470,7 +496,7 @@ fn expand_remote(
                 Context::Match if atom(receiver) == Some("erlang") && right == "++" => {
                     unsupported("++ in a match")
                 }
-                Context::Match => error("invalid_match"),
+                Context::Match => file_error(meta, "invalid_match"),
                 _ => Ok((
                     rewrite::guard(receiver, dot_meta, right, meta, args)?,
                     sa,

@@ -286,13 +286,53 @@ its dependencies, which run Elixir at compile time.
    mutants fail the check: defaults unsorted or after the given pairs, a
    tuple of eight escaped as a tuple, and a function's capture without
    `no_parens`; one of them only on `tests/expander/cases/structs.ex`.
+   Rejections came next, the other half of matching Elixir: rejecting
+   what it rejects, with the errors it reports. Most of Elixir's
+   expansion errors are a `file_error`, which stops the file at once. The
+   rest are a `function_error` or a `module_error`: an undefined
+   variable, `__STACKTRACE__` outside a rescue, a pin outside a match, a
+   bitstring's types, a bodiless head's patterns. Elixir logs each,
+   expands on with a stand-in, and fails the module at its end ("cannot
+   compile module X (errors have been logged)"), which stops the file;
+   outside a function or a module they are a `file_error`. A few stop
+   the file with an exception instead: `__struct__/1` raising for a key
+   the struct lacks or a required one left out, a module named `nil`, and
+   Elixir's own code failing on what it did not expect. So for a file
+   Elixir reports every recoverable error up to the end of the first
+   module that fails, then a fatal one or the exception if one comes, and
+   nothing of the modules after it. The expander does the same
+   (`crates/exnative-expander/src/lib.rs`): each error takes the kind
+   Elixir's call site gives it and the line and column of the metadata
+   Elixir passes there, recoverable ones go into a list the environment
+   shares, and a file's expansion is its modules or the errors and
+   exception that reject it.
+   `tests/expander/rejects` holds programs Elixir rejects, each in a
+   directory named by the reason of its first error, `raises` for those
+   that only raise and `multiple` for those with several. The oracle
+   records Elixir's errors and exception for each (`oracle.exs reject`),
+   and fails when Elixir compiles one. The comparison requires the
+   expander to reject each with errors at the same lines and columns, in
+   the same order, with the same exception and the reason its directory
+   names; the cases it rejects so are exactly those
+   `tests/expander/rejecting.txt` lists. Every reason the expander's
+   source can reject for has a case, but for those
+   `tests/expander/uncovered-reasons.txt` lists, each with why no source
+   reaches it yet; the check fails when a reason has neither, when one
+   is spelled other than as a literal at its call, and when a listed
+   reason gains a case or leaves the source. The cases found six places
+   where the expander differed: an anonymous call in a guard, `for`'s
+   options, a repeated key's error, a bodiless head's patterns, a
+   definition changing its kind, and a struct's keys. 86 cases match and
+   324 of the 471 accepted modules still do. Ten mutants fail the check,
+   among them every recoverable error made fatal, the modules after a
+   failing one expanded, a fatal error dropping those logged, bodiless
+   heads logged out of their names' order, and the `__STACKTRACE__`
+   mutant that survived before.
+   Elixir's wording of each error is not compared yet; positions and
+   reasons are.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
-   and Elixir's errors and warnings. The comparison starts from programs
-   Elixir compiles, so a module Elixir rejects, for an import that
-   conflicts with a local function or a misplaced pin among others, may
-   still expand here: rejecting what Elixir rejects needs a corpus of its
-   own, as the parser's rejected cases are.
+   and Elixir's warnings.
 3. **The compile-time evaluator.** Running macro bodies and the code in
    module bodies (attribute values, module-level `for`, calls to
    `Module`), which needs the functions those call at compile time.

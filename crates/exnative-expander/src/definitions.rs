@@ -23,7 +23,7 @@ use crate::dispatch::{self, Alias};
 use crate::meta::{self, atom, get, list, triple};
 use crate::reachable::unreachable;
 use crate::state::{Env, ExState};
-use crate::{Expanded, error, unsupported};
+use crate::{Diagnostic, Expanded, Stop, file_error, module_error, raise, unsupported};
 
 /// A module the file defines: its name, as its atom's text, and its
 /// `{:elixir_v1, info, specs}` payload, or why the expansion stopped.
@@ -33,17 +33,38 @@ pub struct ExpandedModule {
     pub payload: Expanded<Term>,
 }
 
+/// What a file expands to: the modules it defines, or why Elixir rejects
+/// it.
+#[derive(Debug)]
+pub enum Expansion {
+    Modules(Vec<ExpandedModule>),
+    Rejected(Rejection),
+}
+
+/// Why Elixir rejects a file: the errors it reports, in order, and the
+/// exception it raised to stop, when that is not the `CompileError` its
+/// reported errors end with.
+#[derive(Debug, PartialEq)]
+pub struct Rejection {
+    pub errors: Vec<Diagnostic>,
+    pub raised: Option<String>,
+}
+
 /// The modules a file defines, from the quoted expressions its source
 /// parses to, as `Code.compile_quoted/2` expands them: a file whose top
 /// level holds nothing but `defmodule` forms takes Elixir's fast path,
 /// `elixir_compiler:expand_defmodule/2`. Any other file is not supported.
-pub fn expand_file(forms: &Term, file: &str) -> Expanded<Vec<ExpandedModule>> {
+/// The first module with an error stops the file, as Elixir raises at the
+/// end of a module it logged errors in, or at the error that stops it.
+pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
     if !only_defmodule(forms) {
         return unsupported("a file whose top level holds more than defmodule");
     }
     let mut modules = Vec::new();
-    collect_defmodules(forms, file, &mut modules)?;
-    Ok(modules)
+    Ok(match collect_defmodules(forms, file, &mut modules)? {
+        Some(rejection) => Expansion::Rejected(rejection),
+        None => Expansion::Modules(modules),
+    })
 }
 
 /// `elixir_compiler:only_defmodule/1`.
@@ -68,16 +89,23 @@ fn do_block(options: &Term) -> Option<&Term> {
 }
 
 /// `elixir_compiler:expand_defmodule/2`.
-fn collect_defmodules(form: &Term, file: &str, modules: &mut Vec<ExpandedModule>) -> Expanded<()> {
+/// Each module's expansion in order, until one has errors, which it gives.
+fn collect_defmodules(
+    form: &Term,
+    file: &str,
+    modules: &mut Vec<ExpandedModule>,
+) -> Expanded<Option<Rejection>> {
     let Some((Term::Atom(name), meta, args)) = triple(form) else {
         return unsupported("a top-level form that is not a defmodule");
     };
     let args = list(args).unwrap_or_default();
     if name == "__block__" {
         for form in args {
-            collect_defmodules(form, file, modules)?;
+            if let Some(rejection) = collect_defmodules(form, file, modules)? {
+                return Ok(Some(rejection));
+            }
         }
-        return Ok(());
+        return Ok(None);
     }
     let [alias, options] = args else {
         return unsupported("a defmodule without an alias and a do block");
@@ -100,12 +128,28 @@ fn collect_defmodules(form: &Term, file: &str, modules: &mut Vec<ExpandedModule>
             _ => return unsupported("a module named by an expression"),
         },
     };
+    let logged = e.errors.clone();
     let payload = compile(meta, &module, body, e);
-    modules.push(ExpandedModule {
-        name: module,
-        payload,
-    });
-    Ok(())
+    let mut errors = logged.take();
+    let rejected = |errors, raised| Ok(Some(Rejection { errors, raised }));
+    match payload {
+        Err(Stop::Error(fatal)) => {
+            errors.push(fatal);
+            rejected(errors, None)
+        }
+        Err(Stop::Raised(exception)) => rejected(errors, Some(exception)),
+        // What Elixir would report after an error it logged, the expander
+        // cannot tell when it does not handle what comes after.
+        Err(Stop::Unsupported(reason)) if !errors.is_empty() => Err(Stop::Unsupported(reason)),
+        _ if !errors.is_empty() => rejected(errors, None),
+        payload => {
+            modules.push(ExpandedModule {
+                name: module,
+                payload,
+            });
+            Ok(None)
+        }
+    }
 }
 
 /// A definition as `elixir_def` stores it: its kind, the metadata of its
@@ -120,7 +164,8 @@ struct Definition {
 /// body, then the payload of its debug info.
 fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<Term> {
     if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
-        return error(format!("invalid_module_name {module}"));
+        // `elixir_module:invalid_module_name/1` raises an ArgumentError.
+        return raise("Elixir.ArgumentError");
     }
     e.module = Some(module.to_owned());
     let forms = match triple(body) {
@@ -137,7 +182,7 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<Term>
     for form in &forms {
         define(form, &e, &mut definitions)?;
     }
-    payload(meta, module, &e.file, definitions)
+    payload(meta, module, &e, definitions)
 }
 
 /// A form of a module body: `def` and `defp` so far, as `Kernel.def/2`
@@ -208,7 +253,11 @@ fn store_definition(
             name_meta,
             list(args).unwrap_or_default().to_vec(),
         ),
-        _ => return error(format!("invalid_def {kind}")),
+        // At the definition's line alone, `[{line, Line}]`.
+        _ => {
+            let line = Term::keywords(vec![("line", Term::int(e.line))]);
+            return file_error(&line, format!("invalid_def {kind}"));
+        }
     };
     if get(name_meta, "keep").is_some()
         || get(name_meta, "generated").is_some()
@@ -231,9 +280,15 @@ fn store_definition(
     let mut fun_env = e.clone();
     fun_env.function = Some((name.clone(), arity));
     let clauses = match body {
+        // `def_to_clauses/6` of a head without a body: Elixir logs each
+        // argument that is not a variable, then a guard, and goes on.
         None => {
+            let is_var = |arg: &Term| matches!(triple(arg), Some((Term::Atom(_), _, Term::Atom(_))));
+            for _ in args.iter().filter(|arg| !is_var(arg)) {
+                module_error(&def_meta, e, "invalid_function_head patterns")?;
+            }
             if !guards.is_empty() {
-                return error("invalid_function_head guards");
+                module_error(&def_meta, e, "invalid_function_head guards")?;
             }
             Vec::new()
         }
@@ -252,13 +307,13 @@ fn store_definition(
                 let body = Term::call(Term::atom("try"), meta, Term::list(vec![body.clone()]));
                 vec![def(&def_meta, &args, &guards, &body, ExState::new(), fun_env)?]
             }
-            _ => return error(format!("missing_option {kind} do")),
+            _ => return file_error(&def_meta, format!("missing_option {kind} do")),
         },
     };
     match definitions.get_mut(&(name.clone(), arity)) {
         Some(stored) => {
             if stored.kind != kind {
-                return error(format!("invalid_kind {name}/{arity}"));
+                return file_error(&def_meta, format!("changed_kind {name}/{arity}"));
             }
             stored.clauses.extend(clauses);
         }
@@ -281,9 +336,10 @@ fn store_definition(
 fn payload(
     meta: &Term,
     module: &str,
-    file: &str,
+    e: &Env,
     definitions: BTreeMap<(String, usize), Definition>,
 ) -> Expanded<Term> {
+    let file = e.file.as_str();
     if file.starts_with('/') {
         return unsupported(
             "an absolute file path, which relative_file makes relative to the working directory",
@@ -292,10 +348,17 @@ fn payload(
     // `elixir_def:fetch_definitions/2` sorts the definitions and collects
     // them in reverse. The map orders names by their bytes, as Erlang
     // orders atoms.
+    // A head no clause followed Elixir logs as it fetches the definitions,
+    // in their order, and leaves out.
+    for ((name, arity), definition) in &definitions {
+        if definition.clauses.is_empty() {
+            module_error(&definition.meta, e, format!("function_head {name}/{arity}"))?;
+        }
+    }
     let mut entries = Vec::with_capacity(definitions.len());
     for ((name, arity), definition) in definitions.iter().rev() {
         if definition.clauses.is_empty() {
-            return error(format!("function_head {name}/{arity}"));
+            continue;
         }
         entries.push(Term::tuple(vec![
             Term::tuple(vec![Term::atom(name), Term::int(*arity as i64)]),

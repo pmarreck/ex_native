@@ -16,7 +16,7 @@ use crate::expand::{Out, expand_args};
 use crate::meta::{atom, list, triple};
 use crate::state::{Context, Env, ExState};
 use crate::structs;
-use crate::{Expanded, error, unsupported};
+use crate::{Expanded, file_error, function_error, unsupported};
 
 /// `elixir_map:expand_map/4`.
 pub fn expand_map(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Out> {
@@ -26,10 +26,10 @@ pub fn expand_map(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Ou
         && let Some([left, right]) = list(parts)
     {
         if e.context != Context::None {
-            return error("update_syntax_in_wrong_context");
+            return file_error(meta, "update_syntax_in_wrong_context");
         }
         let Some(pairs) = list(right) else {
-            return error("not_kv_pair");
+            return file_error(meta, "not_kv_pair");
         };
         let mut all = Vec::with_capacity(pairs.len() + 1);
         all.push(left.clone());
@@ -38,7 +38,7 @@ pub fn expand_map(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Ou
         let mut expanded = expanded.into_iter();
         let left = expanded.next().unwrap_or_else(|| Term::atom("nil"));
         let right: Vec<Term> = expanded.collect();
-        validate_kv(&right, &ee)?;
+        validate_kv(meta, &right, &ee)?;
         let update = Term::call(
             Term::atom("|"),
             update_meta.clone(),
@@ -51,7 +51,7 @@ pub fn expand_map(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Ou
         ));
     }
     let (expanded, se, ee) = expand_args(args, s, e)?;
-    validate_kv(&expanded, &ee)?;
+    validate_kv(meta, &expanded, &ee)?;
     Ok((
         Term::call(Term::atom("%{}"), meta.clone(), Term::list(expanded)),
         se,
@@ -64,10 +64,10 @@ pub fn expand_map(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Ou
 /// fields and their defaults, which are not supported yet.
 pub fn expand_struct(meta: &Term, left: &Term, right: &Term, s: ExState, e: Env) -> Expanded<Out> {
     let Some((Term::Atom(map), map_meta, map_args)) = triple(right) else {
-        return error("non_map_after_struct");
+        return file_error(meta, "non_map_after_struct");
     };
     let Some(map_args) = list(map_args).filter(|_| map == "%{}") else {
-        return error("non_map_after_struct");
+        return file_error(meta, "non_map_after_struct");
     };
     let clean = Term::call(
         Term::atom("%{}"),
@@ -76,8 +76,9 @@ pub fn expand_struct(meta: &Term, left: &Term, right: &Term, s: ExState, e: Env)
     );
     let context = e.context;
     let (expanded, se, ee) = expand_args(&[left.clone(), clean], s, e)?;
-    let [name, map] =
-        <[Term; 2]>::try_from(expanded).map_err(|_| crate::Stop::Error("expand_struct".into()))?;
+    let [name, map] = <[Term; 2]>::try_from(expanded).map_err(|_| {
+        crate::Stop::Unsupported("a struct whose name and map did not expand as two".into())
+    })?;
     let node = |name: Term, map: Term| {
         Term::call(Term::atom("%"), meta.clone(), Term::list(vec![name, map]))
     };
@@ -86,8 +87,8 @@ pub fn expand_struct(meta: &Term, left: &Term, right: &Term, s: ExState, e: Env)
         let pinned_var = matches!(triple(&name), Some((Term::Atom(pin), _, args)) if pin == "^" && matches!(list(args), Some([var]) if is_var(var)));
         return match context {
             Context::Match if is_var(&name) || pinned_var => Ok((node(name, map), se, ee)),
-            Context::Match => error("invalid_struct_name_in_match"),
-            _ => error("invalid_struct_name"),
+            Context::Match => file_error(meta, "invalid_struct_name_in_match"),
+            _ => file_error(meta, "invalid_struct_name"),
         };
     }
     let assocs = match triple(&map).and_then(|(_, _, args)| list(args)) {
@@ -99,9 +100,9 @@ pub fn expand_struct(meta: &Term, left: &Term, right: &Term, s: ExState, e: Env)
         }
         Some(assocs) if context == Context::Match => assocs.to_vec(),
         Some(assocs) => return build_struct(meta, name, &map, assocs, se, ee),
-        None => return error("non_map_after_struct"),
+        None => return file_error(meta, "non_map_after_struct"),
     };
-    assert_struct_keys(&assocs)?;
+    assert_struct_keys(meta, &assocs, &ee)?;
     if ee.function.is_none() {
         return unsupported("a struct outside a function, whose keys Elixir checks");
     }
@@ -118,9 +119,9 @@ fn build_struct(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
-    assert_struct_keys(assocs)?;
+    assert_struct_keys(meta, assocs, &e)?;
     let Term::Atom(module) = &name else {
-        return error("invalid_struct_name");
+        return file_error(meta, "invalid_struct_name");
     };
     if e.module.as_deref() == Some(module.as_str()) {
         return unsupported("a struct of the module being defined, which needs its defstruct");
@@ -172,14 +173,15 @@ fn delete_struct_key_assoc(assocs: &[Term]) -> Vec<Term> {
     assocs
 }
 
-/// `assert_and_trace_struct_assocs/4`: a struct's keys are atoms.
-fn assert_struct_keys(assocs: &[Term]) -> Expanded<()> {
+/// `assert_and_trace_struct_assocs/4`: a struct's keys are atoms. Elixir
+/// logs each that is not and goes on.
+fn assert_struct_keys(meta: &Term, assocs: &[Term], e: &Env) -> Expanded<()> {
     for assoc in assocs {
         if let Term::Tuple(pair) = assoc
             && pair.len() == 2
             && !matches!(pair[0], Term::Atom(_))
         {
-            return error("invalid_key_for_struct");
+            function_error(meta, e, format!("invalid_key_for_struct {:?}", pair[0]))?;
         }
     }
     Ok(())
@@ -188,19 +190,21 @@ fn assert_struct_keys(assocs: &[Term]) -> Expanded<()> {
 /// `validate_kv/4`: every argument a pair; in a pattern, no key an
 /// unpinned variable and no literal key twice. Outside a pattern Elixir
 /// only warns of a repeated key.
-fn validate_kv(pairs: &[Term], e: &Env) -> Expanded<()> {
+fn validate_kv(meta: &Term, pairs: &[Term], e: &Env) -> Expanded<()> {
     let mut used = BTreeSet::new();
     for pair in pairs {
         let Term::Tuple(items) = pair else {
-            return error("not_kv_pair");
+            return file_error(meta, "not_kv_pair");
         };
         let [key, _] = items.as_slice() else {
-            return error("not_kv_pair");
+            return file_error(meta, "not_kv_pair");
         };
         if e.context == Context::Match {
-            validate_match_key(key)?;
+            validate_match_key(meta, key)?;
+            // Elixir's `function_error/4` here is given the file rather
+            // than the environment, so it stops the file.
             if is_literal(key) && !used.insert(format!("{key:?}")) {
-                return error("repeated_key");
+                return file_error(meta, "repeated_key");
             }
         }
     }
@@ -208,12 +212,14 @@ fn validate_kv(pairs: &[Term], e: &Env) -> Expanded<()> {
 }
 
 /// `validate_match_key/3`: a variable in a pattern's key must be pinned.
-fn validate_match_key(key: &Term) -> Expanded<()> {
+fn validate_match_key(meta: &Term, key: &Term) -> Expanded<()> {
     match key {
         Term::Tuple(items) if items.len() == 3 => match triple(key) {
-            Some((Term::Atom(_), _, Term::Atom(_))) => error("invalid_variable_in_map_key_match"),
+            Some((Term::Atom(_), _, Term::Atom(_))) => {
+                file_error(meta, "invalid_variable_in_map_key_match")
+            }
             Some((Term::Atom(name), _, args)) if name == "::" => match list(args) {
-                Some([left, _]) => validate_match_key(left),
+                Some([left, _]) => validate_match_key(meta, left),
                 _ => Ok(()),
             },
             Some((Term::Atom(name), _, args))
@@ -228,15 +234,17 @@ fn validate_match_key(key: &Term) -> Expanded<()> {
                 Ok(())
             }
             _ => {
-                validate_match_key(&items[0])?;
-                validate_match_key(&items[2])
+                validate_match_key(meta, &items[0])?;
+                validate_match_key(meta, &items[2])
             }
         },
         Term::Tuple(items) if items.len() == 2 => {
-            validate_match_key(&items[0])?;
-            validate_match_key(&items[1])
+            validate_match_key(meta, &items[0])?;
+            validate_match_key(meta, &items[1])
         }
-        Term::List { items, .. } => items.iter().try_for_each(validate_match_key),
+        Term::List { items, .. } => items
+            .iter()
+            .try_for_each(|item| validate_match_key(meta, item)),
         _ => Ok(()),
     }
 }

@@ -1,3 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_errors.erl (file_error/4, module_error/4,
+// function_error/4 and meta_location/2).
+
 //! ExNative's own Elixir macro expander (docs/plan_context/native-expander.md,
 //! stage 2).
 //!
@@ -10,8 +18,10 @@
 //!
 //! It covers the special forms and definitions so far, and source it does
 //! not handle yet, such as a call to one of Kernel's macros, is reported as
-//! unsupported rather than guessed. A module Elixir would reject is not
-//! always rejected yet: the comparison starts from programs Elixir compiles.
+//! unsupported rather than guessed. A file Elixir rejects is rejected with
+//! the errors Elixir reports for it: every error Elixir logs and expands
+//! past (`function_error`, `module_error`) up to the end of the first
+//! module that fails, then the one that stops the file (`file_error`).
 
 pub mod bitstrings;
 pub mod branches;
@@ -26,20 +36,60 @@ pub mod maps;
 pub mod meta;
 pub mod reachable;
 pub mod rewrite;
+pub mod scope;
 pub mod state;
 pub mod structs;
 pub mod structs_table;
 
-pub use definitions::{ExpandedModule, expand_file};
+use exnative_syntax::term::{Integer, Term};
+
+use crate::state::Env;
+
+pub use definitions::{ExpandedModule, Expansion, Rejection, expand_file};
+
+/// An error as Elixir reports it: the line and column of the metadata its
+/// call site passes, and its reason, Elixir's name for the error followed
+/// by what it names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diagnostic {
+    pub line: i64,
+    pub column: Option<i64>,
+    pub reason: String,
+}
+
+impl Diagnostic {
+    /// `elixir_errors:meta_location/2`: the line of `meta`, 0 without one,
+    /// and its column when it has one.
+    pub fn at(meta: &Term, reason: impl Into<String>) -> Self {
+        let column = match meta::get(meta, "column") {
+            Some(Term::Integer(Integer::Small(column))) => Some(*column),
+            _ => None,
+        };
+        Self {
+            line: meta::line(meta),
+            column,
+            reason: reason.into(),
+        }
+    }
+
+    /// Elixir's name for the error, the reason's first word.
+    pub fn name(&self) -> &str {
+        self.reason.split(' ').next().unwrap_or_default()
+    }
+}
 
 /// Why the expansion of a form stopped.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
     /// Source this expander does not handle yet. Never a guess at the result.
     Unsupported(String),
-    /// Source Elixir rejects at compile time, with the reason as Elixir
-    /// names it; the message is not always Elixir's yet.
-    Error(String),
+    /// `elixir_errors:file_error/4`: an error that stops the file at once.
+    Error(Diagnostic),
+    /// An exception Elixir's expansion raises, which stops the file with
+    /// no diagnostic of its own: a struct's `__struct__/1` raising for a
+    /// missing or unknown key, or Elixir's own code failing to match. It
+    /// names the exception's module.
+    Raised(String),
 }
 
 /// The result of expanding a form.
@@ -49,6 +99,34 @@ pub(crate) fn unsupported<T>(what: impl Into<String>) -> Expanded<T> {
     Err(Stop::Unsupported(what.into()))
 }
 
-pub(crate) fn error<T>(reason: impl Into<String>) -> Expanded<T> {
-    Err(Stop::Error(reason.into()))
+/// `elixir_errors:file_error/4`.
+pub(crate) fn file_error<T>(meta: &Term, reason: impl Into<String>) -> Expanded<T> {
+    Err(Stop::Error(Diagnostic::at(meta, reason)))
+}
+
+/// An exception Elixir raises while expanding, named by its module.
+pub(crate) fn raise<T>(exception: &str) -> Expanded<T> {
+    Err(Stop::Raised(exception.to_owned()))
+}
+
+/// `elixir_errors:function_error/4`: inside a function, an error logged
+/// for the module to fail at its end, past which expansion goes on;
+/// anywhere else, a `file_error`.
+pub(crate) fn function_error(meta: &Term, e: &Env, reason: impl Into<String>) -> Expanded<()> {
+    if e.function.is_some() {
+        module_error(meta, e, reason)
+    } else {
+        file_error(meta, reason)
+    }
+}
+
+/// `elixir_errors:module_error/4`: inside a module, an error logged for it
+/// to fail at its end; anywhere else, a `file_error`.
+pub(crate) fn module_error(meta: &Term, e: &Env, reason: impl Into<String>) -> Expanded<()> {
+    if e.module.is_some() {
+        e.errors.borrow_mut().push(Diagnostic::at(meta, reason));
+        Ok(())
+    } else {
+        file_error(meta, reason)
+    }
 }

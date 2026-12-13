@@ -3,7 +3,9 @@
 //!   expander-compare --recordings DIR --tests DIR [--matching FILE]
 //!                    [--write-matching FILE] [--kernel-info FILE]
 //!                    [--rewrite-source FILE] [--erl-internal FILE]
-//!                    [--list-unsupported]
+//!                    [--list-unsupported] [--rejecting FILE]
+//!                    [--write-rejecting FILE] [--expander-source DIR]
+//!                    [--uncovered FILE]
 //!
 //! For every program the recordings in DIR hold (DIR/programs.txt, and
 //! DIR/programs/NAME.etf for each, NAME its path with `/` as `_`), parses
@@ -26,15 +28,23 @@
 //! --rewrite-source, or the guard functions and operators of pinned OTP's
 //! `erl_internal.erl` given with --erl-internal, are not the expander's
 //! (crates/exnative-expander/src/rewrite.rs).
+//!
+//! With --rejecting, it also compares the programs Elixir rejects, which
+//! the recordings' `rejects.txt` lists (rejects.rs), and fails when the
+//! expander accepts one, rejects one otherwise than Elixir, or the cases
+//! it rejects as Elixir does are not exactly those --rejecting lists; with
+//! --expander-source and --uncovered, when a reason the expander's source
+//! can reject for has neither a case nor an --uncovered line.
 
 mod compare;
+mod rejects;
 mod tables;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use exnative_expander::{Stop, expand_file, kernel};
+use exnative_expander::{Expansion, Stop, expand_file, kernel};
 use exnative_syntax::diff::elixir_like;
 use exnative_syntax::etf;
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
@@ -51,6 +61,10 @@ struct Args {
     rewrite_source: Option<PathBuf>,
     erl_internal: Option<PathBuf>,
     list_unsupported: bool,
+    rejecting: Option<PathBuf>,
+    write_rejecting: Option<PathBuf>,
+    expander_source: Option<PathBuf>,
+    uncovered: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -59,6 +73,8 @@ fn parse_args() -> Result<Args, String> {
     let (mut matching, mut write_matching, mut kernel_info) = (None, None, None);
     let (mut rewrite_source, mut erl_internal) = (None, None);
     let mut list_unsupported = false;
+    let (mut rejecting, mut write_rejecting) = (None, None);
+    let (mut expander_source, mut uncovered) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -74,6 +90,10 @@ fn parse_args() -> Result<Args, String> {
             "--rewrite-source" => rewrite_source = Some(value()?),
             "--erl-internal" => erl_internal = Some(value()?),
             "--list-unsupported" => list_unsupported = true,
+            "--rejecting" => rejecting = Some(value()?),
+            "--write-rejecting" => write_rejecting = Some(value()?),
+            "--expander-source" => expander_source = Some(value()?),
+            "--uncovered" => uncovered = Some(value()?),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -86,6 +106,10 @@ fn parse_args() -> Result<Args, String> {
         rewrite_source,
         erl_internal,
         list_unsupported,
+        rejecting,
+        write_rejecting,
+        expander_source,
+        uncovered,
     })
 }
 
@@ -142,7 +166,15 @@ fn main() -> ExitCode {
         compare_program(&args, program, &mut tally);
     }
     tally.matching.sort();
-    check_matching(&args, &mut tally);
+    tally.failures += check_list(
+        &tally.matching,
+        args.matching.as_deref(),
+        args.write_matching.as_deref(),
+        "matches",
+    );
+    if args.rejecting.is_some() || args.write_rejecting.is_some() {
+        compare_rejections(&args, &mut tally);
+    }
     let unsupported: usize = tally.unsupported.values().map(Vec::len).sum();
     println!(
         "expander comparison: {} modules in {} programs: {} match, {unsupported} unsupported, {} failures",
@@ -256,10 +288,17 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
         );
     }
     let expanded = match expand_file(&quoted, program) {
-        Ok(expanded) => expanded,
+        Ok(Expansion::Modules(modules)) => modules,
+        Ok(Expansion::Rejected(rejection)) => {
+            println!(
+                "FAILED {program}: the expander rejects a program Elixir compiled: {rejection:?}"
+            );
+            tally.failures += 1;
+            return;
+        }
         Err(Stop::Unsupported(reason)) => return unsupported_all(reason, tally),
-        Err(Stop::Error(reason)) => {
-            println!("FAILED {program}: the expander rejects a program Elixir compiled: {reason}");
+        Err(stop) => {
+            println!("FAILED {program}: the expansion stopped outside a module: {stop:?}");
             tally.failures += 1;
             return;
         }
@@ -278,8 +317,8 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
             Some(Err(Stop::Unsupported(reason))) => {
                 tally.unsupported.entry(reason).or_default().push(label)
             }
-            Some(Err(Stop::Error(reason))) => {
-                println!("FAILED {label}: the expander rejects it: {reason}");
+            Some(Err(stop)) => {
+                println!("FAILED {label}: the expander stopped: {stop:?}");
                 tally.failures += 1;
             }
             Some(Ok(ours)) => {
@@ -361,45 +400,76 @@ fn is_script(quoted: &Term) -> bool {
 
 /// The modules that match must be exactly those --matching lists; with
 /// --write-matching, writes them.
-fn check_matching(args: &Args, tally: &mut Tally) {
-    let lines = tally
-        .matching
+/// The rejected programs, their exact list and the reasons' coverage.
+fn compare_rejections(args: &Args, tally: &mut Tally) {
+    let mut rejections = rejects::Tally::default();
+    rejects::compare(&args.recordings, &args.tests, &mut rejections);
+    if let (Some(source), Some(uncovered)) = (&args.expander_source, &args.uncovered) {
+        rejects::check_coverage(source, &args.tests, uncovered, &mut rejections.failures);
+    }
+    for failure in &rejections.failures {
+        println!("FAILED {failure}");
+    }
+    tally.failures += rejections.failures.len();
+    tally.failures += check_list(
+        &rejections.rejecting,
+        args.rejecting.as_deref(),
+        args.write_rejecting.as_deref(),
+        "is rejected as Elixir rejects it",
+    );
+    println!(
+        "expander rejections: {} programs Elixir rejects: {} rejected as Elixir does, {} unsupported, {} failures",
+        rejections.cases,
+        rejections.rejecting.len(),
+        rejections.unsupported.len(),
+        rejections.failures.len()
+    );
+    for (case, reason) in &rejections.unsupported {
+        println!("  unsupported: {case}: {reason}");
+    }
+}
+
+/// Requires `found`, sorted, to be exactly the lines of `list`, and writes
+/// it to `write`; the number of failures.
+fn check_list(found: &[String], list: Option<&Path>, write: Option<&Path>, what: &str) -> usize {
+    let mut failures = 0;
+    let lines = found
         .iter()
         .map(|line| format!("{line}\n"))
         .collect::<String>();
-    if let Some(path) = &args.write_matching
+    if let Some(path) = write
         && let Err(error) = std::fs::write(path, &lines)
     {
         println!("FAILED cannot write {}: {error}", path.display());
-        tally.failures += 1;
+        failures += 1;
     }
-    let Some(path) = &args.matching else { return };
+    let Some(path) = list else { return failures };
     let listed = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) => {
             println!("FAILED cannot read {}: {error}", path.display());
-            tally.failures += 1;
-            return;
+            return failures + 1;
         }
     };
     let listed: Vec<&str> = listed.lines().collect();
     for line in &listed {
-        if !tally.matching.iter().any(|matching| matching == line) {
-            println!("REGRESSED {line}: listed as matching, no longer matches");
-            tally.failures += 1;
+        if !found.iter().any(|item| item == line) {
+            println!("REGRESSED {line}: listed as one that {what}, no longer does");
+            failures += 1;
         }
     }
-    for line in &tally.matching {
+    for line in found {
         if !listed.contains(&line.as_str()) {
             println!(
-                "UNLISTED {line}: matches, but {} does not list it",
+                "UNLISTED {line}: {what}, but {} does not list it",
                 path.display()
             );
-            tally.failures += 1;
+            failures += 1;
         }
     }
     if listed.windows(2).any(|pair| pair[0] >= pair[1]) {
         println!("FAILED {} is not sorted without repeats", path.display());
-        tally.failures += 1;
+        failures += 1;
     }
+    failures
 }

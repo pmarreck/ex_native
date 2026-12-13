@@ -16,31 +16,34 @@ use exnative_syntax::term::Term;
 use crate::clauses::{Left, expand_clauses, head};
 use crate::expand::{Out, expand};
 use crate::meta::{self, atom, list, triple};
-use crate::state::{Context, Env, ExState};
-use crate::{Expanded, error, unsupported};
+use crate::scope::assert_no_match_or_guard_scope;
+use crate::state::{Env, ExState};
+use crate::{Expanded, file_error, raise, unsupported};
 
 /// `expand_for/4`: `for` with `args`, `returns` when its value is used.
 pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env) -> Expanded<Out> {
-    if e.context != Context::None {
-        return error("invalid_pattern_in_match for");
-    }
-    let (cases, block) = split_opts(args);
-    let mut body = None;
-    let mut opts = Vec::new();
+    assert_no_match_or_guard_scope(meta, "for", &s, &e)?;
+    let (cases, mut block) = split_opts(args);
+    // `validate_opts/5`: a pair whose key is not one of for's options. What
+    // is not a pair it leaves for the checks after.
     for item in &block {
-        let Term::Tuple(pair) = item else {
-            return error("options_are_not_keyword for");
-        };
-        match (pair.as_slice(), pair.first().and_then(atom)) {
-            ([_, value], Some("do")) if body.is_none() => body = Some(value.clone()),
-            ([_, _], Some("do" | "into" | "uniq" | "reduce")) => opts.push(item.clone()),
-            ([_, _], Some(key)) => return error(format!("unsupported_option for {key}")),
-            _ => return error("options_are_not_keyword for"),
+        if let Term::Tuple(pair) = item
+            && pair.len() == 2
+            && !matches!(atom(&pair[0]), Some("do" | "into" | "uniq" | "reduce"))
+        {
+            return file_error(meta, format!("unsupported_option for {:?}", pair[0]));
         }
     }
-    let Some(body) = body else {
-        return error("missing_option for do");
+    // `lists:keytake(do, 1, Block)`: the first do; the options are the rest.
+    let is_do = |item: &Term| matches!(item, Term::Tuple(pair) if pair.len() == 2 && atom(&pair[0]) == Some("do"));
+    let Some(index) = block.iter().position(is_do) else {
+        return file_error(meta, "missing_option for do");
     };
+    let body = match block.remove(index) {
+        Term::Tuple(pair) => pair[1].clone(),
+        _ => return file_error(meta, "missing_option for do"),
+    };
+    let opts = block;
     let (opts, so, eo) = expand(&Term::list(opts), s.clone(), e.clone())?;
     let mut generators = Vec::with_capacity(cases.len());
     let (mut sc, mut ec) = (so, eo);
@@ -50,21 +53,21 @@ pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env)
         (sc, ec) = (next_s, next_e);
     }
     if !generators.first().is_some_and(is_generator) {
-        return error("for_generator_start");
+        return file_error(meta, "for_generator_start");
     }
-    let (reduce, opts) = validate_options(list(&opts).unwrap_or_default(), returns)?;
+    let (reduce, opts) = validate_options(meta, list(&opts).unwrap_or_default(), returns)?;
     let (body, se) = match (reduce, list(&body)) {
         (false, Some([first, ..])) if is_arrow(first) => {
-            return error("for_without_reduce_bad_block");
+            return file_error(meta, "for_without_reduce_bad_block");
         }
         (false, _) => {
             let (body, se, _) = expand(&body, sc, ec)?;
             (body, se)
         }
         (true, Some(clauses)) if !clauses.is_empty() && clauses.iter().all(is_reduce_clause) => {
-            expand_clauses(Left::Head, &body, sc, &ec)?
+            expand_clauses(meta, Left::Head, &body, sc, &ec)?
         }
-        (true, _) => return error("for_with_reduce_bad_block"),
+        (true, _) => return file_error(meta, "for_with_reduce_bad_block"),
     };
     // `merge_and_check_unused_vars/3`: the variables from before the
     // comprehension, the counter from after it.
@@ -183,7 +186,7 @@ fn is_reduce_clause(clause: &Term) -> bool {
 /// `validate_for_options/8`: whether it reduces, and its options as Elixir
 /// keeps them, `into: []` added when its value is used and nothing else
 /// says where it goes, and `uniq: true` dropped where its value is not.
-fn validate_options(opts: &[Term], returns: bool) -> Expanded<(bool, Vec<Term>)> {
+fn validate_options(meta: &Term, opts: &[Term], returns: bool) -> Expanded<(bool, Vec<Term>)> {
     let key = |item: &Term| match item {
         Term::Tuple(pair) if pair.len() == 2 => atom(&pair[0]).map(str::to_owned),
         _ => None,
@@ -197,15 +200,18 @@ fn validate_options(opts: &[Term], returns: bool) -> Expanded<(bool, Vec<Term>)>
                 Term::Tuple(pair) if matches!(atom(&pair[1]), Some("true" | "false")) => {
                     uniq = Some(atom(&pair[1]) == Some("true"))
                 }
-                _ => return error("for_invalid_uniq"),
+                _ => return file_error(meta, "for_invalid_uniq"),
             },
             Some("reduce") => reduce = true,
-            _ => {}
+            // `validate_for_options/8` has no clause for anything else, a
+            // second do or what is not a pair, and Elixir's compilation
+            // crashes on it.
+            _ => return raise("Elixir.FunctionClauseError"),
         }
         kept.push(item.clone());
     }
     if reduce && (into || uniq.is_some()) {
-        return error("for_conflicting_reduce_into_uniq");
+        return file_error(meta, "for_conflicting_reduce_into_uniq");
     }
     if !into && !reduce && returns {
         kept.push(Term::tuple(vec![Term::atom("into"), Term::list(vec![])]));

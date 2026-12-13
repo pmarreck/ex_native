@@ -19,7 +19,7 @@ use exnative_syntax::term::Term;
 use exnative_syntax::term::Integer;
 
 use crate::meta::{atom, is_number, list, negate, triple};
-use crate::{Expanded, error, unsupported};
+use crate::{Expanded, file_error, unsupported};
 
 /// `elixir_rewrite:inline/3`: the Erlang module and function an Elixir
 /// function is compiled to, or `None`.
@@ -97,10 +97,13 @@ pub fn guard(
                     rewritten_args,
                 ))
             } else {
-                error(format!(
-                    "invalid_guard {}.{right}/{arity}",
-                    exnative_syntax::diff::elixir_like(receiver)
-                ))
+                file_error(
+                    meta,
+                    format!(
+                        "invalid_guard {}.{right}/{arity}",
+                        exnative_syntax::diff::elixir_like(receiver)
+                    ),
+                )
             }
         }
     }

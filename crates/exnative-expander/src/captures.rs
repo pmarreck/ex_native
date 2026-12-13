@@ -18,15 +18,14 @@ use exnative_syntax::term::{Integer, Term};
 use crate::dispatch::{Import, dispatch_import, dispatch_require};
 use crate::expand::{Out, expand};
 use crate::meta::{self, list, triple};
-use crate::state::{Context, Env, ExState};
-use crate::{Expanded, error, unsupported};
+use crate::scope::assert_no_match_or_guard_scope;
+use crate::state::{Env, ExState};
+use crate::{Expanded, file_error, unsupported};
 
 /// `elixir_expand:expand_fn_capture/4` with the clause of `expand/3` for
 /// `&`.
 pub fn expand_capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
-    if e.context != Context::None {
-        return error("invalid_pattern_in_match &");
-    }
+    assert_no_match_or_guard_scope(meta, "&", &s, &e)?;
     if is_super(arg) {
         return unsupported("a capture of super");
     }
@@ -56,7 +55,7 @@ pub fn expand_capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<O
             e,
         } => {
             if e.function.is_none() {
-                return error(format!("undefined_local_capture {fun}/{arity}"));
+                return file_error(meta, format!("undefined_local_capture {fun}/{arity}"));
             }
             let call = Term::call(Term::atom(&fun), local_meta, Term::atom("nil"));
             Ok((by_arity(meta, call, arity), s, e))
@@ -130,12 +129,12 @@ fn capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Captured> {
             && dot_name == "."
             && let Some([_, Term::Atom(_)]) = list(dot_args)
         {
-            let args = args_from_arity(arity)?;
+            let args = args_from_arity(meta, arity)?;
             let call = Term::call(dot.clone(), require_meta.clone(), Term::list(args));
             return capture_require(&call, s, e, ArgsType::Arity);
         }
         if let Some((Term::Atom(name), import_meta, Term::Atom(_))) = triple(call) {
-            let args = args_from_arity(arity)?;
+            let args = args_from_arity(meta, arity)?;
             let call = Term::call(Term::atom(name), import_meta.clone(), Term::list(args));
             return capture_import(&call, s, e, ArgsType::Arity);
         }
@@ -150,7 +149,7 @@ fn capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Captured> {
         }
         Some((Term::Atom(name), _, args)) if name == "__block__" => match list(args) {
             Some([expr]) => capture(meta, expr, s, e),
-            _ => error("block_expr_in_capture"),
+            _ => file_error(meta, "block_expr_in_capture"),
         },
         Some((Term::Atom(_), _, args)) if list(args).is_some() => {
             let args_type = check_sequential(list(args).unwrap_or_default());
@@ -165,8 +164,8 @@ fn capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Captured> {
                 let args_type = check_sequential(items);
                 capture_expr(meta, arg, s, e, BTreeMap::new(), args_type)
             }
-            Term::Integer(_) => error("capture_arg_outside_of_capture"),
-            _ => error("invalid_args_for_capture"),
+            Term::Integer(_) => file_error(meta, "capture_arg_outside_of_capture"),
+            _ => file_error(meta, "invalid_args_for_capture"),
         },
     }
 }
@@ -189,7 +188,7 @@ fn is_dot_of_one(dot: &Term) -> bool {
 }
 
 /// `args_from_arity/3`: `&1` to `&arity`.
-fn args_from_arity(arity: Option<i64>) -> Expanded<Vec<Term>> {
+fn args_from_arity(meta: &Term, arity: Option<i64>) -> Expanded<Vec<Term>> {
     match arity {
         Some(arity @ 0..=255) => Ok((1..=arity)
             .map(|position| {
@@ -200,7 +199,7 @@ fn args_from_arity(arity: Option<i64>) -> Expanded<Vec<Term>> {
                 )
             })
             .collect()),
-        _ => error("invalid_arity_for_capture"),
+        _ => file_error(meta, "invalid_arity_for_capture"),
     }
 }
 
@@ -222,7 +221,7 @@ fn check_sequential(args: &[Term]) -> ArgsType {
 /// `capture_import/4`.
 fn capture_import(expr: &Term, s: ExState, e: Env, args_type: ArgsType) -> Expanded<Captured> {
     let Some((Term::Atom(name), import_meta, args)) = triple(expr) else {
-        return error("invalid_args_for_capture");
+        return file_error(&Term::list(vec![]), "invalid_args_for_capture");
     };
     let arity = list(args).map_or(0, <[Term]>::len);
     if args_type != ArgsType::NonSequential && !is_special_form(name, arity) {
@@ -251,13 +250,13 @@ fn capture_import(expr: &Term, s: ExState, e: Env, args_type: ArgsType) -> Expan
 /// `capture_require/4`.
 fn capture_require(expr: &Term, s: ExState, e: Env, args_type: ArgsType) -> Expanded<Captured> {
     let Some((dot, require_meta, args)) = triple(expr) else {
-        return error("invalid_args_for_capture");
+        return file_error(&Term::list(vec![]), "invalid_args_for_capture");
     };
     let Some((_, dot_meta, dot_args)) = triple(dot) else {
-        return error("invalid_args_for_capture");
+        return file_error(require_meta, "invalid_args_for_capture");
     };
     let Some([left, Term::Atom(right)]) = list(dot_args) else {
-        return error("invalid_args_for_capture");
+        return file_error(require_meta, "invalid_args_for_capture");
     };
     let arity = list(args).map_or(0, <[Term]>::len);
     let mut dict = BTreeMap::new();
@@ -322,7 +321,7 @@ fn capture_expr(
     let escaped = escape(expr, &e, &mut dict)?;
     if dict.is_empty() {
         if args_type == ArgsType::NonSequential {
-            return error("invalid_args_for_capture");
+            return file_error(meta, "invalid_args_for_capture");
         }
         if let Some((dot, _, args)) = triple(&escaped)
             && matches!(triple(dot), Some((Term::Atom(name), _, dot_args)) if name == "." && matches!(list(dot_args), Some([_, _])))
@@ -341,9 +340,10 @@ fn capture_expr(
     let mut vars = Vec::with_capacity(dict.len());
     for (expected, (position, var)) in (1..).zip(dict) {
         if position != expected {
-            return error(format!(
-                "capture_arg_without_predecessor {position} {expected}"
-            ));
+            return file_error(
+                meta,
+                format!("capture_arg_without_predecessor {position} {expected}"),
+            );
         }
         vars.push(var);
     }
@@ -378,8 +378,8 @@ fn escape(term: &Term, e: &Env, dict: &mut BTreeMap<i64, Term>) -> Expanded<Term
                 dict.insert(*position, var.clone());
                 Ok(var)
             }
-            Some([Term::Integer(_)]) => error("invalid_arity_for_capture"),
-            _ => error("nested_capture"),
+            Some([Term::Integer(_)]) => file_error(meta, "invalid_arity_for_capture"),
+            _ => file_error(meta, "nested_capture"),
         };
     }
     match term {

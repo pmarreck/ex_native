@@ -5,7 +5,9 @@
 # TESTS/stdlib and TESTS/expander/cases (each `.ex` and `.exs` file but
 # Mix's `mix.exs`), compiled in a VM and working directory of its own, into
 # OUT/programs/NAME.etf, NAME the program's path with `/` as `_`; for
-# ExNative's own standard library into OUT/stdlib.etf; and for each Mix
+# every program under TESTS/expander/rejects, which Elixir rejects, the
+# errors it reports into OUT/rejects/NAME.etf, listed in OUT/rejects.txt;
+# for ExNative's own standard library into OUT/stdlib.etf; and for each Mix
 # project directory PROJECT, built from a writable copy into a build
 # path, home and Mix home of its own, into OUT/projects/NAME.etf, NAME the
 # directory's name, with OUT/projects/NAME.etf.status. Each project builds
@@ -55,6 +57,11 @@ one() {
     local oracle=$1 frontend=$2 tests=$3 out=$4 program=$5
     record "$oracle" program "$frontend" "$tests" "$program" "$out/programs/${program//\//_}.etf"
 }
+# A program Elixir rejects, recorded as the errors it reports.
+rejected() {
+    local oracle=$1 frontend=$2 tests=$3 out=$4 program=$5
+    record "$oracle" reject "$frontend" "$tests" "$program" "$out/rejects/${program//\//_}.etf"
+}
 # Builds the project twice in a directory of its own, whose paths no
 # recording may hold: the first build's beams give the atoms that the
 # second, recorded, creates first.
@@ -87,14 +94,18 @@ project() {
     rm -r -- "${work:?}"
     return "$status"
 }
-export -f record one project
+export -f record one rejected project
 
 cd "$tests"
 find m2 m5 stdlib expander/cases \( -name '*.ex' -o -name '*.exs' \) ! -name mix.exs | LC_ALL=C sort > "$out/programs.txt"
 test -s "$out/programs.txt"
 xargs -P "$jobs" -I{} bash -c 'one "$@"' _ "$oracle" "$frontend" "$tests" "$out" {} < "$out/programs.txt"
+find expander/rejects -name '*.ex' | LC_ALL=C sort > "$out/rejects.txt"
+test -s "$out/rejects.txt"
+mkdir -p "$out/rejects"
+xargs -P "$jobs" -I{} bash -c 'rejected "$@"' _ "$oracle" "$frontend" "$tests" "$out" {} < "$out/rejects.txt"
 record "$oracle" stdlib "$frontend" "$out/stdlib.etf"
 if ((${#projects[@]} > 0)); then
     printf '%s\0' "${projects[@]}" | xargs -0 -P "$jobs" -I{} bash -c 'project "$@"' _ "$oracle" "$frontend" "$out" {}
 fi
-echo "$(wc -l < "$out/programs.txt") programs, ${#projects[@]} projects"
+echo "$(wc -l < "$out/programs.txt") programs, $(wc -l < "$out/rejects.txt") rejected programs, ${#projects[@]} projects"
