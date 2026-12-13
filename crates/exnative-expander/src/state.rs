@@ -31,6 +31,11 @@ pub enum Prematch {
     /// again by the match rather than matched against. The cycles Elixir
     /// also keeps here only serve its errors for recursive matches.
     Match { read: Vars, version: i64 },
+    /// Inside the size of a bitstring segment in a pattern, expanded as a
+    /// guard: the variables before the match, and those before the
+    /// bitstring (`original`). A size may read a variable the pattern
+    /// defined before it, but not one from outside the pattern unpinned.
+    Bitsize { read: Vars, original: Vars },
 }
 
 /// Elixir's `#elixir_ex{}`: the expansion state.

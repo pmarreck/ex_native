@@ -16,7 +16,7 @@ use crate::meta::{self, atom, is_literal, list, triple};
 use crate::rewrite;
 use crate::state::{Context, Env, ExState, Prematch};
 use crate::{Expanded, error, unsupported};
-use crate::{branches, clauses, comprehensions};
+use crate::{bitstrings, branches, clauses, comprehensions};
 
 /// An expansion with the state and environment after it.
 pub type Out = (Term, ExState, Env);
@@ -66,7 +66,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         }
         ("%{}", Some(_)) => unsupported("a map"),
         ("%", Some([_, _])) => unsupported("a struct"),
-        ("<<>>", Some(_)) => unsupported("a bitstring"),
+        ("<<>>", Some(items)) => bitstrings::expand_bitstring(meta, items, false, s, e),
         ("->" | "::" | "|", Some([_, _])) => error(format!("misplaced operator {name}")),
         ("__block__", Some(items)) => expand_block(meta, items, s, e),
         ("__aliases__", Some(parts)) => expand_aliases(meta, parts, s, e),
@@ -238,7 +238,7 @@ fn expand_aliases(meta: &Term, parts: &[Term], s: ExState, e: Env) -> Expanded<O
 
 /// `^var`: the variable as it was before the match.
 fn expand_pin(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
-    let Prematch::Match { read, .. } = &s.prematch else {
+    let (Prematch::Match { read, .. } | Prematch::Bitsize { read, .. }) = &s.prematch else {
         return error("pin_outside_of_match");
     };
     let pinned = ExState {
@@ -304,6 +304,16 @@ fn expand_var(name: &str, meta: &Term, kind: &Term, mut s: ExState, e: Env) -> E
         return Ok((versioned(version), s, e));
     }
     if let Some(&version) = s.read.get(&var) {
+        // In a bitstring segment's size, a variable the bitstring saw
+        // defined but the match did not (one bound before the pattern
+        // began, so unpinned) is an error; Elixir only warns for one it
+        // knew before the match (`unpinned_bitsize_var`).
+        if let Prematch::Bitsize { read, original } = &s.prematch
+            && !read.contains_key(&var)
+            && original.contains_key(&var)
+        {
+            return error(format!("undefined_var {name}"));
+        }
         return Ok((versioned(version), s, e));
     }
     if e.context == Context::Guard {

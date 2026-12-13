@@ -211,6 +211,20 @@ its dependencies, which run Elixir at compile time.
    `into: []`, statements expanded as values, an enumerable's variables
    readable after it, and `uniq: true` kept in statement position; two of
    them only on `tests/expander/cases/comprehensions.ex`.
+   Bitstrings followed (`crates/exnative-expander/src/bitstrings.rs`):
+   each segment's type specification normalized as Elixir writes it
+   (`integer-size(8)` and the like, with empty metadata), the inferred
+   type of a segment without one, marked `inferred_bitstring_spec`, the
+   alignment Elixir computes into the bitstring's metadata, nested
+   bitstrings spliced where it allows, sizes a pattern reads from its
+   earlier segments (under Elixir's `bitsize` prematch, which refuses a
+   variable from outside the pattern unpinned), and the size it infers
+   for a pinned binary. Interpolation calls `Kernel.to_string/1`, a
+   macro, so interpolated strings wait for Kernel's macros. 115 of the
+   467 modules match and none differs; function bodies with `rescue`,
+   `catch`, `after` or `else` are now the first unsupported form of 85
+   modules. Five mutants fail the check, three only on
+   `tests/expander/cases/bitstrings.ex`.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's errors and warnings. The comparison starts from programs
