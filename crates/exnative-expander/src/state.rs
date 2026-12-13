@@ -18,6 +18,7 @@ use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
+use crate::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS};
 use crate::{Diagnostic, Expanded, unsupported};
 
 /// A variable: its name and its context (`meta::var_context`).
@@ -123,6 +124,21 @@ pub fn merge_vars(mut into: Vars, other: &Vars) -> Vars {
     into
 }
 
+/// A module's public functions, sorted.
+pub type Exports = Rc<Vec<(String, usize)>>;
+
+/// Imports: each module with the functions or macros imported from it.
+pub type Imports = Rc<Vec<(String, Exports)>>;
+
+/// `elixir_dispatch:default_functions/0` and `default_macros/0`: Kernel's.
+fn kernel_imports(table: &[(&str, usize)]) -> Imports {
+    let set = table
+        .iter()
+        .map(|&(name, arity)| (name.to_owned(), arity))
+        .collect();
+    Rc::new(vec![("Elixir.Kernel".to_owned(), Rc::new(set))])
+}
+
 /// Where an expression is: Elixir's `context` field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Context {
@@ -148,9 +164,19 @@ pub struct Env {
     /// an alias's atom stands for, in Elixir's order.
     pub aliases: Vec<(String, String)>,
     /// The modules the file defined before the one being defined, which
-    /// are loaded when it compiles, each with whether the expander
-    /// expanded it, and so knows it defines no macros.
-    pub loaded: Rc<BTreeMap<String, bool>>,
+    /// are loaded when it compiles, each with its public functions when
+    /// the expander expanded it, and so knows it defines no macros.
+    pub loaded: Rc<BTreeMap<String, Option<Exports>>>,
+    /// The functions and the macros imported, `functions` and `macros`:
+    /// each module with the set it imports from, the latest import first.
+    pub functions: Imports,
+    pub macros: Imports,
+    /// The imported functions and macros the module's functions call,
+    /// each with the module it comes from, which a local definition of
+    /// the same name and arity conflicts with
+    /// (`elixir_import:record/4`), shared by every environment of the
+    /// module.
+    pub imported: Rc<RefCell<BTreeMap<(String, usize), String>>>,
     /// The modules the top level defined so far, `context_modules`, each
     /// added as its `defmodule` expands.
     pub context_modules: Vec<String>,
@@ -176,6 +202,9 @@ impl Env {
             requires: vec!["Elixir.Application".to_owned(), "Elixir.Kernel".to_owned()],
             aliases: Vec::new(),
             loaded: Rc::new(BTreeMap::new()),
+            functions: kernel_imports(KERNEL_FUNCTIONS),
+            macros: kernel_imports(KERNEL_MACROS),
+            imported: Rc::new(RefCell::new(BTreeMap::new())),
             context_modules: Vec::new(),
             counter: Rc::new(Cell::new(0)),
             errors: Rc::new(RefCell::new(Vec::new())),

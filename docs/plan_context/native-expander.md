@@ -370,6 +370,25 @@ its dependencies, which run Elixir at compile time.
    body or the top level expanded and compiled in one pass, either
    module metadata always taken, requires or context modules not
    recorded, and loaded modules ignored.
+   `import` followed (`crates/exnative-expander/src/imports.rs`): a
+   module's functions and macros imported whole, by `:only` (a list,
+   `:functions`, `:macros` or `:sigils`) or `:except`, which applies to
+   what is already imported, never a name that begins with an underscore
+   in a whole import nor a special form, and the module required. The
+   modules it can import are Kernel and Bitwise, whose tables pinned
+   Elixir's `__info__/1` checks like Kernel's, and those the file
+   compiled before, whose public functions the expander knows. A local
+   call or capture looks itself up in every import: a name two modules
+   give is ambiguous, an error, and an imported function a function
+   calls is recorded, so that a local definition of the same name and
+   arity fails the module at its end, as Elixir's
+   `ensure_no_local_conflict/3` does, Kernel's imports included, in the
+   reverse order of the names, after the heads without bodies. 364 of the
+   488 modules match and none differs, and the 103 programs Elixir
+   rejects are rejected as Elixir rejects them. Six mutants fail the
+   check: conflicts logged in name order, imports not recorded, the
+   first of two imports taken, `:except` applied to the whole module,
+   underscored names imported, and Bitwise unknown.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's warnings.

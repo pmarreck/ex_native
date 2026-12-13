@@ -6,6 +6,8 @@ tables = [
   {"kernel-function", Kernel.__info__(:functions)},
   {"kernel-macro", Kernel.__info__(:macros)},
   {"application-macro", Application.__info__(:macros)},
+  {"bitwise-function", Bitwise.__info__(:functions)},
+  {"bitwise-macro", Bitwise.__info__(:macros)},
   {"special-form", Kernel.SpecialForms.__info__(:macros)}
 ]
 

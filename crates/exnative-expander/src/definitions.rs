@@ -3,9 +3,11 @@
 // SPDX-FileCopyrightText: 2012 Plataformatec
 //
 // Adapted into Rust by ExNative from the Erlang code of Elixir's
-// lib/elixir/src/elixir_compiler.erl (the defmodule fast path),
-// lib/elixir/src/elixir_module.erl, lib/elixir/src/elixir_def.erl and
-// lib/elixir/src/elixir_erl.erl (get_ann/1), and from the Elixir code of
+// lib/elixir/src/elixir_compiler.erl (the top level and the defmodule
+// fast path), lib/elixir/src/elixir_module.erl,
+// lib/elixir/src/elixir_def.erl, lib/elixir/src/elixir_import.erl
+// (ensure_no_local_conflict/3) and lib/elixir/src/elixir_erl.erl
+// (get_ann/1), and from the Elixir code of
 // Kernel.def/2 and Kernel.defp/2 in lib/elixir/lib/kernel.ex.
 
 //! Modules and their definitions: a file whose top level only defines
@@ -22,7 +24,7 @@ use crate::clauses::{def, extract_guards};
 use crate::dispatch::{self, Alias};
 use crate::meta::{self, atom, get, list, triple};
 use crate::reachable::unreachable;
-use crate::state::{Env, ExState};
+use crate::state::{Env, ExState, Exports};
 use crate::{Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported};
 
 /// A module the file defines: its name, as its atom's text, and its
@@ -31,6 +33,9 @@ use crate::{Diagnostic, Expanded, Stop, directives, file_error, module_error, ra
 pub struct ExpandedModule {
     pub name: String,
     pub payload: Expanded<Term>,
+    /// Its public functions, which a later module may import, when the
+    /// expander expanded it.
+    pub exports: Option<Exports>,
 }
 
 /// What a file expands to: the modules it defines, or why Elixir rejects
@@ -76,7 +81,7 @@ pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
         e.loaded = Rc::new(
             modules
                 .iter()
-                .map(|done| (done.name.clone(), done.payload.is_ok()))
+                .map(|done| (done.name.clone(), done.exports.clone()))
                 .collect(),
         );
         if let Some(rejection) = compile_module(&meta, module, &body, e, &mut modules)? {
@@ -158,6 +163,7 @@ fn top_level(
             e.line = meta::line(meta);
             e.counter = Rc::new(Cell::new(0));
             e.errors = Rc::new(RefCell::new(Vec::new()));
+            e.imported = Rc::new(RefCell::new(BTreeMap::new()));
             let module_meta = match triple(alias) {
                 _ if fast => meta.clone(),
                 Some((_, alias_meta, _)) => alias_meta.clone(),
@@ -220,10 +226,19 @@ fn compile_module(
         // cannot tell when it does not handle what comes after.
         Err(Stop::Unsupported(reason)) if !errors.is_empty() => Err(Stop::Unsupported(reason)),
         _ if !errors.is_empty() => rejected(errors, None),
-        payload => {
+        Ok((payload, exports)) => {
             modules.push(ExpandedModule {
                 name: module,
-                payload,
+                payload: Ok(payload),
+                exports: Some(exports),
+            });
+            Ok(None)
+        }
+        Err(stop) => {
+            modules.push(ExpandedModule {
+                name: module,
+                payload: Err(stop),
+                exports: None,
             });
             Ok(None)
         }
@@ -240,7 +255,7 @@ struct Definition {
 
 /// `elixir_module:compile/6` for a module defined at the top level: its
 /// body, then the payload of its debug info.
-fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<Term> {
+fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term, Exports)> {
     if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
         // `elixir_module:invalid_module_name/1` raises an ArgumentError.
         return raise("Elixir.ArgumentError");
@@ -281,7 +296,12 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<Term>
     for (form, def_env) in captured {
         define(form, &def_env, &mut definitions)?;
     }
-    payload(meta, module, &e, definitions)
+    let exports = definitions
+        .iter()
+        .filter(|(_, definition)| definition.kind == "def" && !definition.clauses.is_empty())
+        .map(|(key, _)| key.clone())
+        .collect();
+    Ok((payload(meta, module, &e, definitions)?, Rc::new(exports)))
 }
 
 /// A form of a module body: `def` and `defp` so far, as `Kernel.def/2`
@@ -452,6 +472,22 @@ fn payload(
     for ((name, arity), definition) in &definitions {
         if definition.clauses.is_empty() {
             module_error(&definition.meta, e, format!("function_head {name}/{arity}"))?;
+        }
+    }
+    // `elixir_import:ensure_no_local_conflict/3`, over the fetched
+    // definitions in the reverse order they collect in: an imported
+    // function or macro a function called conflicts with a local
+    // definition of its name and arity.
+    let imported = e.imported.borrow().clone();
+    for ((name, arity), definition) in definitions.iter().rev() {
+        if !definition.clauses.is_empty()
+            && let Some(receiver) = imported.get(&(name.clone(), *arity))
+        {
+            module_error(
+                &definition.meta,
+                e,
+                format!("import_conflict {receiver} {name}/{arity}"),
+            )?;
         }
     }
     let mut entries = Vec::with_capacity(definitions.len());

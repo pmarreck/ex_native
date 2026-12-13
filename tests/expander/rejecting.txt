@@ -25,6 +25,8 @@ expander/rejects/for_invalid_uniq/integer.ex
 expander/rejects/for_with_reduce_bad_block/plain-body.ex
 expander/rejects/for_without_reduce_bad_block/clauses.ex
 expander/rejects/function_head/no-clauses.ex
+expander/rejects/import/ambiguous.ex
+expander/rejects/import_conflict/kernel-function.ex
 expander/rejects/invalid_alias/call-head.ex
 expander/rejects/invalid_alias_for_as/nested-alias.ex
 expander/rejects/invalid_alias_for_as/not-an-alias.ex
@@ -46,6 +48,8 @@ expander/rejects/invalid_guard/remote-call.ex
 expander/rejects/invalid_key_for_struct/pattern.ex
 expander/rejects/invalid_local_invocation/guard.ex
 expander/rejects/invalid_match/remote-call.ex
+expander/rejects/invalid_option/except.ex
+expander/rejects/invalid_option/only.ex
 expander/rejects/invalid_pattern_in_match/case.ex
 expander/rejects/invalid_rescue_clause/integer.ex
 expander/rejects/invalid_struct_name/variable.ex
@@ -61,9 +65,11 @@ expander/rejects/multiple/second-module.ex
 expander/rejects/multiple/stacktrace-and-variable.ex
 expander/rejects/multiple/two-functions.ex
 expander/rejects/multiple/two-heads-without-bodies.ex
+expander/rejects/multiple/two-import-conflicts.ex
 expander/rejects/multiple_after_clauses_in_receive/two.ex
 expander/rejects/nested_capture/nested.ex
 expander/rejects/not_kv_pair/map.ex
+expander/rejects/only_and_except_given/lists.ex
 expander/rejects/op_ambiguity/minus.ex
 expander/rejects/options_are_not_keyword/alias.ex
 expander/rejects/parens_map_lookup/guard.ex

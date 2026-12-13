@@ -5,9 +5,9 @@
 // Adapted into Rust by ExNative from the Erlang code of Elixir's
 // lib/elixir/src/elixir_expand.erl and lib/elixir/src/elixir_aliases.erl.
 
-//! The lexical directives `alias` and `require`, and their multi-alias
-//! form `alias Base.{A, B}`: each changes the environment of what comes
-//! after it, and expands to the module it names. In a module body or at a
+//! The lexical directives `alias`, `require` and `import`, and their
+//! multi-alias form `alias Base.{A, B}`: each changes the environment of
+//! what comes after it, and expands to the module it names. In a module body or at a
 //! file's top level Elixir writes a call that records the directive for
 //! its unused warning instead, which no definition holds.
 
@@ -15,6 +15,8 @@ use exnative_syntax::term::Term;
 
 use crate::dispatch;
 use crate::expand::{Out, expand, expand_aliases};
+use crate::imports::{self, Info};
+use crate::kernel;
 use crate::meta::{atom, get, list, triple};
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
@@ -58,7 +60,7 @@ pub fn expand_directive(
     match kind {
         "alias" => expand_alias(meta, reference, &opts, s, e),
         "require" => expand_require(meta, reference, &opts, s, e),
-        _ => unsupported(kind.to_owned()),
+        _ => expand_import(meta, reference, &opts, s, e),
     }
 }
 
@@ -144,6 +146,40 @@ fn expand_require(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env
         e.requires.insert(at, module.clone());
     }
     let e = alias(meta, &module, false, list(&opts).unwrap_or_default(), e)?;
+    Ok((Term::atom(&module), s, e))
+}
+
+/// `expand/3` of `{import, Meta, [Ref, Opts]}`.
+fn expand_import(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env) -> Expanded<Out> {
+    assert_no_match_or_guard_scope(meta, "import", &s, &e)?;
+    let (reference, s, e) = expand_without_aliases_report(reference, s, e)?;
+    let (opts, s, e) = expand_opts(meta, "import", &["only", "except", "warn"], opts, s, e)?;
+    let Some(module) = atom(&reference).map(str::to_owned) else {
+        return file_error(meta, "expected_compile_time_module import");
+    };
+    ensure_loaded(meta, &module, &e)?;
+    let info = match (kernel::exports(&module), e.loaded.get(&module)) {
+        (Some((functions, macros)), _) => Info {
+            functions: functions
+                .iter()
+                .map(|&(name, arity)| (name.to_owned(), arity))
+                .collect(),
+            macros: macros
+                .iter()
+                .map(|&(name, arity)| (name.to_owned(), arity))
+                .collect(),
+        },
+        (None, Some(Some(exports))) => Info {
+            functions: exports.to_vec(),
+            macros: Vec::new(),
+        },
+        _ => {
+            return unsupported(format!(
+                "an import of {module}, whose functions and macros the expander does not know"
+            ));
+        }
+    };
+    let e = imports::import(meta, &module, list(&opts).unwrap_or_default(), &info, e)?;
     Ok((Term::atom(&module), s, e))
 }
 
@@ -257,9 +293,9 @@ fn alias(
 }
 
 /// `elixir_aliases:ensure_loaded/3`, for the modules the expander can tell
-/// are loaded or not: Kernel, the modules the file compiled before this
-/// one, and those the top level defines, which are not loaded while it
-/// expands.
+/// are loaded or not: Kernel and the others of Elixir's it has tables of,
+/// the modules the file compiled before this one, and those the top level
+/// defines, which are not loaded while it expands.
 fn ensure_loaded(meta: &Term, module: &str, e: &Env) -> Expanded<()> {
     if module == "Elixir.Kernel" {
         return Ok(());
@@ -267,7 +303,7 @@ fn ensure_loaded(meta: &Term, module: &str, e: &Env) -> Expanded<()> {
     if e.module.as_deref() == Some(module) {
         return file_error(meta, format!("circular_module {module}"));
     }
-    if e.loaded.contains_key(module) {
+    if e.loaded.contains_key(module) || kernel::exports(module).is_some() {
         return Ok(());
     }
     if e.context_modules.iter().any(|defined| defined == module) {

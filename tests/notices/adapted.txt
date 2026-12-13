@@ -88,12 +88,15 @@ crates/exnative-expander/src/definitions.rs elixir:lib/elixir/lib/kernel.ex
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_compiler.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_def.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_erl.erl
+crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_import.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_module.erl
 crates/exnative-expander/src/directives.rs elixir:lib/elixir/src/elixir_aliases.erl
 crates/exnative-expander/src/directives.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/dispatch.rs elixir:lib/elixir/src/elixir_aliases.erl
 crates/exnative-expander/src/dispatch.rs elixir:lib/elixir/src/elixir_dispatch.erl
+crates/exnative-expander/src/dispatch.rs elixir:lib/elixir/src/elixir_import.erl
 crates/exnative-expander/src/expand.rs elixir:lib/elixir/src/elixir_expand.erl
+crates/exnative-expander/src/imports.rs elixir:lib/elixir/src/elixir_import.erl
 crates/exnative-expander/src/lib.rs elixir:lib/elixir/src/elixir_errors.erl
 crates/exnative-expander/src/maps.rs elixir:lib/elixir/src/elixir_map.erl
 crates/exnative-expander/src/reachable.rs elixir:lib/elixir/lib/module/types.ex

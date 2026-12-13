@@ -1,6 +1,7 @@
 //! What expansion needs to know of modules it does not compile: Kernel's
 //! functions and macros, which every module imports, Application's macros,
-//! which every module requires, and the special forms. Written from pinned
+//! which every module requires, Bitwise's functions and macros, which a
+//! module may import, and the special forms. Written from pinned
 //! Elixir's `__info__/1`; the expanderComparison check fails when they
 //! differ from it (`expander-compare --kernel-info`).
 
@@ -178,6 +179,23 @@ pub const APPLICATION_MACROS: &[(&str, usize)] = &[
     ("compile_env!", 2),
 ];
 
+pub const BITWISE_FUNCTIONS: &[(&str, usize)] = &[
+    ("&&&", 2),
+    ("<<<", 2),
+    (">>>", 2),
+    ("^^^", 2),
+    ("band", 2),
+    ("bnot", 1),
+    ("bor", 2),
+    ("bsl", 2),
+    ("bsr", 2),
+    ("bxor", 2),
+    ("|||", 2),
+    ("~~~", 1),
+];
+
+pub const BITWISE_MACROS: &[(&str, usize)] = &[("__using__", 1)];
+
 pub const SPECIAL_FORMS: &[(&str, usize)] = &[
     ("%", 2),
     ("%{}", 1),
@@ -229,13 +247,29 @@ pub fn required_macros(module: &str) -> Option<&'static [(&'static str, usize)]>
     }
 }
 
+/// A table of names and arities.
+pub type Table = &'static [(&'static str, usize)];
+
+/// The functions and macros of a module of Elixir's a module may import,
+/// as its `__info__/1` gives them, or `None` for one the expander has no
+/// tables of.
+pub fn exports(module: &str) -> Option<(Table, Table)> {
+    match module {
+        "Elixir.Kernel" => Some((KERNEL_FUNCTIONS, KERNEL_MACROS)),
+        "Elixir.Bitwise" => Some((BITWISE_FUNCTIONS, BITWISE_MACROS)),
+        _ => None,
+    }
+}
+
 /// The tables as `expander-compare --kernel-info` compares them with
 /// pinned Elixir's: one `TABLE NAME/ARITY` line for each entry.
 pub fn info_lines() -> Vec<String> {
-    let tables: [(&str, &[(&str, usize)]); 4] = [
+    let tables: [(&str, &[(&str, usize)]); 6] = [
         ("kernel-function", KERNEL_FUNCTIONS),
         ("kernel-macro", KERNEL_MACROS),
         ("application-macro", APPLICATION_MACROS),
+        ("bitwise-function", BITWISE_FUNCTIONS),
+        ("bitwise-macro", BITWISE_MACROS),
         ("special-form", SPECIAL_FORMS),
     ];
     tables
@@ -258,6 +292,8 @@ mod tests {
             KERNEL_FUNCTIONS,
             KERNEL_MACROS,
             APPLICATION_MACROS,
+            BITWISE_FUNCTIONS,
+            BITWISE_MACROS,
             SPECIAL_FORMS,
         ] {
             assert!(

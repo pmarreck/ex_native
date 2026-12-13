@@ -9,6 +9,9 @@ expander/cases/directives.ex Elixir.ExpanderDirectives
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Inner
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Other
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
+expander/cases/imports.ex Elixir.ExpanderImports
+expander/cases/imports.ex Elixir.ExpanderImportsExcept
+expander/cases/imports.ex Elixir.ExpanderImportsHelpers
 expander/cases/maps.ex Elixir.ExpanderCase.Maps
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
 expander/cases/reachability.ex Elixir.ExpanderCase.Reachability
@@ -22,7 +25,10 @@ expander/cases/structs.ex Elixir.ExpanderCase.Structs
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested.Child
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevelUser
+expander/cases/top-level-import.ex Elixir.ExpanderTopLevelImport
 expander/cases/try.ex Elixir.ExpanderCase.Try
+m2/fixtures/bitwise-big.ex Elixir.BigBitwise
+m2/fixtures/bitwise.ex Elixir.BoundedBitwise
 m2/fixtures/bounded.ex Elixir.BoundedIntegers
 m2/fixtures/comparison.ex Elixir.ScalarComparisons
 m2/fixtures/float-overflow.ex Elixir.FloatOverflow

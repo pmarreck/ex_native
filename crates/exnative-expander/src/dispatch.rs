@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: 2012 Plataformatec
 //
 // Adapted into Rust by ExNative from the Erlang code of Elixir's
-// lib/elixir/src/elixir_dispatch.erl and lib/elixir/src/elixir_aliases.erl.
+// lib/elixir/src/elixir_dispatch.erl, lib/elixir/src/elixir_aliases.erl
+// and lib/elixir/src/elixir_import.erl (record/4).
 
 //! Where a call goes: a local call to an imported function or macro or to
 //! a function of the module, a remote call to a function or to a required
@@ -11,11 +12,11 @@
 
 use exnative_syntax::term::Term;
 
-use crate::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS, contains, required_macros};
+use crate::kernel::{contains, required_macros};
 use crate::meta::{atom, get, is_true, list};
 use crate::rewrite::inline;
-use crate::state::Env;
-use crate::{Expanded, unsupported};
+use crate::state::{Env, Imports};
+use crate::{Expanded, file_error, unsupported};
 
 /// Where a local call `name(args)` goes.
 #[derive(Debug, PartialEq)]
@@ -26,33 +27,53 @@ pub enum Import {
     Local,
 }
 
-/// `elixir_dispatch:dispatch_import/6`, without the expansion it calls
-/// back: a call to an imported macro is not supported yet.
+/// `elixir_dispatch:dispatch_import/6` and `import_function/4`, without
+/// the expansion they call back: a call to an imported macro is not
+/// supported yet. A call imported from two modules is ambiguous; an
+/// imported function a function calls is recorded
+/// (`elixir_import:record/4`), for a local definition that conflicts
+/// with it.
 pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expanded<Import> {
     if is_import(meta, arity) {
         return unsupported("a call quoted with its imports");
     }
-    let function = contains(KERNEL_FUNCTIONS, name, arity);
-    let macro_ = contains(KERNEL_MACROS, name, arity);
+    // `find_import_by_name_arity/2`.
+    let find = |imports: &Imports| -> Vec<String> {
+        imports
+            .iter()
+            .filter(|(_, set)| set.iter().any(|(n, a)| n == name && *a == arity))
+            .map(|(module, _)| module.clone())
+            .collect()
+    };
+    let (functions, macros) = (find(&e.functions), find(&e.macros));
     // Reading the module's own macros (`elixir_def:local_for/5`) needs
     // definitions of macros, which are not supported; none exist.
-    if macro_ {
-        return unsupported(format!("a call to the macro Kernel.{name}/{arity}"));
+    let receiver = match (functions.as_slice(), macros.as_slice()) {
+        ([], []) => return Ok(Import::Local),
+        ([], [receiver]) => {
+            return unsupported(format!(
+                "a call to the macro {}.{name}/{arity}",
+                inspect_module(receiver)
+            ));
+        }
+        ([receiver], []) => receiver.clone(),
+        _ => return file_error(meta, format!("import ambiguous {name}/{arity}")),
+    };
+    if e.function.is_some() && e.module.as_deref() != Some(receiver.as_str()) {
+        e.imported
+            .borrow_mut()
+            .insert((name.to_owned(), arity), receiver.clone());
     }
-    if function {
-        return Ok(match inline("Elixir.Kernel", name, arity) {
-            Some((module, function)) => Import::Function {
-                receiver: module.to_owned(),
-                name: function.to_owned(),
-            },
-            None => Import::Function {
-                receiver: "Elixir.Kernel".to_owned(),
-                name: name.to_owned(),
-            },
-        });
-    }
-    let _ = e;
-    Ok(Import::Local)
+    Ok(match inline(&receiver, name, arity) {
+        Some((module, function)) => Import::Function {
+            receiver: module.to_owned(),
+            name: function.to_owned(),
+        },
+        None => Import::Function {
+            receiver,
+            name: name.to_owned(),
+        },
+    })
 }
 
 /// `is_import/2`: a call a macro quoted with the imports it saw, which
@@ -94,8 +115,8 @@ pub fn dispatch_require(
     // yet, and a module of the file the expander expanded defines none.
     if required {
         let known = required_macros(receiver).or_else(|| {
-            let expanded =
-                e.module.as_deref() == Some(receiver) || e.loaded.get(receiver) == Some(&true);
+            let expanded = e.module.as_deref() == Some(receiver)
+                || matches!(e.loaded.get(receiver), Some(Some(_)));
             expanded.then_some(&[][..])
         });
         match known {
