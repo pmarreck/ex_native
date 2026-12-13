@@ -185,6 +185,20 @@ its dependencies, which run Elixir at compile time.
    the programs do not reach have a module to fail on: until
    `call-argument-variables.ex` called a remote function with two
    arguments, the sixth mutant passed.
+   The constructs of `->` clauses followed the same day
+   (`crates/exnative-expander/src/branches.rs`): `case`, `cond`,
+   `receive` with `after`, and `fn`. Each clause's head is a pattern with
+   its guard, or for `cond` and `after` an expression, and the variables a
+   clause defines do not outlive it while the version counter keeps
+   counting; the construct takes the counter after its clauses as its own
+   version. With them 92 of the 465 modules match (the cases now hold
+   eight) and none differs; the first unsupported forms are now `for`
+   (91), scripts (55), bitstrings (54), captures (35), maps (31), `try`
+   and function bodies with `rescue` (34), module attributes (18) and
+   structs (17). Four more mutants fail the check: clause variables left
+   in scope after their clause, a construct that takes no version, and
+   `after` and `cond` read as patterns. Three fail only on
+   `tests/expander/cases/branches.ex`.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's errors and warnings. The comparison starts from programs

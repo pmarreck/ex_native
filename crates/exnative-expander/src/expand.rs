@@ -11,12 +11,12 @@
 
 use exnative_syntax::term::Term;
 
-use crate::clauses;
 use crate::dispatch::{self, Alias, Import};
 use crate::meta::{self, atom, is_literal, list, triple};
 use crate::rewrite;
 use crate::state::{Context, Env, ExState, Prematch};
 use crate::{Expanded, error, unsupported};
+use crate::{branches, clauses};
 
 /// An expansion with the state and environment after it.
 pub type Out = (Term, ExState, Env);
@@ -92,10 +92,11 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         }
         ("quote", Some(items)) if items.len() == 1 || items.len() == 2 => unsupported("quote"),
         ("&", Some([_])) => unsupported("a capture, &"),
-        ("fn", Some(_)) => unsupported("fn"),
-        ("cond" | "receive" | "try", Some([_])) | ("case", Some([_, _])) => {
-            unsupported(name.to_owned())
-        }
+        ("fn", Some(_)) => branches::expand_fn(meta, args, s, e),
+        ("cond", Some([opts])) => branches::expand_cond(meta, opts, s, e),
+        ("receive", Some([opts])) => branches::expand_receive(meta, opts, s, e),
+        ("case", Some([expr, opts])) => branches::expand_case(meta, expr, opts, s, e),
+        ("try", Some([_])) => unsupported("try"),
         ("for" | "with", Some(items)) if !items.is_empty() => unsupported(name.to_owned()),
         ("super", Some(_)) => unsupported("super"),
         ("^", Some([arg])) => expand_pin(meta, arg, s, e),

@@ -1,3 +1,4 @@
+expander/cases/branches.ex Elixir.ExpanderCase.Branches
 expander/cases/call-argument-variables.ex Elixir.ExpanderCase.CallArgumentVariables
 expander/cases/calls.ex Elixir.ExpanderCase.Calls
 expander/cases/calls.ex Elixir.ExpanderCase.Second
@@ -16,14 +17,26 @@ m2/fixtures/radix-invalid.ex Elixir.RadixInvalidText
 m2/fixtures/radix.ex Elixir.RadixConversions
 m2/fixtures/zero-big.ex Elixir.BigZeroDivisor
 m2/fixtures/zero.ex Elixir.ZeroDivisor
+stdlib/native/enum_extrema.ex Elixir.ExtremaModuleOrder
 stdlib/native/enum_module_order.ex Elixir.NativeReverseValueOrder
 stdlib/native/enum_sum.ex Elixir.EnumSumContract
+stdlib/native/erlang_arithmetic_reason.ex Elixir.ErlangArithmeticReasonContract
 stdlib/native/integer.ex Elixir.NativeStdlibInteger
 stdlib/native/list.ex Elixir.NativeStdlibList.Compare
+stdlib/native/list_atoms.ex Elixir.ListAtomActors
 stdlib/native/list_atoms.ex Elixir.ListAtomStaticSeeds
 stdlib/native/list_tuple_sorter.ex Elixir.ListTupleSorterCompare
 stdlib/native/list_tuple_sorter.ex Elixir.ListTupleSorterContract
+stdlib/native/os_process_id.ex Elixir.NativeOperatingSystemProcessIdContract
+stdlib/native/pinned_message_payload.ex Elixir.NativePinnedMessagePayload
+stdlib/native/process_monitor_information.ex Elixir.NativeProcessMonitorInformationContract
+stdlib/native/registry_listeners.ex Elixir.NativeRegistryListenersContract
 stdlib/native/stream.ex Elixir.NativeStdlibStream
+stdlib/native/stream.ex Elixir.NativeStreamConstructorReduction
+stdlib/native/stream.ex Elixir.StreamInitialControlOracle
+stdlib/native/stream_composition.ex Elixir.StreamCompositionContract
+stdlib/native/task_start_context.ex Elixir.NativeSecondTaskTarget
+stdlib/native/time_actor.ex Elixir.NativeStdlibTimeActor
 stdlib/native/whereis_native.ex Elixir.NativeWhereis
 stdlib/prerequisites/binary_input.ex Elixir.NativeBinaryInputContract
 stdlib/prerequisites/calendar_compatibility.ex Elixir.NativeMidnightCalendar
@@ -42,6 +55,7 @@ stdlib/prerequisites/calendar_iso_text.ex Elixir.NativeISOTextNoon
 stdlib/prerequisites/calendar_public_shifts.ex Elixir.NativeShiftRejectingDatabase
 stdlib/prerequisites/calendar_utc_projections.ex Elixir.NativeUTCProjectionCalendar
 stdlib/prerequisites/calendar_utc_projections.ex Elixir.NativeUTCProjectionNoon
+stdlib/prerequisites/cooked_file_device.ex Elixir.NativeCookedFileProtocolOracle
 stdlib/prerequisites/date_gregorian_operations.ex Elixir.NativeDatePredicate
 stdlib/prerequisites/datetime_comparison.ex Elixir.NativeFractionComparisonCalendar
 stdlib/prerequisites/datetime_configured_provider.ex Elixir.NativeMissingPeriodDatabase
@@ -62,6 +76,7 @@ stdlib/prerequisites/file_descriptor_inspection.ex Elixir.FileDescriptorInspecti
 stdlib/prerequisites/gregorian_epoch_conversions.ex Elixir.NativeGregorianEra
 stdlib/prerequisites/gregorian_epoch_conversions.ex Elixir.NativeGregorianNegativeFraction
 stdlib/prerequisites/gregorian_epoch_conversions.ex Elixir.NativeGregorianTrace
+stdlib/prerequisites/io_options.ex Elixir.NativeIOOptionsContract
 stdlib/prerequisites/naive_erlang_tuples.ex Elixir.NativeNaiveTupleEra
 stdlib/prerequisites/naive_erlang_tuples.ex Elixir.NativeNaiveTupleMissingTime
 stdlib/prerequisites/naive_erlang_tuples.ex Elixir.NativeNaiveTupleNoon
@@ -71,4 +86,7 @@ stdlib/prerequisites/naive_time_add.ex Elixir.NativeArithmeticCalendar
 stdlib/prerequisites/path_absname_only.ex Elixir.NativePathAbsnameOnly
 stdlib/prerequisites/path_expand_only.ex Elixir.NativePathExpandOnly
 stdlib/prerequisites/path_missing_cwd.ex Elixir.NativePathMissingCwd
+stdlib/prerequisites/process_io_input.ex Elixir.NativeProcessIOInputContract
+stdlib/prerequisites/process_io_read_eof.ex Elixir.NativeProcessIOReadEofContract
+stdlib/prerequisites/raw_file_alias.ex Elixir.RawFileAliasControl
 stdlib/prerequisites/time_fraction_operations.ex Elixir.NativeQuarterSecondClock

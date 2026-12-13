@@ -13,6 +13,7 @@
 //! unsupported rather than guessed. A module Elixir would reject is not
 //! always rejected yet: the comparison starts from programs Elixir compiles.
 
+pub mod branches;
 pub mod clauses;
 pub mod definitions;
 pub mod dispatch;

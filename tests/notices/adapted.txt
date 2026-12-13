@@ -73,6 +73,9 @@ crates/exnative-syntax/src/lexer/nfc_tables.rs otp:lib/stdlib/uc_spec/Compositio
 crates/exnative-syntax/src/lexer/suggestion_tables.rs elixir:lib/elixir/unicode/confusables.txt
 crates/exnative-syntax/src/lexer/suggestion_tables.rs otp:lib/stdlib/uc_spec/UnicodeData.txt
 crates/exnative-syntax/src/lexer/suggestion_tables.rs otp:lib/stdlib/uc_spec/CompositionExclusions.txt
+crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_clauses.erl
+crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_expand.erl
+crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_fn.erl
 crates/exnative-expander/src/clauses.rs elixir:lib/elixir/src/elixir_clauses.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/lib/kernel.ex
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_compiler.erl
