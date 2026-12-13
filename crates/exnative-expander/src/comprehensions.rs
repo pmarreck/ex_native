@@ -19,6 +19,7 @@ use crate::meta::{self, atom, list, triple};
 use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
+use crate::unused::{merge_and_check_unused_vars, reset_unused_vars};
 use crate::{Expanded, file_error, raise, unsupported, worded};
 
 /// `expand_for/4`: `for` with `args`, `returns` when its value is used.
@@ -48,7 +49,7 @@ pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env)
         _ => return file_error(meta, worded("missing_option", missing())),
     };
     let opts = block;
-    let (opts, so, eo) = expand(&Term::list(opts), s.clone(), e.clone())?;
+    let (opts, so, eo) = expand(&Term::list(opts), reset_unused_vars(s.clone()), e.clone())?;
     let mut generators = Vec::with_capacity(cases.len());
     let (mut sc, mut ec) = (so, eo);
     for case in cases {
@@ -61,7 +62,7 @@ pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env)
         return file_error(meta, worded("for_generator_start", message.to_owned()));
     }
     let (reduce, opts) = validate_options(meta, list(&opts).unwrap_or_default(), returns)?;
-    let (body, se) = match (reduce, list(&body)) {
+    let (body, se, ee) = match (reduce, list(&body)) {
         (false, Some([first, ..])) if is_arrow(first) => {
             let message = "the do block was written using acc -> expr clauses but the :reduce option was not given";
             return file_error(
@@ -70,11 +71,12 @@ pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env)
             );
         }
         (false, _) => {
-            let (body, se, _) = expand(&body, sc, ec)?;
-            (body, se)
+            let (body, se, ee) = expand(&body, sc, ec)?;
+            (body, se, ee)
         }
         (true, Some(clauses)) if !clauses.is_empty() && clauses.iter().all(is_reduce_clause) => {
-            expand_clauses(meta, Left::Head, Where::function(), &body, sc, &ec)?
+            let (body, se) = expand_clauses(meta, Left::Head, Where::function(), &body, sc, &ec)?;
+            (body, se, ec)
         }
         (true, _) => {
             let message = "when using :reduce with comprehensions, the do block must be written using acc -> expr clauses, where each clause expects the accumulator as a single argument";
@@ -84,13 +86,9 @@ pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env)
             );
         }
     };
-    // `merge_and_check_unused_vars/3`: the variables from before the
-    // comprehension, the counter from after it.
-    let mut sf = ExState {
-        read: s.read,
-        write: s.write,
-        ..se
-    };
+    // The variables from before the comprehension, the counter from
+    // after it.
+    let mut sf = merge_and_check_unused_vars(se, s, &ee);
     let counter = sf.version;
     sf.version += 1;
     let mut options = vec![Term::tuple(vec![Term::atom("do"), body])];

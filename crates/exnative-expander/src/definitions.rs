@@ -26,6 +26,7 @@ use crate::meta::{self, atom, get, list, triple};
 use crate::quoted;
 use crate::reachable::unreachable;
 use crate::state::{Env, ExState, Exports};
+use crate::warnings::Warnings;
 use crate::{
     Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported, worded,
 };
@@ -45,7 +46,11 @@ pub struct ExpandedModule {
 /// it.
 #[derive(Debug)]
 pub enum Expansion {
-    Modules(Vec<ExpandedModule>),
+    /// The modules the file defines, and the warnings its expansion emits.
+    Modules {
+        modules: Vec<ExpandedModule>,
+        warnings: Warnings,
+    },
     Rejected(Rejection),
 }
 
@@ -91,7 +96,8 @@ pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
             return Ok(Expansion::Rejected(rejection));
         }
     }
-    Ok(Expansion::Modules(modules))
+    let warnings = top.warnings.take();
+    Ok(Expansion::Modules { modules, warnings })
 }
 
 /// A module the top level defines: its metadata, name, body and the

@@ -389,9 +389,36 @@ its dependencies, which run Elixir at compile time.
    check: conflicts logged in name order, imports not recorded, the
    first of two imports taken, `:except` applied to the whole module,
    underscored names imported, and Bitwise unknown.
+   Warnings followed. Every warning Elixir's expansion emits goes through
+   `elixir_errors:file_warn/4`, which names the Erlang module that words
+   it and the reason, then emits the diagnostic; the oracle traces both
+   calls as it compiles each program and records each warning with that
+   module, its reason, file, position, span, message and the function it
+   is in (`ExpansionOracle.warnings/1`). Those of `Module.Types`, which
+   checks a module after it expands, are not the expander's. The expander
+   keeps a file's warnings in Elixir's order
+   (`crates/exnative-expander/src/warnings.rs`), and the comparison
+   requires them to be Elixir's wherever the expander emits their reason,
+   for every program whose modules all match. The first reasons are the
+   variables' (`crates/exnative-expander/src/unused.rs`): variables
+   defined and never read, warned of at the end of a definition's body
+   and of each clause, where a variable from before the clause that the
+   clause read counts as read; underscored variables matched twice or
+   read; and a size that reads a variable from before the match
+   unpinned. Elixir walks its map of unused variables in term order up to
+   32 keys and in hash order beyond, so a walk of more keys that warns
+   more than once leaves the file's warnings unsupported, as does the
+   span of a name that is not ASCII, whose end Elixir counts in grapheme
+   clusters. Of the 268 programs expanded whole, the 3 with warnings that
+   the expander emits all match (tests/expander/warned.txt), and none
+   warns otherwise; 6 have warnings it does not emit yet, the unused
+   aliases, imports and requires first. Nine mutants fail the check,
+   among them reads not marked, clauses not passing reads up, pins
+   ignored, overriding not noticed, and the walk reversed.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
-   and Elixir's warnings.
+   the warnings of programs Elixir rejects; and warnings that Kernel's
+   macros emit through `IO.warn/2`, which come with Kernel.
 3. **The compile-time evaluator.** Running macro bodies and the code in
    module bodies (attribute values, module-level `for`, calls to
    `Module`), which needs the functions those call at compile time.

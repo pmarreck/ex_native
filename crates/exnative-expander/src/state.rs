@@ -19,6 +19,8 @@ use std::rc::Rc;
 use exnative_syntax::term::Term;
 
 use crate::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS};
+use crate::unused::Unused;
+use crate::warnings::Warnings;
 use crate::{Diagnostic, Expanded, unsupported};
 
 /// A variable: its name and its context (`meta::var_context`).
@@ -59,6 +61,8 @@ pub struct ExState {
     pub version: i64,
     /// Whether `__STACKTRACE__` may be read: in `catch` and `rescue`.
     pub stacktrace: bool,
+    /// The variables defined and whether each was read (crate::unused).
+    pub unused: Unused,
 }
 
 impl ExState {
@@ -70,6 +74,7 @@ impl ExState {
             write: None,
             version: 0,
             stacktrace: false,
+            unused: Unused::new(),
         }
     }
 
@@ -188,6 +193,9 @@ pub struct Env {
     /// (`elixir_errors:module_error/4`), shared by every environment of
     /// the module.
     pub errors: Rc<RefCell<Vec<Diagnostic>>>,
+    /// The warnings the file emitted so far, in Elixir's order, shared by
+    /// every environment of the file (crate::warnings).
+    pub warnings: Rc<RefCell<Warnings>>,
 }
 
 impl Env {
@@ -208,6 +216,7 @@ impl Env {
             context_modules: Vec::new(),
             counter: Rc::new(Cell::new(0)),
             errors: Rc::new(RefCell::new(Vec::new())),
+            warnings: Rc::new(RefCell::new(Warnings::default())),
         }
     }
 

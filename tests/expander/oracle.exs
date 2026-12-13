@@ -19,7 +19,9 @@
 # of their layer. With program, the frontend compiles PROGRAM, a path
 # relative to ROOT, as it compiles a single file
 # (`ExNative.Frontend.Capture.compile/2`), under its relative path, so
-# that the recording names no directory. With reject, it compiles a
+# that the recording names no directory, and records the warnings
+# Elixir's expansion emits as it compiles PROGRAM into OUT.warnings
+# (ExpansionOracle.warnings says which and how). With reject, it compiles a
 # program Elixir must reject the same way, and records the errors Elixir
 # reports for it and the exception it stops with (ExpansionOracle.rejection
 # says how), failing when Elixir compiles it. With stdlib, it compiles every
@@ -104,6 +106,93 @@ defmodule ExpansionOracle do
     end
   end
 
+  # The warnings Elixir's expansion emits, each from
+  # `elixir_errors:file_warn/4`, which names the Erlang module whose
+  # `format_error/1` words it and the warning's reason, then emits the
+  # diagnostic with `emit_diagnostic/6`. A trace of both calls, in every
+  # process the compilation spawns, pairs each diagnostic with the module
+  # and reason its `file_warn/4` call gave, and leaves out the diagnostics
+  # that other code emits, such as the Erlang compiler's. The trace's
+  # strictly monotonic timestamps put the warnings in the order Elixir
+  # emitted them.
+  def trace_warnings do
+    tracer = spawn(fn -> collect([]) end)
+    {:module, _} = Code.ensure_loaded(:elixir_errors)
+    1 = :erlang.trace_pattern({:elixir_errors, :file_warn, 4}, true, [:global])
+    1 = :erlang.trace_pattern({:elixir_errors, :emit_diagnostic, 6}, true, [:local])
+    flags = [:call, :set_on_spawn, :strict_monotonic_timestamp, {:tracer, tracer}]
+    1 = :erlang.trace(self(), true, flags)
+    tracer
+  end
+
+  defp collect(events) do
+    receive do
+      {:events, from} -> send(from, {:events, Enum.reverse(events)})
+      event -> collect([event | events])
+    end
+  end
+
+  # Each warning `{emitter, reason, file, position, span, message, site}`:
+  # the module that worded it, the reason's name (its tuple's first
+  # element), the diagnostic's file, position and span, the message, and
+  # the module, function and arity of its stack trace's entry, or nil.
+  def warnings(tracer) do
+    :erlang.trace(self(), false, [:call])
+    ref = :erlang.trace_delivered(:all)
+
+    receive do
+      {:trace_delivered, :all, ^ref} -> :ok
+    end
+
+    send(tracer, {:events, self()})
+
+    events =
+      receive do
+        {:events, events} -> events
+      end
+
+    {warnings, pending} =
+      events
+      |> Enum.sort_by(&elem(&1, tuple_size(&1) - 1))
+      |> Enum.reduce({[], %{}}, fn
+        {:trace_ts, pid, :call, {:elixir_errors, :file_warn, [_, _, emitter, reason]}, _}, {acc, pending} ->
+          name = if is_tuple(reason), do: elem(reason, 0), else: reason
+          {acc, Map.put(pending, pid, {emitter, name})}
+
+        {:trace_ts, pid, :call, {:elixir_errors, :emit_diagnostic, args}, _}, {acc, pending}
+        when is_map_key(pending, pid) ->
+          [:warning, position, file, message, stacktrace, options] = args
+          {{emitter, name}, pending} = Map.pop!(pending, pid)
+
+          span =
+            case List.keyfind(options, :span, 0) do
+              {:span, {line, column}} -> {line, column}
+              _ -> nil
+            end
+
+          site =
+            case stacktrace do
+              [{module, function, arity, _} | _] -> {module, function, arity}
+              [] -> nil
+            end
+
+          message = :unicode.characters_to_binary(message)
+          {[{emitter, name, file, position, span, message, site} | acc], pending}
+
+        _, state ->
+          state
+      end)
+
+    if pending != %{}, do: raise("a file_warn/4 call emitted no diagnostic: #{inspect(pending)}")
+    Enum.reverse(warnings)
+  end
+
+  def write_warnings(out, warnings, absent) do
+    binary = :erlang.term_to_binary(warnings, [:deterministic])
+    absent!(binary, absent)
+    File.write!(out, binary)
+  end
+
   def write(out, absent) do
     frames = for {module, payload} <- Enum.sort(:ets.tab2list(__MODULE__)), do: {module, canonical(payload)}
     binary = :erlang.term_to_binary(frames, [:deterministic])
@@ -174,6 +263,7 @@ end
 case System.argv() do
   ["program", frontend, root, program, out] ->
     ExpansionOracle.start(frontend)
+    tracer = ExpansionOracle.trace_warnings()
     source = File.read!(Path.join(root, program))
 
     case ExNative.Frontend.Capture.compile(source, program) do
@@ -181,7 +271,10 @@ case System.argv() do
       {{:error, error}, _diagnostics} -> raise error
     end
 
-    ExpansionOracle.write(out, [Path.expand(frontend), Path.expand(root), File.cwd!()])
+    warnings = ExpansionOracle.warnings(tracer)
+    absent = [Path.expand(frontend), Path.expand(root), File.cwd!()]
+    ExpansionOracle.write(out, absent)
+    ExpansionOracle.write_warnings(out <> ".warnings", warnings, absent)
 
   ["reject", frontend, root, program, out] ->
     ExpansionOracle.start(frontend)

@@ -20,6 +20,7 @@ use crate::meta::{self, atom, list, triple};
 use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
+use crate::unused::{merge_and_check_unused_vars, reset_unused_vars};
 use crate::{Expanded, file_error, unsupported, worded};
 
 /// `{name, [version: counter | meta], args}` and the state after it.
@@ -290,12 +291,9 @@ pub fn expand_try(meta: &Term, opts: &Term, mut s: ExState, e: Env) -> Expanded<
     for (key, value) in opts {
         let value = match key {
             "do" | "after" => {
-                let (value, se, _) = expand(value, s.clone(), e.clone())?;
-                s = ExState {
-                    read: s.read,
-                    write: s.write,
-                    ..se
-                };
+                let reset = reset_unused_vars(s.clone());
+                let (value, se, ee) = expand(value, reset, e.clone())?;
+                s = merge_and_check_unused_vars(se, s, &ee);
                 value
             }
             "else" => {

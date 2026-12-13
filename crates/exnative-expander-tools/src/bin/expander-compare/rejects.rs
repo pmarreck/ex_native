@@ -95,7 +95,7 @@ fn compare_case(recordings: &Path, tests: &Path, case: &str, tally: &mut Tally) 
     };
     let rejection = match expand_file(&quoted, case) {
         Ok(Expansion::Rejected(rejection)) => rejection,
-        Ok(Expansion::Modules(_)) => {
+        Ok(Expansion::Modules { .. }) => {
             return tally.failures.push(format!(
                 "{case}: the expander accepts a program Elixir rejects with {:?}",
                 recorded.messages

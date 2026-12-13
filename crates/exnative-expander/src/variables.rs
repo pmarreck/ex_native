@@ -16,6 +16,7 @@ use crate::expand::{Out, expand};
 use crate::meta::{self, atom, triple};
 use crate::quoted;
 use crate::state::{Context, Env, ExState, Prematch};
+use crate::unused;
 use crate::{Expanded, function_error, unsupported, worded};
 
 /// `^var`: the variable as it was before the match. Elixir logs a pin
@@ -37,11 +38,15 @@ pub(crate) fn expand_pin(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expande
         read: read.clone(),
         ..s.clone()
     };
-    let (var, _, _) = expand(arg, pinned, e.clone().with_context(Context::None))?;
+    let (var, sp, _) = expand(arg, pinned, e.clone().with_context(Context::None))?;
     match triple(&var) {
+        // The state from before the pin, with what the pin read marked.
         Some((Term::Atom(_), _, Term::Atom(_))) => Ok((
             Term::call(Term::atom("^"), meta.clone(), Term::list(vec![var])),
-            s,
+            ExState {
+                unused: sp.unused,
+                ..s
+            },
             e,
         )),
         _ => {
@@ -99,9 +104,18 @@ pub(crate) fn expand_var(
             return unsupported("a variable in a pattern outside a match");
         };
         let version = match s.read.get(&var) {
-            Some(&version) if version >= prematch_version => version,
-            _ => {
+            // Defined earlier in the same match: the same variable again.
+            Some(&version) if version >= prematch_version => {
+                unused::warn_underscored_repeat(meta, name, kind, &e);
+                unused::var_used(&var, meta, kind, version, &mut s.unused);
+                version
+            }
+            // Defined now, overriding a variable from before the match or
+            // not.
+            known => {
                 let version = s.version;
+                let overridden = known.is_some();
+                unused::var_unused(&var, meta, kind, version, &mut s.unused, overridden);
                 s.read.insert(var.clone(), version);
                 s.version += 1;
                 version
@@ -116,18 +130,26 @@ pub(crate) fn expand_var(
         // In a bitstring segment's size, a variable the bitstring saw
         // defined but the match did not (one bound before the pattern
         // began, so unpinned) is an error; Elixir only warns for one it
-        // knew before the match (`unpinned_bitsize_var`).
-        if let Prematch::Bitsize { read, original } = &s.prematch
-            && !read.contains_key(&var)
-            && original.contains_key(&var)
-        {
-            function_error(
-                meta,
-                &e,
-                worded("undefined_var", undefined_var(name, meta, kind)),
-            )?;
-            return Ok((unversioned(), s, e));
+        // knew before the match at the same version
+        // (`unpinned_bitsize_var`).
+        if let Prematch::Bitsize { read, original } = &s.prematch {
+            match read.get(&var) {
+                Some(&before) if before == version => {
+                    unused::warn_unpinned_bitsize(meta, name, kind, &e);
+                }
+                None if original.contains_key(&var) => {
+                    function_error(
+                        meta,
+                        &e,
+                        worded("undefined_var", undefined_var(name, meta, kind)),
+                    )?;
+                    return Ok((unversioned(), s, e));
+                }
+                _ => {}
+            }
         }
+        unused::warn_underscored_access(meta, name, kind, &e);
+        unused::var_used(&var, meta, kind, version, &mut s.unused);
         return Ok((versioned(version), s, e));
     }
     if e.context == Context::Guard {

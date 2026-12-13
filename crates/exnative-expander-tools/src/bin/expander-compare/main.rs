@@ -7,6 +7,7 @@
 //!                    [--write-rejecting FILE] [--expander-source DIR]
 //!                    [--uncovered FILE] [--worded FILE]
 //!                    [--write-worded FILE] [--list-unworded]
+//!                    [--warned FILE] [--write-warned FILE]
 //!
 //! For every program the recordings in DIR hold (DIR/programs.txt, and
 //! DIR/programs/NAME.etf for each, NAME its path with `/` as `_`), parses
@@ -41,10 +42,18 @@
 //! for word, must be exactly those --worded lists. A message the expander
 //! words otherwise than Elixir fails; one it has none for leaves its case
 //! unworded, and --list-unworded shows the first such message of each.
+//!
+//! With --warned, it also compares the warnings of each program whose
+//! modules all match with those Elixir's expansion emitted, recorded in
+//! DIR/programs/NAME.etf.warnings (warned.rs), and fails when they differ
+//! where the expander emits their reason, when the programs it warns for
+//! as Elixir does are not exactly those --warned lists, or when a reason
+//! it warns for has no such program.
 
 mod compare;
 mod rejects;
 mod tables;
+mod warned;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -74,6 +83,8 @@ struct Args {
     list_unworded: bool,
     expander_source: Option<PathBuf>,
     uncovered: Option<PathBuf>,
+    warned: Option<PathBuf>,
+    write_warned: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -85,6 +96,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut rejecting, mut write_rejecting) = (None, None);
     let (mut worded, mut write_worded, mut list_unworded) = (None, None, false);
     let (mut expander_source, mut uncovered) = (None, None);
+    let (mut warned, mut write_warned) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -107,6 +119,8 @@ fn parse_args() -> Result<Args, String> {
             "--list-unworded" => list_unworded = true,
             "--expander-source" => expander_source = Some(value()?),
             "--uncovered" => uncovered = Some(value()?),
+            "--warned" => warned = Some(value()?),
+            "--write-warned" => write_warned = Some(value()?),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -126,6 +140,8 @@ fn parse_args() -> Result<Args, String> {
         list_unworded,
         expander_source,
         uncovered,
+        warned,
+        write_warned,
     })
 }
 
@@ -136,6 +152,7 @@ struct Tally {
     unsupported: BTreeMap<String, Vec<String>>,
     failures: usize,
     modules: usize,
+    warnings: warned::Tally,
 }
 
 fn main() -> ExitCode {
@@ -190,6 +207,9 @@ fn main() -> ExitCode {
     );
     if args.rejecting.is_some() || args.write_rejecting.is_some() {
         compare_rejections(&args, &mut tally);
+    }
+    if args.warned.is_some() || args.write_warned.is_some() {
+        compare_warnings(&args, &mut tally);
     }
     let unsupported: usize = tally.unsupported.values().map(Vec::len).sum();
     println!(
@@ -306,8 +326,8 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
             return;
         }
     };
-    let expanded = match expand_file(&compilation, program) {
-        Ok(Expansion::Modules(modules)) => modules,
+    let (expanded, warnings) = match expand_file(&compilation, program) {
+        Ok(Expansion::Modules { modules, warnings }) => (modules, warnings),
         Ok(Expansion::Rejected(rejection)) => {
             println!(
                 "FAILED {program}: the expander rejects a program Elixir compiled: {rejection:?}"
@@ -322,6 +342,7 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
             return;
         }
     };
+    let matched_before = tally.matching.len();
     let mut ours: BTreeMap<String, Result<Term, Stop>> = expanded
         .into_iter()
         .map(|module| (module.name, module.payload))
@@ -359,6 +380,38 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
     for module in ours.keys() {
         println!("FAILED {program} {module}: the expander defines a module Elixir did not record");
         tally.failures += 1;
+    }
+    let matched = tally.matching.len() - matched_before;
+    if ours.is_empty() && matched == recorded.len() && args.warned.is_some() {
+        warned::compare(&args.recordings, program, &warnings, &mut tally.warnings);
+    }
+}
+
+/// The warnings of the programs the expander expands whole, their exact
+/// list and the reasons' coverage.
+fn compare_warnings(args: &Args, tally: &mut Tally) {
+    let warnings = &mut tally.warnings;
+    warned::check_coverage(warnings);
+    for failure in &warnings.failures {
+        println!("FAILED {failure}");
+    }
+    tally.failures += warnings.failures.len();
+    warnings.warned.sort();
+    tally.failures += check_list(
+        &warnings.warned,
+        args.warned.as_deref(),
+        args.write_warned.as_deref(),
+        "is warned for as Elixir warns",
+    );
+    let unsupported: usize = warnings.unsupported.values().map(Vec::len).sum();
+    println!(
+        "expander warnings: {} programs expanded whole: {} warned for as Elixir warns, {unsupported} with warnings the expander does not emit yet, {} failures",
+        warnings.compared,
+        warnings.warned.len(),
+        warnings.failures.len()
+    );
+    for (why, programs) in &warnings.unsupported {
+        println!("  unsupported, {} programs: {why}", programs.len());
     }
 }
 

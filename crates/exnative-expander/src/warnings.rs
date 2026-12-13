@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_errors.erl (file_warn/4, env_format/2 and
+// meta_location/2) and lib/elixir/src/elixir_utils.erl (meta_keep/1).
+
+//! The warnings Elixir's expansion emits, each through
+//! `elixir_errors:file_warn/4` with the Erlang module that words it and the
+//! warning's reason. The expander keeps them in the order
+//! Elixir emits them, for the whole file, as the expanderComparison check
+//! compares them with those pinned Elixir emitted for the same source
+//! (tests/expander/oracle.exs).
+
+use exnative_syntax::term::{Integer, Term};
+
+use crate::meta;
+use crate::state::Env;
+
+macro_rules! reasons {
+    ($($(#[$doc:meta])* $variant:ident => ($emitter:literal, $name:literal),)*) => {
+        /// A warning's reason: the expander emits only these, each named as
+        /// Elixir names it, with the Erlang module that words it.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        pub enum Reason {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl Reason {
+            /// Every reason the expander can warn for.
+            pub const ALL: &'static [Reason] = &[$(Reason::$variant,)*];
+
+            /// The Erlang module that words the warning.
+            pub fn emitter(self) -> &'static str {
+                match self {
+                    $(Reason::$variant => $emitter,)*
+                }
+            }
+
+            /// Elixir's name for the reason: its term's first element.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Reason::$variant => $name,)*
+                }
+            }
+        }
+    };
+}
+
+reasons! {
+    /// A variable a pattern defined that nothing read.
+    UnusedVar => ("elixir_env", "unused_var"),
+    /// An underscored variable that a pattern holds twice.
+    UnderscoredVarRepeat => ("elixir_expand", "underscored_var_repeat"),
+    /// An underscored variable read after a pattern defined it.
+    UnderscoredVarAccess => ("elixir_expand", "underscored_var_access"),
+    /// A variable from before a match read unpinned in a segment's size.
+    UnpinnedBitsizeVar => ("elixir_expand", "unpinned_bitsize_var"),
+}
+
+/// A warning as Elixir emits it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Warning {
+    pub reason: Reason,
+    /// The file the diagnostic names: the environment's, or the one a
+    /// quoted expression kept (`location: :keep`).
+    pub file: String,
+    pub line: i64,
+    pub column: Option<i64>,
+    /// The end of the warned code, `{line, column}`, when its metadata
+    /// gives one (`span`).
+    pub span: Option<(i64, i64)>,
+    pub message: String,
+    /// The first entry of the diagnostic's stack trace: the module and the
+    /// function being defined, or `__MODULE__/0` in a module's body, or
+    /// none outside a module.
+    pub site: Option<(String, String, usize)>,
+}
+
+/// The warnings of a file, in the order Elixir emits them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Warnings {
+    pub list: Vec<Warning>,
+    /// Why the list may differ from Elixir's even where the expander
+    /// follows Elixir: an order or a column that the expander does not
+    /// reproduce. The comparison leaves such a file's warnings uncompared.
+    pub unsupported: Option<String>,
+}
+
+/// `elixir_errors:file_warn/4`: a warning at `meta`, in the environment
+/// `e`, with Elixir's message for it.
+pub(crate) fn file_warn(meta: &Term, e: &Env, reason: Reason, message: String) {
+    let (file, line, column) = match meta_keep(meta) {
+        Some((file, line)) => (file, line, None),
+        None => (
+            e.file.clone(),
+            meta::line(meta),
+            small(meta::get(meta, "column")),
+        ),
+    };
+    let span = match meta::get(meta, "span") {
+        Some(Term::Tuple(pair)) if pair.len() == 2 => {
+            small(Some(&pair[0])).zip(small(Some(&pair[1])))
+        }
+        _ => None,
+    };
+    let site = match (&e.module, &e.function) {
+        (Some(module), Some((name, arity))) => Some((module.clone(), name.clone(), *arity)),
+        (Some(module), None) => Some((module.clone(), "__MODULE__".to_owned(), 0)),
+        (None, _) => None,
+    };
+    e.warnings.borrow_mut().list.push(Warning {
+        reason,
+        file,
+        line,
+        column,
+        span,
+        message,
+        site,
+    });
+}
+
+/// Marks the file's warnings as ones the expander may not order or place
+/// as Elixir does, for `why`; the first reason given stays.
+pub(crate) fn unsupported(e: &Env, why: &str) {
+    let mut warnings = e.warnings.borrow_mut();
+    if warnings.unsupported.is_none() {
+        warnings.unsupported = Some(why.to_owned());
+    }
+}
+
+/// `elixir_utils:meta_keep/1`: the file and line a quoted expression kept.
+fn meta_keep(meta: &Term) -> Option<(String, i64)> {
+    match meta::get(meta, "keep") {
+        Some(Term::Tuple(pair)) if pair.len() == 2 => match (&pair[0], small(Some(&pair[1]))) {
+            (Term::Binary(file), Some(line)) => {
+                Some((String::from_utf8_lossy(file).into_owned(), line))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn small(term: Option<&Term>) -> Option<i64> {
+    match term {
+        Some(Term::Integer(Integer::Small(value))) => Some(*value),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_reason_is_listed_once_with_its_emitter() {
+        let mut names: Vec<(&str, &str)> = Reason::ALL
+            .iter()
+            .map(|r| (r.emitter(), r.name()))
+            .collect();
+        let count = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), count);
+        assert!(Reason::ALL.contains(&Reason::UnusedVar));
+    }
+}

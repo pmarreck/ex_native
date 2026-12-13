@@ -15,6 +15,7 @@ use crate::expand::{Out, expand, expand_args};
 use crate::meta::{self, atom, list, triple};
 use crate::quoted;
 use crate::state::{Context, Env, ExState, Prematch, Vars, merge_vars};
+use crate::unused::{check_unused_vars, merge_and_check_unused_vars, reset_unused_vars};
 use crate::{Expanded, file_error, unsupported, worded};
 
 /// `elixir_clauses:match/6` with `fun elixir_expand:expand/3`: the pattern
@@ -35,7 +36,7 @@ pub fn match_pattern(
 fn match_with<T: ?Sized, R>(
     fun: impl FnOnce(&T, ExState, Env) -> Expanded<(R, ExState, Env)>,
     expr: &T,
-    after: ExState,
+    mut after: ExState,
     before: &ExState,
     e: Env,
 ) -> Expanded<(R, ExState, Env)> {
@@ -49,6 +50,7 @@ fn match_with<T: ?Sized, R>(
         write: after.write.clone(),
         version: after.version,
         stacktrace: before.stacktrace,
+        unused: std::mem::take(&mut after.unused),
     };
     let (expr, se, ee) = fun(expr, call_s, e.with_context(Context::Match))?;
     let end_s = ExState {
@@ -57,6 +59,7 @@ fn match_with<T: ?Sized, R>(
         write: se.write,
         version: se.version,
         stacktrace: after.stacktrace,
+        unused: se.unused,
     };
     Ok((expr, end_s, ee.with_context(context)))
 }
@@ -473,15 +476,10 @@ pub fn expand_clauses(
     };
     let mut expanded = Vec::with_capacity(clauses.len());
     for item in clauses {
-        let (item, sc, _) = clause(meta, left, at, item, s.clone(), e.clone())?;
+        let reset = reset_unused_vars(s.clone());
+        let (item, sc, ec) = clause(meta, left, at, item, reset, e.clone())?;
         expanded.push(item);
-        // `elixir_env:merge_and_check_unused_vars/3`: the clause's state
-        // with the variables from before it.
-        s = ExState {
-            read: s.read,
-            write: s.write,
-            ..sc
-        };
+        s = merge_and_check_unused_vars(sc, s, &ec);
     }
     Ok((Term::list(expanded), s))
 }
@@ -513,7 +511,8 @@ pub fn def(
         sa,
         ea.with_context(Context::Guard),
     )?;
-    let (body, _, _) = expand(body, sg, eg.with_context(Context::None))?;
+    let (body, sb, eb) = expand(body, sg, eg.with_context(Context::None))?;
+    check_unused_vars(&sb, &eb);
     Ok(Term::tuple(vec![
         meta.clone(),
         Term::list(args),

@@ -47,7 +47,9 @@ pub mod sha256;
 pub mod state;
 pub mod structs;
 pub mod structs_table;
+pub mod unused;
 pub mod variables;
+pub mod warnings;
 
 use exnative_syntax::term::{Integer, Term};
 
