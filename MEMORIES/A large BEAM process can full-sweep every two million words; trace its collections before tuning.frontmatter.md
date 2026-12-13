@@ -1,7 +1,7 @@
 ---
 description: "A long-lived BEAM process with tens of millions of live words can full-sweep every couple of million words of allocation; trace its collections before tuning, and read peak RSS knowing the allocator caches freed segments."
 datetime: 2026-12-11T22:46:34-05:00 # EST
-tags: [beam, erlang, elixir, garbage-collection, gc, min-heap-size, heap, memory, rss, mseg, tracing, frontend, performance]
+tags: [beam, erlang, elixir, garbage-collection, gc, min-heap-size, min-bin-vheap-size, binary-heap, vheap, heap, memory, rss, mseg, tracing, frontend, performance, determinism]
 ---
 
 The frontend VM's main process holds tens of millions of live words.
@@ -31,6 +31,17 @@ How to look before tuning:
   it waits forever, so give that `receive` an `after`.
 - Call-tracing `code:purge/1` and `code:delete/1` in all processes with
   global patterns works for counting purges.
+- Record `bin_vheap_size` and `bin_vheap_block_size` (and the `bin_old_`
+  pair) too. A collection whose binary heap exceeds its block was set
+  off by binaries, not allocation. The VM resizes that block at each
+  collection, and how far it had grown varied from run to run while the
+  process read files, so the same work fell into two modes, 72 and 85
+  billion instructions (2026-12-12). `Process.flag(:min_bin_vheap_size,
+  16_777_216)` beside the minimum heap removed them, and halved peak RSS.
+  It is a threshold, not an allocation.
+- Run the experiment where the modes appear. These came only in the Nix
+  build sandbox; 28 runs outside it, with the same environment, PATH and
+  path length, had one mode.
 
 Reading memory: GNU time's peak RSS for that VM was 2.6 to 5.0 GB from
 the same work, because the allocator's segment cache (`+MMmcs`, ten

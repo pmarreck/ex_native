@@ -381,8 +381,17 @@ instructions of the commands that ran the frontend to 0.59 to 0.75
 times; those 24 values took what a verification of this change and the
 two after it measured. The rows of the commands that `exn` refuses
 before it runs the frontend measured 1.17 to 1.23 times their
-baselines, the largest of them 1.23 times before this change as well,
-and keep their baselines.
+baselines, 17,000 to 19,000 instructions more, as before this change:
+the fixed startup cost of the parser linked into `exn` since 5131709b,
+which the plan's item on these rows weighs. They keep their baselines.
+
+One row of a passing check rose: stdlib-differential's
+`elixir stdlib/struct_rename.exs frontend`, which compiles the
+frontend's stdlib.exs, at 1.11 times its baseline in three
+verifications. Counted outside the sandbox in the checks' environment
+(two schedulers, `env -i`), 2.98 billion instructions became 3.25
+billion at 1766d902, which made stdlib.exs compile parser.exs, and 3.32
+billion with this change's larger stdlib.exs: 8.9 and 2.2 percent.
 
 ## The frontend's binary heap (2026-12-12)
 
