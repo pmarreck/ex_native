@@ -176,6 +176,35 @@ configurations' derivations are the same as before, and nothing in
 are built from it: the closure's 1,614 generation steps and the 1,632
 program builds that take them, never the checks.
 
+### A change to the frontend alone (design, 2026-12-13)
+
+The run's edits change only the compiler's Rust. At its pinned revision,
+330 of the 1,614 generated trees named the packaged frontend's store
+path, so a change to the frontend alone would have rebuilt those programs
+with the same Rust; 7ad34c8f names the frontend's files relative to it.
+A separate measurement, which the CI coordinator asked to be prepared but
+not run until Monday's results are reviewed, builds one exact revision
+containing that commit twice: unedited, as its baseline (Monday's run at
+another revision is not one), and with an edit to the frontend alone
+that changes no program's output, such as a comment appended to one of
+its files. It must show that the frontend's identity changes and nothing
+else in the generation steps' derivations; that every generation step
+runs once; that each step's whole output (NAR hash and references, so
+source maps and evidence too) is the baseline's; and that each program is
+reused from the local store, with substitution off and no step realised
+before the edited build. A changed-output control must report a required
+rebuild.
+
+Controls on a small fixture flake of the same shape showed each judgment
+pass or fail for its reason: a comment edit reuses both programs, an edit
+that changes one step's output rebuilds its program alone, and drift in
+another input, a step realised beforehand, a missing build in the log
+and a substitution each fail. They found that Nix builds a
+content-addressed step resolved, with its inputs' outputs in place of
+their derivations, so the log names another derivation path than
+evaluation gave: builds are matched to their steps by name or by their
+environment without the output placeholder, never by derivation path.
+
 ## Parallel checks
 
 The project-loading check now discovers section scripts in `tests/project/`
