@@ -26,12 +26,13 @@ end
 ExNative.Frontend.Exchange.write(source, frame, List.first(entry))
 
 # The compiler asks for the reductions this VM executed, the BEAM's count of
-# work done, when a check budgets its work (crates/exnative-cli/src/work_report.rs).
+# work done, when a check budgets its work (crates/exnative-cli/src/work_report.rs),
+# without those the VM's dirty process signal handlers spent waiting (work.exs).
 case System.get_env("EXN_FRONTEND_WORK") do
   nil ->
     :ok
 
   path ->
-    {reductions, _} = :erlang.statistics(:exact_reductions)
-    File.write!(path, "#{reductions}\n")
+    Code.require_file("work.exs", __DIR__)
+    File.write!(path, "#{ExNative.Frontend.Work.reductions()}\n")
 end

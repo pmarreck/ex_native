@@ -7034,6 +7034,7 @@
           ${./tests/progress-limit.sh}
         bash ${./tests/m1/count-work.sh} ${cliHelpersFor "count-work"}/cli-helpers.sh
         bash ${./tests/m1/work-budgets.sh} ${cliHelpersFor "work-budgets"}/cli-helpers.sh
+        elixir ${./tests/m1/frontend-work.exs} ${./frontend}/work.exs
         bash ${./tests/m1/check.sh} ${cliHelpersFor "m1"}/cli-helpers.sh ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
       '';
       numericFixtures = ./tests/m2/fixtures;

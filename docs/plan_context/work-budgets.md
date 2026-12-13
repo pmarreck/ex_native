@@ -100,8 +100,10 @@ Controls the change must show:
 ## How it works
 
 - When `EXN_WORK_REPORT` names a file, the compiler has the frontend's
-  VM write its reductions to a scratch file (`EXN_FRONTEND_WORK`, at the
-  end of `frontend/main.exs`) and appends `frontend` and the count,
+  VM write its reductions, less those of the VM's dirty process signal
+  handlers (`frontend/work.exs`, see "The dirty signal handlers' polling"
+  below), to a scratch file (`EXN_FRONTEND_WORK`, at the end of
+  `frontend/main.exs`) and appends `frontend` and the count,
   separated by a tab, to the report
   ([work_report.rs](../../crates/exnative-cli/src/work_report.rs)).
 - `run` in [cli-helpers.sh](../../tests/cli-helpers.sh) gives each command
@@ -247,10 +249,11 @@ that moved more, and why:
   frontend's main process removed both modes, and the row is measured
   again: see "The frontend's main heap" below.
 
-None of these is polling or a real timer. A step whose work depends on
-how a race comes out, like the broken project, is fixed in the test; the
-collector's and the work stealer's interleaving belong to the measured
-programs and stay well inside the bounds.
+None of these is polling or a real timer, though the VM was later found
+to poll (see "The dirty signal handlers' polling" below). A step whose
+work depends on how a race comes out, like the broken project, is fixed
+in the test; the collector's and the work stealer's interleaving belong
+to the measured programs and stay well inside the bounds.
 
 ## Steps that compiled the frontend (2026-12-11)
 
@@ -483,6 +486,51 @@ frontend's reductions do not vary like this and are not taken from a
 median. The work budget controls show that one outlier among three
 processes passes, a median over the bound fails, an even count, a
 process that prints other output and frontend work are refused.
+
+## The dirty signal handlers' polling (2026-12-13)
+
+A verification of a parser change failed one m1 row: the frontend's
+reductions in `exnative check` of a program whose macro raises (row 72)
+were 2,701,334, against a baseline of 1,705,204. The change could not
+reach that program, and the same run put duplicate-default's frontend
+row 14% above its baseline, where the check before it had passed with
+a frontend row 12% under its own. Outside the sandbox the same compiler
+counted 1,731,002 to 1,737,950 in 80 runs, one after another and in
+eight parallel lanes.
+
+Pinned to one CPU, a copy of the frontend that also wrote each process's
+reductions counted 1.4 to 9.6% more than its lowest run in 8 of 24 runs,
+and showed where. The main process and the others counted the same in
+every run, and all of the difference was in
+`erts_dirty_process_signal_handler`: 250 to 320 reductions in the low
+runs, 31,768 to 221,741 in the high ones. Without the handlers'
+reductions the 24 runs agreed within 0.2%.
+
+While a process runs on a dirty scheduler, as the frontend's main
+process does to collect its heap (the VM collects there from 131,072
+words of heap in use, erl_gc.c, and that process's young heap holds 16
+million), the VM's handler processes take the signals sent to it. When the process holds its main lock,
+`erts_internal:dirty_process_handle_signals/1` answers `more` ("try
+again"), and after five tries the handler sends itself the request again
+(OTP 28.5.0.8, erts_dirty_process_signal_handler.erl and
+erl_proc_sig_queue.c). It polls for as long as the dirty work lasts,
+which a loaded machine stretches, so its reductions count waiting, not
+work.
+
+The frontend now reports the VM's reductions less its handlers'
+(`frontend/work.exs`), and raises when it finds no handler, so a VM whose
+handlers start differently cannot count their polling unseen. Without
+polling they count about 300 reductions a run, so no baseline moves. The
+control, [tests/m1/frontend-work.exs](../../tests/m1/frontend-work.exs),
+run by the m1 check, makes the handlers busy on demand: they take every
+message they are sent, and after 100,000 to each the frontend's work must
+have risen by what the sender did, 1.65 million reductions, and not by
+the handlers' 1.3 to 1.5 million. A count without the subtraction rose
+3.2 million and failed, as did a handler name that matched no process.
+The instructions of the commands that run the frontend still include the
+polling, since count-work counts every thread of a command: row 72's
+failing run counted 5.3% more instructions than its baseline, inside
+the bounds.
 
 ## Updating a baseline
 

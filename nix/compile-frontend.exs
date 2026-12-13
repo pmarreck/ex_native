@@ -14,7 +14,8 @@ shared_files = [
   "native_helper_selection.exs",
   "map_paths.exs",
   "stdlib.exs",
-  "exchange.exs"
+  "exchange.exs",
+  "work.exs"
 ]
 
 project_files = [
