@@ -16,8 +16,11 @@ use exnative_syntax::term::Term;
 
 use exnative_syntax::term::Integer;
 
+use crate::kernel;
 use crate::meta::{atom, is_number, list, negate, triple};
-use crate::{Expanded, file_error, unsupported};
+use crate::quoted;
+use crate::state::Env;
+use crate::{Expanded, file_error, unsupported, worded};
 
 mod tables;
 pub use tables::{GUARD_BIFS, GUARD_OPERATORS, INLINE, REWRITTEN};
@@ -60,6 +63,7 @@ pub fn guard(
     right: &str,
     meta: &Term,
     args: Vec<Term>,
+    (e, context): (&Env, &str),
 ) -> Expanded<Term> {
     let erlang = Term::atom("erlang");
     match (atom(receiver), right, args.as_slice()) {
@@ -98,16 +102,46 @@ pub fn guard(
                     rewritten_args,
                 ))
             } else {
-                file_error(
-                    meta,
-                    format!(
-                        "invalid_guard {}.{right}/{arity}",
-                        exnative_syntax::diff::elixir_like(receiver)
-                    ),
-                )
+                let message = cannot_invoke(receiver, right, arity, e)
+                    .map(|lead| format!("{lead} inside a {context}"));
+                file_error(meta, worded("invalid_guard", message))
             }
         }
     }
+}
+
+/// `cannot_invoke_or_maybe_require/3` and the call: how Elixir's messages
+/// begin for a remote call a match or a guard may not make. Whether the
+/// function is a macro Elixir asks the receiver; the expander knows the
+/// macros of Kernel, Bitwise and Application, of the modules the file
+/// compiled before, which have none, and that an Erlang module has none.
+/// `None` for another module of Elixir's.
+fn cannot_invoke(receiver: &Term, right: &str, arity: usize, e: &Env) -> Option<String> {
+    let printed = quoted::to_string(receiver)?;
+    let is_macro = match receiver {
+        Term::Atom(module) if module.starts_with("Elixir.") => {
+            let macros = kernel::exports(module)
+                .map(|(_, macros)| macros)
+                .or_else(|| kernel::required_macros(module));
+            match macros {
+                Some(macros) => kernel::contains(macros, right, arity),
+                None if matches!(e.loaded.get(module), Some(Some(_))) => false,
+                None => return None,
+            }
+        }
+        _ => false,
+    };
+    let lead = if is_macro {
+        format!("you must require the module {printed} before invoking macro")
+    } else {
+        "cannot invoke remote function".to_owned()
+    };
+    Some(format!("{lead} {printed}.{right}/{arity}"))
+}
+
+/// The message of `{invalid_match, Receiver, Right, Arity}`.
+pub fn invalid_match(receiver: &Term, right: &str, arity: usize, e: &Env) -> Option<String> {
+    cannot_invoke(receiver, right, arity, e).map(|lead| format!("{lead} inside a match"))
 }
 
 /// `{{:., dot_meta, [receiver, right]}, meta, args}`.
@@ -205,6 +239,23 @@ fn allowed_guard(right: &str, arity: usize) -> bool {
 mod tests {
     use super::*;
 
+    fn guard_in(
+        receiver: &Term,
+        dot_meta: &Term,
+        right: &str,
+        meta: &Term,
+        args: Vec<Term>,
+    ) -> Expanded<Term> {
+        guard(
+            receiver,
+            dot_meta,
+            right,
+            meta,
+            args,
+            (&Env::new("test.ex"), "guard"),
+        )
+    }
+
     #[test]
     fn inlines_elixir_functions_that_are_erlang_ones() {
         assert_eq!(inline("Elixir.Kernel", "<=", 2), Some(("erlang", "=<")));
@@ -255,9 +306,9 @@ mod tests {
     fn guards_allow_only_erlang_guard_functions() {
         let meta = Term::list(vec![]);
         let erlang = Term::atom("erlang");
-        assert!(guard(&erlang, &meta, "is_integer", &meta, vec![Term::int(1)]).is_ok());
+        assert!(guard_in(&erlang, &meta, "is_integer", &meta, vec![Term::int(1)]).is_ok());
         assert!(
-            guard(
+            guard_in(
                 &erlang,
                 &meta,
                 "++",
@@ -267,7 +318,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            guard(
+            guard_in(
                 &erlang,
                 &meta,
                 "is_record",
@@ -276,7 +327,7 @@ mod tests {
             )
             .is_err()
         );
-        let elem = guard(
+        let elem = guard_in(
             &Term::atom("Elixir.Kernel"),
             &meta,
             "elem",

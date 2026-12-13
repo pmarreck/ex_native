@@ -11,10 +11,12 @@
 
 use exnative_syntax::term::Term;
 
-use crate::expand::{Out, expand, expand_local_call};
+use crate::calls::expand_local_call;
+use crate::expand::{Out, expand};
 use crate::meta::{self, atom, triple};
+use crate::quoted;
 use crate::state::{Context, Env, ExState, Prematch};
-use crate::{Expanded, function_error, unsupported};
+use crate::{Expanded, function_error, unsupported, worded};
 
 /// `^var`: the variable as it was before the match. Elixir logs a pin
 /// outside a match, or of anything but a variable, and goes on with the
@@ -22,7 +24,12 @@ use crate::{Expanded, function_error, unsupported};
 pub(crate) fn expand_pin(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
     let as_written = || Term::call(Term::atom("^"), meta.clone(), Term::list(vec![arg.clone()]));
     let (Prematch::Match { read, .. } | Prematch::Bitsize { read, .. }) = &s.prematch else {
-        function_error(meta, &e, "pin_outside_of_match")?;
+        let message = quoted::to_string(arg).map(|arg| {
+            format!(
+                "misplaced operator ^{arg}\n\nThe pin operator ^ is supported only inside matches or inside custom macros. Make sure you are inside a match or all necessary macros have been required"
+            )
+        });
+        function_error(meta, &e, worded("pin_outside_of_match", message))?;
         return Ok((as_written(), s, e));
     };
     let pinned = ExState {
@@ -38,7 +45,12 @@ pub(crate) fn expand_pin(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expande
             e,
         )),
         _ => {
-            function_error(meta, &e, "invalid_arg_for_pin")?;
+            let message = quoted::to_string(arg).map(|arg| {
+                format!(
+                    "invalid argument for unary operator ^, expected an existing variable, got: ^{arg}"
+                )
+            });
+            function_error(meta, &e, worded("invalid_arg_for_pin", message))?;
             Ok((as_written(), s, e))
         }
     }
@@ -48,7 +60,8 @@ pub(crate) fn expand_pin(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expande
 /// logs one anywhere else and goes on with it.
 pub(crate) fn expand_underscore(meta: &Term, kind: &Term, mut s: ExState, e: Env) -> Expanded<Out> {
     if e.context != Context::Match {
-        function_error(meta, &e, "unbound_underscore")?;
+        let message = "invalid use of _. _ can only be used inside patterns to ignore values and cannot be used in expressions. Make sure you are inside a pattern or change it accordingly";
+        function_error(meta, &e, worded("unbound_underscore", message.to_owned()))?;
     }
     let var = Term::call(
         Term::atom("_"),
@@ -108,22 +121,48 @@ pub(crate) fn expand_var(
             && !read.contains_key(&var)
             && original.contains_key(&var)
         {
-            function_error(meta, &e, format!("undefined_var {name}"))?;
+            function_error(
+                meta,
+                &e,
+                worded("undefined_var", undefined_var(name, meta, kind)),
+            )?;
             return Ok((unversioned(), s, e));
         }
         return Ok((versioned(version), s, e));
     }
     if e.context == Context::Guard {
-        function_error(meta, &e, format!("undefined_var {name}"))?;
+        function_error(
+            meta,
+            &e,
+            worded("undefined_var", undefined_var(name, meta, kind)),
+        )?;
         return Ok((unversioned(), s, e));
     }
     if s.prematch == Prematch::Pin {
-        function_error(meta, &e, format!("undefined_var_pin {name}"))?;
+        let message = var_info(name, meta, kind).map(|info| {
+            format!("undefined variable ^{name}. No variable {info} has been defined before the current pattern")
+        });
+        function_error(meta, &e, worded("undefined_var_pin", message))?;
         return Ok((unversioned(), s, e));
     }
     if meta::get(meta, "if_undefined").and_then(atom) == Some("apply") {
         return expand_local_call(name, meta, &[], s, e);
     }
-    function_error(meta, &e, format!("undefined_var {name}"))?;
+    function_error(
+        meta,
+        &e,
+        worded("undefined_var", undefined_var(name, meta, kind)),
+    )?;
     Ok((unversioned(), s, e))
+}
+
+/// `elixir_utils:var_info/2` of a variable at its context
+/// (`elixir_utils:var_context/2`).
+fn var_info(name: &str, meta: &Term, kind: &Term) -> Option<String> {
+    quoted::var_info(name, meta::get(meta, "counter").unwrap_or(kind))
+}
+
+/// The message of `{undefined_var, Name, Kind}`.
+fn undefined_var(name: &str, meta: &Term, kind: &Term) -> Option<String> {
+    var_info(name, meta, kind).map(|info| format!("undefined variable {info}"))
 }

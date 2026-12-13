@@ -14,8 +14,9 @@ use std::rc::Rc;
 use exnative_syntax::term::{Integer, Term};
 
 use crate::meta::{atom, list};
+use crate::quoted;
 use crate::state::{Env, Exports, Imports};
-use crate::{Expanded, file_error};
+use crate::{Expanded, file_error, worded};
 
 /// A module's functions and macros, as `__info__/1` gives them.
 pub struct Info {
@@ -30,7 +31,14 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
         None => None,
         Some(value) => match keyword_list(value) {
             Some(pairs) => Some(without_duplicates(pairs)),
-            None => return file_error(meta, "invalid_option except"),
+            None => {
+                let message = quoted::to_string(value).map(|value| {
+                    format!(
+                        "invalid :except option for import, expected value to be a literal keyword list of function names with arity as values, got: {value}"
+                    )
+                });
+                return file_error(meta, worded("invalid_option", message));
+            }
         },
     };
     let (functions, macros) = match keyfind(opts, "only").map(|only| (atom(only), only)) {
@@ -55,7 +63,10 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
             }),
         ),
         Some((_, only)) => match keyword_list(only) {
-            Some(_) if except.is_some() => return file_error(meta, "only_and_except_given"),
+            Some(_) if except.is_some() => {
+                let message = ":only and :except can only be given together to import when :only is :functions, :macros, or :sigils";
+                return file_error(meta, worded("only_and_except_given", message.to_owned()));
+            }
             Some(pairs) => {
                 let only = without_duplicates(pairs);
                 let listed = |all: &[(String, usize)]| -> Vec<(String, usize)> {
@@ -69,7 +80,14 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
                     calculate_key(module, &e.macros, listed(&info.macros)),
                 )
             }
-            None => return file_error(meta, "invalid_option only"),
+            None => {
+                let message = quoted::to_string(only).map(|only| {
+                    format!(
+                        "invalid :only option for import, expected value to be an atom :functions, :macros, :sigils, or a literal keyword list of function names with arity as values, got: {only}"
+                    )
+                });
+                return file_error(meta, worded("invalid_option", message));
+            }
         },
         None => (
             calculate_except(module, except.as_deref(), &e.functions, || {

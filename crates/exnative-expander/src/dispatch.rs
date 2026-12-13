@@ -14,9 +14,10 @@ use exnative_syntax::term::Term;
 
 use crate::kernel::{contains, required_macros};
 use crate::meta::{atom, get, is_true, list};
+use crate::quoted;
 use crate::rewrite::inline;
 use crate::state::{Env, Imports};
-use crate::{Expanded, file_error, unsupported};
+use crate::{Expanded, file_error, unsupported, worded};
 
 /// Where a local call `name(args)` goes.
 #[derive(Debug, PartialEq)]
@@ -57,7 +58,21 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
             ));
         }
         ([receiver], []) => receiver.clone(),
-        _ => return file_error(meta, format!("import ambiguous {name}/{arity}")),
+        _ => {
+            // `{ambiguous, FunMatch ++ MacMatch}`: the first two modules.
+            let mut modules = functions.iter().chain(macros.iter());
+            let message = match (modules.next(), modules.next()) {
+                (Some(first), Some(second)) => quoted::to_string(&Term::atom(first))
+                    .zip(quoted::to_string(&Term::atom(second)))
+                    .map(|(first, second)| {
+                        format!(
+                            "conflicting {name}/{arity} import from modules {first} and {second}"
+                        )
+                    }),
+                _ => None,
+            };
+            return file_error(meta, worded("import", message));
+        }
     };
     if e.function.is_some() && e.module.as_deref() != Some(receiver.as_str()) {
         e.imported

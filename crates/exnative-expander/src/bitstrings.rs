@@ -14,8 +14,9 @@ use exnative_syntax::term::{Integer, Term};
 
 use crate::expand::{Out, expand};
 use crate::meta::{self, atom, is_literal, list, triple};
+use crate::quoted;
 use crate::state::{Context, Env, ExState};
-use crate::{Expanded, function_error, unsupported};
+use crate::{Expanded, function_error, unsupported, worded};
 
 mod specs;
 use specs::{ExpectSize, expand_specs};
@@ -193,7 +194,12 @@ fn validate_expr(meta: &Term, expr: &Term, e: &Env) -> Expanded<()> {
         return Ok(());
     }
     let at = triple(expr).map_or(meta, |(_, expr_meta, _)| expr_meta);
-    function_error(at, e, "unknown_match")
+    let message = quoted::to_string(expr).map(|expr| {
+        format!(
+            "a bitstring only accepts binaries, numbers, and variables inside a match, got: {expr}"
+        )
+    });
+    function_error(at, e, worded("unknown_match", message))
 }
 
 fn is_pinned_var(expr: &Term) -> bool {
@@ -207,6 +213,19 @@ enum ExprType {
     Binary,
     Bitstring,
     Default,
+}
+
+impl ExprType {
+    /// The atom Elixir names the type by.
+    fn name(self) -> &'static str {
+        match self {
+            ExprType::Integer => "integer",
+            ExprType::Float => "float",
+            ExprType::Binary => "binary",
+            ExprType::Bitstring => "bitstring",
+            ExprType::Default => "default",
+        }
+    }
 }
 
 /// `expr_type/1`.
@@ -265,7 +284,10 @@ fn concat_or_prepend(
                 }
                 // Logged, and spliced all the same.
                 Some(Term::Integer(_)) => {
-                    function_error(meta, e, "unaligned_binary")?;
+                    let message = quoted::to_string(&left).map(|left| {
+                        format!("expected {left} to be a binary but its number of bits is not divisible by 8")
+                    });
+                    function_error(meta, e, worded("unaligned_binary", message))?;
                     acc.extend(parts.iter().cloned());
                     return Ok(());
                 }

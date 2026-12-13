@@ -18,9 +18,10 @@ use exnative_syntax::term::{Integer, Term};
 use crate::dispatch::{Import, dispatch_import, dispatch_require};
 use crate::expand::{Out, expand};
 use crate::meta::{self, list, triple};
+use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
-use crate::{Expanded, file_error, unsupported};
+use crate::{Expanded, file_error, unsupported, worded};
 
 /// `elixir_expand:expand_fn_capture/4` with the clause of `expand/3` for
 /// `&`.
@@ -55,7 +56,8 @@ pub fn expand_capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<O
             e,
         } => {
             if e.function.is_none() {
-                return file_error(meta, format!("undefined_local_capture {fun}/{arity}"));
+                let message = format!("undefined function {fun}/{arity} (there is no such import)");
+                return file_error(meta, worded("undefined_local_capture", message));
             }
             let call = Term::call(Term::atom(&fun), local_meta, Term::atom("nil"));
             Ok((by_arity(meta, call, arity), s, e))
@@ -149,7 +151,12 @@ fn capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Captured> {
         }
         Some((Term::Atom(name), _, args)) if name == "__block__" => match list(args) {
             Some([expr]) => capture(meta, expr, s, e),
-            _ => file_error(meta, "block_expr_in_capture"),
+            _ => {
+                let message = quoted::to_string(arg).map(|expr| {
+                    format!("block expressions are not allowed inside the capture operator &, got: {expr}")
+                });
+                file_error(meta, worded("block_expr_in_capture", message))
+            }
         },
         Some((Term::Atom(_), _, args)) if list(args).is_some() => {
             let args_type = check_sequential(list(args).unwrap_or_default());
@@ -164,8 +171,15 @@ fn capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Captured> {
                 let args_type = check_sequential(items);
                 capture_expr(meta, arg, s, e, BTreeMap::new(), args_type)
             }
-            Term::Integer(_) => file_error(meta, "capture_arg_outside_of_capture"),
-            _ => file_error(meta, "invalid_args_for_capture"),
+            Term::Integer(_) => {
+                let message = quoted::to_string(arg).map(|position| {
+                    format!(
+                        "capture argument &{position} must be used within the capture operator &"
+                    )
+                });
+                file_error(meta, worded("capture_arg_outside_of_capture", message))
+            }
+            _ => file_error(meta, worded("invalid_args_for_capture", invalid_args(arg))),
         },
     }
 }
@@ -199,8 +213,22 @@ fn args_from_arity(meta: &Term, arity: Option<i64>) -> Expanded<Vec<Term>> {
                 )
             })
             .collect()),
-        _ => file_error(meta, "invalid_arity_for_capture"),
+        _ => {
+            let message = arity.map(|arity| {
+                format!("capture argument &{arity} must be numbered between 1 and 255")
+            });
+            file_error(meta, worded("invalid_arity_for_capture", message))
+        }
     }
+}
+
+/// The message of `{invalid_args_for_capture, Arg}`.
+fn invalid_args(arg: &Term) -> Option<String> {
+    quoted::to_string(arg).map(|arg| {
+        format!(
+            "invalid args for &, expected one of:\n\n  * &Mod.fun/arity to capture a remote function, such as &Enum.map/2\n  * &fun/arity to capture a local or imported function, such as &is_atom/1\n  * &some_code(&1, ...) containing at least one argument as &1, such as &List.flatten(&1)\n\nGot: {arg}"
+        )
+    })
 }
 
 /// `check_sequential_and_not_empty/1`.
@@ -321,7 +349,7 @@ fn capture_expr(
     let escaped = escape(expr, &e, &mut dict)?;
     if dict.is_empty() {
         if args_type == ArgsType::NonSequential {
-            return file_error(meta, "invalid_args_for_capture");
+            return file_error(meta, worded("invalid_args_for_capture", invalid_args(expr)));
         }
         if let Some((dot, _, args)) = triple(&escaped)
             && matches!(triple(dot), Some((Term::Atom(name), _, dot_args)) if name == "." && matches!(list(dot_args), Some([_, _])))
@@ -340,10 +368,10 @@ fn capture_expr(
     let mut vars = Vec::with_capacity(dict.len());
     for (expected, (position, var)) in (1..).zip(dict) {
         if position != expected {
-            return file_error(
-                meta,
-                format!("capture_arg_without_predecessor {position} {expected}"),
+            let message = format!(
+                "capture argument &{position} cannot be defined without &{expected} (you cannot skip arguments, all arguments must be numbered)"
             );
+            return file_error(meta, worded("capture_arg_without_predecessor", message));
         }
         vars.push(var);
     }
@@ -378,8 +406,20 @@ fn escape(term: &Term, e: &Env, dict: &mut BTreeMap<i64, Term>) -> Expanded<Term
                 dict.insert(*position, var.clone());
                 Ok(var)
             }
-            Some([Term::Integer(_)]) => file_error(meta, "invalid_arity_for_capture"),
-            _ => file_error(meta, "nested_capture"),
+            Some([position @ Term::Integer(_)]) => {
+                let message = quoted::to_string(position).map(|position| {
+                    format!("capture argument &{position} must be numbered between 1 and 255")
+                });
+                file_error(meta, worded("invalid_arity_for_capture", message))
+            }
+            _ => {
+                let message = quoted::to_string(term).map(|arg| {
+                    format!(
+                        "nested captures are not allowed. You cannot define a function using the capture operator & inside another function defined via &. Got invalid nested capture: {arg}"
+                    )
+                });
+                file_error(meta, worded("nested_capture", message))
+            }
         };
     }
     match term {

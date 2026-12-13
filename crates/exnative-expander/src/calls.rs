@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_expand.erl.
+
+//! Calls, as `elixir_expand:expand/3` expands them: a local call, to an
+//! imported function or one of the module's, a remote call and an
+//! anonymous function's call.
+
+use exnative_syntax::term::Term;
+
+use crate::dispatch::{self, Import};
+use crate::expand::{Out, expand, expand_args, expand_args_from, mapfold_expand};
+use crate::meta::{self, atom, list, triple};
+use crate::quoted;
+use crate::rewrite;
+use crate::scope::assert_no_match_or_guard_scope;
+use crate::state::{Context, Env, ExState, Prematch};
+use crate::{Expanded, file_error, function_error, module_error, unsupported, worded};
+
+/// A local call: to an imported function, as a remote call, or to a
+/// function of the module.
+pub(crate) fn expand_local_call(
+    name: &str,
+    meta: &Term,
+    args: &[Term],
+    s: ExState,
+    e: Env,
+) -> Expanded<Out> {
+    if args.len() == 1
+        && let Some(kind) = meta::get(meta, "ambiguous_op")
+        && s.read
+            .contains_key(&(name.to_owned(), exnative_syntax::diff::elixir_like(kind)))
+    {
+        let message = quoted::to_string(&args[0]).map(|arg| {
+            format!(
+                "\"{name} {arg}\" looks like a function call but there is a variable named \"{name}\". If you want to perform a function call, use parentheses:\n\n    {name}({arg})\n\nIf you want to perform an operation on the variable {name}, use spaces around the unary operator"
+            )
+        });
+        return file_error(meta, worded("op_ambiguity", message));
+    }
+    match dispatch::dispatch_import(meta, name, args.len(), &e)? {
+        Import::Function { receiver, name } => {
+            let sl = s.clone().prepare_write(&e);
+            expand_remote(&Term::atom(&receiver), meta, &name, meta, args, s, sl, e)
+        }
+        Import::Local => {
+            if e.function.is_none() {
+                let message = format!(
+                    "undefined function {name}/{} (there is no such import)",
+                    args.len()
+                );
+                return file_error(meta, worded("undefined_function", message));
+            }
+            // `expand_local/5` logs a local call in a pattern or a guard,
+            // and expands on.
+            if e.context != Context::None {
+                let context = match (e.context, &s.prematch) {
+                    (Context::Match, _) => "match",
+                    (_, Prematch::Bitsize { .. }) => "bitstring size specifier",
+                    _ => "guard",
+                };
+                let call = Term::call(Term::atom(name), meta.clone(), Term::list(args.to_vec()));
+                let message = quoted::to_string(&call).map(|call| {
+                    format!(
+                        "cannot find or invoke local {name}/{} inside a {context}. Only macros can be invoked inside a {context} and they must be defined before their invocation. Called as: {call}",
+                        args.len()
+                    )
+                });
+                module_error(meta, &e, worded("invalid_local_invocation", message))?;
+            }
+            let (args, s, e) = expand_args(args, s, e)?;
+            Ok((
+                Term::call(Term::atom(name), meta.clone(), Term::list(args)),
+                s,
+                e,
+            ))
+        }
+    }
+}
+
+/// A call whose name is a dot: remote, `left.right(args)`, or anonymous,
+/// `fun.(args)`.
+pub(crate) fn expand_dot_call(
+    dot: &Term,
+    meta: &Term,
+    args: &[Term],
+    s: ExState,
+    e: Env,
+) -> Expanded<Out> {
+    let call = || Term::call(dot.clone(), meta.clone(), Term::list(args.to_vec()));
+    let Some((Term::Atom(dot_name), dot_meta, dot_args)) = triple(dot) else {
+        return file_error(meta, worded("invalid_call", invalid_call(&call())));
+    };
+    if dot_name != "." {
+        return file_error(meta, worded("invalid_call", invalid_call(&call())));
+    }
+    match list(dot_args) {
+        Some([left, Term::Atom(right)]) if matches!(left, Term::Tuple(_) | Term::Atom(_)) => {
+            if triple(left).is_some_and(|(name, _, kind)| {
+                atom(name) == Some("__ENV__") && atom(kind).is_some()
+            }) {
+                return unsupported("__ENV__");
+            }
+            let sl = s.clone().prepare_write(&e);
+            let (left, sl, el) = expand(left, sl, e)?;
+            match atom(&left) {
+                Some(receiver) => {
+                    let (receiver, right) =
+                        dispatch::dispatch_require(meta, receiver, right, args.len(), &el)?;
+                    expand_remote(
+                        &Term::atom(&receiver),
+                        dot_meta,
+                        &right,
+                        meta,
+                        args,
+                        s,
+                        sl,
+                        el,
+                    )
+                }
+                None => expand_remote(&left, dot_meta, right, meta, args, s, sl, el),
+            }
+        }
+        Some([fun]) => {
+            assert_no_match_or_guard_scope(meta, "anonymous call", &s, &e)?;
+            let mut all = vec![fun.clone()];
+            all.extend(args.iter().cloned());
+            let (mut all, s, e) = expand_args(&all, s, e)?;
+            let fun = all.remove(0);
+            let dot = Term::call(Term::atom("."), dot_meta.clone(), Term::list(vec![fun]));
+            Ok((Term::call(dot, meta.clone(), Term::list(all)), s, e))
+        }
+        _ => file_error(meta, worded("invalid_call", invalid_call(&call()))),
+    }
+}
+
+/// `expand_remote/8`: the call to `receiver.right(args)` once the receiver
+/// is expanded, `sl` being the state after it.
+#[allow(clippy::too_many_arguments)]
+fn expand_remote(
+    receiver: &Term,
+    dot_meta: &Term,
+    right: &str,
+    meta: &Term,
+    args: &[Term],
+    s: ExState,
+    sl: ExState,
+    e: Env,
+) -> Expanded<Out> {
+    if !matches!(receiver, Term::Atom(_) | Term::Tuple(_)) {
+        let dot = Term::call(
+            Term::atom("."),
+            dot_meta.clone(),
+            Term::list(vec![receiver.clone(), Term::atom(right)]),
+        );
+        let call = Term::call(dot, meta.clone(), Term::list(args.to_vec()));
+        return file_error(meta, worded("invalid_call", invalid_call(&call)));
+    }
+    match e.context {
+        Context::Guard if matches!(receiver, Term::Tuple(_)) => {
+            // Elixir logs `map.field()` in a guard and goes on with it as
+            // the field's read.
+            if !meta::is_true(meta, "no_parens") {
+                let context = match s.prematch {
+                    Prematch::Bitsize { .. } => "bitstring size specifier",
+                    _ => "guard",
+                };
+                let message = quoted::to_string(receiver).map(|map| {
+                    format!(
+                        "cannot invoke remote function inside a {context}. If you want to do a map lookup instead, please remove parens from {map}.{right}()"
+                    )
+                });
+                function_error(meta, &e, worded("parens_map_lookup", message))?;
+            }
+            Ok((
+                rewrite::remote(dot_meta, receiver.clone(), right, meta, vec![]),
+                sl,
+                e,
+            ))
+        }
+        Context::None => {
+            let (args, sa, ea) = expand_args_from(args, sl, &s, e)?;
+            let rewritten = rewrite::rewrite(receiver, dot_meta, right, meta, args);
+            Ok((rewritten, sa.close_write(&s), ea))
+        }
+        context => {
+            if atom(receiver) == Some("erlang")
+                && let [number] = args
+                && meta::is_number(number)
+            {
+                match right {
+                    "+" => return Ok((number.clone(), sl, e)),
+                    "-" => return Ok((meta::negate(number), sl, e)),
+                    _ => {}
+                }
+            }
+            let (args, sa, ea) = mapfold_expand(args, sl, e)?;
+            match context {
+                Context::Match if atom(receiver) == Some("erlang") && right == "++" => {
+                    unsupported("++ in a match")
+                }
+                Context::Match => {
+                    let message = rewrite::invalid_match(receiver, right, args.len(), &ea);
+                    file_error(meta, worded("invalid_match", message))
+                }
+                _ => {
+                    let context = match s.prematch {
+                        Prematch::Bitsize { .. } => "bitstring size specifier",
+                        _ => "guard",
+                    };
+                    let rewritten =
+                        rewrite::guard(receiver, dot_meta, right, meta, args, (&ea, context))?;
+                    Ok((rewritten, sa, ea))
+                }
+            }
+        }
+    }
+}
+
+/// The message of `{invalid_call, Call}`.
+pub(crate) fn invalid_call(call: &Term) -> Option<String> {
+    quoted::to_string(call).map(|call| format!("invalid call {call}"))
+}

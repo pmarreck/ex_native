@@ -25,6 +25,7 @@
 
 pub mod bitstrings;
 pub mod branches;
+pub mod calls;
 pub mod captures;
 pub mod clauses;
 pub mod comprehensions;
@@ -36,6 +37,7 @@ pub mod imports;
 pub mod kernel;
 pub mod maps;
 pub mod meta;
+pub mod quoted;
 pub mod reachable;
 pub mod rewrite;
 pub mod scope;
@@ -60,20 +62,55 @@ pub struct Diagnostic {
     pub line: i64,
     pub column: Option<i64>,
     pub reason: String,
+    /// Elixir's message for the error, as Elixir formats it, where the
+    /// expander words it.
+    pub message: Option<String>,
+}
+
+/// An error's reason and, where the expander words it, Elixir's message.
+pub struct Reason {
+    reason: String,
+    message: Option<String>,
+}
+
+impl From<&str> for Reason {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
+}
+
+impl From<String> for Reason {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            message: None,
+        }
+    }
+}
+
+/// A reason with Elixir's message, or without one when the message needs
+/// what the expander cannot print yet (`quoted::to_string/1`).
+pub(crate) fn worded(reason: impl Into<String>, message: impl Into<Option<String>>) -> Reason {
+    Reason {
+        reason: reason.into(),
+        message: message.into(),
+    }
 }
 
 impl Diagnostic {
     /// `elixir_errors:meta_location/2`: the line of `meta`, 0 without one,
     /// and its column when it has one.
-    pub fn at(meta: &Term, reason: impl Into<String>) -> Self {
+    pub fn at(meta: &Term, reason: impl Into<Reason>) -> Self {
         let column = match meta::get(meta, "column") {
             Some(Term::Integer(Integer::Small(column))) => Some(*column),
             _ => None,
         };
+        let Reason { reason, message } = reason.into();
         Self {
             line: meta::line(meta),
             column,
-            reason: reason.into(),
+            reason,
+            message,
         }
     }
 
@@ -105,7 +142,7 @@ pub(crate) fn unsupported<T>(what: impl Into<String>) -> Expanded<T> {
 }
 
 /// `elixir_errors:file_error/4`.
-pub(crate) fn file_error<T>(meta: &Term, reason: impl Into<String>) -> Expanded<T> {
+pub(crate) fn file_error<T>(meta: &Term, reason: impl Into<Reason>) -> Expanded<T> {
     Err(Stop::Error(Diagnostic::at(meta, reason)))
 }
 
@@ -117,7 +154,7 @@ pub(crate) fn raise<T>(exception: &str) -> Expanded<T> {
 /// `elixir_errors:function_error/4`: inside a function, an error logged
 /// for the module to fail at its end, past which expansion goes on;
 /// anywhere else, a `file_error`.
-pub(crate) fn function_error(meta: &Term, e: &Env, reason: impl Into<String>) -> Expanded<()> {
+pub(crate) fn function_error(meta: &Term, e: &Env, reason: impl Into<Reason>) -> Expanded<()> {
     if e.function.is_some() {
         module_error(meta, e, reason)
     } else {
@@ -127,7 +164,7 @@ pub(crate) fn function_error(meta: &Term, e: &Env, reason: impl Into<String>) ->
 
 /// `elixir_errors:module_error/4`: inside a module, an error logged for it
 /// to fail at its end; anywhere else, a `file_error`.
-pub(crate) fn module_error(meta: &Term, e: &Env, reason: impl Into<String>) -> Expanded<()> {
+pub(crate) fn module_error(meta: &Term, e: &Env, reason: impl Into<Reason>) -> Expanded<()> {
     if e.module.is_some() {
         e.errors.borrow_mut().push(Diagnostic::at(meta, reason));
         Ok(())

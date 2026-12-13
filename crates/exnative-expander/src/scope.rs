@@ -11,7 +11,7 @@
 use exnative_syntax::term::Term;
 
 use crate::state::{Context, Env, ExState, Prematch};
-use crate::{Expanded, file_error};
+use crate::{Expanded, file_error, worded};
 
 /// `assert_no_match_or_guard_scope/4`.
 pub fn assert_no_match_or_guard_scope(
@@ -27,7 +27,13 @@ pub fn assert_no_match_or_guard_scope(
 /// `assert_no_match_scope/3`.
 pub fn assert_no_match_scope(meta: &Term, kind: &str, e: &Env) -> Expanded<()> {
     if e.context == Context::Match {
-        return file_error(meta, format!("invalid_pattern_in_match {kind}"));
+        return file_error(
+            meta,
+            worded(
+                "invalid_pattern_in_match",
+                format!("invalid pattern in match, {kind} is not allowed in matches"),
+            ),
+        );
     }
     Ok(())
 }
@@ -39,7 +45,23 @@ pub fn assert_no_guard_scope(meta: &Term, kind: &str, s: &ExState, e: &Env) -> E
         return Ok(());
     }
     match s.prematch {
-        Prematch::Bitsize { .. } => file_error(meta, format!("invalid_expr_in_bitsize {kind}")),
-        _ => file_error(meta, format!("invalid_expr_in_guard {kind}")),
+        Prematch::Bitsize { .. } => file_error(
+            meta,
+            worded(
+                "invalid_expr_in_bitsize",
+                format!(
+                    "{kind} is not allowed inside a bitstring size specifier. The size specifier in matches works like guards. To learn more about guards, visit: https://hexdocs.pm/elixir/patterns-and-guards.html#guards"
+                ),
+            ),
+        ),
+        _ => file_error(
+            meta,
+            worded(
+                "invalid_expr_in_guard",
+                format!(
+                    "invalid expression in guards, {kind} is not allowed in guards. To learn more about guards, visit: https://hexdocs.pm/elixir/patterns-and-guards.html#guards"
+                ),
+            ),
+        ),
     }
 }

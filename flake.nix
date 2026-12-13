@@ -8666,7 +8666,9 @@
       # (tests/expander/rejects) it must reject with Elixir's errors, those
       # tests/expander/rejecting.txt lists, and every reason its source can
       # reject for needs a case or a line of
-      # tests/expander/uncovered-reasons.txt.
+      # tests/expander/uncovered-reasons.txt. A message it words must be
+      # Elixir's, word for word, and the cases whose every message it words
+      # are exactly those tests/expander/worded.txt lists.
       expanderComparison = pkgs.runCommand "exnative-expander-comparison" {
         nativeBuildInputs = [ expanderTools elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8685,7 +8687,8 @@
           --erl-internal ${beam.erlang.src}/lib/stdlib/src/erl_internal.erl \
           --rejecting ${./tests/expander/rejecting.txt} \
           --expander-source ${./crates/exnative-expander/src} \
-          --uncovered ${./tests/expander/uncovered-reasons.txt} | tee "$out"
+          --uncovered ${./tests/expander/uncovered-reasons.txt} \
+          --worded ${./tests/expander/worded.txt} | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {

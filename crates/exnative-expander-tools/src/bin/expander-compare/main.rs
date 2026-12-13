@@ -5,7 +5,8 @@
 //!                    [--rewrite-source FILE] [--erl-internal FILE]
 //!                    [--list-unsupported] [--rejecting FILE]
 //!                    [--write-rejecting FILE] [--expander-source DIR]
-//!                    [--uncovered FILE]
+//!                    [--uncovered FILE] [--worded FILE]
+//!                    [--write-worded FILE] [--list-unworded]
 //!
 //! For every program the recordings in DIR hold (DIR/programs.txt, and
 //! DIR/programs/NAME.etf for each, NAME its path with `/` as `_`), parses
@@ -35,7 +36,11 @@
 //! expander accepts one, rejects one otherwise than Elixir, or the cases
 //! it rejects as Elixir does are not exactly those --rejecting lists; with
 //! --expander-source and --uncovered, when a reason the expander's source
-//! can reject for has neither a case nor an --uncovered line.
+//! can reject for has neither a case nor an --uncovered line. With
+//! --worded, the cases it rejects whose every message is Elixir's, word
+//! for word, must be exactly those --worded lists. A message the expander
+//! words otherwise than Elixir fails; one it has none for leaves its case
+//! unworded, and --list-unworded shows the first such message of each.
 
 mod compare;
 mod rejects;
@@ -64,6 +69,9 @@ struct Args {
     list_unsupported: bool,
     rejecting: Option<PathBuf>,
     write_rejecting: Option<PathBuf>,
+    worded: Option<PathBuf>,
+    write_worded: Option<PathBuf>,
+    list_unworded: bool,
     expander_source: Option<PathBuf>,
     uncovered: Option<PathBuf>,
 }
@@ -75,6 +83,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut rewrite_source, mut erl_internal) = (None, None);
     let mut list_unsupported = false;
     let (mut rejecting, mut write_rejecting) = (None, None);
+    let (mut worded, mut write_worded, mut list_unworded) = (None, None, false);
     let (mut expander_source, mut uncovered) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -93,6 +102,9 @@ fn parse_args() -> Result<Args, String> {
             "--list-unsupported" => list_unsupported = true,
             "--rejecting" => rejecting = Some(value()?),
             "--write-rejecting" => write_rejecting = Some(value()?),
+            "--worded" => worded = Some(value()?),
+            "--write-worded" => write_worded = Some(value()?),
+            "--list-unworded" => list_unworded = true,
             "--expander-source" => expander_source = Some(value()?),
             "--uncovered" => uncovered = Some(value()?),
             other => return Err(format!("unknown argument {other}")),
@@ -109,6 +121,9 @@ fn parse_args() -> Result<Args, String> {
         list_unsupported,
         rejecting,
         write_rejecting,
+        worded,
+        write_worded,
+        list_unworded,
         expander_source,
         uncovered,
     })
@@ -396,13 +411,25 @@ fn compare_rejections(args: &Args, tally: &mut Tally) {
         args.write_rejecting.as_deref(),
         "is rejected as Elixir rejects it",
     );
+    tally.failures += check_list(
+        &rejections.worded,
+        args.worded.as_deref(),
+        args.write_worded.as_deref(),
+        "is rejected with Elixir's wording",
+    );
     println!(
-        "expander rejections: {} programs Elixir rejects: {} rejected as Elixir does, {} unsupported, {} failures",
+        "expander rejections: {} programs Elixir rejects: {} rejected as Elixir does, {} of them worded as Elixir words them, {} unsupported, {} failures",
         rejections.cases,
         rejections.rejecting.len(),
+        rejections.worded.len(),
         rejections.unsupported.len(),
         rejections.failures.len()
     );
+    if args.list_unworded {
+        for (case, elixir) in &rejections.unworded {
+            println!("  unworded: {case}: Elixir words {elixir:?}");
+        }
+    }
     for (case, reason) in &rejections.unsupported {
         println!("  unsupported: {case}: {reason}");
     }

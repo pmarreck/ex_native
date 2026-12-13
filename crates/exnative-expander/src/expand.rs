@@ -11,13 +11,14 @@
 
 use exnative_syntax::term::Term;
 
-use crate::dispatch::{self, Alias, Import};
-use crate::meta::{self, atom, is_literal, list, triple};
-use crate::rewrite;
-use crate::scope::{assert_no_guard_scope, assert_no_match_or_guard_scope, assert_no_match_scope};
+use crate::calls::{expand_dot_call, expand_local_call, invalid_call};
+use crate::dispatch::{self, Alias};
+use crate::meta::{atom, is_literal, list, triple};
+use crate::quoted;
+use crate::scope::{assert_no_guard_scope, assert_no_match_scope};
 use crate::state::{Context, Env, ExState};
 use crate::variables::{expand_pin, expand_underscore, expand_var};
-use crate::{Expanded, file_error, function_error, module_error, unsupported};
+use crate::{Expanded, file_error, function_error, unsupported, worded};
 use crate::{bitstrings, branches, captures, clauses, comprehensions, directives, maps};
 
 /// An expansion with the state and environment after it.
@@ -57,7 +58,13 @@ fn expand_triple(name: &Term, meta: &Term, args: &Term, s: ExState, e: Env) -> E
             Some(args) => expand_dot_call(name, meta, args, s, e),
             None => file_error(&nowhere(), "invalid_quoted_expr"),
         },
-        _ => file_error(meta, "invalid_call"),
+        _ => file_error(
+            meta,
+            worded(
+                "invalid_call",
+                invalid_call(&Term::call(name.clone(), meta.clone(), args.clone())),
+            ),
+        ),
     }
 }
 
@@ -74,9 +81,27 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         ("%{}", Some(items)) => maps::expand_map(meta, items, s, e),
         ("%", Some([left, right])) => maps::expand_struct(meta, left, right, s, e),
         ("<<>>", Some(items)) => bitstrings::expand_bitstring(meta, items, false, s, e),
-        ("->", Some([_, _])) => file_error(meta, "unhandled_arrow_op"),
-        ("::", Some([_, _])) => file_error(meta, "unhandled_type_op"),
-        ("|", Some([_, _])) => file_error(meta, "unhandled_cons_op"),
+        ("->", Some([_, _])) => file_error(
+            meta,
+            worded(
+                "unhandled_arrow_op",
+                "misplaced operator ->\n\nThis typically means invalid syntax or a macro is not available in scope".to_owned(),
+            ),
+        ),
+        ("::", Some([_, _])) => file_error(
+            meta,
+            worded(
+                "unhandled_type_op",
+                "misplaced operator ::/2\n\nThe :: operator is typically used in bitstrings to specify types and sizes of segments:\n\n    <<size::32-integer, letter::utf8, rest::binary>>\n\nIt is also used in typespecs, such as @type and @spec, to describe inputs and outputs".to_owned(),
+            ),
+        ),
+        ("|", Some([_, _])) => file_error(
+            meta,
+            worded(
+                "unhandled_cons_op",
+                "misplaced operator |/2\n\nThe | operator is typically used between brackets to mark the tail of a list:\n\n    [head | tail]\n    [head, middle, ... | tail]\n\nIt is also used to update maps and structs, via the %{map | key: value} notation, and in typespecs, such as @type and @spec, to express the union of two types".to_owned(),
+            ),
+        ),
         ("__block__", Some(items)) => expand_block(meta, items, s, e),
         ("__aliases__", Some(parts)) => expand_aliases(meta, parts, s, e),
         ("alias" | "require" | "import", Some(items))
@@ -95,7 +120,8 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         ("__STACKTRACE__", None) if context => {
             assert_no_match_scope(meta, "__STACKTRACE__", &e)?;
             if !s.stacktrace {
-                function_error(meta, &e, "stacktrace_not_allowed")?;
+                let message = "__STACKTRACE__ is available only inside catch and rescue clauses of try expressions";
+                function_error(meta, &e, worded("stacktrace_not_allowed", message.to_owned()))?;
             }
             Ok((
                 Term::call(Term::atom(name), meta.clone(), args.clone()),
@@ -104,9 +130,15 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             ))
         }
         ("__CALLER__" | "__ENV__", None) if context => unsupported(name.to_owned()),
-        ("__cursor__", Some(_)) => file_error(meta, "__cursor__"),
+        ("__cursor__", Some(_)) => file_error(
+            meta,
+            worded(
+                "__cursor__",
+                "reserved special form __cursor__ cannot be expanded, it is used exclusively to annotate ASTs".to_owned(),
+            ),
+        ),
         ("unquote" | "unquote_splicing", Some([_])) => {
-            file_error(meta, format!("unquote_outside_quote {name}"))
+            file_error(meta, worded("unquote_outside_quote", format!("{name} called outside quote")))
         }
         ("quote", Some(items)) if items.len() == 1 || items.len() == 2 => unsupported("quote"),
         ("&", Some([arg])) => captures::expand_capture(meta, arg, s, e),
@@ -244,166 +276,22 @@ pub(crate) fn expand_aliases(meta: &Term, parts: &[Term], s: ExState, e: Env) ->
         Alias::Concat(head, tail) => {
             let (head, s, e) = expand(&head, s, e)?;
             if atom(&head).is_none() {
-                return file_error(meta, "invalid_alias");
+                let alias = Term::call(
+                    Term::atom("__aliases__"),
+                    meta.clone(),
+                    Term::list(parts.to_vec()),
+                );
+                let message = quoted::to_string(&alias).map(|alias| {
+                    format!(
+                        "invalid alias: \"{alias}\". If you wanted to define an alias, an alias must expand to an atom at compile time but it did not, you may use Module.concat/2 to build it at runtime. If instead you wanted to invoke a function or access a field, wrap the function or field name in double quotes"
+                    )
+                });
+                return file_error(meta, worded("invalid_alias", message));
             }
             let mut all = vec![head];
             all.extend(tail);
             let module = dispatch::concat(&all)?;
             Ok((Term::atom(&module), s, e))
-        }
-    }
-}
-
-/// A local call: to an imported function, as a remote call, or to a
-/// function of the module.
-pub(crate) fn expand_local_call(
-    name: &str,
-    meta: &Term,
-    args: &[Term],
-    s: ExState,
-    e: Env,
-) -> Expanded<Out> {
-    if args.len() == 1
-        && let Some(kind) = meta::get(meta, "ambiguous_op")
-        && s.read
-            .contains_key(&(name.to_owned(), exnative_syntax::diff::elixir_like(kind)))
-    {
-        return file_error(meta, format!("op_ambiguity {name}"));
-    }
-    match dispatch::dispatch_import(meta, name, args.len(), &e)? {
-        Import::Function { receiver, name } => {
-            let sl = s.clone().prepare_write(&e);
-            expand_remote(&Term::atom(&receiver), meta, &name, meta, args, s, sl, e)
-        }
-        Import::Local => {
-            if e.function.is_none() {
-                return file_error(meta, format!("undefined_function {name}/{}", args.len()));
-            }
-            // `expand_local/5` logs a local call in a pattern or a guard,
-            // and expands on.
-            if e.context != Context::None {
-                module_error(
-                    meta,
-                    &e,
-                    format!("invalid_local_invocation {name}/{}", args.len()),
-                )?;
-            }
-            let (args, s, e) = expand_args(args, s, e)?;
-            Ok((
-                Term::call(Term::atom(name), meta.clone(), Term::list(args)),
-                s,
-                e,
-            ))
-        }
-    }
-}
-
-/// A call whose name is a dot: remote, `left.right(args)`, or anonymous,
-/// `fun.(args)`.
-fn expand_dot_call(dot: &Term, meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Out> {
-    let Some((Term::Atom(dot_name), dot_meta, dot_args)) = triple(dot) else {
-        return file_error(meta, "invalid_call");
-    };
-    if dot_name != "." {
-        return file_error(meta, "invalid_call");
-    }
-    match list(dot_args) {
-        Some([left, Term::Atom(right)]) if matches!(left, Term::Tuple(_) | Term::Atom(_)) => {
-            if triple(left).is_some_and(|(name, _, kind)| {
-                atom(name) == Some("__ENV__") && atom(kind).is_some()
-            }) {
-                return unsupported("__ENV__");
-            }
-            let sl = s.clone().prepare_write(&e);
-            let (left, sl, el) = expand(left, sl, e)?;
-            match atom(&left) {
-                Some(receiver) => {
-                    let (receiver, right) =
-                        dispatch::dispatch_require(meta, receiver, right, args.len(), &el)?;
-                    expand_remote(
-                        &Term::atom(&receiver),
-                        dot_meta,
-                        &right,
-                        meta,
-                        args,
-                        s,
-                        sl,
-                        el,
-                    )
-                }
-                None => expand_remote(&left, dot_meta, right, meta, args, s, sl, el),
-            }
-        }
-        Some([fun]) => {
-            assert_no_match_or_guard_scope(meta, "anonymous call", &s, &e)?;
-            let mut all = vec![fun.clone()];
-            all.extend(args.iter().cloned());
-            let (mut all, s, e) = expand_args(&all, s, e)?;
-            let fun = all.remove(0);
-            let dot = Term::call(Term::atom("."), dot_meta.clone(), Term::list(vec![fun]));
-            Ok((Term::call(dot, meta.clone(), Term::list(all)), s, e))
-        }
-        _ => file_error(meta, "invalid_call"),
-    }
-}
-
-/// `expand_remote/8`: the call to `receiver.right(args)` once the receiver
-/// is expanded, `sl` being the state after it.
-#[allow(clippy::too_many_arguments)]
-fn expand_remote(
-    receiver: &Term,
-    dot_meta: &Term,
-    right: &str,
-    meta: &Term,
-    args: &[Term],
-    s: ExState,
-    sl: ExState,
-    e: Env,
-) -> Expanded<Out> {
-    if !matches!(receiver, Term::Atom(_) | Term::Tuple(_)) {
-        return file_error(meta, "invalid_call");
-    }
-    match e.context {
-        Context::Guard if matches!(receiver, Term::Tuple(_)) => {
-            // Elixir logs `map.field()` in a guard and goes on with it as
-            // the field's read.
-            if !meta::is_true(meta, "no_parens") {
-                function_error(meta, &e, "parens_map_lookup")?;
-            }
-            Ok((
-                rewrite::remote(dot_meta, receiver.clone(), right, meta, vec![]),
-                sl,
-                e,
-            ))
-        }
-        Context::None => {
-            let (args, sa, ea) = expand_args_from(args, sl, &s, e)?;
-            let rewritten = rewrite::rewrite(receiver, dot_meta, right, meta, args);
-            Ok((rewritten, sa.close_write(&s), ea))
-        }
-        context => {
-            if atom(receiver) == Some("erlang")
-                && let [number] = args
-                && meta::is_number(number)
-            {
-                match right {
-                    "+" => return Ok((number.clone(), sl, e)),
-                    "-" => return Ok((meta::negate(number), sl, e)),
-                    _ => {}
-                }
-            }
-            let (args, sa, ea) = mapfold_expand(args, sl, e)?;
-            match context {
-                Context::Match if atom(receiver) == Some("erlang") && right == "++" => {
-                    unsupported("++ in a match")
-                }
-                Context::Match => file_error(meta, "invalid_match"),
-                _ => Ok((
-                    rewrite::guard(receiver, dot_meta, right, meta, args)?,
-                    sa,
-                    ea,
-                )),
-            }
         }
     }
 }
@@ -424,7 +312,7 @@ pub fn expand_args(args: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, Ex
 }
 
 /// `mapfold(fun expand/3, ...)`.
-fn mapfold_expand(
+pub(crate) fn mapfold_expand(
     args: &[Term],
     mut s: ExState,
     mut e: Env,
@@ -440,7 +328,7 @@ fn mapfold_expand(
 
 /// `mapfold(fun expand_arg/3, {Acc, S}, ...)`: each argument expanded with
 /// `upper`'s reads and the writes so far; a literal passes through.
-fn expand_args_from(
+pub(crate) fn expand_args_from(
     args: &[Term],
     mut acc: ExState,
     upper: &ExState,

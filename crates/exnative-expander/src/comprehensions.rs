@@ -13,12 +13,13 @@
 
 use exnative_syntax::term::Term;
 
-use crate::clauses::{Left, expand_clauses, head};
+use crate::clauses::{Left, Where, expand_clauses, head};
 use crate::expand::{Out, expand};
 use crate::meta::{self, atom, list, triple};
+use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
-use crate::{Expanded, file_error, raise, unsupported};
+use crate::{Expanded, file_error, raise, unsupported, worded};
 
 /// `expand_for/4`: `for` with `args`, `returns` when its value is used.
 pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env) -> Expanded<Out> {
@@ -31,17 +32,20 @@ pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env)
             && pair.len() == 2
             && !matches!(atom(&pair[0]), Some("do" | "into" | "uniq" | "reduce"))
         {
-            return file_error(meta, format!("unsupported_option for {:?}", pair[0]));
+            let message = quoted::to_string(&pair[0])
+                .map(|key| format!("unsupported option {key} given to for"));
+            return file_error(meta, worded("unsupported_option", message));
         }
     }
     // `lists:keytake(do, 1, Block)`: the first do; the options are the rest.
     let is_do = |item: &Term| matches!(item, Term::Tuple(pair) if pair.len() == 2 && atom(&pair[0]) == Some("do"));
+    let missing = || "missing :do option in \"for\"".to_owned();
     let Some(index) = block.iter().position(is_do) else {
-        return file_error(meta, "missing_option for do");
+        return file_error(meta, worded("missing_option", missing()));
     };
     let body = match block.remove(index) {
         Term::Tuple(pair) => pair[1].clone(),
-        _ => return file_error(meta, "missing_option for do"),
+        _ => return file_error(meta, worded("missing_option", missing())),
     };
     let opts = block;
     let (opts, so, eo) = expand(&Term::list(opts), s.clone(), e.clone())?;
@@ -53,21 +57,32 @@ pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env)
         (sc, ec) = (next_s, next_e);
     }
     if !generators.first().is_some_and(is_generator) {
-        return file_error(meta, "for_generator_start");
+        let message = "for comprehensions must start with a generator";
+        return file_error(meta, worded("for_generator_start", message.to_owned()));
     }
     let (reduce, opts) = validate_options(meta, list(&opts).unwrap_or_default(), returns)?;
     let (body, se) = match (reduce, list(&body)) {
         (false, Some([first, ..])) if is_arrow(first) => {
-            return file_error(meta, "for_without_reduce_bad_block");
+            let message = "the do block was written using acc -> expr clauses but the :reduce option was not given";
+            return file_error(
+                meta,
+                worded("for_without_reduce_bad_block", message.to_owned()),
+            );
         }
         (false, _) => {
             let (body, se, _) = expand(&body, sc, ec)?;
             (body, se)
         }
         (true, Some(clauses)) if !clauses.is_empty() && clauses.iter().all(is_reduce_clause) => {
-            expand_clauses(meta, Left::Head, &body, sc, &ec)?
+            expand_clauses(meta, Left::Head, Where::function(), &body, sc, &ec)?
         }
-        (true, _) => return file_error(meta, "for_with_reduce_bad_block"),
+        (true, _) => {
+            let message = "when using :reduce with comprehensions, the do block must be written using acc -> expr clauses, where each clause expects the accumulator as a single argument";
+            return file_error(
+                meta,
+                worded("for_with_reduce_bad_block", message.to_owned()),
+            );
+        }
     };
     // `merge_and_check_unused_vars/3`: the variables from before the
     // comprehension, the counter from after it.
@@ -196,12 +211,23 @@ fn validate_options(meta: &Term, opts: &[Term], returns: bool) -> Expanded<(bool
     for item in opts {
         match key(item).as_deref() {
             Some("into") => into = true,
-            Some("uniq") => match item {
-                Term::Tuple(pair) if matches!(atom(&pair[1]), Some("true" | "false")) => {
-                    uniq = Some(atom(&pair[1]) == Some("true"))
+            Some("uniq") => {
+                match item {
+                    Term::Tuple(pair) if matches!(atom(&pair[1]), Some("true" | "false")) => {
+                        uniq = Some(atom(&pair[1]) == Some("true"))
+                    }
+                    _ => {
+                        let value = match item {
+                            Term::Tuple(pair) => quoted::to_string(&pair[1]),
+                            _ => None,
+                        };
+                        let message = value.map(|value| {
+                        format!(":uniq option for comprehensions only accepts a boolean, got: {value}")
+                    });
+                        return file_error(meta, worded("for_invalid_uniq", message));
+                    }
                 }
-                _ => return file_error(meta, "for_invalid_uniq"),
-            },
+            }
             Some("reduce") => reduce = true,
             // `validate_for_options/8` has no clause for anything else, a
             // second do or what is not a pair, and Elixir's compilation
@@ -211,7 +237,11 @@ fn validate_options(meta: &Term, opts: &[Term], returns: bool) -> Expanded<(bool
         kept.push(item.clone());
     }
     if reduce && (into || uniq.is_some()) {
-        return file_error(meta, "for_conflicting_reduce_into_uniq");
+        let message = "cannot use :reduce alongside :into/:uniq in comprehension";
+        return file_error(
+            meta,
+            worded("for_conflicting_reduce_into_uniq", message.to_owned()),
+        );
     }
     if !into && !reduce && returns {
         kept.push(Term::tuple(vec![Term::atom("into"), Term::list(vec![])]));

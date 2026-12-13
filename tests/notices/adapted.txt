@@ -78,6 +78,7 @@ crates/exnative-expander/src/bitstrings/specs.rs elixir:lib/elixir/src/elixir_bi
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_clauses.erl
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_fn.erl
+crates/exnative-expander/src/calls.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/captures.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/captures.rs elixir:lib/elixir/src/elixir_fn.erl
 crates/exnative-expander/src/captures.rs elixir:lib/elixir/src/elixir_import.erl
@@ -88,6 +89,7 @@ crates/exnative-expander/src/definitions.rs elixir:lib/elixir/lib/kernel.ex
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_compiler.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_def.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_erl.erl
+crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_import.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_module.erl
 crates/exnative-expander/src/directives.rs elixir:lib/elixir/src/elixir_aliases.erl
@@ -99,6 +101,11 @@ crates/exnative-expander/src/expand.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/imports.rs elixir:lib/elixir/src/elixir_import.erl
 crates/exnative-expander/src/lib.rs elixir:lib/elixir/src/elixir_errors.erl
 crates/exnative-expander/src/maps.rs elixir:lib/elixir/src/elixir_map.erl
+crates/exnative-expander/src/quoted.rs elixir:lib/elixir/lib/code/formatter.ex
+crates/exnative-expander/src/quoted.rs elixir:lib/elixir/lib/inspect.ex
+crates/exnative-expander/src/quoted.rs elixir:lib/elixir/src/elixir_utils.erl
+crates/exnative-expander/src/quoted/atoms.rs elixir:lib/elixir/lib/code/identifier.ex
+crates/exnative-expander/src/quoted/atoms.rs elixir:lib/elixir/lib/macro.ex
 crates/exnative-expander/src/reachable.rs elixir:lib/elixir/lib/module/types.ex
 crates/exnative-expander/src/reachable.rs elixir:lib/elixir/lib/module/types/expr.ex
 crates/exnative-expander/src/rewrite.rs elixir:lib/elixir/src/elixir_rewrite.erl

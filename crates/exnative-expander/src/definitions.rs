@@ -23,9 +23,12 @@ use exnative_syntax::term::Term;
 use crate::clauses::{def, extract_guards};
 use crate::dispatch::{self, Alias};
 use crate::meta::{self, atom, get, list, triple};
+use crate::quoted;
 use crate::reachable::unreachable;
 use crate::state::{Env, ExState, Exports};
-use crate::{Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported};
+use crate::{
+    Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported, worded,
+};
 
 /// A module the file defines: its name, as its atom's text, and its
 /// `{:elixir_v1, info, specs}` payload, or why the expansion stopped.
@@ -356,6 +359,13 @@ fn has_unquotes(term: &Term) -> bool {
     }
 }
 
+/// The message of `{invalid_function_head, Prefix}`.
+fn function_head(prefix: &str) -> String {
+    format!(
+        "{prefix} are not allowed in function head, only variables and default arguments (using \\\\)\n\nIf you did not intend to define a function head, make sure your function definition has the proper syntax by wrapping the arguments in parentheses and using the do keyword accordingly:\n\n    def add(a, b), do: a + b\n\n    def add(a, b) do\n      a + b\n    end\n"
+    )
+}
+
 /// `elixir_def:store_definition/5` and `/10`.
 fn store_definition(
     kind: &str,
@@ -375,7 +385,9 @@ fn store_definition(
         // At the definition's line alone, `[{line, Line}]`.
         _ => {
             let line = Term::keywords(vec![("line", Term::int(e.line))]);
-            return file_error(&line, format!("invalid_def {kind}"));
+            let message =
+                quoted::to_string(head).map(|head| format!("invalid syntax in {kind} {head}"));
+            return file_error(&line, worded("invalid_def", message));
         }
     };
     if get(name_meta, "keep").is_some()
@@ -404,10 +416,10 @@ fn store_definition(
         None => {
             let is_var = |arg: &Term| matches!(triple(arg), Some((Term::Atom(_), _, Term::Atom(_))));
             for _ in args.iter().filter(|arg| !is_var(arg)) {
-                module_error(&def_meta, e, "invalid_function_head patterns")?;
+                module_error(&def_meta, e, worded("invalid_function_head", function_head("patterns")))?;
             }
             if !guards.is_empty() {
-                module_error(&def_meta, e, "invalid_function_head guards")?;
+                module_error(&def_meta, e, worded("invalid_function_head", function_head("guards")))?;
             }
             Vec::new()
         }
@@ -426,13 +438,23 @@ fn store_definition(
                 let body = Term::call(Term::atom("try"), meta, Term::list(vec![body.clone()]));
                 vec![def(&def_meta, &args, &guards, &body, ExState::new(), fun_env)?]
             }
-            _ => return file_error(&def_meta, format!("missing_option {kind} do")),
+            _ => {
+                let message = format!("missing :do option in \"{kind}\"");
+                return file_error(&def_meta, worded("missing_option", message));
+            }
         },
     };
     match definitions.get_mut(&(name.clone(), arity)) {
         Some(stored) => {
             if stored.kind != kind {
-                return file_error(&def_meta, format!("changed_kind {name}/{arity}"));
+                let line = get(&stored.meta, "line")
+                    .and_then(quoted::to_string)
+                    .unwrap_or_default();
+                let message = format!(
+                    "{kind} {name}/{arity} already defined as {} in {}:{line}",
+                    stored.kind, e.file
+                );
+                return file_error(&def_meta, worded("changed_kind", message));
             }
             stored.clauses.extend(clauses);
         }
@@ -471,7 +493,10 @@ fn payload(
     // in their order, and leaves out.
     for ((name, arity), definition) in &definitions {
         if definition.clauses.is_empty() {
-            module_error(&definition.meta, e, format!("function_head {name}/{arity}"))?;
+            let kind = &definition.kind;
+            let message =
+                format!("implementation not provided for predefined {kind} {name}/{arity}");
+            module_error(&definition.meta, e, worded("function_head", message))?;
         }
     }
     // `elixir_import:ensure_no_local_conflict/3`, over the fetched
@@ -483,11 +508,10 @@ fn payload(
         if !definition.clauses.is_empty()
             && let Some(receiver) = imported.get(&(name.clone(), *arity))
         {
-            module_error(
-                &definition.meta,
-                e,
-                format!("import_conflict {receiver} {name}/{arity}"),
-            )?;
+            let message = quoted::to_string(&Term::atom(receiver)).map(|receiver| {
+                format!("imported {receiver}.{name}/{arity} conflicts with local function")
+            });
+            module_error(&definition.meta, e, worded("import_conflict", message))?;
         }
     }
     let mut entries = Vec::with_capacity(definitions.len());

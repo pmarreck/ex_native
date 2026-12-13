@@ -15,9 +15,10 @@ use super::{Alignment, ExprType};
 use crate::expand::{Out, expand};
 use crate::kernel;
 use crate::meta::{self, list, triple};
+use crate::quoted;
 use crate::rewrite;
 use crate::state::{Context, Env, ExState, Prematch};
-use crate::{Expanded, function_error, raise, unsupported};
+use crate::{Expanded, function_error, raise, unsupported, worded};
 
 /// What a segment's size must be: `optional`, `required`, or inferred
 /// from a pinned variable (`{infer, PinnedVar}`).
@@ -56,7 +57,11 @@ pub(super) fn expand_specs(
     // read and goes on without it.
     for item in items {
         let Some((Term::Atom(name), _, args)) = triple(&item) else {
-            function_error(meta, &e, "undefined_bittype")?;
+            function_error(
+                meta,
+                &e,
+                worded("undefined_bittype", undefined_bittype(&item)),
+            )?;
             continue;
         };
         let args = match args {
@@ -68,7 +73,11 @@ pub(super) fn expand_specs(
             if kernel::contains(kernel::KERNEL_MACROS, name, args.map_or(0, <[Term]>::len)) {
                 return unsupported(format!("the bitstring type {name}, a macro"));
             }
-            function_error(meta, &e, format!("undefined_bittype {name}"))?;
+            function_error(
+                meta,
+                &e,
+                worded("undefined_bittype", undefined_bittype(&item)),
+            )?;
             continue;
         };
         let value = match arg {
@@ -80,7 +89,10 @@ pub(super) fn expand_specs(
             None => None,
         };
         if key == "unit" && !matches!(value, Some(Term::Integer(_))) {
-            function_error(meta, &e, "bad_unit_argument")?;
+            let message = value.as_ref().and_then(quoted::to_string).map(|unit| {
+                format!("unit in bitstring expects an integer as argument, got: {unit}")
+            });
+            function_error(meta, &e, worded("bad_unit_argument", message))?;
         }
         let atom_value = || name.clone();
         let duplicate =
@@ -88,15 +100,25 @@ pub(super) fn expand_specs(
         match key {
             "size" => {
                 let value = value.unwrap_or_else(|| Term::atom("nil"));
-                if duplicate(specs.size.as_ref(), &value) {
-                    function_error(meta, &e, "bittype_mismatch size")?;
+                if let Some(stored) = specs
+                    .size
+                    .as_ref()
+                    .filter(|stored| duplicate(Some(stored), &value))
+                {
+                    let message = mismatch("size", &value, stored);
+                    function_error(meta, &e, worded("bittype_mismatch", message))?;
                 }
                 specs.size = Some(value);
             }
             "unit" => {
                 let value = value.unwrap_or_else(|| Term::atom("nil"));
-                if duplicate(specs.unit.as_ref(), &value) {
-                    function_error(meta, &e, "bittype_mismatch unit")?;
+                if let Some(stored) = specs
+                    .unit
+                    .as_ref()
+                    .filter(|stored| duplicate(Some(stored), &value))
+                {
+                    let message = mismatch("unit", &value, stored);
+                    function_error(meta, &e, worded("bittype_mismatch", message))?;
                 }
                 specs.unit = Some(value);
             }
@@ -107,8 +129,9 @@ pub(super) fn expand_specs(
                     "sign" => &mut specs.sign,
                     _ => &mut specs.endianness,
                 };
-                if slot.as_ref().is_some_and(|stored| *stored != given) {
-                    function_error(meta, &e, format!("bittype_mismatch {key}"))?;
+                if let Some(stored) = slot.as_ref().filter(|stored| **stored != given) {
+                    let message = mismatch(key, &Term::atom(&given), &Term::atom(stored));
+                    function_error(meta, &e, worded("bittype_mismatch", message))?;
                 }
                 let _ = atom_value;
                 *slot = Some(given);
@@ -121,16 +144,30 @@ pub(super) fn expand_specs(
         && matches!(merged.as_str(), "binary" | "bitstring")
         && specs.size.is_none()
     {
-        function_error(meta, &e, "unsized_binary")?;
+        function_error(
+            meta,
+            &e,
+            worded("unsized_binary", UNSIZED_BINARY.to_owned()),
+        )?;
     }
     // `size_and_unit/5`: a literal's size or unit is logged and dropped.
     let mut size_and_unit = Vec::new();
     match expr_type {
         ExprType::Bitstring if specs.size.is_some() || specs.unit.is_some() => {
-            function_error(meta, &e, "bittype_literal_bitstring")?;
+            let message = "literal <<>> in bitstring supports only type specifiers, which must be one of: binary or bitstring";
+            function_error(
+                meta,
+                &e,
+                worded("bittype_literal_bitstring", message.to_owned()),
+            )?;
         }
         ExprType::Binary if specs.size.is_some() || specs.unit.is_some() => {
-            function_error(meta, &e, "bittype_literal_string")?;
+            let message = "literal string in bitstring supports only endianness and type specifiers, which must be one of: little, big, native, utf8, utf16, utf32, bits, bytes, binary or bitstring";
+            function_error(
+                meta,
+                &e,
+                worded("bittype_literal_string", message.to_owned()),
+            )?;
         }
         _ => {
             if let Some(unit) = &specs.unit {
@@ -307,8 +344,9 @@ fn merge_type(meta: &Term, e: &Env, expr_type: ExprType, given: Option<&str>) ->
         (ExprType::Integer, Some(t @ ("integer" | "float" | "utf8" | "utf16" | "utf32"))) => t,
         (ExprType::Float, Some("float")) => "float",
         (ExprType::Default, Some(t)) => t,
-        (_, Some(t)) => {
-            function_error(meta, e, "bittype_mismatch type")?;
+        (expr, Some(t)) => {
+            let message = mismatch("type", &Term::atom(t), &Term::atom(expr.name()));
+            function_error(meta, e, worded("bittype_mismatch", message))?;
             t
         }
     };
@@ -363,9 +401,10 @@ fn build_spec(
     match kind {
         "utf8" | "utf16" | "utf32" => {
             if specs.size.is_some() || specs.unit.is_some() {
-                function_error(meta, e, "bittype_utf")?;
+                let message = "size and unit are not supported on utf types";
+                function_error(meta, e, worded("bittype_utf", message.to_owned()))?;
             } else if specs.sign.is_some() {
-                function_error(meta, e, "bittype_signed")?;
+                function_error(meta, e, worded("bittype_signed", SIGNED.to_owned()))?;
             }
             Ok(add(
                 Some(&kind_name),
@@ -374,10 +413,15 @@ fn build_spec(
         }
         "binary" | "bitstring" => {
             let unit_one = matches!(&specs.unit, Some(Term::Integer(Integer::Small(1))));
-            if kind == "bitstring" && specs.unit.is_some() && !unit_one {
-                function_error(meta, e, "bittype_mismatch unit")?;
+            if let Some(unit) = specs
+                .unit
+                .as_ref()
+                .filter(|_| kind == "bitstring" && !unit_one)
+            {
+                let message = mismatch("unit", unit, &Term::int(1));
+                function_error(meta, e, worded("bittype_mismatch", message))?;
             } else if specs.sign.is_some() {
-                function_error(meta, e, "bittype_signed")?;
+                function_error(meta, e, worded("bittype_signed", SIGNED.to_owned()))?;
             }
             Ok(add(Some(&kind_name), size_and_unit))
         }
@@ -401,11 +445,14 @@ fn build_spec(
                 && let Some(size) = number_size
                 && !matches!(size, 16 | 32 | 64)
             {
-                function_error(meta, e, "bittype_float_size")?;
+                let message =
+                    format!("float requires size*unit to be 16, 32, or 64 (default), got: {size}");
+                function_error(meta, e, worded("bittype_float_size", message))?;
                 return Ok(Vec::new());
             }
             if specs.size.is_none() && specs.unit.is_some() {
-                function_error(meta, e, "bittype_unit")?;
+                let message = "integer and float types require a size specifier if the unit specifier is given";
+                function_error(meta, e, worded("bittype_unit", message.to_owned()))?;
                 return Ok(Vec::new());
             }
             Ok(add(
@@ -417,4 +464,35 @@ fn build_spec(
             ))
         }
     }
+}
+
+/// The message of `unsized_binary`.
+const UNSIZED_BINARY: &str = "a binary field without size is only allowed at the end of a binary pattern, at the right side of binary concatenation and never allowed in binary generators. The following examples are invalid:\n\n    rest <> \"foo\"\n    <<rest::binary, \"foo\">>\n\nThey are invalid because there is a bits/bitstring component not at the end. However, the \"reverse\" would work:\n\n    \"foo\" <> rest\n    <<\"foo\", rest::binary>>\n\n";
+
+/// The message of `bittype_signed`.
+const SIGNED: &str = "signed and unsigned specifiers are supported only on integer and float types";
+
+/// The message of `{undefined_bittype, Expr}`.
+fn undefined_bittype(spec: &Term) -> Option<String> {
+    quoted::to_string(spec).map(|spec| format!("unknown bitstring specifier: {spec}"))
+}
+
+/// The message of `{bittype_mismatch, Value, Other, Where}`, whose values
+/// Erlang's `~p` prints: here an atom of a lowercase name or an integer.
+fn mismatch(key: &str, value: &Term, other: &Term) -> Option<String> {
+    let printed = |term: &Term| match term {
+        Term::Integer(Integer::Small(value)) => Some(value.to_string()),
+        Term::Atom(name)
+            if name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+        {
+            Some(name.clone())
+        }
+        _ => None,
+    };
+    Some(format!(
+        "conflicting {key} specification for bit field: \"{}\" and \"{}\"",
+        printed(value)?,
+        printed(other)?
+    ))
 }

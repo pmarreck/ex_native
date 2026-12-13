@@ -23,6 +23,12 @@ use exnative_syntax::term::{Integer, Term};
 pub struct Tally {
     pub cases: usize,
     pub rejecting: Vec<String>,
+    /// The cases rejected as Elixir rejects them whose every message is
+    /// Elixir's, word for word.
+    pub worded: Vec<String>,
+    /// For each case rejected as Elixir does but not worded, Elixir's
+    /// first message the expander has none for.
+    pub unworded: Vec<(String, String)>,
     pub unsupported: Vec<(String, String)>,
     pub failures: Vec<String>,
 }
@@ -51,6 +57,7 @@ pub fn compare(recordings: &Path, tests: &Path, tally: &mut Tally) {
         compare_case(recordings, tests, case, tally);
     }
     tally.rejecting.sort();
+    tally.worded.sort();
 }
 
 fn compare_case(recordings: &Path, tests: &Path, case: &str, tally: &mut Tally) {
@@ -102,7 +109,25 @@ fn compare_case(recordings: &Path, tests: &Path, case: &str, tally: &mut Tally) 
         }
     };
     match judge(case, &rejection, &recorded) {
-        Ok(()) => tally.rejecting.push(case.to_owned()),
+        Ok(()) => {
+            tally.rejecting.push(case.to_owned());
+            let differing = rejection
+                .errors
+                .iter()
+                .zip(&recorded.messages)
+                .find(|(ours, elixir)| ours.message.as_ref() != Some(*elixir));
+            // A message the expander words otherwise than Elixir is wrong;
+            // one it leaves unworded is a gap.
+            match differing {
+                None => tally.worded.push(case.to_owned()),
+                Some((ours, elixir)) => match &ours.message {
+                    Some(message) => tally.failures.push(format!(
+                        "{case}: the expander words {message:?} where Elixir words {elixir:?}"
+                    )),
+                    None => tally.unworded.push((case.to_owned(), elixir.clone())),
+                },
+            }
+        }
         Err(message) => tally.failures.push(format!("{case}: {message}")),
     }
 }

@@ -18,9 +18,10 @@ use crate::expand::{Out, expand, expand_aliases};
 use crate::imports::{self, Info};
 use crate::kernel;
 use crate::meta::{atom, get, list, triple};
+use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
-use crate::{Expanded, file_error, raise, unsupported};
+use crate::{Expanded, file_error, raise, unsupported, worded};
 
 /// `expand/3` of `alias`, `require` and `import` with one or two
 /// arguments, or with a multi-alias first.
@@ -43,7 +44,8 @@ pub fn expand_directive(
                     return raise("Elixir.ArgumentError");
                 };
                 if items.iter().any(|item| key_of(item) == Some("as")) {
-                    return file_error(meta, "as_in_multi_alias_call");
+                    let message = ":as option is not supported by multi-alias call";
+                    return file_error(meta, worded("as_in_multi_alias_call", message.to_owned()));
                 }
                 opts.clone()
             }
@@ -87,7 +89,12 @@ fn expand_multi_alias_call(
 ) -> Expanded<Out> {
     let (base_ref, mut s, mut e) = expand_without_aliases_report(base, s, e)?;
     let Some(base_ref) = atom(&base_ref).map(str::to_owned) else {
-        return file_error(meta, "invalid_alias");
+        let message = quoted::to_string(base).map(|base| {
+            format!(
+                "invalid alias: \"{base}\". If you wanted to define an alias, an alias must expand to an atom at compile time but it did not, you may use Module.concat/2 to build it at runtime. If instead you wanted to invoke a function or access a field, wrap the function or field name in double quotes"
+            )
+        });
+        return file_error(meta, worded("invalid_alias", message));
     };
     let mut expanded = Vec::with_capacity(refs.len());
     for reference in refs {
@@ -99,7 +106,10 @@ fn expand_multi_alias_call(
             }
             _ => match reference {
                 Term::Atom(name) => dispatch::concat(&[Term::atom(&base_ref), Term::atom(name)])?,
-                _ => return file_error(meta, format!("expected_compile_time_module {kind}")),
+                _ => {
+                    let message = compile_time_module(kind, reference);
+                    return file_error(meta, worded("expected_compile_time_module", message));
+                }
             },
         };
         let args = [Term::atom(&module), opts.clone()];
@@ -113,10 +123,11 @@ fn expand_multi_alias_call(
 /// `expand/3` of `{alias, Meta, [Ref, Opts]}`.
 fn expand_alias(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env) -> Expanded<Out> {
     assert_no_match_or_guard_scope(meta, "alias", &s, &e)?;
-    let (reference, s, e) = expand_without_aliases_report(reference, s, e)?;
+    let (expanded, s, e) = expand_without_aliases_report(reference, s, e)?;
     let (opts, s, e) = expand_opts(meta, "alias", &["as", "warn"], &no_alias_opts(opts)?, s, e)?;
-    let Some(module) = atom(&reference).map(str::to_owned) else {
-        return file_error(meta, "expected_compile_time_module alias");
+    let Some(module) = atom(&expanded).map(str::to_owned) else {
+        let message = compile_time_module("alias", reference);
+        return file_error(meta, worded("expected_compile_time_module", message));
     };
     let e = alias(meta, &module, true, list(&opts).unwrap_or_default(), e)?;
     Ok((Term::atom(&module), s, e))
@@ -125,7 +136,7 @@ fn expand_alias(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env) 
 /// `expand/3` of `{require, Meta, [Ref, Opts]}`.
 fn expand_require(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env) -> Expanded<Out> {
     assert_no_match_or_guard_scope(meta, "require", &s, &e)?;
-    let (reference, s, e) = expand_without_aliases_report(reference, s, e)?;
+    let (expanded, s, e) = expand_without_aliases_report(reference, s, e)?;
     let (opts, s, mut e) = expand_opts(
         meta,
         "require",
@@ -137,8 +148,9 @@ fn expand_require(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env
     if get(meta, "defined").is_some() {
         return unsupported("a require that defmodule wrote for a nested module");
     }
-    let Some(module) = atom(&reference).map(str::to_owned) else {
-        return file_error(meta, "expected_compile_time_module require");
+    let Some(module) = atom(&expanded).map(str::to_owned) else {
+        let message = compile_time_module("require", reference);
+        return file_error(meta, worded("expected_compile_time_module", message));
     };
     ensure_loaded(meta, &module, &e)?;
     // `elixir_aliases:require/5`: an ordered set.
@@ -152,10 +164,11 @@ fn expand_require(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env
 /// `expand/3` of `{import, Meta, [Ref, Opts]}`.
 fn expand_import(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env) -> Expanded<Out> {
     assert_no_match_or_guard_scope(meta, "import", &s, &e)?;
-    let (reference, s, e) = expand_without_aliases_report(reference, s, e)?;
+    let (expanded, s, e) = expand_without_aliases_report(reference, s, e)?;
     let (opts, s, e) = expand_opts(meta, "import", &["only", "except", "warn"], opts, s, e)?;
-    let Some(module) = atom(&reference).map(str::to_owned) else {
-        return file_error(meta, "expected_compile_time_module import");
+    let Some(module) = atom(&expanded).map(str::to_owned) else {
+        let message = compile_time_module("import", reference);
+        return file_error(meta, worded("expected_compile_time_module", message));
     };
     ensure_loaded(meta, &module, &e)?;
     let info = match (kernel::exports(&module), e.loaded.get(&module)) {
@@ -227,17 +240,29 @@ fn expand_opts(
 ) -> Expanded<Out> {
     let (opts, s, e) = expand(opts, s, e)?;
     let Some(items) = list(&opts) else {
-        return file_error(meta, format!("options_are_not_keyword {kind}"));
+        let message = quoted::to_string(&opts).map(|opts| {
+            format!("invalid options for {kind}, expected a keyword list, got: {opts}")
+        });
+        return file_error(meta, worded("options_are_not_keyword", message));
     };
     for item in items {
         if let Term::Tuple(pair) = item
             && pair.len() == 2
             && !atom(&pair[0]).is_some_and(|key| allowed.contains(&key))
         {
-            return file_error(meta, format!("unsupported_option {kind}"));
+            let message = quoted::to_string(&pair[0])
+                .map(|key| format!("unsupported option {key} given to {kind}"));
+            return file_error(meta, worded("unsupported_option", message));
         }
     }
     Ok((opts, s, e))
+}
+
+/// The message of `{expected_compile_time_module, Kind, GivenTerm}`.
+fn compile_time_module(kind: &str, given: &Term) -> Option<String> {
+    quoted::to_string(given).map(|given| {
+        format!("invalid argument for {kind}, expected a compile time atom or alias, got: {given}")
+    })
 }
 
 /// The key of a `{key, value}` pair whose key is an atom.
@@ -261,24 +286,38 @@ fn alias(
         Term::Tuple(pair) if pair.len() == 2 && atom(&pair[0]) == Some("as") => Some(&pair[1]),
         _ => None,
     });
+    let not_alias = |value: &Term| {
+        quoted::to_string(value)
+            .map(|value| format!("invalid value for option :as, expected an alias, got: {value}"))
+    };
     let new = match as_value {
-        Some(Term::Atom(name)) if name != "true" && name != "false" => {
+        Some(value @ Term::Atom(name)) if name != "true" && name != "false" => {
             match name.strip_prefix("Elixir.") {
                 Some(rest) if rest.starts_with(|c: char| c.is_ascii_uppercase()) => {
                     if rest.split('.').filter(|part| !part.is_empty()).count() != 1 {
-                        return file_error(meta, "invalid_alias_for_as nested_alias");
+                        let message = quoted::to_string(value).map(|value| {
+                            format!("invalid value for option :as, expected a simple alias, got nested alias: {value}")
+                        });
+                        return file_error(meta, worded("invalid_alias_for_as", message));
                     }
                     name.clone()
                 }
-                _ => return file_error(meta, "invalid_alias_for_as not_alias"),
+                _ => return file_error(meta, worded("invalid_alias_for_as", not_alias(value))),
             }
         }
-        Some(_) => return file_error(meta, "invalid_alias_for_as not_alias"),
+        Some(value) => return file_error(meta, worded("invalid_alias_for_as", not_alias(value))),
         None if include_by_default => match module.strip_prefix("Elixir.") {
             Some(rest) if rest.starts_with(|c: char| c.is_ascii_uppercase()) => {
                 format!("Elixir.{}", rest.rsplit('.').next().unwrap_or(rest))
             }
-            _ => return file_error(meta, "invalid_alias_module"),
+            _ => {
+                let message = quoted::to_string(&Term::atom(module)).map(|module| {
+                    format!(
+                        "alias cannot be inferred automatically for module: {module}, please use the :as option. Implicit aliasing is only supported with Elixir modules"
+                    )
+                });
+                return file_error(meta, worded("invalid_alias_module", message));
+            }
         },
         None => return Ok(e),
     };
@@ -301,13 +340,23 @@ fn ensure_loaded(meta: &Term, module: &str, e: &Env) -> Expanded<()> {
         return Ok(());
     }
     if e.module.as_deref() == Some(module) {
-        return file_error(meta, format!("circular_module {module}"));
+        let message = quoted::to_string(&Term::atom(module)).map(|module| {
+            format!(
+                "you are trying to use/import/require the module {module} which is currently being defined.\n\nThis may happen if you accidentally override the module you want to use. For example:\n\n    defmodule MyApp do\n      defmodule Supervisor do\n        use Supervisor\n      end\n    end\n\nIn the example above, the new Supervisor conflicts with Elixir's Supervisor. This may be fixed by using the fully qualified name in the definition:\n\n    defmodule MyApp.Supervisor do\n      use Supervisor\n    end\n"
+            )
+        });
+        return file_error(meta, worded("circular_module", message));
     }
     if e.loaded.contains_key(module) || kernel::exports(module).is_some() {
         return Ok(());
     }
     if e.context_modules.iter().any(|defined| defined == module) {
-        return file_error(meta, format!("scheduled_module {module}"));
+        let message = quoted::to_string(&Term::atom(module)).map(|module| {
+            format!(
+                "module {module} is not loaded but was defined. This happens when you depend on a module in the same context in which it is defined. For example:\n\n    defmodule MyApp do\n      defmodule Mod do\n      end\n\n      use Mod\n    end\n\nTry defining the module outside the context that uses it:\n\n    defmodule MyApp.Mod do\n    end\n\n    defmodule MyApp do\n      use MyApp.Mod\n    end\n\nIf the module is defined at the top-level and you are trying to use it at the top-level, this is not supported by Elixir"
+            )
+        });
+        return file_error(meta, worded("scheduled_module", message));
     }
     unsupported(format!(
         "a require of {module}, which the expander cannot tell is loaded"
