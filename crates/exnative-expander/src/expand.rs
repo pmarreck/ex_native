@@ -65,7 +65,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             Ok((form("{}", items), s, e))
         }
         ("%{}", Some(items)) => maps::expand_map(meta, items, s, e),
-        ("%", Some([_, _])) => unsupported("a struct"),
+        ("%", Some([left, right])) => maps::expand_struct(meta, left, right, s, e),
         ("<<>>", Some(items)) => bitstrings::expand_bitstring(meta, items, false, s, e),
         ("->" | "::" | "|", Some([_, _])) => error(format!("misplaced operator {name}")),
         ("__block__", Some(items)) => expand_block(meta, items, s, e),

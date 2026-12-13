@@ -257,6 +257,18 @@ its dependencies, which run Elixir at compile time.
    local reference, so the unreachable list does too. 270 of the 470
    modules match and none differs. Five mutants fail the check, three
    only on `tests/expander/cases/captures.ex`.
+   Structs came next, the part that needs no struct's definition: a
+   struct in a pattern, named by an alias, a variable or a pinned
+   variable, and a struct's update, whose keys Elixir checks against the
+   struct only outside a function. A struct built outside a pattern takes
+   the struct's default fields, which Elixir reads from the loaded
+   module; that needs a table of them, checked against pinned Elixir, and
+   is not supported yet. 288 of the 471 modules match and none differs.
+   Two mutants fail the check, a `__struct__` key kept and a pinned name
+   refused, both only on `tests/expander/cases/structs.ex`; a third, the
+   name and map expanded apart rather than as one call's arguments,
+   cannot fail: in a pattern Elixir expands arguments one after another,
+   and elsewhere a struct's name is an atom.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's errors and warnings. The comparison starts from programs

@@ -10,6 +10,7 @@ expander/cases/maps.ex Elixir.ExpanderCase.Maps
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
 expander/cases/reachability.ex Elixir.ExpanderCase.Reachability
 expander/cases/rewrites.ex Elixir.ExpanderCase.Rewrites
+expander/cases/structs.ex Elixir.ExpanderCase.Structs
 expander/cases/try.ex Elixir.ExpanderCase.Try
 m2/fixtures/bounded.ex Elixir.BoundedIntegers
 m2/fixtures/comparison.ex Elixir.ScalarComparisons
@@ -69,6 +70,7 @@ stdlib/native/list_tuple_sorter.ex Elixir.ListTupleSorterContract
 stdlib/native/local_nodes.ex Elixir.NativeLocalNodeContract
 stdlib/native/map_set.ex Elixir.NativeMapSetContract
 stdlib/native/mapset_enumerable.ex Elixir.MapSetEnumerableContract
+stdlib/native/option_parser.ex Elixir.NativeOptionParserContract
 stdlib/native/orddict.ex Elixir.ErlangOrddictContract
 stdlib/native/ordsets.ex Elixir.ErlangOrdsetsContract
 stdlib/native/os_clock.ex Elixir.NativeOperatingSystemClockContract
@@ -104,9 +106,17 @@ stdlib/native/stream.ex Elixir.StreamCleanupErrorOracle
 stdlib/native/stream.ex Elixir.StreamEnumTakeBoundaries
 stdlib/native/stream.ex Elixir.StreamInitialControlOracle
 stdlib/native/stream.ex Elixir.StreamResourceTransfers
+stdlib/native/stream_chunks.ex Elixir.StreamChunkContract
 stdlib/native/stream_composition.ex Elixir.StreamCompositionContract
+stdlib/native/stream_cycle_timers.ex Elixir.CycleTimersContract
 stdlib/native/stream_distinct.ex Elixir.StreamDistinctContract
+stdlib/native/stream_sources.ex Elixir.StreamSourcesContract
+stdlib/native/stream_stateful.ex Elixir.StreamStatefulContract
+stdlib/native/stream_transform.ex Elixir.StreamTransformOracle
+stdlib/native/stream_transforms.ex Elixir.StreamTransformsContract
 stdlib/native/system_information.ex Elixir.NativeSystemInformationContract
+stdlib/native/task_await.ex Elixir.NativeTaskAwaitContract
+stdlib/native/task_lifecycle.ex Elixir.NativeTaskLifecycleContract
 stdlib/native/task_shutdown.ex Elixir.NativeTaskShutdownContract
 stdlib/native/task_start_context.ex Elixir.NativeSecondTaskTarget
 stdlib/native/task_start_context.ex Elixir.NativeTaskStartContextContract
@@ -133,6 +143,8 @@ stdlib/prerequisites/calendar_configuration.ex Elixir.NativeCalendarConfiguratio
 stdlib/prerequisites/calendar_date_parts.ex Elixir.NativeDatePartsCalendar
 stdlib/prerequisites/calendar_date_range.ex Elixir.NativeRangeCalendar
 stdlib/prerequisites/calendar_day_boundaries.ex Elixir.NativeDayBoundaryCalendar
+stdlib/prerequisites/calendar_duration_parsing.ex Elixir.NativeCalendarDurationParsingContract
+stdlib/prerequisites/calendar_erlang_tuples.ex Elixir.NativeCalendarErlangTuplesContract
 stdlib/prerequisites/calendar_erlang_tuples.ex Elixir.NativeTupleClock
 stdlib/prerequisites/calendar_erlang_tuples.ex Elixir.NativeTupleDate
 stdlib/prerequisites/calendar_erlang_tuples.ex Elixir.NativeTupleNoon
@@ -140,9 +152,11 @@ stdlib/prerequisites/calendar_erlang_tuples.ex Elixir.NativeTupleUnexpectedValid
 stdlib/prerequisites/calendar_fixed_units.ex Elixir.NativeCalendarFixedUnitsContract
 stdlib/prerequisites/calendar_iso_days.ex Elixir.NativeCalendarISODaysContract
 stdlib/prerequisites/calendar_iso_iodata.ex Elixir.NativeCalendarISOIodataContract
+stdlib/prerequisites/calendar_iso_text.ex Elixir.NativeCalendarISOTextContract
 stdlib/prerequisites/calendar_iso_text.ex Elixir.NativeISOTextClock
 stdlib/prerequisites/calendar_iso_text.ex Elixir.NativeISOTextEra
 stdlib/prerequisites/calendar_iso_text.ex Elixir.NativeISOTextNoon
+stdlib/prerequisites/calendar_public_shifts.ex Elixir.NativeShiftCalendar
 stdlib/prerequisites/calendar_public_shifts.ex Elixir.NativeShiftDatabase
 stdlib/prerequisites/calendar_public_shifts.ex Elixir.NativeShiftRejectingDatabase
 stdlib/prerequisites/calendar_unix.ex Elixir.NativeCalendarUnixContract
@@ -165,6 +179,7 @@ stdlib/prerequisites/datetime_configured_provider.ex Elixir.NativeOffsetDatabase
 stdlib/prerequisites/datetime_from_naive.ex Elixir.NativeDateTimeProvider
 stdlib/prerequisites/datetime_iso_output.ex Elixir.NativeISOOutputEra
 stdlib/prerequisites/datetime_iso_output.ex Elixir.NativeISOOutputNoon
+stdlib/prerequisites/datetime_iso_text.ex Elixir.NativeDateTimeISOTextContract
 stdlib/prerequisites/datetime_iso_text.ex Elixir.NativeDateTimeTextEra
 stdlib/prerequisites/datetime_iso_text.ex Elixir.NativeDateTimeTextNoon
 stdlib/prerequisites/datetime_non_iso.ex Elixir.NativeEraOffsetCalendar
@@ -199,10 +214,12 @@ stdlib/prerequisites/filesystem_mutation.ex Elixir.NativeFilesystemMutationContr
 stdlib/prerequisites/find_executable.ex Elixir.NativeFindExecutableContract
 stdlib/prerequisites/float_conversions.ex Elixir.FloatConversionContract
 stdlib/prerequisites/function_mfa.ex Elixir.NativeFunMfaContract
+stdlib/prerequisites/gregorian_epoch_conversions.ex Elixir.NativeGregorianEpochContract
 stdlib/prerequisites/gregorian_epoch_conversions.ex Elixir.NativeGregorianEra
 stdlib/prerequisites/gregorian_epoch_conversions.ex Elixir.NativeGregorianNegativeFraction
 stdlib/prerequisites/gregorian_epoch_conversions.ex Elixir.NativeGregorianTrace
 stdlib/prerequisites/io_options.ex Elixir.NativeIOOptionsContract
+stdlib/prerequisites/io_stream.ex Elixir.NativeIOStreamContract
 stdlib/prerequisites/io_write.ex Elixir.NativeIoWriteContract
 stdlib/prerequisites/jaro_similarity.ex Elixir.NativeJaroSimilarityContract
 stdlib/prerequisites/list_directory.ex Elixir.NativeListDirectoryContract
@@ -219,6 +236,7 @@ stdlib/prerequisites/naive_time_comparison.ex Elixir.NativeComparisonNoonCalenda
 stdlib/prerequisites/os_environment.ex Elixir.NativeOsEnvironmentContract
 stdlib/prerequisites/path_absname.ex Elixir.NativePathAbsnameContract
 stdlib/prerequisites/path_absname_only.ex Elixir.NativePathAbsnameOnly
+stdlib/prerequisites/path_argument_reasons.ex Elixir.NativePathArgumentReasons
 stdlib/prerequisites/path_chardata.ex Elixir.NativePathChardataContract
 stdlib/prerequisites/path_expand_only.ex Elixir.NativePathExpandOnly
 stdlib/prerequisites/path_lexical.ex Elixir.NativePathLexicalContract

@@ -15,7 +15,7 @@ use exnative_syntax::term::Term;
 use crate::expand::{Out, expand_args};
 use crate::meta::{list, triple};
 use crate::state::{Context, Env, ExState};
-use crate::{Expanded, error};
+use crate::{Expanded, error, unsupported};
 
 /// `elixir_map:expand_map/4`.
 pub fn expand_map(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Out> {
@@ -56,6 +56,95 @@ pub fn expand_map(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Ou
         se,
         ee,
     ))
+}
+
+/// `elixir_map:expand_struct/5`: `%Name{...}` in a pattern, and a
+/// struct's update. A struct built outside a pattern needs the struct's
+/// fields and their defaults, which are not supported yet.
+pub fn expand_struct(meta: &Term, left: &Term, right: &Term, s: ExState, e: Env) -> Expanded<Out> {
+    let Some((Term::Atom(map), map_meta, map_args)) = triple(right) else {
+        return error("non_map_after_struct");
+    };
+    let Some(map_args) = list(map_args).filter(|_| map == "%{}") else {
+        return error("non_map_after_struct");
+    };
+    let clean = Term::call(
+        Term::atom("%{}"),
+        map_meta.clone(),
+        Term::list(delete_struct_key(map_args)),
+    );
+    let context = e.context;
+    let (expanded, se, ee) = expand_args(&[left.clone(), clean], s, e)?;
+    let [name, map] =
+        <[Term; 2]>::try_from(expanded).map_err(|_| crate::Stop::Error("expand_struct".into()))?;
+    let node = |name: Term, map: Term| {
+        Term::call(Term::atom("%"), meta.clone(), Term::list(vec![name, map]))
+    };
+    if !matches!(name, Term::Atom(_)) {
+        let is_var = |term: &Term| matches!(triple(term), Some((Term::Atom(_), _, Term::Atom(_))));
+        let pinned_var = matches!(triple(&name), Some((Term::Atom(pin), _, args)) if pin == "^" && matches!(list(args), Some([var]) if is_var(var)));
+        return match context {
+            Context::Match if is_var(&name) || pinned_var => Ok((node(name, map), se, ee)),
+            Context::Match => error("invalid_struct_name_in_match"),
+            _ => error("invalid_struct_name"),
+        };
+    }
+    let assocs = match triple(&map).and_then(|(_, _, args)| list(args)) {
+        Some([update]) if matches!(triple(update), Some((Term::Atom(bar), _, _)) if bar == "|") => {
+            match triple(update).and_then(|(_, _, parts)| list(parts)) {
+                Some([_, assocs]) => list(assocs).unwrap_or_default().to_vec(),
+                _ => Vec::new(),
+            }
+        }
+        Some(assocs) if context == Context::Match => assocs.to_vec(),
+        _ => return unsupported("a struct built outside a pattern, which needs its fields"),
+    };
+    assert_struct_keys(&assocs)?;
+    if ee.function.is_none() {
+        return unsupported("a struct outside a function, whose keys Elixir checks");
+    }
+    Ok((node(name, map), se, ee))
+}
+
+/// `delete_struct_key/3`: a `__struct__` key given to a struct is
+/// ignored, as Elixir warns.
+fn delete_struct_key(args: &[Term]) -> Vec<Term> {
+    if let [update] = args
+        && let Some((Term::Atom(bar), bar_meta, parts)) = triple(update)
+        && bar == "|"
+        && let Some([left, assocs]) = list(parts)
+    {
+        let assocs = Term::list(delete_struct_key_assoc(list(assocs).unwrap_or_default()));
+        return vec![Term::call(
+            Term::atom("|"),
+            bar_meta.clone(),
+            Term::list(vec![left.clone(), assocs]),
+        )];
+    }
+    delete_struct_key_assoc(args)
+}
+
+/// `lists:keytake('__struct__', 1, Assocs)`: the first such pair removed.
+fn delete_struct_key_assoc(assocs: &[Term]) -> Vec<Term> {
+    let is_struct_key = |term: &Term| matches!(term, Term::Tuple(items) if !items.is_empty() && items[0] == Term::atom("__struct__"));
+    let mut assocs = assocs.to_vec();
+    if let Some(index) = assocs.iter().position(is_struct_key) {
+        assocs.remove(index);
+    }
+    assocs
+}
+
+/// `assert_and_trace_struct_assocs/4`: a struct's keys are atoms.
+fn assert_struct_keys(assocs: &[Term]) -> Expanded<()> {
+    for assoc in assocs {
+        if let Term::Tuple(pair) = assoc
+            && pair.len() == 2
+            && !matches!(pair[0], Term::Atom(_))
+        {
+            return error("invalid_key_for_struct");
+        }
+    }
+    Ok(())
 }
 
 /// `validate_kv/4`: every argument a pair; in a pattern, no key an
