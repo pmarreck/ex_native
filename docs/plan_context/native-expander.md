@@ -245,6 +245,18 @@ its dependencies, which run Elixir at compile time.
    first unsupported forms. Two mutants fail the check: an update's map
    expanded apart from its values, and an update written without its
    inner list.
+   Captures followed (`crates/exnative-expander/src/captures.rs`):
+   `&fun/arity` and `&Mod.fun/arity` as Elixir writes them, inlined where
+   Kernel's are; a capture whose arguments are `&1` to `&n` in order, as
+   the function it names, unless that is a special form such as `{}`;
+   and every other capture as the `fn` it stands for, whose arguments are
+   variables numbered by the module's counter. Every macro expansion
+   advances that counter, and the module body expands before its
+   definitions run, so each `def` and `defp` advances it before any
+   function body expands. Elixir's type checker reads `&fun/arity` as a
+   local reference, so the unreachable list does too. 270 of the 470
+   modules match and none differs. Five mutants fail the check, three
+   only on `tests/expander/cases/captures.ex`.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's errors and warnings. The comparison starts from programs

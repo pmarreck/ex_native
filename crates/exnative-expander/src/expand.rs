@@ -16,7 +16,7 @@ use crate::meta::{self, atom, is_literal, list, triple};
 use crate::rewrite;
 use crate::state::{Context, Env, ExState, Prematch};
 use crate::{Expanded, error, unsupported};
-use crate::{bitstrings, branches, clauses, comprehensions, maps};
+use crate::{bitstrings, branches, captures, clauses, comprehensions, maps};
 
 /// An expansion with the state and environment after it.
 pub type Out = (Term, ExState, Env);
@@ -102,7 +102,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             error(format!("{name} called outside quote"))
         }
         ("quote", Some(items)) if items.len() == 1 || items.len() == 2 => unsupported("quote"),
-        ("&", Some([_])) => unsupported("a capture, &"),
+        ("&", Some([arg])) => captures::expand_capture(meta, arg, s, e),
         ("fn", Some(_)) => branches::expand_fn(meta, args, s, e),
         ("cond", Some([opts])) => branches::expand_cond(meta, opts, s, e),
         ("receive", Some([opts])) => branches::expand_receive(meta, opts, s, e),

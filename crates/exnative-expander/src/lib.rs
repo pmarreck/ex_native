@@ -15,6 +15,7 @@
 
 pub mod bitstrings;
 pub mod branches;
+pub mod captures;
 pub mod clauses;
 pub mod comprehensions;
 pub mod definitions;

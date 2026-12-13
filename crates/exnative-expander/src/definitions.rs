@@ -12,7 +12,9 @@
 //! modules, each module's `def` and `defp` clauses, and the payload of the
 //! debug info Elixir writes for the module.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
@@ -127,6 +129,10 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<Term>
         }
         _ => vec![body.clone()],
     };
+    // The body expands before it runs: each of its `def` and `defp`
+    // macros advances the module's counter before any function body
+    // expands, and the bodies expand in order as the definitions run.
+    e.counter = Rc::new(Cell::new(forms.len() as i64));
     let mut definitions = BTreeMap::new();
     for form in &forms {
         define(form, &e, &mut definitions)?;

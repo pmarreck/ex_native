@@ -3,15 +3,22 @@
 // SPDX-FileCopyrightText: 2012 Plataformatec
 //
 // Adapted into Rust by ExNative from the Erlang code of Elixir's
-// lib/elixir/src/elixir.hrl (the elixir_ex record) and
-// lib/elixir/src/elixir_env.erl.
+// lib/elixir/src/elixir.hrl (the elixir_ex record),
+// lib/elixir/src/elixir_env.erl and lib/elixir/src/elixir_module.erl
+// (next_counter/1).
 
 //! The two states expansion threads through every form, as Elixir's does:
 //! the expansion state (Elixir's `#elixir_ex{}` record), which holds the
 //! variables and their versions, and the environment (`Macro.Env`), which
 //! holds the module, the function and the context.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use exnative_syntax::term::Term;
+
+use crate::{Expanded, unsupported};
 
 /// A variable: its name and its context (`meta::var_context`).
 pub type Var = (String, String);
@@ -137,6 +144,10 @@ pub struct Env {
     /// The modules required, sorted: Elixir's default, Application and
     /// Kernel, until a `require` is supported.
     pub requires: Vec<String>,
+    /// The module's counter, `elixir_module:next_counter/1`'s, which every
+    /// macro expansion and every capture's argument advances, shared by
+    /// every environment of the module.
+    pub counter: Rc<Cell<i64>>,
 }
 
 impl Env {
@@ -149,7 +160,18 @@ impl Env {
             function: None,
             context: Context::None,
             requires: vec!["Elixir.Application".to_owned(), "Elixir.Kernel".to_owned()],
+            counter: Rc::new(Cell::new(0)),
         }
+    }
+
+    /// `elixir_module:next_counter/1`: `{Module, N}`, N counting from 1.
+    pub fn next_counter(&self) -> Expanded<Term> {
+        let Some(module) = &self.module else {
+            return unsupported("a capture outside a module");
+        };
+        let next = self.counter.get() + 1;
+        self.counter.set(next);
+        Ok(Term::Tuple(vec![Term::atom(module), Term::int(next)]))
     }
 
     pub fn with_context(mut self, context: Context) -> Self {

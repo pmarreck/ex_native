@@ -3,14 +3,15 @@
 // SPDX-FileCopyrightText: 2012 Plataformatec
 //
 // Adapted into Rust by ExNative from the Elixir code of Elixir's
-// lib/elixir/lib/module/types.ex (infer/7).
+// lib/elixir/lib/module/types.ex (infer/7) and
+// lib/elixir/lib/module/types/expr.ex (of_expr/5's local captures).
 
 //! The private functions no public function reaches, which Elixir's type
 //! checker lists in the module's `unreachable` and leaves uncompiled.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use exnative_syntax::term::Term;
+use exnative_syntax::term::{Integer, Term};
 
 use crate::meta::{atom, list, triple};
 
@@ -62,6 +63,10 @@ pub fn unreachable<'a>(
 fn local_calls(term: &Term, calls: &mut Vec<(String, usize)>) {
     match term {
         Term::Tuple(items) => {
+            if let Some(capture) = local_capture(term) {
+                calls.push(capture);
+                return;
+            }
             if let Some((name, _meta, args)) = triple(term) {
                 if let (Some(name), Some(args)) = (atom(name), list(args))
                     && !CONSTRUCTS.contains(&name)
@@ -86,6 +91,28 @@ fn local_calls(term: &Term, calls: &mut Vec<(String, usize)>) {
         }
         _ => {}
     }
+}
+
+/// `&fun/arity`, which `Module.Types.Expr.of_expr/5` reads as a local
+/// reference (`Apply.local_capture/5`).
+fn local_capture(term: &Term) -> Option<(String, usize)> {
+    let (Term::Atom(ampersand), _, args) = triple(term)? else {
+        return None;
+    };
+    let [slash] = list(args)? else {
+        return None;
+    };
+    let (Term::Atom(slash_name), _, parts) = triple(slash)? else {
+        return None;
+    };
+    let [fun, Term::Integer(Integer::Small(arity))] = list(parts)? else {
+        return None;
+    };
+    let (Term::Atom(name), _, _) = triple(fun)? else {
+        return None;
+    };
+    let arity = usize::try_from(*arity).ok()?;
+    (ampersand == "&" && slash_name == "/").then(|| (name.clone(), arity))
 }
 
 #[cfg(test)]
