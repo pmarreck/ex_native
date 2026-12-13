@@ -88,6 +88,10 @@ defmodule ExNative.Frontend.Stdlib do
 
   def macro_origins(module), do: :persistent_term.get({__MODULE__, module, :macro_origins}, nil)
 
+  # The frontend's directory, which a program's stack frames and source map
+  # name `frontend`.
+  def frontend_directory, do: Path.dirname(@directory)
+
   @doc """
   The source file of ExNative's own module behind a public module, relative
   to the root of ExNative's source tree, as native stack frames name it:

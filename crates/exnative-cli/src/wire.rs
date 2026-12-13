@@ -40,6 +40,8 @@ pub struct OkPacket {
     pub static_atoms: Vec<String>,
     #[serde(default)]
     pub available_modules: Vec<String>,
+    #[serde(default)]
+    pub frontend_directory: Option<String>,
 }
 
 /// A Mix project's applications and the environment a release starts with.
@@ -57,6 +59,9 @@ pub struct Project {
     /// Modules a BEAM node running the project could load, for
     /// UndefinedFunctionError messages.
     pub available_modules: Vec<String>,
+    /// The directory of the frontend that wrote the frame, whose files
+    /// source-map.json names relative to it.
+    pub frontend_directory: Option<String>,
 }
 
 #[derive(Deserialize)]

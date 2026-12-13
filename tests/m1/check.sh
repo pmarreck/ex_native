@@ -39,7 +39,7 @@ defmodule NativeWireFixture do
 end
 ELIXIR
     local -a scripts=()
-    local name frame size format_high format_low a b c d files packet frontend_path
+    local name frame size format_high format_low a b c d files packet frontend_path member text
     # Single-file compilation needs the standard library and its tracer.
     # Loading the Mix and Erlang project frontend here delays every check.
     cp -R --no-preserve=mode,ownership -- "$frontend" "$work/single-file-frontend" || exit
@@ -71,8 +71,21 @@ ELIXIR
         packet=$((a << 24 | b << 16 | c << 8 | d))
         size=$(stat -c '%s' "$frame") || exit
         (( packet == size - 14 - files )) || die 'bad exchange section lengths'
+        head -c $((10 + files)) "$frame" | tail -c "$files" >"$frame.files" || exit
+        tail -c +$((15 + files)) "$frame" >"$frame.packet" || exit
+        # The packet names the directory of the frontend that wrote it, whose
+        # own files a program's stack frames and source-map.json name relative
+        # to it. That value is the one part of the exchange that depends on
+        # where the frontend is, so the frames are compared without it.
+        check_json "$frame.packet" --arg directory "$frontend_path" '.frontend_directory == $directory'
+        member="\"frontend_directory\":$(jq -cn --arg directory "$frontend_path" '$directory')" || exit
+        IFS= read -r -d '' text <"$frame.packet"
+        [[ $text == *"$member"* && ${text#*"$member"} != *"$member"* ]] ||
+            die 'the exchange packet does not name its frontend directory exactly once'
+        printf '%s' "${text/"$member"/\"frontend_directory\":null}" >"$frame.rest" || exit
     done
-    cmp -s first.frame second.frame || die 'source exchange bytes changed between invocations'
+    cmp -s first.frame.files second.frame.files || die 'source exchange file tables changed between invocations'
+    cmp -s first.frame.rest second.frame.rest || die 'source exchange bytes changed between invocations'
     # The writer stops after the table and the reader drains to EOF, so no
     # stage can fail on a closed pipe however the writes are split.
     head -c $((10 + files)) first.frame | tail -c "$files" >files.json || exit

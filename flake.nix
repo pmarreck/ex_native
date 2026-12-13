@@ -337,6 +337,13 @@
         elixir ${./nix/translate-otp.exs} "$out"
         elixir ${./nix/compile-stdlib.exs} "$out"
       '';
+      # A derivation that emits a program's Rust. A program names the
+      # frontend's own files relative to it, so its Rust must not refer to
+      # the packaged frontend: if it did, it would change with every change
+      # to the frontend, even with the same Rust otherwise, and would name
+      # where the compiler is installed.
+      generatedRust = name: attributes: pkgs.runCommand "exnative-generated-${name}"
+        (attributes // { disallowedReferences = [ compiledFrontend ]; });
       # labeled = false builds the same compiler without the rN-abcdef
       # revision, which changes with every commit, so that what depends on
       # it is rebuilt only when the compiler's sources change.
@@ -5714,9 +5721,10 @@
       # and programs must emit the same Rust from the store as from a
       # frontend that compiles the library on each run, built here from the
       # same sources. static_apply's Rust lists the modules a node running it
-      # could load, which must not depend on what the frontend compiled.
-      # Their source maps name the frontend's own files, so its two
-      # directories are named alike before comparing.
+      # could load, which must not depend on what the frontend compiled. The
+      # two frontends are in different directories, which the programs'
+      # files must not name: their source maps name the frontend's own
+      # files relative to it.
       storedStdlib = pkgs.runCommand "exnative-stored-stdlib-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -5741,7 +5749,6 @@
         emit() {
           mkdir -p "$TMPDIR/emitted-$1"
           EXN_FRONTEND="$2" exn emit-rust "$3" --entry "$4" --target native --out-dir "$TMPDIR/emitted-$1/$5"
-          sed -i -e "s|$2/|FRONTEND/|g" "$TMPDIR/emitted-$1/$5/source-map.json"
         }
         for side in stored:${compiledFrontend} unstored:$TMPDIR/unstored; do
           frontend=''${side#*:} side=''${side%%:*}
@@ -5928,7 +5935,7 @@
       stdlibVersion = independentElixirCheck "version" "Version" "NativeVersionContract" stdlibNativeApplications.version;
       stdlibVersionMixApp = builder {
         cargoVendor = bigintVendor;
-        src = pkgs.runCommand "exnative-generated-version-project" {
+        src = generatedRust "version-project" {
           nativeBuildInputs = [ compiler ];
           ERL_FLAGS = "+S 2:2";
           LANG = "C.UTF-8";
@@ -6376,7 +6383,7 @@
         elixir ${./tests/erlang/native_oracle.exs} ${./tests/erlang} "$out" ${./tests/erlang/native-manifest.txt}
       '';
       erlangNativeApplication = builder {
-        src = pkgs.runCommand "exnative-generated-erlang-native" {
+        src = generatedRust "erlang-native" {
           nativeBuildInputs = [ compiler elixir beam.erlang ];
           ERL_FLAGS = "+S 2:2";
           LANG = "C.UTF-8";
@@ -6910,7 +6917,7 @@
           sourceArgument = if absoluteLocalSource then ''"$PWD/${fixture}.ex"''
             else if relativeSource then "${fixture}.ex" else source;
         in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" "coreMath" "contentAddressed" ] // {
-          src = pkgs.runCommand "exnative-generated-${fixture}" ({
+          src = generatedRust fixture ({
             nativeBuildInputs = [ compiler ];
             EXN_CORE_MATH_SOURCE = coreMathPath;
             ERL_FLAGS = "+S 2:2";
@@ -7572,7 +7579,7 @@
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases,actor-timers,actor-ets
         touch "$out"
       '';
-      actorPanicSource = pkgs.runCommand "exnative-generated-actor-panic-probe" {
+      actorPanicSource = generatedRust "actor-panic-probe" {
         nativeBuildInputs = [ compiler ];
         ERL_FLAGS = "+S 2:2";
       } ''
@@ -7640,7 +7647,7 @@
         }} ${actorFaultProbe}/expect-segv
         touch "$out"
       '';
-      actorTransferSource = pkgs.runCommand "exnative-generated-actor-transfer-measurement" {
+      actorTransferSource = generatedRust "actor-transfer-measurement" {
         nativeBuildInputs = [ compiler ];
         ERL_FLAGS = "+S 2:2";
       } ''
@@ -7662,7 +7669,7 @@
       # Updates that reach a uniquely owned map change it in place: the
       # allocation count of the in-place program grows far slower than its
       # number of updates (tests/in-place/check.sh).
-      inPlaceSource = pkgs.runCommand "exnative-generated-in-place-measurement" {
+      inPlaceSource = generatedRust "in-place-measurement" {
         nativeBuildInputs = [ compiler ];
         ERL_FLAGS = "+S 2:2";
       } ''
@@ -9414,7 +9421,7 @@
         '';
       };
       windowsArm64GuestCheck = options: import ./nix/windows-arm64-wine-check.nix ({
-        inherit pkgs compiler beam windowsRust windowsArm64Rust allocatorSource;
+        inherit pkgs compiler generatedRust beam windowsRust windowsArm64Rust allocatorSource;
         guest = import nixpkgs { system = "aarch64-linux"; };
       } // options);
       windowsArm64WineCheck = windowsArm64GuestCheck { };

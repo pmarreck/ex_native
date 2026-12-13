@@ -3079,6 +3079,9 @@ pub struct Program {
     pub static_atoms: Vec<String>,
     /// Modules a BEAM node running the project could load.
     pub available_modules: Vec<String>,
+    /// The frontend's directory, whose files source-map.json names relative
+    /// to it.
+    pub frontend_directory: Option<String>,
     pub target: Target,
     pub entry: FunctionId,
     /// Runs before the entry: the config/runtime.exs loader.
@@ -5703,6 +5706,7 @@ pub fn analyze(
     let mut program = Program {
         static_atoms: project.static_atoms.clone(),
         available_modules: project.available_modules.clone(),
+        frontend_directory: project.frontend_directory.clone(),
         target,
         entry,
         prelude,
@@ -12070,14 +12074,9 @@ impl Analyzer<'_> {
             // Every process and reference belongs to the one local node,
             // named as a BEAM node that is not distributed names itself.
             Adapter::Node { argument } => {
-                let node = TypedExpr {
-                    id: format!("{span:?}.node"),
-                    span: span.clone(),
-                    ty: Type::ATOM,
-                    kind: ExprKind::Atom("nonode@nohost".into()),
-                };
+                let local = ExprKind::Atom("nonode@nohost".into());
                 if !argument {
-                    return Ok((Type::ATOM, node.kind));
+                    return Ok((Type::ATOM, local));
                 }
                 let value = args.next().expect("resolved erlang.node arity");
                 if !matches!(
@@ -12090,6 +12089,15 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
+                // Named after its argument, as other nodes the analysis
+                // adds are after theirs; a span's file would put the
+                // frontend's path in the program's source map.
+                let node = TypedExpr {
+                    id: format!("{}.node", value.id),
+                    span: span.clone(),
+                    ty: Type::ATOM,
+                    kind: local,
+                };
                 (Type::ATOM, ExprKind::Block(vec![value, node]))
             }
             Adapter::SupervisorStart => {

@@ -43,6 +43,7 @@ mod raw_grapheme;
 mod references;
 mod regex_raw;
 mod resource;
+mod source_map;
 mod split_keyword;
 mod strict_float;
 mod string_utf8;
@@ -165,6 +166,8 @@ struct Representation<'a> {
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
     compiled_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
+    /// The frontend's directory, whose files a frame names relative to it.
+    frontend_directory: Option<&'a str>,
     warning_callers: Option<&'a time_warnings::Callers>,
     native_float_multiply: &'a actor_frames::FloatMultiplySites<'a>,
     optional_guard_bindings: Option<&'a BTreeMap<u32, usize>>,
@@ -618,6 +621,7 @@ pub fn package(
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
         compiled_frame_files: &compiled_frame_files,
+        frontend_directory: program.frontend_directory.as_deref(),
         warning_callers: warning_callers.as_ref(),
         native_float_multiply: &native_float_multiply,
         optional_guard_bindings: None,
@@ -1750,7 +1754,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         rust.push_str("\n#[global_allocator]\nstatic EXN_ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;\n");
         reachability.to_mut().dependencies.push("dlmalloc".into());
     }
-    let source_map = serde_json::to_vec_pretty(&mappings)?;
+    let source_map = source_map::contents(&mappings, program.frontend_directory.as_deref())?;
     let report = serde_json::to_vec_pretty(&*reachability)?;
 
     // The libraries' sources are checked before anything is written, so a
@@ -10688,7 +10692,10 @@ fn source_frame(origin: &FunctionId, span: &Span, representation: Representation
         .get(origin)
         .or_else(|| files.get(&frame_file::enclosing_definition(origin)?))
         .filter(|(source, _)| *source == span.file.as_str())
-        .map_or(span.file.as_str(), |(_, file)| *file);
+        .map_or_else(
+            || source_map::frontend_relative(&span.file, representation.frontend_directory),
+            |(_, file)| Cow::Borrowed(*file),
+        );
     format!(
         "SourceFrame {{ module: {:?}, function: {:?}, arity: {}, file: {:?}, line: {}, column: {} }}",
         origin.module, origin.name, origin.arity, file, span.line, span.column

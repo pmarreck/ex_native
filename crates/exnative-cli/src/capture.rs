@@ -226,6 +226,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 runtime_loader,
                 static_atoms,
                 available_modules,
+                frontend_directory,
             } = *packet;
             for diagnostic in diagnostics {
                 diagnostic.source_excerpt(source, json).print(json);
@@ -239,6 +240,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 runtime_loader,
                 static_atoms,
                 available_modules,
+                frontend_directory,
             };
             Ok((functions, script_entry.map(|entry| *entry), project))
         }

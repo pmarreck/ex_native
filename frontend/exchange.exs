@@ -36,7 +36,12 @@ defmodule ExNative.Frontend.Exchange do
     packet =
       case result do
         {:ok, %{modules: modules, script_entry: entry} = project} ->
-          packet = %{status: "ok", functions: definitions(modules, source_path), diagnostics: diagnostics}
+          packet = %{
+            status: "ok",
+            functions: definitions(modules, source_path),
+            diagnostics: diagnostics,
+            frontend_directory: Stdlib.frontend_directory()
+          }
           packet = add_project(packet, project, source_path)
           packet = add_bootstrap_application_metadata(packet, source_path)
           packet = add_atom_seeds(packet)

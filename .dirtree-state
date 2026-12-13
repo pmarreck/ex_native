@@ -202,6 +202,7 @@ annotate=[
 	crates/exnative-cli/src/emit/references.rs = Emits reference type checks and variant dispatch helpers
 	crates/exnative-cli/src/emit/regex_raw.rs = Emits raw :re runs
 	crates/exnative-cli/src/emit/resource.rs = Emits resource-backed stream consumption
+	crates/exnative-cli/src/emit/source_map.rs = Writes source-map.json, naming the frontend's own files relative to it
 	crates/exnative-cli/src/emit/split_keyword.rs = Emits Keyword.split style splitting
 	crates/exnative-cli/src/emit/strict_float.rs = Emits strict float parsing
 	crates/exnative-cli/src/emit/string_utf8.rs = Emits String UTF-8 validity and replacement
