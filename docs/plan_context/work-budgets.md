@@ -346,6 +346,44 @@ keeps two about 10% apart, inside the bounds; its verification counted
 80.3 billion in the default configuration and 88.0 billion in the safe
 one.
 
+## The stored standard library (2026-12-12)
+
+Since 2026-12-12 the packaged frontend loads ExNative's standard library
+from a store built with it, where each run used to compile the modules
+its program reached (check-timeouts.md). In the change's first
+verification every check whose commands run the compiler measured less
+work: in 96 checks of the two configurations, 510 frontend rows and 509
+instruction rows fell below their baselines divided by 1.25, and no row
+rose past its bound. In those checks, the frontend's reductions went to
+0.44 to 1.08 times their baselines, 0.57 at the median, and the
+instructions of the commands that run the compiler to 0.52 to 1.05
+times, 1.00 at the median, since most of those never reach the library.
+The rows of other commands, which run Elixir, cargo or the generated
+programs, moved between 0.974 and 1.031 times, the spread of any two
+runs, and keep their baselines, as do the compiler's rows that moved 3
+percent or less. The other 1,027 values, in 515 rows, took the values
+that run measured, and one backstop rose from 120 to 180 seconds.
+
+Fourteen rust-bytes rows of seven project checks fell by 97 to 339
+bytes, where the stored library should have left the generated Rust as
+it was. The table of modules a program reports as available, which a
+program that can raise UndefinedFunctionError carries, had listed every
+module loaded in the frontend's own VM: the frontend's, the standard
+library's, and the elixir_compiler_N modules Elixir compiles to evaluate
+code, whose number fell with the modules compiled. The table now lists
+only the modules a node running the program could load, and the
+storedStdlib check emits a program that carries it.
+
+The Windows host check, which runs outside the build sandbox and in the
+default configuration only, fell below its bounds the same way. Its
+frontend rows went to 0.50 or 0.51 times their baselines, and the
+instructions of the commands that ran the frontend to 0.59 to 0.75
+times; those 24 values took what a verification of this change and the
+two after it measured. The rows of the commands that `exn` refuses
+before it runs the frontend measured 1.17 to 1.23 times their
+baselines, the largest of them 1.23 times before this change as well,
+and keep their baselines.
+
 ## Updating a baseline
 
 A check whose work leaves its budget prints its measured rows in the

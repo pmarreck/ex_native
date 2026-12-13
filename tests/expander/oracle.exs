@@ -19,8 +19,10 @@
 # relative to ROOT, as it compiles a single file
 # (`ExNative.Frontend.Capture.compile/2`), under its relative path, so
 # that the recording names no directory. With stdlib, it compiles every
-# module of ExNative's own standard library as a program that reaches it
-# would (`ExNative.Frontend.Stdlib.binary/1`) and records the
+# module of ExNative's own standard library from its source
+# (`ExNative.Frontend.Stdlib.compile/1`, as a program that reaches it would
+# compile it where the packaged frontend's store does not hold it) and
+# records the
 # `ExNative.Std` modules, with the directory of the frontend in each
 # recorded path made `frontend`, as native stack frames name those files.
 # With project, the frontend's project scheduler builds the Mix project in
@@ -147,7 +149,9 @@ case System.argv() do
   ["stdlib", frontend, out] ->
     ExpansionOracle.start(frontend)
     modules = Enum.sort(ExNative.Frontend.Stdlib.provided())
-    for module <- modules, do: true = is_binary(ExNative.Frontend.Stdlib.binary(module))
+    # Compiled, never loaded from the packaged frontend's store, so that the
+    # tracer sees each module defined.
+    for module <- modules, do: {_, _, _, _} = ExNative.Frontend.Stdlib.compile(module)
     directory = Path.expand(frontend)
 
     # Compiling them also compiles modules of the frontend's own, such as

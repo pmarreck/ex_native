@@ -335,6 +335,7 @@
         cp -R --no-preserve=mode ${./frontend}/. "$out"
         elixir ${./nix/compile-frontend.exs} "$out"
         elixir ${./nix/translate-otp.exs} "$out"
+        elixir ${./nix/compile-stdlib.exs} "$out"
       '';
       # labeled = false builds the same compiler without the rN-abcdef
       # revision, which changes with every commit, so that what depends on
@@ -5705,6 +5706,53 @@
         done
         touch "$out"
       '';
+      # The packaged frontend stores ExNative's standard library compiled
+      # (nix/compile-stdlib.exs), which its build compiles with Elixir's
+      # parser. Every module must load from the store and equal a fresh
+      # compile with ExNative's parser (tests/stdlib/stored.exs); a store
+      # whose Keyword entry carries List's rewritten BEAM must fail that;
+      # and programs must emit the same Rust from the store as from a
+      # frontend that compiles the library on each run, built here from the
+      # same sources. static_apply's Rust lists the modules a node running it
+      # could load, which must not depend on what the frontend compiled.
+      # Their source maps name the frontend's own files, so its two
+      # directories are named alike before comparing.
+      storedStdlib = pkgs.runCommand "exnative-stored-stdlib-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        export HOME="$TMPDIR"
+        EXN_PARSER=${compiler}/bin/exn elixir ${./tests/stdlib/stored.exs} ${compiledFrontend} | tee "$out"
+        build() {
+          mkdir "$TMPDIR/$1"
+          cp -R --no-preserve=mode ${./frontend}/. "$TMPDIR/$1"
+          elixir ${./nix/compile-frontend.exs} "$TMPDIR/$1" > /dev/null
+        }
+        build tampered
+        elixir ${./nix/compile-stdlib.exs} "$TMPDIR/tampered"
+        elixir ${./tests/stdlib/stored-tamper.exs} "$TMPDIR/tampered"
+        if EXN_PARSER=${compiler}/bin/exn elixir ${./tests/stdlib/stored.exs} "$TMPDIR/tampered" > tampered.out 2>&1; then
+          echo "a store whose Keyword entry carries List's rewritten BEAM passed" >&2
+          exit 1
+        fi
+        grep -qx 'Keyword: renamed differs from a fresh compile' tampered.out
+        build unstored
+        emit() {
+          mkdir -p "$TMPDIR/emitted-$1"
+          EXN_FRONTEND="$2" exn emit-rust "$3" --entry "$4" --target native --out-dir "$TMPDIR/emitted-$1/$5"
+          sed -i -e "s|$2/|FRONTEND/|g" "$TMPDIR/emitted-$1/$5/source-map.json"
+        }
+        for side in stored:${compiledFrontend} unstored:$TMPDIR/unstored; do
+          frontend=''${side#*:} side=''${side%%:*}
+          emit "$side" "$frontend" ${./tests/stdlib/native}/option_parser.ex NativeOptionParserContract.main/0 option_parser
+          emit "$side" "$frontend" ${./tests/stdlib/native}/enum.ex NativeStdlibEnum.main/0 enum
+          emit "$side" "$frontend" ${./tests/m2/values}/collections.ex TypedCollections.main/0 collections
+          emit "$side" "$frontend" ${./tests/stdlib/native}/static_apply.ex NativeStaticApplyContract.main/0 static_apply
+        done
+        diff -r "$TMPDIR/emitted-stored" "$TMPDIR/emitted-unstored"
+        echo "option_parser, enum, collections and static_apply emit the same Rust from the store as compiled" >> "$out"
+      '';
       stdlibInventory = pkgs.runCommand "exnative-erlang-stdlib-inventory" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -9569,7 +9617,7 @@
         inherit registryLockEvidence registryTypedLockEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
-        inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
+        inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations storedStdlib erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;

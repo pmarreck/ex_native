@@ -979,6 +979,32 @@ Storing those needs more than a file per module, since the compiled
 module must also be loaded for `Stdlib.own/1` and carry the macro
 origins its compilation records, so it stays a separate PLAN item.
 
+Since 2026-12-12 the packaged frontend stores all 25 modules
+(`nix/compile-stdlib.exs`, `ExNative.Frontend.Stdlib.store/0`): for
+each, its source's MD5, the BEAM to load, the rewritten BEAM and the
+macro origins. A run loads a stored module whose source has the same
+MD5 and compiles any other, and a stored module that fails to load
+stops the run rather than being compiled in silence. In one VM, compiling
+all 25 took 1.7 s and loading them 0.03 s. Emitting three programs with
+the change's frontend, best of three runs each, took 2.60 to 1.60 s
+(`collections`), 2.54 to 1.58 s (`enum`) and 5.19 to 4.09 s
+(`option_parser`), with the same Rust.
+
+Two findings shaped it. A first version re-encoded the compile
+information chunk compressed, which the loader rejects; the module then
+compiled anyway and the runs were no faster, which is why a failed load
+now stops the run and the check requires each module to come from the
+store. And the rewritten BEAM's term chunks are now encoded
+deterministically: in one VM start of four, 15 modules' checker chunk
+(ExCk), the same term, came out in other bytes, since a map's encoding
+follows the order the VM created its atoms. Eight stores built at one
+path were then the same byte for byte. The storedStdlib check loads
+every module from the store, compares each with a fresh compile parsed
+by ExNative's parser (the store is built without the compiler, with
+Elixir's), fails a store whose Keyword entry carries List's rewritten
+BEAM, and emits three programs from the store and from a frontend that
+compiles each run, which must give the same Rust.
+
 ### Schedulers that do not spin, and the step after these changes (2026-12-09)
 
 An idle Erlang scheduler spins on its CPU for a while before it sleeps,
