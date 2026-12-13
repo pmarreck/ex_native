@@ -1,9 +1,10 @@
 //! The tokenizer's errors for an atom past Elixir's length limit, a
 //! backslash at the end of the input, a character beyond U+FFFF and an
 //! unterminated interpolation, each as pinned Elixir reports it (found by
-//! the character mutation seeds 161 to 200).
+//! the character mutation seeds 161 to 200), and for code interpolated in
+//! a quoted name after a dot (character seed 765).
 
-use super::messages::{ATOM_LENGTH, ESCAPE_AT_END};
+use super::messages::{ATOM_LENGTH, ESCAPE_AT_END, INTERPOLATION_IN_CALL};
 use super::tokenize;
 use crate::errors::{Message, SyntaxError};
 use crate::parse::ParseError;
@@ -140,4 +141,37 @@ fn ends_an_unterminated_interpolation_at_its_hash() {
     );
     let place = ["line", "column", "end_line", "end_column"].map(|name| field(&error, name));
     assert_eq!(place, [1, 8, 1, 10]);
+}
+
+#[test]
+fn reads_code_interpolated_after_a_dot_afresh() {
+    // Elixir tokenizes the code of an interpolation afresh, so the `.`
+    // before a quoted function name or atom is not a `.` before the code:
+    // a quote there opens a string, not another function name.
+    for (source, quote, column) in [
+        ("a.\"b#{\"\n", '"', 7),
+        ("a.\"b#{'\n", '\'', 7),
+        ("a.'b#{\"\n", '"', 7),
+        ("a.:\"b#{\"\n", '"', 8),
+    ] {
+        let error = error(source);
+        assert_eq!(
+            error.message,
+            Message::Text(format!(
+                "missing terminator: {quote} (for string starting at line 1)"
+            )),
+            "{source:?}"
+        );
+        assert_eq!(
+            (field(&error, "line"), field(&error, "column")),
+            (1, column),
+            "{source:?}"
+        );
+    }
+    // And `<<` there opens a binary, not an operator named after the dot,
+    // so the name's interpolation is the error, at its quote.
+    assert_eq!(
+        described("a.\"b#{<<x>>}\"\n"),
+        (1, 3, INTERPOLATION_IN_CALL.to_owned(), "\"".to_owned())
+    );
 }

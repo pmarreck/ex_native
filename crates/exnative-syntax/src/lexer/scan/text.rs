@@ -204,6 +204,9 @@ impl Scanner<'_> {
         let (code_line, code_column) = (self.line, self.column);
         self.advance();
         self.advance();
+        // Elixir tokenizes the code afresh: a `.` before the text that holds
+        // it, as in `a."b#{...}"`, is not a `.` before the code's first token.
+        self.after_dot = false;
         let mut tokens = Vec::new();
         // Elixir tokenizes the code with no openers, and the first `}`
         // closing nothing ends it; other delimiter errors stand.
