@@ -7,6 +7,16 @@
 # work-budgets.md).
 Process.flag(:min_heap_size, 16_777_216)
 
+# The process also collects when the binaries it refers to outgrow its
+# binary heap, whose size the VM adjusts at each collection. Reading the
+# stored standard library, how far that heap had grown when a collection
+# came varied from run to run, and with it which collections followed:
+# application-concurrent's emit counted 72 or 85 billion instructions.
+# Starting it at 16 million words, the size of the heap above, the emit
+# counted 71.1 to 71.3 billion in 12 runs (docs/plan_context/
+# work-budgets.md).
+Process.flag(:min_bin_vheap_size, 16_777_216)
+
 [source, frame | entry] = System.argv()
 if File.dir?(source) do
   Code.require_file("project.exs", __DIR__)

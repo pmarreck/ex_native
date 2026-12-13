@@ -384,6 +384,61 @@ before it runs the frontend measured 1.17 to 1.23 times their
 baselines, the largest of them 1.23 times before this change as well,
 and keep their baselines.
 
+## The frontend's binary heap (2026-12-12)
+
+The verification of the stored library at its stack's tip failed one
+row: application-concurrent's emit counted 72.3 billion instructions in
+both configurations against baselines of 95.7 billion, under the bound.
+It was not the change: the default configuration's derivation counted
+72.2 to 72.4 billion in 7 of 10 runs and 85.0 billion in the other 3,
+and the stored library without the fix to the module table, above,
+measured 84.4 to 85.2 billion in three runs. Outside the sandbox, 28
+runs counted 78.3 to 78.9 billion, one mode, with the check's
+environment, its PATH and Mix steps, and a work directory as long as
+the sandbox's.
+
+In the sandbox, with the frontend adding a trace of its main process's
+collections, both modes made the same reductions (718.0 million) and
+the same 13,350 or so collections in the VM, reclaiming the same 832
+million words; under perf, the normal scheduler and the compiler did the
+same work in both, and the extra 7.5 billion instructions were all on
+the dirty CPU scheduler that runs large collections: full sweeps (+3.2
+billion), sweeping the new heap (+2.7) and copying (+2.2). The main
+process made 99 major collections in one mode and 107 in the other. The
+runs matched until one that the binary heap set off: the process
+collects when the binaries it refers to outgrow a binary heap whose size
+the VM adjusts at each collection, and reading the stored library's BEAM
+files, that heap had grown to 98,315 words in one traced run and 196,630
+in another when the collection came, at 1.28 and 3.14 million words of
+its 18.5 million word heap in use. The old generation was then sized
+differently, and the high mode made seven extra full sweeps of 24 to 29
+million words.
+
+Starting the main process's binary heap at 16 million words, as its heap
+(`frontend/main.exs`), removed the modes: 12 runs in the sandbox counted
+71.12 to 71.27 billion, and three outside it 71.16 to 71.23 billion,
+against 78.46 to 78.55 billion before, with peak resident memory 2.43
+rather than 4.70 to 4.81 GB and wall time 17.4 to 18.0 rather than 20.1
+to 20.5 s. The setting is a threshold, not an allocation, so a small
+program's frontend is no larger.
+
+The traces also showed Mix reloading the protocols it consolidates in the
+order `File.ls` lists the consolidation directory
+(`mix/tasks/compile.ex`), which varied between sandbox runs, so the
+seven purges and the collections they force came in different orders.
+Waiting for the VM's literal collector and collecting once after Mix
+compiled made the runs agree past that point, but left the binary heap's
+two modes; with the larger binary heap the order no longer changed the
+count, and the frontend does not wait.
+
+The emit's rows in `tests/work-budgets.tsv` still held its counts from
+before the library was stored, which the 85 billion mode stayed within
+and the 72 billion mode fell under. They now hold what a verification
+with the larger binary heap measured: 70.81 billion instructions in the
+default configuration and 70.83 billion in the safe one, and 717
+million reductions in both, which the stored library had cut from 782
+million.
+
 ## Updating a baseline
 
 A check whose work leaves its budget prints its measured rows in the
