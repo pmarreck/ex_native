@@ -1,3 +1,10 @@
+expander/cases/call-argument-variables.ex Elixir.ExpanderCase.CallArgumentVariables
+expander/cases/calls.ex Elixir.ExpanderCase.Calls
+expander/cases/calls.ex Elixir.ExpanderCase.Second
+expander/cases/guards.ex Elixir.ExpanderCase.Guards
+expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
+expander/cases/reachability.ex Elixir.ExpanderCase.Reachability
+expander/cases/rewrites.ex Elixir.ExpanderCase.Rewrites
 m2/fixtures/bounded.ex Elixir.BoundedIntegers
 m2/fixtures/comparison.ex Elixir.ScalarComparisons
 m2/fixtures/float-overflow.ex Elixir.FloatOverflow

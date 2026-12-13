@@ -147,6 +147,51 @@ its dependencies, which run Elixir at compile time.
    and fails on a module whose `info` differs, keeping lists of the
    modules that match, as the parser's comparisons keep
    `matching-SET.txt`, with floors so that coverage only grows.
+   Begun on 2026-12-13 in `crates/exnative-expander`, compared by the
+   `expanderComparison` check (`crates/exnative-expander-tools`). It
+   takes a file whose top level only defines modules, which Elixir
+   expands on a fast path of its own (`elixir_compiler:expand_defmodule/2`,
+   whose module annotation is the `defmodule` call's line and column), and
+   module bodies of `def` and `defp` clauses. In them it expands blocks;
+   matches, nested and parallel, with pins, `_` and repeated variables;
+   variables and their versions, with what a call's arguments define
+   readable after it; tuples and lists; aliases, `__MODULE__` and
+   `__DIR__`; local calls; Kernel's functions and remote calls, with
+   Elixir's inline and argument rewrites; anonymous calls; and guards,
+   which may call only Erlang's guard functions. It orders definitions as
+   `elixir_def:fetch_definitions/2` does, by name and arity reversed, and
+   lists the private functions no public one reaches as the type checker
+   does (`unreachable`). Anything else stops the module as unsupported,
+   never guessed.
+   Of the 464 modules recorded (the programs' 457 and the 7 of the
+   expander's own cases, `tests/expander/cases`), 74 expand exactly as
+   Elixir expands them and none differs. The 390 unsupported stop first
+   at `for` (88), `fn` (56), scripts the frontend wraps in a module (55),
+   bitstrings (44), captures (25), maps (24), module attributes (18) and
+   structs (13), among others. `tests/expander/matching.txt` lists the 74,
+   and the check requires exactly those, so that a module that stops
+   matching or starts to fails until the list says so. The expander's
+   tables are checked against their pinned sources as well: Kernel's
+   functions and macros, Application's macros and the special forms
+   against `__info__/1` (`tests/expander/kernel-info.exs`), the inline and
+   rewrite rules against `elixir_rewrite.erl`, and the guard functions and
+   operators against OTP's `erl_internal.erl`. Controls: nine mutants of
+   the expander each fail the check: versions counted from 1,
+   definitions in ascending order, no unreachable functions, a missing
+   inline rule, the call's metadata on the dot of an imported call, a
+   call's arguments' variables left unreadable after it, and a guard
+   function, a Kernel function and an inline rule left out of their
+   tables where no program reaches them. The cases exist so that rules
+   the programs do not reach have a module to fail on: until
+   `call-argument-variables.ex` called a remote function with two
+   arguments, the sixth mutant passed.
+   Not compared yet: the standard library's recordings and the projects',
+   whose sources come once the expander reads them as the frontend does;
+   and Elixir's errors and warnings. The comparison starts from programs
+   Elixir compiles, so a module Elixir rejects, for an import that
+   conflicts with a local function or a misplaced pin among others, may
+   still expand here: rejecting what Elixir rejects needs a corpus of its
+   own, as the parser's rejected cases are.
 3. **The compile-time evaluator.** Running macro bodies and the code in
    module bodies (attribute values, module-level `for`, calls to
    `Module`), which needs the functions those call at compile time.

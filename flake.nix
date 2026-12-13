@@ -8604,6 +8604,12 @@
       # (tests/expander/oracle.exs and record.sh). The frontend runs without
       # the compiler and so parses with Elixir's parser: the recordings
       # depend on the frontend and the sources, not on ExNative's parser.
+      # The programs the expander's oracle records: the test programs the
+      # parser's alias join reads, and the expander's own cases.
+      expanderPrograms = pkgs.lib.fileset.toSource {
+        root = ./tests;
+        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m5 ./tests/stdlib ./tests/expander/cases ];
+      };
       expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {
         nativeBuildInputs = [ elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
         ERL_FLAGS = "+S 2:2";
@@ -8616,7 +8622,7 @@
         ${schedulerProjects}
         ${schedulerPhoenix}
         bash ${./tests/expander/record.sh} ${./tests/expander/oracle.exs} ${compiledFrontend} \
-          ${parserAliasJoinPrograms} "$out" "$jobs" "''${projects[@]}"
+          ${expanderPrograms} "$out" "$jobs" "''${projects[@]}"
       '';
       # The oracle recorded again, from a copy of the programs elsewhere and
       # each project's own new copy, must be the first recording byte for
@@ -8640,7 +8646,7 @@
         ${schedulerPhoenix}
         elixir ${./tests/expander/canonical-controls.exs} ${./tests/expander/oracle.exs}
         mkdir "$TMPDIR/moved"
-        cp -R --no-preserve=mode ${parserAliasJoinPrograms} "$TMPDIR/moved/tests"
+        cp -R --no-preserve=mode ${expanderPrograms} "$TMPDIR/moved/tests"
         bash ${./tests/expander/record.sh} ${./tests/expander/oracle.exs} ${compiledFrontend} \
           "$TMPDIR/moved/tests" "$TMPDIR/again" "$jobs" "''${projects[@]}"
         diff -r ${expanderRecordings} "$TMPDIR/again"
@@ -8660,7 +8666,7 @@
         LANG = "C.UTF-8";
       } ''
         elixir ${./tests/expander/kernel-info.exs} > kernel-info.txt
-        expander-compare --recordings ${expanderRecordings} --tests ${parserAliasJoinPrograms} \
+        expander-compare --recordings ${expanderRecordings} --tests ${expanderPrograms} \
           --matching ${./tests/expander/matching.txt} --kernel-info kernel-info.txt \
           --rewrite-source ${elixir.src}/lib/elixir/src/elixir_rewrite.erl \
           --erl-internal ${beam.erlang.src}/lib/stdlib/src/erl_internal.erl | tee "$out"

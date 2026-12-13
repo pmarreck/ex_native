@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # record.sh ORACLE FRONTEND TESTS OUT JOBS [PROJECT...]: records the
 # expander's oracle with ORACLE (tests/expander/oracle.exs) and the
-# packaged frontend FRONTEND: for every program under TESTS/m2, TESTS/m5
-# and TESTS/stdlib (each `.ex` and `.exs` file but Mix's `mix.exs`),
-# compiled in a VM and working directory of its own, into
+# packaged frontend FRONTEND: for every program under TESTS/m2, TESTS/m5,
+# TESTS/stdlib and TESTS/expander/cases (each `.ex` and `.exs` file but
+# Mix's `mix.exs`), compiled in a VM and working directory of its own, into
 # OUT/programs/NAME.etf, NAME the program's path with `/` as `_`; for
 # ExNative's own standard library into OUT/stdlib.etf; and for each Mix
 # project directory PROJECT, built from a writable copy into a build
@@ -90,7 +90,7 @@ project() {
 export -f record one project
 
 cd "$tests"
-find m2 m5 stdlib \( -name '*.ex' -o -name '*.exs' \) ! -name mix.exs | LC_ALL=C sort > "$out/programs.txt"
+find m2 m5 stdlib expander/cases \( -name '*.ex' -o -name '*.exs' \) ! -name mix.exs | LC_ALL=C sort > "$out/programs.txt"
 test -s "$out/programs.txt"
 xargs -P "$jobs" -I{} bash -c 'one "$@"' _ "$oracle" "$frontend" "$tests" "$out" {} < "$out/programs.txt"
 record "$oracle" stdlib "$frontend" "$out/stdlib.etf"
