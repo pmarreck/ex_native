@@ -100,3 +100,5 @@ crates/exnative-expander/src/rewrite.rs otp:lib/stdlib/src/erl_internal.erl
 crates/exnative-expander/src/state.rs elixir:lib/elixir/src/elixir.hrl
 crates/exnative-expander/src/state.rs elixir:lib/elixir/src/elixir_env.erl
 crates/exnative-expander/src/state.rs elixir:lib/elixir/src/elixir_module.erl
+crates/exnative-expander/src/structs.rs elixir:lib/elixir/src/elixir_map.erl
+crates/exnative-expander/src/structs.rs elixir:lib/elixir/src/elixir_quote.erl

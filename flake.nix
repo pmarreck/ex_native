@@ -8658,14 +8658,22 @@
       # its tables are pinned Elixir's and OTP's: Kernel's functions and
       # macros, Application's macros and the special forms, as __info__/1
       # gives them (tests/expander/kernel-info.exs), the inline and rewrite
-      # rules of elixir_rewrite.erl, and the guard functions and operators of
-      # erl_internal.erl.
+      # rules of elixir_rewrite.erl, the guard functions and operators of
+      # erl_internal.erl, and the fields and defaults of Elixir's structs,
+      # crates/exnative-expander/src/structs_table.rs, which must be what
+      # tests/expander/structs.exs prints.
       expanderComparison = pkgs.runCommand "exnative-expander-comparison" {
         nativeBuildInputs = [ expanderTools elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
         elixir ${./tests/expander/kernel-info.exs} > kernel-info.txt
+        elixir ${./tests/expander/structs.exs} > structs_table.rs
+        if ! cmp -s structs_table.rs ${./crates/exnative-expander/src/structs_table.rs}; then
+          diff -u ${./crates/exnative-expander/src/structs_table.rs} structs_table.rs >&2 || true
+          echo "expander comparison: crates/exnative-expander/src/structs_table.rs is not what tests/expander/structs.exs prints" >&2
+          exit 1
+        fi
         expander-compare --recordings ${expanderRecordings} --tests ${expanderPrograms} \
           --matching ${./tests/expander/matching.txt} --kernel-info kernel-info.txt \
           --rewrite-source ${elixir.src}/lib/elixir/src/elixir_rewrite.erl \

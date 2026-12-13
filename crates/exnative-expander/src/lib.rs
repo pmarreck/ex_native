@@ -27,6 +27,8 @@ pub mod meta;
 pub mod reachable;
 pub mod rewrite;
 pub mod state;
+pub mod structs;
+pub mod structs_table;
 
 pub use definitions::{ExpandedModule, expand_file};
 

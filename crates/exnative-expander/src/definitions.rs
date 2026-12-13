@@ -120,7 +120,7 @@ struct Definition {
 /// body, then the payload of its debug info.
 fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<Term> {
     if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
-        return error(format!("invalid module name: {module}"));
+        return error(format!("invalid_module_name {module}"));
     }
     e.module = Some(module.to_owned());
     let forms = match triple(body) {

@@ -262,13 +262,30 @@ its dependencies, which run Elixir at compile time.
    variable, and a struct's update, whose keys Elixir checks against the
    struct only outside a function. A struct built outside a pattern takes
    the struct's default fields, which Elixir reads from the loaded
-   module; that needs a table of them, checked against pinned Elixir, and
-   is not supported yet. 288 of the 471 modules match and none differs.
+   module; that came after. 288 of the 471 modules matched and none
+   differed.
    Two mutants fail the check, a `__struct__` key kept and a pinned name
    refused, both only on `tests/expander/cases/structs.ex`; a third, the
    name and map expanded apart rather than as one call's arguments,
    cannot fail: in a pattern Elixir expands arguments one after another,
    and elsewhere a struct's name is an atom.
+   A struct built outside a pattern followed, for the structs of Elixir's
+   application: `crates/exnative-expander/src/structs_table.rs` holds each
+   one's fields, which are required, and their defaults, as pinned
+   Elixir's `__struct__/0` and `__info__(:struct)` give them.
+   `tests/expander/structs.exs` prints that file, and the comparison check
+   fails unless the committed table is its output byte for byte, so a
+   struct Elixir adds or changes cannot be missed. The expander puts the
+   defaults of the fields not given before the given pairs, sorted and
+   escaped as code (`elixir_quote:escape/3`: a map as `%{}`, a tuple of
+   three or more as `{}`, a function as its `&` capture), as
+   `elixir_map:load_struct/4` does, and rejects a key the struct lacks or
+   a required one left out. A struct the module being defined declares,
+   or another module of the program, needs `defstruct`, which is not
+   supported yet. 324 of the 471 modules match and none differs. Four
+   mutants fail the check: defaults unsorted or after the given pairs, a
+   tuple of eight escaped as a tuple, and a function's capture without
+   `no_parens`; one of them only on `tests/expander/cases/structs.ex`.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's errors and warnings. The comparison starts from programs

@@ -13,8 +13,9 @@ use std::collections::BTreeSet;
 use exnative_syntax::term::Term;
 
 use crate::expand::{Out, expand_args};
-use crate::meta::{list, triple};
+use crate::meta::{atom, list, triple};
 use crate::state::{Context, Env, ExState};
+use crate::structs;
 use crate::{Expanded, error, unsupported};
 
 /// `elixir_map:expand_map/4`.
@@ -97,13 +98,50 @@ pub fn expand_struct(meta: &Term, left: &Term, right: &Term, s: ExState, e: Env)
             }
         }
         Some(assocs) if context == Context::Match => assocs.to_vec(),
-        _ => return unsupported("a struct built outside a pattern, which needs its fields"),
+        Some(assocs) => return build_struct(meta, name, &map, assocs, se, ee),
+        None => return error("non_map_after_struct"),
     };
     assert_struct_keys(&assocs)?;
     if ee.function.is_none() {
         return unsupported("a struct outside a function, whose keys Elixir checks");
     }
     Ok((node(name, map), se, ee))
+}
+
+/// A struct built outside a pattern: `load_struct/4`'s defaults for the
+/// fields not given, sorted, then the given pairs, as Elixir writes it.
+fn build_struct(
+    meta: &Term,
+    name: Term,
+    map: &Term,
+    assocs: &[Term],
+    s: ExState,
+    e: Env,
+) -> Expanded<Out> {
+    assert_struct_keys(assocs)?;
+    let Term::Atom(module) = &name else {
+        return error("invalid_struct_name");
+    };
+    if e.module.as_deref() == Some(module.as_str()) {
+        return unsupported("a struct of the module being defined, which needs its defstruct");
+    }
+    let given: Vec<&str> = assocs
+        .iter()
+        .filter_map(|assoc| match assoc {
+            Term::Tuple(pair) if pair.len() == 2 => atom(&pair[0]),
+            _ => None,
+        })
+        .collect();
+    let mut args = structs::defaults(module, &given)?;
+    args.extend(assocs.iter().cloned());
+    let map_meta =
+        triple(map).map_or_else(|| Term::list(vec![]), |(_, map_meta, _)| map_meta.clone());
+    let built = Term::call(Term::atom("%{}"), map_meta, Term::list(args));
+    Ok((
+        Term::call(Term::atom("%"), meta.clone(), Term::list(vec![name, built])),
+        s,
+        e,
+    ))
 }
 
 /// `delete_struct_key/3`: a `__struct__` key given to a struct is
