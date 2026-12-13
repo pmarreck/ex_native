@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_compiler.erl (the defmodule fast path),
+// lib/elixir/src/elixir_module.erl, lib/elixir/src/elixir_def.erl and
+// lib/elixir/src/elixir_erl.erl (get_ann/1), and from the Elixir code of
+// Kernel.def/2 and Kernel.defp/2 in lib/elixir/lib/kernel.ex.
+
+//! Modules and their definitions: a file whose top level only defines
+//! modules, each module's `def` and `defp` clauses, and the payload of the
+//! debug info Elixir writes for the module.
+
+use std::collections::BTreeMap;
+
+use exnative_syntax::term::Term;
+
+use crate::clauses::{def, extract_guards};
+use crate::dispatch::{self, Alias};
+use crate::meta::{self, atom, get, list, triple};
+use crate::reachable::unreachable;
+use crate::state::{Env, ExState};
+use crate::{Expanded, error, unsupported};
+
+/// A module the file defines: its name, as its atom's text, and its
+/// `{:elixir_v1, info, specs}` payload, or why the expansion stopped.
+#[derive(Debug)]
+pub struct ExpandedModule {
+    pub name: String,
+    pub payload: Expanded<Term>,
+}
+
+/// The modules a file defines, from the quoted expressions its source
+/// parses to, as `Code.compile_quoted/2` expands them: a file whose top
+/// level holds nothing but `defmodule` forms takes Elixir's fast path,
+/// `elixir_compiler:expand_defmodule/2`. Any other file is not supported.
+pub fn expand_file(forms: &Term, file: &str) -> Expanded<Vec<ExpandedModule>> {
+    if !only_defmodule(forms) {
+        return unsupported("a file whose top level holds more than defmodule");
+    }
+    let mut modules = Vec::new();
+    collect_defmodules(forms, file, &mut modules)?;
+    Ok(modules)
+}
+
+/// `elixir_compiler:only_defmodule/1`.
+fn only_defmodule(form: &Term) -> bool {
+    match triple(form) {
+        Some((Term::Atom(name), _, args)) if name == "__block__" => {
+            list(args).is_some_and(|forms| forms.iter().all(only_defmodule))
+        }
+        Some((Term::Atom(name), _, args)) if name == "defmodule" => {
+            matches!(list(args), Some([_, options]) if do_block(options).is_some())
+        }
+        _ => false,
+    }
+}
+
+/// The body of `[do: body]`, exactly one `do` and nothing else.
+fn do_block(options: &Term) -> Option<&Term> {
+    match list(options)? {
+        [Term::Tuple(pair)] if pair.len() == 2 && atom(&pair[0]) == Some("do") => Some(&pair[1]),
+        _ => None,
+    }
+}
+
+/// `elixir_compiler:expand_defmodule/2`.
+fn collect_defmodules(form: &Term, file: &str, modules: &mut Vec<ExpandedModule>) -> Expanded<()> {
+    let Some((Term::Atom(name), meta, args)) = triple(form) else {
+        return unsupported("a top-level form that is not a defmodule");
+    };
+    let args = list(args).unwrap_or_default();
+    if name == "__block__" {
+        for form in args {
+            collect_defmodules(form, file, modules)?;
+        }
+        return Ok(());
+    }
+    let [alias, options] = args else {
+        return unsupported("a defmodule without an alias and a do block");
+    };
+    let body = do_block(options)
+        .ok_or_else(|| crate::Stop::Unsupported("a defmodule without a do block".into()))?;
+    let mut e = Env::new(file);
+    e.line = meta::line(meta);
+    let module = match alias {
+        Term::Atom(module) => module.clone(),
+        _ => match triple(alias) {
+            Some((Term::Atom(aliases), alias_meta, parts)) if aliases == "__aliases__" => {
+                match dispatch::expand_or_concat(alias_meta, list(parts).unwrap_or_default())? {
+                    Alias::Module(module) => module,
+                    Alias::Concat(..) => {
+                        return unsupported("a module named by an alias that is not all atoms");
+                    }
+                }
+            }
+            _ => return unsupported("a module named by an expression"),
+        },
+    };
+    let payload = compile(meta, &module, body, e);
+    modules.push(ExpandedModule {
+        name: module,
+        payload,
+    });
+    Ok(())
+}
+
+/// A definition as `elixir_def` stores it: its kind, the metadata of its
+/// first clause, and its expanded clauses.
+struct Definition {
+    kind: String,
+    meta: Term,
+    clauses: Vec<Term>,
+}
+
+/// `elixir_module:compile/6` for a module defined at the top level: its
+/// body, then the payload of its debug info.
+fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<Term> {
+    if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
+        return error(format!("invalid module name: {module}"));
+    }
+    e.module = Some(module.to_owned());
+    let forms = match triple(body) {
+        Some((Term::Atom(name), _, args)) if name == "__block__" => {
+            list(args).unwrap_or_default().to_vec()
+        }
+        _ => vec![body.clone()],
+    };
+    let mut definitions = BTreeMap::new();
+    for form in &forms {
+        define(form, &e, &mut definitions)?;
+    }
+    payload(meta, module, &e.file, definitions)
+}
+
+/// A form of a module body: `def` and `defp` so far, as `Kernel.def/2`
+/// expands to `:elixir_def.store_definition/3`, which stores it.
+fn define(
+    form: &Term,
+    e: &Env,
+    definitions: &mut BTreeMap<(String, usize), Definition>,
+) -> Expanded<()> {
+    let Some((Term::Atom(kind), meta, args)) = triple(form) else {
+        return unsupported(format!("a module body form {}", describe(form)));
+    };
+    let (call, body) = match (kind.as_str(), list(args)) {
+        ("def" | "defp", Some([call])) => (call, None),
+        ("def" | "defp", Some([call, body])) => (call, Some(body)),
+        _ => return unsupported(format!("a module body form {}", describe(form))),
+    };
+    if has_unquotes(call) || body.is_some_and(has_unquotes) {
+        return unsupported("unquote in a definition");
+    }
+    let mut def_env = e.clone();
+    def_env.line = meta::line(meta);
+    store_definition(kind, call, body, &def_env, definitions)
+}
+
+/// What a form is, for an unsupported one.
+fn describe(form: &Term) -> String {
+    match triple(form) {
+        Some((Term::Atom(name), _, args)) => match list(args) {
+            Some(args) => format!("{name}/{}", args.len()),
+            None => format!("variable {name}"),
+        },
+        _ => "that is not a call".to_owned(),
+    }
+}
+
+/// `elixir_quote:has_unquotes/1`, for the forms supported so far.
+fn has_unquotes(term: &Term) -> bool {
+    match term {
+        Term::Tuple(items) => {
+            if let [name, _, _] = items.as_slice()
+                && matches!(atom(name), Some("unquote" | "unquote_splicing"))
+            {
+                return true;
+            }
+            items.iter().any(has_unquotes)
+        }
+        Term::List { items, tail } => {
+            items.iter().any(has_unquotes) || tail.as_deref().is_some_and(has_unquotes)
+        }
+        _ => false,
+    }
+}
+
+/// `elixir_def:store_definition/5` and `/10`.
+fn store_definition(
+    kind: &str,
+    call: &Term,
+    body: Option<&Term>,
+    e: &Env,
+    definitions: &mut BTreeMap<(String, usize), Definition>,
+) -> Expanded<()> {
+    let (head, guards) = extract_guards(call);
+    let (name, name_meta, args) = match triple(head) {
+        Some((Term::Atom(name), name_meta, Term::Atom(_))) => (name.clone(), name_meta, Vec::new()),
+        Some((Term::Atom(name), name_meta, args)) if list(args).is_some() => (
+            name.clone(),
+            name_meta,
+            list(args).unwrap_or_default().to_vec(),
+        ),
+        _ => return error(format!("invalid_def {kind}")),
+    };
+    if get(name_meta, "keep").is_some()
+        || get(name_meta, "generated").is_some()
+        || get(name_meta, "context").is_some()
+    {
+        return unsupported("a definition a macro quoted");
+    }
+    if args
+        .iter()
+        .any(|arg| triple(arg).is_some_and(|(n, _, _)| atom(n) == Some("\\\\")))
+    {
+        return unsupported("default arguments");
+    }
+    let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
+    if let Some(column) = get(name_meta, "column") {
+        def_meta.push(Term::tuple(vec![Term::atom("column"), column.clone()]));
+    }
+    let def_meta = Term::list(def_meta);
+    let arity = args.len();
+    let mut fun_env = e.clone();
+    fun_env.function = Some((name.clone(), arity));
+    let clauses = match body {
+        None => {
+            if !guards.is_empty() {
+                return error("invalid_function_head guards");
+            }
+            Vec::new()
+        }
+        Some(body) => match list(body) {
+            Some([Term::Tuple(pair)]) if pair.len() == 2 && atom(&pair[0]) == Some("do") => {
+                vec![def(&def_meta, &args, &guards, &pair[1], ExState::new(), fun_env)?]
+            }
+            Some(options)
+                if options
+                    .iter()
+                    .any(|option| matches!(option, Term::Tuple(pair) if pair.len() == 2 && atom(&pair[0]) == Some("do"))) =>
+            {
+                return unsupported("a function body with rescue, catch, after or else");
+            }
+            _ => return error(format!("missing_option {kind} do")),
+        },
+    };
+    match definitions.get_mut(&(name.clone(), arity)) {
+        Some(stored) => {
+            if stored.kind != kind {
+                return error(format!("invalid_kind {name}/{arity}"));
+            }
+            stored.clauses.extend(clauses);
+        }
+        None => {
+            definitions.insert(
+                (name, arity),
+                Definition {
+                    kind: kind.to_owned(),
+                    meta: def_meta,
+                    clauses,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The `{:elixir_v1, info, specs}` payload `elixir_module:compile/7` builds
+/// and `elixir_erl` writes, for a module without attributes or types.
+fn payload(
+    meta: &Term,
+    module: &str,
+    file: &str,
+    definitions: BTreeMap<(String, usize), Definition>,
+) -> Expanded<Term> {
+    if file.starts_with('/') {
+        return unsupported(
+            "an absolute file path, which relative_file makes relative to the working directory",
+        );
+    }
+    // `elixir_def:fetch_definitions/2` sorts the definitions and collects
+    // them in reverse. The map orders names by their bytes, as Erlang
+    // orders atoms.
+    let mut entries = Vec::with_capacity(definitions.len());
+    for ((name, arity), definition) in definitions.iter().rev() {
+        if definition.clauses.is_empty() {
+            return error(format!("function_head {name}/{arity}"));
+        }
+        entries.push(Term::tuple(vec![
+            Term::tuple(vec![Term::atom(name), Term::int(*arity as i64)]),
+            Term::atom(&definition.kind),
+            definition.meta.clone(),
+            Term::list(definition.clauses.clone()),
+        ]));
+    }
+    let unreachable = unreachable(definitions.iter().map(|((name, arity), definition)| {
+        (
+            name.as_str(),
+            *arity,
+            definition.kind.as_str(),
+            definition.clauses.as_slice(),
+        )
+    }));
+    let unreachable = unreachable
+        .into_iter()
+        .map(|(name, arity)| Term::tuple(vec![Term::atom(&name), Term::int(arity as i64)]))
+        .collect();
+    let nil = Term::atom("nil");
+    let empty = || Term::list(vec![]);
+    let info = Term::Map(vec![
+        (Term::atom("after_verify"), empty()),
+        (Term::atom("anno"), annotation(meta)?),
+        (Term::atom("attributes"), empty()),
+        (Term::atom("compile_opts"), empty()),
+        (Term::atom("defines_behaviour"), Term::atom("false")),
+        (Term::atom("definitions"), Term::list(entries)),
+        (Term::atom("deprecated"), empty()),
+        (Term::atom("file"), Term::binary(file)),
+        (Term::atom("impls"), empty()),
+        (Term::atom("module"), Term::atom(module)),
+        (Term::atom("relative_file"), Term::binary(file)),
+        (Term::atom("struct"), nil),
+        (Term::atom("unreachable"), Term::list(unreachable)),
+    ]);
+    Ok(Term::tuple(vec![Term::atom("elixir_v1"), info, empty()]))
+}
+
+/// `elixir_erl:get_ann/1`: the line, or the line and column, the last of
+/// each in the metadata.
+fn annotation(meta: &Term) -> Expanded<Term> {
+    let (mut line, mut column) = (Term::int(0), None);
+    for item in list(meta).unwrap_or_default() {
+        match item {
+            Term::Tuple(pair) if pair.len() == 2 => match (atom(&pair[0]), &pair[1]) {
+                (Some("generated"), value) if atom(value) == Some("true") => {
+                    return unsupported("a generated module");
+                }
+                (Some("line"), value @ Term::Integer(_)) => line = value.clone(),
+                (Some("column"), value @ Term::Integer(_)) => column = Some(value.clone()),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    Ok(match column {
+        Some(column) => Term::tuple(vec![line, column]),
+        None => line,
+    })
+}

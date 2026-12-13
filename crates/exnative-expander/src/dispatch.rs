@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_dispatch.erl and lib/elixir/src/elixir_aliases.erl.
+
+//! Where a call goes: a local call to an imported function or macro or to
+//! a function of the module, a remote call to a function or to a required
+//! module's macro; and what an alias names.
+
+use exnative_syntax::term::Term;
+
+use crate::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS, contains, required_macros};
+use crate::meta::{atom, get, is_true, list};
+use crate::rewrite::inline;
+use crate::state::Env;
+use crate::{Expanded, unsupported};
+
+/// Where a local call `name(args)` goes.
+#[derive(Debug, PartialEq)]
+pub enum Import {
+    /// To a function of another module, as a remote call.
+    Function { receiver: String, name: String },
+    /// To a function of the module being defined.
+    Local,
+}
+
+/// `elixir_dispatch:dispatch_import/6`, without the expansion it calls
+/// back: a call to an imported macro is not supported yet.
+pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expanded<Import> {
+    if is_import(meta, arity) {
+        return unsupported("a call quoted with its imports");
+    }
+    let function = contains(KERNEL_FUNCTIONS, name, arity);
+    let macro_ = contains(KERNEL_MACROS, name, arity);
+    // Reading the module's own macros (`elixir_def:local_for/5`) needs
+    // definitions of macros, which are not supported; none exist.
+    if macro_ {
+        return unsupported(format!("a call to the macro Kernel.{name}/{arity}"));
+    }
+    if function {
+        return Ok(match inline("Elixir.Kernel", name, arity) {
+            Some((module, function)) => Import::Function {
+                receiver: module.to_owned(),
+                name: function.to_owned(),
+            },
+            None => Import::Function {
+                receiver: "Elixir.Kernel".to_owned(),
+                name: name.to_owned(),
+            },
+        });
+    }
+    let _ = e;
+    Ok(Import::Local)
+}
+
+/// `is_import/2`: a call a macro quoted with the imports it saw, which
+/// names its receiver in `imports` and `context` metadata.
+fn is_import(meta: &Term, arity: usize) -> bool {
+    get(meta, "context").is_some()
+        && get(meta, "imports")
+            .and_then(list)
+            .is_some_and(|imports| !imports.is_empty() && imports_arity(imports, arity))
+}
+
+fn imports_arity(imports: &[Term], arity: usize) -> bool {
+    imports.iter().any(|import| match import {
+        Term::Tuple(pair) if pair.len() == 2 => pair[0] == Term::int(arity as i64),
+        _ => false,
+    })
+}
+
+/// `elixir_dispatch:dispatch_require/7` for an atom receiver, without the
+/// expansion it calls back: the module and function a remote call goes to.
+/// A call to a macro of a required module is not supported yet.
+pub fn dispatch_require(
+    meta: &Term,
+    receiver: &str,
+    name: &str,
+    arity: usize,
+    e: &Env,
+) -> Expanded<(String, String)> {
+    if let Some((module, function)) = inline(receiver, name, arity) {
+        return Ok((module.to_owned(), function.to_owned()));
+    }
+    let required = e.module.as_deref() == Some(receiver)
+        || is_true(meta, "required")
+        || e.requires
+            .binary_search_by(|module| module.as_str().cmp(receiver))
+            .is_ok();
+    // `is_macro/4` asks a required module for its macros: Kernel's and
+    // Application's are known, and the module being defined has none
+    // loaded yet. Other modules are not required until `require` is
+    // supported.
+    if required && required_macros(receiver).is_some_and(|macros| contains(macros, name, arity)) {
+        return unsupported(format!(
+            "a call to the macro {}.{name}/{arity}",
+            inspect_module(receiver)
+        ));
+    }
+    Ok((receiver.to_owned(), name.to_owned()))
+}
+
+/// What `elixir_aliases:expand_or_concat/4` makes of an alias.
+#[derive(Debug, PartialEq)]
+pub enum Alias {
+    /// The module it names.
+    Module(String),
+    /// An alias whose head is not an atom, such as `__MODULE__.Child`: the
+    /// head to expand and the parts to append.
+    Concat(Term, Vec<Term>),
+}
+
+/// `elixir_aliases:expand_or_concat/4` in an environment without aliases
+/// of its own (no `alias` is supported yet).
+pub fn expand_or_concat(meta: &Term, parts: &[Term]) -> Expanded<Alias> {
+    let Some(head) = parts.first() else {
+        return unsupported("an empty alias");
+    };
+    match atom(head) {
+        None => Ok(Alias::Concat(head.clone(), parts[1..].to_vec())),
+        Some("Elixir") => concat(parts).map(Alias::Module),
+        Some(_) => match get(meta, "alias") {
+            // `alias: false` looks the alias up in the aliases a macro
+            // defined, which are as empty as the module's.
+            Some(Term::Atom(name)) if name != "false" => Ok(Alias::Module(name.clone())),
+            Some(Term::Atom(_)) | None => concat(parts).map(Alias::Module),
+            Some(_) => unsupported("an alias whose alias metadata is not an atom"),
+        },
+    }
+}
+
+/// `elixir_aliases:concat/1`: the module of joined parts, each an atom or a
+/// binary, `nil` skipped.
+pub fn concat(parts: &[Term]) -> Expanded<String> {
+    let text = |part: &Term| -> Option<String> {
+        match part {
+            Term::Atom(name) => Some(name.clone()),
+            Term::Binary(bytes) => String::from_utf8(bytes.clone()).ok(),
+            _ => None,
+        }
+    };
+    let mut iter = parts.iter().peekable();
+    let mut acc = match iter.peek().and_then(|first| {
+        if matches!(first, Term::Atom(name) if name == "nil") {
+            None
+        } else {
+            text(first)
+        }
+    }) {
+        Some(first) if first.starts_with("Elixir.") || first == "Elixir" => {
+            iter.next();
+            first
+        }
+        _ => "Elixir".to_owned(),
+    };
+    for part in iter {
+        if matches!(part, Term::Atom(name) if name == "nil") {
+            continue;
+        }
+        let Some(part) = text(part) else {
+            return unsupported("an alias of something other than atoms and binaries");
+        };
+        let partial = part
+            .strip_prefix("Elixir.")
+            .or_else(|| part.strip_prefix('.'))
+            .unwrap_or(&part);
+        acc.push('.');
+        acc.push_str(partial);
+    }
+    Ok(acc)
+}
+
+/// A module as Elixir writes it, without `Elixir.`.
+pub fn inspect_module(module: &str) -> &str {
+    module.strip_prefix("Elixir.").unwrap_or(module)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env() -> Env {
+        let mut e = Env::new("x.ex");
+        e.module = Some("Elixir.M".to_owned());
+        e.function = Some(("f".to_owned(), 0));
+        e
+    }
+
+    #[test]
+    fn imports_go_to_kernel_or_to_erlang() {
+        let meta = Term::list(vec![]);
+        assert_eq!(
+            dispatch_import(&meta, "+", 2, &env()),
+            Ok(Import::Function {
+                receiver: "erlang".into(),
+                name: "+".into()
+            })
+        );
+        assert_eq!(
+            dispatch_import(&meta, "elem", 2, &env()),
+            Ok(Import::Function {
+                receiver: "Elixir.Kernel".into(),
+                name: "elem".into()
+            })
+        );
+        assert_eq!(
+            dispatch_import(&meta, "helper", 1, &env()),
+            Ok(Import::Local)
+        );
+        assert!(dispatch_import(&meta, "if", 2, &env()).is_err());
+    }
+
+    #[test]
+    fn remote_calls_to_required_macros_are_not_supported_yet() {
+        let meta = Term::list(vec![]);
+        assert_eq!(
+            dispatch_require(&meta, "Elixir.Integer", "to_string", 1, &env()),
+            Ok(("erlang".into(), "integer_to_binary".into()))
+        );
+        assert_eq!(
+            dispatch_require(&meta, "Elixir.IO", "puts", 1, &env()),
+            Ok(("Elixir.IO".into(), "puts".into()))
+        );
+        assert!(dispatch_require(&meta, "Elixir.Kernel", "if", 2, &env()).is_err());
+        // Integer is not required, so its macro is called as a function.
+        assert!(dispatch_require(&meta, "Elixir.Integer", "is_even", 1, &env()).is_ok());
+    }
+
+    #[test]
+    fn concatenates_aliases_as_elixir_does() {
+        let atom = Term::atom;
+        assert_eq!(concat(&[atom("IO")]), Ok("Elixir.IO".into()));
+        assert_eq!(
+            concat(&[atom("Elixir.A"), atom("B")]),
+            Ok("Elixir.A.B".into())
+        );
+        assert_eq!(concat(&[atom("Elixir"), atom("C")]), Ok("Elixir.C".into()));
+        assert_eq!(concat(&[atom("nil"), atom("D")]), Ok("Elixir.D".into()));
+        assert_eq!(
+            concat(&[atom("A"), Term::binary(".B")]),
+            Ok("Elixir.A.B".into())
+        );
+    }
+}

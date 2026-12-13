@@ -1,0 +1,17 @@
+[package]
+name = "exnative-expander"
+version = "0.1.0"
+edition = "2024"
+description = "ExNative's own Elixir macro expander, checked against pinned Elixir's expansion"
+license = "MIT"
+publish = false
+
+# The programs its checks run are in crates/exnative-expander-tools, as the
+# parser's are in crates/exnative-syntax-tools.
+autobins = false
+
+[dependencies]
+exnative-syntax = { path = "../exnative-syntax" }
+
+# A workspace of its own, like the parser's (see the root Cargo.toml).
+[workspace]

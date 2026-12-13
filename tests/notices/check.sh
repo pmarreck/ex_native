@@ -6,8 +6,9 @@
 # Usage: check.sh SOURCE ELIXIR_SRC OTP_SRC
 # SOURCE holds tests/notices/adapted.txt and the sources it scans: the Rust
 # of crates/exnative-syntax/src, crates/exnative-syntax-tools/src (the
-# programs that check the parser) and crates/exnative-lalr/src, and the Elixir
-# scripts of frontend; ELIXIR_SRC and OTP_SRC are the pinned upstream source
+# programs that check the parser), crates/exnative-lalr/src,
+# crates/exnative-expander/src and crates/exnative-expander-tools/src, and
+# the Elixir scripts of frontend; ELIXIR_SRC and OTP_SRC are the pinned upstream source
 # trees. Notice lines are // comments in Rust and # comments in Elixir.
 #
 # It fails when
@@ -37,7 +38,8 @@
 set -euo pipefail
 src=$1 elixir=$2 otp=$3
 manifest=$src/tests/notices/adapted.txt
-scanned=("$src/crates/exnative-syntax/src" "$src/crates/exnative-syntax-tools/src" "$src/crates/exnative-lalr/src")
+scanned=("$src/crates/exnative-syntax/src" "$src/crates/exnative-syntax-tools/src" "$src/crates/exnative-lalr/src"
+    "$src/crates/exnative-expander/src" "$src/crates/exnative-expander-tools/src")
 scripts=$src/frontend
 grammar=lib/elixir/src/elixir_parser.yrl
 yecc=lib/parsetools/src/yecc.erl

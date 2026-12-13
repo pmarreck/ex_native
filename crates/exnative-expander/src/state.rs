@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir.hrl (the elixir_ex record) and
+// lib/elixir/src/elixir_env.erl.
+
+//! The two states expansion threads through every form, as Elixir's does:
+//! the expansion state (Elixir's `#elixir_ex{}` record), which holds the
+//! variables and their versions, and the environment (`Macro.Env`), which
+//! holds the module, the function and the context.
+
+use std::collections::BTreeMap;
+
+/// A variable: its name and its context (`meta::var_context`).
+pub type Var = (String, String);
+
+/// Variables and the version each was last given.
+pub type Vars = BTreeMap<Var, i64>;
+
+/// What a match may read: Elixir's `prematch` field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Prematch {
+    /// Outside a match.
+    None,
+    /// Inside the argument of a pin, `^`.
+    Pin,
+    /// Inside a match: the variables defined before it and the version
+    /// counter as it began. A variable whose version is lower is defined
+    /// again by the match rather than matched against. The cycles Elixir
+    /// also keeps here only serve its errors for recursive matches.
+    Match { read: Vars, version: i64 },
+}
+
+/// Elixir's `#elixir_ex{}`: the expansion state.
+#[derive(Clone, Debug)]
+pub struct ExState {
+    pub prematch: Prematch,
+    /// Every variable defined so far, with its current version.
+    pub read: Vars,
+    /// The variables made available but not yet readable, or `None` for
+    /// Elixir's `false`: within a call's arguments, or a pattern's `=`.
+    pub write: Option<Vars>,
+    /// The next version to give a variable or a case-like construct.
+    pub version: i64,
+}
+
+impl ExState {
+    /// `elixir_env:env_to_ex/1` for an environment without variables.
+    pub fn new() -> Self {
+        Self {
+            prematch: Prematch::None,
+            read: Vars::new(),
+            write: None,
+            version: 0,
+        }
+    }
+
+    /// `elixir_env:reset_read/2`: this state's writes with `before`'s reads.
+    pub fn reset_read(mut self, before: &ExState) -> Self {
+        self.read = before.read.clone();
+        self
+    }
+
+    /// `elixir_env:prepare_write/2`: outside a match or guard, the reads
+    /// become the writes, so that what a call's arguments define is kept.
+    pub fn prepare_write(self, e: &Env) -> Self {
+        match e.context {
+            Context::None => self.prepare_write_always(),
+            _ => self,
+        }
+    }
+
+    /// `elixir_env:prepare_write/1`.
+    pub fn prepare_write_always(mut self) -> Self {
+        self.write = Some(self.read.clone());
+        self
+    }
+
+    /// `elixir_env:close_write/2`: the writes become readable, and merge
+    /// into the writes of `upper`, if it has any.
+    pub fn close_write(mut self, upper: &ExState) -> Self {
+        let written = self.write.take().unwrap_or_default();
+        self.write = upper
+            .write
+            .as_ref()
+            .map(|upper_write| merge_vars(upper_write.clone(), &written));
+        self.read = written;
+        self
+    }
+}
+
+impl Default for ExState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `elixir_env:merge_vars/2`: every variable at the higher of its versions.
+pub fn merge_vars(mut into: Vars, other: &Vars) -> Vars {
+    for (var, &version) in other {
+        let entry = into.entry(var.clone()).or_insert(version);
+        if *entry < version {
+            *entry = version;
+        }
+    }
+    into
+}
+
+/// Where an expression is: Elixir's `context` field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Context {
+    None,
+    Match,
+    Guard,
+}
+
+/// The parts of `Macro.Env` that expansion reads so far.
+#[derive(Clone, Debug)]
+pub struct Env {
+    /// The module being defined, as its atom's text.
+    pub module: Option<String>,
+    pub file: String,
+    pub line: i64,
+    /// The function being defined, as a name and an arity.
+    pub function: Option<(String, usize)>,
+    pub context: Context,
+    /// The modules required, sorted: Elixir's default, Application and
+    /// Kernel, until a `require` is supported.
+    pub requires: Vec<String>,
+}
+
+impl Env {
+    /// `elixir_env:new/0`, at line 1 of `file`.
+    pub fn new(file: &str) -> Self {
+        Self {
+            module: None,
+            file: file.to_owned(),
+            line: 1,
+            function: None,
+            context: Context::None,
+            requires: vec!["Elixir.Application".to_owned(), "Elixir.Kernel".to_owned()],
+        }
+    }
+
+    pub fn with_context(mut self, context: Context) -> Self {
+        self.context = context;
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn var(name: &str) -> Var {
+        (name.to_owned(), "nil".to_owned())
+    }
+
+    #[test]
+    fn closing_writes_makes_them_readable_and_merges_them_upward() {
+        let mut upper = ExState::new();
+        upper.write = Some(Vars::from([(var("a"), 0)]));
+        let mut inner = ExState::new();
+        inner.write = Some(Vars::from([(var("a"), 2), (var("b"), 1)]));
+        let closed = inner.close_write(&upper);
+        assert_eq!(closed.read, Vars::from([(var("a"), 2), (var("b"), 1)]));
+        assert_eq!(
+            closed.write,
+            Some(Vars::from([(var("a"), 2), (var("b"), 1)]))
+        );
+        let mut no_upper_write = ExState::new();
+        no_upper_write.write = Some(Vars::from([(var("c"), 3)]));
+        let closed = no_upper_write.close_write(&ExState::new());
+        assert_eq!(closed.write, None);
+        assert_eq!(closed.read, Vars::from([(var("c"), 3)]));
+    }
+
+    #[test]
+    fn merging_keeps_the_higher_version() {
+        let merged = merge_vars(
+            Vars::from([(var("a"), 4), (var("b"), 1)]),
+            &Vars::from([(var("a"), 2), (var("b"), 5)]),
+        );
+        assert_eq!(merged, Vars::from([(var("a"), 4), (var("b"), 5)]));
+    }
+}

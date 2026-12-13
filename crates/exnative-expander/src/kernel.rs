@@ -1,0 +1,274 @@
+//! What expansion needs to know of modules it does not compile: Kernel's
+//! functions and macros, which every module imports, Application's macros,
+//! which every module requires, and the special forms. Written from pinned
+//! Elixir's `__info__/1`; the expanderComparison check fails when they
+//! differ from it (`expander-compare --kernel-info`).
+
+pub const KERNEL_FUNCTIONS: &[(&str, usize)] = &[
+    ("!=", 2),
+    ("!==", 2),
+    ("*", 2),
+    ("**", 2),
+    ("+", 1),
+    ("+", 2),
+    ("++", 2),
+    ("-", 1),
+    ("-", 2),
+    ("--", 2),
+    ("/", 2),
+    ("<", 2),
+    ("<=", 2),
+    ("==", 2),
+    ("===", 2),
+    ("=~", 2),
+    (">", 2),
+    (">=", 2),
+    ("abs", 1),
+    ("apply", 2),
+    ("apply", 3),
+    ("binary_part", 3),
+    ("binary_slice", 2),
+    ("binary_slice", 3),
+    ("bit_size", 1),
+    ("byte_size", 1),
+    ("ceil", 1),
+    ("div", 2),
+    ("elem", 2),
+    ("exit", 1),
+    ("floor", 1),
+    ("function_exported?", 3),
+    ("get_and_update_in", 3),
+    ("get_in", 2),
+    ("hd", 1),
+    ("inspect", 1),
+    ("inspect", 2),
+    ("is_atom", 1),
+    ("is_binary", 1),
+    ("is_bitstring", 1),
+    ("is_boolean", 1),
+    ("is_float", 1),
+    ("is_function", 1),
+    ("is_function", 2),
+    ("is_integer", 1),
+    ("is_list", 1),
+    ("is_map", 1),
+    ("is_map_key", 2),
+    ("is_number", 1),
+    ("is_pid", 1),
+    ("is_port", 1),
+    ("is_reference", 1),
+    ("is_tuple", 1),
+    ("length", 1),
+    ("macro_exported?", 3),
+    ("make_ref", 0),
+    ("map_size", 1),
+    ("max", 2),
+    ("min", 2),
+    ("node", 0),
+    ("node", 1),
+    ("not", 1),
+    ("pop_in", 2),
+    ("put_elem", 3),
+    ("put_in", 3),
+    ("rem", 2),
+    ("round", 1),
+    ("self", 0),
+    ("send", 2),
+    ("spawn", 1),
+    ("spawn", 3),
+    ("spawn_link", 1),
+    ("spawn_link", 3),
+    ("spawn_monitor", 1),
+    ("spawn_monitor", 3),
+    ("struct", 1),
+    ("struct", 2),
+    ("struct!", 1),
+    ("struct!", 2),
+    ("throw", 1),
+    ("tl", 1),
+    ("to_timeout", 1),
+    ("trunc", 1),
+    ("tuple_size", 1),
+    ("update_in", 3),
+];
+
+pub const KERNEL_MACROS: &[(&str, usize)] = &[
+    ("!", 1),
+    ("&&", 2),
+    ("..", 0),
+    ("..", 2),
+    ("..//", 3),
+    ("<>", 2),
+    ("@", 1),
+    ("alias!", 1),
+    ("and", 2),
+    ("binding", 0),
+    ("binding", 1),
+    ("dbg", 0),
+    ("dbg", 1),
+    ("dbg", 2),
+    ("def", 1),
+    ("def", 2),
+    ("defdelegate", 2),
+    ("defexception", 1),
+    ("defguard", 1),
+    ("defguardp", 1),
+    ("defimpl", 2),
+    ("defimpl", 3),
+    ("defmacro", 1),
+    ("defmacro", 2),
+    ("defmacrop", 1),
+    ("defmacrop", 2),
+    ("defmodule", 2),
+    ("defoverridable", 1),
+    ("defp", 1),
+    ("defp", 2),
+    ("defprotocol", 2),
+    ("defstruct", 1),
+    ("destructure", 2),
+    ("get_and_update_in", 2),
+    ("get_in", 1),
+    ("if", 2),
+    ("in", 2),
+    ("is_exception", 1),
+    ("is_exception", 2),
+    ("is_nil", 1),
+    ("is_non_struct_map", 1),
+    ("is_struct", 1),
+    ("is_struct", 2),
+    ("match?", 2),
+    ("or", 2),
+    ("pop_in", 1),
+    ("put_in", 2),
+    ("raise", 1),
+    ("raise", 2),
+    ("reraise", 2),
+    ("reraise", 3),
+    ("sigil_C", 2),
+    ("sigil_D", 2),
+    ("sigil_N", 2),
+    ("sigil_R", 2),
+    ("sigil_S", 2),
+    ("sigil_T", 2),
+    ("sigil_U", 2),
+    ("sigil_W", 2),
+    ("sigil_c", 2),
+    ("sigil_r", 2),
+    ("sigil_s", 2),
+    ("sigil_w", 2),
+    ("tap", 2),
+    ("then", 2),
+    ("to_char_list", 1),
+    ("to_charlist", 1),
+    ("to_string", 1),
+    ("unless", 2),
+    ("update_in", 2),
+    ("use", 1),
+    ("use", 2),
+    ("var!", 1),
+    ("var!", 2),
+    ("|>", 2),
+    ("||", 2),
+];
+
+pub const APPLICATION_MACROS: &[(&str, usize)] = &[
+    ("__using__", 1),
+    ("compile_env", 2),
+    ("compile_env", 3),
+    ("compile_env!", 2),
+];
+
+pub const SPECIAL_FORMS: &[(&str, usize)] = &[
+    ("%", 2),
+    ("%{}", 1),
+    ("&", 1),
+    (".", 2),
+    ("::", 2),
+    ("<<>>", 1),
+    ("=", 2),
+    ("^", 1),
+    ("__CALLER__", 0),
+    ("__DIR__", 0),
+    ("__ENV__", 0),
+    ("__MODULE__", 0),
+    ("__STACKTRACE__", 0),
+    ("__aliases__", 1),
+    ("__block__", 1),
+    ("__cursor__", 1),
+    ("alias", 2),
+    ("case", 2),
+    ("cond", 1),
+    ("fn", 1),
+    ("for", 1),
+    ("import", 2),
+    ("quote", 2),
+    ("receive", 1),
+    ("require", 2),
+    ("super", 1),
+    ("try", 1),
+    ("unquote", 1),
+    ("unquote_splicing", 1),
+    ("with", 1),
+    ("{}", 1),
+];
+
+/// Whether `name/arity` is in a sorted table.
+pub fn contains(table: &[(&str, usize)], name: &str, arity: usize) -> bool {
+    table
+        .binary_search_by(|&(n, a)| (n.as_bytes(), a).cmp(&(name.as_bytes(), arity)))
+        .is_ok()
+}
+
+/// The macros of a module that every module requires, or `None` when it
+/// is not one of them.
+pub fn required_macros(module: &str) -> Option<&'static [(&'static str, usize)]> {
+    match module {
+        "Elixir.Kernel" => Some(KERNEL_MACROS),
+        "Elixir.Application" => Some(APPLICATION_MACROS),
+        _ => None,
+    }
+}
+
+/// The tables as `expander-compare --kernel-info` compares them with
+/// pinned Elixir's: one `TABLE NAME/ARITY` line for each entry.
+pub fn info_lines() -> Vec<String> {
+    let tables: [(&str, &[(&str, usize)]); 4] = [
+        ("kernel-function", KERNEL_FUNCTIONS),
+        ("kernel-macro", KERNEL_MACROS),
+        ("application-macro", APPLICATION_MACROS),
+        ("special-form", SPECIAL_FORMS),
+    ];
+    tables
+        .iter()
+        .flat_map(|(table, entries)| {
+            entries
+                .iter()
+                .map(move |(name, arity)| format!("{table} {name}/{arity}"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tables_are_sorted_for_binary_search() {
+        for table in [
+            KERNEL_FUNCTIONS,
+            KERNEL_MACROS,
+            APPLICATION_MACROS,
+            SPECIAL_FORMS,
+        ] {
+            assert!(
+                table
+                    .windows(2)
+                    .all(|pair| (pair[0].0.as_bytes(), pair[0].1)
+                        < (pair[1].0.as_bytes(), pair[1].1))
+            );
+        }
+        assert!(contains(KERNEL_FUNCTIONS, "+", 2));
+        assert!(contains(KERNEL_MACROS, "if", 2));
+        assert!(!contains(KERNEL_FUNCTIONS, "if", 2));
+    }
+}

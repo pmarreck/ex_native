@@ -8001,6 +8001,39 @@
           done
         '';
       };
+      # ExNative's own macro expander as its own workspace, with its tests
+      # and lints, and the program its check runs, from
+      # crates/exnative-expander-tools. Nothing the compiler is built from
+      # uses it yet: until it expands each module as Elixir does, the
+      # frontend keeps Elixir's expansion (docs/plan_context/native-expander.md).
+      expanderTools = pkgs.stdenv.mkDerivation {
+        pname = "exnative-expander";
+        version = "0.1.0";
+        src = pkgs.lib.fileset.toSource {
+          root = ./crates;
+          fileset = pkgs.lib.fileset.unions [
+            ./crates/exnative-syntax ./crates/exnative-expander ./crates/exnative-expander-tools
+          ];
+        };
+        nativeBuildInputs = [ rust ];
+        buildPhase = ''
+          export CARGO_HOME="$TMPDIR/cargo"
+          (cd exnative-expander-tools && cargo build --offline --frozen --release)
+        '';
+        doCheck = true;
+        # The parser's own tests and lints run in parserSyntax.
+        checkPhase = ''
+          for crate in exnative-expander exnative-expander-tools; do
+            (cd "$crate" &&
+              cargo fmt --check &&
+              cargo clippy --offline --frozen --all-targets -- -D warnings &&
+              cargo test --offline --frozen)
+          done
+        '';
+        installPhase = ''
+          install -Dm755 exnative-expander-tools/target/release/expander-compare "$out/bin/expander-compare"
+        '';
+      };
       # exn parse, the compiler's way to try the parser on a file, whose
       # --compare runs the compiler's pinned Elixir.
       parserExnParse = pkgs.runCommand "exnative-parser-exn-parse" {
@@ -8071,7 +8104,7 @@
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./tests/notices ./crates/exnative-syntax/src ./crates/exnative-syntax-tools/src
-            ./crates/exnative-lalr/src
+            ./crates/exnative-lalr/src ./crates/exnative-expander/src ./crates/exnative-expander-tools/src
             # The license texts the SPDX lines name.
             ./LICENSE ./LICENSES
             # The runtime files tests/notices/adapted.txt lists; one listed
@@ -8612,6 +8645,26 @@
           "$TMPDIR/moved/tests" "$TMPDIR/again" "$jobs" "''${projects[@]}"
         diff -r ${expanderRecordings} "$TMPDIR/again"
         elixir ${./tests/expander/oracle.exs} summary ${expanderRecordings} | tee "$out"
+      '';
+      # ExNative's expander against the oracle (crates/exnative-expander-tools):
+      # each module it expands is the payload Elixir recorded, the modules
+      # that match are exactly those tests/expander/matching.txt lists, and
+      # its tables are pinned Elixir's and OTP's: Kernel's functions and
+      # macros, Application's macros and the special forms, as __info__/1
+      # gives them (tests/expander/kernel-info.exs), the inline and rewrite
+      # rules of elixir_rewrite.erl, and the guard functions and operators of
+      # erl_internal.erl.
+      expanderComparison = pkgs.runCommand "exnative-expander-comparison" {
+        nativeBuildInputs = [ expanderTools elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        elixir ${./tests/expander/kernel-info.exs} > kernel-info.txt
+        expander-compare --recordings ${expanderRecordings} --tests ${parserAliasJoinPrograms} \
+          --matching ${./tests/expander/matching.txt} --kernel-info kernel-info.txt \
+          --rewrite-source ${elixir.src}/lib/elixir/src/elixir_rewrite.erl \
+          --erl-internal ${beam.erlang.src}/lib/stdlib/src/erl_internal.erl | tee "$out"
+        test "''${PIPESTATUS[0]}" = 0
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -9627,7 +9680,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations storedStdlib erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle upstreamNotices;
+        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

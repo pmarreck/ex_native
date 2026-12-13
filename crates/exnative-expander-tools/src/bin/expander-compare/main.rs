@@ -1,0 +1,405 @@
+//! The expander against the oracle (docs/plan_context/native-expander.md):
+//!
+//!   expander-compare --recordings DIR --tests DIR [--matching FILE]
+//!                    [--write-matching FILE] [--kernel-info FILE]
+//!                    [--rewrite-source FILE] [--erl-internal FILE]
+//!                    [--list-unsupported]
+//!
+//! For every program the recordings in DIR hold (DIR/programs.txt, and
+//! DIR/programs/NAME.etf for each, NAME its path with `/` as `_`), parses
+//! its source under --tests with ExNative's parser in the frontend's
+//! options, expands it with ExNative's expander, and compares each module's
+//! payload with the recorded one, maps in term order and definitions in
+//! the oracle's canonical clause order. A module the expander does not
+//! handle yet is unsupported, never compared; a program the frontend
+//! compiles as a script (top-level code beyond modules and directives, or
+//! a `.exn` file, whose entry annotations the frontend edits) is
+//! unsupported too.
+//!
+//! It fails when a recording cannot be read, when a module the expander
+//! expands differs from its recording, or is missing or extra, when the
+//! modules that match are not exactly those --matching lists (one
+//! `PROGRAM MODULE` line each, sorted), and when --kernel-info, a file of
+//! `TABLE NAME/ARITY` lines that pinned Elixir's `__info__/1` gives, is not
+//! the expander's own tables (crates/exnative-expander/src/kernel.rs), and
+//! when the rules of pinned Elixir's `elixir_rewrite.erl` given with
+//! --rewrite-source, or the guard functions and operators of pinned OTP's
+//! `erl_internal.erl` given with --erl-internal, are not the expander's
+//! (crates/exnative-expander/src/rewrite.rs).
+
+mod compare;
+mod tables;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use exnative_expander::{Stop, expand_file, kernel};
+use exnative_syntax::diff::elixir_like;
+use exnative_syntax::etf;
+use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
+use exnative_syntax::term::Term;
+
+use compare::{canonical, difference, normalize};
+
+struct Args {
+    recordings: PathBuf,
+    tests: PathBuf,
+    matching: Option<PathBuf>,
+    write_matching: Option<PathBuf>,
+    kernel_info: Option<PathBuf>,
+    rewrite_source: Option<PathBuf>,
+    erl_internal: Option<PathBuf>,
+    list_unsupported: bool,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = std::env::args().skip(1);
+    let (mut recordings, mut tests) = (None, None);
+    let (mut matching, mut write_matching, mut kernel_info) = (None, None, None);
+    let (mut rewrite_source, mut erl_internal) = (None, None);
+    let mut list_unsupported = false;
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .map(PathBuf::from)
+                .ok_or(format!("{arg} needs a value"))
+        };
+        match arg.as_str() {
+            "--recordings" => recordings = Some(value()?),
+            "--tests" => tests = Some(value()?),
+            "--matching" => matching = Some(value()?),
+            "--write-matching" => write_matching = Some(value()?),
+            "--kernel-info" => kernel_info = Some(value()?),
+            "--rewrite-source" => rewrite_source = Some(value()?),
+            "--erl-internal" => erl_internal = Some(value()?),
+            "--list-unsupported" => list_unsupported = true,
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(Args {
+        recordings: recordings.ok_or("--recordings is required")?,
+        tests: tests.ok_or("--tests is required")?,
+        matching,
+        write_matching,
+        kernel_info,
+        rewrite_source,
+        erl_internal,
+        list_unsupported,
+    })
+}
+
+/// The comparison's tally.
+#[derive(Default)]
+struct Tally {
+    matching: Vec<String>,
+    unsupported: BTreeMap<String, Vec<String>>,
+    failures: usize,
+    modules: usize,
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("expander-compare: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut tally = Tally::default();
+    if let Some(path) = &args.kernel_info {
+        check_kernel_info(path, &mut tally);
+    }
+    type Differences = fn(&str) -> Vec<String>;
+    let sources: [(&Option<PathBuf>, Differences); 2] = [
+        (&args.rewrite_source, tables::rewrite_differences),
+        (&args.erl_internal, tables::guard_differences),
+    ];
+    for (path, differences) in sources {
+        let Some(path) = path else { continue };
+        match std::fs::read_to_string(path) {
+            Ok(source) => {
+                for line in differences(&source) {
+                    println!("FAILED {}: {line}", path.display());
+                    tally.failures += 1;
+                }
+            }
+            Err(error) => {
+                println!("FAILED cannot read {}: {error}", path.display());
+                tally.failures += 1;
+            }
+        }
+    }
+    let list = match std::fs::read_to_string(args.recordings.join("programs.txt")) {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("expander-compare: cannot read the program list: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let programs: Vec<&str> = list.lines().filter(|line| !line.is_empty()).collect();
+    for program in &programs {
+        compare_program(&args, program, &mut tally);
+    }
+    tally.matching.sort();
+    check_matching(&args, &mut tally);
+    let unsupported: usize = tally.unsupported.values().map(Vec::len).sum();
+    println!(
+        "expander comparison: {} modules in {} programs: {} match, {unsupported} unsupported, {} failures",
+        tally.modules,
+        programs.len(),
+        tally.matching.len(),
+        tally.failures
+    );
+    let mut reasons: Vec<(&String, &Vec<String>)> = tally.unsupported.iter().collect();
+    reasons.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(b.0)));
+    for (reason, modules) in reasons {
+        println!("  unsupported, {} modules: {reason}", modules.len());
+        if args.list_unsupported {
+            for module in modules {
+                println!("    {module}");
+            }
+        }
+    }
+    if tally.failures == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn check_kernel_info(path: &Path, tally: &mut Tally) {
+    let expected = match std::fs::read_to_string(path) {
+        Ok(text) => text.lines().map(str::to_owned).collect::<Vec<_>>(),
+        Err(error) => {
+            println!(
+                "FAILED kernel info: cannot read {}: {error}",
+                path.display()
+            );
+            tally.failures += 1;
+            return;
+        }
+    };
+    let actual = kernel::info_lines();
+    if expected != actual {
+        for line in expected.iter().filter(|line| !actual.contains(line)) {
+            println!("FAILED kernel info: pinned Elixir has {line}, the expander's tables do not");
+        }
+        for line in actual.iter().filter(|line| !expected.contains(line)) {
+            println!(
+                "FAILED kernel info: the expander's tables have {line}, pinned Elixir does not"
+            );
+        }
+        if expected.len() == actual.len() {
+            println!("FAILED kernel info: the expander's tables are not in pinned Elixir's order");
+        }
+        tally.failures += 1;
+    }
+}
+
+fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
+    let recording_path = args
+        .recordings
+        .join("programs")
+        .join(format!("{}.etf", program.replace('/', "_")));
+    let recorded = match read_recording(&recording_path) {
+        Ok(recorded) => recorded,
+        Err(message) => {
+            println!("FAILED {program}: {message}");
+            tally.failures += 1;
+            return;
+        }
+    };
+    tally.modules += recorded.len();
+    let unsupported_all = |reason: String, tally: &mut Tally| {
+        for (module, _) in &recorded {
+            tally
+                .unsupported
+                .entry(reason.clone())
+                .or_default()
+                .push(format!("{program} {module}"));
+        }
+    };
+    let source = match std::fs::read_to_string(args.tests.join(program)) {
+        Ok(source) => source,
+        Err(error) => {
+            println!("FAILED {program}: cannot read its source: {error}");
+            tally.failures += 1;
+            return;
+        }
+    };
+    let options = Options {
+        columns: true,
+        token_metadata: true,
+    };
+    let quoted = match string_to_quoted(&source, program, options) {
+        Ok(quoted) => quoted,
+        Err(ParseError::Unsupported(reason)) => {
+            return unsupported_all(format!("the parser: {reason}"), tally);
+        }
+        Err(ParseError::Syntax(error)) => {
+            println!("FAILED {program}: the parser rejects a program Elixir compiled: {error:?}");
+            tally.failures += 1;
+            return;
+        }
+    };
+    if program.ends_with(".exn") {
+        return unsupported_all(
+            "a .exn program, whose entry annotations the frontend edits".into(),
+            tally,
+        );
+    }
+    if is_script(&quoted) {
+        return unsupported_all(
+            "a script, which the frontend wraps in a module".into(),
+            tally,
+        );
+    }
+    let expanded = match expand_file(&quoted, program) {
+        Ok(expanded) => expanded,
+        Err(Stop::Unsupported(reason)) => return unsupported_all(reason, tally),
+        Err(Stop::Error(reason)) => {
+            println!("FAILED {program}: the expander rejects a program Elixir compiled: {reason}");
+            tally.failures += 1;
+            return;
+        }
+    };
+    let mut ours: BTreeMap<String, Result<Term, Stop>> = expanded
+        .into_iter()
+        .map(|module| (module.name, module.payload))
+        .collect();
+    for (module, payload) in &recorded {
+        let label = format!("{program} {module}");
+        match ours.remove(module) {
+            None => {
+                println!("FAILED {label}: recorded, but the expander defines no such module");
+                tally.failures += 1;
+            }
+            Some(Err(Stop::Unsupported(reason))) => {
+                tally.unsupported.entry(reason).or_default().push(label)
+            }
+            Some(Err(Stop::Error(reason))) => {
+                println!("FAILED {label}: the expander rejects it: {reason}");
+                tally.failures += 1;
+            }
+            Some(Ok(ours)) => {
+                let ours = normalize(canonical(ours));
+                match difference(payload, &ours) {
+                    None => tally.matching.push(label),
+                    Some((path, expected, actual)) => {
+                        println!(
+                            "FAILED {label}: differs at {path}: Elixir {}, ours {}",
+                            elixir_like(&expected),
+                            elixir_like(&actual)
+                        );
+                        tally.failures += 1;
+                    }
+                }
+            }
+        }
+    }
+    for module in ours.keys() {
+        println!("FAILED {program} {module}: the expander defines a module Elixir did not record");
+        tally.failures += 1;
+    }
+}
+
+/// A recording: `[{module, payload}]`, each payload in normal form.
+fn read_recording(path: &Path) -> Result<Vec<(String, Term)>, String> {
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let term = etf::decode(&bytes)
+        .map_err(|error| format!("cannot decode {}: {error:?}", path.display()))?;
+    let Term::List { items, tail: None } = term else {
+        return Err(format!("{} does not hold a list", path.display()));
+    };
+    items
+        .into_iter()
+        .map(|item| match item {
+            Term::Tuple(mut pair) if pair.len() == 2 => {
+                let payload = pair.pop().map(normalize);
+                match (pair.pop(), payload) {
+                    (Some(Term::Atom(module)), Some(payload)) => Ok((module, payload)),
+                    _ => Err(format!(
+                        "{} holds an entry that is not {{module, payload}}",
+                        path.display()
+                    )),
+                }
+            }
+            _ => Err(format!(
+                "{} holds an entry that is not {{module, payload}}",
+                path.display()
+            )),
+        })
+        .collect()
+}
+
+/// Whether the frontend compiles the file as a script
+/// (`ExNative.Frontend.Capture`'s `split_script_entry/2`): a top-level
+/// form that neither declares a module nor is a lexical directive.
+fn is_script(quoted: &Term) -> bool {
+    let forms: Vec<&Term> = match quoted {
+        Term::Tuple(items) if items.len() == 3 && items[0] == Term::atom("__block__") => {
+            match &items[2] {
+                Term::List { items, tail: None } => items.iter().collect(),
+                _ => vec![quoted],
+            }
+        }
+        _ => vec![quoted],
+    };
+    forms.iter().any(|form| match form {
+        Term::Tuple(items) if items.len() == 3 => !matches!(
+            &items[0],
+            Term::Atom(name) if matches!(
+                name.as_str(),
+                "defmodule" | "defprotocol" | "defimpl" | "alias" | "import" | "require" | "use"
+            )
+        ),
+        _ => true,
+    })
+}
+
+/// The modules that match must be exactly those --matching lists; with
+/// --write-matching, writes them.
+fn check_matching(args: &Args, tally: &mut Tally) {
+    let lines = tally
+        .matching
+        .iter()
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    if let Some(path) = &args.write_matching
+        && let Err(error) = std::fs::write(path, &lines)
+    {
+        println!("FAILED cannot write {}: {error}", path.display());
+        tally.failures += 1;
+    }
+    let Some(path) = &args.matching else { return };
+    let listed = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            println!("FAILED cannot read {}: {error}", path.display());
+            tally.failures += 1;
+            return;
+        }
+    };
+    let listed: Vec<&str> = listed.lines().collect();
+    for line in &listed {
+        if !tally.matching.iter().any(|matching| matching == line) {
+            println!("REGRESSED {line}: listed as matching, no longer matches");
+            tally.failures += 1;
+        }
+    }
+    for line in &tally.matching {
+        if !listed.contains(&line.as_str()) {
+            println!(
+                "UNLISTED {line}: matches, but {} does not list it",
+                path.display()
+            );
+            tally.failures += 1;
+        }
+    }
+    if listed.windows(2).any(|pair| pair[0] >= pair[1]) {
+        println!("FAILED {} is not sorted without repeats", path.display());
+        tally.failures += 1;
+    }
+}
