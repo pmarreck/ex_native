@@ -37,6 +37,8 @@ pub mod meta;
 pub mod reachable;
 pub mod rewrite;
 pub mod scope;
+pub mod scripts;
+pub mod sha256;
 pub mod state;
 pub mod structs;
 pub mod structs_table;

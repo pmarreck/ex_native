@@ -330,6 +330,23 @@ its dependencies, which run Elixir at compile time.
    mutant that survived before.
    Elixir's wording of each error is not compared yet; positions and
    reasons are.
+   Scripts came next (`crates/exnative-expander/src/scripts.rs`), as the
+   frontend compiles them (`split_script_entry/2` in
+   frontend/capture.exs): a file whose top level holds code beyond module
+   declarations and lexical directives has its statements, directives
+   included, wrapped as the body of `__exnative_script__/0` in a module
+   named `ExNative.Script.S` and the uppercase hex SHA-256 of the file's
+   path, unless its one statement calls a function of a module it
+   declares, which then runs with no wrapper. The SHA-256 is the
+   expander's own (`crates/exnative-expander/src/sha256.rs`, FIPS 180-4),
+   checked by the standard's test vectors and by every script's
+   recording, whose module name Erlang's `crypto` computed; a mutated
+   round constant fails 78 comparisons. 349 of the 474 modules match and
+   none differs. A script with a directive at its top level still waits
+   for top-level directives, so the comparison cannot see the
+   directives in a wrapper's body; a unit test does. Two cases cover the
+   entry without a wrapper and a single call to a module the file does
+   not declare.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's warnings.

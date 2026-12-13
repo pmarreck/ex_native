@@ -13,10 +13,11 @@
 //! options, expands it with ExNative's expander, and compares each module's
 //! payload with the recorded one, maps in term order and definitions in
 //! the oracle's canonical clause order. A module the expander does not
-//! handle yet is unsupported, never compared; a program the frontend
-//! compiles as a script (top-level code beyond modules and directives, or
-//! a `.exn` file, whose entry annotations the frontend edits) is
-//! unsupported too.
+//! handle yet is unsupported, never compared. A script, whose top level
+//! holds code beyond modules and directives, expands as the frontend
+//! compiles it, its code wrapped in a module of its own
+//! (crates/exnative-expander/src/scripts.rs); a `.exn` file, whose entry
+//! annotations the frontend edits, is unsupported.
 //!
 //! It fails when a recording cannot be read, when a module the expander
 //! expands differs from its recording, or is missing or extra, when the
@@ -44,7 +45,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use exnative_expander::{Expansion, Stop, expand_file, kernel};
+use exnative_expander::{Expansion, Stop, expand_file, kernel, scripts};
 use exnative_syntax::diff::elixir_like;
 use exnative_syntax::etf;
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
@@ -281,13 +282,16 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
             tally,
         );
     }
-    if is_script(&quoted) {
-        return unsupported_all(
-            "a script, which the frontend wraps in a module".into(),
-            tally,
-        );
-    }
-    let expanded = match expand_file(&quoted, program) {
+    let compilation = match scripts::split_script_entry(&quoted, program) {
+        Ok((compilation, _entry)) => compilation,
+        Err(Stop::Unsupported(reason)) => return unsupported_all(reason, tally),
+        Err(stop) => {
+            println!("FAILED {program}: the script's wrapping stopped: {stop:?}");
+            tally.failures += 1;
+            return;
+        }
+    };
+    let expanded = match expand_file(&compilation, program) {
         Ok(Expansion::Modules(modules)) => modules,
         Ok(Expansion::Rejected(rejection)) => {
             println!(
@@ -371,31 +375,6 @@ fn read_recording(path: &Path) -> Result<Vec<(String, Term)>, String> {
             )),
         })
         .collect()
-}
-
-/// Whether the frontend compiles the file as a script
-/// (`ExNative.Frontend.Capture`'s `split_script_entry/2`): a top-level
-/// form that neither declares a module nor is a lexical directive.
-fn is_script(quoted: &Term) -> bool {
-    let forms: Vec<&Term> = match quoted {
-        Term::Tuple(items) if items.len() == 3 && items[0] == Term::atom("__block__") => {
-            match &items[2] {
-                Term::List { items, tail: None } => items.iter().collect(),
-                _ => vec![quoted],
-            }
-        }
-        _ => vec![quoted],
-    };
-    forms.iter().any(|form| match form {
-        Term::Tuple(items) if items.len() == 3 => !matches!(
-            &items[0],
-            Term::Atom(name) if matches!(
-                name.as_str(),
-                "defmodule" | "defprotocol" | "defimpl" | "alias" | "import" | "require" | "use"
-            )
-        ),
-        _ => true,
-    })
 }
 
 /// The modules that match must be exactly those --matching lists; with
