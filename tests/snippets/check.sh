@@ -31,7 +31,7 @@ compare_native() {
     local status=$1
     shift
     printf '%s\n' "$app" >>checked-applications || exit
-    run "$status" "$executable" "$@"
+    work_processes=${native_processes:-1} run "$status" "$executable" "$@"
     cmp -s "$stdout" beam.out || { diff -u beam.out "$stdout" >&2; die "stdout differs for $app"; }
 }
 
@@ -658,11 +658,20 @@ check "$golden"
 
 fixture parallel parallel NativeParallelMap.main
 test_env+=(EXN_WORKER_THREADS=2)
+# Its two worker threads take its 256 processes in an order that differs
+# from run to run, and so does how often they wake each other: one run of
+# 256 counted 3.45 to 5.43 million instructions in 600 runs, above 1.25
+# times its baseline in 1.5 to 2.2 runs in 100, while one worker counted
+# the same within 0.04%. Seven runs of each, whose median the row
+# takes, kept within 0.94 to 1.08 times the baseline in 85 groups
+# (docs/plan_context/work-budgets.md).
+native_processes=7
 for count in 1 50 256; do
     result=''
     for ((i=1; i<=count; i++)); do result+=$((i*i))$'\n'; done
     check "$result" "$count"
 done
+unset native_processes
 unset 'test_env[-1]'
 
 digits=3141592653589793238462643383279502884197169399375105

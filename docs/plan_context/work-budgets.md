@@ -190,7 +190,9 @@ that moved more, and why:
   agreed within 0.03%; the step now runs that way.
 - **Generated programs with two worker threads**, whose work stealing
   interleaves differently each run: up to 8% for programs of a few
-  million instructions.
+  million instructions, and far more for one with 256 processes, which
+  now gates on the median of seven runs (see Programs whose threads
+  interleave, below).
 - **A reference VM collecting two million binaries** (the tail check's
   `replace_state`): 5%.
 
@@ -447,6 +449,40 @@ with the larger binary heap measured: 70.81 billion instructions in the
 default configuration and 70.83 billion in the safe one, and 717
 million reductions in both, which the stored library had cut from 782
 million.
+
+## Programs whose threads interleave (2026-12-13)
+
+The snippets check runs its parallel map program, which spawns a process
+for each number it squares, with two worker threads (`EXN_WORKER_THREADS=2`)
+for 1, 50 and 256 numbers. Its row for 256 passed in every verification
+from 2026-12-10 to 12-13 but moved from -8% to +18.9% among them. Run 300
+times quietly and 300 times beside four busy loops, that program counted
+3.45 to 5.43 million instructions, a median of 3.94 million and a 99th
+percentile of 5.0 to 5.2 million: 9 runs of 600 were above 1.25 times
+the default configuration's baseline of 3.88 million and 13 above the
+safe one's of 3.83 million, so about one verification in 28, which runs
+both, would have failed for nothing. Load did not move the
+spread. With one worker thread the same program counted 3,284,146 to
+3,285,542 instructions in 100 runs: its own work is the same in every
+run, and the spread is how the two workers take the 256 processes and
+wake each other, which the timing of each run decides. The cases of 1
+and 50 numbers spread by 5 and 13%.
+
+One worker thread would make the count exact, but it runs another
+scheduler (a current-thread runtime), so the two workers' work would go
+unmeasured. Instead `run` takes `work_processes`, an odd count: it runs
+the command in that many processes, one after another, requires each to
+exit as wanted and print what the first printed, prints every count, and
+takes their median as the row, as the shared profiling guidance does for
+work that falls into modes. In the same 600 runs, the medians of 85
+groups of seven kept within 0.94 to 1.08 times the baseline, and those
+of 120 groups of five within 0.94 to 1.16. The program runs seven times
+for each of its three rows; the baselines, already near the medians,
+stay. A command run that way reports its instructions alone: a
+frontend's reductions do not vary like this and are not taken from a
+median. The work budget controls show that one outlier among three
+processes passes, a median over the bound fails, an even count, a
+process that prints other output and frontend work are refused.
 
 ## Updating a baseline
 

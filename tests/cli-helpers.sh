@@ -423,10 +423,20 @@ deadline_guard() {
 # does is recorded for check_work_budgets. The command's text names its rows
 # of tests/work-budgets.tsv, so a test that edits, adds, removes or reorders
 # a run must replace its check's rows too (that file's header says how).
+#
+# work_processes, an odd count, runs the command in that many processes, one
+# after another, for a command whose instructions depend on how its threads
+# interleave, such as a generated program with several worker threads: each
+# process must exit WANTED and print the same stdout and stderr as the first,
+# every count is printed, and the median is the command's row
+# (docs/plan_context/work-budgets.md).
 run() {
-    local wanted=$1 status=0 dump_dir report start backstop=${test_backstop:-$work_check_backstop}
-    local -a deadline_env=()
+    local wanted=$1 status dump_dir report start backstop=${test_backstop:-$work_check_backstop}
+    local processes=${work_processes:-1} process
+    local -a deadline_env=() reports=()
     shift
+    [[ $processes =~ ^[1-9][0-9]*$ ]] && ((processes % 2 == 1)) ||
+        die "work_processes must be an odd count of processes, not $processes"
     [[ -z ${test_timeout+set} ]] ||
         die 'test_timeout is retired: a command ends after test_idle_limit seconds without CPU or at test_backstop (docs/plan_context/work-budgets.md)'
     if [[ ${deadline_beam_dump:-0} == 1 ]]; then
@@ -438,22 +448,73 @@ run() {
         fi
     fi
     [[ -x $work_counter ]] || die "the instruction counter $work_counter is missing"
-    report=$(mktemp "$work/work-report.XXXXXXXX") || die 'could not create a work report'
-    start=$SECONDS
-    # The wrapper ends the command at its backstop itself. timeout is a
-    # last resort for a wrapper that hangs, ten minutes past the backstop:
-    # with its cgroup held at its memory limit, a wrapper that timeout
-    # signaled at the backstop, and killed ten seconds later, did not
-    # report a busy loop.
-    env -i "${test_env[@]}" "${deadline_env[@]}" EXN_WORK_REPORT="$report" \
-        timeout --foreground --kill-after=1m "$(deadline_guard "$backstop")" \
-        bash -c "$deadline_wrapper" deadline "${test_idle_limit:-60}" "$backstop" \
-        "$work_counter" "$report" "$@" >"$stdout" 2>"$stderr" || status=$?
-    if [[ $status != "$wanted" ]]; then
-        cat "$stdout" "$stderr" >&2
-        die "expected exit $wanted, got $status from $*"
+    for ((process = 1; process <= processes; process++)); do
+        report=$(mktemp "$work/work-report.XXXXXXXX") || die 'could not create a work report'
+        reports+=("$report")
+        status=0
+        start=$SECONDS
+        # The wrapper ends the command at its backstop itself. timeout is a
+        # last resort for a wrapper that hangs, ten minutes past the
+        # backstop: with its cgroup held at its memory limit, a wrapper that
+        # timeout signaled at the backstop, and killed ten seconds later, did
+        # not report a busy loop.
+        env -i "${test_env[@]}" "${deadline_env[@]}" EXN_WORK_REPORT="$report" \
+            timeout --foreground --kill-after=1m "$(deadline_guard "$backstop")" \
+            bash -c "$deadline_wrapper" deadline "${test_idle_limit:-60}" "$backstop" \
+            "$work_counter" "$report" "$@" >"$stdout" 2>"$stderr" || status=$?
+        if [[ $status != "$wanted" ]]; then
+            cat "$stdout" "$stderr" >&2
+            die "expected exit $wanted, got $status from $*"
+        fi
+        record_longest "$((SECONDS - start))" "$@"
+        if ((process == 1 && processes > 1)); then
+            cp "$stdout" "$work/first-process.stdout" && cp "$stderr" "$work/first-process.stderr" ||
+                die 'could not keep the first process output'
+        elif ((process > 1)); then
+            cmp -s "$stdout" "$work/first-process.stdout" && cmp -s "$stderr" "$work/first-process.stderr" || {
+                diff -u "$work/first-process.stdout" "$stdout" >&2
+                diff -u "$work/first-process.stderr" "$stderr" >&2
+                die "process $process of $processes printed other output than the first: $*"
+            }
+        fi
+    done
+    if ((processes == 1)); then
+        record_work "$report" "$@"
+    else
+        record_median_work "${reports[@]}" -- "$@"
     fi
-    record_longest "$((SECONDS - start))" "$@"
+}
+
+# Records the work of a command run in an odd number of processes
+# (work_processes), REPORT... -- COMMAND...: prints each process's
+# instructions, then records their median as the command's, so that how the
+# threads of one process interleaved does not decide its row. Such a command
+# reports only its instructions; none may have been stopped.
+record_median_work() {
+    local report kind value extra count median
+    local -a reports=() counts=()
+    while [[ $1 != -- ]]; do
+        reports+=("$1")
+        shift
+    done
+    shift
+    for report in "${reports[@]}"; do
+        ! grep -Fxq stopped "$report" || die "a process of a command run in several processes was stopped: $*"
+        count=''
+        while IFS=$'\t' read -r kind value extra; do
+            [[ $kind == instructions && $value =~ ^[0-9]+$ && -z $extra && -z $count ]] ||
+                die "a command run in several processes reports its instructions alone, once: $kind $value $extra"
+            count=$value
+        done < "$report"
+        [[ -n $count ]] || die "a process reported no instructions: $*"
+        counts+=("$count")
+    done
+    median=$(printf '%s\n' "${counts[@]}" | sort -n | sed -n "$(((${#counts[@]} + 1) / 2))p") ||
+        die 'could not take the median of the processes'
+    printf 'work of %s processes: instructions %s, median %s: %s\n' \
+        "${#counts[@]}" "${counts[*]}" "$median" "$(work_label "$@")" >&2
+    report=$(mktemp "$work/work-report.XXXXXXXX") || die 'could not create a work report'
+    printf 'instructions\t%s\n' "$median" > "$report" || die 'could not write the median work report'
     record_work "$report" "$@"
 }
 

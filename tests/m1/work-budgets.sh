@@ -21,12 +21,19 @@ cp "$helpers" "$copy/cli-helpers.sh" || exit
 script() { { printf '#!%s\n' "$BASH" && cat; } > "$1"; }
 script "$copy/count-work" <<'SH' || exit
 # Runs the command and reports FAKE_INSTRUCTIONS, 1000 unless a case adds it
-# to test_env.
+# to test_env. Given a list of counts and FAKE_RUNS, a file holding how many
+# runs came before, each run reports the next count of the list.
 report=$1
 shift
 "$@"
 status=$?
-printf 'instructions\t%s\n' "${FAKE_INSTRUCTIONS:-1000}" >> "$report" || exit 125
+read -ra counts <<< "${FAKE_INSTRUCTIONS:-1000}"
+runs=0
+if [[ -n ${FAKE_RUNS:-} ]]; then
+    [[ ! -s $FAKE_RUNS ]] || read -r runs < "$FAKE_RUNS" || exit 125
+    printf '%s\n' "$((runs + 1))" > "$FAKE_RUNS" || exit 125
+fi
+printf 'instructions\t%s\n' "${counts[runs]:?no count for run $runs}" >> "$report" || exit 125
 exit "$status"
 SH
 script "$work/bin/fake-compiler" <<'SH' || exit
@@ -139,6 +146,35 @@ case_check 'malformed report line' 1 'malformed work report line: frontend defau
     "test_env+=(\"FAKE_REPORT_LINE=frontend${tab}default${tab}60\"); run 0 fake-compiler"
 # A command that is stopped reports no instructions and has no row.
 case_check 'stopped command' 0 '' "test_idle_limit=2 run 124 sleep 30; $(report 100)"
+
+# A command run in an odd number of processes (work_processes) records the
+# median of their instructions, so one outlier does not decide its row,
+# and prints every count.
+table 'instructions 1000 - true'
+processes() { printf 'test_env+=("FAKE_INSTRUCTIONS=%s" "FAKE_RUNS=$work/runs"); work_processes=%s run 0 %s\n' "$1" "$2" "$3"; }
+case_check 'median of processes' 0 '' "$(processes '1000 9000 1100' 3 true)"
+grep -Fq 'work of 3 processes: instructions 1000 9000 1100, median 1100: true' "$work/case.err" ||
+    { cat "$work/case.err" >&2; die 'median of processes: the counts are not printed'; }
+case_check 'median over its bound' 1 'is 1300, over 1.25 times its baseline 1000' \
+    "$(processes '9000 1000 1300' 3 true)"
+refuse_unmatched 'median over its bound'
+case_check 'one process' 0 '' "$(processes 1250 1 true)"
+case_check 'even processes' 1 'work_processes must be an odd count of processes, not 2' \
+    "$(processes '1000 1000' 2 true)"
+# Every process must print what the first did; print-runs prints how many
+# runs came before it.
+script "$work/bin/print-runs" <<'SH' || exit
+[[ ! -s ${FAKE_RUNS:-} ]] || cat "$FAKE_RUNS"
+SH
+chmod u+x "$work/bin/print-runs" || exit
+table 'instructions 1000 - print-runs'
+case_check 'processes that differ' 1 'process 2 of 3 printed other output than the first' \
+    "$(processes '1000 1000 1000' 3 print-runs)"
+# Their only work is instructions: a compiler's reductions are not taken
+# from a median.
+table 'frontend 100 -' 'instructions 1000 -'
+case_check 'frontend work in processes' 1 'reports its instructions alone, once: frontend 100' \
+    'test_env+=(FAKE_FRONTEND=100); work_processes=3 run 0 fake-compiler'
 
 # A row's baseline belongs to its command: another command, or another kind
 # of work, in its place fails, and the printed rows keep none of its
