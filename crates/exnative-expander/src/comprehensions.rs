@@ -20,6 +20,7 @@ use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
 use crate::unused::{merge_and_check_unused_vars, reset_unused_vars};
+use crate::warnings::{Reason, file_warn};
 use crate::{Expanded, file_error, raise, unsupported, worded};
 
 /// `expand_for/4`: `for` with `args`, `returns` when its value is used.
@@ -61,7 +62,7 @@ pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env)
         let message = "for comprehensions must start with a generator";
         return file_error(meta, worded("for_generator_start", message.to_owned()));
     }
-    let (reduce, opts) = validate_options(meta, list(&opts).unwrap_or_default(), returns)?;
+    let (reduce, opts) = validate_options(meta, list(&opts).unwrap_or_default(), returns, &e)?;
     let (body, se, ee) = match (reduce, list(&body)) {
         (false, Some([first, ..])) if is_arrow(first) => {
             let message = "the do block was written using acc -> expr clauses but the :reduce option was not given";
@@ -199,7 +200,12 @@ fn is_reduce_clause(clause: &Term) -> bool {
 /// `validate_for_options/8`: whether it reduces, and its options as Elixir
 /// keeps them, `into: []` added when its value is used and nothing else
 /// says where it goes, and `uniq: true` dropped where its value is not.
-fn validate_options(meta: &Term, opts: &[Term], returns: bool) -> Expanded<(bool, Vec<Term>)> {
+fn validate_options(
+    meta: &Term,
+    opts: &[Term],
+    returns: bool,
+    e: &Env,
+) -> Expanded<(bool, Vec<Term>)> {
     let key = |item: &Term| match item {
         Term::Tuple(pair) if pair.len() == 2 => atom(&pair[0]).map(str::to_owned),
         _ => None,
@@ -245,6 +251,9 @@ fn validate_options(meta: &Term, opts: &[Term], returns: bool) -> Expanded<(bool
         kept.push(Term::tuple(vec![Term::atom("into"), Term::list(vec![])]));
     } else if !into && !reduce && !returns && uniq == Some(true) {
         // Elixir warns that uniq has no effect, and drops it.
+        let message =
+            "the :uniq option has no effect since the result of the for comprehension is not used";
+        file_warn(meta, e, Reason::ForWithUnusedUniq, message.to_owned());
         if let Some(at) = kept
             .iter()
             .position(|item| key(item).as_deref() == Some("uniq"))

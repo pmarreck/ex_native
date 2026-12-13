@@ -409,12 +409,17 @@ its dependencies, which run Elixir at compile time.
    32 keys and in hash order beyond, so a walk of more keys that warns
    more than once leaves the file's warnings unsupported, as does the
    span of a name that is not ASCII, whose end Elixir counts in grapheme
-   clusters. Of the 268 programs expanded whole, the 3 with warnings that
+   clusters. Three reasons followed that need no tracking: `:uniq` given
+   to a comprehension whose value is not used, a capture by arity whose
+   module is neither an atom nor a variable, and a `__struct__` key given
+   to a struct, which Elixir warns of with the file alone, outside any
+   function. Of the 268 programs expanded whole, the 6 with warnings that
    the expander emits all match (tests/expander/warned.txt), and none
-   warns otherwise; 6 have warnings it does not emit yet, the unused
-   aliases, imports and requires first. Nine mutants fail the check,
-   among them reads not marked, clauses not passing reads up, pins
-   ignored, overriding not noticed, and the walk reversed.
+   warns otherwise; 3 have warnings it does not emit yet, the unused
+   aliases, imports and requires. Twelve mutants fail the check, among
+   them reads not marked, clauses not passing reads up, pins ignored,
+   overriding not noticed, the walk reversed, and a struct key warned in
+   its function.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    the warnings of programs Elixir rejects; and warnings that Kernel's

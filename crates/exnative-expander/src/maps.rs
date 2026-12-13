@@ -17,6 +17,7 @@ use crate::meta::{atom, list, triple};
 use crate::quoted;
 use crate::state::{Context, Env, ExState};
 use crate::structs;
+use crate::warnings::{Reason, file_warn_in_file};
 use crate::{Expanded, file_error, function_error, unsupported, worded};
 
 /// `elixir_map:expand_map/4`.
@@ -85,7 +86,7 @@ pub fn expand_struct(meta: &Term, left: &Term, right: &Term, s: ExState, e: Env)
     let clean = Term::call(
         Term::atom("%{}"),
         map_meta.clone(),
-        Term::list(delete_struct_key(map_args)),
+        Term::list(delete_struct_key(meta, map_args, &e)),
     );
     let context = e.context;
     let (expanded, se, ee) = expand_args(&[left.clone(), clean], s, e)?;
@@ -170,27 +171,34 @@ fn build_struct(
 
 /// `delete_struct_key/3`: a `__struct__` key given to a struct is
 /// ignored, as Elixir warns.
-fn delete_struct_key(args: &[Term]) -> Vec<Term> {
+fn delete_struct_key(meta: &Term, args: &[Term], e: &Env) -> Vec<Term> {
     if let [update] = args
         && let Some((Term::Atom(bar), bar_meta, parts)) = triple(update)
         && bar == "|"
         && let Some([left, assocs]) = list(parts)
     {
-        let assocs = Term::list(delete_struct_key_assoc(list(assocs).unwrap_or_default()));
+        let assocs = Term::list(delete_struct_key_assoc(
+            meta,
+            list(assocs).unwrap_or_default(),
+            e,
+        ));
         return vec![Term::call(
             Term::atom("|"),
             bar_meta.clone(),
             Term::list(vec![left.clone(), assocs]),
         )];
     }
-    delete_struct_key_assoc(args)
+    delete_struct_key_assoc(meta, args, e)
 }
 
-/// `lists:keytake('__struct__', 1, Assocs)`: the first such pair removed.
-fn delete_struct_key_assoc(assocs: &[Term]) -> Vec<Term> {
+/// `delete_struct_key_assoc/3`, `lists:keytake('__struct__', 1, Assocs)`:
+/// the first such pair removed, warned of with the file alone.
+fn delete_struct_key_assoc(meta: &Term, assocs: &[Term], e: &Env) -> Vec<Term> {
     let is_struct_key = |term: &Term| matches!(term, Term::Tuple(items) if !items.is_empty() && items[0] == Term::atom("__struct__"));
     let mut assocs = assocs.to_vec();
     if let Some(index) = assocs.iter().position(is_struct_key) {
+        let message = "key :__struct__ is ignored when using structs".to_owned();
+        file_warn_in_file(meta, e, Reason::IgnoredStructKeyInStruct, message);
         assocs.remove(index);
     }
     assocs

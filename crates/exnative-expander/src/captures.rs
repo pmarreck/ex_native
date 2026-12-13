@@ -21,6 +21,7 @@ use crate::meta::{self, list, triple};
 use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
+use crate::warnings::{Reason, file_warn_worded};
 use crate::{Expanded, file_error, unsupported, worded};
 
 /// `elixir_expand:expand_fn_capture/4` with the clause of `expand/3` for
@@ -298,7 +299,24 @@ fn capture_require(expr: &Term, s: ExState, e: Env, args_type: ArgsType) -> Expa
         let call = Term::call(dot, require_meta.clone(), args.clone());
         return capture_expr(require_meta, &call, s, e, dict, args_type);
     }
-    let (left, se, ee) = expand(&escaped_left, s, e)?;
+    let (expanded_left, se, ee) = expand(&escaped_left, s, e)?;
+    // Elixir warns of a capture by arity whose module is neither an atom
+    // nor a variable, printing the module as written.
+    if args_type == ArgsType::Arity
+        && !matches!(expanded_left, Term::Atom(_))
+        && !matches!(
+            triple(&expanded_left),
+            Some((Term::Atom(_), _, Term::Atom(_)))
+        )
+    {
+        let message = quoted::to_string(left).map(|left| {
+            format!(
+                "expected the module in &module.fun/arity to expand to a variable or an atom, got: {left}\nYou can either compute the module name outside of & or convert it to a regular anonymous function."
+            )
+        });
+        file_warn_worded(require_meta, &ee, Reason::ComplexModuleCapture, message);
+    }
+    let left = expanded_left;
     if args_type != ArgsType::NonSequential {
         match &left {
             Term::Atom(receiver) => {

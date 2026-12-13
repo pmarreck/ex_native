@@ -57,6 +57,12 @@ reasons! {
     UnderscoredVarAccess => ("elixir_expand", "underscored_var_access"),
     /// A variable from before a match read unpinned in a segment's size.
     UnpinnedBitsizeVar => ("elixir_expand", "unpinned_bitsize_var"),
+    /// `:uniq` given to a comprehension whose value is not used.
+    ForWithUnusedUniq => ("elixir_expand", "for_with_unused_uniq"),
+    /// A capture by arity whose module is neither an atom nor a variable.
+    ComplexModuleCapture => ("elixir_fn", "complex_module_capture"),
+    /// A `__struct__` key given to a struct.
+    IgnoredStructKeyInStruct => ("elixir_map", "ignored_struct_key_in_struct"),
 }
 
 /// A warning as Elixir emits it.
@@ -119,6 +125,26 @@ pub(crate) fn file_warn(meta: &Term, e: &Env, reason: Reason, message: String) {
         message,
         site,
     });
+}
+
+/// `elixir_errors:file_warn/4` given the environment's file rather than
+/// the environment, as some of Elixir's callers do: no site.
+pub(crate) fn file_warn_in_file(meta: &Term, e: &Env, reason: Reason, message: String) {
+    let file_only = Env {
+        module: None,
+        function: None,
+        ..e.clone()
+    };
+    file_warn(meta, &file_only, reason, message);
+}
+
+/// A warning whose message the expander cannot word yet: the file's
+/// warnings are left uncompared rather than worded wrong.
+pub(crate) fn file_warn_worded(meta: &Term, e: &Env, reason: Reason, message: Option<String>) {
+    match message {
+        Some(message) => file_warn(meta, e, reason, message),
+        None => unsupported(e, "a warning whose message the expander cannot word yet"),
+    }
 }
 
 /// Marks the file's warnings as ones the expander may not order or place

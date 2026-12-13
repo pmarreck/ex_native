@@ -1,3 +1,6 @@
+expander/cases/captures.ex
+expander/cases/comprehensions.ex
 expander/cases/maps.ex
+expander/cases/structs.ex
 expander/cases/warnings-underscored.ex
 expander/cases/warnings-unused.ex
