@@ -8662,7 +8662,10 @@
       # rules of elixir_rewrite.erl, the guard functions and operators of
       # erl_internal.erl, and the fields and defaults of Elixir's structs,
       # crates/exnative-expander/src/structs_table.rs, which must be what
-      # tests/expander/structs.exs prints. The programs Elixir rejects
+      # tests/expander/structs.exs prints, and the functions and macros of
+      # Elixir's modules, crates/exnative-expander/src/modules_table.rs,
+      # which must be what tests/expander/modules.exs prints. The programs
+      # Elixir rejects
       # (tests/expander/rejects) it must reject with Elixir's errors, those
       # tests/expander/rejecting.txt lists, and every reason its source can
       # reject for needs a case or a line of
@@ -8679,6 +8682,12 @@
         if ! cmp -s structs_table.rs ${./crates/exnative-expander/src/structs_table.rs}; then
           diff -u ${./crates/exnative-expander/src/structs_table.rs} structs_table.rs >&2 || true
           echo "expander comparison: crates/exnative-expander/src/structs_table.rs is not what tests/expander/structs.exs prints" >&2
+          exit 1
+        fi
+        elixir ${./tests/expander/modules.exs} > modules_table.rs
+        if ! cmp -s modules_table.rs ${./crates/exnative-expander/src/modules_table.rs}; then
+          diff -u ${./crates/exnative-expander/src/modules_table.rs} modules_table.rs >&2 || true
+          echo "expander comparison: crates/exnative-expander/src/modules_table.rs is not what tests/expander/modules.exs prints" >&2
           exit 1
         fi
         expander-compare --recordings ${expanderRecordings} --tests ${expanderPrograms} \

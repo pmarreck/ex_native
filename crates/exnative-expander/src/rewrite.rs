@@ -113,9 +113,9 @@ pub fn guard(
 /// `cannot_invoke_or_maybe_require/3` and the call: how Elixir's messages
 /// begin for a remote call a match or a guard may not make. Whether the
 /// function is a macro Elixir asks the receiver; the expander knows the
-/// macros of Kernel, Bitwise and Application, of the modules the file
-/// compiled before, which have none, and that an Erlang module has none.
-/// `None` for another module of Elixir's.
+/// macros of Elixir's modules, of the modules the file compiled before,
+/// which have none, and that an Erlang module has none. `None` for
+/// another module, which may be a dependency's.
 fn cannot_invoke(receiver: &Term, right: &str, arity: usize, e: &Env) -> Option<String> {
     let printed = quoted::to_string(receiver)?;
     let is_macro = match receiver {

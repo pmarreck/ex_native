@@ -12,7 +12,7 @@
 
 use exnative_syntax::term::Term;
 
-use crate::kernel::{contains, required_macros};
+use crate::kernel::{contains, exports, required_macros};
 use crate::meta::{atom, get, is_true, list};
 use crate::quoted;
 use crate::rewrite::inline;
@@ -125,15 +125,17 @@ pub fn dispatch_require(
         || e.requires
             .binary_search_by(|module| module.as_str().cmp(receiver))
             .is_ok();
-    // `is_macro/4` asks a required module for its macros: Kernel's and
-    // Application's are known, the module being defined has none loaded
-    // yet, and a module of the file the expander expanded defines none.
+    // `is_macro/4` asks a required module for its macros: Elixir's
+    // modules' are known, the module being defined has none loaded yet,
+    // and a module of the file the expander expanded defines none.
     if required {
-        let known = required_macros(receiver).or_else(|| {
-            let expanded = e.module.as_deref() == Some(receiver)
-                || matches!(e.loaded.get(receiver), Some(Some(_)));
-            expanded.then_some(&[][..])
-        });
+        let known = required_macros(receiver)
+            .or_else(|| exports(receiver).map(|(_, macros)| macros))
+            .or_else(|| {
+                let expanded = e.module.as_deref() == Some(receiver)
+                    || matches!(e.loaded.get(receiver), Some(Some(_)));
+                expanded.then_some(&[][..])
+            });
         match known {
             Some(macros) if contains(macros, name, arity) => {
                 return unsupported(format!(

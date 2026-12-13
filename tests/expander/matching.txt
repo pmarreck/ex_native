@@ -8,6 +8,7 @@ expander/cases/comprehensions.ex Elixir.ExpanderCase.Comprehensions
 expander/cases/directives.ex Elixir.ExpanderDirectives
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Inner
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Other
+expander/cases/elixir-modules.ex Elixir.ExpanderElixirModules
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
 expander/cases/imports.ex Elixir.ExpanderImports
 expander/cases/imports.ex Elixir.ExpanderImportsExcept

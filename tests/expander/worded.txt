@@ -44,8 +44,13 @@ expander/rejects/invalid_expr_in_guard/anonymous-call.ex
 expander/rejects/invalid_expr_in_guard/match.ex
 expander/rejects/invalid_function_head/guard.ex
 expander/rejects/invalid_function_head/pattern.ex
+expander/rejects/invalid_guard/remote-call.ex
+expander/rejects/invalid_guard/required-function.ex
+expander/rejects/invalid_guard/unrequired-macro.ex
 expander/rejects/invalid_key_for_struct/pattern.ex
 expander/rejects/invalid_local_invocation/guard.ex
+expander/rejects/invalid_match/remote-call.ex
+expander/rejects/invalid_match/unrequired-macro.ex
 expander/rejects/invalid_option/except.ex
 expander/rejects/invalid_option/only.ex
 expander/rejects/invalid_pattern_in_match/case.ex

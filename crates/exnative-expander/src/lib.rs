@@ -37,6 +37,7 @@ pub mod imports;
 pub mod kernel;
 pub mod maps;
 pub mod meta;
+pub mod modules_table;
 pub mod quoted;
 pub mod reachable;
 pub mod rewrite;

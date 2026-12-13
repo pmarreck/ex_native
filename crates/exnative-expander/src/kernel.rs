@@ -3,7 +3,11 @@
 //! which every module requires, Bitwise's functions and macros, which a
 //! module may import, and the special forms. Written from pinned
 //! Elixir's `__info__/1`; the expanderComparison check fails when they
-//! differ from it (`expander-compare --kernel-info`).
+//! differ from it (`expander-compare --kernel-info`). Elixir's other
+//! modules come from the generated table, crates/exnative-expander/src/
+//! modules_table.rs.
+
+use crate::modules_table::MODULES;
 
 pub const KERNEL_FUNCTIONS: &[(&str, usize)] = &[
     ("!=", 2),
@@ -250,14 +254,18 @@ pub fn required_macros(module: &str) -> Option<&'static [(&'static str, usize)]>
 /// A table of names and arities.
 pub type Table = &'static [(&'static str, usize)];
 
-/// The functions and macros of a module of Elixir's a module may import,
-/// as its `__info__/1` gives them, or `None` for one the expander has no
-/// tables of.
+/// The functions and macros of one of Elixir's modules, as its
+/// `__info__/1` gives them: Kernel's and Bitwise's from these tables, any
+/// other's from the generated table of Elixir's modules. `None` for a
+/// module that is not Elixir's.
 pub fn exports(module: &str) -> Option<(Table, Table)> {
     match module {
         "Elixir.Kernel" => Some((KERNEL_FUNCTIONS, KERNEL_MACROS)),
         "Elixir.Bitwise" => Some((BITWISE_FUNCTIONS, BITWISE_MACROS)),
-        _ => None,
+        _ => MODULES
+            .binary_search_by(|&(name, _, _)| name.as_bytes().cmp(module.as_bytes()))
+            .ok()
+            .map(|at| (MODULES[at].1, MODULES[at].2)),
     }
 }
 
