@@ -90,14 +90,29 @@ pub fn dispatch_require(
             .binary_search_by(|module| module.as_str().cmp(receiver))
             .is_ok();
     // `is_macro/4` asks a required module for its macros: Kernel's and
-    // Application's are known, and the module being defined has none
-    // loaded yet. Other modules are not required until `require` is
-    // supported.
-    if required && required_macros(receiver).is_some_and(|macros| contains(macros, name, arity)) {
-        return unsupported(format!(
-            "a call to the macro {}.{name}/{arity}",
-            inspect_module(receiver)
-        ));
+    // Application's are known, the module being defined has none loaded
+    // yet, and a module of the file the expander expanded defines none.
+    if required {
+        let known = required_macros(receiver).or_else(|| {
+            let expanded =
+                e.module.as_deref() == Some(receiver) || e.loaded.get(receiver) == Some(&true);
+            expanded.then_some(&[][..])
+        });
+        match known {
+            Some(macros) if contains(macros, name, arity) => {
+                return unsupported(format!(
+                    "a call to the macro {}.{name}/{arity}",
+                    inspect_module(receiver)
+                ));
+            }
+            Some(_) => {}
+            None => {
+                return unsupported(format!(
+                    "a call to {}.{name}/{arity}, of a required module whose macros the expander does not know",
+                    inspect_module(receiver)
+                ));
+            }
+        }
     }
     Ok((receiver.to_owned(), name.to_owned()))
 }
@@ -112,20 +127,31 @@ pub enum Alias {
     Concat(Term, Vec<Term>),
 }
 
-/// `elixir_aliases:expand_or_concat/4` in an environment without aliases
-/// of its own (no `alias` is supported yet).
-pub fn expand_or_concat(meta: &Term, parts: &[Term]) -> Expanded<Alias> {
+/// `elixir_aliases:expand_or_concat/4`: an alias's head looked up in the
+/// environment's aliases, then joined with the rest.
+pub fn expand_or_concat(meta: &Term, parts: &[Term], e: &Env) -> Expanded<Alias> {
     let Some(head) = parts.first() else {
         return unsupported("an empty alias");
     };
     match atom(head) {
         None => Ok(Alias::Concat(head.clone(), parts[1..].to_vec())),
         Some("Elixir") => concat(parts).map(Alias::Module),
-        Some(_) => match get(meta, "alias") {
-            // `alias: false` looks the alias up in the aliases a macro
-            // defined, which are as empty as the module's.
+        Some(first) => match get(meta, "alias") {
             Some(Term::Atom(name)) if name != "false" => Ok(Alias::Module(name.clone())),
-            Some(Term::Atom(_)) | None => concat(parts).map(Alias::Module),
+            // `alias: false` looks the alias up in the aliases a macro
+            // defined, which no supported code defines.
+            Some(Term::Atom(_)) => concat(parts).map(Alias::Module),
+            None => {
+                let lookup = format!("Elixir.{first}");
+                match e.aliases.iter().find(|(new, _)| *new == lookup) {
+                    Some((_, module)) => {
+                        let mut all = vec![Term::atom(module)];
+                        all.extend(parts[1..].iter().cloned());
+                        concat(&all).map(Alias::Module)
+                    }
+                    None => concat(parts).map(Alias::Module),
+                }
+            }
             Some(_) => unsupported("an alias whose alias metadata is not an atom"),
         },
     }

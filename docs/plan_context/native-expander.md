@@ -347,6 +347,29 @@ its dependencies, which run Elixir at compile time.
    directives in a wrapper's body; a unit test does. Two cases cover the
    entry without a wrapper and a single call to a module the file does
    not declare.
+   The directives `alias` and `require` came next
+   (`crates/exnative-expander/src/directives.rs`), in module bodies,
+   function bodies and at a file's top level, with their options, the
+   multi-alias `alias Base.{A, B}`, and Elixir's errors for each. Their
+   order is Elixir's: a file's top level expands whole before any module
+   compiles (`elixir_compiler:compile/4`), and a module's body expands
+   whole before its definitions run, so a directive's error stops the
+   file before an earlier module's or definition's error is reported,
+   and a top-level `require` of a module the file defines finds it not
+   yet loaded. Each `defmodule` captures the aliases before it, and a
+   module compiled off Elixir's fast path takes its alias's metadata
+   (`Kernel.defmodule`'s `module_meta/1`). Whether a module can be
+   required, the expander knows for Kernel and for the modules the file
+   compiled before; a call to a required module whose macros it cannot
+   know, one the expander did not expand, is not expanded, since it may
+   be a macro's. A case for each construct that holds an alias shows how
+   far it reaches; Elixir's rules held throughout. 358 of the 484
+   modules match and none differs, and the 97 programs Elixir rejects
+   are rejected as Elixir rejects them. Nine mutants fail the check:
+   aliases not looked up, pushed twice, or recorded nowhere, the module
+   body or the top level expanded and compiled in one pass, either
+   module metadata always taken, requires or context modules not
+   recorded, and loaded modules ignored.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's warnings.

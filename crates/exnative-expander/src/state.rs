@@ -142,8 +142,18 @@ pub struct Env {
     pub function: Option<(String, usize)>,
     pub context: Context,
     /// The modules required, sorted: Elixir's default, Application and
-    /// Kernel, until a `require` is supported.
+    /// Kernel, and those `require` adds.
     pub requires: Vec<String>,
+    /// The aliases `alias` and `require ..., as:` define, each the module
+    /// an alias's atom stands for, in Elixir's order.
+    pub aliases: Vec<(String, String)>,
+    /// The modules the file defined before the one being defined, which
+    /// are loaded when it compiles, each with whether the expander
+    /// expanded it, and so knows it defines no macros.
+    pub loaded: Rc<BTreeMap<String, bool>>,
+    /// The modules the top level defined so far, `context_modules`, each
+    /// added as its `defmodule` expands.
+    pub context_modules: Vec<String>,
     /// The module's counter, `elixir_module:next_counter/1`'s, which every
     /// macro expansion and every capture's argument advances, shared by
     /// every environment of the module.
@@ -164,6 +174,9 @@ impl Env {
             function: None,
             context: Context::None,
             requires: vec!["Elixir.Application".to_owned(), "Elixir.Kernel".to_owned()],
+            aliases: Vec::new(),
+            loaded: Rc::new(BTreeMap::new()),
+            context_modules: Vec::new(),
             counter: Rc::new(Cell::new(0)),
             errors: Rc::new(RefCell::new(Vec::new())),
         }

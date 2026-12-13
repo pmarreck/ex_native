@@ -1,4 +1,5 @@
 expander/rejects/__cursor__/call.ex
+expander/rejects/as_in_multi_alias_call/module-body.ex
 expander/rejects/bad_or_missing_clauses/case-without-arrows.ex
 expander/rejects/bad_unit_argument/variable.ex
 expander/rejects/bittype_float_size/eight.ex
@@ -13,9 +14,11 @@ expander/rejects/block_expr_in_capture/block.ex
 expander/rejects/capture_arg_outside_of_capture/body.ex
 expander/rejects/capture_arg_without_predecessor/second-only.ex
 expander/rejects/changed_kind/def-then-defp.ex
+expander/rejects/circular_module/own-module.ex
 expander/rejects/clauses_with_different_arities/fn.ex
 expander/rejects/defaults_in_args/fn.ex
 expander/rejects/duplicated_clauses/try-rescue.ex
+expander/rejects/expected_compile_time_module/variable.ex
 expander/rejects/for_conflicting_reduce_into_uniq/reduce-into.ex
 expander/rejects/for_generator_start/filter-first.ex
 expander/rejects/for_invalid_uniq/integer.ex
@@ -23,6 +26,11 @@ expander/rejects/for_with_reduce_bad_block/plain-body.ex
 expander/rejects/for_without_reduce_bad_block/clauses.ex
 expander/rejects/function_head/no-clauses.ex
 expander/rejects/invalid_alias/call-head.ex
+expander/rejects/invalid_alias_for_as/nested-alias.ex
+expander/rejects/invalid_alias_for_as/not-an-alias.ex
+expander/rejects/invalid_alias_module/after-a-logged-error.ex
+expander/rejects/invalid_alias_module/erlang-module.ex
+expander/rejects/invalid_alias_module/top-level-after-module.ex
 expander/rejects/invalid_arg_for_pin/expression.ex
 expander/rejects/invalid_args/case-options.ex
 expander/rejects/invalid_args_for_capture/variable.ex
@@ -57,6 +65,7 @@ expander/rejects/multiple_after_clauses_in_receive/two.ex
 expander/rejects/nested_capture/nested.ex
 expander/rejects/not_kv_pair/map.ex
 expander/rejects/op_ambiguity/minus.ex
+expander/rejects/options_are_not_keyword/alias.ex
 expander/rejects/parens_map_lookup/guard.ex
 expander/rejects/pin_outside_of_match/body.ex
 expander/rejects/raises/for-option-not-a-pair.ex
@@ -64,6 +73,7 @@ expander/rejects/raises/module-named-nil.ex
 expander/rejects/raises/struct-missing-enforced-key.ex
 expander/rejects/raises/struct-unknown-key.ex
 expander/rejects/repeated_key/pattern.ex
+expander/rejects/scheduled_module/top-level-require.ex
 expander/rejects/stacktrace_not_allowed/after-rescue.ex
 expander/rejects/stacktrace_not_allowed/in-function-body.ex
 expander/rejects/unaligned_binary/nested.ex
@@ -81,6 +91,7 @@ expander/rejects/unhandled_cons_op/bar.ex
 expander/rejects/unhandled_type_op/type-operator.ex
 expander/rejects/unknown_match/tuple.ex
 expander/rejects/unsized_binary/pattern.ex
+expander/rejects/unsupported_option/alias.ex
 expander/rejects/unsupported_option/for.ex
 expander/rejects/update_syntax_in_wrong_context/pattern.ex
 expander/rejects/wrong_number_of_args_for_clause/case.ex

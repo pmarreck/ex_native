@@ -18,7 +18,7 @@ use crate::scope::{assert_no_guard_scope, assert_no_match_or_guard_scope, assert
 use crate::state::{Context, Env, ExState};
 use crate::variables::{expand_pin, expand_underscore, expand_var};
 use crate::{Expanded, file_error, function_error, module_error, unsupported};
-use crate::{bitstrings, branches, captures, clauses, comprehensions, maps};
+use crate::{bitstrings, branches, captures, clauses, comprehensions, directives, maps};
 
 /// An expansion with the state and environment after it.
 pub type Out = (Term, ExState, Env);
@@ -82,7 +82,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         ("alias" | "require" | "import", Some(items))
             if !items.is_empty() && (items.len() <= 2 || is_multi_alias(&items[0])) =>
         {
-            unsupported(name.to_owned())
+            directives::expand_directive(name, meta, items, s, e)
         }
         ("__MODULE__", None) if context => {
             let module = e
@@ -238,8 +238,8 @@ fn statement_for(item: &Term) -> Option<(&Term, &[Term])> {
 }
 
 /// `expand_aliases/4`: the module an alias names.
-fn expand_aliases(meta: &Term, parts: &[Term], s: ExState, e: Env) -> Expanded<Out> {
-    match dispatch::expand_or_concat(meta, parts)? {
+pub(crate) fn expand_aliases(meta: &Term, parts: &[Term], s: ExState, e: Env) -> Expanded<Out> {
+    match dispatch::expand_or_concat(meta, parts, &e)? {
         Alias::Module(module) => Ok((Term::atom(&module), s, e)),
         Alias::Concat(head, tail) => {
             let (head, s, e) = expand(&head, s, e)?;

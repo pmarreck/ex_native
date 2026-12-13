@@ -12,7 +12,7 @@
 //! modules, each module's `def` and `defp` clauses, and the payload of the
 //! debug info Elixir writes for the module.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -23,7 +23,7 @@ use crate::dispatch::{self, Alias};
 use crate::meta::{self, atom, get, list, triple};
 use crate::reachable::unreachable;
 use crate::state::{Env, ExState};
-use crate::{Diagnostic, Expanded, Stop, file_error, module_error, raise, unsupported};
+use crate::{Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported};
 
 /// A module the file defines: its name, as its atom's text, and its
 /// `{:elixir_v1, info, specs}` payload, or why the expansion stopped.
@@ -51,23 +51,46 @@ pub struct Rejection {
 }
 
 /// The modules a file defines, from the quoted expressions its source
-/// parses to, as `Code.compile_quoted/2` expands them: a file whose top
-/// level holds nothing but `defmodule` forms takes Elixir's fast path,
-/// `elixir_compiler:expand_defmodule/2`. Any other file is not supported.
-/// The first module with an error stops the file, as Elixir raises at the
-/// end of a module it logged errors in, or at the error that stops it.
+/// parses to, as `Code.compile_quoted/2` expands them: `defmodule` forms
+/// and the lexical directives around them. Any other top-level form is
+/// not supported. An error in a top-level directive stops the file before
+/// any module compiles; then the first module with an error stops it, as
+/// Elixir raises at the end of a module it logged errors in, or at the
+/// error that stops it.
 pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
-    if !only_defmodule(forms) {
-        return unsupported("a file whose top level holds more than defmodule");
+    // `elixir_compiler:compile/4` expands every top-level form before any
+    // module compiles: each directive changes the environment of what
+    // follows, and each `defmodule` captures it, with its module among the
+    // context's. The modules then compile in order, each with the modules
+    // before it loaded. A file of modules alone takes Elixir's fast path
+    // (`only_defmodule/1`), which compiles each as it comes, alike.
+    let mut top = Env::new(file);
+    let mut s = ExState::new();
+    let mut pending = Vec::new();
+    let fast = only_defmodule(forms);
+    if let Some(rejection) = top_level(forms, fast, &mut s, &mut top, &mut pending)? {
+        return Ok(Expansion::Rejected(rejection));
     }
-    let mut modules = Vec::new();
-    Ok(match collect_defmodules(forms, file, &mut modules)? {
-        Some(rejection) => Expansion::Rejected(rejection),
-        None => Expansion::Modules(modules),
-    })
+    let mut modules: Vec<ExpandedModule> = Vec::new();
+    for (meta, module, body, mut e) in pending {
+        e.loaded = Rc::new(
+            modules
+                .iter()
+                .map(|done| (done.name.clone(), done.payload.is_ok()))
+                .collect(),
+        );
+        if let Some(rejection) = compile_module(&meta, module, &body, e, &mut modules)? {
+            return Ok(Expansion::Rejected(rejection));
+        }
+    }
+    Ok(Expansion::Modules(modules))
 }
 
-/// `elixir_compiler:only_defmodule/1`.
+/// A module the top level defines: its metadata, name, body and the
+/// environment its `defmodule` captured.
+type Pending = (Term, String, Term, Env);
+
+/// `elixir_compiler:only_defmodule/1`: whether Elixir takes its fast path.
 fn only_defmodule(form: &Term) -> bool {
     match triple(form) {
         Some((Term::Atom(name), _, args)) if name == "__block__" => {
@@ -80,6 +103,91 @@ fn only_defmodule(form: &Term) -> bool {
     }
 }
 
+/// The top level's forms, expanded in order: directives change `top`, and
+/// each `defmodule` joins `pending` with the environment it captures.
+/// The fast path compiles a module with the `defmodule`'s metadata;
+/// Kernel.defmodule compiles it with its alias's (`module_meta/1`).
+fn top_level(
+    form: &Term,
+    fast: bool,
+    s: &mut ExState,
+    top: &mut Env,
+    pending: &mut Vec<Pending>,
+) -> Expanded<Option<Rejection>> {
+    let Some((Term::Atom(name), meta, args)) = triple(form) else {
+        return unsupported("a top-level form that is not a defmodule or a directive");
+    };
+    let args = list(args).unwrap_or_default();
+    match name.as_str() {
+        "__block__" => {
+            for form in args {
+                if let Some(rejection) = top_level(form, fast, s, top, pending)? {
+                    return Ok(Some(rejection));
+                }
+            }
+            Ok(None)
+        }
+        "alias" | "require" | "import" if !args.is_empty() => {
+            match directives::expand_directive(name, meta, args, s.clone(), top.clone()) {
+                Ok((_, next_s, next_e)) => {
+                    (*s, *top) = (next_s, next_e);
+                    Ok(None)
+                }
+                Err(Stop::Error(fatal)) => Ok(Some(Rejection {
+                    errors: vec![fatal],
+                    raised: None,
+                })),
+                Err(Stop::Raised(exception)) => Ok(Some(Rejection {
+                    errors: Vec::new(),
+                    raised: Some(exception),
+                })),
+                Err(unsupported) => Err(unsupported),
+            }
+        }
+        "defmodule" => {
+            let [alias, options] = args else {
+                return unsupported("a defmodule without an alias and a do block");
+            };
+            let body = do_block(options)
+                .ok_or_else(|| Stop::Unsupported("a defmodule without a do block".into()))?;
+            let module = module_name(alias, top)?;
+            // Kernel.defmodule's `require` with `defined:` adds the module
+            // to the context's.
+            top.context_modules.push(module.clone());
+            let mut e = top.clone();
+            e.line = meta::line(meta);
+            e.counter = Rc::new(Cell::new(0));
+            e.errors = Rc::new(RefCell::new(Vec::new()));
+            let module_meta = match triple(alias) {
+                _ if fast => meta.clone(),
+                Some((_, alias_meta, _)) => alias_meta.clone(),
+                None => Term::list(vec![]),
+            };
+            pending.push((module_meta, module, body.clone(), e));
+            Ok(None)
+        }
+        _ => unsupported(format!("a top-level {name}")),
+    }
+}
+
+/// The module a `defmodule` names, its alias expanded in `e`.
+fn module_name(alias: &Term, e: &Env) -> Expanded<String> {
+    match alias {
+        Term::Atom(module) => Ok(module.clone()),
+        _ => match triple(alias) {
+            Some((Term::Atom(aliases), alias_meta, parts)) if aliases == "__aliases__" => {
+                match dispatch::expand_or_concat(alias_meta, list(parts).unwrap_or_default(), e)? {
+                    Alias::Module(module) => Ok(module),
+                    Alias::Concat(..) => {
+                        unsupported("a module named by an alias that is not all atoms")
+                    }
+                }
+            }
+            _ => unsupported("a module named by an expression"),
+        },
+    }
+}
+
 /// The body of `[do: body]`, exactly one `do` and nothing else.
 fn do_block(options: &Term) -> Option<&Term> {
     match list(options)? {
@@ -88,46 +196,16 @@ fn do_block(options: &Term) -> Option<&Term> {
     }
 }
 
-/// `elixir_compiler:expand_defmodule/2`.
-/// Each module's expansion in order, until one has errors, which it gives.
-fn collect_defmodules(
-    form: &Term,
-    file: &str,
+/// `elixir_module:compile/6` of one module: its payload joins `modules`,
+/// or the errors it logged, with the error or exception that stopped it,
+/// reject the file.
+fn compile_module(
+    meta: &Term,
+    module: String,
+    body: &Term,
+    e: Env,
     modules: &mut Vec<ExpandedModule>,
 ) -> Expanded<Option<Rejection>> {
-    let Some((Term::Atom(name), meta, args)) = triple(form) else {
-        return unsupported("a top-level form that is not a defmodule");
-    };
-    let args = list(args).unwrap_or_default();
-    if name == "__block__" {
-        for form in args {
-            if let Some(rejection) = collect_defmodules(form, file, modules)? {
-                return Ok(Some(rejection));
-            }
-        }
-        return Ok(None);
-    }
-    let [alias, options] = args else {
-        return unsupported("a defmodule without an alias and a do block");
-    };
-    let body = do_block(options)
-        .ok_or_else(|| crate::Stop::Unsupported("a defmodule without a do block".into()))?;
-    let mut e = Env::new(file);
-    e.line = meta::line(meta);
-    let module = match alias {
-        Term::Atom(module) => module.clone(),
-        _ => match triple(alias) {
-            Some((Term::Atom(aliases), alias_meta, parts)) if aliases == "__aliases__" => {
-                match dispatch::expand_or_concat(alias_meta, list(parts).unwrap_or_default())? {
-                    Alias::Module(module) => module,
-                    Alias::Concat(..) => {
-                        return unsupported("a module named by an alias that is not all atoms");
-                    }
-                }
-            }
-            _ => return unsupported("a module named by an expression"),
-        },
-    };
     let logged = e.errors.clone();
     let payload = compile(meta, &module, body, e);
     let mut errors = logged.take();
@@ -174,13 +252,34 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<Term>
         }
         _ => vec![body.clone()],
     };
-    // The body expands before it runs: each of its `def` and `defp`
-    // macros advances the module's counter before any function body
-    // expands, and the bodies expand in order as the definitions run.
-    e.counter = Rc::new(Cell::new(forms.len() as i64));
-    let mut definitions = BTreeMap::new();
+    // The body expands before it runs: its directives change the
+    // environment of what follows, each of its `def` and `defp` macros
+    // advances the module's counter and captures the environment, and only
+    // then do the definitions run, their bodies expanding in order.
+    e.counter = Rc::new(Cell::new(0));
+    let mut s = ExState::new();
+    let mut captured = Vec::with_capacity(forms.len());
     for form in &forms {
-        define(form, &e, &mut definitions)?;
+        match triple(form) {
+            Some((Term::Atom(name), form_meta, args))
+                if matches!(name.as_str(), "alias" | "require" | "import")
+                    && list(args).is_some_and(|args| !args.is_empty()) =>
+            {
+                let args = list(args).unwrap_or_default();
+                let (_, next_s, next_e) =
+                    directives::expand_directive(name, form_meta, args, s, e)?;
+                (s, e) = (next_s, next_e);
+            }
+            Some((Term::Atom(name), _, _)) if name == "def" || name == "defp" => {
+                e.counter.set(e.counter.get() + 1);
+                captured.push((form, e.clone()));
+            }
+            _ => return unsupported(format!("a module body form {}", describe(form))),
+        }
+    }
+    let mut definitions = BTreeMap::new();
+    for (form, def_env) in captured {
+        define(form, &def_env, &mut definitions)?;
     }
     payload(meta, module, &e, definitions)
 }

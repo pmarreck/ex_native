@@ -29,6 +29,7 @@ pub mod captures;
 pub mod clauses;
 pub mod comprehensions;
 pub mod definitions;
+pub mod directives;
 pub mod dispatch;
 pub mod expand;
 pub mod kernel;
