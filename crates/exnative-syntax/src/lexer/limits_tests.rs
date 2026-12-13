@@ -1,10 +1,11 @@
 //! The tokenizer's errors for an atom past Elixir's length limit, a
 //! backslash at the end of the input, a character beyond U+FFFF and an
 //! unterminated interpolation, each as pinned Elixir reports it (found by
-//! the character mutation seeds 161 to 200), and for code interpolated in
-//! a quoted name after a dot (character seed 765).
+//! the character mutation seeds 161 to 200), for code interpolated in a
+//! quoted name after a dot (character seed 765), and for an alias holding
+//! characters NFC composes (character seed 1064).
 
-use super::messages::{ATOM_LENGTH, ESCAPE_AT_END, INTERPOLATION_IN_CALL};
+use super::messages::{ALIAS, ATOM_LENGTH, ESCAPE_AT_END, INTERPOLATION_IN_CALL};
 use super::tokenize;
 use crate::errors::{Message, SyntaxError};
 use crate::parse::ParseError;
@@ -174,4 +175,33 @@ fn reads_code_interpolated_after_a_dot_afresh() {
         described("a.\"b#{<<x>>}\"\n"),
         (1, 3, INTERPOLATION_IN_CALL.to_owned(), "\"".to_owned())
     );
+}
+
+#[test]
+fn names_an_alias_by_its_nfc() {
+    // Elixir puts a word that is not all ASCII letters in NFC before it
+    // rejects it as an alias, so the character it names and the token are
+    // the composed ones: Ị (U+1ECA) from I and U+0323, é from e and
+    // U+0301. Digits and punctuation still come first.
+    let alias = |c: char, code: &str| {
+        format!("invalid character \"{c}\" (code point U+{code}) in {ALIAS}: ")
+    };
+    for (source, column, message, token) in [
+        (
+            "x = I\u{323}\u{307}\n",
+            5,
+            alias('\u{1eca}', "1ECA"),
+            "\u{1eca}\u{307}",
+        ),
+        ("Ae\u{301}x\n", 1, alias('\u{e9}', "00E9"), "A\u{e9}x"),
+        ("A\u{301}\n", 1, alias('\u{c1}', "00C1"), "\u{c1}"),
+        ("A1e\u{301}\n", 1, alias('1', "0031"), "A1\u{e9}"),
+        ("Foo?\n", 1, alias('?', "003F"), "Foo?"),
+    ] {
+        assert_eq!(
+            described(source),
+            (1, column, message, token.to_owned()),
+            "{source:?}"
+        );
+    }
 }

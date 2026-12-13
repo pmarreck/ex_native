@@ -374,17 +374,18 @@ impl<'a> Scanner<'a> {
                     return invalid_character("alias", '@', &word.name, line, column);
                 }
                 // An alias holds only ASCII letters, digits and underscores;
-                // Elixir names the first character of the source text below
-                // `A` or beyond ASCII (a digit too, before the culprit).
+                // Elixir names the first character of the word below `A` or
+                // beyond ASCII (a digit too, before the culprit). The word
+                // is its name as Elixir's tokenizer gives it, in NFC when
+                // it is not all ASCII letters, so the character may be one
+                // NFC composed from the source's.
                 if word.punctuation || !word.ascii {
-                    let source: String = self.chars[self.position - word.length..self.position]
-                        .iter()
-                        .collect();
-                    let invalid = source
+                    let invalid = word
+                        .name
                         .chars()
                         .find(|&c| c < 'A' || u32::from(c) > 127)
                         .expect("an alias with punctuation or beyond ASCII");
-                    return invalid_character(messages::ALIAS, invalid, &source, line, column);
+                    return invalid_character(messages::ALIAS, invalid, &word.name, line, column);
                 }
                 Ok(Kind::Alias(word.name))
             }

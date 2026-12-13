@@ -187,10 +187,12 @@ snippets/erlang/tokenizer_test/0088.exs
 snippets/erlang/tokenizer_test/0099.exs
 snippets/erlang/tokenizer_test/0100.exs
 tests/parser/cases/reject-access-after-call-arguments.exs
+tests/parser/cases/reject-alias-composed-by-nfc.exs
 tests/parser/cases/reject-arrow-after-continued-body.exs
 tests/parser/cases/reject-arrow-before-three-slashes.exs
 tests/parser/cases/reject-arrow-capture.exs
 tests/parser/cases/reject-arrow-keyword-key.exs
+tests/parser/cases/reject-atom-after-dot-interpolated-string.exs
 tests/parser/cases/reject-atom-incomplete-utf8.exs
 tests/parser/cases/reject-atom-length.exs
 tests/parser/cases/reject-atom-not-utf8-past-inspect-limit.exs
@@ -205,6 +207,10 @@ tests/parser/cases/reject-bitstring-of-keywords.exs
 tests/parser/cases/reject-bracket-after-attribute-range.exs
 tests/parser/cases/reject-bracket-after-do-block.exs
 tests/parser/cases/reject-call-name-incomplete-utf8.exs
+tests/parser/cases/reject-call-name-interpolated-binary.exs
+tests/parser/cases/reject-call-name-interpolated-charlist.exs
+tests/parser/cases/reject-call-name-interpolated-string.exs
+tests/parser/cases/reject-call-name-single-quoted-interpolated-string.exs
 tests/parser/cases/reject-call-name-unterminated.exs
 tests/parser/cases/reject-call-taking-siblings-in-clause-head.exs
 tests/parser/cases/reject-capture-in-slash-struct-name.exs

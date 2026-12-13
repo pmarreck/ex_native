@@ -187,6 +187,7 @@ snippets/erlang/tokenizer_test/0088.exs
 snippets/erlang/tokenizer_test/0099.exs
 snippets/erlang/tokenizer_test/0100.exs
 tests/parser/cases/reject-access-after-call-arguments.exs
+tests/parser/cases/reject-alias-composed-by-nfc.exs
 tests/parser/cases/reject-arrow-after-continued-body.exs
 tests/parser/cases/reject-arrow-before-three-slashes.exs
 tests/parser/cases/reject-arrow-capture.exs
