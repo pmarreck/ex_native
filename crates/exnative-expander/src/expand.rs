@@ -16,7 +16,7 @@ use crate::meta::{self, atom, is_literal, list, triple};
 use crate::rewrite;
 use crate::state::{Context, Env, ExState, Prematch};
 use crate::{Expanded, error, unsupported};
-use crate::{bitstrings, branches, clauses, comprehensions};
+use crate::{bitstrings, branches, clauses, comprehensions, maps};
 
 /// An expansion with the state and environment after it.
 pub type Out = (Term, ExState, Env);
@@ -64,7 +64,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             let (items, s, e) = expand_args(items, s, e)?;
             Ok((form("{}", items), s, e))
         }
-        ("%{}", Some(_)) => unsupported("a map"),
+        ("%{}", Some(items)) => maps::expand_map(meta, items, s, e),
         ("%", Some([_, _])) => unsupported("a struct"),
         ("<<>>", Some(items)) => bitstrings::expand_bitstring(meta, items, false, s, e),
         ("->" | "::" | "|", Some([_, _])) => error(format!("misplaced operator {name}")),

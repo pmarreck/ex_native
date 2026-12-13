@@ -21,6 +21,7 @@ pub mod definitions;
 pub mod dispatch;
 pub mod expand;
 pub mod kernel;
+pub mod maps;
 pub mod meta;
 pub mod reachable;
 pub mod rewrite;

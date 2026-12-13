@@ -237,6 +237,14 @@ its dependencies, which run Elixir at compile time.
    leaves `__STACKTRACE__` readable after a `rescue`, survives, because
    it only accepts programs Elixir rejects, and the comparison does not
    yet compare rejections.
+   Maps followed (`crates/exnative-expander/src/maps.rs`): literals and
+   updates, whose map and values expand together as one call's
+   arguments, so a value cannot read a variable its map defines, with
+   Elixir's checks of pairs and of pattern keys. 236 of the 469 modules
+   match and none differs. Scripts, structs and captures are now the
+   first unsupported forms. Two mutants fail the check: an update's map
+   expanded apart from its values, and an update written without its
+   inner list.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's errors and warnings. The comparison starts from programs
