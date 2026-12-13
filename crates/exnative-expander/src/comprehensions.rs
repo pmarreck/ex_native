@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_expand.erl (expand_for/4 and its helpers) and
+// lib/elixir/src/elixir_utils.erl (split_opts/1).
+
+//! Comprehensions, `for`: generators and filters, then the body, with the
+//! options `into`, `uniq` and `reduce`. A comprehension whose value is
+//! used collects into a list unless it says otherwise, and Elixir writes
+//! that `into: []` out; one in statement position does not.
+
+use exnative_syntax::term::Term;
+
+use crate::clauses::{Left, expand_clauses, head};
+use crate::expand::{Out, expand};
+use crate::meta::{self, atom, list, triple};
+use crate::state::{Context, Env, ExState};
+use crate::{Expanded, error, unsupported};
+
+/// `expand_for/4`: `for` with `args`, `returns` when its value is used.
+pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env) -> Expanded<Out> {
+    if e.context != Context::None {
+        return error("invalid_pattern_in_match for");
+    }
+    let (cases, block) = split_opts(args);
+    let mut body = None;
+    let mut opts = Vec::new();
+    for item in &block {
+        let Term::Tuple(pair) = item else {
+            return error("options_are_not_keyword for");
+        };
+        match (pair.as_slice(), pair.first().and_then(atom)) {
+            ([_, value], Some("do")) if body.is_none() => body = Some(value.clone()),
+            ([_, _], Some("do" | "into" | "uniq" | "reduce")) => opts.push(item.clone()),
+            ([_, _], Some(key)) => return error(format!("unsupported_option for {key}")),
+            _ => return error("options_are_not_keyword for"),
+        }
+    }
+    let Some(body) = body else {
+        return error("missing_option for do");
+    };
+    let (opts, so, eo) = expand(&Term::list(opts), s.clone(), e.clone())?;
+    let mut generators = Vec::with_capacity(cases.len());
+    let (mut sc, mut ec) = (so, eo);
+    for case in cases {
+        let (case, next_s, next_e) = expand_generator(case, sc, ec)?;
+        generators.push(case);
+        (sc, ec) = (next_s, next_e);
+    }
+    if !generators.first().is_some_and(is_generator) {
+        return error("for_generator_start");
+    }
+    let (reduce, opts) = validate_options(list(&opts).unwrap_or_default(), returns)?;
+    let (body, se) = match (reduce, list(&body)) {
+        (false, Some([first, ..])) if is_arrow(first) => {
+            return error("for_without_reduce_bad_block");
+        }
+        (false, _) => {
+            let (body, se, _) = expand(&body, sc, ec)?;
+            (body, se)
+        }
+        (true, Some(clauses)) if !clauses.is_empty() && clauses.iter().all(is_reduce_clause) => {
+            expand_clauses(Left::Head, &body, sc, &ec)?
+        }
+        (true, _) => return error("for_with_reduce_bad_block"),
+    };
+    // `merge_and_check_unused_vars/3`: the variables from before the
+    // comprehension, the counter from after it.
+    let mut sf = ExState {
+        read: s.read,
+        write: s.write,
+        ..se
+    };
+    let counter = sf.version;
+    sf.version += 1;
+    let mut options = vec![Term::tuple(vec![Term::atom("do"), body])];
+    options.extend(opts);
+    generators.push(Term::list(options));
+    let meta = meta::prepend(meta, "version", Term::int(counter));
+    Ok((
+        Term::call(Term::atom("for"), meta, Term::list(generators)),
+        sf,
+        e,
+    ))
+}
+
+/// `elixir_utils:split_opts/1`: the arguments before the options, and the
+/// options, those of `opts, do: ...` and `opts do ... end` joined.
+fn split_opts(args: &[Term]) -> (&[Term], Vec<Term>) {
+    let Some((outer_opts, outer_cases)) = args.split_last() else {
+        return (args, Vec::new());
+    };
+    let Some(outer) = list(outer_opts) else {
+        return (args, Vec::new());
+    };
+    match outer_cases.split_last() {
+        Some((inner_opts, inner_cases)) if list(inner_opts).is_some() => {
+            let mut joined = list(inner_opts).unwrap_or_default().to_vec();
+            joined.extend(outer.iter().cloned());
+            (inner_cases, joined)
+        }
+        // `split_last([])` is `{[], []}`, whose empty options are a list.
+        None => (outer_cases, outer.to_vec()),
+        _ => (outer_cases, outer.to_vec()),
+    }
+}
+
+/// `expand_for_generator/3`: `pattern <- enumerable`, whose enumerable
+/// cannot read what it defines, or a filter.
+fn expand_generator(case: &Term, s: ExState, e: Env) -> Expanded<Out> {
+    match triple(case) {
+        Some((Term::Atom(name), meta, args)) if name == "<-" => {
+            let Some([left, right]) = list(args) else {
+                return expand(case, s, e);
+            };
+            let before = s.clone();
+            let (right, sr, er) = expand(right, s, e)?;
+            let sm = sr.reset_read(&before);
+            let (mut left, sl, el) = head(std::slice::from_ref(left), sm, er)?;
+            let left = left.remove(0);
+            let generator = Term::call(
+                Term::atom("<-"),
+                meta.clone(),
+                Term::list(vec![left, right]),
+            );
+            Ok((generator, sl, el))
+        }
+        Some((Term::Atom(name), _, args))
+            if name == "<<>>" && list(args).is_some_and(ends_with_generator) =>
+        {
+            unsupported("a bitstring generator")
+        }
+        _ => expand(case, s, e),
+    }
+}
+
+fn ends_with_generator(args: &[Term]) -> bool {
+    args.last().and_then(triple).is_some_and(|(name, _, args)| {
+        atom(name) == Some("<-") && list(args).is_some_and(|a| a.len() == 2)
+    })
+}
+
+/// `assert_generator_start/3`: whether a comprehension begins with a
+/// generator.
+fn is_generator(case: &Term) -> bool {
+    match triple(case) {
+        Some((Term::Atom(name), _, args)) if name == "<-" => {
+            list(args).is_some_and(|a| a.len() == 2)
+        }
+        Some((Term::Atom(name), _, args)) if name == "<<>>" => {
+            matches!(list(args), Some([inner]) if is_generator(inner))
+        }
+        _ => false,
+    }
+}
+
+fn is_arrow(term: &Term) -> bool {
+    matches!(triple(term), Some((Term::Atom(name), _, _)) if name == "->")
+}
+
+/// A `reduce` clause takes one argument, guarded or not.
+fn is_reduce_clause(clause: &Term) -> bool {
+    let Some((Term::Atom(arrow), _, args)) = triple(clause) else {
+        return false;
+    };
+    let Some([left, _]) = list(args) else {
+        return false;
+    };
+    arrow == "->"
+        && match list(left) {
+            Some([when]) => match triple(when) {
+                Some((Term::Atom(name), _, all)) if name == "when" => {
+                    list(all).is_some_and(|a| a.len() == 2)
+                }
+                _ => true,
+            },
+            _ => false,
+        }
+}
+
+/// `validate_for_options/8`: whether it reduces, and its options as Elixir
+/// keeps them, `into: []` added when its value is used and nothing else
+/// says where it goes, and `uniq: true` dropped where its value is not.
+fn validate_options(opts: &[Term], returns: bool) -> Expanded<(bool, Vec<Term>)> {
+    let key = |item: &Term| match item {
+        Term::Tuple(pair) if pair.len() == 2 => atom(&pair[0]).map(str::to_owned),
+        _ => None,
+    };
+    let (mut into, mut uniq, mut reduce) = (false, None, false);
+    let mut kept = Vec::new();
+    for item in opts {
+        match key(item).as_deref() {
+            Some("into") => into = true,
+            Some("uniq") => match item {
+                Term::Tuple(pair) if matches!(atom(&pair[1]), Some("true" | "false")) => {
+                    uniq = Some(atom(&pair[1]) == Some("true"))
+                }
+                _ => return error("for_invalid_uniq"),
+            },
+            Some("reduce") => reduce = true,
+            _ => {}
+        }
+        kept.push(item.clone());
+    }
+    if reduce && (into || uniq.is_some()) {
+        return error("for_conflicting_reduce_into_uniq");
+    }
+    if !into && !reduce && returns {
+        kept.push(Term::tuple(vec![Term::atom("into"), Term::list(vec![])]));
+    } else if !into && !reduce && !returns && uniq == Some(true) {
+        // Elixir warns that uniq has no effect, and drops it.
+        if let Some(at) = kept
+            .iter()
+            .position(|item| key(item).as_deref() == Some("uniq"))
+        {
+            kept.remove(at);
+        }
+    }
+    Ok((reduce, kept))
+}

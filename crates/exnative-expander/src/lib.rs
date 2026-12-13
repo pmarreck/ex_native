@@ -15,6 +15,7 @@
 
 pub mod branches;
 pub mod clauses;
+pub mod comprehensions;
 pub mod definitions;
 pub mod dispatch;
 pub mod expand;

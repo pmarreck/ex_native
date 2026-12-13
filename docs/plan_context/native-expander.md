@@ -199,6 +199,18 @@ its dependencies, which run Elixir at compile time.
    in scope after their clause, a construct that takes no version, and
    `after` and `cond` read as patterns. Three fail only on
    `tests/expander/cases/branches.ex`.
+   Comprehensions came next (`crates/exnative-expander/src/comprehensions.rs`):
+   generators, whose enumerable cannot make readable what it binds, with
+   patterns and guards; filters; the `into`, `uniq` and `reduce` options;
+   the `into: []` Elixir writes out when the value is used; and a
+   comprehension in statement position, even as `_ = for ...`, which
+   collects nothing and loses a `uniq: true`. All 91 modules that stopped
+   at `for` now pass it, though most stop further on; 95 of the 466 match,
+   and none differs. Bitstrings, string interpolation among them, are the
+   first unsupported form of 84 modules. Four mutants fail the check: no
+   `into: []`, statements expanded as values, an enumerable's variables
+   readable after it, and `uniq: true` kept in statement position; two of
+   them only on `tests/expander/cases/comprehensions.ex`.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and Elixir's errors and warnings. The comparison starts from programs

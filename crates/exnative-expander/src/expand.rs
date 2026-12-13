@@ -16,7 +16,7 @@ use crate::meta::{self, atom, is_literal, list, triple};
 use crate::rewrite;
 use crate::state::{Context, Env, ExState, Prematch};
 use crate::{Expanded, error, unsupported};
-use crate::{branches, clauses};
+use crate::{branches, clauses, comprehensions};
 
 /// An expansion with the state and environment after it.
 pub type Out = (Term, ExState, Env);
@@ -97,7 +97,10 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         ("receive", Some([opts])) => branches::expand_receive(meta, opts, s, e),
         ("case", Some([expr, opts])) => branches::expand_case(meta, expr, opts, s, e),
         ("try", Some([_])) => unsupported("try"),
-        ("for" | "with", Some(items)) if !items.is_empty() => unsupported(name.to_owned()),
+        ("for", Some(items)) if !items.is_empty() => {
+            comprehensions::expand_for(meta, items, true, s, e)
+        }
+        ("with", Some(items)) if !items.is_empty() => unsupported("with"),
         ("super", Some(_)) => unsupported("super"),
         ("^", Some([arg])) => expand_pin(meta, arg, s, e),
         ("_", None) if context => expand_underscore(meta, args, s, e),
@@ -164,8 +167,21 @@ fn expand_block(meta: &Term, items: &[Term], mut s: ExState, mut e: Env) -> Expa
         [only] => expand(only, s, e),
         _ => {
             let mut expanded = Vec::with_capacity(items.len());
-            for item in items {
-                let (item, next_s, next_e) = expand(item, s, e)?;
+            let last = items.len() - 1;
+            for (index, item) in items.iter().enumerate() {
+                // A comprehension before the block's end is a statement:
+                // its value, even as `_ = for ...`, is not collected.
+                let statement = if index == last {
+                    None
+                } else {
+                    statement_for(item)
+                };
+                let (item, next_s, next_e) = match statement {
+                    Some((for_meta, args)) => {
+                        comprehensions::expand_for(for_meta, args, false, s, e)?
+                    }
+                    None => expand(item, s, e)?,
+                };
                 expanded.push(item);
                 (s, e) = (next_s, next_e);
             }
@@ -175,6 +191,31 @@ fn expand_block(meta: &Term, items: &[Term], mut s: ExState, mut e: Env) -> Expa
                 e,
             ))
         }
+    }
+}
+
+/// The comprehension `expand_block/5` expands as a statement: `for ...`,
+/// or `_ = for ...`, whose match it drops.
+fn statement_for(item: &Term) -> Option<(&Term, &[Term])> {
+    fn comprehension(term: &Term) -> Option<(&Term, &[Term])> {
+        match triple(term) {
+            Some((Term::Atom(name), meta, args)) if name == "for" => list(args)
+                .filter(|args| !args.is_empty())
+                .map(|args| (meta, args)),
+            _ => None,
+        }
+    }
+    if let Some(found) = comprehension(item) {
+        return Some(found);
+    }
+    match triple(item) {
+        Some((Term::Atom(name), _, args)) if name == "=" => match list(args) {
+            Some([underscore, right]) if matches!(triple(underscore), Some((Term::Atom(u), _, Term::Atom(_))) if u == "_") => {
+                comprehension(right)
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 

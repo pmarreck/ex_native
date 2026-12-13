@@ -2,6 +2,7 @@ expander/cases/branches.ex Elixir.ExpanderCase.Branches
 expander/cases/call-argument-variables.ex Elixir.ExpanderCase.CallArgumentVariables
 expander/cases/calls.ex Elixir.ExpanderCase.Calls
 expander/cases/calls.ex Elixir.ExpanderCase.Second
+expander/cases/comprehensions.ex Elixir.ExpanderCase.Comprehensions
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
 expander/cases/reachability.ex Elixir.ExpanderCase.Reachability
@@ -30,6 +31,7 @@ stdlib/native/list_tuple_sorter.ex Elixir.ListTupleSorterContract
 stdlib/native/os_process_id.ex Elixir.NativeOperatingSystemProcessIdContract
 stdlib/native/pinned_message_payload.ex Elixir.NativePinnedMessagePayload
 stdlib/native/process_monitor_information.ex Elixir.NativeProcessMonitorInformationContract
+stdlib/native/range.ex Elixir.NativeRangeContract
 stdlib/native/registry_listeners.ex Elixir.NativeRegistryListenersContract
 stdlib/native/stream.ex Elixir.NativeStdlibStream
 stdlib/native/stream.ex Elixir.NativeStreamConstructorReduction
@@ -53,6 +55,7 @@ stdlib/prerequisites/calendar_iso_text.ex Elixir.NativeISOTextClock
 stdlib/prerequisites/calendar_iso_text.ex Elixir.NativeISOTextEra
 stdlib/prerequisites/calendar_iso_text.ex Elixir.NativeISOTextNoon
 stdlib/prerequisites/calendar_public_shifts.ex Elixir.NativeShiftRejectingDatabase
+stdlib/prerequisites/calendar_unix.ex Elixir.NativeCalendarUnixContract
 stdlib/prerequisites/calendar_utc_projections.ex Elixir.NativeUTCProjectionCalendar
 stdlib/prerequisites/calendar_utc_projections.ex Elixir.NativeUTCProjectionNoon
 stdlib/prerequisites/cooked_file_device.ex Elixir.NativeCookedFileProtocolOracle
