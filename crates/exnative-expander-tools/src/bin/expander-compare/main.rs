@@ -27,7 +27,7 @@
 //! when the rules of pinned Elixir's `elixir_rewrite.erl` given with
 //! --rewrite-source, or the guard functions and operators of pinned OTP's
 //! `erl_internal.erl` given with --erl-internal, are not the expander's
-//! (crates/exnative-expander/src/rewrite.rs).
+//! (crates/exnative-expander/src/rewrite/tables.rs).
 //!
 //! With --rejecting, it also compares the programs Elixir rejects, which
 //! the recordings' `rejects.txt` lists (rejects.rs), and fails when the

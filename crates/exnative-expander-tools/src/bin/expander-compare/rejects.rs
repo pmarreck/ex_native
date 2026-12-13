@@ -206,25 +206,35 @@ fn read(path: &Path) -> Result<Recorded, String> {
 
 /// The reasons the expander's source gives `file_error`, `function_error`
 /// and `module_error`: the first word of the text each call's first string
-/// literal begins with. Every call outside lib.rs, which defines them,
-/// must spell its reason so, or the reason would escape the coverage; the
-/// second list names each that does not.
+/// literal begins with, in every file under the source directory and its
+/// subdirectories. Every call outside the crate's lib.rs, which defines
+/// them, must spell its reason so, or the reason would escape the
+/// coverage; the second list names each that does not.
 pub fn source_reasons(source: &Path) -> Result<(BTreeSet<String>, Vec<String>), String> {
-    let entries = std::fs::read_dir(source)
-        .map_err(|error| format!("cannot read {}: {error}", source.display()))?;
     let (mut reasons, mut unspelled) = (BTreeSet::new(), Vec::new());
-    for entry in entries {
-        let path = entry.map_err(|error| error.to_string())?.path();
-        if path.extension().is_some_and(|extension| extension == "rs") {
+    let mut directories = vec![source.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .map_err(|error| format!("cannot read {}: {error}", directory.display()))?;
+        for entry in entries {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            if path.is_dir() {
+                directories.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
             let text = std::fs::read_to_string(&path)
                 .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
             let mut missing = Vec::new();
             collect_reasons(&text, &mut reasons, &mut missing);
-            if path.file_name().is_none_or(|name| name != "lib.rs") {
+            if path != source.join("lib.rs") {
                 let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                    .strip_prefix(source)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
                 unspelled.extend(missing.into_iter().map(|call| format!("{name}: {call}")));
             }
         }

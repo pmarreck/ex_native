@@ -40,6 +40,7 @@ pub mod scope;
 pub mod state;
 pub mod structs;
 pub mod structs_table;
+pub mod variables;
 
 use exnative_syntax::term::{Integer, Term};
 

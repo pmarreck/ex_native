@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_expand.erl.
+
+//! Variables, `^` and `_`: a variable a pattern defines or an expression
+//! reads, with the version Elixir gives it, a pinned variable as it was
+//! before the match, and the errors Elixir logs for each out of place.
+
+use exnative_syntax::term::Term;
+
+use crate::expand::{Out, expand, expand_local_call};
+use crate::meta::{self, atom, triple};
+use crate::state::{Context, Env, ExState, Prematch};
+use crate::{Expanded, function_error, unsupported};
+
+/// `^var`: the variable as it was before the match. Elixir logs a pin
+/// outside a match, or of anything but a variable, and goes on with the
+/// pin as written.
+pub(crate) fn expand_pin(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
+    let as_written = || Term::call(Term::atom("^"), meta.clone(), Term::list(vec![arg.clone()]));
+    let (Prematch::Match { read, .. } | Prematch::Bitsize { read, .. }) = &s.prematch else {
+        function_error(meta, &e, "pin_outside_of_match")?;
+        return Ok((as_written(), s, e));
+    };
+    let pinned = ExState {
+        prematch: Prematch::Pin,
+        read: read.clone(),
+        ..s.clone()
+    };
+    let (var, _, _) = expand(arg, pinned, e.clone().with_context(Context::None))?;
+    match triple(&var) {
+        Some((Term::Atom(_), _, Term::Atom(_))) => Ok((
+            Term::call(Term::atom("^"), meta.clone(), Term::list(vec![var])),
+            s,
+            e,
+        )),
+        _ => {
+            function_error(meta, &e, "invalid_arg_for_pin")?;
+            Ok((as_written(), s, e))
+        }
+    }
+}
+
+/// `_`, which only a pattern may hold, with a version of its own; Elixir
+/// logs one anywhere else and goes on with it.
+pub(crate) fn expand_underscore(meta: &Term, kind: &Term, mut s: ExState, e: Env) -> Expanded<Out> {
+    if e.context != Context::Match {
+        function_error(meta, &e, "unbound_underscore")?;
+    }
+    let var = Term::call(
+        Term::atom("_"),
+        meta::prepend(meta, "version", Term::int(s.version)),
+        kind.clone(),
+    );
+    s.version += 1;
+    Ok((var, s, e))
+}
+
+/// A variable: defined by a pattern, or read with the version it has. An
+/// undefined one Elixir logs, and goes on with it unversioned.
+pub(crate) fn expand_var(
+    name: &str,
+    meta: &Term,
+    kind: &Term,
+    mut s: ExState,
+    e: Env,
+) -> Expanded<Out> {
+    let unversioned = || Term::call(Term::atom(name), meta.clone(), kind.clone());
+    let var = (name.to_owned(), meta::var_context(meta, kind));
+    let versioned = |version: i64| {
+        Term::call(
+            Term::atom(name),
+            meta::prepend(meta, "version", Term::int(version)),
+            kind.clone(),
+        )
+    };
+    if e.context == Context::Match {
+        let Prematch::Match {
+            version: prematch_version,
+            ..
+        } = s.prematch
+        else {
+            return unsupported("a variable in a pattern outside a match");
+        };
+        let version = match s.read.get(&var) {
+            Some(&version) if version >= prematch_version => version,
+            _ => {
+                let version = s.version;
+                s.read.insert(var.clone(), version);
+                s.version += 1;
+                version
+            }
+        };
+        if let Some(write) = s.write.as_mut() {
+            write.insert(var, version);
+        }
+        return Ok((versioned(version), s, e));
+    }
+    if let Some(&version) = s.read.get(&var) {
+        // In a bitstring segment's size, a variable the bitstring saw
+        // defined but the match did not (one bound before the pattern
+        // began, so unpinned) is an error; Elixir only warns for one it
+        // knew before the match (`unpinned_bitsize_var`).
+        if let Prematch::Bitsize { read, original } = &s.prematch
+            && !read.contains_key(&var)
+            && original.contains_key(&var)
+        {
+            function_error(meta, &e, format!("undefined_var {name}"))?;
+            return Ok((unversioned(), s, e));
+        }
+        return Ok((versioned(version), s, e));
+    }
+    if e.context == Context::Guard {
+        function_error(meta, &e, format!("undefined_var {name}"))?;
+        return Ok((unversioned(), s, e));
+    }
+    if s.prematch == Prematch::Pin {
+        function_error(meta, &e, format!("undefined_var_pin {name}"))?;
+        return Ok((unversioned(), s, e));
+    }
+    if meta::get(meta, "if_undefined").and_then(atom) == Some("apply") {
+        return expand_local_call(name, meta, &[], s, e);
+    }
+    function_error(meta, &e, format!("undefined_var {name}"))?;
+    Ok((unversioned(), s, e))
+}

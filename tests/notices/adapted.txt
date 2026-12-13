@@ -74,6 +74,7 @@ crates/exnative-syntax/src/lexer/suggestion_tables.rs elixir:lib/elixir/unicode/
 crates/exnative-syntax/src/lexer/suggestion_tables.rs otp:lib/stdlib/uc_spec/UnicodeData.txt
 crates/exnative-syntax/src/lexer/suggestion_tables.rs otp:lib/stdlib/uc_spec/CompositionExclusions.txt
 crates/exnative-expander/src/bitstrings.rs elixir:lib/elixir/src/elixir_bitstring.erl
+crates/exnative-expander/src/bitstrings/specs.rs elixir:lib/elixir/src/elixir_bitstring.erl
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_clauses.erl
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_fn.erl
@@ -97,10 +98,12 @@ crates/exnative-expander/src/reachable.rs elixir:lib/elixir/lib/module/types.ex
 crates/exnative-expander/src/reachable.rs elixir:lib/elixir/lib/module/types/expr.ex
 crates/exnative-expander/src/rewrite.rs elixir:lib/elixir/src/elixir_rewrite.erl
 crates/exnative-expander/src/rewrite.rs elixir:lib/elixir/src/elixir_utils.erl
-crates/exnative-expander/src/rewrite.rs otp:lib/stdlib/src/erl_internal.erl
+crates/exnative-expander/src/rewrite/tables.rs elixir:lib/elixir/src/elixir_rewrite.erl
+crates/exnative-expander/src/rewrite/tables.rs otp:lib/stdlib/src/erl_internal.erl
 crates/exnative-expander/src/scope.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/state.rs elixir:lib/elixir/src/elixir.hrl
 crates/exnative-expander/src/state.rs elixir:lib/elixir/src/elixir_env.erl
 crates/exnative-expander/src/state.rs elixir:lib/elixir/src/elixir_module.erl
 crates/exnative-expander/src/structs.rs elixir:lib/elixir/src/elixir_map.erl
 crates/exnative-expander/src/structs.rs elixir:lib/elixir/src/elixir_quote.erl
+crates/exnative-expander/src/variables.rs elixir:lib/elixir/src/elixir_expand.erl
