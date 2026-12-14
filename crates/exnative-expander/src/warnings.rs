@@ -6,8 +6,9 @@
 // lib/elixir/src/elixir_errors.erl (file_warn/4, env_format/2 and
 // meta_location/2) and lib/elixir/src/elixir_utils.erl (meta_keep/1).
 
-//! The warnings Elixir's expansion emits, each through
-//! `elixir_errors:file_warn/4` with the Erlang module that words it and the
+//! The warnings Elixir's expansion emits, and those `Module.Types.infer/7`
+//! emits as a module's expansion ends, each through
+//! `elixir_errors:file_warn/4` with the module that words it and the
 //! warning's reason. The expander keeps them in the order
 //! Elixir emits them, for the whole file, as the expanderComparison check
 //! compares them with those pinned Elixir emitted for the same source
@@ -100,6 +101,13 @@ reasons! {
     TryWithOnlyElseClause => ("elixir_clauses", "try_with_only_else_clause"),
     /// A `try`'s `rescue` written after its `catch`.
     CatchBeforeRescue => ("elixir_clauses", "catch_before_rescue"),
+    /// A clause's guard that compares a list's length with 0 by `==`.
+    ZeroListLengthInGuard => ("elixir_clauses", "zero_list_length_in_guard"),
+    /// A clause's guard that compares a list's length with 0 by `>`.
+    PositiveListLengthInGuard => ("elixir_clauses", "positive_list_length_in_guard"),
+    /// A private function no public one reaches, which the type checker
+    /// warns of once the module is expanded (`undefined.rs`).
+    UnusedDef => ("Elixir.Module.Types", "unused_def"),
 }
 
 /// A warning as Elixir emits it.

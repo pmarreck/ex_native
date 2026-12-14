@@ -55,6 +55,39 @@ fn function_head(prefix: &str) -> String {
     )
 }
 
+/// `assert_no_aliases_name/4` and `assert_valid_name/5`, before the
+/// clauses expand: a name written as an alias, or a function Elixir or
+/// Erlang defines in every module, rejects the file at the definition.
+fn assert_valid_name(kind: &str, name: &str, args: &[Term], meta: &Term) -> Expanded<()> {
+    match (name, args) {
+        ("__aliases__", [Term::Atom(alias)]) => {
+            let message = format!(
+                "function names should start with lowercase characters or underscore, invalid name {alias}"
+            );
+            file_error(meta, worded("no_alias", message))
+        }
+        ("__info__", [_]) => {
+            let message =
+                format!("cannot define {kind} __info__/1 as it is automatically defined by Elixir");
+            file_error(meta, worded("__info__", message))
+        }
+        ("module_info", [] | [_]) => {
+            let arity = args.len();
+            let message = format!(
+                "cannot define {kind} module_info/{arity} as it is automatically defined by Erlang"
+            );
+            file_error(meta, worded("module_info", message))
+        }
+        ("is_record", [_, _]) if matches!(kind, "def" | "defp") => {
+            let message = format!(
+                "cannot define {kind} is_record/2 due to compatibility with the Erlang compiler (it is a known limitation)"
+            );
+            file_error(meta, worded("is_record", message))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `elixir_def:store_definition/5` and `/10`, for a clause that
 /// `def` or `defp` defines (`kernel_macros::function_clause`).
 pub(crate) fn store_definition(
@@ -86,17 +119,18 @@ pub(crate) fn store_definition(
     {
         return unsupported("a definition a macro quoted");
     }
+    let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
+    if let Some(column) = get(name_meta, "column") {
+        def_meta.push(Term::tuple(vec![Term::atom("column"), column.clone()]));
+    }
+    let def_meta = Term::list(def_meta);
+    assert_valid_name(kind, &name, &args, &def_meta)?;
     if args
         .iter()
         .any(|arg| triple(arg).is_some_and(|(n, _, _)| atom(n) == Some("\\\\")))
     {
         return unsupported("default arguments");
     }
-    let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
-    if let Some(column) = get(name_meta, "column") {
-        def_meta.push(Term::tuple(vec![Term::atom("column"), column.clone()]));
-    }
-    let def_meta = Term::list(def_meta);
     let arity = args.len();
     let mut fun_env = e.clone();
     fun_env.function = Some((name.clone(), arity));

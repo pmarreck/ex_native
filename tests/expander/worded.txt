@@ -1,4 +1,5 @@
 expander/rejects/__cursor__/call.ex
+expander/rejects/__info__/def.ex
 expander/rejects/as_in_multi_alias_call/module-body.ex
 expander/rejects/bad_or_missing_clauses/case-without-arrows.ex
 expander/rejects/bad_unit_argument/variable.ex
@@ -25,6 +26,7 @@ expander/rejects/for_invalid_uniq/integer.ex
 expander/rejects/for_with_reduce_bad_block/plain-body.ex
 expander/rejects/for_without_reduce_bad_block/clauses.ex
 expander/rejects/function_head/no-clauses.ex
+expander/rejects/function_head/tainted.ex
 expander/rejects/import/ambiguous.ex
 expander/rejects/import_conflict/kernel-function.ex
 expander/rejects/invalid_alias/call-head.ex
@@ -58,8 +60,11 @@ expander/rejects/invalid_rescue_clause/integer.ex
 expander/rejects/invalid_struct_name/variable.ex
 expander/rejects/invalid_struct_name_in_match/integer.ex
 expander/rejects/invalid_variable_in_map_key_match/pattern.ex
+expander/rejects/is_record/def.ex
 expander/rejects/missing_option/for-non-keyword-options.ex
 expander/rejects/missing_option/try-only-do.ex
+expander/rejects/module_info/arity-0.ex
+expander/rejects/module_info/arity-1.ex
 expander/rejects/multiple/bitstring-segments.ex
 expander/rejects/multiple/fatal-first.ex
 expander/rejects/multiple/one-function.ex
@@ -71,6 +76,7 @@ expander/rejects/multiple/two-heads-without-bodies.ex
 expander/rejects/multiple/two-import-conflicts.ex
 expander/rejects/multiple_after_clauses_in_receive/two.ex
 expander/rejects/nested_capture/nested.ex
+expander/rejects/no_alias/name.ex
 expander/rejects/not_kv_pair/map.ex
 expander/rejects/only_and_except_given/lists.ex
 expander/rejects/op_ambiguity/minus.ex

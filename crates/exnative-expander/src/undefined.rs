@@ -3,8 +3,9 @@
 // SPDX-FileCopyrightText: 2012 Plataformatec
 //
 // Adapted into Rust by ExNative from the Elixir code of Elixir's
-// lib/elixir/lib/module/types.ex (infer/7, undefined_function!/5 and
-// format_error/1's undefined_function clauses) and
+// lib/elixir/lib/module/types.ex (infer/7, undefined_function!/5,
+// warn_unused_def/5 and format_error/1's undefined_function and
+// unused_def clauses) and
 // lib/elixir/lib/module/types/expr.ex (the order of_expr/5 visits
 // expressions in, and the ones it visits again).
 
@@ -16,7 +17,8 @@
 //!
 //! The checker visits the public definitions in order, and a definition a
 //! local call reaches as the call is visited, once; then the private
-//! definitions no public one reached, last first. Within a definition it
+//! definitions no public one reached, last first, warning that each is
+//! unused as it comes to it. Within a definition it
 //! visits each clause's body (heads hold patterns and guards, which make no
 //! local calls) in the order the code runs: a call before its arguments,
 //! `try`'s `else` after its `do`, a comprehension's `:reduce` or `:into`
@@ -32,6 +34,7 @@ use exnative_syntax::term::{Integer, Term};
 use crate::meta::{atom, list, triple};
 use crate::quoted;
 use crate::state::Env;
+use crate::warnings::{Reason, file_warn};
 use crate::{Expanded, module_error, unsupported, worded};
 
 /// The functions the compiler generates, which a local call cannot reach.
@@ -43,16 +46,21 @@ const GENERATED: &[(&str, usize)] = &[
 ];
 
 /// Logs a module error for each local call of `module`'s definitions,
-/// `(name, arity, kind, clauses)`, that no definition with clauses
-/// answers, in the order Elixir's type checker finds them.
+/// `(name, arity, kind, meta, clauses)`, that no definition with clauses
+/// answers, and warns of each private definition no public one reaches
+/// (`warn_unused_def/5`), in the order Elixir's type checker finds them.
 pub(crate) fn check<'a>(
     module: &str,
-    definitions: impl Iterator<Item = (&'a str, usize, &'a str, &'a [Term])>,
+    definitions: impl Iterator<Item = (&'a str, usize, &'a str, &'a Term, &'a [Term])>,
     e: &Env,
 ) -> Expanded<()> {
+    let mut metas = BTreeMap::new();
     let definitions: BTreeMap<(String, usize), (&str, &[Term])> = definitions
-        .filter(|(_, _, _, clauses)| !clauses.is_empty())
-        .map(|(name, arity, kind, clauses)| ((name.to_owned(), arity), (kind, clauses)))
+        .filter(|(.., clauses)| !clauses.is_empty())
+        .map(|(name, arity, kind, meta, clauses)| {
+            metas.insert((name.to_owned(), arity), meta);
+            ((name.to_owned(), arity), (kind, clauses))
+        })
         .collect();
     let mut walk = Walk {
         definitions: &definitions,
@@ -66,12 +74,33 @@ pub(crate) fn check<'a>(
             walk.definition(key)?;
         }
     }
+    // What the public definitions reached is used; a private definition
+    // reached only from one that is not is unused too.
+    let used = walk.visited.clone();
     for (key, (kind, _)) in definitions.iter().rev() {
         if !matches!(*kind, "def" | "defmacro") {
+            if !used.contains(key)
+                && let Some(meta) = metas.get(key)
+            {
+                warn_unused_def(key, kind, meta, e);
+            }
             walk.definition(key)?;
         }
     }
     Ok(())
+}
+
+/// `warn_unused_def/5` of a definition without default arguments, which
+/// the expander stops on, and that no macro quoted (`context`), which it
+/// stops on too: warned of at the definition, in the module.
+fn warn_unused_def((name, arity): &(String, usize), kind: &str, meta: &Term, e: &Env) {
+    let what = if kind == "defmacrop" {
+        "macro"
+    } else {
+        "function"
+    };
+    let message = format!("{what} {name}/{arity} is unused");
+    file_warn(meta, e, Reason::UnusedDef, message);
 }
 
 /// The type checker's `reverse_arrow` as it visits an expression. A `case`

@@ -70,9 +70,15 @@ pub fn check(elixir: &Path, source: &Path, unbuilt: &Path, failures: &mut Vec<St
         }
     };
     let file = unbuilt.display();
+    // A warning's emitter is the module's atom, `Elixir.Module.Types` for
+    // an Elixir module, which the inventory names as its source does.
     let warned: BTreeSet<Diagnostic> = Reason::ALL
         .iter()
-        .map(|reason| (reason.emitter().to_owned(), reason.name().to_owned()))
+        .map(|reason| {
+            let emitter = reason.emitter();
+            let module = emitter.strip_prefix("Elixir.").unwrap_or(emitter);
+            (module.to_owned(), reason.name().to_owned())
+        })
         .collect();
     let mut modules: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (module, reason) in &diagnostics {

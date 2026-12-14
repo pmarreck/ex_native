@@ -377,19 +377,32 @@ fn payload(
             Term::list(definition.clauses.clone()),
         ]));
     }
-    let each = || {
-        definitions.iter().map(|((name, arity), definition)| {
-            (
-                name.as_str(),
-                *arity,
-                definition.kind.as_str(),
-                definition.clauses.as_slice(),
-            )
-        })
-    };
-    // `Module.Types.infer/7` logs each local call no definition answers.
-    undefined::check(module, each(), e)?;
-    let unreachable = unreachable(each());
+    // `compile_error_if_tainted/2`: a module that logged an error fails
+    // here, before the type checker runs; `compile_module` rejects it for
+    // its errors, so no payload is built.
+    if !e.errors.borrow().is_empty() {
+        return Ok(Term::atom("nil"));
+    }
+    // `Module.Types.infer/7` logs each local call no definition answers,
+    // and warns of each private definition no public one reaches.
+    let checked = definitions.iter().map(|((name, arity), definition)| {
+        (
+            name.as_str(),
+            *arity,
+            definition.kind.as_str(),
+            &definition.meta,
+            definition.clauses.as_slice(),
+        )
+    });
+    undefined::check(module, checked, e)?;
+    let unreachable = unreachable(definitions.iter().map(|((name, arity), definition)| {
+        (
+            name.as_str(),
+            *arity,
+            definition.kind.as_str(),
+            definition.clauses.as_slice(),
+        )
+    }));
     let unreachable = unreachable
         .into_iter()
         .map(|(name, arity)| Term::tuple(vec![Term::atom(&name), Term::int(arity as i64)]))

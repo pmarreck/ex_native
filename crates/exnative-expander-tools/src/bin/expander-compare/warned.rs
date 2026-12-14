@@ -2,10 +2,12 @@
 //! pinned Elixir's expansion emitted as it compiled the program (the
 //! oracle's `programs/NAME.etf.warnings`, tests/expander/oracle.exs).
 //!
-//! A warning belongs to the expander when the Erlang module that words it
-//! is one of Elixir's expansion (`EXPANSION`); `Module.Types`, which checks
-//! a module after it expands, is not. A warning from any other module fails
-//! the comparison until it is placed. Of the expander's, those whose reason
+//! A warning belongs to the expander when the module that words it is one
+//! of Elixir's expansion or `Module.Types`, whose infer/7 the expander
+//! follows as a module's expansion ends (`EXPANSION`); the type checker's
+//! own warnings do not go through `file_warn/4`, which the oracle records.
+//! A warning from any other module fails the comparison until it is
+//! placed. Of the expander's, those whose reason
 //! it emits (crates/exnative-expander/src/warnings.rs) must be exactly its
 //! own, in Elixir's order, at Elixir's positions and spans, with Elixir's
 //! message and in the same function; a program with others has warnings
@@ -22,8 +24,10 @@ use exnative_syntax::etf;
 use exnative_syntax::term::Term;
 
 /// The modules of Elixir's expansion that warn through
-/// `elixir_errors:file_warn/4`.
+/// `elixir_errors:file_warn/4`, and `Module.Types`, whose infer/7 warns of
+/// unused private functions through it (undefined.rs).
 const EXPANSION: &[&str] = &[
+    "Elixir.Module.Types",
     "elixir_bitstring",
     "elixir_clauses",
     "elixir_def",
@@ -36,10 +40,6 @@ const EXPANSION: &[&str] = &[
     "elixir_map",
     "elixir_module",
 ];
-
-/// The modules that warn through it after expansion, which the expander
-/// does not replace.
-const AFTER_EXPANSION: &[&str] = &["Elixir.Module.Types"];
 
 #[derive(Default)]
 pub struct Tally {
@@ -70,12 +70,9 @@ pub fn compare(dir: &Path, kind: &str, program: &str, ours: &Warnings, tally: &m
     let mut expected = Vec::new();
     let mut missing = None;
     for (emitter, name, term) in recorded {
-        if AFTER_EXPANSION.contains(&emitter.as_str()) {
-            continue;
-        }
         if !EXPANSION.contains(&emitter.as_str()) {
             let why = format!(
-                "Elixir warns from {emitter} ({name}), placed neither in nor after expansion"
+                "Elixir warns from {emitter} ({name}), which is not one of Elixir's expansion"
             );
             return tally.failures.push(format!("{program}: {why}"));
         }
