@@ -2721,7 +2721,7 @@ portable-builds	instructions	111673	111673	./ffi
 portable-builds	frontend	190062589	190052349	WORK/portable toolchain/bin/exn build float-blame.ex --native --release --out float-without-ryu
 portable-builds	instructions	35387391753	35382393807	WORK/portable toolchain/bin/exn build float-blame.ex --native --release --out float-without-ryu
 portable-builds	instructions	51135	51135	./float-without-ryu 1000000000000000.0 1.0e305
-portable-builds	instructions	126938	126422	WORK/portable toolchain/bin/exn check hello.ex --native --diagnostics json
+portable-builds	instructions	145058	145058	WORK/portable toolchain/bin/exn check hello.ex --native --diagnostics json
 portable-builds	backstop	240	-	ten times the longest command, 19 s: WORK/portable toolchain/bin/exn build actor.ex --actor --release --workers 2 --out actor
 project-access-struct-rejected	instructions	2257358802	2257968047	elixirc -o WORK/reference project/access-struct-rejected/fixture.ex
 project-access-struct-rejected	instructions	1388522156	1389069179	elixir -pa WORK/reference -e NativeAccessStructRejected.main()
@@ -4980,19 +4980,19 @@ windows	instructions	66518798	-	nix-store -q --references exnative-application-0
 windows	frontend	25334244	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --out debug application.exe
 windows	instructions	7361915090	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --out debug application.exe
 windows	instructions	66531857	-	nix-store -q --references exnative-application-0.0.0
-windows	instructions	98160	-	exnative-0.1.0/bin/exn build cross-target.ex --actor --platform mswin-amd64 --out unsupported.exe --diagnostics json
-windows	instructions	98655	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --link-static missing.a --diagnostics json
-windows	instructions	88204	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --dynamic --diagnostics json
-windows	instructions	86945	-	exnative-0.1.0/bin/exn build cross-target.ex --native --dynamic --platform mswin-amd64 --diagnostics json
-windows	instructions	96360	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --small --diagnostics json
-windows	instructions	96362	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --fast --diagnostics json
+windows	instructions	117313	-	exnative-0.1.0/bin/exn build cross-target.ex --actor --platform mswin-amd64 --out unsupported.exe --diagnostics json
+windows	instructions	116059	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --link-static missing.a --diagnostics json
+windows	instructions	105068	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --dynamic --diagnostics json
+windows	instructions	106096	-	exnative-0.1.0/bin/exn build cross-target.ex --native --dynamic --platform mswin-amd64 --diagnostics json
+windows	instructions	114363	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --small --diagnostics json
+windows	instructions	113223	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-amd64 --fast --diagnostics json
 windows	frontend	32022397	-	exnative-0.1.0/bin/exn check scalars.ex --native --platform mswin-amd64 --diagnostics json
 windows	instructions	4362322553	-	exnative-0.1.0/bin/exn check scalars.ex --native --platform mswin-amd64 --diagnostics json
 windows	frontend	25324220	-	exnative-0.1.0/bin/exn build ../regex.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
 windows	instructions	3925683327	-	exnative-0.1.0/bin/exn build ../regex.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
 windows	frontend	25232321	-	exnative-0.1.0/bin/exn build ../float-text.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
 windows	instructions	3926404130	-	exnative-0.1.0/bin/exn build ../float-text.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
-windows	instructions	85550	-	exnative-0.1.0/bin/exn run cross-target.ex --native --platform mswin-amd64 --diagnostics json
+windows	instructions	103988	-	exnative-0.1.0/bin/exn run cross-target.ex --native --platform mswin-amd64 --diagnostics json
 windows	frontend	189984165	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
 windows	instructions	19588551624	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
 windows	frontend	25334160	-	exnative-0.1.0/bin/exn check cross-target.ex --native --platform mswin-arm64
@@ -5003,19 +5003,19 @@ windows	instructions	66518201	-	nix-store -q --references exnative-application-0
 windows	frontend	25334346	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --out debug application.exe
 windows	instructions	7228297158	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --out debug application.exe
 windows	instructions	66538474	-	nix-store -q --references exnative-application-0.0.0
-windows	instructions	98882	-	exnative-0.1.0/bin/exn build cross-target.ex --actor --platform mswin-arm64 --out unsupported.exe --diagnostics json
-windows	instructions	97976	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --link-static missing.a --diagnostics json
-windows	instructions	87838	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --dynamic --diagnostics json
-windows	instructions	88089	-	exnative-0.1.0/bin/exn build cross-target.ex --native --dynamic --platform mswin-arm64 --diagnostics json
-windows	instructions	96443	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --small --diagnostics json
-windows	instructions	95294	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --fast --diagnostics json
+windows	instructions	117392	-	exnative-0.1.0/bin/exn build cross-target.ex --actor --platform mswin-arm64 --out unsupported.exe --diagnostics json
+windows	instructions	115594	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --link-static missing.a --diagnostics json
+windows	instructions	105149	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --dynamic --diagnostics json
+windows	instructions	106096	-	exnative-0.1.0/bin/exn build cross-target.ex --native --dynamic --platform mswin-arm64 --diagnostics json
+windows	instructions	114454	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --small --diagnostics json
+windows	instructions	113558	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --fast --diagnostics json
 windows	frontend	32021622	-	exnative-0.1.0/bin/exn check scalars.ex --native --platform mswin-arm64 --diagnostics json
 windows	instructions	4363840809	-	exnative-0.1.0/bin/exn check scalars.ex --native --platform mswin-arm64 --diagnostics json
 windows	frontend	25324646	-	exnative-0.1.0/bin/exn build ../regex.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
 windows	instructions	3929752446	-	exnative-0.1.0/bin/exn build ../regex.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
 windows	frontend	25232186	-	exnative-0.1.0/bin/exn build ../float-text.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
 windows	instructions	3923502671	-	exnative-0.1.0/bin/exn build ../float-text.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
-windows	instructions	84843	-	exnative-0.1.0/bin/exn run cross-target.ex --native --platform mswin-arm64 --diagnostics json
+windows	instructions	103241	-	exnative-0.1.0/bin/exn run cross-target.ex --native --platform mswin-arm64 --diagnostics json
 windows	frontend	190024184	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
 windows	instructions	19590539606	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
 windows	instructions	6392655491	-	bash check-windows-wine.sh WORK/amd64/cross-target.exe cross-target.ex WORK/wine

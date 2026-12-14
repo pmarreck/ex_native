@@ -477,7 +477,7 @@ parsing.
   `Postgrex.ErrorCode.name_to_code/1`. The parser stays held to identical
   trees (the owner decision of 2026-12-06): its oracle does not vary.
 
-## Questions for the owner
+## Questions for the owner, answered 2026-12-13
 
 1. **Kernel in Rust, or in Elixir run by our evaluator?** Elixir's own
    `Kernel` is Elixir source whose macros are mostly `quote` templates,
@@ -501,3 +501,24 @@ parsing.
    translation to the exchange) until that moves too. Recommendation:
    yes, and in the meantime run beside Elixir's expansion, comparing,
    before replacing it module by module.
+
+**Answers (owner, 2026-12-13).** Yes to all three: the evaluator first,
+an interpreter, and the expander in the compiler beside Elixir's
+expansion until each module matches. `Kernel`'s macros are implemented
+independently, not adapted from `kernel.ex`, and a representative subset
+must match the oracle before the rest. The grammar's licensing exception
+is not to be extended silently.
+
+**Open: the expander's own adaptation.** The expander is itself adapted
+from Elixir's expansion modules: 27 of Elixir's source files and OTP's
+`erl_internal.erl`, each listed in `tests/notices/adapted.txt` with its
+notices. Decision 0010 does not cover that: it allows adapted code only
+for the grammar's actions (decision 0013). On 2026-12-13 the owner was
+asked to choose between three courses:
+
+- record it as an extension of decision 0013's adapted code, with `def`
+  and `defp` rewritten independently (recommended);
+- rewrite the expander independently;
+- record what is pushed and write the rest independently.
+
+Stages that extend the adaptation wait for the answer.

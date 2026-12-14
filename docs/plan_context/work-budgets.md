@@ -286,7 +286,8 @@ and 105,242 at fe169bf8. The compiler is a static-PIE executable, which
 applies its own relative relocations as it starts: 3,798 before the
 commit and 5,084 at it. At 14 instructions each, the 1,286 the parser
 brought would account for the difference, which fits, but the startup
-code itself was not traced.
+code itself was not traced. The owner accepted these rows on 2026-12-13
+(see Accepted changes).
 
 ## The frontend's main heap (2026-12-11)
 
@@ -584,6 +585,18 @@ sandbox's, each the same in two runs.
   m1 and preferSafe-m1 at 8cbb9c39, whose two columns agree within 1
   percent. The other 84 rows, among them the compilations of billions of
   instructions, moved at most 2.7 percent and keep their baselines.
+- **The portable and Windows startup rows, 2026-12-13, accepted by the
+  owner.** The same cost shows in the rows of two more checks whose
+  commands stop at their arguments and start no frontend. Portable-builds
+  row 39 (`exn check hello.ex --native --diagnostics json` from the
+  portable toolchain) was 14.3 and 14.7 percent over in its two
+  configurations. The Windows host check's 14 such rows (`exn build` and
+  `exn run` of cross-target.ex with options it refuses or reports) were
+  17.5 to 22.0 percent over. The owner accepted the cost and kept the
+  1.25 bound. Those 15 rows took the values of one run each of the Windows
+  host check, portable-builds and preferSafe-portable-builds at 83497930.
+  The two portable columns agree exactly (145,058 instructions). The other
+  rows of both checks moved at most 2.3 percent and keep their baselines.
 
 ## The flake's own timeouts (audit, 2026-12-10)
 
