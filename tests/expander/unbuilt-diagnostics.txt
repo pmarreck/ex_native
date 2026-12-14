@@ -18,7 +18,6 @@ Module.Behaviour no_behaviours needs @impl, a module attribute: Kernel.@/1 is a 
 Module.Behaviour private_function needs @impl, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
 Module.Behaviour undefined_behaviour needs @behaviour, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
 Module.Types incorrect_dispatch needs a local macro: defmacro is a macro, which the expander stops on.
-Module.Types undefined_function is not built yet: after expansion Elixir rejects a module whose local call has neither a definition nor an import, and the expander does not check that.
 Module.Types unused_args needs default arguments, which the expander stops on.
 Module.Types unused_clause is not built yet: a clause of a private function that no call reaches.
 Module.Types unused_def is not built yet: the expander finds the private functions nothing reaches, for the debug info, but does not warn of them.

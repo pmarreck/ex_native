@@ -17,7 +17,8 @@
 //! module and reason, and an error's when its source rejects for that
 //! reason (`rejects::source_reasons`). An error names no module, so where
 //! several of Elixir's modules give the reason, --unbuilt must list every
-//! one but the module the expander builds it for.
+//! one but the module the expander builds it for, or `SHARED_ERRORS` name
+//! the modules it builds it for.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,6 +29,13 @@ use crate::rejects;
 
 /// A diagnostic: the module that words it and its reason.
 type Diagnostic = (String, String);
+
+/// The error reasons the expander gives for more than one of Elixir's
+/// modules, with those modules: `undefined_function` for elixir_expand's
+/// local call outside a function (calls.rs) and for the type checker's
+/// local call that nothing defines (undefined.rs).
+const SHARED_ERRORS: &[(&str, &[&str])] =
+    &[("undefined_function", &["Module.Types", "elixir_expand"])];
 
 /// What the check found, for the summary line.
 #[derive(Default)]
@@ -85,6 +93,26 @@ pub fn check(elixir: &Path, source: &Path, unbuilt: &Path, failures: &mut Vec<St
             .copied()
             .filter(|module| !listed.contains_key(&(module.to_string(), reason.clone())))
             .collect();
+        if let Some((_, declared)) = SHARED_ERRORS.iter().find(|(name, _)| name == reason) {
+            for module in *declared {
+                if !givers.contains(module) {
+                    failures.push(format!(
+                        "SHARED_ERRORS names {module} for {reason}, which {module} does not give"
+                    ));
+                } else if !unlisted.contains(module) {
+                    failures.push(format!(
+                        "{file} lists {module} {reason}, which SHARED_ERRORS says the expander builds"
+                    ));
+                }
+                attributed.insert((module.to_string(), reason.clone()));
+            }
+            for module in unlisted.iter().filter(|module| !declared.contains(module)) {
+                failures.push(format!(
+                    "{module} gives {reason}, which the expander rejects for: {file} must list it or SHARED_ERRORS name it"
+                ));
+            }
+            continue;
+        }
         match unlisted.as_slice() {
             [module] => {
                 attributed.insert((module.to_string(), reason.clone()));

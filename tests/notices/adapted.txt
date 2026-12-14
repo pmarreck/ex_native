@@ -121,6 +121,8 @@ crates/exnative-expander/src/state.rs elixir:lib/elixir/src/elixir_env.erl
 crates/exnative-expander/src/state.rs elixir:lib/elixir/src/elixir_module.erl
 crates/exnative-expander/src/structs.rs elixir:lib/elixir/src/elixir_map.erl
 crates/exnative-expander/src/structs.rs elixir:lib/elixir/src/elixir_quote.erl
+crates/exnative-expander/src/undefined.rs elixir:lib/elixir/lib/module/types.ex
+crates/exnative-expander/src/undefined.rs elixir:lib/elixir/lib/module/types/expr.ex
 crates/exnative-expander/src/unused.rs elixir:lib/elixir/src/elixir_env.erl
 crates/exnative-expander/src/unused.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/variables.rs elixir:lib/elixir/src/elixir_expand.erl

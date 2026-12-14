@@ -486,6 +486,27 @@ its dependencies, which run Elixir at compile time.
    recorded modules match. Four mutants fail the check: each warning left
    unemitted, the warning named after `try` in a definition, and a
    `rescue` before a `catch` warned of instead.
+   Then the local call that has neither a definition nor an import,
+   which Elixir's type checker rejects once the module is expanded
+   (`crates/exnative-expander/src/undefined.rs`): a module error at each
+   such call, the module failing at its end. The checker visits the
+   public definitions in order, a definition a call reaches when the call
+   is visited, then the private ones nothing reached, last first; within
+   a definition, the code in the order it runs. It visits a `case`'s
+   subject again before each clause's body and once more at its end, and
+   a `cond`'s condition again for what is true and, unless it is the
+   last, what is false after it, logging the calls in them each time,
+   while a `cond`, `fn`, `try`, `receive` or `for` visited again returns
+   what it found. A `case` it visits again reuses what its types call
+   for, so the expander declines such a `case` that holds an undefined
+   call rather than guess. Six cases in
+   tests/expander/rejects/undefined_function test the order, the
+   repeats, the reach of private definitions and each construct, and all
+   113 rejected programs are rejected as Elixir rejects them. Seven
+   mutants fail the check: no check, the unreached private definitions
+   in order, arguments before their call, no subject visited again
+   before a clause, a condition visited once, `try`'s rescue before its
+   else, and nothing returned from a visit before.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -493,15 +514,18 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 106 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 92. The comparison fails when Elixir words
+   expander gives 107 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 91. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
-   gives or Elixir does not. Of the 92:
+   gives or Elixir does not. An error names no module, so where several
+   of Elixir's modules give its reason the list names each but the one
+   the expander builds, or `SHARED_ERRORS` names the ones it builds:
+   `undefined_function`, for `elixir_expand`'s local call outside a
+   function and the type checker's. Of the 91:
    - 49 need what the expander stops on: Kernel's macros, module
      attributes, `quote`, `super`, `with` and default arguments;
    - 24 are the type checker's;
-   - 19 are not built yet, among them Elixir's rejection of a local call
-     that has neither a definition nor an import.
+   - 18 are not built yet.
 
    Seven controls on the list and three mutants of the scan fail the
    check.

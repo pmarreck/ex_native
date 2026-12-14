@@ -89,6 +89,12 @@ expander/rejects/unaligned_binary/nested.ex
 expander/rejects/unbound_underscore/body.ex
 expander/rejects/undefined_bittype/float.ex
 expander/rejects/undefined_bittype/unknown-name.ex
+expander/rejects/undefined_function/cached.ex
+expander/rejects/undefined_function/constructs.ex
+expander/rejects/undefined_function/local.ex
+expander/rejects/undefined_function/order.ex
+expander/rejects/undefined_function/private.ex
+expander/rejects/undefined_function/reach.ex
 expander/rejects/undefined_var/body.ex
 expander/rejects/undefined_var/defined-in-sibling-argument.ex
 expander/rejects/undefined_var/in-guard.ex

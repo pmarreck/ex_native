@@ -28,6 +28,7 @@ use crate::meta::{self, atom, list, triple};
 use crate::quoted;
 use crate::reachable::unreachable;
 use crate::state::{Env, ExState, Exports};
+use crate::undefined;
 use crate::warnings::Warnings;
 use crate::{Diagnostic, Expanded, Stop, directives, module_error, raise, unsupported, worded};
 
@@ -376,14 +377,19 @@ fn payload(
             Term::list(definition.clauses.clone()),
         ]));
     }
-    let unreachable = unreachable(definitions.iter().map(|((name, arity), definition)| {
-        (
-            name.as_str(),
-            *arity,
-            definition.kind.as_str(),
-            definition.clauses.as_slice(),
-        )
-    }));
+    let each = || {
+        definitions.iter().map(|((name, arity), definition)| {
+            (
+                name.as_str(),
+                *arity,
+                definition.kind.as_str(),
+                definition.clauses.as_slice(),
+            )
+        })
+    };
+    // `Module.Types.infer/7` logs each local call no definition answers.
+    undefined::check(module, each(), e)?;
+    let unreachable = unreachable(each());
     let unreachable = unreachable
         .into_iter()
         .map(|(name, arity)| Term::tuple(vec![Term::atom(&name), Term::int(arity as i64)]))
