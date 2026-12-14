@@ -8,6 +8,7 @@ expander/cases/structs.ex
 expander/cases/warnings-blocks.ex
 expander/cases/warnings-deprecated.ex
 expander/cases/warnings-lexical.ex
+expander/cases/warnings-try.ex
 expander/cases/warnings-underscored.ex
 expander/cases/warnings-unused.ex
 expander/rejects/invalid_arg_for_pin/expression.ex

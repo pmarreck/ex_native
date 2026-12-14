@@ -95,6 +95,11 @@ reasons! {
     /// A function an import's `:only` lists that the module does not
     /// export.
     InvalidImport => ("elixir_import", "invalid_import"),
+    /// A `try` whose only clause besides `do` is `else`, which a `case`
+    /// says plainly.
+    TryWithOnlyElseClause => ("elixir_clauses", "try_with_only_else_clause"),
+    /// A `try`'s `rescue` written after its `catch`.
+    CatchBeforeRescue => ("elixir_clauses", "catch_before_rescue"),
 }
 
 /// A warning as Elixir emits it.

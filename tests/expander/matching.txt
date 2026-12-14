@@ -33,6 +33,7 @@ expander/cases/warnings-deprecated.ex Elixir.ExpanderCase.WarningsDeprecated
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexical
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalHelpers
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalReplaced
+expander/cases/warnings-try.ex Elixir.ExpanderCase.WarningsTry
 expander/cases/warnings-underscored.ex Elixir.ExpanderCase.WarningsUnderscored
 expander/cases/warnings-unused.ex Elixir.ExpanderCase.WarningsUnused
 m2/fixtures/bitwise-big.ex Elixir.BigBitwise

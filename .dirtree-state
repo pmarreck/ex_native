@@ -911,6 +911,7 @@ annotate=[
 	tests/expander/cases/warnings-blocks.ex = Case: literals and a variable whose value a block drops, 0.0 in a pattern, ungrouped clauses and a late head
 	tests/expander/cases/warnings-deprecated.ex = Case: reserved aliases, parentheses on a capture and a bitstring type, and imports listing a function twice or one not exported
 	tests/expander/cases/warnings-lexical.ex = Case: unused aliases, imports and requires, warn: false, and an import replacing an earlier one's entry
+	tests/expander/cases/warnings-try.ex = Case: a try with only an else clause, and a rescue after a catch in a try and in a definition's body
 	tests/expander/cases/warnings-underscored.ex = Case: an underscored variable matched twice and one read, a size read unpinned
 	tests/expander/cases/warnings-unused.ex = Case: unused variables in definitions and every clause form, read in clauses, pinned, overridden
 	tests/expander/kernel-info.exs = Prints Kernel's, Application's and the special forms' tables for the comparison to check

@@ -49,11 +49,9 @@ Module.Types.Pattern redundant is the type checker's, which checks the expanded 
 elixir_aliases deadlock_module needs a require of a module the expander cannot tell is loaded, which it stops on.
 elixir_aliases unloaded_module needs a require of a module the expander cannot tell is loaded, which it stops on.
 elixir_bitstring undefined_var_in_spec is not built yet: an undefined variable in a segment's type specification.
-elixir_clauses catch_before_rescue is built by a later stage of the expander, not landed yet.
 elixir_clauses duplicate_match needs two identical nodes, metadata included, and every node ExNative's parser gives carries its column.
 elixir_clauses positive_list_length_in_guard is not built yet: a guard that compares length/1 of a list with 0.
 elixir_clauses recursive is not built yet: a variable a pattern defines in terms of itself.
-elixir_clauses try_with_only_else_clause is built by a later stage of the expander, not landed yet.
 elixir_clauses unmatchable_else_in_with needs with, which the expander stops on.
 elixir_clauses zero_list_length_in_guard is not built yet: a guard that compares length/1 of a list with 0.
 elixir_def __info__ is not built yet: a definition of __info__/1, which Elixir defines itself.

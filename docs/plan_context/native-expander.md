@@ -475,6 +475,17 @@ its dependencies, which run Elixir at compile time.
    the 5 rejected ones included, and 372 of the 496 recorded modules
    match. Seven mutants fail the check: each of the six warnings left
    unemitted, and an import's options kept in their written order.
+   Then the two warnings of `elixir_clauses` for `try`, which name the
+   file alone: a `try` whose only clause besides `do` is `else`, which a
+   `case` says plainly and Elixir means to reject in its next major
+   version, and a `rescue` after a `catch`, warned of once, both named
+   after the definition when the `try` is the one a definition's body
+   makes. A new case, tests/expander/cases/warnings-try.ex, warns each
+   way and has a `try` whose `rescue` comes first, which does not warn.
+   All 18 programs with warnings warn as Elixir does, and 373 of the 497
+   recorded modules match. Four mutants fail the check: each warning left
+   unemitted, the warning named after `try` in a definition, and a
+   `rescue` before a `catch` warned of instead.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -482,14 +493,13 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 104 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 94. The comparison fails when Elixir words
+   expander gives 106 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 92. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
-   gives or Elixir does not. Of the 94:
+   gives or Elixir does not. Of the 92:
    - 49 need what the expander stops on: Kernel's macros, module
      attributes, `quote`, `super`, `with` and default arguments;
    - 24 are the type checker's;
-   - 2 are built by a later stage of the expander, not landed yet;
    - 19 are not built yet, among them Elixir's rejection of a local call
      that has neither a definition nor an import.
 

@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: 2012 Plataformatec
 //
 // Adapted into Rust by ExNative from the Erlang code of Elixir's
-// lib/elixir/src/elixir_clauses.erl ('case'/4, 'cond'/4, 'receive'/4),
+// lib/elixir/src/elixir_clauses.erl ('case'/4, 'cond'/4, 'receive'/4,
+// 'try'/4, warn_catch_before_rescue/4),
 // lib/elixir/src/elixir_expand.erl (expand_case/5) and
 // lib/elixir/src/elixir_fn.erl (expand/4).
 
@@ -14,13 +15,14 @@
 
 use exnative_syntax::term::Term;
 
-use crate::clauses::{Left, Where, expand_clauses};
+use crate::clauses::{Left, Where, expand_clauses, origin};
 use crate::expand::{Out, expand};
 use crate::meta::{self, atom, list, triple};
 use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
 use crate::unused::{merge_and_check_unused_vars, reset_unused_vars};
+use crate::warnings::{Reason, file_warn_in_file};
 use crate::{Expanded, file_error, unsupported, worded};
 
 /// `{name, [version: counter | meta], args}` and the state after it.
@@ -257,6 +259,26 @@ pub fn expand_fn(meta: &Term, clauses: &Term, s: ExState, e: Env) -> Expanded<Ou
     Ok(versioned("fn", meta, clauses, s, e))
 }
 
+/// `warn_catch_before_rescue/4`: the first `rescue` after a `catch` is
+/// warned of, once.
+fn warn_catch_before_rescue(meta: &Term, opts: &[(&str, &Term)], e: &Env) {
+    let mut caught = false;
+    for (key, _) in opts {
+        match *key {
+            "catch" => caught = true,
+            "rescue" if caught => {
+                let message = format!(
+                    "\"catch\" should always come after \"rescue\" in {}",
+                    origin(meta, "try")
+                );
+                file_warn_in_file(meta, e, Reason::CatchBeforeRescue, message);
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `fn_arity/1`: a guarded head's arguments are all but its guard.
 fn fn_arity(args: &[Term]) -> usize {
     match args {
@@ -272,7 +294,9 @@ fn fn_arity(args: &[Term]) -> usize {
 
 /// `elixir_clauses:'try'/4`: `try do ... rescue ... catch ... else ... after
 /// ... end`. `do` and `after` are bodies whose variables do not outlive
-/// them; `catch` and `rescue` may read `__STACKTRACE__`.
+/// them; `catch` and `rescue` may read `__STACKTRACE__`. A `try` of `do`
+/// and `else` alone is warned of before its options are checked, and a
+/// `rescue` after a `catch` once they are.
 pub fn expand_try(meta: &Term, opts: &Term, mut s: ExState, e: Env) -> Expanded<Out> {
     assert_no_match_or_guard_scope(meta, "try", &s, &e)?;
     let opts = options(meta, "try", opts)?;
@@ -282,11 +306,19 @@ pub fn expand_try(meta: &Term, opts: &Term, mut s: ExState, e: Env) -> Expanded<
             let message = missing("try", &["catch", "rescue", "after"]);
             return file_error(meta, worded("missing_option", message));
         }
+        [("do", _), ("else", _)] => {
+            let message = format!(
+                "\"else\" shouldn't be used as the only clause in \"{}\", use \"case\" instead",
+                origin(meta, "try")
+            );
+            file_warn_in_file(meta, &e, Reason::TryWithOnlyElseClause, message);
+        }
         _ => {}
     }
     for key in ["do", "rescue", "catch", "else", "after"] {
         at_most_once(meta, "try", &opts, key)?;
     }
+    warn_catch_before_rescue(meta, &opts, &e);
     let mut expanded = Vec::with_capacity(opts.len());
     for (key, value) in opts {
         let value = match key {
