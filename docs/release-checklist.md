@@ -97,10 +97,12 @@ checks.
   linked into `exn` and of the upstream code it adapts, and that a check
   holds it. `nix build .#compiler-notices` gathers the notices of the
   compiler's Cargo packages, which every such package carries in
-  `share/exnative/notices/compiler`; checks hold the copies in
-  `compiler-wasi` and the Linux AMD64 SDK. Until the other SDKs' copies are
-  checked too, no release is license-complete (the notices audit in
-  PLAN.md).
+  `share/exnative/notices/compiler`. Checks hold the copies in
+  `compiler-wasi` and the Linux AMD64, Linux ARM64 and Windows AMD64 SDKs,
+  and Cargo's resolution for each shipped compiler target shows that none
+  links a package the notices leave out. The macOS SDK, which this host
+  cannot build, carries a copy that no check holds yet: confirm it by hand
+  until one does (the notices audit in PLAN.md).
 - [ ] Record the reached dependencies and native libraries for each
   distributed executable. Check the source records for the exact bundled
   toolchain binaries, including the GNU components in the Windows SDK.

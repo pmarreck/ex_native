@@ -271,14 +271,43 @@
       # crates beside them. Every package that ships a compiler carries them.
       # Left out, each with why: r-efi, a dependency of getrandom on UEFI
       # targets only, which no shipped compiler links and whose published
-      # package carries no license file.
+      # package carries no license file. Cargo's resolution for each
+      # target a compiler ships for must not reach a package left out.
       compilerNoticesExcluded = [ "r-efi-5.3.0" ];
+      compilerTargets = [
+        "x86_64-unknown-linux-musl" "aarch64-unknown-linux-musl" "aarch64-apple-darwin"
+        "x86_64-pc-windows-gnu" "aarch64-pc-windows-gnullvm" "wasm32-wasip1"
+      ];
       compilerNotices = pkgs.runCommand "exnative-compiler-notices" {
         nativeBuildInputs = [ rust pkgs.jq ];
         allowedReferences = [ ];
         NOTICE_SCOPE = "License notices for the Cargo packages the ExNative compiler is built from";
       } ''
         excluded=" ${toString compilerNoticesExcluded} "
+        export CARGO_HOME="$PWD/cargo-home"
+        mkdir -p "$CARGO_HOME"
+        printf '[source.crates-io]\nreplace-with = "vendored"\n[source.vendored]\ndirectory = "%s"\n' \
+          ${compilerVendor} > "$CARGO_HOME/config.toml"
+        for target in ${toString compilerTargets}; do
+          cargo metadata --manifest-path ${compilerSources}/Cargo.toml --frozen --offline \
+            --format-version 1 --filter-platform "$target" > metadata.json
+          # The packages the compiler, exnative, reaches through dependencies
+          # other than build and dev ones.
+          jq -r '
+            (.packages | map({key: .id, value: "\(.name)-\(.version)"}) | from_entries) as $names
+            | (.resolve.nodes | map({key: .id, value: .}) | from_entries) as $nodes
+            | [.packages[] | select(.name == "exnative") | .id
+               | recurse($nodes[.].deps[] | select(any(.dep_kinds[]; .kind == null)) | .pkg)]
+            | unique | map($names[.]) | .[]
+          ' metadata.json > linked.txt
+          grep -qx 'exnative-[0-9.]*' linked.txt || { echo "compiler notices: no exnative package for $target" >&2; exit 1; }
+          for name in $excluded; do
+            if grep -qxF "$name" linked.txt; then
+              echo "compiler notices: the $target compiler links $name, which the notices leave out" >&2
+              exit 1
+            fi
+          done
+        done
         mkdir vendor
         for path in ${compilerVendor}/*; do
           name=''${path##*/}
@@ -6582,6 +6611,7 @@
       windowsAmd64WineCheck = mode: product: pkgs.runCommand "exnative-mswin-amd64-${mode}-wine-check" {
         nativeBuildInputs = [ pkgs.wine64Packages.minimal pkgs.llvmPackages.llvm ];
         allowedReferences = [ ];
+        EXN_COMPILER_NOTICES = compilerNotices;
         EXN_PROGRESS_LIMIT = ./tests/progress-limit.sh;
         EXN_CLI_HELPERS = ./tests/cli-helpers.sh;
       } ''
@@ -6837,6 +6867,7 @@
         runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.coreutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.gnused ];
         text = ''
           export EXN_PROGRESS_LIMIT=${./tests/progress-limit.sh} EXN_CLI_HELPERS=${./tests/cli-helpers.sh}
+          export EXN_COMPILER_NOTICES=${compilerNotices}
           exec bash ${./tests/m1/sdk-arm64-host.sh} ${sdkLinuxArm64} \
             ${pkgs.pkgsStatic.qemu-user}/bin/qemu-aarch64 ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkLinuxArm64Fixtures} "$@"
         '';

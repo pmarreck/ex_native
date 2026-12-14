@@ -5,6 +5,13 @@ mode=${1:?compiler, frontend, sdk, or sdk-actors}
 product=${2:?Windows artifact}
 out=${3:?evidence directory}
 fixture=${4:-}
+# An SDK carries the license notices of every Cargo package its compiler is
+# built from, which EXN_COMPILER_NOTICES names.
+case $mode in
+    sdk | sdk-actors)
+        diff -r -- "${EXN_COMPILER_NOTICES:?}" "$product/share/exnative/notices/compiler"
+        ;;
+esac
 export HOME="$PWD/home" WINEPREFIX="$PWD/wine-prefix" WINEARCH=win64
 export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" XDG_DATA_HOME="$HOME/data"
 export XDG_RUNTIME_DIR="$HOME/runtime"

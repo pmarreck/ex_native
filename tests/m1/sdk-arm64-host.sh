@@ -8,6 +8,9 @@ qemu=$2
 busybox=$3
 fixtures=$4
 mode=${5:-profiles}
+# The SDK carries the license notices of every Cargo package its compiler
+# is built from, which EXN_COMPILER_NOTICES names.
+diff -r -- "${EXN_COMPILER_NOTICES:?}" "$sdk/share/exnative/notices/compiler"
 scratch=$(mktemp -d -t exnative-arm64-sdk-XXXXXXXX)
 cleanup() {
     local status=$?
