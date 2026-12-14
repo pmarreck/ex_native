@@ -176,6 +176,44 @@ configurations' derivations are the same as before, and nothing in
 are built from it: the closure's 1,614 generation steps and the 1,632
 program builds that take them, never the checks.
 
+### The run (2026-12-14)
+
+The owner launched the run at 13:40:58 EST, in one 14,400 s scope at
+revision 8a74e77b, and it passed. It had three phases:
+1. a cold build of every generation step and program;
+2. the same after a compiler edit that keeps every program's generated
+   Rust (six tokenizer rules that no program's source reaches);
+3. the same after one that changes the Rust of the 12 steps that call
+   `libm::`.
+
+Parity holds. All 4,878 outputs are the same, by NAR hash, on the
+content-addressed and the input-addressed routes: each of the 1,614
+generation steps, and each of the 1,632 programs with its evidence. The
+CI coordinator matched the hashes independently.
+
+Every phase built what the predictions fixed beforehand said:
+
+| Phase | Generation builds | Program builds | Compiler builds | Steps reused / changed | Wall | Daemon CPU |
+|---|---|---|---|---|---|---|
+| 1, cold | 1,603 | 1,620 | 0 | | 82.0 min | 21,081 s |
+| 2, same Rust | 1,614 | 12 | 2 | 1,604 / 0 | 22.1 min | 4,292 s |
+| 3, 12 steps' Rust changed | 1,614 | 26 | 2 | 1,592 / 12 | 22.0 min | 4,418 s |
+
+The 12 program builds of phase 2 are the input-addressed programs, which
+rebuild for any compiler. Phase 3 adds the 14 programs whose steps
+changed.
+
+After a compiler change the generation steps all run again, about 2.5 s
+each. The programs whose Rust is the same are not rebuilt, so wall time
+fell to about a quarter of the cold build's and the daemon's CPU to about
+a fifth. An input-addressed compiler change would have rebuilt every
+program, as in phase 1.
+
+A build of ExNative's overlapped phase 1 for 73 s, so these times are not
+isolated measurements. This proves the cutoff locally only: no cache or
+CI change follows from it. A change to the frontend alone is measured
+apart (below).
+
 ### A change to the frontend alone (design, 2026-12-13)
 
 The run's edits change only the compiler's Rust. At its pinned revision,
@@ -191,14 +229,14 @@ its files. It must show that the frontend's identity changes and nothing
 else in the generation steps' derivations; that every generation step
 runs once; that each step's whole output (NAR hash and references, so
 source maps and evidence too) is the baseline's; and that each program is
-reused from the local store, with substitution off and no step realised
+reused from the local store, with substitution off and no step realized
 before the edited build. A changed-output control must report a required
 rebuild.
 
 Controls on a small fixture flake of the same shape showed each judgment
 pass or fail for its reason: a comment edit reuses both programs, an edit
 that changes one step's output rebuilds its program alone, and drift in
-another input, a step realised beforehand, a missing build in the log
+another input, a step realized beforehand, a missing build in the log
 and a substitution each fail. They found that Nix builds a
 content-addressed step resolved, with its inputs' outputs in place of
 their derivations, so the log names another derivation path than
