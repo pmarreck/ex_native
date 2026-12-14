@@ -112,3 +112,36 @@ parser crate named like a function of `yecc.erl`, or a doc comment citing
 one, must be in code listed as adapted from `yecc.erl`; only names with an
 underscore count, since `yecc.erl` also has generic names such as `line`
 and `tokens`. A file not listed may not declare an SPDX license.
+
+## The expander
+
+ExNative's macro expander, `crates/exnative-expander`, was adapted from
+Elixir's expansion modules from its first commit (66a0cc55), as the
+grammar's actions were from the grammar: `elixir_expand.erl` and the
+modules it calls, among them `elixir_clauses.erl`, `elixir_fn.erl`,
+`elixir_bitstring.erl`, `elixir_map.erl`, `elixir_import.erl`,
+`elixir_aliases.erl`, `elixir_dispatch.erl`, `elixir_rewrite.erl`,
+`elixir_def.erl`, `elixir_module.erl` and `elixir_lexical.erl`, and OTP's
+`erl_internal.erl`. Its trees, metadata and diagnostics must equal
+Elixir's, so a rebuild from their intent would follow the same structure.
+On 2026-12-14 the owner chose to record it as an extension of the adapted
+code above rather than rewrite it:
+
+- The expander's adapted files are under Apache 2.0, like the grammar's
+  actions. Each opens with the notice lines of every upstream file it
+  adapts and says that ExNative adapted it into Rust. Expansion code
+  adapted later is marked and listed the same way as it lands. The
+  crate's other files are ExNative's own code under MIT.
+- Kernel's macros are not adapted. ExNative writes them itself from
+  their documentation and the behavior pinned Elixir shows, as decision
+  0010 says for the standard library, because what they expand to
+  becomes part of the program. `Kernel.def/2` and `Kernel.defp/2`, which
+  `definitions.rs` adapted from `kernel.ex`, are rewritten that way.
+  The compile-time evaluator is written the same way.
+- The expander runs in the compiler, as the parser does. Decision 0010's
+  rule that no original code reaches a native program or the compiler's
+  output is unchanged.
+
+The `upstreamNotices` check holds the expander's notices as it holds the
+parser's: `tests/notices/adapted.txt` lists each adapted file once for
+every upstream file it adapts.

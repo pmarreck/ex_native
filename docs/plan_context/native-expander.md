@@ -529,16 +529,16 @@ independently, not adapted from `kernel.ex`, and a representative subset
 must match the oracle before the rest. The grammar's licensing exception
 is not to be extended silently.
 
-**Open: the expander's own adaptation.** The expander is itself adapted
-from Elixir's expansion modules: 27 of Elixir's source files and OTP's
-`erl_internal.erl`, each listed in `tests/notices/adapted.txt` with its
-notices. Decision 0010 does not cover that: it allows adapted code only
-for the grammar's actions (decision 0013). On 2026-12-13 the owner was
-asked to choose between three courses:
-
-- record it as an extension of decision 0013's adapted code, with `def`
-  and `defp` rewritten independently (recommended);
-- rewrite the expander independently;
-- record what is pushed and write the rest independently.
-
-Stages that extend the adaptation wait for the answer.
+**Answered: the expander's own adaptation (owner, 2026-12-14).** The
+expander is itself adapted from Elixir's expansion modules: 27 of
+Elixir's source files and OTP's `erl_internal.erl`, each listed in
+`tests/notices/adapted.txt` with its notices. Decision 0010 allowed
+adapted code only for the grammar's actions (decision 0013). On
+2026-12-13 the owner was asked to choose between three courses: record
+it as an extension of decision 0013's adapted code, with `def` and
+`defp` rewritten independently; rewrite the expander independently; or
+record what is pushed and write the rest independently. The owner chose
+the first. Decision 0013 records it (The expander), decision 0010 points
+to it, and the README names the adapted files. Expansion code adapted
+later is marked and listed as it lands. Kernel's macros, starting with
+`def` and `defp`, and the evaluator are written independently.

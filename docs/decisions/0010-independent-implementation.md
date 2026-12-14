@@ -63,7 +63,13 @@ is replaced:
   Elixir's grammar, which are a specification and not code
   ([decision 0013](0013-grammar-derived-parser-tables.md)). The parser's
   grammar actions came out as adaptations of the grammar's Erlang code and
-  carry Elixir's license notices (decision 0013, Adapted code).
+  carry Elixir's license notices (decision 0013, Adapted code). The macro
+  expander came out the same way, adapted from Elixir's expansion
+  modules, and the owner chose on 2026-12-14 to record it as an extension
+  of that adapted code rather than rewrite it (decision 0013, The
+  expander). Kernel's macros and the compile-time evaluator are not
+  adapted: they are rebuilt from documentation and the behavior pinned
+  Elixir shows.
 - **Dead code stays out.** Reachability decides what is compiled, as now,
   so a program carries only the library code it can call.
 - **Shared libraries were considered and rejected.** A prebuilt
