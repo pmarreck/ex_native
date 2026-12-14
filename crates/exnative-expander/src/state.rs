@@ -19,6 +19,7 @@ use std::rc::Rc;
 use exnative_syntax::term::Term;
 
 use crate::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS};
+use crate::lexical::Tracker;
 use crate::unused::Unused;
 use crate::warnings::Warnings;
 use crate::{Diagnostic, Expanded, unsupported};
@@ -196,6 +197,9 @@ pub struct Env {
     /// The warnings the file emitted so far, in Elixir's order, shared by
     /// every environment of the file (crate::warnings).
     pub warnings: Rc<RefCell<Warnings>>,
+    /// Which directives the file used, for the warnings of those it did
+    /// not, shared by every environment of the file (crate::lexical).
+    pub tracker: Rc<RefCell<Tracker>>,
 }
 
 impl Env {
@@ -217,6 +221,7 @@ impl Env {
             counter: Rc::new(Cell::new(0)),
             errors: Rc::new(RefCell::new(Vec::new())),
             warnings: Rc::new(RefCell::new(Warnings::default())),
+            tracker: Rc::new(RefCell::new(Tracker::default())),
         }
     }
 

@@ -22,6 +22,7 @@ use exnative_syntax::term::Term;
 
 use crate::clauses::{def, extract_guards};
 use crate::dispatch::{self, Alias};
+use crate::lexical;
 use crate::meta::{self, atom, get, list, triple};
 use crate::quoted;
 use crate::reachable::unreachable;
@@ -96,6 +97,7 @@ pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
             return Ok(Expansion::Rejected(rejection));
         }
     }
+    lexical::warn_unused(&top);
     let warnings = top.warnings.take();
     Ok(Expansion::Modules { modules, warnings })
 }
@@ -165,6 +167,11 @@ fn top_level(
             let body = do_block(options)
                 .ok_or_else(|| Stop::Unsupported("a defmodule without a do block".into()))?;
             let module = module_name(alias, top)?;
+            // Off Elixir's fast path, which compiles a module directly,
+            // `defmodule` is a macro dispatched through Kernel's import.
+            if !fast {
+                lexical::kernel_macro("defmodule", 2, top);
+            }
             // Kernel.defmodule's `require` with `defined:` adds the module
             // to the context's.
             top.context_modules.push(module.clone());
@@ -294,7 +301,8 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
                     directives::expand_directive(name, form_meta, args, s, e)?;
                 (s, e) = (next_s, next_e);
             }
-            Some((Term::Atom(name), _, _)) if name == "def" || name == "defp" => {
+            Some((Term::Atom(name), _, args)) if name == "def" || name == "defp" => {
+                lexical::kernel_macro(name, list(args).map_or(0, <[Term]>::len), &e);
                 e.counter.set(e.counter.get() + 1);
                 captured.push((form, e.clone()));
             }

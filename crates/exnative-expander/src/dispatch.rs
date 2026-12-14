@@ -13,6 +13,7 @@
 use exnative_syntax::term::Term;
 
 use crate::kernel::{contains, exports, required_macros};
+use crate::lexical::{self, Mode};
 use crate::meta::{atom, get, is_true, list};
 use crate::quoted;
 use crate::rewrite::inline;
@@ -74,6 +75,10 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
             return file_error(meta, worded("import", message));
         }
     };
+    // `{imported_function, ...}`, traced with the import's module.
+    e.tracker
+        .borrow_mut()
+        .import_dispatch(&receiver, name, arity, lexical::mode(e));
     if e.function.is_some() && e.module.as_deref() != Some(receiver.as_str()) {
         e.imported
             .borrow_mut()
@@ -117,7 +122,11 @@ pub fn dispatch_require(
     arity: usize,
     e: &Env,
 ) -> Expanded<(String, String)> {
+    // `{remote_function, ...}` for an inlined function or any other, and
+    // `{remote_macro, ...}`, needed at compile time, for a macro.
+    let mut tracker = e.tracker.borrow_mut();
     if let Some((module, function)) = inline(receiver, name, arity) {
+        tracker.remote_dispatch(receiver, lexical::mode(e));
         return Ok((module.to_owned(), function.to_owned()));
     }
     let required = e.module.as_deref() == Some(receiver)
@@ -138,6 +147,7 @@ pub fn dispatch_require(
             });
         match known {
             Some(macros) if contains(macros, name, arity) => {
+                tracker.remote_dispatch(receiver, Mode::Compile);
                 return unsupported(format!(
                     "a call to the macro {}.{name}/{arity}",
                     inspect_module(receiver)
@@ -152,6 +162,7 @@ pub fn dispatch_require(
             }
         }
     }
+    tracker.remote_dispatch(receiver, lexical::mode(e));
     Ok((receiver.to_owned(), name.to_owned()))
 }
 
@@ -183,6 +194,8 @@ pub fn expand_or_concat(meta: &Term, parts: &[Term], e: &Env) -> Expanded<Alias>
                 let lookup = format!("Elixir.{first}");
                 match e.aliases.iter().find(|(new, _)| *new == lookup) {
                     Some((_, module)) => {
+                        // `{alias_expansion, ...}`: the alias is used.
+                        e.tracker.borrow_mut().alias_dispatch(&lookup);
                         let mut all = vec![Term::atom(module)];
                         all.extend(parts[1..].iter().cloned());
                         concat(&all).map(Alias::Module)

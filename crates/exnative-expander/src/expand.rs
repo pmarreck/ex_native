@@ -13,6 +13,7 @@ use exnative_syntax::term::Term;
 
 use crate::calls::{expand_dot_call, expand_local_call, invalid_call};
 use crate::dispatch::{self, Alias};
+use crate::lexical;
 use crate::meta::{atom, is_literal, list, triple};
 use crate::quoted;
 use crate::scope::{assert_no_guard_scope, assert_no_match_scope};
@@ -103,7 +104,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             ),
         ),
         ("__block__", Some(items)) => expand_block(meta, items, s, e),
-        ("__aliases__", Some(parts)) => expand_aliases(meta, parts, s, e),
+        ("__aliases__", Some(parts)) => expand_aliases(meta, parts, true, s, e),
         ("alias" | "require" | "import", Some(items))
             if !items.is_empty() && (items.len() <= 2 || is_multi_alias(&items[0])) =>
         {
@@ -269,10 +270,22 @@ fn statement_for(item: &Term) -> Option<(&Term, &[Term])> {
     }
 }
 
-/// `expand_aliases/4`: the module an alias names.
-pub(crate) fn expand_aliases(meta: &Term, parts: &[Term], s: ExState, e: Env) -> Expanded<Out> {
+/// `expand_aliases/4`: the module an alias names, reported as a reference
+/// to it (`alias_reference`) unless a directive names it.
+pub(crate) fn expand_aliases(
+    meta: &Term,
+    parts: &[Term],
+    report: bool,
+    s: ExState,
+    e: Env,
+) -> Expanded<Out> {
     match dispatch::expand_or_concat(meta, parts, &e)? {
-        Alias::Module(module) => Ok((Term::atom(&module), s, e)),
+        Alias::Module(module) => {
+            if report {
+                lexical::alias_reference(&module, &e);
+            }
+            Ok((Term::atom(&module), s, e))
+        }
         Alias::Concat(head, tail) => {
             let (head, s, e) = expand(&head, s, e)?;
             if atom(&head).is_none() {
@@ -291,6 +304,9 @@ pub(crate) fn expand_aliases(meta: &Term, parts: &[Term], s: ExState, e: Env) ->
             let mut all = vec![head];
             all.extend(tail);
             let module = dispatch::concat(&all)?;
+            if report {
+                lexical::alias_reference(&module, &e);
+            }
             Ok((Term::atom(&module), s, e))
         }
     }

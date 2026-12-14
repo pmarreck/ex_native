@@ -119,7 +119,7 @@ fn keyfind<'a>(opts: &'a [Term], key: &str) -> Option<&'a Term> {
 }
 
 /// `ensure_keyword_list/1`: pairs of an atom and an integer, or `None`.
-fn keyword_list(value: &Term) -> Option<Vec<(String, usize)>> {
+pub(crate) fn keyword_list(value: &Term) -> Option<Vec<(String, usize)>> {
     list(value)?
         .iter()
         .map(|item| match item {

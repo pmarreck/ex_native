@@ -28,6 +28,9 @@ expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested.Child
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevelUser
 expander/cases/top-level-import.ex Elixir.ExpanderTopLevelImport
 expander/cases/try.ex Elixir.ExpanderCase.Try
+expander/cases/warnings-lexical.ex Elixir.ExpanderLexical
+expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalHelpers
+expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalReplaced
 expander/cases/warnings-underscored.ex Elixir.ExpanderCase.WarningsUnderscored
 expander/cases/warnings-unused.ex Elixir.ExpanderCase.WarningsUnused
 m2/fixtures/bitwise-big.ex Elixir.BigBitwise

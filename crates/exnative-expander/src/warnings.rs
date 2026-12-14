@@ -63,6 +63,13 @@ reasons! {
     ComplexModuleCapture => ("elixir_fn", "complex_module_capture"),
     /// A `__struct__` key given to a struct.
     IgnoredStructKeyInStruct => ("elixir_map", "ignored_struct_key_in_struct"),
+    /// An alias no lookup used.
+    UnusedAlias => ("elixir_lexical", "unused_alias"),
+    /// An import no call dispatched through, or a function it named
+    /// that none did.
+    UnusedImport => ("elixir_lexical", "unused_import"),
+    /// A require whose module the file never needed at compile time.
+    UnusedRequire => ("elixir_lexical", "unused_require"),
 }
 
 /// A warning as Elixir emits it.

@@ -17,10 +17,11 @@ use crate::dispatch;
 use crate::expand::{Out, expand, expand_aliases};
 use crate::imports::{self, Info};
 use crate::kernel;
-use crate::meta::{atom, get, list, triple};
+use crate::lexical::{self, Mode};
+use crate::meta::{atom, get, is_true, list, triple};
 use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
-use crate::state::{Env, ExState};
+use crate::state::{self, Env, ExState};
 use crate::{Expanded, file_error, raise, unsupported, worded};
 
 /// `expand/3` of `alias`, `require` and `import` with one or two
@@ -129,7 +130,13 @@ fn expand_alias(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env) 
         let message = compile_time_module("alias", reference);
         return file_error(meta, worded("expected_compile_time_module", message));
     };
-    let e = alias(meta, &module, true, list(&opts).unwrap_or_default(), e)?;
+    let opts = list(&opts).unwrap_or_default();
+    let (new, e) = alias(meta, &module, true, opts, e)?;
+    if let Some(new) = new
+        && lexical::should_warn(meta, opts)
+    {
+        e.tracker.borrow_mut().warn_alias(meta, &new);
+    }
     Ok((Term::atom(&module), s, e))
 }
 
@@ -153,11 +160,21 @@ fn expand_require(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env
         return file_error(meta, worded("expected_compile_time_module", message));
     };
     ensure_loaded(meta, &module, &e)?;
-    // `elixir_aliases:require/5`: an ordered set.
+    // `elixir_aliases:require/5`: an ordered set, and the require traced,
+    // a reference at compile time when a macro wrote it.
     if let Err(at) = e.requires.binary_search(&module) {
         e.requires.insert(at, module.clone());
     }
-    let e = alias(meta, &module, false, list(&opts).unwrap_or_default(), e)?;
+    if is_true(meta, "from_macro") {
+        e.tracker
+            .borrow_mut()
+            .remote_dispatch(&module, Mode::Compile);
+    }
+    let opts = list(&opts).unwrap_or_default();
+    let (alias, e) = alias(meta, &module, false, opts, e)?;
+    if lexical::should_warn(meta, opts) {
+        e.tracker.borrow_mut().warn_require(meta, &module, alias);
+    }
     Ok((Term::atom(&module), s, e))
 }
 
@@ -192,7 +209,23 @@ fn expand_import(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env)
             ));
         }
     };
-    let e = imports::import(meta, &module, list(&opts).unwrap_or_default(), &info, e)?;
+    let opts = list(&opts).unwrap_or_default();
+    let function = e.function.clone();
+    let e = imports::import(meta, &module, opts, &info, e)?;
+    // Whether anything was imported, which only then is warned of: outside
+    // a function, once the code runs, which comes to the same here.
+    let imported = |imports: &state::Imports| imports.iter().any(|(m, _)| *m == module);
+    if (imported(&e.functions) || imported(&e.macros)) && lexical::should_warn(meta, opts) {
+        let only = match opts.iter().find(|item| key_of(item) == Some("only")) {
+            Some(Term::Tuple(pair)) => imports::keyword_list(&pair[1]).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let mut tracker = e.tracker.borrow_mut();
+        tracker.add_import(&module, &only, meta, function.is_some());
+        if function.is_none() {
+            tracker.warn_import(&module);
+        }
+    }
     Ok((Term::atom(&module), s, e))
 }
 
@@ -200,7 +233,7 @@ fn expand_import(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env)
 fn expand_without_aliases_report(reference: &Term, s: ExState, e: Env) -> Expanded<Out> {
     match triple(reference) {
         Some((Term::Atom(name), meta, parts)) if name == "__aliases__" => {
-            expand_aliases(meta, list(parts).unwrap_or_default(), s, e)
+            expand_aliases(meta, list(parts).unwrap_or_default(), false, s, e)
         }
         _ => expand(reference, s, e),
     }
@@ -281,7 +314,7 @@ fn alias(
     include_by_default: bool,
     opts: &[Term],
     mut e: Env,
-) -> Expanded<Env> {
+) -> Expanded<(Option<String>, Env)> {
     let as_value = opts.iter().find_map(|item| match item {
         Term::Tuple(pair) if pair.len() == 2 && atom(&pair[0]) == Some("as") => Some(&pair[1]),
         _ => None,
@@ -319,16 +352,18 @@ fn alias(
                 return file_error(meta, worded("invalid_alias_module", message));
             }
         },
-        None => return Ok(e),
+        None => return Ok((None, e)),
     };
     if new == module {
         e.aliases.retain(|(key, _)| *key != new);
-    } else if let Some(entry) = e.aliases.iter_mut().find(|(key, _)| *key == new) {
+        return Ok((None, e));
+    }
+    if let Some(entry) = e.aliases.iter_mut().find(|(key, _)| *key == new) {
         entry.1 = module.to_owned();
     } else {
-        e.aliases.push((new, module.to_owned()));
+        e.aliases.push((new.clone(), module.to_owned()));
     }
-    Ok(e)
+    Ok((Some(new), e))
 }
 
 /// `elixir_aliases:ensure_loaded/3`, for the modules the expander can tell

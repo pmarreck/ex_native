@@ -413,13 +413,25 @@ its dependencies, which run Elixir at compile time.
    to a comprehension whose value is not used, a capture by arity whose
    module is neither an atom nor a variable, and a `__struct__` key given
    to a struct, which Elixir warns of with the file alone, outside any
-   function. Of the 268 programs expanded whole, the 6 with warnings that
-   the expander emits all match (tests/expander/warned.txt), and none
-   warns otherwise; 3 have warnings it does not emit yet, the unused
-   aliases, imports and requires. Twelve mutants fail the check, among
-   them reads not marked, clauses not passing reads up, pins ignored,
-   overriding not noticed, the walk reversed, and a struct key warned in
-   its function.
+   function. Then the unused directives, which Elixir's lexical tracker
+   finds (`crates/exnative-expander/src/lexical.rs`): each `alias`,
+   `require` and `import` registers itself unless `warn: false` says not
+   or a macro wrote it; an alias is used by any lookup, an import by each
+   call dispatched through it, Kernel's `def` and `defmodule` macros
+   included, and a require by a reference to its module at compile time,
+   a macro called or the module named or called outside a function. The
+   tracker is the file's, not the scope's, so a later import of a module
+   replaces the entry of an earlier one, and any later dispatch through it
+   counts. At the file's end Elixir warns of the unused aliases, then
+   imports, then requires, each sorted, with the file alone as their
+   place. Of the 269 programs expanded whole, all 10 with warnings warn
+   as Elixir does (tests/expander/warned.txt), and none warns otherwise.
+   Eighteen mutants fail the check, among them reads not marked, clauses
+   not passing reads up, pins ignored, the walk reversed, a struct key
+   warned in its function, alias lookups or dispatches not marking use,
+   imports merged rather than replaced, `def` not dispatched through
+   Kernel's import, a runtime reference using a require, and `warn:
+   false` ignored.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    the warnings of programs Elixir rejects; and warnings that Kernel's
