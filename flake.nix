@@ -7276,6 +7276,10 @@
         float-multiply-blame = applicationWith patternFixtures "float-multiply-blame" "NativeFloatMultiplyBlame.main/0" {
           ryu = floatShort;
         };
+        nil-arithmetic = applicationWith patternFixtures "nil-arithmetic" "NativeNilArithmetic.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
         bound-rescue-structural = applicationFor patternFixtures "bound-rescue-structural" "NativeBoundRescueStructural.main/0" null;
         cleanup-match-terms = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued_match_terms/0" null;
         cleanup-throw = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_throw/0" null;

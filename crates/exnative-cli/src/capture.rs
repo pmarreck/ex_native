@@ -67,10 +67,13 @@ pub(crate) fn select_entry(
 }
 
 /// Definitions, an inferred script entry, and Mix project data.
+/// The program's functions, script entry and project, and how many warnings
+/// the frontend reported, which --warnings-as-errors counts.
 type Captured = (
     Vec<wire::Function>,
     Option<wire::ScriptEntry>,
     wire::Project,
+    usize,
 );
 
 pub(crate) fn capture(
@@ -228,6 +231,10 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 available_modules,
                 frontend_directory,
             } = *packet;
+            let warnings = diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == "warning")
+                .count();
             for diagnostic in diagnostics {
                 diagnostic.source_excerpt(source, json).print(json);
             }
@@ -242,7 +249,12 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 available_modules,
                 frontend_directory,
             };
-            Ok((functions, script_entry.map(|entry| *entry), project))
+            Ok((
+                functions,
+                script_entry.map(|entry| *entry),
+                project,
+                warnings,
+            ))
         }
         wire::Packet::SourceError { mut diagnostics } => {
             let last = diagnostics

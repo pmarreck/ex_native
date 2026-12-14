@@ -486,6 +486,65 @@ check_clean float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.m
 check_clean float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.main \
     $'raw badarith\n' catch -1.0e308 9.0
 check_graph float-multiply-blame '.dependencies == ["otp-ryu"] and (.capabilities | has("float-formatting"))'
+# Arithmetic on an operand that may be nil compiles, as Elixir's does, and
+# raises ArithmeticError only when the operand is nil: the report blames the
+# operation where BEAM does, a guard is false, and rescue and catch see
+# Elixir's exception and reason.
+nil_arithmetic_failure() {
+    local output=$1 banner=$2 frames
+    shift 2
+    pair 1 nil-arithmetic nil-arithmetic NativeNilArithmetic.main "$@"
+    expect_bytes "$stdout" "$output"
+    [[ $(head -n "$(printf '%s' "$banner" | wc -l)" beam.err) == "${banner%$'\n'}" ]] ||
+        { cat beam.err >&2; die "wrong pinned arithmetic report for $*"; }
+    frames=$(grep -F "    $sources/nil-arithmetic.ex:" beam.err) || die "missing pinned frames for $*"
+    [[ $frames == *'NativeNilArithmetic.main/0'* ]] || die "wrong pinned frames for $*"
+    expect_bytes "$stderr" "$banner$frames"$'\n'
+}
+blamed='** (ArithmeticError) bad argument in arithmetic expression'
+nil_arithmetic_failure '' "$blamed: nil + 10"$'\n    :erlang.+(nil, 10)\n' + nil 10
+# The closure that Keyword.get_and_update/3 calls with nil for a missing key.
+# Between the fixture's frames each report has one frame of its own Keyword:
+# Elixir's get_and_update/4, and ExNative's independent get_and_update_missing/3.
+keyword_report() {
+    awk -v fixture="    $sources/nil-arithmetic.ex:" -v library="$1" '
+        NR <= 2 || index($0, fixture) == 1 { print; next }
+        $0 ~ library { print "    KEYWORD" }' "$2"
+}
+pair 1 nil-arithmetic nil-arithmetic NativeNilArithmetic.main missing
+expect_bytes "$stdout" ''
+# Not $expected or $actual: expect_bytes writes the expected output to the
+# file $expected names.
+beam_report=$(keyword_report '^    [(]elixir 1[.]20[.]5[)] lib/keyword[.]ex:[0-9]+: Keyword[.]get_and_update/4$' beam.err) || exit
+native_report=$(keyword_report '^    ([^ ]*/)?stdlib/keyword[.]ex:[0-9]+: Keyword[.]get_and_update_missing/3$' "$stderr") || exit
+[[ $beam_report == "$blamed: nil + 10"$'\n    :erlang.+(nil, 10)\n'*$'\n    KEYWORD\n'*'NativeNilArithmetic.main/0' ]] ||
+    { cat beam.err >&2; die 'wrong pinned report for the missing key'; }
+[[ $native_report == "$beam_report" && $(wc -l <"$stderr") == $(wc -l <<<"$native_report") ]] ||
+    { cat "$stderr" >&2; die 'wrong report for the missing key'; }
+nil_arithmetic_failure '' "$blamed: 7 - nil"$'\n    :erlang.-(7, nil)\n' - 7 nil
+nil_arithmetic_failure '' "$blamed: nil * nil"$'\n    :erlang.*(nil, nil)\n' '*' nil nil
+nil_arithmetic_failure '' "$blamed: div(nil, 2)"$'\n    :erlang.div(nil, 2)\n' div nil 2
+nil_arithmetic_failure '' "$blamed: rem(9, nil)"$'\n    :erlang.rem(9, nil)\n' rem 9 nil
+nil_arithmetic_failure '' "$blamed: -(nil)"$'\n    :erlang.-(nil)\n' - nil
+nil_arithmetic_failure '' "$blamed: nil + 0"$'\n    :erlang.+(nil, 0)\n' + nil
+# BEAM's float instructions raise without naming the operation.
+nil_arithmetic_failure '' "$blamed"$'\n' / nil 2
+nil_arithmetic_failure '' "$blamed"$'\n' float nil 0
+# Both operands are evaluated before the operation fails.
+nil_arithmetic_failure $'left\nright\n' "$blamed: nil + 5"$'\n    :erlang.+(nil, 5)\n' order nil 5
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'{1, [a: 11, b: 2]}\n' get_and_update
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'bad argument in arithmetic expression\n' rescue nil
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'15\n' rescue 5
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'{:error, :badarith}\n' catch nil
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $':other\n' guard nil
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $':big\n' guard 5
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $':other\n' guard 1
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'left\nright\n12\n' order 7 5
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'-3\n' - 4 7
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'2.5\n' / 5 2
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'17.5\n' float 7 0
+check_clean nil-arithmetic nil-arithmetic NativeNilArithmetic.main $'-4\n' - 4
+check_graph nil-arithmetic '.capabilities | has("partial-arithmetic")'
 (
     mkdir -p frame-file/src && cd frame-file || exit
     cp "$sources/float-multiply-blame.ex" src/failure.ex || exit
@@ -515,8 +574,8 @@ for mode in case assignment; do
     check_clean bound-rescue-structural bound-rescue-structural NativeBoundRescueStructural.main $'returned\n' "$mode" ordinary
     for word in binary café; do
         if [[ $word == binary ]]; then term='"unexpected"'; else term='{:unexpected, 12, "café"}'; fi
-        expected=$(printf '%%%s{term: %s}\n%s\n%s\n\n    %s' "$exception" "$term" "$term" "$prefix" "$term")
-        check_clean bound-rescue-structural bound-rescue-structural NativeBoundRescueStructural.main "$expected"$'\n\n' "$mode" "$word"
+        report=$(printf '%%%s{term: %s}\n%s\n%s\n\n    %s' "$exception" "$term" "$term" "$prefix" "$term")
+        check_clean bound-rescue-structural bound-rescue-structural NativeBoundRescueStructural.main "$report"$'\n\n' "$mode" "$word"
     done
 done
 run 1 exn check "$sources/bound-rescue-structural.ex" --native --entry NativeBoundRescueStructural.unproven/0 --diagnostics json

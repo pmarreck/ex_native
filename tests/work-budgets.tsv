@@ -847,6 +847,52 @@ case	instructions	2304574296	2304371731	elixir -r m3/float-multiply-blame.ex -e 
 case	instructions	54839	54839	exnative-application-0.0.0 rescue -1.0e308 9.0
 case	instructions	2291082850	2292060574	elixir -r m3/float-multiply-blame.ex -e NativeFloatMultiplyBlame.main() -- catch -1.0e308 9.0
 case	instructions	54016	54016	exnative-application-0.0.0 catch -1.0e308 9.0
+case	instructions	2361881088	2361979001	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- + nil 10
+case	instructions	65332	65330	exnative-application-0.0.0 + nil 10
+case	instructions	2362436115	2361915115	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- missing
+case	instructions	71393	71739	exnative-application-0.0.0 missing
+case	instructions	2361885627	2361729578	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- - 7 nil
+case	instructions	65276	65278	exnative-application-0.0.0 - 7 nil
+case	instructions	2360550942	2359698296	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- * nil nil
+case	instructions	66810	66812	exnative-application-0.0.0 * nil nil
+case	instructions	2361688644	2361770716	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- div nil 2
+case	instructions	67935	67937	exnative-application-0.0.0 div nil 2
+case	instructions	2362453093	2362213166	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- rem 9 nil
+case	instructions	68034	68036	exnative-application-0.0.0 rem 9 nil
+case	instructions	2360143413	2360126978	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- - nil
+case	instructions	63893	63897	exnative-application-0.0.0 - nil
+case	instructions	2361481205	2361988118	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- + nil
+case	instructions	63925	63928	exnative-application-0.0.0 + nil
+case	instructions	2359005981	2359032892	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- / nil 2
+case	instructions	64134	64137	exnative-application-0.0.0 / nil 2
+case	instructions	2358596062	2359185513	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- float nil 0
+case	instructions	64344	64346	exnative-application-0.0.0 float nil 0
+case	instructions	2362080823	2362123592	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- order nil 5
+case	instructions	66997	66998	exnative-application-0.0.0 order nil 5
+case	instructions	2344069998	2343845017	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- get_and_update
+case	instructions	67899	67858	exnative-application-0.0.0 get_and_update
+case	instructions	2344220719	2343989210	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- rescue nil
+case	instructions	57621	57623	exnative-application-0.0.0 rescue nil
+case	instructions	2337359824	2338024512	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- rescue 5
+case	instructions	53350	53353	exnative-application-0.0.0 rescue 5
+case	instructions	2341498062	2341883914	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- catch nil
+case	instructions	65804	65808	exnative-application-0.0.0 catch nil
+case	instructions	2340103496	2340246769	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- guard nil
+case	instructions	59404	59409	exnative-application-0.0.0 guard nil
+case	instructions	2340249359	2340133169	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- guard 5
+case	instructions	54000	54003	exnative-application-0.0.0 guard 5
+case	instructions	2340082450	2340268945	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- guard 1
+case	instructions	54006	54009	exnative-application-0.0.0 guard 1
+case	instructions	2338118081	2337795616	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- order 7 5
+case	instructions	54914	54917	exnative-application-0.0.0 order 7 5
+case	instructions	2337486862	2338029265	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- - 4 7
+case	instructions	54033	54032	exnative-application-0.0.0 - 4 7
+case	instructions	2338112858	2337067309	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- / 5 2
+case	instructions	53183	53183	exnative-application-0.0.0 / 5 2
+case	instructions	2337323181	2337498485	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- float 7 0
+case	instructions	53378	53377	exnative-application-0.0.0 float 7 0
+case	instructions	2337821256	2337523295	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- - 4
+case	instructions	53586	53587	exnative-application-0.0.0 - 4
 case	frontend	51055937	51061559	exn emit-rust WORK/frame-file/src/failure.ex --entry NativeFloatMultiplyBlame.main/0 --native --out-dir generated
 case	instructions	5898532578	5907094815	exn emit-rust WORK/frame-file/src/failure.ex --entry NativeFloatMultiplyBlame.main/0 --native --out-dir generated
 case	frontend	28609942	28609483	exn check m3/bound-rescue-division.ex --native --entry NativeBoundRescueDivision.unproven_parse/0 --diagnostics json
@@ -2682,6 +2728,14 @@ numeric	instructions	2092910626	2092948312	elixir -r fixtures/radix-big.ex -e Ra
 numeric	instructions	67194	67194	exnative-application-0.0.0 +aB
 numeric	frontend	25349436	25349113	exn check wrong-type.ex --entry WrongType.main/0 --native --diagnostics json
 numeric	instructions	4011948293	4011072423	exn check wrong-type.ex --entry WrongType.main/0 --native --diagnostics json
+numeric	frontend	2289327	2289777	exn check maybe-nil.ex --entry MaybeNil.main/0 --native
+numeric	instructions	2473506515	2472467280	exn check maybe-nil.ex --entry MaybeNil.main/0 --native
+numeric	frontend	2289580	2289859	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --warnings-as-errors
+numeric	instructions	2472006060	2472641671	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --warnings-as-errors
+numeric	frontend	2289914	2289909	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --diagnostics json
+numeric	instructions	2472494583	2472878724	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --diagnostics json
+numeric	frontend	25297662	25297674	exn check wrong-type.ex --entry WrongType.main/0 --native --warnings-as-errors
+numeric	instructions	4003470242	4003491891	exn check wrong-type.ex --entry WrongType.main/0 --native --warnings-as-errors
 numeric	backstop	120	-	ten times the longest command, 1 s: elixir -r fixtures/bitwise-big.ex -e BigBitwise.main()
 portable-builds	frontend	189837891	189880114	WORK/portable toolchain/bin/exn run hello.ex --native
 portable-builds	instructions	21379855654	21371237982	WORK/portable toolchain/bin/exn run hello.ex --native

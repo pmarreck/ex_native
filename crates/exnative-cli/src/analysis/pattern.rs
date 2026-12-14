@@ -634,6 +634,9 @@ pub enum MatchFailure {
     Comprehension,
     BinaryFrame,
     Unreachable,
+    /// Arithmetic on an operand that was not a number raises ArithmeticError
+    /// (analysis/partial_arithmetic.rs).
+    Arithmetic(Box<super::partial_arithmetic::ArithmeticFailure>),
 }
 
 pub struct FunctionClauseMfa {
@@ -996,7 +999,7 @@ impl Analyzer<'_> {
             MatchFailure::TryCatch => self.record_capability("try-catch", "try catch"),
             MatchFailure::Comprehension => self.record_capability("for-list", "for"),
             MatchFailure::BinaryFrame => self.record_capability("for-binary", "binary frame"),
-            MatchFailure::Unreachable | MatchFailure::Receive => {}
+            MatchFailure::Unreachable | MatchFailure::Receive | MatchFailure::Arithmetic(_) => {}
         }
         'clauses: for clause in clauses {
             if let (Some(known), Some(remaining)) = (&known_atoms, &mut remaining)

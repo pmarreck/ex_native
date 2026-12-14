@@ -92,7 +92,7 @@ check_numeric zero-big BigZeroDivisor 1 true ArithmeticError before
 
 for name in bitwise bitwise-big; do
     evidence=$(artifact "$name" evidence) || exit
-    if grep -Eq 'ArithmeticCall|ArithmeticOperands|ArithmeticSite|integer_binary_at|integer_zero_divisor' "$evidence/main.rs"; then
+    if grep -Eq 'ArithmeticCall|ArithmeticOperands|ArithmeticSite|ArithmeticBlame|integer_binary_at|integer_zero_divisor' "$evidence/main.rs"; then
         die "unused arithmetic blame was emitted for $name"
     fi
 done
@@ -126,9 +126,40 @@ defmodule WrongType do
   defp quotient(a, b), do: div(a, b)
 end
 ELIXIR
-run 1 exn check wrong-type.ex --entry WrongType.main/0 --native --diagnostics json
-tail -n 1 "$stderr" | jq -e '
-    .code == "EXN-TYPE" and .span.line == 3 and (.message | contains("requires an integer"))
-' >/dev/null || { cat "$stderr" >&2; die 'wrong integer type diagnostic'; }
+# Elixir compiles arithmetic on an operand that is never a number, which
+# raises when it runs; ExNative warns at the operand.
+# Elixir's type checker warns at the call, which the frontend reports first.
+run 0 exn check wrong-type.ex --entry WrongType.main/0 --native --diagnostics json
+jq -se 'length == 2 and .[0].code == "EXN-SOURCE" and .[0].severity == "warning" and .[0].span.line == 2 and
+    .[1].code == "EXN-ARITHMETIC" and .[1].span.line == 3 and (.[1].message | contains("div/2"))
+' "$stderr" >/dev/null || { cat "$stderr" >&2; die 'wrong integer type diagnostic'; }
+
+# Arithmetic on a value that may be nil compiles with a warning at the operand,
+# none for a guard, where the error makes the guard false; with
+# --warnings-as-errors the warning fails the check.
+cat >maybe-nil.ex <<'ELIXIR'
+defmodule MaybeNil do
+  def main do
+    value = if System.argv() == [], do: nil, else: 1
+    IO.inspect(add(value))
+    IO.inspect(guarded(value))
+  end
+
+  defp add(value), do: value + 10
+  defp guarded(value) when value * 2 > 1, do: :big
+  defp guarded(_value), do: :small
+end
+ELIXIR
+warning=$'warning[EXN-ARITHMETIC]: this argument may not be a number, so Kernel.+/2 can raise ArithmeticError here at run time\n  --> maybe-nil.ex:8:24\n  |\n8 |   defp add(value), do: value + 10\n  |                        ^\n  = reachable through MaybeNil.main/0 -> MaybeNil.add/1\n'
+run 0 exn check maybe-nil.ex --entry MaybeNil.main/0 --native
+expect_bytes "$stderr" "$warning"
+run 1 exn check maybe-nil.ex --entry MaybeNil.main/0 --native --warnings-as-errors
+expect_bytes "$stderr" "$warning"$'error[EXN-WARNINGS]: compilation failed: the program has 1 warning, which --warnings-as-errors makes errors\n'
+run 0 exn check maybe-nil.ex --entry MaybeNil.main/0 --native --diagnostics json
+jq -se 'length == 1 and .[0].code == "EXN-ARITHMETIC" and .[0].severity == "warning" and .[0].span.line == 8' "$stderr" >/dev/null ||
+    { cat "$stderr" >&2; die 'wrong JSON arithmetic warning'; }
+run 1 exn check wrong-type.ex --entry WrongType.main/0 --native --warnings-as-errors
+tail -n 1 "$stderr" | grep -Fxq 'error[EXN-WARNINGS]: compilation failed: the program has 2 warnings, which --warnings-as-errors makes errors' ||
+    die 'the frontend warning was not counted by --warnings-as-errors'
 
 printf 'M2 numeric differential fixtures passed\n'

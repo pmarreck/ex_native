@@ -1,6 +1,7 @@
 mod actor_frames;
 mod app_env;
 mod application;
+mod arithmetic_blame;
 mod binary_atoms;
 mod binary_pattern;
 mod bit_build;
@@ -170,6 +171,9 @@ struct Representation<'a> {
     frontend_directory: Option<&'a str>,
     warning_callers: Option<&'a time_warnings::Callers>,
     native_float_multiply: &'a actor_frames::FloatMultiplySites<'a>,
+    /// The sites of arithmetic on an operand that may not be a number whose
+    /// native report blames the operation (emit/arithmetic_blame.rs).
+    arithmetic_blame: &'a actor_frames::ArithmeticBlameSites<'a>,
     optional_guard_bindings: Option<&'a BTreeMap<u32, usize>>,
     /// Each function's parameter layouts, which a recursive call can widen
     /// beyond its argument's layout.
@@ -467,7 +471,8 @@ pub fn package(
     let charlist_atoms = capabilities.contains_key("charlist-atom-parsing");
     let atom_table = ets_projection || charlist_atoms || binary_atoms;
     let interned_atom_words = atom_table && finite_atom_words;
-    let (actor_frames, native_arithmetic, native_float_multiply) = actor_frames::collect(program);
+    let (actor_frames, native_arithmetic, native_float_multiply, arithmetic_blame) =
+        actor_frames::collect(program);
     let compiled_frame_files = program
         .functions
         .values()
@@ -624,6 +629,7 @@ pub fn package(
         frontend_directory: program.frontend_directory.as_deref(),
         warning_callers: warning_callers.as_ref(),
         native_float_multiply: &native_float_multiply,
+        arithmetic_blame: &arithmetic_blame,
         optional_guard_bindings: None,
         parameters: &parameters,
     };
@@ -1881,10 +1887,14 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
     );
     let operands = arithmetic_operands(representation);
     let float_multiply = !representation.native_float_multiply.is_empty();
+    let blame = !representation.arithmetic_blame.is_empty();
     if operands {
         let ty = type_name(Type::Integer, representation);
         writeln!(rust, "struct ArithmeticOperands([{ty}; 2]);").unwrap();
         rust.push_str(include_str!("runtime/int_operands.rs"));
+    }
+    if blame {
+        rust.push_str(arithmetic_blame::PAYLOAD);
     }
     let report = if representation.native_arithmetic {
         r#"if include_source && let Self::ArithmeticCall(name, operands) = self.source_error() {
@@ -1917,10 +1927,16 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
     } else {
         Cow::Borrowed(report)
     };
-    let retained = |integer, float| {
+    let report = if blame {
+        Cow::Owned(arithmetic_blame::report(&report))
+    } else {
+        report
+    };
+    let retained = |integer, float, blamed| {
         [
             if operands { integer } else { "" },
             if float_multiply { float } else { "" },
+            if blame { blamed } else { "" },
         ]
         .concat()
     };
@@ -1933,6 +1949,7 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
                 &retained(
                     "ArithmeticCall(&'static str, Box<ArithmeticOperands>),",
                     "FloatMultiply(Box<[u64; 2]>),",
+                    arithmetic_blame::VARIANT,
                 ),
             ),
             (
@@ -1940,11 +1957,16 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
                 &retained(
                     " || matches!(failure.cause, Self::ArithmeticCall(..))",
                     " || matches!(failure.cause, Self::FloatMultiply(..))",
+                    arithmetic_blame::FRAME,
                 ),
             ),
             (
                 "arithmetic pattern",
-                &retained(" | Self::ArithmeticCall(..)", " | Self::FloatMultiply(..)"),
+                &retained(
+                    " | Self::ArithmeticCall(..)",
+                    " | Self::FloatMultiply(..)",
+                    arithmetic_blame::PATTERN,
+                ),
             ),
             ("arithmetic report", &report),
         ],
@@ -10798,6 +10820,11 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
             ""
         } else {
             " | RuntimeError::FloatMultiply(..)"
+        },
+        if representation.arithmetic_blame.is_empty() {
+            ""
+        } else {
+            " | RuntimeError::ArithmeticBlame(..)"
         },
     ]
     .concat();

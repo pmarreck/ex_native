@@ -56,6 +56,7 @@ mod maps;
 mod math;
 mod mfa_apply;
 mod optional_string_chars;
+mod partial_arithmetic;
 mod pattern;
 mod registry;
 mod runtime_code;
@@ -117,6 +118,7 @@ pub use inspection::InspectionDocumentLayout;
 pub use maps::{MapPart, MapsOperation};
 pub use math::COMPUTED as COMPUTED_MATH;
 pub use math::{MathCall, MathFunction, MathLibrary};
+pub use partial_arithmetic::{ArithmeticBlame, ArithmeticFailure, warnings as arithmetic_warnings};
 pub use pattern::{
     BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, ClausePatternChecks,
     FunctionClauseAttempts, FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException,
@@ -6549,7 +6551,8 @@ impl Analyzer<'_> {
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
                     has_raised_arithmetic |= matches!(kind, ExprKind::ErlangRaise { reason, origin: Some(_) }
-                        if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith"));
+                        if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith"))
+                        || matches!(kind, ExprKind::Case { exhaustive: false, failure: MatchFailure::Arithmetic(_), .. });
                     has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
                     has_timeout_value |= expr.actor_timeout_failure_span().is_some();
                     for (exception, ty) in match_exception_terms(kind) {
@@ -9740,6 +9743,9 @@ impl Analyzer<'_> {
                 }
             };
             return self.lower_adapter(Adapter::TupleElement, vec![tuple, index], span);
+        }
+        if let Some(operands) = self.partial_arithmetic_operands(adapter, &args) {
+            return self.lower_partial_arithmetic(adapter, args, &operands, span);
         }
         let adapter = match adapter {
             Adapter::Tcp(TcpAdapter {

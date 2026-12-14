@@ -223,8 +223,7 @@
      "has a literal syntax",
      "is a :: operator on ambiguity",
      "implements (almost) all functions in Map",
-     # "get_and_update/3 removes duplicates from the input keyword list" waits
-     # on arithmetic over a closure argument that may be nil (PLAN).
+     "get_and_update/3 removes duplicates from the input keyword list",
      "get_and_update/3 raises on bad return value from the argument function",
      "get_and_update!/3 removes duplicates from the input keyword list",
      "get_and_update!/3 raises on bad return value from the argument function",
@@ -236,9 +235,7 @@
      "merge/2 and merge/3 behave exactly the same way",
      "validate/2 raises on invalid arguments",
      "split_with/2",
-     # Held back until arithmetic over a closure argument that may be nil is
-     # native (PLAN).
-     {:doctests, except: ["Keyword.get_and_update/3 (28)"]}
+     :doctests
    ]},
   {"inspect", NativeUpstreamInspect,
    [

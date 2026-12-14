@@ -46,7 +46,7 @@ setup() {
     cd -- "$work" || exit
     stdout=$work/stdout
     stderr=$work/stderr
-    expected=$work/expected
+    expected_output_file=$work/expected
     work_measured=$work/work-measured.tsv
     work_longest=$work/work-longest
     # Idle schedulers that spin retire instructions for as long as they wait,
@@ -798,8 +798,9 @@ check_work_budgets() {
 }
 
 expect_bytes() {
-    printf '%s' "$2" >"$expected" || die 'could not write expected output'
-    cmp -s "$1" "$expected" || { diff -u "$expected" "$1" >&2; die "unexpected output in ${1##*/}"; }
+    printf '%s' "$2" >"$expected_output_file" || die 'could not write expected output'
+    cmp -s "$1" "$expected_output_file" ||
+        { diff -u "$expected_output_file" "$1" >&2; die "unexpected output in ${1##*/}"; }
 }
 
 last_diagnostic() {

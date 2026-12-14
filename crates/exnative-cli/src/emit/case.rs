@@ -247,6 +247,9 @@ fn emit_case<'a>(
         rust.push_str("unreachable!(\"all native variants handled\"); ");
     } else if !exhaustive && matches!(failure, MatchFailure::TryCatch) {
         rust.push_str("return Err(_try_error); ");
+    } else if !exhaustive && let MatchFailure::Arithmetic(arithmetic) = failure {
+        let error = super::arithmetic_blame::raise(expr, subjects, arithmetic, representation);
+        write!(rust, "return Err({error}); ").unwrap();
     } else if !exhaustive {
         let origin = representation
             .actor_frames

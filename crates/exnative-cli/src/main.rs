@@ -225,7 +225,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         toolchain::Toolchain::discover()
             .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?
     };
-    let (definitions, script_entry, project) = capture(
+    let (definitions, script_entry, project, frontend_warnings) = capture(
         &options.source,
         options.frontend_frame.as_deref(),
         sdk.as_ref(),
@@ -240,6 +240,31 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
             (status, error.source_excerpt(&options.source, json))
         })?;
+    // Warnings about the program's own source, after the frontend's; captured
+    // library code is compiled without them, as Elixir's precompiled library is.
+    let mut warnings = frontend_warnings;
+    for warning in analysis::arithmetic_warnings(&program) {
+        if warning
+            .span
+            .as_ref()
+            .is_some_and(|span| diagnostic::in_source(&options.source, span))
+        {
+            warning.source_excerpt(&options.source, json).print(json);
+            warnings += 1;
+        }
+    }
+    if options.warnings_as_errors && warnings > 0 {
+        let plural = if warnings == 1 { "" } else { "s" };
+        return Err((
+            1,
+            Diagnostic::error(
+                "EXN-WARNINGS",
+                format!(
+                    "compilation failed: the program has {warnings} warning{plural}, which --warnings-as-errors makes errors"
+                ),
+            ),
+        ));
+    }
     if matches!(options.action, Action::Build | Action::Run)
         && options.link_target == LinkTarget::Host
         && options.profile != ApplicationProfile::Small

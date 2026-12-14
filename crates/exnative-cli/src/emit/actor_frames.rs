@@ -8,13 +8,21 @@ use std::ptr;
 type Site<'a> = (&'a str, &'a str, u32, u32);
 pub(super) type Frames<'a> = BTreeMap<Site<'a>, &'a FunctionId>;
 pub(super) type FloatMultiplySites<'a> = BTreeSet<Site<'a>>;
+pub(super) type ArithmeticBlameSites<'a> = BTreeSet<Site<'a>>;
 
 pub(super) fn site(expression: &TypedExpr) -> Site<'_> {
     let span = &expression.span;
     (&expression.id, &span.file, span.line, span.column)
 }
 
-pub(super) fn collect(program: &Program) -> (Frames<'_>, bool, FloatMultiplySites<'_>) {
+pub(super) fn collect(
+    program: &Program,
+) -> (
+    Frames<'_>,
+    bool,
+    FloatMultiplySites<'_>,
+    ArithmeticBlameSites<'_>,
+) {
     let mut frames = BTreeMap::new();
     let mut float_multiply = BTreeSet::new();
     let native = program.target == crate::analysis::Target::Native;
@@ -49,7 +57,26 @@ pub(super) fn collect(program: &Program) -> (Frames<'_>, bool, FloatMultiplySite
             );
         }
     }
-    (frames, native_arithmetic, float_multiply)
+    // A native report blames arithmetic on an operand that was not a number
+    // where the failure has a source frame (emit/arithmetic_blame.rs).
+    let mut blame = BTreeSet::new();
+    if native {
+        for function in program.functions.values() {
+            function.body.walk(&mut |expression| {
+                if let ExprKind::Case {
+                    exhaustive: false,
+                    failure: MatchFailure::Arithmetic(failure),
+                    ..
+                } = &expression.kind
+                    && failure.blame.is_some()
+                    && frames.contains_key(&site(expression))
+                {
+                    blame.insert(site(expression));
+                }
+            });
+        }
+    }
+    (frames, native_arithmetic, float_multiply, blame)
 }
 
 fn native_failures(program: &Program) -> (bool, bool) {
@@ -77,7 +104,8 @@ fn native_match_failure(expression: &TypedExpr) -> bool {
                 | MatchFailure::SourceCase
                 | MatchFailure::Assignment(Some(_))
                 | MatchFailure::TryElse
-                | MatchFailure::WithElse(Some(_)),
+                | MatchFailure::WithElse(Some(_))
+                | MatchFailure::Arithmetic(_),
             ..
         }
     )
@@ -162,7 +190,7 @@ fn actor_failure(expression: &TypedExpr) -> bool {
             }
         )
         || matches!(&expression.kind, ExprKind::Case { exhaustive: false, failure, .. }
-            if matches!(failure, crate::analysis::MatchFailure::Function(_, Some(_), _))
+            if matches!(failure, crate::analysis::MatchFailure::Function(_, Some(_), _) | crate::analysis::MatchFailure::Arithmetic(_))
                 || (failure.actor_exception().is_some() && !matches!(failure, crate::analysis::MatchFailure::WithElse(_))))
 }
 

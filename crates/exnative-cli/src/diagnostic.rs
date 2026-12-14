@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -143,23 +143,28 @@ impl Diagnostic {
     }
 }
 
+/// Whether a span is in the program's own source: the source file, or a
+/// file in the project directory. Captured library code is not.
+pub fn in_source(source: &Path, span: &Span) -> bool {
+    source_file(source, span).is_some()
+}
+
+fn source_file(source: &Path, span: &Span) -> Option<PathBuf> {
+    if source.is_dir() {
+        let root = source.canonicalize().ok()?;
+        let candidate = root.join(&span.file).canonicalize().ok()?;
+        candidate.starts_with(&root).then_some(candidate)
+    } else {
+        (std::path::absolute(source).ok()? == std::path::absolute(&span.file).ok()?)
+            .then(|| source.to_path_buf())
+    }
+}
+
 impl SourceExcerpt {
     fn read(source: &Path, span: &Span) -> Option<Self> {
         let line_index = span.line.checked_sub(1)? as usize;
         let start = span.column.checked_sub(1)? as usize;
-        let selected = if source.is_dir() {
-            let root = source.canonicalize().ok()?;
-            let candidate = root.join(&span.file).canonicalize().ok()?;
-            if !candidate.starts_with(&root) {
-                return None;
-            }
-            candidate
-        } else {
-            if std::path::absolute(source).ok()? != std::path::absolute(&span.file).ok()? {
-                return None;
-            }
-            source.to_path_buf()
-        };
+        let selected = source_file(source, span)?;
         let file = File::open(selected).ok()?;
         let line = BufReader::new(file.take(1024 * 1024))
             .lines()
