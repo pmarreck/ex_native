@@ -333,12 +333,11 @@ The macro expander adapts Elixir's expansion modules, `elixir_expand.erl`
 and the modules it calls, and OTP's `erl_internal.erl`
 ([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md#the-expander)).
 Its files in `crates/exnative-expander/src/` are under the same license and
-keep each upstream file's notices, except `kernel.rs`, `meta.rs`,
-`modules_table.rs`, `scripts.rs`, `sha256.rs` and `structs_table.rs`,
-which are ExNative's own. Kernel's macros are ExNative's own too, written
-from their documentation and Elixir's behavior; `definitions.rs` still
-adapts `Kernel.def/2` and `Kernel.defp/2` from `kernel.ex` until their
-independent rewrite lands.
+keep each upstream file's notices, except `kernel.rs`,
+`kernel_macros.rs`, `meta.rs`, `modules_table.rs`, `scripts.rs`,
+`sha256.rs` and `structs_table.rs`, which are ExNative's own. Kernel's
+macros are ExNative's own too, written from their documentation and
+Elixir's behavior: `kernel_macros.rs` holds `defmodule`, `def` and `defp`.
 The frontend's project scheduler, `frontend/parallel_compiler.exs` and the
 three `parallel_compiler_*.exs` beside it, adapts Elixir's
 `lib/kernel/parallel_compiler.ex` and keeps its Apache 2.0 notice.

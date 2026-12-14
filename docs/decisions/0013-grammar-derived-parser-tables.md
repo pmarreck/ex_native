@@ -136,7 +136,9 @@ code above rather than rewrite it:
   their documentation and the behavior pinned Elixir shows, as decision
   0010 says for the standard library, because what they expand to
   becomes part of the program. `Kernel.def/2` and `Kernel.defp/2`, which
-  `definitions.rs` adapted from `kernel.ex`, are rewritten that way.
+  `definitions.rs` adapted from `kernel.ex` until then, were rewritten
+  that way in `kernel_macros.rs`, with what `Kernel.defmodule/2` does
+  there.
   The compile-time evaluator is written the same way.
 - The expander runs in the compiler, as the parser does. Decision 0010's
   rule that no original code reaches a native program or the compiler's

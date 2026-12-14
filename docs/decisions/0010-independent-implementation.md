@@ -69,7 +69,9 @@ is replaced:
   of that adapted code rather than rewrite it (decision 0013, The
   expander). Kernel's macros and the compile-time evaluator are not
   adapted: they are rebuilt from documentation and the behavior pinned
-  Elixir shows.
+  Elixir shows. A rebuild need not be clean-room, written by someone who
+  never saw the original, since Elixir's and OTP's code is under Apache
+  2.0; code under the GPL would need one (owner, 2026-12-14).
 - **Dead code stays out.** Reachability decides what is compiled, as now,
   so a program carries only the library code it can call.
 - **Shared libraries were considered and rejected.** A prebuilt

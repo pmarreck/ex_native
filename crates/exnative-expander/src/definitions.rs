@@ -7,13 +7,12 @@
 // fast path), lib/elixir/src/elixir_module.erl,
 // lib/elixir/src/elixir_def.erl, lib/elixir/src/elixir_import.erl
 // (ensure_no_local_conflict/3) and lib/elixir/src/elixir_erl.erl
-// (get_ann/1), and from the Elixir code of
-// Kernel.def/2 and Kernel.defp/2 in lib/elixir/lib/kernel.ex.
+// (get_ann/1).
 
 //! Modules and their definitions: a file whose top level only defines
-//! modules, each module's body, its `def` and `defp` forms stored as
-//! functions.rs stores them, and the payload of the debug info Elixir
-//! writes for the module.
+//! modules, each module's body, its `def` and `defp` forms, which
+//! ExNative's own kernel_macros.rs takes apart and functions.rs stores,
+//! and the payload of the debug info Elixir writes for the module.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -23,6 +22,7 @@ use exnative_syntax::term::Term;
 
 use crate::dispatch::{self, Alias};
 use crate::functions::{self, Definition, Definitions, describe};
+use crate::kernel_macros;
 use crate::lexical;
 use crate::meta::{self, atom, list, triple};
 use crate::quoted;
@@ -123,8 +123,8 @@ fn only_defmodule(form: &Term) -> bool {
 
 /// The top level's forms, expanded in order: directives change `top`, and
 /// each `defmodule` joins `pending` with the environment it captures.
-/// The fast path compiles a module with the `defmodule`'s metadata;
-/// Kernel.defmodule compiles it with its alias's (`module_meta/1`).
+/// The fast path compiles a module with the `defmodule`'s metadata; off
+/// it, `defmodule` is Kernel's macro (`kernel_macros::defmodule`).
 fn top_level(
     form: &Term,
     fast: bool,
@@ -169,24 +169,21 @@ fn top_level(
             let body = do_block(options)
                 .ok_or_else(|| Stop::Unsupported("a defmodule without a do block".into()))?;
             let module = module_name(alias, top)?;
-            // Off Elixir's fast path, which compiles a module directly,
-            // `defmodule` is a macro dispatched through Kernel's import.
-            if !fast {
-                lexical::kernel_macro("defmodule", 2, top);
-            }
-            // Kernel.defmodule's `require` with `defined:` adds the module
-            // to the context's.
+            // Elixir's fast path compiles the module directly, with the
+            // `defmodule`'s metadata; off it, `defmodule` is Kernel's macro.
+            let module_meta = if fast {
+                meta.clone()
+            } else {
+                kernel_macros::defmodule(alias, top)
+            };
+            // On either path the module joins the modules the file defined
+            // so far, the environment's `context_modules`.
             top.context_modules.push(module.clone());
             let mut e = top.clone();
             e.line = meta::line(meta);
             e.counter = Rc::new(Cell::new(0));
             e.errors = Rc::new(RefCell::new(Vec::new()));
             e.imported = Rc::new(RefCell::new(BTreeMap::new()));
-            let module_meta = match triple(alias) {
-                _ if fast => meta.clone(),
-                Some((_, alias_meta, _)) => alias_meta.clone(),
-                None => Term::list(vec![]),
-            };
             pending.push((module_meta, module, body.clone(), e));
             Ok(None)
         }
@@ -301,17 +298,17 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
                     directives::expand_directive(name, form_meta, args, s, e)?;
                 (s, e) = (next_s, next_e);
             }
-            Some((Term::Atom(name), _, args)) if name == "def" || name == "defp" => {
-                lexical::kernel_macro(name, list(args).map_or(0, <[Term]>::len), &e);
-                e.counter.set(e.counter.get() + 1);
-                captured.push((form, e.clone()));
+            Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
+                captured.push((form, kernel_macros::capture_definition(name, args, &e)));
             }
             _ => return unsupported(format!("a module body form {}", describe(form))),
         }
     }
     let mut definitions = Definitions::default();
     for (form, def_env) in captured {
-        functions::define(form, &def_env, &mut definitions)?;
+        let clause = kernel_macros::function_clause(form, &def_env)?;
+        let (kind, head, body) = (clause.kind, clause.head, clause.body);
+        functions::store_definition(kind, head, body, &clause.env, &mut definitions)?;
     }
     let exports = definitions
         .stored

@@ -445,6 +445,7 @@ annotate=[
 	crates/exnative-expander/src/functions.rs = def and defp clauses as elixir_def stores them, and the warnings of a clause apart from its function's others
 	crates/exnative-expander/src/imports.rs = What import changes: the functions and macros imported by :only and :except, never a special form
 	crates/exnative-expander/src/kernel.rs = Kernel's functions and macros, Application's macros and the special forms, from pinned Elixir
+	crates/exnative-expander/src/kernel_macros.rs = ExNative's own defmodule, def and defp, written from their documentation and Elixir's behavior, not adapted
 	crates/exnative-expander/src/lexical.rs = The lexical tracker: aliases, imports and requires registered, used, and warned of when unused
 	crates/exnative-expander/src/lib.rs = Crate root: modules, the stops, and Elixir's error kinds: fatal, logged in a function or module, or a raised exception
 	crates/exnative-expander/src/maps.rs = Maps and map updates, expanded as one call's arguments and checked as Elixir checks them

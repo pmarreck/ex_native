@@ -1,0 +1,240 @@
+//! ExNative's own versions of the Kernel macros the expander handles
+//! itself: `defmodule/2`, `def/1`, `def/2`, `defp/1` and `defp/2`.
+//!
+//! Kernel's macros are not adapted from Elixir's code (decision 0013, The
+//! expander). These are written from the macros' documentation and from
+//! what pinned Elixir does with them, as the expander's oracle records it:
+//! a module to compile and the clauses to store in it. The adapted
+//! `definitions.rs` and `functions.rs` take it from there.
+//!
+//! The documented contract they follow:
+//! - `defmodule(alias, do: body)` defines the module the alias names, with
+//!   the body's contents.
+//! - `def(head, body)` defines a public function and `defp(head, body)` a
+//!   private one; with no body, the call is a function head, which declares
+//!   the function without a clause to run.
+//! - Outside `quote`, `unquote/1` in a definition is an unquote fragment:
+//!   the module body computes the definition's name, arguments or body
+//!   when it runs. The expander does not run module bodies yet.
+
+use exnative_syntax::term::Term;
+
+use crate::functions::describe;
+use crate::lexical;
+use crate::meta::{self, atom, list, triple};
+use crate::state::Env;
+use crate::{Expanded, unsupported};
+
+/// The metadata of a module that `defmodule` defines as Kernel's macro,
+/// off Elixir's fast path: the alias's, which holds the line and column the
+/// module's debug info gives it. The call is a dispatch of the macro
+/// through the import that gives it, which the lexical tracker records.
+pub(crate) fn defmodule(alias: &Term, top: &Env) -> Term {
+    lexical::kernel_macro("defmodule", 2, top);
+    match triple(alias) {
+        Some((_, alias_meta, _)) => alias_meta.clone(),
+        None => Term::list(vec![]),
+    }
+}
+
+/// Whether a module body form named `name` is a `def` or a `defp`.
+pub(crate) fn defines_function(name: &str) -> bool {
+    kind(name).is_some()
+}
+
+/// The kind a function keeps once stored, which is the name of the macro
+/// that defined it.
+fn kind(name: &str) -> Option<&'static str> {
+    match name {
+        "def" => Some("def"),
+        "defp" => Some("defp"),
+        _ => None,
+    }
+}
+
+/// A `def` or `defp` call of a module body, as the body expands, before
+/// any of its clauses is stored: a dispatch of Kernel's macro, recorded
+/// against the import that gives it, which numbers the environment it
+/// captures in the module's counter. The clauses are stored afterwards, in
+/// source order, from the environments returned here.
+pub(crate) fn capture_definition(name: &str, args: &Term, e: &Env) -> Env {
+    lexical::kernel_macro(name, list(args).map_or(0, <[Term]>::len), e);
+    e.counter.set(e.counter.get() + 1);
+    e.clone()
+}
+
+/// The clause that a `def` or `defp` call asks its module to store.
+pub(crate) struct FunctionClause<'a> {
+    /// `def` or `defp`.
+    pub(crate) kind: &'static str,
+    /// The function's name and arguments, with any guard.
+    pub(crate) head: &'a Term,
+    /// The keyword list after the head, or nothing for a function head.
+    pub(crate) body: Option<&'a Term>,
+    /// The environment the call captured, at the call's line.
+    pub(crate) env: Env,
+}
+
+/// The clause that `form`, a `def` or `defp` of a module body, defines,
+/// with the environment [`capture_definition`] gave it.
+pub(crate) fn function_clause<'a>(form: &'a Term, captured: &Env) -> Expanded<FunctionClause<'a>> {
+    let not_a_definition = || unsupported(format!("a module body form {}", describe(form)));
+    let Some((Term::Atom(name), call_meta, args)) = triple(form) else {
+        return not_a_definition();
+    };
+    let Some(kind) = kind(name) else {
+        return not_a_definition();
+    };
+    let (head, body) = match list(args) {
+        Some([head]) => (head, None),
+        Some([head, body]) => (head, Some(body)),
+        _ => return not_a_definition(),
+    };
+    if mentions_unquote(head) || body.is_some_and(mentions_unquote) {
+        return unsupported("unquote in a definition");
+    }
+    let mut env = captured.clone();
+    env.line = meta::line(call_meta);
+    Ok(FunctionClause {
+        kind,
+        head,
+        body,
+        env,
+    })
+}
+
+/// Whether a form named `unquote` or `unquote_splicing` appears anywhere
+/// in `term`. A call of either is an unquote fragment. A variable of either
+/// name is not, but counts too: the expander declines the definition
+/// rather than tell them apart.
+fn mentions_unquote(term: &Term) -> bool {
+    match term {
+        Term::Tuple(items) => {
+            let named =
+                items.len() == 3 && matches!(atom(&items[0]), Some("unquote" | "unquote_splicing"));
+            named || items.iter().any(mentions_unquote)
+        }
+        Term::List { items, tail } => {
+            items.iter().any(mentions_unquote) || tail.as_deref().is_some_and(mentions_unquote)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Stop;
+
+    fn call(name: &str, line: i64, args: Vec<Term>) -> Term {
+        let meta = Term::keywords(vec![("line", Term::int(line))]);
+        Term::call(Term::atom(name), meta, Term::list(args))
+    }
+
+    fn var(name: &str) -> Term {
+        Term::call(Term::atom(name), Term::list(vec![]), Term::atom("nil"))
+    }
+
+    fn do_body(body: Term) -> Term {
+        Term::keywords(vec![("do", body)])
+    }
+
+    fn env() -> Env {
+        let mut e = Env::new("x.ex");
+        e.module = Some("Elixir.M".to_owned());
+        e
+    }
+
+    fn declined(result: Expanded<FunctionClause<'_>>) -> String {
+        match result {
+            Err(Stop::Unsupported(reason)) => reason,
+            Err(_) => panic!("stopped for another reason"),
+            Ok(_) => panic!("accepted"),
+        }
+    }
+
+    #[test]
+    fn a_clause_keeps_its_kind_head_and_body_at_its_line() {
+        let head = call("f", 3, vec![var("x")]);
+        let body = do_body(var("x"));
+        for name in ["def", "defp"] {
+            let form = call(name, 3, vec![head.clone(), body.clone()]);
+            let clause = function_clause(&form, &env()).ok().unwrap();
+            assert_eq!(clause.kind, name);
+            assert_eq!(clause.head, &head);
+            assert_eq!(clause.body, Some(&body));
+            assert_eq!(clause.env.line, 3);
+        }
+    }
+
+    #[test]
+    fn a_function_head_has_no_body() {
+        let form = call("def", 7, vec![call("f", 7, vec![var("x")])]);
+        let clause = function_clause(&form, &env()).ok().unwrap();
+        assert!(clause.body.is_none());
+        assert_eq!(clause.env.line, 7);
+    }
+
+    #[test]
+    fn other_arities_and_names_are_not_definitions() {
+        let none = call("def", 1, vec![]);
+        let three = call("def", 1, vec![var("a"), var("b"), var("c")]);
+        let other = call("defmacro", 1, vec![var("a")]);
+        assert_eq!(
+            declined(function_clause(&none, &env())),
+            "a module body form def/0"
+        );
+        assert_eq!(
+            declined(function_clause(&three, &env())),
+            "a module body form def/3"
+        );
+        assert_eq!(
+            declined(function_clause(&other, &env())),
+            "a module body form defmacro/1"
+        );
+        assert!(defines_function("def") && defines_function("defp"));
+        assert!(!defines_function("defmacro") && !defines_function("defmodule"));
+    }
+
+    #[test]
+    fn an_unquote_fragment_anywhere_declines_the_definition() {
+        let fragment = call("unquote", 2, vec![var("name")]);
+        let splice = call("unquote_splicing", 2, vec![var("args")]);
+        let in_name = call(
+            "def",
+            2,
+            vec![Term::call(
+                fragment.clone(),
+                Term::list(vec![]),
+                Term::list(vec![]),
+            )],
+        );
+        let in_args = call(
+            "def",
+            2,
+            vec![call("f", 2, vec![splice]), do_body(var("x"))],
+        );
+        let in_body = call(
+            "defp",
+            2,
+            vec![call("f", 2, vec![]), do_body(Term::list(vec![fragment]))],
+        );
+        for form in [in_name, in_args, in_body] {
+            assert_eq!(
+                declined(function_clause(&form, &env())),
+                "unquote in a definition"
+            );
+        }
+    }
+
+    #[test]
+    fn each_capture_counts_on_the_module_counter_it_shares() {
+        let e = env();
+        let args = Term::list(vec![var("f")]);
+        let first = capture_definition("def", &args, &e);
+        let second = capture_definition("defp", &args, &e);
+        assert_eq!(e.counter.get(), 2);
+        assert!(std::rc::Rc::ptr_eq(&first.counter, &e.counter));
+        assert!(std::rc::Rc::ptr_eq(&second.counter, &e.counter));
+    }
+}

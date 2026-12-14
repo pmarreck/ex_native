@@ -3,8 +3,7 @@
 // SPDX-FileCopyrightText: 2012 Plataformatec
 //
 // Adapted into Rust by ExNative from the Erlang code of Elixir's
-// lib/elixir/src/elixir_def.erl, and from the Elixir code of
-// Kernel.def/2 and Kernel.defp/2 in lib/elixir/lib/kernel.ex.
+// lib/elixir/src/elixir_def.erl.
 
 //! A module's functions as `elixir_def` stores them: each `def` and `defp`
 //! clause expanded and kept under its name and arity, and the warnings of
@@ -38,25 +37,6 @@ pub(crate) struct Definitions {
     last: Option<(String, usize)>,
 }
 
-/// A form of a module body: `def` and `defp` so far, as `Kernel.def/2`
-/// expands to `:elixir_def.store_definition/3`, which stores it.
-pub(crate) fn define(form: &Term, e: &Env, definitions: &mut Definitions) -> Expanded<()> {
-    let Some((Term::Atom(kind), meta, args)) = triple(form) else {
-        return unsupported(format!("a module body form {}", describe(form)));
-    };
-    let (call, body) = match (kind.as_str(), list(args)) {
-        ("def" | "defp", Some([call])) => (call, None),
-        ("def" | "defp", Some([call, body])) => (call, Some(body)),
-        _ => return unsupported(format!("a module body form {}", describe(form))),
-    };
-    if has_unquotes(call) || body.is_some_and(has_unquotes) {
-        return unsupported("unquote in a definition");
-    }
-    let mut def_env = e.clone();
-    def_env.line = meta::line(meta);
-    store_definition(kind, call, body, &def_env, definitions)
-}
-
 /// What a form is, for an unsupported one.
 pub(crate) fn describe(form: &Term) -> String {
     match triple(form) {
@@ -68,24 +48,6 @@ pub(crate) fn describe(form: &Term) -> String {
     }
 }
 
-/// `elixir_quote:has_unquotes/1`, for the forms supported so far.
-fn has_unquotes(term: &Term) -> bool {
-    match term {
-        Term::Tuple(items) => {
-            if let [name, _, _] = items.as_slice()
-                && matches!(atom(name), Some("unquote" | "unquote_splicing"))
-            {
-                return true;
-            }
-            items.iter().any(has_unquotes)
-        }
-        Term::List { items, tail } => {
-            items.iter().any(has_unquotes) || tail.as_deref().is_some_and(has_unquotes)
-        }
-        _ => false,
-    }
-}
-
 /// The message of `{invalid_function_head, Prefix}`.
 fn function_head(prefix: &str) -> String {
     format!(
@@ -93,8 +55,9 @@ fn function_head(prefix: &str) -> String {
     )
 }
 
-/// `elixir_def:store_definition/5` and `/10`.
-fn store_definition(
+/// `elixir_def:store_definition/5` and `/10`, for a clause that
+/// `def` or `defp` defines (`kernel_macros::function_clause`).
+pub(crate) fn store_definition(
     kind: &str,
     call: &Term,
     body: Option<&Term>,

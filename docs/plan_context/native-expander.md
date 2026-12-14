@@ -556,3 +556,16 @@ the first. Decision 0013 records it (The expander), decision 0010 points
 to it, and the README names the adapted files. Expansion code adapted
 later is marked and listed as it lands. Kernel's macros, starting with
 `def` and `defp`, and the evaluator are written independently.
+
+`defmodule`, `def` and `defp`, the Kernel macros the expander handles
+itself, then left the adapted code for ExNative's own
+`crates/exnative-expander/src/kernel_macros.rs`, written from their
+documentation and the behavior the oracle records. A `def` or `defp`
+call is a dispatch of Kernel's macro, which counts on the module's
+counter and captures the environment; the clause it defines is stored
+when the module body runs, at the call's line. Outside `quote`, an
+`unquote` in a definition is a fragment, which the expander declines
+until it runs module bodies. Off Elixir's fast path, `defmodule`
+dispatches through Kernel's import and gives the module its alias's
+metadata. `kernel.ex` left the notices of `definitions.rs` and
+`functions.rs`, and the expander's results did not change.

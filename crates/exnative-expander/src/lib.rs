@@ -36,6 +36,7 @@ pub mod expand;
 pub mod functions;
 pub mod imports;
 pub mod kernel;
+pub mod kernel_macros;
 pub mod lexical;
 pub mod maps;
 pub mod meta;
