@@ -250,18 +250,20 @@
             else null;
         }
       '';
+      # The compiler is built from its workspace (crates/exnative-cli) and
+      # the parser it links (crates/exnative-syntax), with which the
+      # frontend parses (`exn parsed`), and nothing else under crates/. The
+      # other crates are workspaces of their own that the compiler is not
+      # built from: the generator of the parser's tables, the programs that
+      # check the parser, and the macro expander with its tools. So a change
+      # to them does not rebuild the compiler and every check built on it.
+      # A crate the compiler comes to need must be added here, or its build
+      # fails.
       compilerSources = pkgs.lib.fileset.toSource {
         root = ./.;
         fileset = pkgs.lib.fileset.unions [
           ./Cargo.toml ./Cargo.lock ./frontend/native_helpers/list_to_string_argument.txt
-          # The compiler links the parser (crates/exnative-syntax), with
-          # which the frontend parses (`exn parsed`); the generator of the
-          # parser's tables and the programs that check the parser stay
-          # workspaces of their own, which the compiler is not built from.
-          (pkgs.lib.fileset.difference ./crates (pkgs.lib.fileset.unions [
-            (pkgs.lib.fileset.maybeMissing ./crates/exnative-lalr)
-            (pkgs.lib.fileset.maybeMissing ./crates/exnative-syntax-tools)
-          ]))
+          ./crates/exnative-cli ./crates/exnative-syntax
         ];
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
