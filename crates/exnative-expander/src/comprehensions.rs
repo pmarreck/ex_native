@@ -135,7 +135,7 @@ fn expand_generator(case: &Term, s: ExState, e: Env) -> Expanded<Out> {
             let before = s.clone();
             let (right, sr, er) = expand(right, s, e)?;
             let sm = sr.reset_read(&before);
-            let (mut left, sl, el) = head(std::slice::from_ref(left), sm, er)?;
+            let (mut left, sl, el) = head(meta, std::slice::from_ref(left), sm, er)?;
             let left = left.remove(0);
             let generator = Term::call(
                 Term::atom("<-"),

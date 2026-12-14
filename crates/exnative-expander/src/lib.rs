@@ -29,6 +29,7 @@ pub mod calls;
 pub mod captures;
 pub mod clauses;
 pub mod comprehensions;
+pub mod cycles;
 pub mod definitions;
 pub mod directives;
 pub mod dispatch;

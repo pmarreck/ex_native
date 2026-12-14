@@ -11,6 +11,7 @@
 
 use exnative_syntax::term::Term;
 
+use crate::cycles::Cycles;
 use crate::expand::{Out, expand, expand_args};
 use crate::guards::guard;
 use crate::meta::{self, atom, list, triple};
@@ -29,14 +30,17 @@ pub fn match_pattern(
     before: &ExState,
     e: Env,
 ) -> Expanded<Out> {
-    let _ = meta;
-    match_with(expand, expr, after, before, e)
+    match_with(expand, meta, expr, || expr.clone(), after, before, e)
 }
 
-/// `elixir_clauses:match/6`: `fun` expands `expr` in a match.
+/// `elixir_clauses:match/6`: `fun` expands `expr` in a match, whose
+/// variables may not depend on themselves (`validate_cycles/4` at `meta`,
+/// with `shown`, the pattern as Elixir writes it).
 fn match_with<T: ?Sized, R>(
     fun: impl FnOnce(&T, ExState, Env) -> Expanded<(R, ExState, Env)>,
+    meta: &Term,
     expr: &T,
+    shown: impl FnOnce() -> Term,
     mut after: ExState,
     before: &ExState,
     e: Env,
@@ -46,6 +50,7 @@ fn match_with<T: ?Sized, R>(
         prematch: Prematch::Match {
             read: before.read.clone(),
             version: after.version,
+            cycles: Cycles::default(),
         },
         read: after.read.clone(),
         write: after.write.clone(),
@@ -54,6 +59,9 @@ fn match_with<T: ?Sized, R>(
         unused: std::mem::take(&mut after.unused),
     };
     let (expr, se, ee) = fun(expr, call_s, e.with_context(Context::Match))?;
+    if let Prematch::Match { cycles, .. } = &se.prematch {
+        cycles.validate(meta, || quoted::to_string(&shown()))?;
+    }
     let end_s = ExState {
         prematch: before.prematch.clone(),
         read: se.read,
@@ -103,6 +111,10 @@ pub fn parallel_match(meta: &Term, expr: &Term, s: ExState, e: Env) -> Expanded<
         acc
     });
     si.write = write.map(|upper| merge_vars(upper, &written));
+    if let Prematch::Match { cycles, .. } = &mut si.prematch {
+        writes.reverse();
+        cycles.store(&writes);
+    }
     Ok((pattern, si, ei))
 }
 
@@ -127,19 +139,21 @@ fn unpack_match(node: &Term, meta: &Term, acc: &mut Vec<(Term, Term)>) {
 
 /// `elixir_clauses:head/4`: the arguments of a clause as a pattern, and
 /// its guard after `when`.
-pub fn head(args: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, ExState, Env)> {
+pub fn head(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, ExState, Env)> {
     if let [when] = args
         && let Some((Term::Atom(name), when_meta, all)) = triple(when)
         && name == "when"
         && let Some(all) = list(all)
         && let Some((condition, args)) = all.split_last()
     {
-        return guarded_head(when_meta, args, condition, s, e);
+        return guarded_head(meta, when_meta, args, condition, s, e);
     }
     let before = s.clone();
     match_with(
         |args: &[Term], s, e| expand_args(args, s, e),
+        meta,
         args,
+        || Term::list(args.to_vec()),
         s,
         &before,
         e,
@@ -148,6 +162,7 @@ pub fn head(args: &[Term], s: ExState, e: Env) -> Expanded<(Vec<Term>, ExState, 
 
 /// `guarded_head/6`: arguments as a pattern, then their guard.
 fn guarded_head(
+    meta: &Term,
     when_meta: &Term,
     args: &[Term],
     condition: &Term,
@@ -157,7 +172,9 @@ fn guarded_head(
     let before = s.clone();
     let (args, sa, ea) = match_with(
         |args: &[Term], s, e| expand_args(args, s, e),
+        meta,
         args,
+        || Term::list(args.to_vec()),
         s,
         &before,
         e,
@@ -184,10 +201,22 @@ fn catch_head(
         && let Some(all) = list(all)
     {
         return match all {
-            [kind, value, condition] => {
-                guarded_head(when_meta, &[kind.clone(), value.clone()], condition, s, e)
-            }
-            [value, condition] => guarded_head(when_meta, &[throw, value.clone()], condition, s, e),
+            [kind, value, condition] => guarded_head(
+                arrow_meta,
+                when_meta,
+                &[kind.clone(), value.clone()],
+                condition,
+                s,
+                e,
+            ),
+            [value, condition] => guarded_head(
+                arrow_meta,
+                when_meta,
+                &[throw, value.clone()],
+                condition,
+                s,
+                e,
+            ),
             [_, _, _, _, ..] => {
                 let message = try_clause_arity(arrow_meta, "catch", "one or two args");
                 file_error(
@@ -195,12 +224,12 @@ fn catch_head(
                     worded("wrong_number_of_args_for_clause", message),
                 )
             }
-            _ => head(&[throw, when.clone()], s, e),
+            _ => head(arrow_meta, &[throw, when.clone()], s, e),
         };
     }
     match left {
-        [value] => head(&[throw, value.clone()], s, e),
-        [_, _] => head(left, s, e),
+        [value] => head(arrow_meta, &[throw, value.clone()], s, e),
+        [_, _] => head(arrow_meta, left, s, e),
         _ => {
             let message = try_clause_arity(arrow_meta, "catch", "one or two args");
             file_error(
@@ -407,7 +436,7 @@ fn clause(
                 worded("wrong_number_of_args_for_clause", message),
             );
         }
-        (Left::OneHead, [_]) | (Left::Head, _) => head(left, s, e)?,
+        (Left::OneHead, [_]) | (Left::Head, _) => head(arrow_meta, left, s, e)?,
         (Left::OneExpression, [_]) => expand_args(left, s, e)?,
         (Left::Catch, _) => catch_head(arrow_meta, left, s, e)?,
         (Left::Rescue, [arg]) => {
@@ -481,10 +510,23 @@ pub fn def(
         prematch: Prematch::Match {
             read: Vars::new(),
             version: 0,
+            cycles: Cycles::default(),
         },
         ..s
     };
-    let (args, sa, ea) = expand_args(args, s, e.with_context(Context::Match))?;
+    let (expanded, sa, ea) = expand_args(args, s, e.with_context(Context::Match))?;
+    if let (Prematch::Match { cycles, .. }, Some((name, _))) = (&sa.prematch, &ea.function) {
+        let call = || {
+            let call = Term::call(
+                Term::atom(name),
+                Term::list(vec![]),
+                Term::list(args.to_vec()),
+            );
+            quoted::to_string(&call)
+        };
+        cycles.validate(meta, call)?;
+    }
+    let args = expanded;
     let sa = ExState {
         prematch: Prematch::None,
         ..sa

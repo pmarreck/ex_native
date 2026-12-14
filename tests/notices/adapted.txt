@@ -85,6 +85,7 @@ crates/exnative-expander/src/captures.rs elixir:lib/elixir/src/elixir_import.erl
 crates/exnative-expander/src/clauses.rs elixir:lib/elixir/src/elixir_clauses.erl
 crates/exnative-expander/src/comprehensions.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/comprehensions.rs elixir:lib/elixir/src/elixir_utils.erl
+crates/exnative-expander/src/cycles.rs elixir:lib/elixir/src/elixir_clauses.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_compiler.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_def.erl
 crates/exnative-expander/src/definitions.rs elixir:lib/elixir/src/elixir_erl.erl

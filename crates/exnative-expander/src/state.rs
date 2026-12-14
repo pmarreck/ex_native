@@ -18,6 +18,7 @@ use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
+use crate::cycles::Cycles;
 use crate::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS};
 use crate::lexical::Tracker;
 use crate::unused::Unused;
@@ -39,9 +40,13 @@ pub enum Prematch {
     Pin,
     /// Inside a match: the variables defined before it and the version
     /// counter as it began. A variable whose version is lower is defined
-    /// again by the match rather than matched against. The cycles Elixir
-    /// also keeps here only serve its errors for recursive matches.
-    Match { read: Vars, version: i64 },
+    /// again by the match rather than matched against, and what the
+    /// match's variables depend on (`cycles.rs`).
+    Match {
+        read: Vars,
+        version: i64,
+        cycles: Cycles,
+    },
     /// Inside the size of a bitstring segment in a pattern, expanded as a
     /// guard: the variables before the match, and those before the
     /// bitstring (`original`). A size may read a variable the pattern

@@ -13,7 +13,8 @@
 //! A form this does not print as Elixir's formatter would gives `None`,
 //! and the message that needs it is left unworded rather than worded
 //! wrongly: a literal, a variable, an alias, a call, a keyword list, a
-//! block, and one operator between simple operands are printed; nested
+//! block, and one operator between simple operands are printed, or `=`
+//! whose right side is `=`, which needs no parentheses; other nested
 //! operators, whose parentheses follow the formatter's rules, are not.
 
 use exnative_syntax::term::{Integer, Term};
@@ -101,7 +102,17 @@ fn form(head: &Term, meta: &Term, args: &Term) -> Option<String> {
                     Some(format!("{op}{space}{operand}"))
                 }
                 (op, [left, right]) if binary(op) => {
-                    let (left, right) = (simple(left)?, simple(right)?);
+                    // `=` is right-associative, so the formatter writes a
+                    // match on its right without parentheses.
+                    let right = match triple(right) {
+                        Some((Term::Atom(inner), _, inner_args))
+                            if op == "=" && inner == "=" && list(inner_args)?.len() == 2 =>
+                        {
+                            to_string(right)?
+                        }
+                        _ => simple(right)?,
+                    };
+                    let left = simple(left)?;
                     match op {
                         ".." | "//" => Some(format!("{left}{op}{right}")),
                         _ => Some(format!("{left} {op} {right}")),
@@ -411,6 +422,11 @@ mod tests {
         assert_eq!(to_string(&Term::atom("+")).as_deref(), Some(":+"));
         let nested = call("+", vec![call("+", vec![var("a"), var("b")]), var("c")]);
         assert_eq!(to_string(&nested), None);
+        let pair = call("{}", vec![var("x"), var("y")]);
+        let matches = call("=", vec![var("x"), call("=", vec![var("y"), pair.clone()])]);
+        assert_eq!(to_string(&matches).as_deref(), Some("x = y = {x, y}"));
+        let left_nested = call("=", vec![call("=", vec![var("x"), var("y")]), pair]);
+        assert_eq!(to_string(&left_nested), None);
     }
 
     /// What Elixir 1.20's `Macro.to_string/1` printed for each, run on

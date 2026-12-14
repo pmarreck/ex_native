@@ -550,6 +550,26 @@ its dependencies, which run Elixir at compile time.
    form warned of, caught by the unit test of the import's keys and,
    without it, by the comparison; and the undefined `:only` names warned
    of first.
+   Then a pattern whose variables depend on themselves, which Elixir
+   rejects once the pattern is expanded
+   (`crates/exnative-expander/src/cycles.rs`). Each `=` in a pattern
+   makes what one side defines depend on what the others define. A
+   variable that comes to depend on itself, directly, through two sides
+   that each tie it to the same variable, or around a cycle, rejects the
+   file at the definition, the clause's arrow, the generator's `<-` or
+   the match's `=`, showing the pattern as written; variables one side
+   defines together, as in `{{a} = b} = c`, are skipped. Six programs in
+   tests/expander/rejects/recursive test each place and each wording, one
+   after a definition whose variables are defined together. Elixir
+   writes a match on the right of `=` without parentheses, which the
+   expander's printing of code now follows. All 127 rejected programs
+   are rejected and worded as Elixir does, and 379 of the 503 recorded
+   modules still match. Five mutants fail the check, each caught by the
+   unit tests and, without them, by the comparison: no cycles stored,
+   none checked in a definition, none in a match, a variable's
+   dependence on itself found only through the edge it marks, and the
+   variables defined together not skipped, which also fails three
+   recorded modules.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -557,19 +577,19 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 116 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 82. The comparison fails when Elixir words
+   expander gives 117 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 81. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
    gives or Elixir does not. An error names no module, so where several
    of Elixir's modules give its reason the list names each but the one
    the expander builds, or `SHARED_ERRORS` names the ones it builds:
    `undefined_function`, for `elixir_expand`'s local call outside a
-   function and the type checker's. Of the 82:
+   function and the type checker's. Of the 81:
    - 51 need what the expander stops on: Kernel's macros, module
      attributes, `quote`, `super`, `with`, default arguments, a module
      inside another and code in a module's body;
    - 24 are the type checker's;
-   - 3 are not built yet;
+   - 2 are not built yet;
    - 4 are worded by a `format_error/1` clause alone, which no code of
      pinned Elixir raises.
 

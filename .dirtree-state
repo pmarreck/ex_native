@@ -440,6 +440,7 @@ annotate=[
 	crates/exnative-expander/src/captures.rs = Captures: by name and arity, with ordered arguments, or as the fn they stand for
 	crates/exnative-expander/src/clauses.rs = Patterns, parallel matches, clause heads with guards, lists of -> clauses, and definition clauses
 	crates/exnative-expander/src/comprehensions.rs = for: generators, filters, options and the into Elixir adds when the value is used
+	crates/exnative-expander/src/cycles.rs = Variables a pattern defines in terms of one another, and the cycles Elixir rejects
 	crates/exnative-expander/src/definitions.rs = The top level, the defmodule fast path, each module's body and its debug-info payload
 	crates/exnative-expander/src/directives.rs = alias, require and import, and multi-aliases: the environment they change, their options and errors
 	crates/exnative-expander/src/dispatch.rs = Where local and remote calls go, and what an alias names

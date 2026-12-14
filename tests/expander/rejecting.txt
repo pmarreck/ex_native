@@ -89,6 +89,12 @@ expander/rejects/raises/for-option-not-a-pair.ex
 expander/rejects/raises/module-named-nil.ex
 expander/rejects/raises/struct-missing-enforced-key.ex
 expander/rejects/raises/struct-unknown-key.ex
+expander/rejects/recursive/case-head.ex
+expander/rejects/recursive/cycle.ex
+expander/rejects/recursive/depends.ex
+expander/rejects/recursive/generator.ex
+expander/rejects/recursive/itself.ex
+expander/rejects/recursive/match.ex
 expander/rejects/repeated_key/pattern.ex
 expander/rejects/scheduled_module/top-level-require.ex
 expander/rejects/stacktrace_not_allowed/after-rescue.ex
