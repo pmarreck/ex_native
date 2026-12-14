@@ -4,6 +4,8 @@ set -euo pipefail
 module=$1
 frontend=$2
 fixture=$3
+notices=$4
+application_notices=$5
 export ERL_FLAGS='+S 2:2'
 work=$(mktemp -d)
 cd "$work"
@@ -20,6 +22,10 @@ guest() {
 }
 
 test "$(od -An -tx1 -N8 "$module")" = ' 00 61 73 6d 01 00 00 00'
+# The bundle carries the SDKs' notices, Elixir's Apache 2.0 license among
+# them, for the code exn.wasm adapts from Elixir and OTP.
+diff -r -- "$application_notices" "$notices/applications"
+grep -qF 'Apache License' "$notices/applications/elixir/LICENSE"
 if grep -aqF /nix/store/ "$module"; then exit 1; fi
 guest --about | grep -F 'PF=wasm32-wasip1 VARIANT=wasi'
 capture macro.ex macro.frame

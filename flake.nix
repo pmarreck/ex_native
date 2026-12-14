@@ -6432,6 +6432,11 @@
         mkdir -p "$out/share/exnative"
         cp -R -- ${./frontend} "$out/share/exnative/frontend"
         install -m644 ${./LICENSE} "$out/share/exnative/LICENSE"
+        # exn.wasm holds the parser's code adapted from Elixir's and OTP's
+        # sources, whose Apache 2.0 license travels with every copy: the
+        # bundle carries the notices the SDKs carry.
+        mkdir -p "$out/share/exnative/notices"
+        cp -R -- ${applicationNotices} "$out/share/exnative/notices/applications"
       '';
       wasiCompilerProbe = pkgs.runCommand "exnative-wasi-compiler-check" {
         nativeBuildInputs = [ compiler crossRust elixir beam.erlang pkgs.wasmtime ];
@@ -6439,7 +6444,8 @@
         LANG = "C.UTF-8";
       } ''
         bash ${./tests/m1/wasi-compiler.sh} ${wasiCompilerBundle}/bin/exn.wasm \
-          ${wasiCompilerBundle}/share/exnative/frontend ${./tests/m1/sdk-macro.ex}
+          ${wasiCompilerBundle}/share/exnative/frontend ${./tests/m1/sdk-macro.ex} \
+          ${wasiCompilerBundle}/share/exnative/notices ${applicationNotices}
         touch "$out"
       '';
       macosArm64Target = "aarch64-apple-darwin";
