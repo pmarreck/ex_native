@@ -8,6 +8,7 @@
 //!                    [--uncovered FILE] [--worded FILE]
 //!                    [--write-worded FILE] [--list-unworded]
 //!                    [--warned FILE] [--write-warned FILE]
+//!                    [--elixir-source DIR] [--unbuilt FILE]
 //!
 //! For every program the recordings in DIR hold (DIR/programs.txt, and
 //! DIR/programs/NAME.etf for each, NAME its path with `/` as `_`), parses
@@ -50,8 +51,14 @@
 //! where the expander emits their reason, when the programs it warns for
 //! as Elixir does are not exactly those --warned lists, or when a reason
 //! it warns for has no such program.
+//!
+//! With --elixir-source, pinned Elixir's source, and --unbuilt, alongside
+//! --rejecting and --expander-source, every error and warning Elixir's
+//! expansion words must be one the expander gives or have an --unbuilt
+//! line saying why not (inventory.rs).
 
 mod compare;
+mod inventory;
 mod rejects;
 mod tables;
 mod warned;
@@ -86,6 +93,8 @@ struct Args {
     uncovered: Option<PathBuf>,
     warned: Option<PathBuf>,
     write_warned: Option<PathBuf>,
+    elixir_source: Option<PathBuf>,
+    unbuilt: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -98,6 +107,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut worded, mut write_worded, mut list_unworded) = (None, None, false);
     let (mut expander_source, mut uncovered) = (None, None);
     let (mut warned, mut write_warned) = (None, None);
+    let (mut elixir_source, mut unbuilt) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -122,6 +132,8 @@ fn parse_args() -> Result<Args, String> {
             "--uncovered" => uncovered = Some(value()?),
             "--warned" => warned = Some(value()?),
             "--write-warned" => write_warned = Some(value()?),
+            "--elixir-source" => elixir_source = Some(value()?),
+            "--unbuilt" => unbuilt = Some(value()?),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -143,6 +155,8 @@ fn parse_args() -> Result<Args, String> {
         uncovered,
         warned,
         write_warned,
+        elixir_source,
+        unbuilt,
     })
 }
 
@@ -461,6 +475,18 @@ fn compare_rejections(args: &Args, tally: &mut Tally) {
     rejects::compare(&args.recordings, &args.tests, &mut rejections, warnings);
     if let (Some(source), Some(uncovered)) = (&args.expander_source, &args.uncovered) {
         rejects::check_coverage(source, &args.tests, uncovered, &mut rejections.failures);
+    }
+    if let (Some(elixir), Some(source), Some(unbuilt)) =
+        (&args.elixir_source, &args.expander_source, &args.unbuilt)
+    {
+        let counts = inventory::check(elixir, source, unbuilt, &mut rejections.failures);
+        println!(
+            "Elixir's expansion words {} diagnostics: the expander gives {}, and {} says why not for {}",
+            counts.diagnostics,
+            counts.built,
+            unbuilt.display(),
+            counts.unbuilt
+        );
     }
     for failure in &rejections.failures {
         println!("FAILED {failure}");

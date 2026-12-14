@@ -443,6 +443,26 @@ its dependencies, which run Elixir at compile time.
    definition that holds the error; a fifth warns of an unknown bitstring
    type, which the expander does not emit yet. A mutant that drops a
    failing module's warnings fails the check.
+   The coverage also runs from Elixir's side
+   (`expander-compare/inventory.rs`), since a reason the expander never
+   built had nothing asking for a case. Pinned Elixir's source words 198
+   diagnostics for its expansion: the reasons of the `format_error`
+   clauses of its Erlang modules, except the tokenizer's, which the
+   parser's comparison covers, and of the diagnostic clauses of
+   `Module.Types`, its type checker's modules and `Module.Behaviour`. The
+   expander gives 92 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 106. The comparison fails when Elixir words
+   a diagnostic that is neither, or when a line names one the expander
+   gives or Elixir does not. Of the 106:
+   - 49 need what the expander stops on: Kernel's macros, module
+     attributes, `quote`, `super`, `with` and default arguments;
+   - 24 are the type checker's;
+   - 14 are held in stages that wait on the owner;
+   - 19 are not built yet, among them Elixir's rejection of a local call
+     that has neither a definition nor an import.
+
+   Seven controls on the list and three mutants of the scan fail the
+   check.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
    and warnings that Kernel's macros emit through `IO.warn/2`, which come

@@ -1,0 +1,113 @@
+# The diagnostics of Elixir's expansion that ExNative's expander does not
+# give, each `MODULE REASON why`, sorted: the module that words it and
+# the reason it words, as pinned Elixir's source names them
+# (crates/exnative-expander-tools/src/bin/expander-compare/inventory.rs).
+# The expander comparison fails when Elixir words a diagnostic the
+# expander neither gives nor lists here, and when a line names one the
+# expander gives or Elixir's source does not.
+Module.Behaviour behaviour_not_declared needs @impl, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour callback_mismatch needs @behaviour, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour callback_not_defined needs @impl, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour duplicate_behaviour needs @behaviour, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour impl_defined needs @impl, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour impl_not_defined needs @impl, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour missing_callback needs @behaviour, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour missing_impl needs @impl, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour module_does_not_define_behaviour needs @behaviour, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour no_behaviours needs @impl, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour private_function needs @impl, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Behaviour undefined_behaviour needs @behaviour, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+Module.Types incorrect_dispatch needs a local macro: defmacro is a macro, which the expander stops on.
+Module.Types undefined_function is not built yet: after expansion Elixir rejects a module whose local call has neither a definition nor an import, and the expander does not check that.
+Module.Types unused_args needs default arguments, which the expander stops on.
+Module.Types unused_clause is not built yet: a clause of a private function that no call reaches.
+Module.Types unused_def is not built yet: the expander finds the private functions nothing reaches, for the debug info, but does not warn of them.
+Module.Types.Apply badlocal is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Apply deprecated is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Apply undefined is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Expr badbitbody is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Expr badbitgenerator is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Expr badcond is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Expr baddomain is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Expr badkey is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Expr badmap is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Expr badtimeout is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Expr badupdate is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Of badbinary is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Of badkey is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Of badmap is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Of badmodule is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Of badsize is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Of unknown_struct is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Of unknown_struct_field is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Pattern badguard is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Pattern badmatch is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Pattern badpattern is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Pattern badstruct is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Pattern badvar is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+Module.Types.Pattern redundant is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
+elixir_aliases deadlock_module needs a require of a module the expander cannot tell is loaded, which it stops on.
+elixir_aliases unloaded_module needs a require of a module the expander cannot tell is loaded, which it stops on.
+elixir_bitstring parens_bittype is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_bitstring undefined_var_in_spec is not built yet: an undefined variable in a segment's type specification.
+elixir_bitstring unknown_bittype is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_clauses catch_before_rescue is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_clauses duplicate_match needs two identical nodes, metadata included, and every node ExNative's parser gives carries its column.
+elixir_clauses positive_list_length_in_guard is not built yet: a guard that compares length/1 of a list with 0.
+elixir_clauses recursive is not built yet: a variable a pattern defines in terms of itself.
+elixir_clauses try_with_only_else_clause is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_clauses unmatchable_else_in_with needs with, which the expander stops on.
+elixir_clauses zero_list_length_in_guard is not built yet: a guard that compares length/1 of a list with 0.
+elixir_def __info__ is not built yet: a definition of __info__/1, which Elixir defines itself.
+elixir_def defs_with_defaults needs default arguments, which the expander stops on.
+elixir_def duplicate_defaults needs default arguments, which the expander stops on.
+elixir_def is_record is not built yet: a definition of is_record/2, which the Erlang compiler reserves.
+elixir_def late_function_head is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_def mixed_defaults needs default arguments, which the expander stops on.
+elixir_def module_info is not built yet: a definition of module_info/0 or module_info/1, which Erlang defines itself.
+elixir_def no_alias is not built yet: a definition whose name is not lowercase.
+elixir_def no_module needs a definition outside a module, a top-level form the expander stops on.
+elixir_def ungrouped_arity is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_def ungrouped_name is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_dispatch compile_env needs Application's environment read in a module body, a body form the expander stops on.
+elixir_dispatch deprecated is not built yet: it needs the deprecations of Elixir's functions and macros.
+elixir_erl callbacks_but_also_behaviour_info needs @callback, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+elixir_erl duplicate_optional_callback needs @optional_callbacks, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+elixir_erl ill_defined_optional_callback needs @optional_callbacks, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+elixir_erl spec_for_undefined_function needs @spec, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+elixir_erl unknown_callback needs @optional_callbacks, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+elixir_expand caller_not_allowed needs __CALLER__, which the expander stops on.
+elixir_expand commonly_mistaken_alias is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_expand invalid_bind_quoted_for_quote needs quote, which the expander stops on.
+elixir_expand invalid_clauses is not built yet: clauses with -> given to a call that is not a macro.
+elixir_expand invalid_expr_in_scope needs super, which the expander stops on.
+elixir_expand invalid_match_on_zero_float is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_expand invalid_pid_in_function needs a PID in quoted code, which only a macro gives, and the expander stops on macros.
+elixir_expand nested_comparison is not built yet: a comparison whose operand is a comparison.
+elixir_expand quote_in_pattern_with_unquote needs quote, which the expander stops on.
+elixir_expand super_in_genserver needs super, which the expander stops on.
+elixir_expand undefined_var_to_call needs a variable marked to become a call when undefined, which only a macro gives, and the expander stops on macros.
+elixir_expand useless_attr needs a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+elixir_expand useless_literal is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_expand useless_var is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_expand wrong_number_of_args_for_super needs super, which the expander stops on.
+elixir_fn parens_remote_capture is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_import duplicated_import is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_import invalid_import is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_import no_macros is not built yet: an import of a module whose macros cannot be loaded.
+elixir_import special_form_conflict is not built yet: an import whose :only names a special form.
+elixir_map inaccessible_struct needs a struct of a module whose fields the expander does not know, which it stops on.
+elixir_map invalid_struct_return_value needs a struct of a module whose fields the expander does not know, which it stops on.
+elixir_map struct_name_mismatch needs a struct of a module whose fields the expander does not know, which it stops on.
+elixir_map undefined_struct needs a struct of a module whose fields the expander does not know, which it stops on.
+elixir_map unknown_key_for_struct needs a struct outside a function, or of a module whose fields the expander does not know, which it stops on.
+elixir_module bad_macro needs a module attribute that names a function: Kernel.@/1 is a macro, which the expander stops on.
+elixir_module module_defined is not built yet: a module defined again.
+elixir_module module_in_definition is not built yet: a module defined while its own definition runs.
+elixir_module module_reserved is not built yet: a module whose name Elixir reserves.
+elixir_module parse_transform needs @compile, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+elixir_module undefined_function needs a module attribute that names a function: Kernel.@/1 is a macro, which the expander stops on.
+elixir_module unused_attribute needs a module attribute: Kernel.@/1 is a macro, which the expander stops on.
+elixir_overridable bad_kind needs defoverridable, a macro the expander stops on.
+elixir_overridable no_super needs defoverridable, a macro the expander stops on.
+elixir_rewrite invalid_match_append needs ++ in a match, which the expander stops on.

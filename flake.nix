@@ -8675,7 +8675,9 @@
       # (tests/expander/rejects) it must reject with Elixir's errors, those
       # tests/expander/rejecting.txt lists, and every reason its source can
       # reject for needs a case or a line of
-      # tests/expander/uncovered-reasons.txt. A message it words must be
+      # tests/expander/uncovered-reasons.txt. Every error and warning
+      # pinned Elixir's expansion words is one it gives or has a line of
+      # tests/expander/unbuilt-diagnostics.txt. A message it words must be
       # Elixir's, word for word, and the cases whose every message it words
       # are exactly those tests/expander/worded.txt lists. The warnings of
       # each program whose modules all match, and of each it rejects as
@@ -8708,6 +8710,8 @@
           --rejecting ${./tests/expander/rejecting.txt} \
           --expander-source ${./crates/exnative-expander/src} \
           --uncovered ${./tests/expander/uncovered-reasons.txt} \
+          --elixir-source ${elixir.src} \
+          --unbuilt ${./tests/expander/unbuilt-diagnostics.txt} \
           --worded ${./tests/expander/worded.txt} \
           --warned ${./tests/expander/warned.txt} | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
