@@ -432,10 +432,21 @@ its dependencies, which run Elixir at compile time.
    imports merged rather than replaced, `def` not dispatched through
    Kernel's import, a runtime reference using a require, and `warn:
    false` ignored.
+   The warnings of a program Elixir rejects are compared too, those it
+   emitted before it stopped, once the expander rejects it as Elixir
+   does. The comparison now wraps a rejected script's statements in a
+   module as the frontend does, as it already did for the programs Elixir
+   compiles; a new case is such a script, which warns of a complex module
+   in a capture before it reads an undefined variable. Of the 107
+   rejected programs, the 4 with warnings the expander emits warn as
+   Elixir does, the other three of variables left unused in the
+   definition that holds the error; a fifth warns of an unknown bitstring
+   type, which the expander does not emit yet. A mutant that drops a
+   failing module's warnings fails the check.
    Not compared yet: the standard library's recordings and the projects',
    whose sources come once the expander reads them as the frontend does;
-   the warnings of programs Elixir rejects; and warnings that Kernel's
-   macros emit through `IO.warn/2`, which come with Kernel.
+   and warnings that Kernel's macros emit through `IO.warn/2`, which come
+   with Kernel.
 3. **The compile-time evaluator.** Running macro bodies and the code in
    module bodies (attribute values, module-level `for`, calls to
    `Module`), which needs the functions those call at compile time.

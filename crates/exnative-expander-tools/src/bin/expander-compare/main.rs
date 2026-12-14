@@ -44,8 +44,9 @@
 //! unworded, and --list-unworded shows the first such message of each.
 //!
 //! With --warned, it also compares the warnings of each program whose
-//! modules all match with those Elixir's expansion emitted, recorded in
-//! DIR/programs/NAME.etf.warnings (warned.rs), and fails when they differ
+//! modules all match, and of each it rejects as Elixir does, with those
+//! Elixir's expansion emitted, recorded in DIR/programs/NAME.etf.warnings
+//! and DIR/rejects/NAME.etf.warnings (warned.rs), and fails when they differ
 //! where the expander emits their reason, when the programs it warns for
 //! as Elixir does are not exactly those --warned lists, or when a reason
 //! it warns for has no such program.
@@ -383,7 +384,13 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
     }
     let matched = tally.matching.len() - matched_before;
     if ours.is_empty() && matched == recorded.len() && args.warned.is_some() {
-        warned::compare(&args.recordings, program, &warnings, &mut tally.warnings);
+        warned::compare(
+            &args.recordings,
+            "programs",
+            program,
+            &warnings,
+            &mut tally.warnings,
+        );
     }
 }
 
@@ -405,7 +412,7 @@ fn compare_warnings(args: &Args, tally: &mut Tally) {
     );
     let unsupported: usize = warnings.unsupported.values().map(Vec::len).sum();
     println!(
-        "expander warnings: {} programs expanded whole: {} warned for as Elixir warns, {unsupported} with warnings the expander does not emit yet, {} failures",
+        "expander warnings: {} programs expanded whole or rejected as Elixir rejects them: {} warned for as Elixir warns, {unsupported} with warnings the expander does not emit yet, {} failures",
         warnings.compared,
         warnings.warned.len(),
         warnings.failures.len()
@@ -450,7 +457,8 @@ fn read_recording(path: &Path) -> Result<Vec<(String, Term)>, String> {
 /// The rejected programs, their exact list and the reasons' coverage.
 fn compare_rejections(args: &Args, tally: &mut Tally) {
     let mut rejections = rejects::Tally::default();
-    rejects::compare(&args.recordings, &args.tests, &mut rejections);
+    let warnings = args.warned.is_some().then_some(&mut tally.warnings);
+    rejects::compare(&args.recordings, &args.tests, &mut rejections, warnings);
     if let (Some(source), Some(uncovered)) = (&args.expander_source, &args.uncovered) {
         rejects::check_coverage(source, &args.tests, uncovered, &mut rejections.failures);
     }

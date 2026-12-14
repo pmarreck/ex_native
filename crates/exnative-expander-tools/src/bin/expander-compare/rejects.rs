@@ -8,15 +8,21 @@
 //! cases it rejects so are exactly those --rejecting lists. Every reason
 //! the expander's source gives `file_error`, `function_error` or
 //! `module_error` has a case, but for those --uncovered lists, each with
-//! why no source reaches it yet.
+//! why no source reaches it yet. A case compiles as the frontend compiles
+//! any program, a script's statements wrapped in a module of their own
+//! (crates/exnative-expander/src/scripts.rs), and with --warned the
+//! warnings Elixir emitted before it stopped must be the expander's, as a
+//! program's must (warned.rs).
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use exnative_expander::{Expansion, Rejection, Stop, expand_file};
+use exnative_expander::{Expansion, Rejection, Stop, expand_file, scripts};
 use exnative_syntax::etf;
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
 use exnative_syntax::term::{Integer, Term};
+
+use crate::warned;
 
 /// The rejections' tally.
 #[derive(Default)]
@@ -41,8 +47,14 @@ struct Recorded {
     raised: Option<String>,
 }
 
-/// Compares every case the recordings' `rejects.txt` lists.
-pub fn compare(recordings: &Path, tests: &Path, tally: &mut Tally) {
+/// Compares every case the recordings' `rejects.txt` lists, and with
+/// `warnings`, the warnings of each it rejects as Elixir does.
+pub fn compare(
+    recordings: &Path,
+    tests: &Path,
+    tally: &mut Tally,
+    mut warnings: Option<&mut warned::Tally>,
+) {
     let list = match std::fs::read_to_string(recordings.join("rejects.txt")) {
         Ok(list) => list,
         Err(error) => {
@@ -54,13 +66,19 @@ pub fn compare(recordings: &Path, tests: &Path, tally: &mut Tally) {
     };
     for case in list.lines().filter(|line| !line.is_empty()) {
         tally.cases += 1;
-        compare_case(recordings, tests, case, tally);
+        compare_case(recordings, tests, case, tally, warnings.as_deref_mut());
     }
     tally.rejecting.sort();
     tally.worded.sort();
 }
 
-fn compare_case(recordings: &Path, tests: &Path, case: &str, tally: &mut Tally) {
+fn compare_case(
+    recordings: &Path,
+    tests: &Path,
+    case: &str,
+    tally: &mut Tally,
+    warnings: Option<&mut warned::Tally>,
+) {
     let path = recordings
         .join("rejects")
         .join(format!("{}.etf", case.replace('/', "_")));
@@ -93,7 +111,18 @@ fn compare_case(recordings: &Path, tests: &Path, case: &str, tally: &mut Tally) 
             ));
         }
     };
-    let rejection = match expand_file(&quoted, case) {
+    // The oracle compiles a case as the frontend compiles any program, so
+    // a script's statements run in a module of their own.
+    let compilation = match scripts::split_script_entry(&quoted, case) {
+        Ok((compilation, _entry)) => compilation,
+        Err(Stop::Unsupported(reason)) => return tally.unsupported.push((case.to_owned(), reason)),
+        Err(stop) => {
+            return tally
+                .failures
+                .push(format!("{case}: the script's wrapping stopped: {stop:?}"));
+        }
+    };
+    let rejection = match expand_file(&compilation, case) {
         Ok(Expansion::Rejected(rejection)) => rejection,
         Ok(Expansion::Modules { .. }) => {
             return tally.failures.push(format!(
@@ -111,6 +140,9 @@ fn compare_case(recordings: &Path, tests: &Path, case: &str, tally: &mut Tally) 
     match judge(case, &rejection, &recorded) {
         Ok(()) => {
             tally.rejecting.push(case.to_owned());
+            if let Some(warnings) = warnings {
+                warned::compare(recordings, "rejects", case, &rejection.warnings, warnings);
+            }
             let differing = rejection
                 .errors
                 .iter()

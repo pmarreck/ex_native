@@ -24,7 +24,8 @@
 # (ExpansionOracle.warnings says which and how). With reject, it compiles a
 # program Elixir must reject the same way, and records the errors Elixir
 # reports for it and the exception it stops with (ExpansionOracle.rejection
-# says how), failing when Elixir compiles it. With stdlib, it compiles every
+# says how), with the warnings it emits before it stops in OUT.warnings,
+# failing when Elixir compiles it. With stdlib, it compiles every
 # module of ExNative's own standard library from its source
 # (`ExNative.Frontend.Stdlib.compile/1`, as a program that reaches it would
 # compile it where the packaged frontend's store does not hold it) and
@@ -278,10 +279,14 @@ case System.argv() do
 
   ["reject", frontend, root, program, out] ->
     ExpansionOracle.start(frontend)
+    tracer = ExpansionOracle.trace_warnings()
     source = File.read!(Path.join(root, program))
     binary = ExpansionOracle.rejection(ExNative.Frontend.Capture.compile(source, program), program)
-    ExpansionOracle.absent!(binary, [Path.expand(frontend), Path.expand(root), File.cwd!()])
+    warnings = ExpansionOracle.warnings(tracer)
+    absent = [Path.expand(frontend), Path.expand(root), File.cwd!()]
+    ExpansionOracle.absent!(binary, absent)
     File.write!(out, binary)
+    ExpansionOracle.write_warnings(out <> ".warnings", warnings, absent)
 
   ["stdlib", frontend, out] ->
     ExpansionOracle.start(frontend)

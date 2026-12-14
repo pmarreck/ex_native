@@ -8,3 +8,7 @@ expander/cases/structs.ex
 expander/cases/warnings-lexical.ex
 expander/cases/warnings-underscored.ex
 expander/cases/warnings-unused.ex
+expander/rejects/invalid_arg_for_pin/expression.ex
+expander/rejects/pin_outside_of_match/body.ex
+expander/rejects/undefined_var/defined-in-sibling-argument.ex
+expander/rejects/undefined_var/top-level-after-warning.ex

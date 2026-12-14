@@ -57,11 +57,12 @@ pub enum Expansion {
 
 /// Why Elixir rejects a file: the errors it reports, in order, and the
 /// exception it raised to stop, when that is not the `CompileError` its
-/// reported errors end with.
-#[derive(Debug, PartialEq)]
+/// reported errors end with, with the warnings the file emitted before.
+#[derive(Debug, Default, PartialEq)]
 pub struct Rejection {
     pub errors: Vec<Diagnostic>,
     pub raised: Option<String>,
+    pub warnings: Warnings,
 }
 
 /// The modules a file defines, from the quoted expressions its source
@@ -82,7 +83,8 @@ pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
     let mut s = ExState::new();
     let mut pending = Vec::new();
     let fast = only_defmodule(forms);
-    if let Some(rejection) = top_level(forms, fast, &mut s, &mut top, &mut pending)? {
+    if let Some(mut rejection) = top_level(forms, fast, &mut s, &mut top, &mut pending)? {
+        rejection.warnings = top.warnings.take();
         return Ok(Expansion::Rejected(rejection));
     }
     let mut modules: Vec<ExpandedModule> = Vec::new();
@@ -93,7 +95,8 @@ pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
                 .map(|done| (done.name.clone(), done.exports.clone()))
                 .collect(),
         );
-        if let Some(rejection) = compile_module(&meta, module, &body, e, &mut modules)? {
+        if let Some(mut rejection) = compile_module(&meta, module, &body, e, &mut modules)? {
+            rejection.warnings = top.warnings.take();
             return Ok(Expansion::Rejected(rejection));
         }
     }
@@ -151,11 +154,11 @@ fn top_level(
                 }
                 Err(Stop::Error(fatal)) => Ok(Some(Rejection {
                     errors: vec![fatal],
-                    raised: None,
+                    ..Rejection::default()
                 })),
                 Err(Stop::Raised(exception)) => Ok(Some(Rejection {
-                    errors: Vec::new(),
                     raised: Some(exception),
+                    ..Rejection::default()
                 })),
                 Err(unsupported) => Err(unsupported),
             }
@@ -231,7 +234,13 @@ fn compile_module(
     let logged = e.errors.clone();
     let payload = compile(meta, &module, body, e);
     let mut errors = logged.take();
-    let rejected = |errors, raised| Ok(Some(Rejection { errors, raised }));
+    let rejected = |errors, raised| {
+        Ok(Some(Rejection {
+            errors,
+            raised,
+            ..Rejection::default()
+        }))
+    };
     match payload {
         Err(Stop::Error(fatal)) => {
             errors.push(fatal);

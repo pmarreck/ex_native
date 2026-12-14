@@ -7,7 +7,8 @@
 # OUT/programs/NAME.etf, NAME the program's path with `/` as `_`, with
 # the warnings Elixir's expansion emits for it in NAME.etf.warnings; for
 # every program under TESTS/expander/rejects, which Elixir rejects, the
-# errors it reports into OUT/rejects/NAME.etf, listed in OUT/rejects.txt;
+# errors it reports into OUT/rejects/NAME.etf, with the warnings it emits
+# before it stops in NAME.etf.warnings, listed in OUT/rejects.txt;
 # for ExNative's own standard library into OUT/stdlib.etf; and for each Mix
 # project directory PROJECT, built from a writable copy into a build
 # path, home and Mix home of its own, into OUT/projects/NAME.etf, NAME the

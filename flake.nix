@@ -8672,8 +8672,9 @@
       # tests/expander/uncovered-reasons.txt. A message it words must be
       # Elixir's, word for word, and the cases whose every message it words
       # are exactly those tests/expander/worded.txt lists. The warnings of
-      # each program whose modules all match are those Elixir's expansion
-      # emitted, where the expander emits their reason, and the programs it
+      # each program whose modules all match, and of each it rejects as
+      # Elixir does, are those Elixir's expansion emitted, where the
+      # expander emits their reason, and the programs it
       # warns for as Elixir does are exactly those tests/expander/warned.txt
       # lists.
       expanderComparison = pkgs.runCommand "exnative-expander-comparison" {

@@ -55,11 +55,13 @@ pub struct Tally {
     covered: BTreeSet<Reason>,
 }
 
-/// Compares the warnings of `program`, all of whose modules matched.
-pub fn compare(dir: &Path, program: &str, ours: &Warnings, tally: &mut Tally) {
+/// Compares the warnings of `program`, recorded in `dir/kind` (`programs`
+/// or `rejects`): one all of whose modules matched, or one the expander
+/// rejects as Elixir does.
+pub fn compare(dir: &Path, kind: &str, program: &str, ours: &Warnings, tally: &mut Tally) {
     tally.compared += 1;
     let path = dir
-        .join("programs")
+        .join(kind)
         .join(format!("{}.etf.warnings", program.replace('/', "_")));
     let recorded = match read(&path) {
         Ok(recorded) => recorded,
