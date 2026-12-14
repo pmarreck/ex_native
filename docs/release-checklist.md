@@ -92,6 +92,13 @@ checks.
   `SHA256SUMS`. Include the project's MIT license and the applicable
   notices for each compiler, SDK and application.
   [Dependency inventory](dependencies.md)
+- [ ] Confirm that each package that ships the compiler, every SDK and
+  `compiler-wasi`, carries the license text of every third-party crate
+  linked into `exn` and of the upstream code it adapts, and that a check
+  holds it. Until then no release is license-complete: the packages'
+  notices are gathered from the applications' vendored crates, and whether
+  they cover the compiler's own crates, such as serde, serde_json and
+  tempfile, is unchecked (the notices audit in PLAN.md).
 - [ ] Record the reached dependencies and native libraries for each
   distributed executable. Check the source records for the exact bundled
   toolchain binaries, including the GNU components in the Windows SDK.
