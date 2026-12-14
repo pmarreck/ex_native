@@ -48,27 +48,24 @@ Module.Types.Pattern badvar is the type checker's, which checks the expanded def
 Module.Types.Pattern redundant is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
 elixir_aliases deadlock_module needs a require of a module the expander cannot tell is loaded, which it stops on.
 elixir_aliases unloaded_module needs a require of a module the expander cannot tell is loaded, which it stops on.
-elixir_bitstring parens_bittype is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_bitstring parens_bittype is built by a later stage of the expander, not landed yet.
 elixir_bitstring undefined_var_in_spec is not built yet: an undefined variable in a segment's type specification.
-elixir_bitstring unknown_bittype is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
-elixir_clauses catch_before_rescue is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_bitstring unknown_bittype is built by a later stage of the expander, not landed yet.
+elixir_clauses catch_before_rescue is built by a later stage of the expander, not landed yet.
 elixir_clauses duplicate_match needs two identical nodes, metadata included, and every node ExNative's parser gives carries its column.
 elixir_clauses positive_list_length_in_guard is not built yet: a guard that compares length/1 of a list with 0.
 elixir_clauses recursive is not built yet: a variable a pattern defines in terms of itself.
-elixir_clauses try_with_only_else_clause is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_clauses try_with_only_else_clause is built by a later stage of the expander, not landed yet.
 elixir_clauses unmatchable_else_in_with needs with, which the expander stops on.
 elixir_clauses zero_list_length_in_guard is not built yet: a guard that compares length/1 of a list with 0.
 elixir_def __info__ is not built yet: a definition of __info__/1, which Elixir defines itself.
 elixir_def defs_with_defaults needs default arguments, which the expander stops on.
 elixir_def duplicate_defaults needs default arguments, which the expander stops on.
 elixir_def is_record is not built yet: a definition of is_record/2, which the Erlang compiler reserves.
-elixir_def late_function_head is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
 elixir_def mixed_defaults needs default arguments, which the expander stops on.
 elixir_def module_info is not built yet: a definition of module_info/0 or module_info/1, which Erlang defines itself.
 elixir_def no_alias is not built yet: a definition whose name is not lowercase.
 elixir_def no_module needs a definition outside a module, a top-level form the expander stops on.
-elixir_def ungrouped_arity is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
-elixir_def ungrouped_name is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
 elixir_dispatch compile_env needs Application's environment read in a module body, a body form the expander stops on.
 elixir_dispatch deprecated is not built yet: it needs the deprecations of Elixir's functions and macros.
 elixir_erl callbacks_but_also_behaviour_info needs @callback, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
@@ -77,23 +74,20 @@ elixir_erl ill_defined_optional_callback needs @optional_callbacks, a module att
 elixir_erl spec_for_undefined_function needs @spec, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
 elixir_erl unknown_callback needs @optional_callbacks, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
 elixir_expand caller_not_allowed needs __CALLER__, which the expander stops on.
-elixir_expand commonly_mistaken_alias is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_expand commonly_mistaken_alias is built by a later stage of the expander, not landed yet.
 elixir_expand invalid_bind_quoted_for_quote needs quote, which the expander stops on.
 elixir_expand invalid_clauses is not built yet: clauses with -> given to a call that is not a macro.
 elixir_expand invalid_expr_in_scope needs super, which the expander stops on.
-elixir_expand invalid_match_on_zero_float is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
 elixir_expand invalid_pid_in_function needs a PID in quoted code, which only a macro gives, and the expander stops on macros.
 elixir_expand nested_comparison is not built yet: a comparison whose operand is a comparison.
 elixir_expand quote_in_pattern_with_unquote needs quote, which the expander stops on.
 elixir_expand super_in_genserver needs super, which the expander stops on.
 elixir_expand undefined_var_to_call needs a variable marked to become a call when undefined, which only a macro gives, and the expander stops on macros.
 elixir_expand useless_attr needs a module attribute: Kernel.@/1 is a macro, which the expander stops on.
-elixir_expand useless_literal is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
-elixir_expand useless_var is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
 elixir_expand wrong_number_of_args_for_super needs super, which the expander stops on.
-elixir_fn parens_remote_capture is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
-elixir_import duplicated_import is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
-elixir_import invalid_import is held: the stage that builds it waits on the owner's answer about the expander's adaptation of Elixir's code.
+elixir_fn parens_remote_capture is built by a later stage of the expander, not landed yet.
+elixir_import duplicated_import is built by a later stage of the expander, not landed yet.
+elixir_import invalid_import is built by a later stage of the expander, not landed yet.
 elixir_import no_macros is not built yet: an import of a module whose macros cannot be loaded.
 elixir_import special_form_conflict is not built yet: an import whose :only names a special form.
 elixir_map inaccessible_struct needs a struct of a module whose fields the expander does not know, which it stops on.

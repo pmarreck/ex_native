@@ -443,6 +443,20 @@ its dependencies, which run Elixir at compile time.
    definition that holds the error; a fifth warns of an unknown bitstring
    type, which the expander does not emit yet. A mutant that drops a
    failing module's warnings fails the check.
+   Then the warnings of code out of place. A number, a string or a
+   variable before the end of a block, whose value nothing uses, Elixir
+   judges on the code before it expands; `0.0` in a pattern matches
+   `+0.0` alone, where `+0.0` and `-0.0` are numbers a pattern takes
+   unexpanded and so do not warn; and `elixir_def` warns of a clause
+   apart from the others of its function, with the file alone, when the
+   definition stored last is another: of another name, of the same name
+   and another arity, or the same one when the clause is a head without a
+   body. The definitions moved to `crates/exnative-expander/src/functions.rs`
+   to keep `definitions.rs` small, with the one stored last beside them,
+   and a new case, tests/expander/cases/warnings-blocks.ex, warns each
+   way. Five mutants fail the check: a head warned of after any clause,
+   the last definition never recorded, no warning for a literal or for a
+   variable, and `0.0` left unwarned.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -450,14 +464,14 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 92 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 106. The comparison fails when Elixir words
+   expander gives 98 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 100. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
-   gives or Elixir does not. Of the 106:
+   gives or Elixir does not. Of the 100:
    - 49 need what the expander stops on: Kernel's macros, module
      attributes, `quote`, `super`, `with` and default arguments;
    - 24 are the type checker's;
-   - 14 are held in stages that wait on the owner;
+   - 8 are built by later stages of the expander, not landed yet;
    - 19 are not built yet, among them Elixir's rejection of a local call
      that has neither a definition nor an import.
 

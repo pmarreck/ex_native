@@ -11,8 +11,9 @@
 // Kernel.def/2 and Kernel.defp/2 in lib/elixir/lib/kernel.ex.
 
 //! Modules and their definitions: a file whose top level only defines
-//! modules, each module's `def` and `defp` clauses, and the payload of the
-//! debug info Elixir writes for the module.
+//! modules, each module's body, its `def` and `defp` forms stored as
+//! functions.rs stores them, and the payload of the debug info Elixir
+//! writes for the module.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -20,17 +21,15 @@ use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
-use crate::clauses::{def, extract_guards};
 use crate::dispatch::{self, Alias};
+use crate::functions::{self, Definition, Definitions, describe};
 use crate::lexical;
-use crate::meta::{self, atom, get, list, triple};
+use crate::meta::{self, atom, list, triple};
 use crate::quoted;
 use crate::reachable::unreachable;
 use crate::state::{Env, ExState, Exports};
 use crate::warnings::Warnings;
-use crate::{
-    Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported, worded,
-};
+use crate::{Diagnostic, Expanded, Stop, directives, module_error, raise, unsupported, worded};
 
 /// A module the file defines: its name, as its atom's text, and its
 /// `{:elixir_v1, info, specs}` payload, or why the expansion stopped.
@@ -270,14 +269,6 @@ fn compile_module(
     }
 }
 
-/// A definition as `elixir_def` stores it: its kind, the metadata of its
-/// first clause, and its expanded clauses.
-struct Definition {
-    kind: String,
-    meta: Term,
-    clauses: Vec<Term>,
-}
-
 /// `elixir_module:compile/6` for a module defined at the top level: its
 /// body, then the payload of its debug info.
 fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term, Exports)> {
@@ -318,181 +309,20 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
             _ => return unsupported(format!("a module body form {}", describe(form))),
         }
     }
-    let mut definitions = BTreeMap::new();
+    let mut definitions = Definitions::default();
     for (form, def_env) in captured {
-        define(form, &def_env, &mut definitions)?;
+        functions::define(form, &def_env, &mut definitions)?;
     }
     let exports = definitions
+        .stored
         .iter()
         .filter(|(_, definition)| definition.kind == "def" && !definition.clauses.is_empty())
         .map(|(key, _)| key.clone())
         .collect();
-    Ok((payload(meta, module, &e, definitions)?, Rc::new(exports)))
-}
-
-/// A form of a module body: `def` and `defp` so far, as `Kernel.def/2`
-/// expands to `:elixir_def.store_definition/3`, which stores it.
-fn define(
-    form: &Term,
-    e: &Env,
-    definitions: &mut BTreeMap<(String, usize), Definition>,
-) -> Expanded<()> {
-    let Some((Term::Atom(kind), meta, args)) = triple(form) else {
-        return unsupported(format!("a module body form {}", describe(form)));
-    };
-    let (call, body) = match (kind.as_str(), list(args)) {
-        ("def" | "defp", Some([call])) => (call, None),
-        ("def" | "defp", Some([call, body])) => (call, Some(body)),
-        _ => return unsupported(format!("a module body form {}", describe(form))),
-    };
-    if has_unquotes(call) || body.is_some_and(has_unquotes) {
-        return unsupported("unquote in a definition");
-    }
-    let mut def_env = e.clone();
-    def_env.line = meta::line(meta);
-    store_definition(kind, call, body, &def_env, definitions)
-}
-
-/// What a form is, for an unsupported one.
-fn describe(form: &Term) -> String {
-    match triple(form) {
-        Some((Term::Atom(name), _, args)) => match list(args) {
-            Some(args) => format!("{name}/{}", args.len()),
-            None => format!("variable {name}"),
-        },
-        _ => "that is not a call".to_owned(),
-    }
-}
-
-/// `elixir_quote:has_unquotes/1`, for the forms supported so far.
-fn has_unquotes(term: &Term) -> bool {
-    match term {
-        Term::Tuple(items) => {
-            if let [name, _, _] = items.as_slice()
-                && matches!(atom(name), Some("unquote" | "unquote_splicing"))
-            {
-                return true;
-            }
-            items.iter().any(has_unquotes)
-        }
-        Term::List { items, tail } => {
-            items.iter().any(has_unquotes) || tail.as_deref().is_some_and(has_unquotes)
-        }
-        _ => false,
-    }
-}
-
-/// The message of `{invalid_function_head, Prefix}`.
-fn function_head(prefix: &str) -> String {
-    format!(
-        "{prefix} are not allowed in function head, only variables and default arguments (using \\\\)\n\nIf you did not intend to define a function head, make sure your function definition has the proper syntax by wrapping the arguments in parentheses and using the do keyword accordingly:\n\n    def add(a, b), do: a + b\n\n    def add(a, b) do\n      a + b\n    end\n"
-    )
-}
-
-/// `elixir_def:store_definition/5` and `/10`.
-fn store_definition(
-    kind: &str,
-    call: &Term,
-    body: Option<&Term>,
-    e: &Env,
-    definitions: &mut BTreeMap<(String, usize), Definition>,
-) -> Expanded<()> {
-    let (head, guards) = extract_guards(call);
-    let (name, name_meta, args) = match triple(head) {
-        Some((Term::Atom(name), name_meta, Term::Atom(_))) => (name.clone(), name_meta, Vec::new()),
-        Some((Term::Atom(name), name_meta, args)) if list(args).is_some() => (
-            name.clone(),
-            name_meta,
-            list(args).unwrap_or_default().to_vec(),
-        ),
-        // At the definition's line alone, `[{line, Line}]`.
-        _ => {
-            let line = Term::keywords(vec![("line", Term::int(e.line))]);
-            let message =
-                quoted::to_string(head).map(|head| format!("invalid syntax in {kind} {head}"));
-            return file_error(&line, worded("invalid_def", message));
-        }
-    };
-    if get(name_meta, "keep").is_some()
-        || get(name_meta, "generated").is_some()
-        || get(name_meta, "context").is_some()
-    {
-        return unsupported("a definition a macro quoted");
-    }
-    if args
-        .iter()
-        .any(|arg| triple(arg).is_some_and(|(n, _, _)| atom(n) == Some("\\\\")))
-    {
-        return unsupported("default arguments");
-    }
-    let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
-    if let Some(column) = get(name_meta, "column") {
-        def_meta.push(Term::tuple(vec![Term::atom("column"), column.clone()]));
-    }
-    let def_meta = Term::list(def_meta);
-    let arity = args.len();
-    let mut fun_env = e.clone();
-    fun_env.function = Some((name.clone(), arity));
-    let clauses = match body {
-        // `def_to_clauses/6` of a head without a body: Elixir logs each
-        // argument that is not a variable, then a guard, and goes on.
-        None => {
-            let is_var = |arg: &Term| matches!(triple(arg), Some((Term::Atom(_), _, Term::Atom(_))));
-            for _ in args.iter().filter(|arg| !is_var(arg)) {
-                module_error(&def_meta, e, worded("invalid_function_head", function_head("patterns")))?;
-            }
-            if !guards.is_empty() {
-                module_error(&def_meta, e, worded("invalid_function_head", function_head("guards")))?;
-            }
-            Vec::new()
-        }
-        Some(body) => match list(body) {
-            Some([Term::Tuple(pair)]) if pair.len() == 2 && atom(&pair[0]) == Some("do") => {
-                vec![def(&def_meta, &args, &guards, &pair[1], ExState::new(), fun_env)?]
-            }
-            Some(options)
-                if options
-                    .iter()
-                    .any(|option| matches!(option, Term::Tuple(pair) if pair.len() == 2 && atom(&pair[0]) == Some("do"))) =>
-            {
-                // `def_to_clauses/6`: a body with `rescue`, `catch`, `else`
-                // or `after` is a `try` marked as the definition's.
-                let meta = meta::prepend(&def_meta, "definition", Term::atom(kind));
-                let body = Term::call(Term::atom("try"), meta, Term::list(vec![body.clone()]));
-                vec![def(&def_meta, &args, &guards, &body, ExState::new(), fun_env)?]
-            }
-            _ => {
-                let message = format!("missing :do option in \"{kind}\"");
-                return file_error(&def_meta, worded("missing_option", message));
-            }
-        },
-    };
-    match definitions.get_mut(&(name.clone(), arity)) {
-        Some(stored) => {
-            if stored.kind != kind {
-                let line = get(&stored.meta, "line")
-                    .and_then(quoted::to_string)
-                    .unwrap_or_default();
-                let message = format!(
-                    "{kind} {name}/{arity} already defined as {} in {}:{line}",
-                    stored.kind, e.file
-                );
-                return file_error(&def_meta, worded("changed_kind", message));
-            }
-            stored.clauses.extend(clauses);
-        }
-        None => {
-            definitions.insert(
-                (name, arity),
-                Definition {
-                    kind: kind.to_owned(),
-                    meta: def_meta,
-                    clauses,
-                },
-            );
-        }
-    }
-    Ok(())
+    Ok((
+        payload(meta, module, &e, definitions.stored)?,
+        Rc::new(exports),
+    ))
 }
 
 /// The `{:elixir_v1, info, specs}` payload `elixir_module:compile/7` builds

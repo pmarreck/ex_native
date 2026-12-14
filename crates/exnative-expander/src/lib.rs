@@ -33,6 +33,7 @@ pub mod definitions;
 pub mod directives;
 pub mod dispatch;
 pub mod expand;
+pub mod functions;
 pub mod imports;
 pub mod kernel;
 pub mod lexical;

@@ -5,6 +5,7 @@ expander/cases/elixir-modules.ex
 expander/cases/imports.ex
 expander/cases/maps.ex
 expander/cases/structs.ex
+expander/cases/warnings-blocks.ex
 expander/cases/warnings-lexical.ex
 expander/cases/warnings-underscored.ex
 expander/cases/warnings-unused.ex

@@ -19,6 +19,7 @@ use crate::quoted;
 use crate::scope::{assert_no_guard_scope, assert_no_match_scope};
 use crate::state::{Context, Env, ExState};
 use crate::variables::{expand_pin, expand_underscore, expand_var};
+use crate::warnings::{Reason, file_warn, file_warn_worded};
 use crate::{Expanded, file_error, function_error, unsupported, worded};
 use crate::{bitstrings, branches, captures, clauses, comprehensions, directives, maps};
 
@@ -36,6 +37,17 @@ pub fn expand(ast: &Term, s: ExState, e: Env) -> Expanded<Out> {
             Ok((Term::Tuple(args), s, e))
         }
         Term::List { items, tail: None } => expand_list_literal(items, s, e),
+        // `0.0` in a pattern, which Elixir warns matches only `+0.0`.
+        Term::Float(zero) if *zero == 0.0 && e.context == Context::Match => {
+            let message = "pattern matching on 0.0 is equivalent to matching only on +0.0. Instead you must match on +0.0 or -0.0";
+            file_warn(
+                &nowhere(),
+                &e,
+                Reason::InvalidMatchOnZeroFloat,
+                message.to_owned(),
+            );
+            Ok((ast.clone(), s, e))
+        }
         Term::Atom(_) | Term::Integer(_) | Term::Float(_) | Term::Binary(_) => {
             Ok((ast.clone(), s, e))
         }
@@ -227,13 +239,19 @@ fn expand_block(meta: &Term, items: &[Term], mut s: ExState, mut e: Env) -> Expa
                 } else {
                     statement_for(item)
                 };
-                let (item, next_s, next_e) = match statement {
+                let (expanded_item, next_s, next_e) = match statement {
                     Some((for_meta, args)) => {
                         comprehensions::expand_for(for_meta, args, false, s, e)?
                     }
-                    None => expand(item, s, e)?,
+                    None => {
+                        let out = expand(item, s, e)?;
+                        if index != last {
+                            warn_useless(meta, item, &out.0, &out.2);
+                        }
+                        out
+                    }
                 };
-                expanded.push(item);
+                expanded.push(expanded_item);
                 (s, e) = (next_s, next_e);
             }
             Ok((
@@ -241,6 +259,32 @@ fn expand_block(meta: &Term, items: &[Term], mut s: ExState, mut e: Env) -> Expa
                 s,
                 e,
             ))
+        }
+    }
+}
+
+/// `is_useless_building/3`, judged on the code before its expansion: a
+/// number or string, or a variable that expanded to itself, before the end
+/// of a block, whose value nothing uses.
+fn warn_useless(block_meta: &Term, item: &Term, expanded: &Term, e: &Env) {
+    match item {
+        Term::Binary(_) | Term::Integer(_) | Term::Float(_) => {
+            let message = quoted::to_string(item).map(|literal| {
+                format!("code block contains unused literal {literal} (remove the literal or assign it to _ to avoid warnings)")
+            });
+            file_warn_worded(block_meta, e, Reason::UselessLiteral, message);
+        }
+        _ => {
+            if let Some((Term::Atom(name), var_meta, context @ Term::Atom(_))) = triple(item)
+                && let Some((Term::Atom(expanded_name), _, expanded_context)) = triple(expanded)
+                && expanded_name == name
+                && expanded_context == context
+            {
+                let message = format!(
+                    "variable {name} in code block has no effect as it is never returned (remove the variable or assign it to _ to avoid warnings)"
+                );
+                file_warn(var_meta, e, Reason::UselessVar, message);
+            }
         }
     }
 }

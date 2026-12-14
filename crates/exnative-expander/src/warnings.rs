@@ -70,6 +70,18 @@ reasons! {
     UnusedImport => ("elixir_lexical", "unused_import"),
     /// A require whose module the file never needed at compile time.
     UnusedRequire => ("elixir_lexical", "unused_require"),
+    /// A number or string before the end of a block, whose value is lost.
+    UselessLiteral => ("elixir_expand", "useless_literal"),
+    /// A variable before the end of a block, whose value is lost.
+    UselessVar => ("elixir_expand", "useless_var"),
+    /// `0.0` in a pattern, which matches `+0.0` alone.
+    InvalidMatchOnZeroFloat => ("elixir_expand", "invalid_match_on_zero_float"),
+    /// A head without a body after a clause of the same function.
+    LateFunctionHead => ("elixir_def", "late_function_head"),
+    /// A clause after one of another function of the same name.
+    UngroupedName => ("elixir_def", "ungrouped_name"),
+    /// A clause after one of another function.
+    UngroupedArity => ("elixir_def", "ungrouped_arity"),
 }
 
 /// A warning as Elixir emits it.
