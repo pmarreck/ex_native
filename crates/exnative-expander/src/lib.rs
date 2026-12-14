@@ -34,6 +34,7 @@ pub mod directives;
 pub mod dispatch;
 pub mod expand;
 pub mod functions;
+pub mod guards;
 pub mod imports;
 pub mod kernel;
 pub mod kernel_macros;

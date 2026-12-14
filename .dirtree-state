@@ -445,6 +445,7 @@ annotate=[
 	crates/exnative-expander/src/dispatch.rs = Where local and remote calls go, and what an alias names
 	crates/exnative-expander/src/expand.rs = Expansion of each quoted form: special forms, blocks, aliases, calls and lists
 	crates/exnative-expander/src/functions.rs = def and defp clauses as elixir_def stores them, and the warnings of a clause apart from its function's others
+	crates/exnative-expander/src/guards.rs = A clause head's guard, its when alternatives in guard context, and the warning of a list's length compared with 0
 	crates/exnative-expander/src/imports.rs = What import changes: the functions and macros imported by :only and :except, never a special form
 	crates/exnative-expander/src/kernel.rs = Kernel's functions and macros, Application's macros and the special forms, from pinned Elixir
 	crates/exnative-expander/src/kernel_macros.rs = ExNative's own defmodule, def and defp, written from their documentation and Elixir's behavior, not adapted
@@ -913,6 +914,7 @@ annotate=[
 	tests/expander/cases/warnings-deprecated.ex = Case: reserved aliases, parentheses on a capture and a bitstring type, and imports listing a function twice or one not exported
 	tests/expander/cases/warnings-guards.ex = Case: a list's length compared with 0 by == and by > in case and fn clause heads, and the guards not warned of
 	tests/expander/cases/warnings-lexical.ex = Case: unused aliases, imports and requires, warn: false, and an import replacing an earlier one's entry
+	tests/expander/cases/warnings-special-forms.ex = Case: imports of functions named as special forms, whole and by :only, which Elixir discards and warns of
 	tests/expander/cases/warnings-try.ex = Case: a try with only an else clause, and a rescue after a catch in a try and in a definition's body
 	tests/expander/cases/warnings-underscored.ex = Case: an underscored variable matched twice and one read, a size read unpinned
 	tests/expander/cases/warnings-unused-def.ex = Case: private functions no public one reaches, warned of last name first, one reached only from another

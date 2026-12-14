@@ -65,6 +65,8 @@ expander/rejects/missing_option/for-non-keyword-options.ex
 expander/rejects/missing_option/try-only-do.ex
 expander/rejects/module_info/arity-0.ex
 expander/rejects/module_info/arity-1.ex
+expander/rejects/module_reserved/elixir-elixir.ex
+expander/rejects/module_reserved/true.ex
 expander/rejects/multiple/bitstring-segments.ex
 expander/rejects/multiple/fatal-first.ex
 expander/rejects/multiple/one-function.ex

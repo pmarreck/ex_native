@@ -30,7 +30,9 @@ use crate::reachable::unreachable;
 use crate::state::{Env, ExState, Exports};
 use crate::undefined;
 use crate::warnings::Warnings;
-use crate::{Diagnostic, Expanded, Stop, directives, module_error, raise, unsupported, worded};
+use crate::{
+    Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported, worded,
+};
 
 /// A module the file defines: its name, as its atom's text, and its
 /// `{:elixir_v1, info, specs}` payload, or why the expansion stopped.
@@ -267,6 +269,20 @@ fn compile_module(
     }
 }
 
+/// The modules `check_module_availability/3` reserves: those named like
+/// the types of Elixir's protocols and `Elixir` itself.
+const RESERVED: &[&str] = &[
+    "Elixir.True",
+    "Elixir.False",
+    "Elixir.Nil",
+    "Elixir.Any",
+    "Elixir.BitString",
+    "Elixir.PID",
+    "Elixir.Reference",
+    "Elixir.Elixir",
+    "Elixir",
+];
+
 /// `elixir_module:compile/6` for a module defined at the top level: its
 /// body, then the payload of its debug info.
 fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term, Exports)> {
@@ -275,6 +291,14 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
         return raise("Elixir.ArgumentError");
     }
     e.module = Some(module.to_owned());
+    // `check_module_availability/3`, at the line of the module's metadata
+    // alone: a module Elixir reserves stops the file.
+    if RESERVED.contains(&module) {
+        let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
+        let message = quoted::to_string(&Term::atom(module))
+            .map(|module| format!("module {module} is reserved and cannot be defined"));
+        return file_error(&line, worded("module_reserved", message));
+    }
     let forms = match triple(body) {
         Some((Term::Atom(name), _, args)) if name == "__block__" => {
             list(args).unwrap_or_default().to_vec()

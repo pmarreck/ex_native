@@ -96,6 +96,9 @@ reasons! {
     /// A function an import's `:only` lists that the module does not
     /// export.
     InvalidImport => ("elixir_import", "invalid_import"),
+    /// A function an import would bring in under a special form's name and
+    /// arity, which the import discards.
+    SpecialFormConflict => ("elixir_import", "special_form_conflict"),
     /// A `try` whose only clause besides `do` is `else`, which a `case`
     /// says plainly.
     TryWithOnlyElseClause => ("elixir_clauses", "try_with_only_else_clause"),

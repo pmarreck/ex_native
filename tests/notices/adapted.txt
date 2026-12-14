@@ -98,6 +98,7 @@ crates/exnative-expander/src/dispatch.rs elixir:lib/elixir/src/elixir_dispatch.e
 crates/exnative-expander/src/dispatch.rs elixir:lib/elixir/src/elixir_import.erl
 crates/exnative-expander/src/expand.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/functions.rs elixir:lib/elixir/src/elixir_def.erl
+crates/exnative-expander/src/guards.rs elixir:lib/elixir/src/elixir_clauses.erl
 crates/exnative-expander/src/imports.rs elixir:lib/elixir/src/elixir_import.erl
 crates/exnative-expander/src/lib.rs elixir:lib/elixir/src/elixir_errors.erl
 crates/exnative-expander/src/lexical.rs elixir:lib/elixir/lib/kernel/lexical_tracker.ex

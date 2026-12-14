@@ -34,6 +34,9 @@ expander/cases/warnings-guards.ex Elixir.ExpanderCase.WarningsGuards
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexical
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalHelpers
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalReplaced
+expander/cases/warnings-special-forms.ex Elixir.ExpanderCase.SpecialFormNames
+expander/cases/warnings-special-forms.ex Elixir.ExpanderCase.WarningsSpecialForms
+expander/cases/warnings-special-forms.ex Elixir.ExpanderCase.WarningsSpecialFormsOnly
 expander/cases/warnings-try.ex Elixir.ExpanderCase.WarningsTry
 expander/cases/warnings-underscored.ex Elixir.ExpanderCase.WarningsUnderscored
 expander/cases/warnings-unused-def.ex Elixir.ExpanderCase.WarningsUnusedDef

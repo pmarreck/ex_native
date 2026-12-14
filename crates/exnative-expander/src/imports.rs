@@ -44,22 +44,22 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
     };
     let (functions, macros) = match keyfind(opts, "only").map(|only| (atom(only), only)) {
         Some((Some("functions"), _)) => (
-            calculate_except(module, except.as_deref(), &e.functions, || {
+            calculate_except(meta, &e, module, except.as_deref(), &e.functions, || {
                 underscored_out(&info.functions)
             }),
             keydelete(module, &e.macros),
         ),
         Some((Some("macros"), _)) => (
             keydelete(module, &e.functions),
-            calculate_except(module, except.as_deref(), &e.macros, || {
+            calculate_except(meta, &e, module, except.as_deref(), &e.macros, || {
                 underscored_out(&info.macros)
             }),
         ),
         Some((Some("sigils"), _)) => (
-            calculate_except(module, except.as_deref(), &e.functions, || {
+            calculate_except(meta, &e, module, except.as_deref(), &e.functions, || {
                 sigils(&info.functions)
             }),
-            calculate_except(module, except.as_deref(), &e.macros, || {
+            calculate_except(meta, &e, module, except.as_deref(), &e.macros, || {
                 sigils(&info.macros)
             }),
         ),
@@ -77,6 +77,10 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
                         .collect()
                 };
                 let (functions, macros) = (listed(&info.functions), listed(&info.macros));
+                let imported = (
+                    calculate_key(meta, &e, module, &e.functions, functions.clone()),
+                    calculate_key(meta, &e, module, &e.macros, macros.clone()),
+                );
                 // `(Only -- Used1) -- Used2`: each listed function the
                 // module does not export, or a special form, which no
                 // import keeps.
@@ -94,10 +98,7 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
                     });
                     file_warn_worded(meta, &e, Reason::InvalidImport, message);
                 }
-                (
-                    calculate_key(module, &e.functions, functions),
-                    calculate_key(module, &e.macros, macros),
-                )
+                imported
             }
             None => {
                 let message = quoted::to_string(only).map(|only| {
@@ -109,10 +110,10 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
             }
         },
         None => (
-            calculate_except(module, except.as_deref(), &e.functions, || {
+            calculate_except(meta, &e, module, except.as_deref(), &e.functions, || {
                 underscored_out(&info.functions)
             }),
-            calculate_except(module, except.as_deref(), &e.macros, || {
+            calculate_except(meta, &e, module, except.as_deref(), &e.macros, || {
                 underscored_out(&info.macros)
             }),
         ),
@@ -181,6 +182,8 @@ fn without_duplicates(
 /// `calculate_except/7`: the module's imports less `except`, from those
 /// already imported when there are some.
 fn calculate_except(
+    meta: &Term,
+    e: &Env,
     module: &str,
     except: Option<&[(String, usize)]>,
     old: &Imports,
@@ -201,20 +204,38 @@ fn calculate_except(
             base
         }
     };
-    calculate_key(module, old, new)
+    calculate_key(meta, e, module, old, new)
 }
 
 /// `calculate_key/6`: the imports with the module's new set first, less
-/// any special form, or without the module when the set is empty.
-fn calculate_key(module: &str, old: &Imports, mut new: Vec<(String, usize)>) -> Imports {
+/// any special form, each warned of at the import, or without the module
+/// when the set is empty.
+fn calculate_key(
+    meta: &Term,
+    e: &Env,
+    module: &str,
+    old: &Imports,
+    mut new: Vec<(String, usize)>,
+) -> Imports {
     new.sort_by(|(a, x), (b, y)| (a.as_bytes(), x).cmp(&(b.as_bytes(), y)));
     new.dedup();
     let rest = keydelete(module, old);
     if new.is_empty() {
         return rest;
     }
-    // `ensure_no_special_form_conflict/5`, without the warning it gives.
-    new.retain(|(name, arity)| !special_form(name, *arity));
+    // `ensure_no_special_form_conflict/5`, over the sorted set.
+    new.retain(|(name, arity)| {
+        if !special_form(name, *arity) {
+            return true;
+        }
+        let message = quoted::to_string(&Term::atom(module)).map(|module| {
+            format!(
+                "cannot import {module}.{name}/{arity} because it conflicts with Elixir special forms, the import has been discarded"
+            )
+        });
+        file_warn_worded(meta, e, Reason::SpecialFormConflict, message);
+        false
+    });
     let mut imports = vec![(module.to_owned(), Exports::new(new))];
     imports.extend(rest.iter().cloned());
     Rc::new(imports)
@@ -312,11 +333,28 @@ mod tests {
     #[test]
     fn special_forms_are_never_imported() {
         let old = Rc::new(Vec::new());
+        let e = Env::new("m.ex");
         let imports = calculate_key(
+            &Term::list(vec![]),
+            &e,
             "Elixir.M",
             &old,
             pairs(&[("case", 2), ("case", 3), ("for", 9), ("f", 1)]),
         );
         assert_eq!(imports[0].1.to_vec(), pairs(&[("case", 3), ("f", 1)]));
+        let warned: Vec<String> = e
+            .warnings
+            .borrow()
+            .list
+            .iter()
+            .map(|w| w.message.clone())
+            .collect();
+        assert_eq!(
+            warned,
+            [
+                "cannot import M.case/2 because it conflicts with Elixir special forms, the import has been discarded",
+                "cannot import M.for/9 because it conflicts with Elixir special forms, the import has been discarded",
+            ]
+        );
     }
 }
