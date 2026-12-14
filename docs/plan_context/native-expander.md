@@ -570,6 +570,20 @@ its dependencies, which run Elixir at compile time.
    dependence on itself found only through the edge it marks, and the
    variables defined together not skipped, which also fails three
    recorded modules.
+   Then a module the file defined before, defined again, which Elixir
+   warns of at the line of the module's metadata alone, in the module,
+   saying the current version is defined in memory
+   (tests/expander/cases/warnings-module-defined.ex, by an alias and by
+   an Erlang atom). One of Elixir's own modules would be loaded from its
+   file, whose path the expander cannot name, so such a program's
+   warnings are left uncompared. Elixir records a module once for each
+   definition, ordered by their payloads; the comparison now takes them
+   together, a module matching when the expander's definitions are the
+   recorded ones in any order, and counts it once. All 25 programs with
+   warnings warn as Elixir does, 381 of the 505 recorded modules match,
+   and all 127 rejected programs are rejected as Elixir rejects them.
+   Two mutants fail the check: no warning, and the comparison keeping a
+   module's last definition alone.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -577,19 +591,20 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 117 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 81. The comparison fails when Elixir words
+   expander gives 118 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 80. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
    gives or Elixir does not. An error names no module, so where several
    of Elixir's modules give its reason the list names each but the one
    the expander builds, or `SHARED_ERRORS` names the ones it builds:
    `undefined_function`, for `elixir_expand`'s local call outside a
-   function and the type checker's. Of the 81:
+   function and the type checker's. Of the 80:
    - 51 need what the expander stops on: Kernel's macros, module
      attributes, `quote`, `super`, `with`, default arguments, a module
      inside another and code in a module's body;
    - 24 are the type checker's;
-   - 2 are not built yet;
+   - 1 is not built yet: the type checker's unused clause of a private
+     function, which its types decide;
    - 4 are worded by a `format_error/1` clause alone, which no code of
      pinned Elixir raises.
 

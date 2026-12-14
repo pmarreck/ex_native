@@ -99,6 +99,8 @@ reasons! {
     /// A function an import would bring in under a special form's name and
     /// arity, which the import discards.
     SpecialFormConflict => ("elixir_import", "special_form_conflict"),
+    /// A module the file defined before, defined again.
+    ModuleDefined => ("elixir_module", "module_defined"),
     /// A `try` whose only clause besides `do` is `else`, which a `case`
     /// says plainly.
     TryWithOnlyElseClause => ("elixir_clauses", "try_with_only_else_clause"),

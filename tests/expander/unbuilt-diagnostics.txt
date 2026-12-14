@@ -78,7 +78,6 @@ elixir_map struct_name_mismatch needs a struct of a module whose fields the expa
 elixir_map undefined_struct needs a struct of a module whose fields the expander does not know, which it stops on.
 elixir_map unknown_key_for_struct needs a struct outside a function, or of a module whose fields the expander does not know, which it stops on.
 elixir_module bad_macro needs a module attribute that names a function: Kernel.@/1 is a macro, which the expander stops on.
-elixir_module module_defined is not built yet: a module defined again.
 elixir_module module_in_definition needs a module defined inside another, which the expander stops on.
 elixir_module parse_transform needs @compile, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
 elixir_module undefined_function needs a module attribute that names a function: Kernel.@/1 is a macro, which the expander stops on.

@@ -25,11 +25,12 @@ use crate::functions::{self, Definition, Definitions, describe};
 use crate::kernel_macros;
 use crate::lexical;
 use crate::meta::{self, atom, list, triple};
+use crate::modules_table::MODULES;
 use crate::quoted;
 use crate::reachable::unreachable;
 use crate::state::{Env, ExState, Exports};
 use crate::undefined;
-use crate::warnings::Warnings;
+use crate::warnings::{self, Reason, Warnings};
 use crate::{
     Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported, worded,
 };
@@ -298,6 +299,21 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
         let message = quoted::to_string(&Term::atom(module))
             .map(|module| format!("module {module} is reserved and cannot be defined"));
         return file_error(&line, worded("module_reserved", message));
+    }
+    // A module the file defined before is loaded, defined in memory. One
+    // of Elixir's is loaded from its file, whose path the expander cannot
+    // name.
+    if e.loaded.contains_key(module) {
+        let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
+        let message = quoted::to_string(&Term::atom(module)).map(|module| {
+            format!("redefining module {module} (current version defined in memory)")
+        });
+        warnings::file_warn_worded(&line, &e, Reason::ModuleDefined, message);
+    } else if MODULES.iter().any(|(name, ..)| *name == module) {
+        warnings::unsupported(
+            &e,
+            "a module that redefines one of Elixir's, loaded from a path the expander cannot name",
+        );
     }
     let forms = match triple(body) {
         Some((Term::Atom(name), _, args)) if name == "__block__" => {

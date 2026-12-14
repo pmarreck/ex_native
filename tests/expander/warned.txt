@@ -10,6 +10,7 @@ expander/cases/warnings-blocks.ex
 expander/cases/warnings-deprecated.ex
 expander/cases/warnings-guards.ex
 expander/cases/warnings-lexical.ex
+expander/cases/warnings-module-defined.ex
 expander/cases/warnings-special-forms.ex
 expander/cases/warnings-try.ex
 expander/cases/warnings-underscored.ex

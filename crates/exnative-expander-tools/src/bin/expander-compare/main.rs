@@ -25,7 +25,9 @@
 //! It fails when a recording cannot be read, when a module the expander
 //! expands differs from its recording, or is missing or extra, when the
 //! modules that match are not exactly those --matching lists (one
-//! `PROGRAM MODULE` line each, sorted), and when --kernel-info, a file of
+//! `PROGRAM MODULE` line each, sorted; a module a program defines again
+//! matches when its definitions are the recorded ones, in any order), and
+//! when --kernel-info, a file of
 //! `TABLE NAME/ARITY` lines that pinned Elixir's `__info__/1` gives, is not
 //! the expander's own tables (crates/exnative-expander/src/kernel.rs), and
 //! when the rules of pinned Elixir's `elixir_rewrite.erl` given with
@@ -293,9 +295,16 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
             return;
         }
     };
-    tally.modules += recorded.len();
+    // A module the program defines again is recorded once for each
+    // definition, ordered by their payloads: it counts once, and matches
+    // when the expander's definitions of it are the recorded ones.
+    let mut theirs: BTreeMap<&str, Vec<&Term>> = BTreeMap::new();
+    for (module, payload) in &recorded {
+        theirs.entry(module.as_str()).or_default().push(payload);
+    }
+    tally.modules += theirs.len();
     let unsupported_all = |reason: String, tally: &mut Tally| {
-        for (module, _) in &recorded {
+        for module in theirs.keys() {
             tally
                 .unsupported
                 .entry(reason.clone())
@@ -358,37 +367,73 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
         }
     };
     let matched_before = tally.matching.len();
-    let mut ours: BTreeMap<String, Result<Term, Stop>> = expanded
-        .into_iter()
-        .map(|module| (module.name, module.payload))
-        .collect();
-    for (module, payload) in &recorded {
+    let mut ours: BTreeMap<String, Vec<Result<Term, Stop>>> = BTreeMap::new();
+    for module in expanded {
+        ours.entry(module.name).or_default().push(module.payload);
+    }
+    for (module, payloads) in &theirs {
         let label = format!("{program} {module}");
-        match ours.remove(module) {
-            None => {
-                println!("FAILED {label}: recorded, but the expander defines no such module");
-                tally.failures += 1;
+        let Some(definitions) = ours.remove(*module) else {
+            println!("FAILED {label}: recorded, but the expander defines no such module");
+            tally.failures += 1;
+            continue;
+        };
+        if definitions.len() != payloads.len() {
+            println!(
+                "FAILED {label}: Elixir defines it {} times, the expander {}",
+                payloads.len(),
+                definitions.len()
+            );
+            tally.failures += 1;
+            continue;
+        }
+        let mut expanded = Vec::with_capacity(definitions.len());
+        let mut stopped = None;
+        for definition in definitions {
+            match definition {
+                Ok(payload) => expanded.push(normalize(canonical(payload))),
+                Err(stop) => stopped = stopped.or(Some(stop)),
             }
-            Some(Err(Stop::Unsupported(reason))) => {
-                tally.unsupported.entry(reason).or_default().push(label)
+        }
+        match stopped {
+            Some(Stop::Unsupported(reason)) => {
+                tally.unsupported.entry(reason).or_default().push(label);
+                continue;
             }
-            Some(Err(stop)) => {
+            Some(stop) => {
                 println!("FAILED {label}: the expander stopped: {stop:?}");
                 tally.failures += 1;
+                continue;
             }
-            Some(Ok(ours)) => {
-                let ours = normalize(canonical(ours));
-                match difference(payload, &ours) {
-                    None => tally.matching.push(label),
-                    Some((path, expected, actual)) => {
-                        println!(
-                            "FAILED {label}: differs at {path}: Elixir {}, ours {}",
-                            elixir_like(&expected),
-                            elixir_like(&actual)
-                        );
-                        tally.failures += 1;
-                    }
+            None => {}
+        }
+        // Each recorded definition pairs with an equal one of the
+        // expander's; the first that has none is shown against the first
+        // left.
+        let mut differs = None;
+        for payload in payloads {
+            match expanded
+                .iter()
+                .position(|ours| difference(payload, ours).is_none())
+            {
+                Some(at) => {
+                    expanded.remove(at);
                 }
+                None => {
+                    differs = difference(payload, &expanded[0]);
+                    break;
+                }
+            }
+        }
+        match differs {
+            None => tally.matching.push(label),
+            Some((path, expected, actual)) => {
+                println!(
+                    "FAILED {label}: differs at {path}: Elixir {}, ours {}",
+                    elixir_like(&expected),
+                    elixir_like(&actual)
+                );
+                tally.failures += 1;
             }
         }
     }
@@ -397,7 +442,7 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
         tally.failures += 1;
     }
     let matched = tally.matching.len() - matched_before;
-    if ours.is_empty() && matched == recorded.len() && args.warned.is_some() {
+    if ours.is_empty() && matched == theirs.len() && args.warned.is_some() {
         warned::compare(
             &args.recordings,
             "programs",
