@@ -1,4 +1,4 @@
-{ pkgs, fixture, rust, cargo, vendor, coreMath, erlang }:
+{ pkgs, fixture, rust, cargo, vendor, coreMath, erlang, compilerNotices }:
 let
   target = "x86_64-pc-windows-gnu";
   mingwNotice = path: hash: pkgs.fetchurl {
@@ -53,6 +53,7 @@ pkgs.runCommand "exnative-sdk-mswin-amd64" {
   mkdir -p "$out/share/exnative/notices"
   notices="$out/share/exnative/notices"
   install -Dm644 ${../LICENSE} "$notices/exnative/LICENSE"
+  cp -R --no-preserve=mode ${compilerNotices} "$notices/compiler"
   install -Dm644 ${fixture}/share/notices/Elixir-LICENSE "$notices/elixir/LICENSE"
   install -Dm644 ${fixture}/share/notices/OTP-LICENSE "$notices/erlang/LICENSE"
   install -Dm644 ${erlang.src}/erts/emulator/asmjit/LICENSE.md "$notices/erlang/AsmJit-LICENSE"

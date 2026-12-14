@@ -347,5 +347,8 @@ Unicode license text Elixir keeps for it. [LICENSES](LICENSES) holds the
 texts of the licenses these notices name.
 [tests/notices/adapted.txt](tests/notices/adapted.txt) lists the adapted
 source files, and a check holds their notices. The packaged toolchains and
-application dependencies carry their own notices.
+application dependencies carry their own notices. The SDKs and the WASI
+compiler also carry the notices of the Cargo packages the compiler is
+built from, in `share/exnative/notices/compiler` (`nix build
+.#compiler-notices`).
 [Dependency and notice inventory](docs/dependencies.md)

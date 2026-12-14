@@ -1,5 +1,6 @@
 {
-  pkgs, compiler, frontend, beam, rust, vendor, coreMath, pcre2, ryu, notices, rustflags,
+  pkgs, compiler, frontend, beam, rust, vendor, coreMath, pcre2, ryu, notices, compilerNotices,
+  rustflags,
 }:
 let
   layout = pkgs.writeText "exnative-macos-arm64-toolchain.json" (builtins.toJSON {
@@ -34,6 +35,7 @@ pkgs.runCommand "exnative-sdk-macos-arm64" {
   install -Dm644 ${ryu}/lib/libexnative_float_short.a "$sdk/ryu/lib/libexnative_float_short.a"
   mkdir -p "$out/share/exnative/notices"
   cp -pR ${notices} "$out/share/exnative/notices/applications"
+  cp -pR ${compilerNotices} "$out/share/exnative/notices/compiler"
   cp -pR ${beam}/share "$out/share/exnative/notices/frontend"
 
   while IFS= read -r -d "" symlink; do

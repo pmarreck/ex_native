@@ -95,10 +95,12 @@ checks.
 - [ ] Confirm that each package that ships the compiler, every SDK and
   `compiler-wasi`, carries the license text of every third-party crate
   linked into `exn` and of the upstream code it adapts, and that a check
-  holds it. Until then no release is license-complete: the packages'
-  notices are gathered from the applications' vendored crates, and whether
-  they cover the compiler's own crates, such as serde, serde_json and
-  tempfile, is unchecked (the notices audit in PLAN.md).
+  holds it. `nix build .#compiler-notices` gathers the notices of the
+  compiler's Cargo packages, which every such package carries in
+  `share/exnative/notices/compiler`; checks hold the copies in
+  `compiler-wasi` and the Linux AMD64 SDK. Until the other SDKs' copies are
+  checked too, no release is license-complete (the notices audit in
+  PLAN.md).
 - [ ] Record the reached dependencies and native libraries for each
   distributed executable. Check the source records for the exact bundled
   toolchain binaries, including the GNU components in the Windows SDK.

@@ -61,7 +61,7 @@ for vendor in "$@"; do
 done
 (( ${#package_records[@]} > 0 )) || die 'no Cargo packages found'
 printf '%s\n' "${package_records[@]}" |
-    jq -sS --arg scope "License notices for the $platform application profiles" '
+    jq -sS --arg scope "${NOTICE_SCOPE:-License notices for the $platform application profiles}" '
     {cargo_packages: from_entries, project: {license: "MIT", notice_file: "exnative/LICENSE"},
      $scope}
 ' >"$output/manifest.json" || exit

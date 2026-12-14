@@ -4,6 +4,7 @@ set -uo pipefail
 sdk=$1
 busybox=$2
 fixtures=$3
+compiler_notices=$4
 scratch=$(mktemp -d -t exnative-sdk-XXXXXXXX) || exit
 cleanup() {
     local status=$?
@@ -24,6 +25,11 @@ fail() {
     printf 'ExNative SDK check failed: %s\n' "$*" >&2
     exit 1
 }
+
+# The SDK carries the license notices of every Cargo package its compiler
+# is built from.
+diff -r -- "$compiler_notices" "$sdk/share/exnative/notices/compiler" ||
+    fail "the SDK lacks the compiler's Cargo notices"
 
 mkdir -p -- "$scratch"/{bin,work} || exit
 : >"$scratch/bin/busybox" || exit

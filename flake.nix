@@ -265,6 +265,38 @@
         ];
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+      # The license notices of every Cargo package the compiler is built
+      # from, gathered from the same Cargo.lock so none is left out: the
+      # crates each compiler links, with the build-time and other platforms'
+      # crates beside them. Every package that ships a compiler carries them.
+      # Left out, each with why: r-efi, a dependency of getrandom on UEFI
+      # targets only, which no shipped compiler links and whose published
+      # package carries no license file.
+      compilerNoticesExcluded = [ "r-efi-5.3.0" ];
+      compilerNotices = pkgs.runCommand "exnative-compiler-notices" {
+        nativeBuildInputs = [ rust pkgs.jq ];
+        allowedReferences = [ ];
+        NOTICE_SCOPE = "License notices for the Cargo packages the ExNative compiler is built from";
+      } ''
+        excluded=" ${toString compilerNoticesExcluded} "
+        mkdir vendor
+        for path in ${compilerVendor}/*; do
+          name=''${path##*/}
+          case $excluded in *" $name "*) continue ;; esac
+          ln -s "$path" "vendor/$name"
+        done
+        for name in $excluded; do
+          test -d "${compilerVendor}/$name" || { echo "compiler notices: $name is not in Cargo.lock" >&2; exit 1; }
+        done
+        install -Dm644 ${./LICENSE} "$out/exnative/LICENSE"
+        bash ${./nix/application-notices.sh} "$out" compiler "$PWD/vendor"
+        registry=$(grep -c '^source = "registry+' ${./Cargo.lock})
+        gathered=$(jq '.cargo_packages | length' "$out/manifest.json")
+        if [ "$registry" != "$((gathered + ${toString (builtins.length compilerNoticesExcluded)}))" ]; then
+          echo "compiler notices: gathered $gathered packages and left out ${toString (builtins.length compilerNoticesExcluded)}, Cargo.lock holds $registry" >&2
+          exit 1
+        fi
+      '';
       unicodeCaseData = pkgs.runCommand "exnative-unicode-case-data" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -6437,6 +6469,7 @@
         # bundle carries the notices the SDKs carry.
         mkdir -p "$out/share/exnative/notices"
         cp -R -- ${applicationNotices} "$out/share/exnative/notices/applications"
+        cp -R -- ${compilerNotices} "$out/share/exnative/notices/compiler"
       '';
       wasiCompilerProbe = pkgs.runCommand "exnative-wasi-compiler-check" {
         nativeBuildInputs = [ compiler crossRust elixir beam.erlang pkgs.wasmtime ];
@@ -6445,7 +6478,7 @@
       } ''
         bash ${./tests/m1/wasi-compiler.sh} ${wasiCompilerBundle}/bin/exn.wasm \
           ${wasiCompilerBundle}/share/exnative/frontend ${./tests/m1/sdk-macro.ex} \
-          ${wasiCompilerBundle}/share/exnative/notices ${applicationNotices}
+          ${wasiCompilerBundle}/share/exnative/notices ${applicationNotices} ${compilerNotices}
         touch "$out"
       '';
       macosArm64Target = "aarch64-apple-darwin";
@@ -6478,6 +6511,7 @@
       macosCRuntime = import ./nix/c-runtime.nix { pkgs = darwin; erlang = macosBeam.erlang; };
       macosSdk = import ./nix/sdk-macos-arm64.nix {
         pkgs = darwin;
+        inherit compilerNotices;
         compiler = macosArm64Compiler;
         frontend = ./frontend;
         beam = macosPortableOtp;
@@ -6567,7 +6601,7 @@
         paths = [ bigintVendor networkVendor graphemeVendor mathVendor smallAllocatorVendor ];
       };
       windowsAmd64Sdk = import ./nix/sdk-windows-amd64.nix {
-        inherit pkgs;
+        inherit pkgs compilerNotices;
         fixture = windowsAmd64Frontend;
         rust = windowsAmd64Rust;
         cargo = rust;
@@ -6653,7 +6687,7 @@
         }
       ));
       sdkLinuxAmd64 = import ./nix/sdk-linux.nix {
-        inherit pkgs smallSysroot fastAllocator;
+        inherit pkgs smallSysroot fastAllocator compilerNotices;
         platform = "linux-amd64";
         triple = target;
         compiler = portableCompiler;
@@ -6699,7 +6733,8 @@
         runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.wasmtime ];
         text = ''
           export EXN_PROGRESS_LIMIT=${./tests/progress-limit.sh} EXN_CLI_HELPERS=${./tests/cli-helpers.sh}
-          exec bash ${./tests/m1/sdk-host.sh} ${sdkLinuxAmd64} ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkHostFixtures}
+          exec bash ${./tests/m1/sdk-host.sh} ${sdkLinuxAmd64} ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkHostFixtures} \
+            ${compilerNotices}
         '';
       };
       sdkLinuxAmd64GnuHostCheck = pkgs.writeShellApplication {
@@ -6754,7 +6789,7 @@
         target = arm64Target;
       };
       sdkLinuxArm64 = import ./nix/sdk-linux.nix {
-        inherit pkgs;
+        inherit pkgs compilerNotices;
         platform = "linux-arm64";
         triple = arm64Target;
         smallSysroot = arm64SmallSysroot;
@@ -9636,6 +9671,7 @@
         compiler-wasi = wasiCompilerBundle;
         wasi-compiler-probe = wasiCompilerProbe;
         application-notices = applicationNotices;
+        compiler-notices = compilerNotices;
         sdk-linux-amd64 = sdkLinuxAmd64;
         sdk-linux-arm64 = sdkLinuxArm64;
         sdk-linux-arm64-archive = sdkLinuxArm64Archive;

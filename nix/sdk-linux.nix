@@ -1,6 +1,6 @@
 {
   pkgs, compiler, layout, frontend, beam, rust, vendor, coreMath, pcre2, ryu,
-  smallSysroot, fastAllocator, notices,
+  smallSysroot, fastAllocator, notices, compilerNotices,
   platform, triple,
   gnu ? null, dynamicPcre2 ? null, dynamicRyu ? null, wasi ? null,
 }:
@@ -41,6 +41,7 @@ pkgs.runCommand "exnative-sdk-${platform}" {
 
   mkdir -p "$out/share/exnative/notices"
   cp -R -- ${notices} "$out/share/exnative/notices/applications"
+  cp -R -- ${compilerNotices} "$out/share/exnative/notices/compiler"
   cp -R -- ${beam}/share "$out/share/exnative/notices/frontend"
 
   while IFS= read -r -d "" symlink; do
