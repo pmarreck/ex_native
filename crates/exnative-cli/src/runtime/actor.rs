@@ -258,7 +258,11 @@ fn run_actor_runtime<M, R: ExitReason, D: Default + Send + Sync + 'static, T>(
     let workers = configured
         .map(|count| count.online)
         .or_else(|| std::thread::available_parallelism().ok());
-    let single_worker = workers.is_some_and(|workers| workers.get() == 1);
+    // EXN_TEST_MULTI_THREAD_SCHEDULER, a switch for tests only, keeps one
+    // worker on the multi-thread scheduler, which does a program's work in
+    // one order a check can count (tests/snippets/check.sh).
+    let single_worker = workers.is_some_and(|workers| workers.get() == 1)
+        && std::env::var_os("EXN_TEST_MULTI_THREAD_SCHEDULER").is_none();
     let mut builder = if single_worker {
         // Run the root and its children on one scheduler. Moving every reply
         // between the main thread and a worker is expensive on one CPU.

@@ -4753,11 +4753,13 @@ snippets	instructions	2620974281	2603828451	elixir snippets/oracles.exs mandelbr
 snippets	instructions	2140038431	2141626561	elixir -r snippets/mandelbrot.ex -e Mandelbrot.set() --
 snippets	instructions	2440519	2937479	exnative-application-0.0.0
 snippets	instructions	2140159000	2138949693	elixir -r snippets/parallel.ex -e NativeParallelMap.main() -- 1
-snippets	instructions	144672	145769	exnative-application-0.0.0 1
+snippets	instructions	126938	126778	exnative-application-0.0.0 1
 snippets	instructions	2142813925	2141503845	elixir -r snippets/parallel.ex -e NativeParallelMap.main() -- 50
-snippets	instructions	857196	929241	exnative-application-0.0.0 50
+snippets	instructions	788561	837782	exnative-application-0.0.0 50
 snippets	instructions	2153950305	2163020299	elixir -r snippets/parallel.ex -e NativeParallelMap.main() -- 256
-snippets	instructions	3882685	3828801	exnative-application-0.0.0 256
+snippets	instructions	3559453	3804695	exnative-application-0.0.0 256
+snippets	instructions	2192146042	2192740384	elixir -r snippets/parallel.ex -e NativeParallelMap.main() -- 256 reversed
+snippets	instructions	7803470	8112947	exnative-application-0.0.0 256 reversed
 snippets	instructions	2292552817	2293292229	elixir -r snippets/streaming-pi.ex -e NativeStreamingPi.main() -- 0
 snippets	instructions	53044	53041	exnative-application-0.0.0 0
 snippets	instructions	2299658765	2300503742	elixir -r snippets/streaming-pi.ex -e NativeStreamingPi.main() -- 6

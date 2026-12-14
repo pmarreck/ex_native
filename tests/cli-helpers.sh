@@ -478,11 +478,36 @@ run() {
             }
         fi
     done
-    if ((processes == 1)); then
+    if [[ ${work_unbudgeted:-0} == 1 ]]; then
+        log_unbudgeted_work "${reports[@]}" -- "$@"
+    elif ((processes == 1)); then
         record_work "$report" "$@"
     else
         record_median_work "${reports[@]}" -- "$@"
     fi
+}
+
+# Prints the instructions of a command run outside the budgets
+# (work_unbudgeted=1), REPORT... -- COMMAND...: one a check runs for its
+# output alone, because how its threads interleave decides its count. It has
+# no row in tests/work-budgets.tsv; none of its processes may have been
+# stopped.
+log_unbudgeted_work() {
+    local report kind value extra
+    local -a reports=() counts=()
+    while [[ $1 != -- ]]; do
+        reports+=("$1")
+        shift
+    done
+    shift
+    for report in "${reports[@]}"; do
+        ! grep -Fxq stopped "$report" || die "a process of an unbudgeted command was stopped: $*"
+        while IFS=$'\t' read -r kind value extra; do
+            [[ $kind != instructions ]] || counts+=("$value")
+        done < "$report"
+    done
+    printf 'unbudgeted work of %s processes: instructions %s: %s\n' \
+        "${#reports[@]}" "${counts[*]}" "$(work_label "$@")" >&2
 }
 
 # Records the work of a command run in an odd number of processes

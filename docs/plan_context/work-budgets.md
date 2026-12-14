@@ -193,8 +193,9 @@ that moved more, and why:
 - **Generated programs with two worker threads**, whose work stealing
   interleaves differently each run: up to 8% for programs of a few
   million instructions, and far more for one with 256 processes, which
-  now gates on the median of seven runs (see Programs whose threads
-  interleave, below).
+  now gates one worker on the multi-thread scheduler and runs two workers
+  outside the budgets (see One worker on the multi-thread scheduler,
+  below).
 - **A reference VM collecting two million binaries** (the tail check's
   `replace_state`): 5%.
 
@@ -487,6 +488,46 @@ frontend's reductions do not vary like this and are not taken from a
 median. The work budget controls show that one outlier among three
 processes passes, a median over the bound fails, an even count, a
 process that prints other output and frontend work are refused.
+
+## One worker on the multi-thread scheduler (2026-12-14)
+
+The median of seven made a false failure rare, not impossible: no gate
+on the count of two racing threads can be exact. The owner approved
+(2026-12-13) gating the program's work on tokio's multi-thread scheduler
+with one worker instead. The condition was that runs first show it
+counts as tightly as one worker on the current-thread scheduler. The
+two-worker runs stay as a check of their output, with their counts
+printed, and out-of-order delivery gets a deterministic case.
+
+`EXN_TEST_MULTI_THREAD_SCHEDULER`, a switch for tests only, keeps one
+worker on the multi-thread scheduler
+(`crates/exnative-cli/src/runtime/actor.rs`). In 100 runs each, the
+program counted:
+- within 0.063%, 0.046% and 0.028% for 1, 50 and 256 numbers, with one
+  worker on the multi-thread scheduler;
+- within 0.003% for 256 numbers with one worker on the current-thread
+  scheduler;
+- with a spread of 12.2% for 256 numbers with two workers.
+
+The three rows now gate the multi-thread scheduler with one worker. Their
+baselines took one run's values, 6 to 13% under the medians of two
+workers, since one worker wakes no other thread.
+
+A fourth run, `256 reversed`, maps with children that each reply only
+once the child after it has. The replies arrive last first on any
+scheduler, so the parent takes each one from behind the later ones. Its
+7.8 million instructions, against 3.6 million in order, are the scans
+past the waiting replies. Two new rows gate it and the reference VM's run
+of it.
+
+The two-worker runs remain, outside the budgets. With
+`work_unbudgeted=1`, `run` runs a command in its odd number of processes,
+requires each to exit as wanted and print what the first printed,
+prints every count and records no row. Each of the four runs takes seven
+processes with two workers, whose output must be Elixir's. The check's
+other rows moved at most 1.7% and keep their baselines. With helpers that
+ignore `work_unbudgeted`, the two-worker runs become rows the table lacks
+and the check fails.
 
 ## The dirty signal handlers' polling (2026-12-13)
 

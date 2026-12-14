@@ -25,13 +25,42 @@ defmodule Parallel do
       receive do { ^pid, result } -> result end
     end)
   end
+
+  # As pmap/2, but each child replies only once the child after it has, so
+  # the replies arrive last first on any scheduler and the parent must take
+  # each from behind the ones that came before it.
+  def pmap_reversed(collection, func) do
+    me = self()
+    {pids, last} =
+      Enum.map_reduce(collection, me, fn elem, previous ->
+        pid =
+          spawn_link(fn ->
+            receive do
+              :go ->
+                send(me, {self(), func.(elem)})
+                send(previous, :go)
+            end
+          end)
+
+        {pid, pid}
+      end)
+
+    send(last, :go)
+    Enum.map(pids, fn pid -> receive do {^pid, result} -> result end end)
+  end
 end
 
 
 defmodule NativeParallelMap do
   def main do
-    [count] = System.argv()
-    finish = String.to_integer(count)
-    Parallel.pmap(1..finish, fn integer -> integer * integer end) |> Enum.each(&IO.puts/1)
+    case System.argv() do
+      [count] ->
+        Parallel.pmap(1..String.to_integer(count), fn integer -> integer * integer end)
+        |> Enum.each(&IO.puts/1)
+
+      [count, "reversed"] ->
+        Parallel.pmap_reversed(1..String.to_integer(count), fn integer -> integer * integer end)
+        |> Enum.each(&IO.puts/1)
+    end
   end
 end

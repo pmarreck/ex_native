@@ -657,21 +657,38 @@ oracle_value mandelbrot
 check "$golden"
 
 fixture parallel parallel NativeParallelMap.main
-test_env+=(EXN_WORKER_THREADS=2)
-# Its two worker threads take its 256 processes in an order that differs
-# from run to run, and so does how often they wake each other: one run of
-# 256 counted 3.45 to 5.43 million instructions in 600 runs, above 1.25
-# times its baseline in 1.5 to 2.2 runs in 100, while one worker counted
-# the same within 0.04%. Seven runs of each, whose median the row
-# takes, kept within 0.94 to 1.08 times the baseline in 85 groups
-# (docs/plan_context/work-budgets.md).
-native_processes=7
-for count in 1 50 256; do
+squares() {
+    local count=$1 i
     result=''
     for ((i=1; i<=count; i++)); do result+=$((i*i))$'\n'; done
+}
+# The rows gate the work of one worker on tokio's multi-thread scheduler,
+# which takes the processes in one order: in 100 runs each of 1, 50 and 256
+# it counted within 0.063%, 0.046% and 0.028%. The reversed map's children
+# reply last first on any scheduler, so the parent takes each reply from
+# behind the later ones (docs/plan_context/work-budgets.md).
+test_env+=(EXN_WORKER_THREADS=1 EXN_TEST_MULTI_THREAD_SCHEDULER=1)
+for count in 1 50 256; do
+    squares "$count"
     check "$result" "$count"
 done
-unset native_processes
+squares 256
+check "$result" 256 reversed
+unset 'test_env[-1]'
+unset 'test_env[-1]'
+# Two workers take the processes in an order each run's timing decides, and
+# so does how often they wake each other: one run of 256 counted 3.45 to
+# 5.43 million instructions in 600 runs. Seven processes of each must print
+# what Elixir prints; their counts are printed, outside the budgets.
+test_env+=(EXN_WORKER_THREADS=2)
+for args in 1 50 256 '256 reversed'; do
+    squares "${args%% *}"
+    printf '%s' "$result" > beam.out || exit
+    # shellcheck disable=SC2086 # args holds the count and the variant
+    work_unbudgeted=1 native_processes=7 compare_native 0 $args
+    expect_bytes "$stdout" "$result"
+    expect_bytes "$stderr" ''
+done
 unset 'test_env[-1]'
 
 digits=3141592653589793238462643383279502884197169399375105
