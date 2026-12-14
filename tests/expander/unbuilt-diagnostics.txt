@@ -48,9 +48,7 @@ Module.Types.Pattern badvar is the type checker's, which checks the expanded def
 Module.Types.Pattern redundant is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
 elixir_aliases deadlock_module needs a require of a module the expander cannot tell is loaded, which it stops on.
 elixir_aliases unloaded_module needs a require of a module the expander cannot tell is loaded, which it stops on.
-elixir_bitstring parens_bittype is built by a later stage of the expander, not landed yet.
 elixir_bitstring undefined_var_in_spec is not built yet: an undefined variable in a segment's type specification.
-elixir_bitstring unknown_bittype is built by a later stage of the expander, not landed yet.
 elixir_clauses catch_before_rescue is built by a later stage of the expander, not landed yet.
 elixir_clauses duplicate_match needs two identical nodes, metadata included, and every node ExNative's parser gives carries its column.
 elixir_clauses positive_list_length_in_guard is not built yet: a guard that compares length/1 of a list with 0.
@@ -74,7 +72,6 @@ elixir_erl ill_defined_optional_callback needs @optional_callbacks, a module att
 elixir_erl spec_for_undefined_function needs @spec, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
 elixir_erl unknown_callback needs @optional_callbacks, a module attribute: Kernel.@/1 is a macro, which the expander stops on.
 elixir_expand caller_not_allowed needs __CALLER__, which the expander stops on.
-elixir_expand commonly_mistaken_alias is built by a later stage of the expander, not landed yet.
 elixir_expand invalid_bind_quoted_for_quote needs quote, which the expander stops on.
 elixir_expand invalid_clauses is not built yet: clauses with -> given to a call that is not a macro.
 elixir_expand invalid_expr_in_scope needs super, which the expander stops on.
@@ -85,9 +82,6 @@ elixir_expand super_in_genserver needs super, which the expander stops on.
 elixir_expand undefined_var_to_call needs a variable marked to become a call when undefined, which only a macro gives, and the expander stops on macros.
 elixir_expand useless_attr needs a module attribute: Kernel.@/1 is a macro, which the expander stops on.
 elixir_expand wrong_number_of_args_for_super needs super, which the expander stops on.
-elixir_fn parens_remote_capture is built by a later stage of the expander, not landed yet.
-elixir_import duplicated_import is built by a later stage of the expander, not landed yet.
-elixir_import invalid_import is built by a later stage of the expander, not landed yet.
 elixir_import no_macros is not built yet: an import of a module whose macros cannot be loaded.
 elixir_import special_form_conflict is not built yet: an import whose :only names a special form.
 elixir_map inaccessible_struct needs a struct of a module whose fields the expander does not know, which it stops on.

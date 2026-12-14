@@ -82,6 +82,19 @@ reasons! {
     UngroupedName => ("elixir_def", "ungrouped_name"),
     /// A clause after one of another function.
     UngroupedArity => ("elixir_def", "ungrouped_arity"),
+    /// `True`, `False` or `Nil` as an alias, which names a module.
+    CommonlyMistakenAlias => ("elixir_expand", "commonly_mistaken_alias"),
+    /// A remote capture of arity 0 written with parentheses.
+    ParensRemoteCapture => ("elixir_fn", "parens_remote_capture"),
+    /// A bitstring specifier written with empty parentheses.
+    ParensBittype => ("elixir_bitstring", "parens_bittype"),
+    /// A bitstring specifier written as a variable that names no type.
+    UnknownBittype => ("elixir_bitstring", "unknown_bittype"),
+    /// A function an import's `:only` or `:except` lists twice.
+    DuplicatedImport => ("elixir_import", "duplicated_import"),
+    /// A function an import's `:only` lists that the module does not
+    /// export.
+    InvalidImport => ("elixir_import", "invalid_import"),
 }
 
 /// A warning as Elixir emits it.

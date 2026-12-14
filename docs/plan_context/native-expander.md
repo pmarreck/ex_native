@@ -457,6 +457,24 @@ its dependencies, which run Elixir at compile time.
    way. Five mutants fail the check: a head warned of after any clause,
    the last definition never recorded, no warning for a literal or for a
    variable, and `0.0` left unwarned.
+   Then six warnings of mistaken or deprecated code. As `elixir_expand`
+   does, the expander warns of `True`, `False` or `Nil` as an alias,
+   which names a module rather than the atom it reads as; as `elixir_fn`
+   does, of a remote capture of arity 0 written with parentheses,
+   `&Mod.fun()/0`; as `elixir_bitstring` does, of a bitstring type
+   written with empty parentheses, and of a name that is no type written
+   as a variable, which Elixir calls as a macro of no arguments before it
+   rejects the name; and as `elixir_import` does, of a function an
+   import's `:only` or `:except` lists twice, and of one its `:only`
+   lists that the module does not export, in the order Elixir's fold
+   leaves them, the last first. Elixir warns of an import's options
+   whatever its `warn:` option says, which only the lexical tracker
+   heeds. A new case, tests/expander/cases/warnings-deprecated.ex, warns
+   each way but the unknown type, which the rejected program naming one
+   already does. All 17 programs with warnings now warn as Elixir does,
+   the 5 rejected ones included, and 372 of the 496 recorded modules
+   match. Seven mutants fail the check: each of the six warnings left
+   unemitted, and an import's options kept in their written order.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -464,14 +482,14 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 98 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 100. The comparison fails when Elixir words
+   expander gives 104 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 94. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
-   gives or Elixir does not. Of the 100:
+   gives or Elixir does not. Of the 94:
    - 49 need what the expander stops on: Kernel's macros, module
      attributes, `quote`, `super`, `with` and default arguments;
    - 24 are the type checker's;
-   - 8 are built by later stages of the expander, not landed yet;
+   - 2 are built by a later stage of the expander, not landed yet;
    - 19 are not built yet, among them Elixir's rejection of a local call
      that has neither a definition nor an import.
 

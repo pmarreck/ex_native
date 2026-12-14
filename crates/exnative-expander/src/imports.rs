@@ -16,6 +16,7 @@ use exnative_syntax::term::{Integer, Term};
 use crate::meta::{atom, list};
 use crate::quoted;
 use crate::state::{Env, Exports, Imports};
+use crate::warnings::{Reason, file_warn, file_warn_worded};
 use crate::{Expanded, file_error, worded};
 
 /// A module's functions and macros, as `__info__/1` gives them.
@@ -30,7 +31,7 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
     let except = match keyfind(opts, "except") {
         None => None,
         Some(value) => match keyword_list(value) {
-            Some(pairs) => Some(without_duplicates(pairs)),
+            Some(pairs) => Some(without_duplicates(pairs, "except", meta, &e)),
             None => {
                 let message = quoted::to_string(value).map(|value| {
                     format!(
@@ -68,16 +69,34 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
                 return file_error(meta, worded("only_and_except_given", message.to_owned()));
             }
             Some(pairs) => {
-                let only = without_duplicates(pairs);
+                let only = without_duplicates(pairs, "only", meta, &e);
                 let listed = |all: &[(String, usize)]| -> Vec<(String, usize)> {
                     only.iter()
                         .filter(|pair| all.contains(pair))
                         .cloned()
                         .collect()
                 };
+                let (functions, macros) = (listed(&info.functions), listed(&info.macros));
+                // `(Only -- Used1) -- Used2`: each listed function the
+                // module does not export, or a special form, which no
+                // import keeps.
+                for (name, arity) in &only {
+                    let pair = (name.clone(), *arity);
+                    if (functions.contains(&pair) || macros.contains(&pair))
+                        && !special_form(name, *arity)
+                    {
+                        continue;
+                    }
+                    let message = quoted::to_string(&Term::atom(module)).map(|module| {
+                        format!(
+                            "cannot import {module}.{name}/{arity} because it is undefined or private"
+                        )
+                    });
+                    file_warn_worded(meta, &e, Reason::InvalidImport, message);
+                }
                 (
-                    calculate_key(module, &e.functions, listed(&info.functions)),
-                    calculate_key(module, &e.macros, listed(&info.macros)),
+                    calculate_key(module, &e.functions, functions),
+                    calculate_key(module, &e.macros, macros),
                 )
             }
             None => {
@@ -136,14 +155,26 @@ pub(crate) fn keyword_list(value: &Term) -> Option<Vec<(String, usize)>> {
         .collect()
 }
 
-/// `ensure_no_duplicates/5`, without the warning it gives.
-fn without_duplicates(pairs: Vec<(String, usize)>) -> Vec<(String, usize)> {
+/// `ensure_no_duplicates/5`: the pairs of the option `kind` without
+/// repeats, each repeat warned of, last first, as Elixir's fold leaves them.
+fn without_duplicates(
+    pairs: Vec<(String, usize)>,
+    kind: &str,
+    meta: &Term,
+    e: &Env,
+) -> Vec<(String, usize)> {
     let mut seen = Vec::with_capacity(pairs.len());
     for pair in pairs {
-        if !seen.contains(&pair) {
+        if seen.contains(&pair) {
+            let (name, arity) = &pair;
+            let message =
+                format!("invalid :{kind} option for import, {name}/{arity} is duplicated");
+            file_warn(meta, e, Reason::DuplicatedImport, message);
+        } else {
             seen.push(pair);
         }
     }
+    seen.reverse();
     seen
 }
 

@@ -18,6 +18,7 @@ use crate::meta::{self, list, triple};
 use crate::quoted;
 use crate::rewrite;
 use crate::state::{Context, Env, ExState, Prematch};
+use crate::warnings::{Reason, file_warn};
 use crate::{Expanded, function_error, raise, unsupported, worded};
 
 /// What a segment's size must be: `optional`, `required`, or inferred
@@ -69,6 +70,14 @@ pub(super) fn expand_specs(
             other => list(other),
         };
         let Some((key, arg)) = validate_spec(name, args) else {
+            // A name written as a variable is called as a macro of no
+            // arguments, with a warning.
+            if args.is_none() {
+                let message = format!(
+                    "bitstring specifier \"{name}\" does not exist and is being expanded to \"{name}()\", please use parentheses to remove the ambiguity.\nYou may run \"mix format --migrate\" to fix this warning automatically."
+                );
+                file_warn(meta, &e, Reason::UnknownBittype, message);
+            }
             // A name no macro defines; one of Kernel's would expand.
             if kernel::contains(kernel::KERNEL_MACROS, name, args.map_or(0, <[Term]>::len)) {
                 return unsupported(format!("the bitstring type {name}, a macro"));
@@ -80,6 +89,12 @@ pub(super) fn expand_specs(
             )?;
             continue;
         };
+        if args.is_some_and(<[Term]>::is_empty) {
+            let message = format!(
+                "extra parentheses on a bitstring specifier \"{name}()\" have been deprecated. Please remove the parentheses: \"{name}\".\nYou may run \"mix format --migrate\" to fix this warning automatically."
+            );
+            file_warn(meta, &e, Reason::ParensBittype, message);
+        }
         let value = match arg {
             Some(arg) => {
                 let (value, next_s, next_e) = expand_spec_arg(arg, s, original, e)?;

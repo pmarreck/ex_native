@@ -130,9 +130,18 @@ fn capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Captured> {
             && items.is_empty()
             && let Some((Term::Atom(dot_name), _, dot_args)) = triple(dot)
             && dot_name == "."
-            && let Some([_, Term::Atom(_)]) = list(dot_args)
+            && let Some([module, Term::Atom(fun)]) = list(dot_args)
         {
             let args = args_from_arity(meta, arity)?;
+            // `handle_capture_possible_warning/6`.
+            if args.is_empty() && !meta::is_true(require_meta, "no_parens") {
+                let message = quoted::to_string(module).map(|module| {
+                    format!(
+                        "extra parentheses on a remote function capture &{module}.{fun}()/0 have been deprecated. Please remove the parentheses: &{module}.{fun}/0"
+                    )
+                });
+                file_warn_worded(meta, &e, Reason::ParensRemoteCapture, message);
+            }
             let call = Term::call(dot.clone(), require_meta.clone(), Term::list(args));
             return capture_require(&call, s, e, ArgsType::Arity);
         }

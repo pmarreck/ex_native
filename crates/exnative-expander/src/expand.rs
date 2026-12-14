@@ -325,6 +325,16 @@ pub(crate) fn expand_aliases(
 ) -> Expanded<Out> {
     match dispatch::expand_or_concat(meta, parts, &e)? {
         Alias::Module(module) => {
+            if let Some(name) = module
+                .strip_prefix("Elixir.")
+                .filter(|name| matches!(*name, "True" | "False" | "Nil"))
+            {
+                let message = format!(
+                    "reserved alias \"{name}\" expands to the atom :\"Elixir.{name}\". Perhaps you meant to write \"{}\" instead?",
+                    name.to_lowercase()
+                );
+                file_warn(meta, &e, Reason::CommonlyMistakenAlias, message);
+            }
             if report {
                 lexical::alias_reference(&module, &e);
             }
