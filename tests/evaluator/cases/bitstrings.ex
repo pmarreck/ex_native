@@ -1,5 +1,6 @@
 # Bitstrings: segments of every type built and matched, sizes and units,
-# signedness and endianness, bitstrings that do not fill their last byte,
+# signedness and endianness (little-endian fields of any size), 16-bit
+# floats, bitstrings that do not fill their last byte,
 # strings, binary generators, and what building raises.
 defmodule EvalCase.BitsBuild do
   def run do
@@ -110,6 +111,46 @@ defmodule EvalCase.BitsRaise do
     catch
       kind, reason -> {kind, reason}
     end
+  end
+
+  defp id(x), do: x
+end
+
+defmodule EvalCase.BitsLittleAndHalf do
+  def run do
+    built = [
+      <<id(0x123)::12-little>>,
+      <<id(0xABCDE)::20-little>>,
+      <<id(0x5)::3-little>>,
+      <<id(-1)::12-little>>,
+      <<id(0x1FF)::9-little>>,
+      <<id(1.5)::16-float>>,
+      <<id(1.5)::16-float-little>>,
+      <<id(65504.0)::16-float>>,
+      <<id(65519.0)::16-float>>,
+      <<id(65520.0)::16-float>>,
+      <<id(5.960464477539063e-8)::16-float>>,
+      <<id(8.940696716308594e-8)::16-float>>,
+      <<id(1.0e-7)::16-float>>,
+      <<id(0.1)::16-float>>,
+      <<id(-2.0)::16-float>>,
+      <<id(1)::16-float>>,
+      <<id(1.0 + 1 / 2048)::16-float>>,
+      <<id(1.0 + 3 / 2048)::16-float>>
+    ]
+
+    <<a::12-little, b::9-little-signed, c::3-little>> = id(<<0x23, 0x1::4, 0xFF, 0x1::1, 0x5::3>>)
+    <<h::16-float, s::16-float, l::16-float-little>> = id(<<0x3E00::16, 0x0001::16, 0x3E00::16-little>>)
+
+    halves =
+      for bits <- [0x7C00, 0xFC00, 0x7E00, 0x7BFF, 0x8001] do
+        case <<id(bits)::16>> do
+          <<x::16-float>> -> {:ok, x}
+          _ -> :nomatch
+        end
+      end
+
+    {built, {a, b, c}, {h, s, l}, halves}
   end
 
   defp id(x), do: x

@@ -620,7 +620,9 @@ its dependencies, which run Elixir at compile time.
    count, a read that does not use the attribute, a set again that keeps
    it used, an inline list kept in order, either warning dropped, the
    attributes set before any definition, and a library file parsed with
-   its tokens' metadata.
+   its tokens' metadata. Two more match once the evaluator runs
+   little-endian fields of any size, 16-bit floats, shifts and integer
+   powers, which the corpus's attribute values use: 400 of 534.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198

@@ -430,6 +430,7 @@ annotate=[
 	crates/exnative-eval/src/eval.rs = What each form of expanded code computes: blocks, matches, case, cond, fn, captures, calls
 	crates/exnative-eval/src/eval/tests.rs = Forms that need no expansion, evaluated from parsed source: short circuits, badarity, map generators
 	crates/exnative-eval/src/exceptions.rs = What rescue sees: which errors a clause naming an exception takes, and the exception Elixir normalizes each to
+	crates/exnative-eval/src/half.rs = 16-bit floats: built from the nearest one, ties to even, and read back exactly
 	crates/exnative-eval/src/handlers.rs = try: rescue before catch, else and its try_clause, after last
 	crates/exnative-eval/src/kernel.rs = Kernel's functions that expanded code calls by name: elem and put_elem
 	crates/exnative-eval/src/lib.rs = The evaluator's entry: the classes and reasons code raises, and why evaluation stops

@@ -67,9 +67,16 @@ kept as special forms.
   struct or a function does until `Enumerable`'s implementations come
   with the standard library.
 - Bitstrings are exact sequences of bits, a binary one whose length is
-  a whole number of bytes. 16-bit floats and little-endian integers
-  that are not a whole number of bytes stop the evaluator; a 32-bit
-  float past the largest one is built as infinity, as Erlang builds it.
+  a whole number of bytes. A little-endian integer of any size lays out
+  its least significant byte first and the bits above its last whole
+  byte last, as Erlang lays them out. A 16-bit float is IEEE 754's
+  binary16, built from the nearest one, ties to an even last bit; a
+  16-bit or 32-bit float past the largest one is built as infinity, as
+  Erlang builds it, and infinity and NaN match no float segment.
+- `:erlang.bsl/2` and `bsr/2` shift arithmetically, and `Kernel.**/2`
+  raises an integer to an exponent that is not negative exactly; other
+  powers go to `:math.pow/2`, the C library's, which stops the
+  evaluator, as do shifts and powers past 2^20 bits.
 - What it does not run yet stops it with a reason, as the expander's
   `unsupported` does, rather than with a guess.
 - The code around it answers the calls it does not run itself through a

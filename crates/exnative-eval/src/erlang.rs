@@ -92,6 +92,19 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
             },
             _ => badarith(),
         },
+        // Shifted arithmetically: a negative count shifts the other way, and
+        // a right shift rounds toward negative infinity.
+        ("bsl" | "bsr", [a, b]) => match (a.as_big(), b) {
+            (Some(value), Value::Int(count)) => {
+                let left = if function == "bsl" {
+                    *count
+                } else {
+                    count.saturating_neg()
+                };
+                shift(&value, left)
+            }
+            _ => badarith(),
+        },
         ("abs", [Value::Float(value)]) => Ok(Value::Float(value.abs())),
         ("float", [Value::Int(value)]) => Ok(Value::Float(*value as f64)),
         ("float", [Value::Big(value)]) => match value.to_f64() {
@@ -271,6 +284,35 @@ fn arithmetic(
 }
 
 /// A float with no fractional part, as an integer.
+/// The most bits a shift left may add, past which the evaluator stops
+/// rather than build a huge integer.
+const MAX_SHIFT: i64 = 1 << 20;
+
+/// `value` shifted `left` bits, right for a negative count: a right shift
+/// rounds toward negative infinity, as an arithmetic one does.
+fn shift(value: &Big, left: i64) -> Evaluated<Value> {
+    if left > MAX_SHIFT {
+        return unsupported("a shift left of more than 2^20 bits");
+    }
+    if left >= 0 {
+        return Ok(Value::integer(value.mul(&Big::power_of_two(left as usize))));
+    }
+    let right = left.unsigned_abs();
+    let (negative, magnitude) = value.to_le_bytes();
+    if right > magnitude.len() as u64 * 8 {
+        return Ok(Value::Int(if negative { -1 } else { 0 }));
+    }
+    let Some((quotient, remainder)) = value.div_rem(&Big::power_of_two(right as usize)) else {
+        return badarith();
+    };
+    let exact = remainder.compare(&Big::from_i64(0)) == Ordering::Equal;
+    Ok(Value::integer(if negative && !exact {
+        quotient.sub(&Big::from_i64(1))
+    } else {
+        quotient
+    }))
+}
+
 fn whole(value: f64) -> Evaluated<Value> {
     match Big::from_integral_f64(value) {
         Some(integer) => Ok(Value::integer(integer)),

@@ -1,4 +1,5 @@
 bitstrings.ex Elixir.EvalCase.BitsBuild
+bitstrings.ex Elixir.EvalCase.BitsLittleAndHalf
 bitstrings.ex Elixir.EvalCase.BitsMatch
 bitstrings.ex Elixir.EvalCase.BitsRaise
 calls-out.ex Elixir.EvalCase.Lists
@@ -29,6 +30,7 @@ integers.ex Elixir.EvalCase.BigArithmetic
 integers.ex Elixir.EvalCase.BigCompare
 integers.ex Elixir.EvalCase.BigConversions
 integers.ex Elixir.EvalCase.BigRaises
+integers.ex Elixir.EvalCase.BigShiftsAndPowers
 try.ex Elixir.EvalCase.Catch
 try.ex Elixir.EvalCase.HandlerOrder
 try.ex Elixir.EvalCase.NotHandled

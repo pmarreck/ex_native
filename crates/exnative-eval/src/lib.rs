@@ -19,6 +19,7 @@ mod comprehensions;
 pub mod erlang;
 mod eval;
 mod exceptions;
+mod half;
 mod handlers;
 mod kernel;
 mod lists;

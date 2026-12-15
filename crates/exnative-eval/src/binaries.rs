@@ -16,6 +16,7 @@ use crate::ast::{atom, list, triple, version};
 use crate::bigint::Big;
 use crate::bits::Bits;
 use crate::eval::Frame;
+use crate::half;
 use crate::value::{Bindings, Value};
 use crate::{Evaluated, error, unsupported};
 
@@ -149,19 +150,36 @@ fn encode_utf(kind: Kind, codepoint: &Value, little: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The bits of an integer segment: big-endian, or little-endian bytes.
+/// The bits of an integer segment: big-endian, or little-endian.
 fn integer_bits(value: &Big, size: usize, little: bool) -> Evaluated<Bits> {
     let mut bits = Bits::default();
     bits.push_integer(value, size);
-    if little {
-        if size % 8 != 0 {
-            return unsupported("a little-endian integer that is not a whole number of bytes");
-        }
-        let (mut bytes, len) = bits.into_parts();
-        bytes.reverse();
-        return Ok(Bits::from_parts(bytes, len));
+    Ok(if little { little_endian(&bits) } else { bits })
+}
+
+/// A little-endian integer's bits from its big-endian ones, as Erlang
+/// lays them out: the least significant byte first, then the next, and
+/// the bits above the last whole byte, fewer than eight, last.
+fn little_endian(big: &Bits) -> Bits {
+    let partial = big.len() % 8;
+    let mut little = Bits::default();
+    let mut end = big.len();
+    while end >= partial + 8 {
+        little.push_bits(&big.slice(end - 8, 8));
+        end -= 8;
     }
-    Ok(bits)
+    little.push_bits(&big.slice(0, partial));
+    little
+}
+
+/// A little-endian integer's big-endian bits: [`little_endian`] undone.
+fn big_endian(little: &Bits) -> Bits {
+    let whole = little.len() / 8;
+    let mut big = little.slice(whole * 8, little.len() % 8);
+    for byte in (0..whole).rev() {
+        big.push_bits(&little.slice(byte * 8, 8));
+    }
+    big
 }
 
 fn float_bits(value: f64, size: usize, little: bool) -> Evaluated<Option<Bits>> {
@@ -170,7 +188,7 @@ fn float_bits(value: f64, size: usize, little: bool) -> Evaluated<Option<Bits>> 
         // A value past the largest 32-bit float becomes infinity, as
         // Erlang builds it.
         32 => (value as f32).to_be_bytes().to_vec(),
-        16 => return unsupported("a 16-bit float"),
+        16 => half::to_bits(value).to_be_bytes().to_vec(),
         _ => return Ok(None),
     };
     if little {
@@ -284,14 +302,7 @@ impl Frame<'_> {
                     }
                     let mut taken = bits.slice(at, size);
                     if spec.little {
-                        if size % 8 != 0 {
-                            return unsupported(
-                                "a little-endian integer that is not a whole number of bytes",
-                            );
-                        }
-                        let (mut bytes, len) = taken.into_parts();
-                        bytes.reverse();
-                        taken = Bits::from_parts(bytes, len);
+                        taken = big_endian(&taken);
                     }
                     let integer = if spec.signed {
                         taken.read_signed(0, size)
@@ -315,7 +326,12 @@ impl Frame<'_> {
                     let float = match size {
                         64 => f64::from_be_bytes(bytes.try_into().unwrap_or_default()),
                         32 => f64::from(f32::from_be_bytes(bytes.try_into().unwrap_or_default())),
-                        16 => return unsupported("a 16-bit float"),
+                        16 => match half::from_bits(u16::from_be_bytes(
+                            bytes.try_into().unwrap_or_default(),
+                        )) {
+                            Some(value) => value,
+                            None => return Ok(None),
+                        },
                         _ => return Ok(None),
                     };
                     if !float.is_finite() {

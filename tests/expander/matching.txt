@@ -78,8 +78,10 @@ m2/math/size.ex Elixir.NativeMathSize
 m2/values/equality.ex Elixir.StructuralEquality
 m2/values/map-determinism.ex Elixir.NativeMapDeterminism
 m5/bit-slices.ex Elixir.NativeBitstringSlices
+m5/decoded-segments.ex Elixir.NativeDecodedSegments
 m5/graphemes.ex Elixir.NativeGraphemes
 m5/raw-bytes.ex Elixir.NativeRawBytes
+m5/wide-integers.ex Elixir.NativeWideBitIntegers
 stdlib/base64_malformed.exs Elixir.ExNative.Script.S5203B9005F4057412769ABE1860CEA1553693E081BCC4553D907F99D5F413B3F
 stdlib/base64_malformed.exs exnative_bif
 stdlib/calls/base.exs Elixir.StdlibCalls.Base
