@@ -4,6 +4,7 @@ bitstrings.ex Elixir.EvalCase.BitsMatch
 bitstrings.ex Elixir.EvalCase.BitsRaise
 booleans.ex Elixir.EvalCase.BadBool
 booleans.ex Elixir.EvalCase.BadBoolOr
+booleans.ex Elixir.EvalCase.Booleans
 booleans.ex Elixir.EvalCase.GuardFails
 calls-out.ex Elixir.EvalCase.Lists
 calls-out.ex Elixir.EvalCase.ListsWithFunctions

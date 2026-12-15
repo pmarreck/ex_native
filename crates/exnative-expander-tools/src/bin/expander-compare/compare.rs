@@ -1,6 +1,6 @@
 //! Comparing an expansion with a recording: the canonical clause order the
-//! oracle writes (tests/expander/oracle.exs), maps in Erlang's term order,
-//! and the first difference.
+//! oracle writes (tests/expander/oracle.exs) and maps in Erlang's term
+//! order; the first difference is difference.rs's.
 
 use std::cmp::Ordering;
 
@@ -99,78 +99,6 @@ pub fn normalize(term: Term) -> Term {
             Term::Map(entries)
         }
         other => other,
-    }
-}
-
-/// The path to the first differing subterm and both subterms there, or
-/// `None` when the terms are equal, as `exnative_syntax::diff` finds it but
-/// descending into maps of the same keys, `.key` naming each value. Floats
-/// compare by their bits.
-pub fn difference(expected: &Term, actual: &Term) -> Option<(String, Term, Term)> {
-    let mut path = String::new();
-    walk(expected, actual, &mut path)
-}
-
-fn walk(expected: &Term, actual: &Term, path: &mut String) -> Option<(String, Term, Term)> {
-    let here = |path: &str| {
-        let at = if path.is_empty() {
-            "root".to_owned()
-        } else {
-            path.to_owned()
-        };
-        Some((at, expected.clone(), actual.clone()))
-    };
-    let descend = |path: &mut String, step: String, left: &Term, right: &Term| {
-        let length = path.len();
-        path.push_str(&step);
-        let found = walk(left, right, path);
-        path.truncate(length);
-        found
-    };
-    match (expected, actual) {
-        (Term::Tuple(left), Term::Tuple(right)) if left.len() == right.len() => left
-            .iter()
-            .zip(right)
-            .enumerate()
-            .find_map(|(index, (l, r))| descend(path, format!("[{index}]"), l, r)),
-        (
-            Term::List {
-                items: left,
-                tail: left_tail,
-            },
-            Term::List {
-                items: right,
-                tail: right_tail,
-            },
-        ) if left.len() == right.len() => {
-            let found = left
-                .iter()
-                .zip(right)
-                .enumerate()
-                .find_map(|(index, (l, r))| descend(path, format!("[{index}]"), l, r));
-            match (found, left_tail, right_tail) {
-                (Some(found), _, _) => Some(found),
-                (None, None, None) => None,
-                (None, Some(l), Some(r)) => descend(path, ".tail".into(), l, r),
-                _ => here(path),
-            }
-        }
-        (Term::Map(left), Term::Map(right))
-            if left.len() == right.len()
-                && left.iter().zip(right).all(|((a, _), (b, _))| a == b) =>
-        {
-            left.iter().zip(right).find_map(|((key, l), (_, r))| {
-                let name = match key {
-                    Term::Atom(name) => name.clone(),
-                    other => exnative_syntax::diff::elixir_like(other),
-                };
-                descend(path, format!(".{name}"), l, r)
-            })
-        }
-        (Term::Float(left), Term::Float(right)) if left.to_bits() == right.to_bits() => None,
-        (Term::Float(_), _) | (_, Term::Float(_)) => here(path),
-        _ if expected == actual => None,
-        _ => here(path),
     }
 }
 

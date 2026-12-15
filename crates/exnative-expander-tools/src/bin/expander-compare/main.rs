@@ -64,6 +64,7 @@
 //! holds it, and every file has a recording (stdlib.rs).
 
 mod compare;
+mod difference;
 mod inventory;
 mod modules;
 mod rejects;

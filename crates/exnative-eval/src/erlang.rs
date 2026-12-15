@@ -14,6 +14,23 @@ fn badarg<T>() -> Evaluated<T> {
     error(Value::atom("badarg"))
 }
 
+/// `binary_to_atom(bytes, encoding)`: the atom whose name the bytes are,
+/// as UTF-8 or Latin-1, of at most 255 characters.
+fn binary_to_atom(bytes: &[u8], encoding: &str) -> Evaluated<Value> {
+    let name: String = match encoding {
+        "utf8" | "unicode" => match std::str::from_utf8(bytes) {
+            Ok(name) => name.to_owned(),
+            Err(_) => return badarg(),
+        },
+        "latin1" => bytes.iter().map(|&byte| char::from(byte)).collect(),
+        _ => return badarg(),
+    };
+    if name.chars().count() > 255 {
+        return error(Value::atom("system_limit"));
+    }
+    Ok(Value::atom(&name))
+}
+
 fn badarith<T>() -> Evaluated<T> {
     error(Value::atom("badarith"))
 }
@@ -234,6 +251,15 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
             _ => badarg(),
         },
         ("atom_to_binary", [Value::Atom(name)]) => Ok(Value::Binary(name.as_bytes().to_vec())),
+        ("binary_to_atom", [Value::Binary(bytes), Value::Atom(encoding)]) => {
+            binary_to_atom(bytes, encoding)
+        }
+        ("binary_to_list", [Value::Binary(bytes)]) => Ok(Value::list(
+            bytes
+                .iter()
+                .map(|&byte| Value::Int(i64::from(byte)))
+                .collect(),
+        )),
         ("integer_to_binary", [Value::Int(value)]) => {
             Ok(Value::Binary(value.to_string().into_bytes()))
         }
@@ -242,7 +268,8 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
         }
         (
             "hd" | "tl" | "element" | "setelement" | "append_element" | "tuple_to_list"
-            | "tuple_size" | "byte_size" | "bit_size" | "atom_to_binary" | "integer_to_binary",
+            | "tuple_size" | "byte_size" | "bit_size" | "atom_to_binary" | "integer_to_binary"
+            | "binary_to_atom" | "binary_to_list",
             _,
         ) => badarg(),
         _ => unsupported(format!(

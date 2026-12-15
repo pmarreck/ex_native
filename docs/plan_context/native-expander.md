@@ -705,6 +705,23 @@ its dependencies, which run Elixir at compile time.
    one-element list as an `or`, `unless` as `if`, the boolean rewrite
    skipped or blind to comparisons, and a guard's context not given to
    `__CALLER__` fail the check.
+   The Kernel then took `~c`, `~s` and `~w` of text without
+   interpolation or escapes, as literals, `raise` of a string, a
+   concatenation, a module or a variable (through
+   `Kernel.Utils.raise/1`), `raise` of a module with its attributes,
+   `is_struct/1` in a guard and in a body, `put_in/2` and `update_in/2`
+   over map fields (by `Map.update!`) and over Access keys (the second
+   element of `get_and_update`, a field there by `Map.get_and_update!`),
+   and, under the allowance for counter values below, `..` over any
+   operand but a module attribute, whose value Elixir's `..` reads to
+   make a struct: 486 of the 549 recorded modules match. Controls: `~w`'s words left joined, `~c`'s
+   text read as Latin-1, `~s` as a charlist, `raise/2` with `raise/1`'s
+   error info, a variable raised as a `RuntimeError`, a string raised
+   without error info, `is_struct`'s guard calls without the imports
+   Kernel quoted them with, its body's case marked `optimize_boolean`,
+   `update_in` over fields by a wrapped function, `put_in` over Access
+   keys without `nil`, a field among Access keys by Access, and the
+   second element not taken fail the check.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -764,6 +781,22 @@ parsing.
   in `tests/expander/oracle.exs`, with `canonical-controls.exs`), for
   `Postgrex.ErrorCode.name_to_code/1`. The parser stays held to identical
   trees (the owner decision of 2026-12-06): its oracle does not vary.
+- **The allowance for counter values (2026-12-15).** Told that matching
+  Elixir's trees exactly made ExNative's Kernel call macros exactly as
+  often and in the order Elixir's does, since each expansion takes the
+  module's next counter, the owner directed: "Allowance for counter
+  values. This also allows our implementation to (hopefully, possibly,
+  productively) diverge." A counter, `counter: {Module, n}` in a node's
+  metadata, only tells the names a macro brings apart from others:
+  Elixir compares counters for equality, never for order. The comparison
+  (`expander-compare/difference.rs`) therefore accepts the expander's
+  counters where they rename Elixir's one to one within a module's
+  payload, of the same module, and nowhere but in metadata. Controls:
+  counters compared exactly fail `tests/expander/cases/kernel-counters.ex`
+  and a corpus module, and the tool's unit tests fail when two of
+  Elixir's counters may become one of ours, one may become two, or one
+  may change module. Elixir's other bookkeeping, such as a `generated`
+  key it writes twice, is still compared as it is.
 
 ## Questions for the owner, answered 2026-12-13
 

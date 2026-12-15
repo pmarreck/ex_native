@@ -201,6 +201,103 @@ defmodule Kernel do
   # them as one binary.
   defmacro left <> right, do: {:<<>>, [], [segment(left) | segments(right)]}
 
+  # Structs.
+
+  # `is_struct(term)`: whether the term is a map whose `__struct__` key
+  # holds an atom; in a guard, of the calls guards allow, two of them as
+  # Kernel's imports quoted them.
+  defmacro is_struct(term) do
+    case context(__CALLER__) do
+      :guard ->
+        imported = [context: Kernel, imports: [{1, Kernel}]]
+        map = {:is_map, imported, [term]}
+        has_key = {{:., [], [:erlang, :is_map_key]}, [], [:__struct__, term]}
+        name = {{:., [], [:erlang, :map_get]}, [], [:__struct__, term]}
+        {:and, [], [{:and, [], [map, has_key]}, {:is_atom, imported, [name]}]}
+
+      nil ->
+        struct = {:%, [], [anything(), {:%{}, [], []}]}
+        {:case, [], [term, [do: [clause(struct, true), clause(anything(), false)]]]}
+
+      other ->
+        unverified({:is_struct, other})
+    end
+  end
+
+  # Paths: `data[key]...` by Access, or `data.field...` of maps.
+
+  # A path's data and its keys, outermost first, each `{:access, key}`
+  # or `{:field, name}`.
+  defp unnest({{:., _, [Access, :get]}, _, [data, key]}, keys) do
+    unnest(data, [{:access, key} | keys])
+  end
+
+  defp unnest({{:., _, [data, name]}, meta, []} = path, keys) when :erlang.is_atom(name) do
+    case :lists.keyfind(:no_parens, 1, meta) do
+      {:no_parens, true} -> unnest(data, [{:field, name} | keys])
+      false -> {path, keys}
+    end
+  end
+
+  defp unnest(data, keys), do: {data, keys}
+
+  # The kind every key of a path shares, or `:mixed`.
+  defp kind_of([{kind, _} | rest]) do
+    case :lists.all(fn {each, _} -> :erlang."=:="(each, kind) end, rest) do
+      true -> kind
+      false -> :mixed
+    end
+  end
+
+  defp kind_of([]), do: :none
+
+  defp remote(module, function, args), do: {{:., [], [module, function]}, [], args}
+
+  defp fun(param, body), do: {:fn, [], [{:->, [], [[param], body]}]}
+
+  # A key's call: `Map.update!` of a field, or, getting and updating,
+  # `Access.get_and_update` of a key or `Map.get_and_update!` of a field.
+  defp call(:update, {:field, name}, data, fun), do: remote(Map, :update!, [data, name, fun])
+  defp call(:get_and_update, {:access, key}, data, fun), do: remote(Access, :get_and_update, [data, key, fun])
+  defp call(:get_and_update, {:field, name}, data, fun), do: remote(Map, :get_and_update!, [data, name, fun])
+
+  # The calls down the keys, each with `fn x -> ... end` of the next,
+  # and `leaf` at the last one.
+  defp nested(how, data, [key], leaf), do: call(how, key, data, leaf)
+
+  defp nested(how, data, [key | rest], leaf) do
+    x = {:x, [], Kernel}
+    call(how, key, data, fun(x, nested(how, x, rest, leaf)))
+  end
+
+  # The second element of what getting and updating gives.
+  defp updated(data, keys, leaf), do: remote(:erlang, :element, [2, nested(:get_and_update, data, keys, leaf)])
+
+  # `put_in(path, value)`: the data with the value at the path.
+  defmacro put_in(path, value) do
+    {data, keys} = unnest(path, [])
+
+    case kind_of(keys) do
+      :field -> nested(:update, data, keys, fun(anything(), value))
+      :access -> updated(data, keys, fun(anything(), {nil, value}))
+      :mixed -> updated(data, keys, fun(anything(), {nil, value}))
+      :none -> unverified({:put_in, :none})
+    end
+  end
+
+  # `update_in(path, fun)`: the data with the value at the path updated
+  # by the function.
+  defmacro update_in(path, function) do
+    {data, keys} = unnest(path, [])
+    x = {:x, [], Kernel}
+
+    case kind_of(keys) do
+      :field -> nested(:update, data, keys, function)
+      :access -> updated(data, keys, fun(x, {nil, {{:., [], [function]}, [], [x]}}))
+      other -> unverified({:update_in, other})
+    end
+  end
+
   # Membership.
 
   # `left in right`: whether `left` is an element of `right`, a list or
@@ -257,15 +354,17 @@ defmodule Kernel do
     :lists.all(fn value -> :erlang.is_integer(integer(value)) end, values)
   end
 
-  # Operands `Range.new` takes as they are: integers and variables.
-  # Elixir's `..` expands any other operand before it runs, so a macro
-  # there takes the module's counter before `..` does, which needs the
-  # expander to answer `Macro.expand/2` as a macro runs.
+  # Operands `Range.new` takes as they are. Elixir's `..` expands each
+  # operand first, so one that expands to an integer makes a struct: a
+  # module attribute's value, which stops here until the expander answers
+  # `Macro.expand/2` as a macro runs. A macro there also takes the
+  # module's counter before `..` does, which the comparison's allowance
+  # for counter values accepts.
   defp plain?(values) do
     :lists.all(
       fn
-        {name, _, context} when :erlang.is_atom(name) and :erlang.is_atom(context) -> true
-        value -> :erlang.is_integer(integer(value))
+        {:@, _, _} -> false
+        _ -> true
       end,
       values
     )
@@ -294,5 +393,87 @@ defmodule Kernel do
       {nil, false} -> new_range([first, last, step])
       other -> unverified({:"..//", other})
     end
+  end
+
+  # Errors.
+
+  # `Module.exception(argument)`.
+  defp exception(module, argument), do: {{:., [], [module, :exception]}, [], [argument]}
+
+  # `:erlang.error(exception, :none, error_info: %{module: Exception})`.
+  defp raises(exception) do
+    error_info = [error_info: {:%{}, [], [module: Exception]}]
+    {{:., [], [:erlang, :error]}, [], [exception, :none, error_info]}
+  end
+
+  # `raise message`, a RuntimeError of a string, or `raise Module`, or
+  # `raise exception` of a variable, which Kernel.Utils makes one of.
+  defmacro raise(message) do
+    case {context(__CALLER__), message} do
+      {nil, text} when :erlang.is_binary(text) -> raises(exception(RuntimeError, text))
+      {nil, {:<<>>, _, _}} -> raises(exception(RuntimeError, message))
+      {nil, {:<>, _, [_, _]}} -> raises(exception(RuntimeError, message))
+      {nil, {:__aliases__, _, _}} -> raises(exception(message, []))
+      {nil, {name, _, context}} when :erlang.is_atom(name) and :erlang.is_atom(context) ->
+        raises({{:., [], [Kernel.Utils, :raise]}, [], [message]})
+      other -> unverified({:raise, other})
+    end
+  end
+
+  # `raise Module, attributes`: the module's exception of them.
+  defmacro raise(module, attributes) do
+    case context(__CALLER__) do
+      nil -> {{:., [], [:erlang, :error]}, [], [exception(module, attributes)]}
+      other -> unverified({:raise, other})
+    end
+  end
+
+  # Sigils, of text without interpolation or escapes: their value as a
+  # literal. Text with either needs Elixir's unescaping as the macro
+  # runs, which no case has compared yet.
+
+  # The code points of UTF-8 text, which holds no backslash.
+  defp codepoints(<<>>), do: []
+  defp codepoints(<<?\\, _::binary>>), do: unverified({:sigil, :escape})
+  defp codepoints(<<point::utf8, rest::binary>>), do: [point | codepoints(rest)]
+
+  # The words of ASCII text, split at its whitespace.
+  defp words(text), do: words(text, <<>>, [])
+  defp words(<<>>, <<>>, acc), do: :lists.reverse(acc)
+  defp words(<<>>, word, acc), do: :lists.reverse([word | acc])
+
+  defp words(<<char, rest::binary>>, word, acc) do
+    case {:lists.member(char, [?\s, ?\t, ?\n, ?\r, ?\f, ?\v]), word} do
+      {true, <<>>} -> words(rest, <<>>, acc)
+      {true, _} -> words(rest, <<>>, [word | acc])
+      {false, _} when :erlang."=:="(char, ?\\) -> unverified({:sigil, :escape})
+      {false, _} when :erlang.>(char, 127) -> unverified({:sigil, :non_ascii})
+      {false, _} -> words(rest, <<word::binary, char>>, acc)
+    end
+  end
+
+  # A word as the modifier asks: a string, an atom or a charlist.
+  defp word(word, []), do: word
+  defp word(word, [?s]), do: word
+  defp word(word, [?a]), do: :erlang.binary_to_atom(word, :utf8)
+  defp word(word, [?c]), do: codepoints(word)
+
+  # The text itself, which holds no backslash.
+  defp plain(text) do
+    case :lists.member(?\\, :erlang.binary_to_list(text)) do
+      true -> unverified({:sigil, :escape})
+      false -> text
+    end
+  end
+
+  # `~s(text)`: the text, a string.
+  defmacro sigil_s({:<<>>, _, [text]}, []) when :erlang.is_binary(text), do: plain(text)
+
+  # `~c"text"`: the text's code points, a charlist.
+  defmacro sigil_c({:<<>>, _, [text]}, []) when :erlang.is_binary(text), do: codepoints(text)
+
+  # `~w(words)`: the text's words, as strings, atoms or charlists.
+  defmacro sigil_w({:<<>>, _, [text]}, modifiers) when :erlang.is_binary(text) do
+    :lists.map(fn each -> word(each, modifiers) end, words(text))
   end
 end

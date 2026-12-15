@@ -425,7 +425,7 @@ mod tests {
             dispatch_import(&meta, "if", 2, &env()),
             Ok(Import::Defined { receiver, .. }) if receiver == "Elixir.Kernel"
         ));
-        assert!(dispatch_import(&meta, "sigil_c", 2, &env()).is_err());
+        assert!(dispatch_import(&meta, "sigil_r", 2, &env()).is_err());
     }
 
     #[test]

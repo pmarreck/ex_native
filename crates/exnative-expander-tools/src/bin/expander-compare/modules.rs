@@ -12,7 +12,8 @@ use exnative_syntax::diff::elixir_like;
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
 use exnative_syntax::term::Term;
 
-use crate::compare::{canonical, difference, normalize};
+use crate::compare::{canonical, normalize};
+use crate::difference::difference;
 use crate::{Args, Tally, warned};
 
 /// How the frontend compiles a source.
