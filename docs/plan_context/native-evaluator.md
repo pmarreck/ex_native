@@ -108,7 +108,9 @@ until `Kernel` lands, and its modules wait until then.
 3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively
    (done: on the arguments they take, a map gone through only where
    Erlang keeps term order), and ExNative's own standard library,
-   interpreted from its expanded source.
+   interpreted from its expanded source, which follows steps 4 and 5:
+   none of its modules expands yet, since its files open with top-level
+   code and use module attributes and `Kernel`'s macros.
 4. **Module bodies.** Attributes and top-level code, with the module
    being defined (`Module`'s functions on it).
 5. **Macros.** `quote` and `unquote`, and a `defmacro` run when the

@@ -584,6 +584,16 @@ its dependencies, which run Elixir at compile time.
    and all 127 rejected programs are rejected as Elixir rejects them.
    Two mutants fail the check: no warning, and the comparison keeping a
    module's last definition alone.
+   The comparison takes ExNative's own standard library too
+   (`--stdlib-source`, `expander-compare/stdlib.rs`), whose 25 modules
+   the oracle records with the file each compiles from: each file expands
+   as the frontend compiles it, without a script's wrapper and with no
+   warning, and every file of `frontend/stdlib` must have a recording.
+   None matches yet: 15 files open with a top-level `Code.require_file`
+   of the frontend's own conditionals, and the rest stop on module
+   attributes, `defstruct`, `defimpl` and `Kernel`'s macros, which the
+   evaluator's module bodies and macros must come first for
+   (native-evaluator.md, steps 4 and 5).
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198

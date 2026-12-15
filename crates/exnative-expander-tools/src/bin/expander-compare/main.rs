@@ -58,10 +58,16 @@
 //! --rejecting and --expander-source, every error and warning Elixir's
 //! expansion words must be one the expander gives or have an --unbuilt
 //! line saying why not (inventory.rs).
+//!
+//! With --stdlib-source, ExNative's own standard library (frontend/stdlib),
+//! each of its modules expands from its file as recordings/stdlib.etf
+//! holds it, and every file has a recording (stdlib.rs).
 
 mod compare;
 mod inventory;
+mod modules;
 mod rejects;
+mod stdlib;
 mod tables;
 mod warned;
 
@@ -69,14 +75,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use exnative_expander::{Expansion, Stop, expand_file, kernel, scripts};
+use exnative_expander::kernel;
 use exnative_expander_tools::lists;
-use exnative_syntax::diff::elixir_like;
 use exnative_syntax::etf;
-use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
 use exnative_syntax::term::Term;
 
-use compare::{canonical, difference, normalize};
+use compare::normalize;
+use modules::{Kind, compare_source};
 
 struct Args {
     recordings: PathBuf,
@@ -98,6 +103,7 @@ struct Args {
     write_warned: Option<PathBuf>,
     elixir_source: Option<PathBuf>,
     unbuilt: Option<PathBuf>,
+    stdlib_source: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -110,7 +116,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut worded, mut write_worded, mut list_unworded) = (None, None, false);
     let (mut expander_source, mut uncovered) = (None, None);
     let (mut warned, mut write_warned) = (None, None);
-    let (mut elixir_source, mut unbuilt) = (None, None);
+    let (mut elixir_source, mut unbuilt, mut stdlib_source) = (None, None, None);
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -137,6 +143,7 @@ fn parse_args() -> Result<Args, String> {
             "--write-warned" => write_warned = Some(value()?),
             "--elixir-source" => elixir_source = Some(value()?),
             "--unbuilt" => unbuilt = Some(value()?),
+            "--stdlib-source" => stdlib_source = Some(value()?),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -160,6 +167,7 @@ fn parse_args() -> Result<Args, String> {
         write_warned,
         elixir_source,
         unbuilt,
+        stdlib_source,
     })
 }
 
@@ -215,6 +223,9 @@ fn main() -> ExitCode {
     let programs: Vec<&str> = list.lines().filter(|line| !line.is_empty()).collect();
     for program in &programs {
         compare_program(&args, program, &mut tally);
+    }
+    if let Some(source) = &args.stdlib_source {
+        stdlib::compare(&args, source, &mut tally);
     }
     tally.matching.sort();
     tally.failures += lists::check(
@@ -296,23 +307,6 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
             return;
         }
     };
-    // A module the program defines again is recorded once for each
-    // definition, ordered by their payloads: it counts once, and matches
-    // when the expander's definitions of it are the recorded ones.
-    let mut theirs: BTreeMap<&str, Vec<&Term>> = BTreeMap::new();
-    for (module, payload) in &recorded {
-        theirs.entry(module.as_str()).or_default().push(payload);
-    }
-    tally.modules += theirs.len();
-    let unsupported_all = |reason: String, tally: &mut Tally| {
-        for module in theirs.keys() {
-            tally
-                .unsupported
-                .entry(reason.clone())
-                .or_default()
-                .push(format!("{program} {module}"));
-        }
-    };
     let source = match std::fs::read_to_string(args.tests.join(program)) {
         Ok(source) => source,
         Err(error) => {
@@ -321,137 +315,7 @@ fn compare_program(args: &Args, program: &str, tally: &mut Tally) {
             return;
         }
     };
-    let options = Options {
-        columns: true,
-        token_metadata: true,
-    };
-    let quoted = match string_to_quoted(&source, program, options) {
-        Ok(quoted) => quoted,
-        Err(ParseError::Unsupported(reason)) => {
-            return unsupported_all(format!("the parser: {reason}"), tally);
-        }
-        Err(ParseError::Syntax(error)) => {
-            println!("FAILED {program}: the parser rejects a program Elixir compiled: {error:?}");
-            tally.failures += 1;
-            return;
-        }
-    };
-    if program.ends_with(".exn") {
-        return unsupported_all(
-            "a .exn program, whose entry annotations the frontend edits".into(),
-            tally,
-        );
-    }
-    let compilation = match scripts::split_script_entry(&quoted, program) {
-        Ok((compilation, _entry)) => compilation,
-        Err(Stop::Unsupported(reason)) => return unsupported_all(reason, tally),
-        Err(stop) => {
-            println!("FAILED {program}: the script's wrapping stopped: {stop:?}");
-            tally.failures += 1;
-            return;
-        }
-    };
-    let (expanded, warnings) = match expand_file(&compilation, program) {
-        Ok(Expansion::Modules { modules, warnings }) => (modules, warnings),
-        Ok(Expansion::Rejected(rejection)) => {
-            println!(
-                "FAILED {program}: the expander rejects a program Elixir compiled: {rejection:?}"
-            );
-            tally.failures += 1;
-            return;
-        }
-        Err(Stop::Unsupported(reason)) => return unsupported_all(reason, tally),
-        Err(stop) => {
-            println!("FAILED {program}: the expansion stopped outside a module: {stop:?}");
-            tally.failures += 1;
-            return;
-        }
-    };
-    let matched_before = tally.matching.len();
-    let mut ours: BTreeMap<String, Vec<Result<Term, Stop>>> = BTreeMap::new();
-    for module in expanded {
-        ours.entry(module.name).or_default().push(module.payload);
-    }
-    for (module, payloads) in &theirs {
-        let label = format!("{program} {module}");
-        let Some(definitions) = ours.remove(*module) else {
-            println!("FAILED {label}: recorded, but the expander defines no such module");
-            tally.failures += 1;
-            continue;
-        };
-        if definitions.len() != payloads.len() {
-            println!(
-                "FAILED {label}: Elixir defines it {} times, the expander {}",
-                payloads.len(),
-                definitions.len()
-            );
-            tally.failures += 1;
-            continue;
-        }
-        let mut expanded = Vec::with_capacity(definitions.len());
-        let mut stopped = None;
-        for definition in definitions {
-            match definition {
-                Ok(payload) => expanded.push(normalize(canonical(payload))),
-                Err(stop) => stopped = stopped.or(Some(stop)),
-            }
-        }
-        match stopped {
-            Some(Stop::Unsupported(reason)) => {
-                tally.unsupported.entry(reason).or_default().push(label);
-                continue;
-            }
-            Some(stop) => {
-                println!("FAILED {label}: the expander stopped: {stop:?}");
-                tally.failures += 1;
-                continue;
-            }
-            None => {}
-        }
-        // Each recorded definition pairs with an equal one of the
-        // expander's; the first that has none is shown against the first
-        // left.
-        let mut differs = None;
-        for payload in payloads {
-            match expanded
-                .iter()
-                .position(|ours| difference(payload, ours).is_none())
-            {
-                Some(at) => {
-                    expanded.remove(at);
-                }
-                None => {
-                    differs = difference(payload, &expanded[0]);
-                    break;
-                }
-            }
-        }
-        match differs {
-            None => tally.matching.push(label),
-            Some((path, expected, actual)) => {
-                println!(
-                    "FAILED {label}: differs at {path}: Elixir {}, ours {}",
-                    elixir_like(&expected),
-                    elixir_like(&actual)
-                );
-                tally.failures += 1;
-            }
-        }
-    }
-    for module in ours.keys() {
-        println!("FAILED {program} {module}: the expander defines a module Elixir did not record");
-        tally.failures += 1;
-    }
-    let matched = tally.matching.len() - matched_before;
-    if ours.is_empty() && matched == theirs.len() && args.warned.is_some() {
-        warned::compare(
-            &args.recordings,
-            "programs",
-            program,
-            &warnings,
-            &mut tally.warnings,
-        );
-    }
+    compare_source(args, program, &source, &recorded, Kind::Program, tally);
 }
 
 /// The warnings of the programs the expander expands whole, their exact

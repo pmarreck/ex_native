@@ -8761,7 +8761,8 @@
       # Elixir does, are those Elixir's expansion emitted, where the
       # expander emits their reason, and the programs it
       # warns for as Elixir does are exactly those tests/expander/warned.txt
-      # lists.
+      # lists. ExNative's own standard library (frontend/stdlib) expands from
+      # its files as the oracle recorded it, every file with a recording.
       expanderComparison = pkgs.runCommand "exnative-expander-comparison" {
         nativeBuildInputs = [ expanderTools elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8790,7 +8791,8 @@
           --elixir-source ${elixir.src} \
           --unbuilt ${./tests/expander/unbuilt-diagnostics.txt} \
           --worded ${./tests/expander/worded.txt} \
-          --warned ${./tests/expander/warned.txt} | tee "$out"
+          --warned ${./tests/expander/warned.txt} \
+          --stdlib-source ${./frontend/stdlib} | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
       # The evaluator's oracle (docs/plan_context/native-evaluator.md): what
