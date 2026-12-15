@@ -233,7 +233,7 @@ fn argument_message(origin: Option<&Origin>) -> Evaluated<String> {
 fn wrong_arguments(function: &str, args: &[Value]) -> Option<Vec<(usize, &'static str)>> {
     let not = |position, why, holds: bool| (!holds).then_some((position, why));
     let tuple = |value: &Value| matches!(value, Value::Tuple(_));
-    let number = |value: &Value| matches!(value, Value::Int(_) | Value::Float(_));
+    let number = |value: &Value| matches!(value, Value::Int(_) | Value::Big(_) | Value::Float(_));
     let proper = |value: &Value| matches!(value, Value::List { tail: None, .. });
     let first = |why, holds| not(1, why, holds).into_iter().collect();
     Some(match (function, args) {
@@ -241,8 +241,12 @@ fn wrong_arguments(function: &str, args: &[Value]) -> Option<Vec<(usize, &'stati
         | ("setelement", [index, Value::Tuple(items), _]) => match index {
             Value::Int(index) if *index >= 1 && (*index as usize) <= items.len() => Vec::new(),
             Value::Int(_) => vec![(1, "out of range")],
+            // Erlang's description of an integer past 64 bits here is
+            // not one the evaluator has seen.
+            Value::Big(_) => return None,
             _ => vec![(1, "not an integer")],
         },
+        ("element", [Value::Big(_), _]) | ("setelement", [Value::Big(_), _, _]) => return None,
         ("element", [index, _]) | ("setelement", [index, _, _]) => {
             let mut wrong = Vec::new();
             wrong.extend(not(1, "not an integer", matches!(index, Value::Int(_))));
@@ -263,6 +267,7 @@ fn wrong_arguments(function: &str, args: &[Value]) -> Option<Vec<(usize, &'stati
             first("not a number", number(value))
         }
         ("is_function", [_, Value::Int(_)]) => vec![(2, "out of range")],
+        ("is_function", [_, Value::Big(_)]) => return None,
         ("is_function", [_, _]) => vec![(2, "not an integer")],
         ("++" | "--" | "not" | "and" | "or" | "xor" | "error", _) => Vec::new(),
         _ => return None,

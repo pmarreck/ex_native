@@ -47,8 +47,8 @@ kept as special forms.
   `case` that raises `{badbool, and, value}` itself), and
   Erlang's error reasons (`badmatch`, `case_clause`, `function_clause`,
   `badarith`, `badarg`, `badarity`, `badfun`), turned into Elixir's
-  exceptions where Elixir would rescue them. Integers are 64-bit for
-  now: one beyond stops the evaluator, as below.
+  exceptions where Elixir would rescue them. Integers are of any size,
+  and compare with floats exactly, as Erlang compares them.
 - `rescue` binds the exception Elixir normalizes an error to, with the
   fields Elixir fills from the top of the stacktrace: the module,
   function and arity of a `function_clause` or `undef`, the map of a
@@ -98,8 +98,8 @@ until `Kernel` lands, and its modules wait until then.
    functions call, `throw`, `exit` and `:erlang.error` among them. The
    crate, the oracle and `evaluatorComparison` land with it.
 2. **Control and data.** `try` with `rescue`, `catch`, `else` and
-   `after`, and `for` comprehensions (done), bitstrings in values,
-   patterns and generators, and integers of any size.
+   `after`, `for` comprehensions and integers of any size (done), and
+   bitstrings in values, patterns and generators.
 3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively,
    and ExNative's own standard library, interpreted from its expanded
    source.

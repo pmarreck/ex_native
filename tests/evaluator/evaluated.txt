@@ -18,6 +18,10 @@ errors.ex Elixir.EvalCase.Exit
 errors.ex Elixir.EvalCase.FunctionClause
 errors.ex Elixir.EvalCase.Throw
 functions.ex Elixir.EvalCase.Functions
+integers.ex Elixir.EvalCase.BigArithmetic
+integers.ex Elixir.EvalCase.BigCompare
+integers.ex Elixir.EvalCase.BigConversions
+integers.ex Elixir.EvalCase.BigRaises
 try.ex Elixir.EvalCase.Catch
 try.ex Elixir.EvalCase.HandlerOrder
 try.ex Elixir.EvalCase.NotHandled

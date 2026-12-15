@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod ast;
+pub mod bigint;
 mod comprehensions;
 pub mod erlang;
 mod eval;

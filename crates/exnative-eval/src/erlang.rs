@@ -5,6 +5,7 @@
 
 use std::cmp::Ordering;
 
+use crate::bigint::Big;
 use crate::order::{compare, equal, exactly_equal};
 use crate::value::{Value, cons, get};
 use crate::{Class, Evaluated, Origin, Stop, error, unsupported};
@@ -17,14 +18,6 @@ fn badarith<T>() -> Evaluated<T> {
     error(Value::atom("badarith"))
 }
 
-/// An integer result, which the evaluator keeps within 64 bits for now.
-fn int(result: Option<i64>) -> Evaluated<Value> {
-    match result {
-        Some(value) => Ok(Value::Int(value)),
-        None => unsupported("an integer beyond 64 bits"),
-    }
-}
-
 /// A float result: Erlang raises for one that is not finite.
 fn float(result: f64) -> Evaluated<Value> {
     if result.is_finite() {
@@ -34,9 +27,12 @@ fn float(result: f64) -> Evaluated<Value> {
     }
 }
 
+/// A number as a float: `None` for what is not a number, or an integer
+/// past the largest float, which arithmetic on floats cannot take.
 fn number(value: &Value) -> Option<f64> {
     match value {
         Value::Int(value) => Some(*value as f64),
+        Value::Big(value) => value.to_f64(),
         Value::Float(value) => Some(*value),
         _ => None,
     }
@@ -69,39 +65,49 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
         // The arguments of error/2 go only to the stacktrace, which the
         // evaluator does not keep.
         ("error", [reason]) | ("error", [reason, _]) => raise(Class::Error, reason),
-        ("+", [a, b]) => arithmetic(a, b, i64::checked_add, |x, y| x + y),
-        ("-", [a, b]) => arithmetic(a, b, i64::checked_sub, |x, y| x - y),
-        ("*", [a, b]) => arithmetic(a, b, i64::checked_mul, |x, y| x * y),
+        ("+", [a, b]) => arithmetic(a, b, i64::checked_add, Big::add, |x, y| x + y),
+        ("-", [a, b]) => arithmetic(a, b, i64::checked_sub, Big::sub, |x, y| x - y),
+        ("*", [a, b]) => arithmetic(a, b, i64::checked_mul, Big::mul, |x, y| x * y),
         // Dividing by zero gives no finite float, which `float` raises for.
         ("/", [a, b]) => match (number(a), number(b)) {
             (Some(x), Some(y)) => float(x / y),
             _ => badarith(),
         },
-        ("-", [a]) => match a {
-            Value::Int(value) => int(value.checked_neg()),
-            Value::Float(value) => Ok(Value::Float(-value)),
-            _ => badarith(),
+        ("-", [Value::Float(value)]) => Ok(Value::Float(-value)),
+        ("-", [a]) => match a.as_big() {
+            Some(value) => Ok(Value::integer(value.neg())),
+            None => badarith(),
         },
         ("+", [a]) => match a {
-            Value::Int(_) | Value::Float(_) => Ok(a.clone()),
+            Value::Int(_) | Value::Big(_) | Value::Float(_) => Ok(a.clone()),
             _ => badarith(),
         },
-        ("div", [Value::Int(_), Value::Int(0)]) | ("rem", [Value::Int(_), Value::Int(0)]) => {
-            badarith()
-        }
-        ("div", [Value::Int(a), Value::Int(b)]) => int(a.checked_div(*b)),
-        ("rem", [Value::Int(a), Value::Int(b)]) => int(a.checked_rem(*b)),
-        ("div" | "rem", [_, _]) => badarith(),
-        ("abs", [Value::Int(value)]) => int(value.checked_abs()),
+        // Truncated toward zero, the remainder taking the dividend's sign.
+        ("div" | "rem", [a, b]) => match (a.as_big(), b.as_big()) {
+            (Some(a), Some(b)) => match a.div_rem(&b) {
+                Some((quotient, _)) if function == "div" => Ok(Value::integer(quotient)),
+                Some((_, remainder)) => Ok(Value::integer(remainder)),
+                None => badarith(),
+            },
+            _ => badarith(),
+        },
         ("abs", [Value::Float(value)]) => Ok(Value::Float(value.abs())),
         ("float", [Value::Int(value)]) => Ok(Value::Float(*value as f64)),
+        ("float", [Value::Big(value)]) => match value.to_f64() {
+            Some(value) => Ok(Value::Float(value)),
+            None => badarg(),
+        },
         ("float", [Value::Float(value)]) => Ok(Value::Float(*value)),
         ("trunc", [Value::Float(value)]) => whole(value.trunc()),
         ("round", [Value::Float(value)]) => whole(value.round()),
         ("floor", [Value::Float(value)]) => whole(value.floor()),
         ("ceil", [Value::Float(value)]) => whole(value.ceil()),
-        ("trunc" | "round" | "floor" | "ceil", [Value::Int(value)]) => Ok(Value::Int(*value)),
-        ("abs" | "float" | "trunc" | "round" | "floor" | "ceil", [_]) => badarg(),
+        ("abs" | "trunc" | "round" | "floor" | "ceil", [value]) => match value.as_big() {
+            Some(integer) if function == "abs" => Ok(Value::integer(integer.abs())),
+            Some(_) => Ok(value.clone()),
+            None => badarg(),
+        },
+        ("float", [_]) => badarg(),
         ("==", [a, b]) => Ok(Value::boolean(equal(a, b))),
         ("/=", [a, b]) => Ok(Value::boolean(!equal(a, b))),
         ("=:=", [a, b]) => Ok(Value::boolean(exactly_equal(a, b))),
@@ -215,6 +221,9 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
         ("integer_to_binary", [Value::Int(value)]) => {
             Ok(Value::Binary(value.to_string().into_bytes()))
         }
+        ("integer_to_binary", [Value::Big(value)]) => {
+            Ok(Value::Binary(value.to_decimal().into_bytes()))
+        }
         (
             "hd" | "tl" | "element" | "setelement" | "append_element" | "tuple_to_list"
             | "tuple_size" | "byte_size" | "bit_size" | "atom_to_binary" | "integer_to_binary",
@@ -235,28 +244,34 @@ fn raise(class: Class, reason: &Value) -> Evaluated<Value> {
     })
 }
 
-/// `+`, `-` and `*`: integers stay integers, and a float makes a float.
+/// `+`, `-` and `*`: integers stay integers of any size, and a float
+/// makes a float.
 fn arithmetic(
     a: &Value,
     b: &Value,
-    integers: fn(i64, i64) -> Option<i64>,
+    small: fn(i64, i64) -> Option<i64>,
+    big: fn(&Big, &Big) -> Big,
     floats: fn(f64, f64) -> f64,
 ) -> Evaluated<Value> {
-    match (a, b) {
-        (Value::Int(x), Value::Int(y)) => int(integers(*x, *y)),
-        _ => match (number(a), number(b)) {
-            (Some(x), Some(y)) => float(floats(x, y)),
-            _ => badarith(),
-        },
+    if let (Value::Int(x), Value::Int(y)) = (a, b)
+        && let Some(result) = small(*x, *y)
+    {
+        return Ok(Value::Int(result));
+    }
+    if let (Some(x), Some(y)) = (a.as_big(), b.as_big()) {
+        return Ok(Value::integer(big(&x, &y)));
+    }
+    match (number(a), number(b)) {
+        (Some(x), Some(y)) => float(floats(x, y)),
+        _ => badarith(),
     }
 }
 
-/// A float rounded to a whole number, as an integer.
+/// A float with no fractional part, as an integer.
 fn whole(value: f64) -> Evaluated<Value> {
-    if value.abs() < 9.223_372_036_854_775e18 {
-        Ok(Value::Int(value as i64))
-    } else {
-        unsupported("an integer beyond 64 bits")
+    match Big::from_integral_f64(value) {
+        Some(integer) => Ok(Value::integer(integer)),
+        None => unsupported("a float that is not finite"),
     }
 }
 
@@ -272,9 +287,9 @@ fn type_test(test: &str, value: &Value) -> Evaluated<Value> {
     let holds = match test {
         "is_atom" => matches!(value, Value::Atom(_)),
         "is_boolean" => value.as_boolean().is_some(),
-        "is_integer" => matches!(value, Value::Int(_)),
+        "is_integer" => matches!(value, Value::Int(_) | Value::Big(_)),
         "is_float" => matches!(value, Value::Float(_)),
-        "is_number" => matches!(value, Value::Int(_) | Value::Float(_)),
+        "is_number" => matches!(value, Value::Int(_) | Value::Big(_) | Value::Float(_)),
         "is_binary" | "is_bitstring" => matches!(value, Value::Binary(_)),
         "is_list" => matches!(value, Value::List { .. }),
         "is_tuple" => matches!(value, Value::Tuple(_)),
@@ -337,10 +352,12 @@ mod tests {
             )),
             "badarg"
         );
-        assert!(matches!(
-            call("*", vec![Value::Int(i64::MAX), Value::Int(2)]),
-            Err(Stop::Unsupported(_))
-        ));
+        let Ok(Value::Big(product)) = call("*", vec![Value::Int(i64::MAX), Value::Int(2)]) else {
+            panic!("an overflow does not promote");
+        };
+        assert_eq!(product.to_decimal(), "18446744073709551614");
+        let back = call("-", vec![Value::Big(product), Value::Int(i64::MAX)]).expect("evaluates");
+        assert!(matches!(back, Value::Int(i64::MAX)), "{back:?}");
     }
 
     #[test]

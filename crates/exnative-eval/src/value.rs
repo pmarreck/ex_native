@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use exnative_syntax::term::{Integer, Term};
 
+use crate::bigint::Big;
 use crate::order;
 
 /// A variable as expansion numbers it: its name and version.
@@ -18,8 +19,10 @@ pub type Bindings = BTreeMap<Var, Value>;
 #[derive(Clone, Debug)]
 pub enum Value {
     Atom(String),
-    /// An integer; the evaluator stops on one beyond 64 bits for now.
+    /// An integer that fits 64 bits.
     Int(i64),
+    /// An integer that does not: never one that fits.
+    Big(Big),
     Float(f64),
     Binary(Vec<u8>),
     /// A list; `tail` is `None` for a proper list.
@@ -94,6 +97,23 @@ impl Value {
         Value::Map(map)
     }
 
+    /// An integer of any size: `Int` when it fits 64 bits.
+    pub fn integer(value: Big) -> Self {
+        match value.to_i64() {
+            Some(small) => Value::Int(small),
+            None => Value::Big(value),
+        }
+    }
+
+    /// This integer, of any size, or `None` for what is not an integer.
+    pub fn as_big(&self) -> Option<Big> {
+        match self {
+            Value::Int(value) => Some(Big::from_i64(*value)),
+            Value::Big(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether this is `true` or `false`, and which.
     pub fn as_boolean(&self) -> Option<bool> {
         match self {
@@ -113,6 +133,10 @@ impl Value {
         Some(match self {
             Value::Atom(name) => Term::Atom(name.clone()),
             Value::Int(value) => Term::Integer(Integer::Small(*value)),
+            Value::Big(value) => {
+                let (negative, magnitude) = value.to_le_bytes();
+                Term::Integer(Integer::from_magnitude(negative, magnitude))
+            }
             Value::Float(value) => Term::Float(*value),
             Value::Binary(bytes) => Term::Binary(bytes.clone()),
             Value::List { items, tail } => Term::List {
@@ -136,13 +160,16 @@ impl Value {
     }
 
     /// The value a literal term is, or `None` for what the evaluator does
-    /// not represent yet: an integer beyond 64 bits, a bitstring whose
-    /// bits do not fill its bytes.
+    /// not represent yet: a bitstring whose bits do not fill its bytes.
     pub fn from_term(term: &Term) -> Option<Value> {
         Some(match term {
             Term::Atom(name) => Value::Atom(name.clone()),
             Term::Integer(Integer::Small(value)) => Value::Int(*value),
-            Term::Integer(Integer::Big { .. }) | Term::BitBinary { .. } => return None,
+            Term::Integer(Integer::Big {
+                negative,
+                magnitude,
+            }) => Value::integer(Big::from_le_bytes(*negative, magnitude)),
+            Term::BitBinary { .. } => return None,
             Term::Float(value) => Value::Float(*value),
             Term::Binary(bytes) => Value::Binary(bytes.clone()),
             Term::List { items, tail } => {

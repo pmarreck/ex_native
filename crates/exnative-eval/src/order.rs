@@ -7,6 +7,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use crate::bigint::Big;
 use crate::value::Value;
 
 /// `==`, `<` and the like.
@@ -30,7 +31,7 @@ pub fn exactly_equal(left: &Value, right: &Value) -> bool {
 /// The class of a value in term order.
 fn rank(value: &Value) -> u8 {
     match value {
-        Value::Int(_) | Value::Float(_) => 0,
+        Value::Int(_) | Value::Big(_) | Value::Float(_) => 0,
         Value::Atom(_) => 1,
         Value::Fun(_) => 3,
         Value::Tuple(_) => 6,
@@ -42,11 +43,10 @@ fn rank(value: &Value) -> u8 {
 }
 
 fn order(left: &Value, right: &Value, exact: bool) -> Ordering {
+    if let Some(ordering) = numbers(left, right, exact) {
+        return ordering;
+    }
     match (left, right) {
-        (Value::Int(a), Value::Int(b)) => a.cmp(b),
-        (Value::Float(a), Value::Float(b)) => floats(*a, *b, exact),
-        (Value::Int(a), Value::Float(b)) => mixed(*a, *b, exact),
-        (Value::Float(a), Value::Int(b)) => mixed(*b, *a, exact).reverse(),
         (Value::Atom(a), Value::Atom(b)) => a.as_bytes().cmp(b.as_bytes()),
         (Value::Binary(a), Value::Binary(b)) => a.cmp(b),
         (Value::Tuple(a), Value::Tuple(b)) => {
@@ -142,23 +142,28 @@ fn floats(a: f64, b: f64, exact: bool) -> Ordering {
     }
 }
 
-/// An integer against a float; exactly, an integer comes first when they
-/// are the same number.
-fn mixed(int: i64, float: f64, exact: bool) -> Ordering {
-    let ordering = if float.is_nan() {
-        Ordering::Equal
-    } else if float >= 9.223_372_036_854_776e18 {
-        Ordering::Less
-    } else if float < -9.223_372_036_854_776e18 {
-        Ordering::Greater
-    } else {
-        let whole = float.trunc();
-        match int.cmp(&(whole as i64)) {
-            Ordering::Equal => 0.0f64
-                .partial_cmp(&(float - whole))
-                .unwrap_or(Ordering::Equal),
-            ordering => ordering,
-        }
+/// Two numbers, or `None` when either is not one.
+fn numbers(left: &Value, right: &Value, exact: bool) -> Option<Ordering> {
+    Some(match (left, right) {
+        (Value::Int(a), Value::Int(b)) => a.cmp(b),
+        (Value::Float(a), Value::Float(b)) => floats(*a, *b, exact),
+        (Value::Float(a), integer) => mixed(&integer.as_big()?, *a, exact).reverse(),
+        (integer, Value::Float(b)) => mixed(&integer.as_big()?, *b, exact),
+        _ => left.as_big()?.compare(&right.as_big()?),
+    })
+}
+
+/// An integer against a float, compared exactly, whatever their sizes;
+/// exactly, an integer comes first when they are the same number.
+fn mixed(int: &Big, float: f64, exact: bool) -> Ordering {
+    let floor = float.floor();
+    let Some(below) = Big::from_integral_f64(floor) else {
+        return Ordering::Equal;
+    };
+    let ordering = match int.compare(&below) {
+        // The integer is the float's floor, below a float with a fraction.
+        Ordering::Equal if float != floor => Ordering::Less,
+        ordering => ordering,
     };
     match ordering {
         Ordering::Equal if exact => Ordering::Less,
