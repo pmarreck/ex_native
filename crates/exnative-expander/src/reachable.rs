@@ -67,10 +67,12 @@ fn local_calls(term: &Term, calls: &mut Vec<(String, usize)>) {
                 calls.push(capture);
                 return;
             }
-            if let Some((name, _meta, args)) = triple(term) {
+            if let Some((name, meta, args)) = triple(term) {
                 if let (Some(name), Some(args)) = (atom(name), list(args))
                     && !CONSTRUCTS.contains(&name)
                 {
+                    // A default's `super` calls the definition it names.
+                    let name = super_target(name, meta).unwrap_or(name);
                     calls.push((name.to_owned(), args.len()));
                 }
                 local_calls(name, calls);
@@ -90,6 +92,17 @@ fn local_calls(term: &Term, calls: &mut Vec<(String, usize)>) {
             }
         }
         _ => {}
+    }
+}
+
+/// The name of the definition a `super` call names, `super: {kind, name}`.
+fn super_target<'a>(name: &str, meta: &'a Term) -> Option<&'a str> {
+    if name != "super" {
+        return None;
+    }
+    match crate::meta::get(meta, "super")? {
+        Term::Tuple(pair) if pair.len() == 2 => atom(&pair[1]),
+        _ => None,
     }
 }
 

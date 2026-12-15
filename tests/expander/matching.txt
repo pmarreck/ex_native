@@ -7,6 +7,7 @@ expander/cases/calls.ex Elixir.ExpanderCase.Calls
 expander/cases/calls.ex Elixir.ExpanderCase.Second
 expander/cases/captures.ex Elixir.ExpanderCase.Captures
 expander/cases/comprehensions.ex Elixir.ExpanderCase.Comprehensions
+expander/cases/defaults.ex Elixir.ExpanderCase.Defaults
 expander/cases/directives.ex Elixir.ExpanderDirectives
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Inner
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Other
@@ -62,6 +63,7 @@ expander/cases/warnings-underscored.ex Elixir.ExpanderCase.WarningsUnderscored
 expander/cases/warnings-unused-attribute.ex Elixir.ExpanderCase.WarningsUnusedAttribute
 expander/cases/warnings-unused-def.ex Elixir.ExpanderCase.WarningsUnusedDef
 expander/cases/warnings-unused-def.ex Elixir.ExpanderCase.WarningsUnusedDefSecond
+expander/cases/warnings-unused-defaults.ex Elixir.ExpanderCase.WarningsUnusedDefaults
 expander/cases/warnings-unused-macro.ex Elixir.ExpanderCase.WarningsUnusedMacro
 expander/cases/warnings-unused.ex Elixir.ExpanderCase.WarningsUnused
 expander/cases/warnings-useless-attribute.ex Elixir.ExpanderCase.WarningsUselessAttribute
@@ -91,6 +93,7 @@ m2/fixtures/zero-big.ex Elixir.BigZeroDivisor
 m2/fixtures/zero.ex Elixir.ZeroDivisor
 m2/math/fixture.ex Elixir.NativeMathFixture
 m2/math/oracle.exs Elixir.ExNative.Script.SEB022691F8CB3A6F31C718BFB866942766A24A26E03374FB748372BBE0B95B65
+m2/math/oracle.exs Elixir.MathResultOracle
 m2/math/size.ex Elixir.NativeMathSize
 m2/values/collections.ex Elixir.TypedCollections
 m2/values/deep-maps.ex Elixir.NativeDeepMaps

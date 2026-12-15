@@ -18,7 +18,6 @@ Module.Behaviour no_behaviours needs @impl, a module attribute the expander decl
 Module.Behaviour private_function needs @impl, a module attribute the expander declines.
 Module.Behaviour undefined_behaviour needs @behaviour, a module attribute the expander declines.
 Module.Types incorrect_dispatch needs a local macro: defmacro is a macro, which the expander stops on.
-Module.Types unused_args needs default arguments, which the expander stops on.
 Module.Types unused_clause is not built yet: a clause of a private function that no call reaches.
 Module.Types.Apply badlocal is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
 Module.Types.Apply deprecated is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.

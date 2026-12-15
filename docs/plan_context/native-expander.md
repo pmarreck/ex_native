@@ -729,17 +729,17 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 122 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 76. The comparison fails when Elixir words
+   expander gives 123 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 75. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
    gives or Elixir does not. An error names no module, so where several
    of Elixir's modules give its reason the list names each but the one
    the expander builds, or `SHARED_ERRORS` names the ones it builds:
    `undefined_function`, for `elixir_expand`'s local call outside a
-   function and the type checker's. Of the 76:
-   - 47 need what the expander stops on: Kernel's macros, the module
-     attributes it declines, `super`, `with`, default arguments, a module
-     inside another and code in a module's body;
+   function and the type checker's. Of the 75:
+   - 46 need what the expander stops on: Kernel's macros, the module
+     attributes it declines, `super`, `with`, a module inside another and
+     code in a module's body;
    - 24 are the type checker's;
    - 1 is not built yet: the type checker's unused clause of a private
      function, which its types decide;
@@ -856,3 +856,19 @@ until it runs module bodies. Off Elixir's fast path, `defmodule`
 dispatches through Kernel's import and gives the module its alias's
 metadata. `kernel.ex` left the notices of `definitions.rs` and
 `functions.rs`, and the expander's results did not change.
+
+Default arguments, `arg \\ default`, are ExNative's own too
+(`defaults.rs`, 2026-12-15), written from their documentation and the
+definitions the oracle records. The whole definition takes `defaults: n`
+in its metadata, and each arity the defaults leave out is a definition
+of one clause in `:elixir_def`'s context: it takes the arguments given
+as generated variables, the leftmost defaults first, and calls the whole
+definition through `super`, the rest of the defaults expanded where the
+definition is, its metadata naming the definition and the `\\` of the
+first default it fills. Reachability follows that `super`, and a
+private definition with defaults warns by the fewest arguments a call
+gives it, as the type checker does (`unused_args`, in its three
+wordings). Controls: the rightmost defaults given first, `defaults` or
+`:elixir_def`'s context left out of the metadata, the `\\` of the last
+default filled, `super` not followed for reachability, and the unused
+defaults not warned of fail the check.

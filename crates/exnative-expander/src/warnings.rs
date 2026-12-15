@@ -118,6 +118,8 @@ reasons! {
     /// A private function no public one reaches, which the type checker
     /// warns of once the module is expanded (`undefined.rs`).
     UnusedDef => ("Elixir.Module.Types", "unused_def"),
+    /// Default arguments of a private function no call leaves out.
+    UnusedArgs => ("Elixir.Module.Types", "unused_args"),
 }
 
 /// A warning as Elixir emits it.

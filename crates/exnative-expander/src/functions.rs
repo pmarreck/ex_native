@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use exnative_syntax::term::Term;
 
 use crate::clauses::{def, extract_guards};
+use crate::defaults;
 use crate::meta::{self, atom, get, list, triple};
 use crate::quoted;
 use crate::state::{Env, ExState};
@@ -134,12 +135,7 @@ pub(crate) fn store_definition(
     }
     let def_meta = Term::list(def_meta);
     assert_valid_name(kind, &name, &args, &def_meta)?;
-    if args
-        .iter()
-        .any(|arg| triple(arg).is_some_and(|(n, _, _)| atom(n) == Some("\\\\")))
-    {
-        return unsupported("default arguments");
-    }
+    let (args, defaults) = defaults::split(&args);
     let arity = args.len();
     let mut fun_env = e.clone();
     fun_env.function = Some((name.clone(), arity));
@@ -178,6 +174,9 @@ pub(crate) fn store_definition(
         },
     };
     match definitions.stored.get_mut(&(name.clone(), arity)) {
+        Some(_) if !defaults.is_empty() => {
+            return unsupported("defaults in a later clause of a definition");
+        }
         Some(stored) => {
             if stored.kind != kind {
                 let line = get(&stored.meta, "line")
@@ -194,14 +193,22 @@ pub(crate) fn store_definition(
             stored.clauses.extend(clauses);
         }
         None => {
+            let meta = if defaults.is_empty() {
+                def_meta.clone()
+            } else {
+                meta::prepend(&def_meta, "defaults", Term::int(defaults.len() as i64))
+            };
             definitions.stored.insert(
                 (name.clone(), arity),
                 Definition {
                     kind: kind.to_owned(),
-                    meta: def_meta,
+                    meta,
                     clauses,
                 },
             );
+            if !defaults.is_empty() {
+                defaults::store(kind, &name, arity, &def_meta, &defaults, e, definitions)?;
+            }
         }
     }
     definitions.last = Some((name, arity));

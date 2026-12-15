@@ -18,6 +18,7 @@ expander/cases/warnings-try.ex
 expander/cases/warnings-underscored.ex
 expander/cases/warnings-unused-attribute.ex
 expander/cases/warnings-unused-def.ex
+expander/cases/warnings-unused-defaults.ex
 expander/cases/warnings-unused-macro.ex
 expander/cases/warnings-unused.ex
 expander/cases/warnings-useless-attribute.ex

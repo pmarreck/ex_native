@@ -4,8 +4,8 @@
 //
 // Adapted into Rust by ExNative from the Elixir code of Elixir's
 // lib/elixir/lib/module/types.ex (infer/7, undefined_function!/5,
-// warn_unused_def/5 and format_error/1's undefined_function and
-// unused_def clauses) and
+// warn_unused_def/5, min_reachable_default/5 and format_error/1's
+// undefined_function, unused_def and unused_args clauses) and
 // lib/elixir/lib/module/types/expr.ex (the order of_expr/5 visits
 // expressions in, and the ones it visits again).
 
@@ -87,10 +87,8 @@ pub(crate) fn check<'a>(
     let used = walk.visited.clone();
     for (key, (kind, _)) in definitions.iter().rev() {
         if !matches!(*kind, "def" | "defmacro") {
-            if !used.contains(key)
-                && let Some(meta) = metas.get(key)
-            {
-                warn_unused_def(key, kind, meta, e);
+            if let Some(meta) = metas.get(key) {
+                warn_unused_def(key, kind, meta, &used, e);
             }
             walk.definition(key)?;
         }
@@ -98,17 +96,57 @@ pub(crate) fn check<'a>(
     Ok(())
 }
 
-/// `warn_unused_def/5` of a definition without default arguments, which
-/// the expander stops on, and that no macro quoted (`context`), which it
-/// stops on too: warned of at the definition, in the module.
-fn warn_unused_def((name, arity): &(String, usize), kind: &str, meta: &Term, e: &Env) {
-    let what = if kind == "defmacrop" {
-        "macro"
-    } else {
-        "function"
+/// `warn_unused_def/5`, warned of at the definition, in the module: not
+/// of one a macro or a default made (`context`), and of one with
+/// defaults by the fewest arguments a call gives it
+/// (`min_reachable_default/5`).
+fn warn_unused_def(
+    key: &(String, usize),
+    kind: &str,
+    meta: &Term,
+    used: &BTreeSet<(String, usize)>,
+    e: &Env,
+) {
+    if crate::meta::get(meta, "context").is_some() || crate::meta::is_true(meta, "from_super") {
+        return;
+    }
+    let (name, arity) = key;
+    let defaults = match crate::meta::get(meta, "defaults") {
+        Some(Term::Integer(exnative_syntax::term::Integer::Small(n))) => *n as usize,
+        _ => 0,
     };
-    let message = format!("{what} {name}/{arity} is unused");
-    file_warn(meta, e, Reason::UnusedDef, message);
+    let unused_def = || {
+        let what = if kind == "defmacrop" {
+            "macro"
+        } else {
+            "function"
+        };
+        let message = format!("{what} {name}/{arity} is unused");
+        file_warn(meta, e, Reason::UnusedDef, message);
+    };
+    if defaults == 0 {
+        if !used.contains(key) {
+            unused_def();
+        }
+        return;
+    }
+    let min = arity - defaults;
+    let reached = (min..=*arity).find(|given| used.contains(&(name.clone(), *given)));
+    let message = match reached {
+        None => return unused_def(),
+        Some(given) if given == min => return,
+        Some(given) if given == *arity => format!(
+            "default values for the optional arguments in the private function {name}/{arity} are never used"
+        ),
+        Some(given) if arity - given == 1 => format!(
+            "the default value for the last optional argument in the private function {name}/{arity} is never used"
+        ),
+        Some(given) => format!(
+            "the default values for the last {} optional arguments in the private function {name}/{arity} are never used",
+            arity - given
+        ),
+    };
+    file_warn(meta, e, Reason::UnusedArgs, message);
 }
 
 /// The type checker's `reverse_arrow` as it visits an expression. A `case`
