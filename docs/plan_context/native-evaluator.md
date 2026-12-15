@@ -72,6 +72,10 @@ kept as special forms.
   float past the largest one is built as infinity, as Erlang builds it.
 - What it does not run yet stops it with a reason, as the expander's
   `unsupported` does, rather than with a guess.
+- The code around it answers the calls it does not run itself through a
+  host (`Host`): the expander's answers `Module`'s functions on the
+  module whose body runs. `evaluate` runs expanded code as code of a
+  module outside its functions.
 
 ## The oracle and its check
 
@@ -111,8 +115,11 @@ until `Kernel` lands, and its modules wait until then.
    interpreted from its expanded source, which follows steps 4 and 5:
    none of its modules expands yet, since its files open with top-level
    code and use module attributes and `Kernel`'s macros.
-4. **Module bodies.** Attributes and top-level code, with the module
-   being defined (`Module`'s functions on it).
+4. **Module bodies.** Attributes (done: `@name value` runs its value,
+   expanded, through the evaluator as the module's body runs, and a host
+   the expander gives the evaluator answers `Module.__get_attribute__/4`
+   on the module being defined) and top-level code, with the module
+   being defined (`Module`'s other functions on it).
 5. **Macros.** `quote` and `unquote`, and a `defmacro` run when the
    expander reaches a call to it, its result expanded in the caller.
 

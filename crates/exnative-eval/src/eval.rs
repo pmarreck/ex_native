@@ -397,6 +397,9 @@ impl<'p> Frame<'p> {
         if module == "maps" {
             return self.maps(function, args);
         }
+        if let Some(answer) = self.program.host_call(module, function, &args) {
+            return answer;
+        }
         if self.program.has(module) {
             return self.program.call(module, function, args, local);
         }

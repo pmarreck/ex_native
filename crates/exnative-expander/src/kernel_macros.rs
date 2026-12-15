@@ -1,5 +1,6 @@
 //! ExNative's own versions of the Kernel macros the expander handles
-//! itself: `defmodule/2`, `def/1`, `def/2`, `defp/1` and `defp/2`.
+//! itself: `defmodule/2`, `def/1`, `def/2`, `defp/1` and `defp/2`; `@/1`
+//! is in at_macro.rs.
 //!
 //! Kernel's macros are not adapted from Elixir's code (decision 0013, The
 //! expander). These are written from the macros' documentation and from

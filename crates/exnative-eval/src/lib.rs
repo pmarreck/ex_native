@@ -28,8 +28,18 @@ mod pattern;
 pub mod program;
 pub mod value;
 
-pub use program::Program;
+pub use program::{Host, Program};
 pub use value::Value;
+
+/// Evaluates `expr`, expanded code, as code of `module` outside any of its
+/// functions, such as its body, with no variable bound.
+pub fn evaluate(
+    program: &Program,
+    module: &str,
+    expr: &exnative_syntax::term::Term,
+) -> Evaluated<Value> {
+    eval::Frame::new(program, module, value::Bindings::new()).expr(expr)
+}
 
 /// How an exception was raised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

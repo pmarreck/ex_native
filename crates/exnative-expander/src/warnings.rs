@@ -75,6 +75,8 @@ reasons! {
     UselessLiteral => ("elixir_expand", "useless_literal"),
     /// A variable before the end of a block, whose value is lost.
     UselessVar => ("elixir_expand", "useless_var"),
+    /// A module attribute read alone before the end of a block.
+    UselessAttr => ("elixir_expand", "useless_attr"),
     /// `0.0` in a pattern, which matches `+0.0` alone.
     InvalidMatchOnZeroFloat => ("elixir_expand", "invalid_match_on_zero_float"),
     /// A head without a body after a clause of the same function.
@@ -101,6 +103,9 @@ reasons! {
     SpecialFormConflict => ("elixir_import", "special_form_conflict"),
     /// A module the file defined before, defined again.
     ModuleDefined => ("elixir_module", "module_defined"),
+    /// A module attribute set and not used since, once the module is
+    /// compiled (`attributes.rs`).
+    UnusedAttribute => ("elixir_module", "unused_attribute"),
     /// A `try` whose only clause besides `do` is `else`, which a `case`
     /// says plainly.
     TryWithOnlyElseClause => ("elixir_clauses", "try_with_only_else_clause"),

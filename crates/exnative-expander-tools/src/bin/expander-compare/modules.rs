@@ -21,7 +21,8 @@ pub enum Kind {
     /// A program: its statements wrapped as a script when it has any
     /// (`scripts.rs`), its warnings recorded beside it.
     Program,
-    /// A module of ExNative's standard library, compiled as it is.
+    /// A module of ExNative's standard library, compiled as it is, parsed
+    /// without its tokens' metadata.
     Library,
 }
 
@@ -50,9 +51,12 @@ pub fn compare_source(
                 .push(format!("{program} {module}"));
         }
     };
+    // A program parses as the frontend's compile path parses it, with its
+    // tokens' metadata; a library module as `ExNative.Frontend.Parser`
+    // parses it, with columns only.
     let options = Options {
         columns: true,
-        token_metadata: true,
+        token_metadata: matches!(kind, Kind::Program),
     };
     let quoted = match string_to_quoted(source, program, options) {
         Ok(quoted) => quoted,

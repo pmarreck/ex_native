@@ -23,6 +23,8 @@
 //! past (`function_error`, `module_error`) up to the end of the first
 //! module that fails, then the one that stops the file (`file_error`).
 
+pub mod at_macro;
+pub mod attributes;
 pub mod bitstrings;
 pub mod branches;
 pub mod calls;

@@ -589,11 +589,38 @@ its dependencies, which run Elixir at compile time.
    the oracle records with the file each compiles from: each file expands
    as the frontend compiles it, without a script's wrapper and with no
    warning, and every file of `frontend/stdlib` must have a recording.
-   None matches yet: 15 files open with a top-level `Code.require_file`
-   of the frontend's own conditionals, and the rest stop on module
-   attributes, `defstruct`, `defimpl` and `Kernel`'s macros, which the
-   evaluator's module bodies and macros must come first for
-   (native-evaluator.md, steps 4 and 5).
+   Ten of them match since module attributes expand (below); the other
+   15 files open with a top-level `Code.require_file` of the frontend's
+   own conditionals, code at a file's top level, and use `Kernel`'s
+   macros, which the evaluator's module bodies and macros must come
+   first for (native-evaluator.md, steps 4 and 5). A library file parses
+   as `ExNative.Frontend.Parser` parses it, with columns and without its
+   tokens' metadata.
+   Module attributes expand since 2026-12-14: `at_macro.rs` is ExNative's
+   own `@/1`, written from its documentation and Elixir's behavior, and
+   `attributes.rs` keeps the attributes as `Module` and `elixir_module`
+   do. `@name value` expands its value as the module's body expands, and
+   sets the attribute as the body runs, in order with the definitions,
+   through ExNative's evaluator, whose host answers
+   `Module.__get_attribute__/4` for a read outside a function. A read in a
+   function is the value as `Macro.escape(value, generated: true)` builds
+   it, at the read's line, and each `@` advances the module's counter, as
+   a macro's expansion does. `@moduledoc`, and `@compile`, whose values
+   become the payload's `compile_opts`, are handled; the other attributes
+   Elixir reserves, typespecs among them, stop the expander, as does a
+   value that names an alias, which Elixir traces at each read. An
+   attribute set and not used since warns as Elixir warns
+   (`unused_attribute`), the order of two or more left uncompared since
+   Elixir's follows its hash of their names, and so does one read alone
+   in a block (`useless_attr`). With them, 398 of the 534 recorded
+   modules match: 10 of the standard library's, 3 of the corpus's, and
+   the cases `tests/expander/cases/attributes.ex` and two programs that
+   warn. Eleven mutants fail the check: an escape without `generated`, a
+   read at no line, a map's pairs out of term order, a read that does not
+   count, a read that does not use the attribute, a set again that keeps
+   it used, an inline list kept in order, either warning dropped, the
+   attributes set before any definition, and a library file parsed with
+   its tokens' metadata.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -601,17 +628,17 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 118 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 80. The comparison fails when Elixir words
+   expander gives 120 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 78. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
    gives or Elixir does not. An error names no module, so where several
    of Elixir's modules give its reason the list names each but the one
    the expander builds, or `SHARED_ERRORS` names the ones it builds:
    `undefined_function`, for `elixir_expand`'s local call outside a
-   function and the type checker's. Of the 80:
-   - 51 need what the expander stops on: Kernel's macros, module
-     attributes, `quote`, `super`, `with`, default arguments, a module
-     inside another and code in a module's body;
+   function and the type checker's. Of the 78:
+   - 49 need what the expander stops on: Kernel's macros, the module
+     attributes it declines, `quote`, `super`, `with`, default arguments,
+     a module inside another and code in a module's body;
    - 24 are the type checker's;
    - 1 is not built yet: the type checker's unused clause of a private
      function, which its types decide;
@@ -620,8 +647,8 @@ its dependencies, which run Elixir at compile time.
 
    Seven controls on the list and three mutants of the scan fail the
    check.
-   Not compared yet: the standard library's recordings and the projects',
-   whose sources come once the expander reads them as the frontend does;
+   Not compared yet: the projects' recordings, whose sources come once
+   the expander reads them as the frontend does;
    and warnings that Kernel's macros emit through `IO.warn/2`, which come
    with Kernel.
 3. **The compile-time evaluator.** Running macro bodies and the code in

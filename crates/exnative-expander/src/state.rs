@@ -18,6 +18,7 @@ use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
+use crate::attributes::Attributes;
 use crate::cycles::Cycles;
 use crate::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS};
 use crate::lexical::Tracker;
@@ -195,6 +196,9 @@ pub struct Env {
     /// macro expansion and every capture's argument advances, shared by
     /// every environment of the module.
     pub counter: Rc<Cell<i64>>,
+    /// The attributes of the module being defined, shared by every
+    /// environment of the module (crate::attributes).
+    pub attributes: Rc<RefCell<Attributes>>,
     /// The errors logged in the module so far, which fail it at its end
     /// (`elixir_errors:module_error/4`), shared by every environment of
     /// the module.
@@ -224,6 +228,7 @@ impl Env {
             imported: Rc::new(RefCell::new(BTreeMap::new())),
             context_modules: Vec::new(),
             counter: Rc::new(Cell::new(0)),
+            attributes: Rc::new(RefCell::new(Attributes::default())),
             errors: Rc::new(RefCell::new(Vec::new())),
             warnings: Rc::new(RefCell::new(Warnings::default())),
             tracker: Rc::new(RefCell::new(Tracker::default())),

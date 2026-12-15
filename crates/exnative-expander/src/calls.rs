@@ -11,6 +11,7 @@
 
 use exnative_syntax::term::Term;
 
+use crate::at_macro;
 use crate::dispatch::{self, Import};
 use crate::expand::{Out, expand, expand_args, expand_args_from, mapfold_expand};
 use crate::meta::{self, atom, list, triple};
@@ -46,6 +47,7 @@ pub(crate) fn expand_local_call(
             let sl = s.clone().prepare_write(&e);
             expand_remote(&Term::atom(&receiver), meta, &name, meta, args, s, sl, e)
         }
+        Import::Macro { .. } => at_macro::expand_call(meta, args, s, e),
         Import::Local => {
             if e.function.is_none() {
                 let message = format!(

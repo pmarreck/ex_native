@@ -11,6 +11,7 @@ publish = false
 autobins = false
 
 [dependencies]
+exnative-eval = { path = "../exnative-eval" }
 exnative-syntax = { path = "../exnative-syntax" }
 
 # A workspace of its own, like the parser's (see the root Cargo.toml).

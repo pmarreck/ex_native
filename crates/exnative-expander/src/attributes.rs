@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Elixir code of Elixir's
+// lib/elixir/lib/module.ex (__put_attribute__/5 and __get_attribute__/4)
+// and lib/elixir/lib/macro.ex (escape/2), and the Erlang code of
+// lib/elixir/src/elixir_module.erl (build/4, warn_unused_attributes/4 and
+// validate_compile_opts/5) and lib/elixir/src/elixir_quote.erl (escape/3
+// and linify_with_context_counter/3).
+
+//! The attributes of the module being defined, kept as `Module` keeps them
+//! in the module's data tables while its body runs: each attribute set
+//! with the line of the set no read has used yet, `@compile`'s values
+//! accumulated in the order set, and `@moduledoc` as `{line, doc}`.
+//! A value set runs through ExNative's evaluator, which reads attributes
+//! back through this module ([`Module`], its host). A read in a function
+//! puts the value in the function's code, escaped as `Macro.escape/2`
+//! escapes it.
+//!
+//! At the module's end, an attribute set and never used warns, and
+//! `@compile`'s values become the payload's `compile_opts`.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use exnative_eval::order::compare;
+use exnative_eval::{Evaluated, Host, Program, Stop, Value, evaluate};
+use exnative_syntax::term::{Integer, Term};
+
+use crate::meta::{self, list, triple};
+use crate::state::Env;
+use crate::warnings::{self, Reason};
+use crate::{Expanded, unsupported};
+
+/// The attributes the expander accumulates (`build/4` sets them up so):
+/// of Elixir's, only `@compile`, whose values the payload holds.
+const ACCUMULATED: &[&str] = &["compile"];
+
+/// The attributes whose value `Module` keeps as `{line, doc}`, of those
+/// the expander sets: `@moduledoc`, which never warns unused.
+const DOCS: &[&str] = &["moduledoc"];
+
+#[derive(Debug, Default)]
+pub struct Attributes {
+    /// Each attribute set, by name: its value and the line of the set no
+    /// read has used yet (`{key, value, unread_line, traces}`).
+    set: BTreeMap<String, (Term, Option<i64>)>,
+    /// The values of each accumulated attribute, in the order set.
+    accumulated: BTreeMap<String, Vec<Term>>,
+    /// The attributes that warn unless used, each added as it is first set
+    /// (the data bag's `warn_attributes`).
+    warned: Vec<String>,
+}
+
+impl Attributes {
+    /// `__put_attribute__/5`: `@name value` set at `line`. A set again
+    /// replaces the value, unread from its new line on.
+    pub fn put(&mut self, name: &str, value: Term, line: i64) {
+        if ACCUMULATED.contains(&name) {
+            self.accumulated
+                .entry(name.to_owned())
+                .or_default()
+                .push(value);
+            return;
+        }
+        if !DOCS.contains(&name) && !self.set.contains_key(name) {
+            self.warned.push(name.to_owned());
+        }
+        self.set.insert(name.to_owned(), (value, Some(line)));
+    }
+
+    /// `__get_attribute__/4`, as `@name` reads it: an accumulated
+    /// attribute's values, the latest first; a set one's value, which the
+    /// read uses; `nil` for `@moduledoc` before it is set; and `None` for
+    /// an attribute never set, which reads as `nil`.
+    pub fn read(&mut self, name: &str) -> Option<Term> {
+        if ACCUMULATED.contains(&name) {
+            let values = self.accumulated.get(name).cloned().unwrap_or_default();
+            return Some(Term::list(values.into_iter().rev().collect()));
+        }
+        match self.set.get_mut(name) {
+            Some((value, unread)) => {
+                *unread = None;
+                Some(value.clone())
+            }
+            None if DOCS.contains(&name) => Some(Term::atom("nil")),
+            None => None,
+        }
+    }
+
+    /// `warn_unused_attributes/4`: each attribute set and not used since.
+    /// Elixir selects them from its data table in the order of its hash of
+    /// their names, so the order of two or more is left uncompared.
+    pub fn warn_unused(&self, e: &Env) {
+        let unused: Vec<(&String, i64)> = self
+            .warned
+            .iter()
+            .filter_map(|name| match self.set.get(name) {
+                Some((_, Some(line))) => Some((name, *line)),
+                _ => None,
+            })
+            .collect();
+        if unused.len() > 1 {
+            warnings::unsupported(
+                e,
+                "a module's unused attributes, which Elixir orders by its hash of their names",
+            );
+        }
+        for (name, line) in unused {
+            let position = Term::keywords(vec![("line", Term::int(line))]);
+            let message = format!("module attribute @{name} was set but never used");
+            warnings::file_warn(&position, e, Reason::UnusedAttribute, message);
+        }
+    }
+
+    /// `validate_compile_opts/5`: `@compile`'s values in the order set, a
+    /// list's flattened in, each `{:inline, functions}` keeping, in reverse,
+    /// the functions `defined` but not `unreachable`.
+    pub fn compile_opts(
+        &self,
+        defined: impl Fn(&str, usize) -> bool,
+        unreachable: &[(String, usize)],
+    ) -> Expanded<Term> {
+        let mut opts = Vec::new();
+        for value in self.accumulated.get("compile").into_iter().flatten() {
+            compile_opt(value, &defined, unreachable, &mut opts)?;
+        }
+        Ok(Term::list(opts))
+    }
+}
+
+fn compile_opt(
+    opt: &Term,
+    defined: &impl Fn(&str, usize) -> bool,
+    unreachable: &[(String, usize)],
+    into: &mut Vec<Term>,
+) -> Expanded<()> {
+    match opt {
+        Term::Tuple(parts) if matches!(parts.as_slice(), [Term::Atom(key), _] if key == "parse_transform") => {
+            unsupported("@compile {:parse_transform, ...}, which warns")
+        }
+        Term::Tuple(parts) if matches!(parts.as_slice(), [Term::Atom(key), _] if key == "inline") =>
+        {
+            let Some(functions) = list(&parts[1]) else {
+                return unsupported(
+                    "@compile {:inline, ...} of a value that is not a list, which raises",
+                );
+            };
+            let mut kept = Vec::new();
+            for function in functions {
+                let (name, arity) = match function {
+                    Term::Tuple(pair) => match pair.as_slice() {
+                        [Term::Atom(name), Term::Integer(Integer::Small(arity))] => {
+                            (name, usize::try_from(*arity).ok())
+                        }
+                        _ => {
+                            return unsupported(
+                                "@compile {:inline, ...} naming no function, which is an error",
+                            );
+                        }
+                    },
+                    _ => {
+                        return unsupported(
+                            "@compile {:inline, ...} naming no function, which is an error",
+                        );
+                    }
+                };
+                match arity {
+                    Some(arity) if defined(name, arity) => {
+                        if !unreachable.iter().any(|(n, a)| n == name && *a == arity) {
+                            kept.push(function.clone());
+                        }
+                    }
+                    _ => {
+                        return unsupported(
+                            "@compile {:inline, ...} naming a function the module does not define, which is an error",
+                        );
+                    }
+                }
+            }
+            if !kept.is_empty() {
+                kept.reverse();
+                into.push(Term::tuple(vec![Term::atom("inline"), Term::list(kept)]));
+            }
+            Ok(())
+        }
+        Term::List { items, tail: None } => {
+            for item in items {
+                compile_opt(item, defined, unreachable, into)?;
+            }
+            Ok(())
+        }
+        other => {
+            into.push(other.clone());
+            Ok(())
+        }
+    }
+}
+
+/// The module being defined, as the evaluator's host: the calls the code
+/// of its body makes to `Module`'s functions on it.
+#[derive(Debug)]
+pub struct Module {
+    pub name: String,
+    pub attributes: Rc<RefCell<Attributes>>,
+}
+
+impl Host for Module {
+    fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        if module != "Elixir.Module" || function != "__get_attribute__" {
+            return None;
+        }
+        let [Value::Atom(target), Value::Atom(name), _line, _trace] = args else {
+            return Some(exnative_eval::unsupported(
+                "Module.__get_attribute__/4 of arguments @ does not give",
+            ));
+        };
+        if *target != self.name {
+            return Some(exnative_eval::unsupported(
+                "Module.__get_attribute__/4 on a module other than the one being defined",
+            ));
+        }
+        let value = self
+            .attributes
+            .borrow_mut()
+            .read(name)
+            .unwrap_or_else(|| Term::atom("nil"));
+        Some(Value::from_term(&value).ok_or_else(|| {
+            Stop::Unsupported("an attribute whose value the evaluator cannot hold".into())
+        }))
+    }
+}
+
+/// `@name value` as the module's body runs it: `value`, expanded, runs
+/// through the evaluator, and the attribute takes its result.
+pub(crate) fn set(
+    module: &str,
+    attributes: &Rc<RefCell<Attributes>>,
+    name: &str,
+    value: &Term,
+    line: i64,
+) -> Expanded<()> {
+    let host = Module {
+        name: module.to_owned(),
+        attributes: Rc::clone(attributes),
+    };
+    let program = Program::new().with_host(Rc::new(host));
+    let result = match evaluate(&program, module, value) {
+        Ok(result) => result,
+        Err(Stop::Unsupported(why)) => {
+            return unsupported(format!(
+                "an attribute's value the evaluator does not run: {why}"
+            ));
+        }
+        Err(Stop::Raised { .. }) => {
+            return unsupported("an attribute whose value raises, which fails the module");
+        }
+    };
+    let Some(term) = result.to_term() else {
+        return unsupported("an attribute whose value holds a function");
+    };
+    let term = if DOCS.contains(&name) {
+        // `preprocess_attribute/2`: a doc is a string, `false` or `nil`;
+        // a keyword list is metadata, kept apart.
+        match &term {
+            Term::Binary(_) => {}
+            Term::Atom(atom) if atom == "false" || atom == "nil" => {}
+            _ => {
+                return unsupported(format!(
+                    "@{name} set to anything but a string, false or nil"
+                ));
+            }
+        }
+        Term::tuple(vec![Term::int(line), term])
+    } else {
+        term
+    };
+    attributes.borrow_mut().put(name, term, line);
+    Ok(())
+}
+
+/// Whether `value`, the argument of `@name value`, names an alias where
+/// `Macro.expand_literals/3` finds one: Kernel's `@` expands it there and
+/// traces it each time the attribute is read, which the expander does not.
+pub(crate) fn names_alias(value: &Term) -> bool {
+    match triple(value) {
+        Some((Term::Atom(name), _, _)) if name == "__aliases__" => true,
+        Some((Term::Atom(name), _, args)) if name == "%" || name == "%{}" || name == "{}" => {
+            list(args).is_some_and(|args| args.iter().any(names_alias))
+        }
+        _ => match value {
+            Term::Tuple(pair) if pair.len() == 2 => pair.iter().any(names_alias),
+            Term::List { items, tail } => {
+                items.iter().any(names_alias) || tail.as_deref().is_some_and(names_alias)
+            }
+            _ => false,
+        },
+    }
+}
+
+/// `Macro.escape(value, generated: true)`: the code that builds `value`,
+/// its outermost node marked generated. A struct, which may escape itself,
+/// stops the expander.
+pub(crate) fn escape(value: &Term) -> Expanded<Term> {
+    Ok(match quote(value)? {
+        Term::Tuple(mut parts) if parts.len() == 3 && list(&parts[1]).is_some() => {
+            parts[1] = meta::prepend(&parts[1], "generated", Term::atom("true"));
+            Term::Tuple(parts)
+        }
+        ast => ast,
+    })
+}
+
+/// `do_escape/2`.
+fn quote(value: &Term) -> Expanded<Term> {
+    let node = |name: &str, args: Vec<Term>| {
+        Term::call(Term::atom(name), Term::list(vec![]), Term::list(args))
+    };
+    Ok(match value {
+        Term::Tuple(items) if items.len() == 2 => {
+            Term::tuple(vec![quote(&items[0])?, quote(&items[1])?])
+        }
+        Term::Tuple(items) => node("{}", items.iter().map(quote).collect::<Expanded<_>>()?),
+        Term::BitBinary { bytes, bits } => {
+            let size = i64::from(*bits);
+            let total = (bytes.len() - 1) * 8 + usize::from(*bits);
+            let bit = |at: usize| (bytes[at / 8] >> (7 - at % 8)) & 1;
+            let leading =
+                (0..usize::from(*bits)).fold(0i64, |acc, at| (acc << 1) | i64::from(bit(at)));
+            let rest: Vec<u8> = (0..bytes.len() - 1)
+                .map(|byte| {
+                    (0..8).fold(0u8, |acc, at| {
+                        (acc << 1) | bit(usize::from(*bits) + byte * 8 + at)
+                    })
+                })
+                .collect();
+            debug_assert_eq!(usize::from(*bits) + rest.len() * 8, total);
+            let segment = |value: Term, spec: Term| node("::", vec![value, spec]);
+            node(
+                "<<>>",
+                vec![
+                    segment(Term::int(leading), node("size", vec![Term::int(size)])),
+                    segment(
+                        Term::Binary(rest),
+                        Term::Tuple(vec![
+                            Term::atom("binary"),
+                            Term::list(vec![]),
+                            Term::atom("nil"),
+                        ]),
+                    ),
+                ],
+            )
+        }
+        Term::Map(entries) => {
+            if entries.iter().any(|(key, value)| {
+                matches!(key, Term::Atom(name) if name == "__struct__")
+                    && matches!(value, Term::Atom(_))
+            }) {
+                return unsupported(
+                    "an attribute whose value is a struct, which may escape itself",
+                );
+            }
+            let mut pairs = entries
+                .iter()
+                .map(|(key, value)| {
+                    let pair = Value::tuple(vec![held(key)?, held(value)?]);
+                    Ok((pair, key, value))
+                })
+                .collect::<Expanded<Vec<_>>>()?;
+            pairs.sort_by(|(a, ..), (b, ..)| compare(a, b));
+            let pairs = pairs
+                .into_iter()
+                .map(|(_, key, value)| Ok(Term::tuple(vec![quote(key)?, quote(value)?])))
+                .collect::<Expanded<Vec<_>>>()?;
+            node("%{}", pairs)
+        }
+        Term::List { items, tail } => {
+            let mut quoted = items.iter().map(quote).collect::<Expanded<Vec<_>>>()?;
+            if let Some(tail) = tail {
+                let last = quoted.pop().unwrap_or_else(|| Term::list(vec![]));
+                quoted.push(node("|", vec![last, quote(tail)?]));
+            }
+            Term::list(quoted)
+        }
+        other => other.clone(),
+    })
+}
+
+/// A term the escape compares, as the evaluator holds it.
+fn held(term: &Term) -> Expanded<Value> {
+    Value::from_term(term)
+        .ok_or_else(|| crate::Stop::Unsupported("a term the evaluator cannot hold".into()))
+}
+
+/// `linify_with_context_counter/3` for an escaped value, which holds no
+/// variable, alias or directive of the macro's context: every node with
+/// metadata takes `line` unless it has one.
+pub(crate) fn linify(ast: &Term, line: i64) -> Term {
+    if line == 0 {
+        return ast.clone();
+    }
+    match ast {
+        Term::Tuple(parts) if parts.len() == 3 && list(&parts[1]).is_some() => {
+            let meta = match meta::get(&parts[1], "line") {
+                Some(_) => parts[1].clone(),
+                None => meta::prepend(&parts[1], "line", Term::int(line)),
+            };
+            Term::Tuple(vec![linify(&parts[0], line), meta, linify(&parts[2], line)])
+        }
+        Term::Tuple(parts) if parts.len() == 2 => {
+            Term::Tuple(vec![linify(&parts[0], line), linify(&parts[1], line)])
+        }
+        Term::List { items, tail } => Term::List {
+            items: items.iter().map(|item| linify(item, line)).collect(),
+            tail: tail.as_ref().map(|tail| Box::new(linify(tail, line))),
+        },
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use exnative_syntax::term::{Integer, Term};
 
@@ -40,11 +41,37 @@ pub struct Definition {
 pub struct Program {
     modules: BTreeMap<String, BTreeMap<(String, usize), Definition>>,
     depth: Cell<usize>,
+    host: Option<Rc<dyn Host>>,
+}
+
+/// What the code around the evaluator answers: the calls a module's body
+/// makes to `Module`'s functions on the module being defined, while it
+/// runs.
+pub trait Host: std::fmt::Debug {
+    /// `module.function(args)`, or `None` for a call the host does not
+    /// answer.
+    fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>>;
 }
 
 impl Program {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The program, with `host` answering the calls it answers.
+    pub fn with_host(mut self, host: Rc<dyn Host>) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// The host's answer to `module.function(args)`, if it gives one.
+    pub(crate) fn host_call(
+        &self,
+        module: &str,
+        function: &str,
+        args: &[Value],
+    ) -> Option<Evaluated<Value>> {
+        self.host.as_ref()?.call(module, function, args)
     }
 
     /// Loads `module` from its payload, `{:elixir_v1, info, specs}`.

@@ -12,6 +12,7 @@
 
 use exnative_syntax::term::Term;
 
+use crate::at_macro;
 use crate::kernel::{contains, exports, required_macros};
 use crate::lexical::{self, Mode};
 use crate::meta::{atom, get, is_true, list};
@@ -27,11 +28,15 @@ pub enum Import {
     Function { receiver: String, name: String },
     /// To a function of the module being defined.
     Local,
+    /// To one of Kernel's macros that the expander expands itself
+    /// (crate::at_macro), traced as Elixir traces a macro's dispatch.
+    Macro { receiver: String },
 }
 
 /// `elixir_dispatch:dispatch_import/6` and `import_function/4`, without
-/// the expansion they call back: a call to an imported macro is not
-/// supported yet. A call imported from two modules is ambiguous; an
+/// the expansion they call back: of the calls to imported macros, only
+/// those to the Kernel macros the expander expands itself are supported
+/// (crate::at_macro). A call imported from two modules is ambiguous; an
 /// imported function a function calls is recorded
 /// (`elixir_import:record/4`), for a local definition that conflicts
 /// with it.
@@ -52,6 +57,15 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
     // definitions of macros, which are not supported; none exist.
     let receiver = match (functions.as_slice(), macros.as_slice()) {
         ([], []) => return Ok(Import::Local),
+        ([], [receiver]) if receiver == "Elixir.Kernel" && at_macro::expands(name, arity) => {
+            // `{imported_macro, ...}` and `elixir_lexical:record_import/4`.
+            e.tracker
+                .borrow_mut()
+                .import_dispatch(receiver, name, arity, Mode::Compile);
+            return Ok(Import::Macro {
+                receiver: receiver.clone(),
+            });
+        }
         ([], [receiver]) => {
             return unsupported(format!(
                 "a call to the macro {}.{name}/{arity}",

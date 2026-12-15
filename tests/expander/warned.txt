@@ -14,8 +14,10 @@ expander/cases/warnings-module-defined.ex
 expander/cases/warnings-special-forms.ex
 expander/cases/warnings-try.ex
 expander/cases/warnings-underscored.ex
+expander/cases/warnings-unused-attribute.ex
 expander/cases/warnings-unused-def.ex
 expander/cases/warnings-unused.ex
+expander/cases/warnings-useless-attribute.ex
 expander/rejects/invalid_arg_for_pin/expression.ex
 expander/rejects/pin_outside_of_match/body.ex
 expander/rejects/undefined_bittype/unknown-name.ex

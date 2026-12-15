@@ -1,3 +1,5 @@
+expander/cases/attributes.ex Elixir.ExpanderCase.Attributes
+expander/cases/attributes.ex Elixir.ExpanderCase.AttributesCompile
 expander/cases/bitstrings.ex Elixir.ExpanderCase.Bitstrings
 expander/cases/branches.ex Elixir.ExpanderCase.Branches
 expander/cases/call-argument-variables.ex Elixir.ExpanderCase.CallArgumentVariables
@@ -41,9 +43,21 @@ expander/cases/warnings-special-forms.ex Elixir.ExpanderCase.WarningsSpecialForm
 expander/cases/warnings-special-forms.ex Elixir.ExpanderCase.WarningsSpecialFormsOnly
 expander/cases/warnings-try.ex Elixir.ExpanderCase.WarningsTry
 expander/cases/warnings-underscored.ex Elixir.ExpanderCase.WarningsUnderscored
+expander/cases/warnings-unused-attribute.ex Elixir.ExpanderCase.WarningsUnusedAttribute
 expander/cases/warnings-unused-def.ex Elixir.ExpanderCase.WarningsUnusedDef
 expander/cases/warnings-unused-def.ex Elixir.ExpanderCase.WarningsUnusedDefSecond
 expander/cases/warnings-unused.ex Elixir.ExpanderCase.WarningsUnused
+expander/cases/warnings-useless-attribute.ex Elixir.ExpanderCase.WarningsUselessAttribute
+frontend/stdlib/base.ex Elixir.ExNative.Std.Base
+frontend/stdlib/erlang/orddict.ex Elixir.ExNative.Std.Erlang.Orddict
+frontend/stdlib/erlang/ordsets.ex Elixir.ExNative.Std.Erlang.Ordsets
+frontend/stdlib/logger.app.ex Elixir.ExNative.Std.Logger.App
+frontend/stdlib/map_set.ex Elixir.ExNative.Std.MapSet
+frontend/stdlib/option_parser.parse_error.ex Elixir.ExNative.Std.OptionParser.ParseError
+frontend/stdlib/string.chars.version.ex Elixir.ExNative.Std.String.Chars.Version
+frontend/stdlib/string.chars.version.requirement.ex Elixir.ExNative.Std.String.Chars.Version.Requirement
+frontend/stdlib/version.invalid_requirement_error.ex Elixir.ExNative.Std.Version.InvalidRequirementError
+frontend/stdlib/version.invalid_version_error.ex Elixir.ExNative.Std.Version.InvalidVersionError
 m2/fixtures/bitwise-big.ex Elixir.BigBitwise
 m2/fixtures/bitwise.ex Elixir.BoundedBitwise
 m2/fixtures/bounded.ex Elixir.BoundedIntegers
@@ -51,6 +65,7 @@ m2/fixtures/comparison.ex Elixir.ScalarComparisons
 m2/fixtures/float-overflow.ex Elixir.FloatOverflow
 m2/fixtures/float-zero.ex Elixir.FloatZeroDivisor
 m2/fixtures/float.ex Elixir.FloatArithmetic
+m2/fixtures/promotion.ex Elixir.PromotedIntegers
 m2/fixtures/radix-base.ex Elixir.RadixInvalidBase
 m2/fixtures/radix-big.ex Elixir.RadixBigConversions
 m2/fixtures/radix-invalid.ex Elixir.RadixInvalidText
@@ -62,7 +77,9 @@ m2/math/oracle.exs Elixir.ExNative.Script.SEB022691F8CB3A6F31C718BFB866942766A24
 m2/math/size.ex Elixir.NativeMathSize
 m2/values/equality.ex Elixir.StructuralEquality
 m2/values/map-determinism.ex Elixir.NativeMapDeterminism
+m5/bit-slices.ex Elixir.NativeBitstringSlices
 m5/graphemes.ex Elixir.NativeGraphemes
+m5/raw-bytes.ex Elixir.NativeRawBytes
 stdlib/base64_malformed.exs Elixir.ExNative.Script.S5203B9005F4057412769ABE1860CEA1553693E081BCC4553D907F99D5F413B3F
 stdlib/base64_malformed.exs exnative_bif
 stdlib/calls/base.exs Elixir.StdlibCalls.Base

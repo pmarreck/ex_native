@@ -20,7 +20,10 @@ use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
-use crate::dispatch::{self, Alias};
+use crate::at_macro::{self, At};
+use crate::attributes::{self, Attributes};
+use crate::dispatch::{self, Alias, Import};
+use crate::expand::expand;
 use crate::functions::{self, Definition, Definitions, describe};
 use crate::kernel_macros;
 use crate::lexical;
@@ -323,11 +326,14 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
     };
     // The body expands before it runs: its directives change the
     // environment of what follows, each of its `def` and `defp` macros
-    // advances the module's counter and captures the environment, and only
-    // then do the definitions run, their bodies expanding in order.
+    // advances the module's counter and captures the environment, each
+    // `@name value` expands its value, and only then does the body run:
+    // the attributes take their values and the definitions are stored, in
+    // order, their bodies expanding as they are.
     e.counter = Rc::new(Cell::new(0));
+    e.attributes = Rc::new(RefCell::new(Attributes::default()));
     let mut s = ExState::new();
-    let mut captured = Vec::with_capacity(forms.len());
+    let mut steps = Vec::with_capacity(forms.len());
     for form in &forms {
         match triple(form) {
             Some((Term::Atom(name), form_meta, args))
@@ -340,16 +346,51 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
                 (s, e) = (next_s, next_e);
             }
             Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
-                captured.push((form, kernel_macros::capture_definition(name, args, &e)));
+                steps.push(Step::Define(
+                    form,
+                    kernel_macros::capture_definition(name, args, &e),
+                ));
+            }
+            Some((Term::Atom(name), form_meta, args)) if name == "@" => {
+                let args = list(args).unwrap_or_default();
+                if !matches!(
+                    dispatch::dispatch_import(form_meta, name, args.len(), &e)?,
+                    Import::Macro { .. }
+                ) {
+                    return unsupported("@ that is not Kernel's macro");
+                }
+                let At::Set { name, value } = at_macro::at(args, &e)? else {
+                    return unsupported("an attribute read alone in a module's body");
+                };
+                if attributes::names_alias(value) {
+                    return unsupported(
+                        "an attribute whose value names an alias, which Elixir traces at each read",
+                    );
+                }
+                e.counter.set(e.counter.get() + 1);
+                let (value, next_s, next_e) = expand(value, s, e)?;
+                (s, e) = (next_s, next_e);
+                steps.push(Step::Set {
+                    name,
+                    value,
+                    line: meta::line(form_meta),
+                });
             }
             _ => return unsupported(format!("a module body form {}", describe(form))),
         }
     }
     let mut definitions = Definitions::default();
-    for (form, def_env) in captured {
-        let clause = kernel_macros::function_clause(form, &def_env)?;
-        let (kind, head, body) = (clause.kind, clause.head, clause.body);
-        functions::store_definition(kind, head, body, &clause.env, &mut definitions)?;
+    for step in steps {
+        match step {
+            Step::Set { name, value, line } => {
+                attributes::set(module, &e.attributes, name, &value, line)?;
+            }
+            Step::Define(form, def_env) => {
+                let clause = kernel_macros::function_clause(form, &def_env)?;
+                let (kind, head, body) = (clause.kind, clause.head, clause.body);
+                functions::store_definition(kind, head, body, &clause.env, &mut definitions)?;
+            }
+        }
     }
     let exports = definitions
         .stored
@@ -363,8 +404,21 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
     ))
 }
 
+/// What a module's body does as it runs, in order: an attribute set to its
+/// value, expanded, or a definition, with the environment its `def` or
+/// `defp` captured.
+enum Step<'a> {
+    Set {
+        name: &'a str,
+        value: Term,
+        line: i64,
+    },
+    Define(&'a Term, Env),
+}
+
 /// The `{:elixir_v1, info, specs}` payload `elixir_module:compile/7` builds
-/// and `elixir_erl` writes, for a module without attributes or types.
+/// and `elixir_erl` writes, for a module without types or the attributes
+/// Elixir persists, and whose `@compile` gives its compile options.
 fn payload(
     meta: &Term,
     module: &str,
@@ -443,6 +497,14 @@ fn payload(
             definition.clauses.as_slice(),
         )
     }));
+    let defined = |name: &str, arity: usize| {
+        definitions
+            .get(&(name.to_owned(), arity))
+            .is_some_and(|definition| !definition.clauses.is_empty())
+    };
+    let compile_opts = e.attributes.borrow().compile_opts(defined, &unreachable)?;
+    // `warn_unused_attributes/4`, once the module is compiled.
+    e.attributes.borrow().warn_unused(e);
     let unreachable = unreachable
         .into_iter()
         .map(|(name, arity)| Term::tuple(vec![Term::atom(&name), Term::int(arity as i64)]))
@@ -453,7 +515,7 @@ fn payload(
         (Term::atom("after_verify"), empty()),
         (Term::atom("anno"), annotation(meta)?),
         (Term::atom("attributes"), empty()),
-        (Term::atom("compile_opts"), empty()),
+        (Term::atom("compile_opts"), compile_opts),
         (Term::atom("defines_behaviour"), Term::atom("false")),
         (Term::atom("definitions"), Term::list(entries)),
         (Term::atom("deprecated"), empty()),

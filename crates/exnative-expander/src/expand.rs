@@ -264,8 +264,8 @@ fn expand_block(meta: &Term, items: &[Term], mut s: ExState, mut e: Env) -> Expa
 }
 
 /// `is_useless_building/3`, judged on the code before its expansion: a
-/// number or string, or a variable that expanded to itself, before the end
-/// of a block, whose value nothing uses.
+/// number or string, a module attribute's read, or a variable that
+/// expanded to itself, before the end of a block, whose value nothing uses.
 fn warn_useless(block_meta: &Term, item: &Term, expanded: &Term, e: &Env) {
     match item {
         Term::Binary(_) | Term::Integer(_) | Term::Float(_) => {
@@ -275,6 +275,19 @@ fn warn_useless(block_meta: &Term, item: &Term, expanded: &Term, e: &Env) {
             file_warn_worded(block_meta, e, Reason::UselessLiteral, message);
         }
         _ => {
+            if let Some((Term::Atom(at), at_meta, args)) = triple(item)
+                && at == "@"
+                && let Some([attribute]) = list(args)
+                && let Some((Term::Atom(name), _, context)) = triple(attribute)
+                && (matches!(context, Term::Atom(_))
+                    || list(context).is_some_and(<[Term]>::is_empty))
+            {
+                let message = format!(
+                    "module attribute @{name} in code block has no effect as it is never returned (remove the attribute or assign it to _ to avoid warnings)"
+                );
+                file_warn(at_meta, e, Reason::UselessAttr, message);
+                return;
+            }
             if let Some((Term::Atom(name), var_meta, context @ Term::Atom(_))) = triple(item)
                 && let Some((Term::Atom(expanded_name), _, expanded_context)) = triple(expanded)
                 && expanded_name == name

@@ -1,0 +1,225 @@
+//! ExNative's own version of Kernel's `@/1` macro, which sets and reads a
+//! module's attributes.
+//!
+//! Like the other Kernel macros the expander handles itself
+//! (kernel_macros.rs), it is not adapted from Elixir's code (decision
+//! 0013, The expander): it is written from the macro's documentation and
+//! from what pinned Elixir does with it, as the expander's oracle records
+//! it. The attributes themselves are kept as `Module` keeps them
+//! (attributes.rs).
+//!
+//! The documented contract it follows:
+//! - `@name value` in a module's body sets the attribute `name` to `value`
+//!   as the body runs; set again, it takes the new value from there on.
+//! - `@name` in a function is the value the attribute had where the
+//!   function was defined, put into the function's code; elsewhere in the
+//!   module's body it reads the attribute as the body runs.
+//! - An attribute is set only in a module's body, outside any function,
+//!   and read only in a module.
+//! - `@type`, `@spec` and the other typespec attributes declare types, and
+//!   the attributes Elixir reserves carry meanings of their own. Of these,
+//!   the expander handles `@moduledoc`, the module's documentation, and
+//!   `@compile`, options for the module's compilation, accumulated, and
+//!   stops on the others.
+//!
+//! Each expansion of `@` advances the module's counter, as every macro's
+//! does.
+
+use exnative_syntax::term::Term;
+
+use crate::attributes::{escape, linify};
+use crate::expand::{Out, expand};
+use crate::functions::describe;
+use crate::lexical::Mode;
+use crate::meta::{self, list, triple};
+use crate::state::{Context, Env, ExState};
+use crate::{Expanded, unsupported};
+
+/// The attributes Elixir reserves, or whose name `@` treats apart, that
+/// the expander does not handle yet.
+const DECLINED: &[&str] = &[
+    "after_compile",
+    "after_verify",
+    "before_compile",
+    "behavior",
+    "behaviour",
+    "callback",
+    "deprecated",
+    "derive",
+    "dialyzer",
+    "doc",
+    "enforce_keys",
+    "external_resource",
+    "file",
+    "impl",
+    "macrocallback",
+    "nifs",
+    "on_definition",
+    "on_load",
+    "opaque",
+    "optional_callbacks",
+    "spec",
+    "type",
+    "typedoc",
+    "typep",
+    "vsn",
+];
+
+/// Whether `name/arity` is a Kernel macro the expander expands itself as a
+/// call: `@/1`.
+pub(crate) fn expands(name: &str, arity: usize) -> bool {
+    name == "@" && arity == 1
+}
+
+/// What a call of `@` asks for.
+#[derive(Debug, PartialEq)]
+pub(crate) enum At<'a> {
+    /// `@name value`.
+    Set { name: &'a str, value: &'a Term },
+    /// `@name`.
+    Read { name: &'a str },
+}
+
+/// What `@` with `args` asks for in `e`. A call the expander does not
+/// handle, or one Elixir raises for, stops it.
+pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
+    let [arg] = args else {
+        return unsupported(format!("@ with {} arguments", args.len()));
+    };
+    let Some((Term::Atom(name), _, rest)) = triple(arg) else {
+        return unsupported(format!("@ of {}", describe(arg)));
+    };
+    if name == "__aliases__" {
+        return unsupported("@ of an alias, which raises");
+    }
+    if e.module.is_none() {
+        return unsupported("@ outside a module, which raises");
+    }
+    if DECLINED.contains(&name.as_str()) {
+        return unsupported(format!("the module attribute @{name}"));
+    }
+    let function = e.function.is_some();
+    if !function && e.context != Context::None {
+        return unsupported("@ in a pattern or a guard outside a function, which raises");
+    }
+    match rest {
+        Term::Atom(_) => Ok(At::Read { name }),
+        _ => match list(rest) {
+            Some([value]) if !function => Ok(At::Set { name, value }),
+            Some([_]) => unsupported("an attribute set in a function, which raises"),
+            Some([]) => unsupported("@name(), which warns as deprecated"),
+            _ => unsupported("@name with several arguments, which raises"),
+        },
+    }
+}
+
+/// `@` called within code: a read. In a function, the value the attribute
+/// has, escaped and put in the code at the call's line; elsewhere, a call
+/// that reads the attribute as the module's body runs
+/// (`Module.__get_attribute__/4`, which the evaluator's host answers).
+pub(crate) fn expand_call(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Out> {
+    let name = match at(args, &e)? {
+        At::Read { name } => name,
+        At::Set { .. } => {
+            return unsupported("an attribute set within code, outside the module's body");
+        }
+    };
+    let line = meta::line(meta);
+    if e.function.is_none() {
+        if name == "moduledoc" {
+            return unsupported("@moduledoc read outside a function");
+        }
+        let Some(module) = e.module.clone() else {
+            return unsupported("@ outside a module, which raises");
+        };
+        e.counter.set(e.counter.get() + 1);
+        // The call's dispatch, as the expansion of the macro's result
+        // traces it.
+        e.tracker
+            .borrow_mut()
+            .remote_dispatch("Elixir.Module", Mode::Compile);
+        let at_line = Term::keywords(vec![("line", Term::int(line))]);
+        let dot = Term::call(
+            Term::atom("."),
+            at_line.clone(),
+            Term::list(vec![
+                Term::atom("Elixir.Module"),
+                Term::atom("__get_attribute__"),
+            ]),
+        );
+        let args = vec![
+            Term::atom(&module),
+            Term::atom(name),
+            Term::int(line),
+            Term::atom("true"),
+        ];
+        return Ok((Term::call(dot, at_line, Term::list(args)), s, e));
+    }
+    let value = e
+        .attributes
+        .borrow_mut()
+        .read(name)
+        .unwrap_or_else(|| Term::atom("nil"));
+    let value = match (name, value) {
+        ("moduledoc", Term::Tuple(parts)) if parts.len() == 2 => parts[1].clone(),
+        (_, value) => value,
+    };
+    let escaped = escape(&value)?;
+    e.counter.set(e.counter.get() + 1);
+    expand(&linify(&escaped, line), s, e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn module_env() -> Env {
+        let mut e = Env::new("nofile");
+        e.module = Some("Elixir.A".into());
+        e
+    }
+
+    fn call(name: &str, args: Term) -> Term {
+        Term::call(Term::atom(name), Term::list(vec![]), args)
+    }
+
+    #[test]
+    fn a_set_and_a_read_are_told_apart_by_the_argument() {
+        let e = module_env();
+        let set = [call("x", Term::list(vec![Term::int(1)]))];
+        assert_eq!(
+            at(&set, &e),
+            Ok(At::Set {
+                name: "x",
+                value: &Term::int(1)
+            })
+        );
+        let read = [call("x", Term::atom("nil"))];
+        assert_eq!(at(&read, &e), Ok(At::Read { name: "x" }));
+    }
+
+    #[test]
+    fn reserved_attributes_a_set_in_a_function_and_a_use_outside_a_module_stop() {
+        let e = module_env();
+        let doc = [call("doc", Term::list(vec![Term::binary("hi")]))];
+        assert!(at(&doc, &e).is_err());
+        let mut in_function = module_env();
+        in_function.function = Some(("f".into(), 0));
+        let set = [call("x", Term::list(vec![Term::int(1)]))];
+        assert!(at(&set, &in_function).is_err());
+        assert!(at(&set, &Env::new("nofile")).is_err());
+    }
+
+    #[test]
+    fn a_read_outside_a_function_calls_module_and_counts() {
+        let e = module_env();
+        let meta = Term::keywords(vec![("line", Term::int(4))]);
+        let (call, _, e) =
+            expand_call(&meta, &[call("x", Term::atom("nil"))], ExState::new(), e).unwrap();
+        assert_eq!(e.counter.get(), 1);
+        assert!(
+            exnative_syntax::diff::elixir_like(&call).contains("__get_attribute__"),
+            "{call:?}"
+        );
+    }
+}
