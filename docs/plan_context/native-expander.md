@@ -672,6 +672,39 @@ its dependencies, which run Elixir at compile time.
    unused, a quoted import not inlined or not dispatched, a function
    taken for a macro, and a counter that does not advance fail the
    check.
+   ExNative's own Kernel (`crates/exnative-expander/kernel/kernel.ex`,
+   since 2026-12-14) holds Kernel's macros as Elixir source, written from
+   their documentation and the expansion the oracle records, not adapted
+   from `kernel.ex`. The expander expands it once per thread as the
+   module Kernel, without Kernel's imports as Elixir expands its own
+   (`kernel_source.rs`), and a call to one of its macros, imported,
+   quoted with its imports or remote, runs it as any macro runs. Its
+   first, representative subset: `if`, `unless`, `!`, `&&`, `||`, `and`
+   and `or` (in a body and in a guard, from `__CALLER__`'s context, which
+   the evaluator now gives a macro), `|>`, `to_string`, `<>` with its
+   chains, `in` over lists, ranges and variables, and `..` and `..//`.
+   Each builds its code itself with the metadata Elixir's expansion
+   records, and expands as many macros as Elixir's does, since each
+   advances the module's counter: `in` over a range calls `Kernel.and`
+   remotely, as the doubled `generated` Elixir records shows. A shape
+   the oracle has not shown raises, which stops the expander rather than
+   guess: `..` over an operand that is neither a variable nor an integer,
+   whose expansion Elixir's `..` runs first, before its own
+   (`Macro.expand/2`, which the evaluator cannot ask the expander for
+   yet), `in` over a stepped range, `!` of a call that may give a
+   boolean, and `&&` or `||` in a guard. The expansion of `case` now
+   follows Elixir's for a case a macro marks `optimize_boolean`, whose
+   subject gives a boolean: only its `false` and `true` clauses stay
+   (`booleans.rs`, adapted). 459 of the 545 recorded modules match.
+   Controls: the falsy clause last, `optimize_boolean` or the generated
+   guard left out, `||`'s second clause on `_`, `and`'s badbool clause
+   dropped, `and` in a guard as `:erlang.and`, a list's `or` chain
+   nested to the right, `in` over a range by an imported `and`, a chain
+   of `<>` not flattened, a negated bound left as a call, `|>` into the
+   last argument, `!` of a comparison with its clauses swapped, a
+   one-element list as an `or`, `unless` as `if`, the boolean rewrite
+   skipped or blind to comparisons, and a guard's context not given to
+   `__CALLER__` fail the check.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198

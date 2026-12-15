@@ -90,6 +90,15 @@ fn assert_valid_name(kind: &str, name: &str, args: &[Term], meta: &Term) -> Expa
 
 /// `elixir_def:store_definition/5` and `/10`, for a clause that
 /// `def` or `defp` defines (`kernel_macros::function_clause`).
+/// The state a clause expands in: a macro's may read `__CALLER__`
+/// (`elixir_def:env_for_expansion/3`).
+fn clause_state(kind: &str) -> ExState {
+    ExState {
+        caller: kind.starts_with("defmacro"),
+        ..ExState::new()
+    }
+}
+
 pub(crate) fn store_definition(
     kind: &str,
     call: &Term,
@@ -149,7 +158,7 @@ pub(crate) fn store_definition(
         }
         Some(body) => match list(body) {
             Some([Term::Tuple(pair)]) if pair.len() == 2 && atom(&pair[0]) == Some("do") => {
-                vec![def(&def_meta, &args, &guards, &pair[1], ExState::new(), fun_env)?]
+                vec![def(&def_meta, &args, &guards, &pair[1], clause_state(kind), fun_env)?]
             }
             Some(options)
                 if options
@@ -160,7 +169,7 @@ pub(crate) fn store_definition(
                 // or `after` is a `try` marked as the definition's.
                 let meta = meta::prepend(&def_meta, "definition", Term::atom(kind));
                 let body = Term::call(Term::atom("try"), meta, Term::list(vec![body.clone()]));
-                vec![def(&def_meta, &args, &guards, &body, ExState::new(), fun_env)?]
+                vec![def(&def_meta, &args, &guards, &body, clause_state(kind), fun_env)?]
             }
             _ => {
                 let message = format!("missing :do option in \"{kind}\"");

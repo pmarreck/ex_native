@@ -7940,7 +7940,7 @@
       # compiles from them. Evaluation fails when a tracked .ex or .exs file
       # lies outside the roots.
       parserCorpusFiles = root: pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") root;
-      parserCorpusRootPaths = [ ./benchmarks ./examples ./frontend ./nix ./tests ];
+      parserCorpusRootPaths = [ ./benchmarks ./crates ./examples ./frontend ./nix ./tests ];
       parserCorpusRoot = root: pkgs.lib.fileset.toSource { inherit root; fileset = parserCorpusFiles root; };
       parserCorpusFrontend = parserCorpusRoot ./frontend;
       parserCorpusTests = parserCorpusRoot ./tests;
@@ -7963,6 +7963,8 @@
         pkgs.lib.concatStringsSep " " ([
           "benchmarks=${parserCorpusRoot ./benchmarks}"
           "control=${parserControlCases}"
+          # ExNative's own Kernel (crates/exnative-expander/kernel).
+          "crates=${parserCorpusRoot ./crates}"
           "elixir=${elixir.src}/lib"
           "examples=${parserCorpusRoot ./examples}"
           "frontend=${parserCorpusFrontend}"

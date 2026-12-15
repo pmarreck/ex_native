@@ -16,6 +16,7 @@ use exnative_syntax::term::Term;
 
 use crate::at_macro;
 use crate::kernel::{contains, exports, required_macros};
+use crate::kernel_source;
 use crate::lexical::{self, Mode};
 use crate::macros;
 use crate::meta::{atom, get, is_true, list};
@@ -71,6 +72,26 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
                 .import_dispatch(receiver, name, arity, Mode::Compile);
             return Ok(Import::Macro {
                 receiver: receiver.clone(),
+            });
+        }
+        // A macro of ExNative's Kernel, run where the call is.
+        ([], [receiver]) if receiver == "Elixir.Kernel" => {
+            let Some(kernel) = kernel_source::with_macro(name, arity) else {
+                return unsupported(format!("a call to the macro Kernel.{name}/{arity}"));
+            };
+            // `{imported_macro, ...}`, `elixir_lexical:record_import/4` and
+            // `elixir_import:record/4`.
+            e.tracker
+                .borrow_mut()
+                .import_dispatch(receiver, name, arity, Mode::Compile);
+            if e.function.is_some() && e.module.as_deref() != Some(receiver.as_str()) {
+                e.imported
+                    .borrow_mut()
+                    .insert((name.to_owned(), arity), receiver.clone());
+            }
+            return Ok(Import::Defined {
+                receiver: receiver.clone(),
+                payload: kernel.payload.clone(),
             });
         }
         ([], [receiver]) => {
@@ -187,6 +208,13 @@ fn quoted_import(receiver: &Term, name: &str, arity: usize, e: &Env) -> Expanded
                     receiver: receiver.to_owned(),
                 })
             }
+            None if receiver == "Elixir.Kernel" => match kernel_source::with_macro(name, arity) {
+                Some(kernel) => Ok(Import::Defined {
+                    receiver: receiver.to_owned(),
+                    payload: kernel.payload.clone(),
+                }),
+                None => unsupported(format!("a call to the macro Kernel.{name}/{arity}")),
+            },
             None => unsupported(format!(
                 "a call to the macro {}.{name}/{arity}",
                 inspect_module(receiver)
@@ -392,7 +420,12 @@ mod tests {
             dispatch_import(&meta, "helper", 1, &env()),
             Ok(Import::Local)
         );
-        assert!(dispatch_import(&meta, "if", 2, &env()).is_err());
+        // A macro of ExNative's Kernel runs; one it does not define stops.
+        assert!(matches!(
+            dispatch_import(&meta, "if", 2, &env()),
+            Ok(Import::Defined { receiver, .. }) if receiver == "Elixir.Kernel"
+        ));
+        assert!(dispatch_import(&meta, "sigil_c", 2, &env()).is_err());
     }
 
     #[test]

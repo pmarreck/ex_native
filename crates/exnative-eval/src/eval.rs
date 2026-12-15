@@ -203,6 +203,10 @@ impl<'p> Frame<'p> {
     }
 
     fn variable(&self, name: &str, meta: &Term) -> Evaluated<Value> {
+        // `__CALLER__`, which expansion leaves in a macro's body.
+        if name == "__CALLER__" {
+            return self.program.caller();
+        }
         let Some(version) = version(meta) else {
             return unsupported(format!(
                 "the variable {name}, which expansion did not number"
@@ -388,7 +392,10 @@ impl<'p> Frame<'p> {
         if module == "erlang" {
             return erlang::call(function, args);
         }
-        if module == "Elixir.Kernel" {
+        // Kernel's functions the evaluator runs natively, but for those
+        // of ExNative's own Kernel, loaded as the module, which its
+        // macros call.
+        if module == "Elixir.Kernel" && !self.program.defines(module, function, args.len()) {
             return kernel::call(function, args);
         }
         if module == "lists" {

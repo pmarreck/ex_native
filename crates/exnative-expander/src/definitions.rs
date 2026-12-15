@@ -26,6 +26,7 @@ use crate::dispatch::{self, Alias, Import};
 use crate::expand::expand;
 use crate::functions::{self, Definition, Definitions, describe};
 use crate::kernel_macros;
+use crate::kernel_source;
 use crate::lexical;
 use crate::meta::{self, atom, list, triple};
 use crate::modules_table::MODULES;
@@ -79,13 +80,17 @@ pub struct Rejection {
 /// Elixir raises at the end of a module it logged errors in, or at the
 /// error that stops it.
 pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
+    expand_in(forms, Env::new(file))
+}
+
+/// `expand_file/2` with the environment `top` the file starts in.
+pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
     // `elixir_compiler:compile/4` expands every top-level form before any
     // module compiles: each directive changes the environment of what
     // follows, and each `defmodule` captures it, with its module among the
     // context's. The modules then compile in order, each with the modules
     // before it loaded. A file of modules alone takes Elixir's fast path
     // (`only_defmodule/1`), which compiles each as it comes, alike.
-    let mut top = Env::new(file);
     let mut s = ExState::new();
     let mut pending = Vec::new();
     let fast = only_defmodule(forms);
@@ -327,7 +332,9 @@ fn compile(
             format!("redefining module {module} (current version defined in memory)")
         });
         warnings::file_warn_worded(&line, &e, Reason::ModuleDefined, message);
-    } else if MODULES.iter().any(|(name, ..)| *name == module) {
+    } else if MODULES.iter().any(|(name, ..)| *name == module)
+        && !(module == "Elixir.Kernel" && kernel_source::building())
+    {
         warnings::unsupported(
             &e,
             "a module that redefines one of Elixir's, loaded from a path the expander cannot name",

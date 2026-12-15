@@ -139,4 +139,9 @@ until `Kernel` lands, and its modules wait until then.
    expander's `macros.rs` calls).
 
 Then `Kernel` (stage 4 of the expander), whose macros are Elixir source
-run by this evaluator.
+run by this evaluator. Since 2026-12-14 a macro reads `__CALLER__`, the
+caller's environment as a `Macro.Env` map of its context, file,
+function, line and module, which `Program::run_macro` holds while the
+macro runs, and a call to `Kernel` goes to ExNative's own Kernel when
+the program loaded it with the function, else to the functions the
+evaluator runs natively.

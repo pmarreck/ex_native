@@ -2,7 +2,7 @@
 //! leaves them, read from the `{:elixir_v1, info, specs}` payload Elixir
 //! writes in a module's debug info and ExNative's expander produces.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -42,6 +42,9 @@ pub struct Program {
     modules: BTreeMap<String, BTreeMap<(String, usize), Definition>>,
     depth: Cell<usize>,
     host: Option<Rc<dyn Host>>,
+    /// The environment of the call a running macro was called from, which
+    /// its body reads as `__CALLER__`.
+    caller: RefCell<Option<Value>>,
 }
 
 /// What the code around the evaluator answers: the calls a module's body
@@ -151,10 +154,15 @@ impl Program {
     /// Runs `module`'s macro `name` on `args`, the quoted code of a call's
     /// arguments, as the expander runs a macro where it is called: its
     /// first clause whose patterns match and one of whose guards holds,
-    /// and with none, `function_clause`. A macro reads `__CALLER__`, the
-    /// caller's environment, which the evaluator does not give: one that
-    /// does stops it, as a variable not bound.
-    pub fn run_macro(&self, module: &str, name: &str, args: Vec<Value>) -> Evaluated<Value> {
+    /// and with none, `function_clause`. Its body reads `caller`, the
+    /// environment of the call, as `__CALLER__`.
+    pub fn run_macro(
+        &self,
+        module: &str,
+        name: &str,
+        args: Vec<Value>,
+        caller: Value,
+    ) -> Evaluated<Value> {
         let macro_clauses = self
             .modules
             .get(module)
@@ -171,9 +179,26 @@ impl Program {
             return unsupported(format!("calls nested more than {MAX_DEPTH} deep"));
         }
         self.depth.set(depth + 1);
+        let outer = self.caller.replace(Some(caller));
         let result = self.run_clauses(module, &definition.clauses, &args);
+        self.caller.replace(outer);
         self.depth.set(depth);
         result
+    }
+
+    /// `__CALLER__`, in the body of a macro that runs.
+    pub(crate) fn caller(&self) -> Evaluated<Value> {
+        match &*self.caller.borrow() {
+            Some(caller) => Ok(caller.clone()),
+            None => unsupported("__CALLER__ outside a macro that runs"),
+        }
+    }
+
+    /// Whether `module` is loaded with a definition `name/arity`.
+    pub(crate) fn defines(&self, module: &str, name: &str, arity: usize) -> bool {
+        self.modules
+            .get(module)
+            .is_some_and(|definitions| definitions.contains_key(&(name.to_owned(), arity)))
     }
 
     fn run_clauses(&self, module: &str, clauses: &[Clause], args: &[Value]) -> Evaluated<Value> {
@@ -329,7 +354,7 @@ mod tests {
         program.load("Elixir.M", &payload()).expect("loads");
         let code = Value::atom("a");
         let result = program
-            .run_macro("Elixir.M", "double", vec![code])
+            .run_macro("Elixir.M", "double", vec![code], Value::nil())
             .expect("runs");
         let expected = Value::tuple(vec![
             Value::atom("*"),
@@ -345,7 +370,9 @@ mod tests {
         program.load("Elixir.M", &payload()).expect("loads");
         for (module, arity) in [("Elixir.M", 2), ("Elixir.M", 3), ("Elixir.N", 1)] {
             let args = vec![Value::Int(1); arity];
-            let Err(Stop::Unsupported(why)) = program.run_macro(module, "double", args) else {
+            let Err(Stop::Unsupported(why)) =
+                program.run_macro(module, "double", args, Value::nil())
+            else {
                 panic!("{module}.double/{arity} ran as a macro");
             };
             assert!(why.contains("does not hold"), "{why}");

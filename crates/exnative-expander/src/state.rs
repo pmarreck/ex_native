@@ -58,6 +58,8 @@ pub enum Prematch {
 /// Elixir's `#elixir_ex{}`: the expansion state.
 #[derive(Clone, Debug)]
 pub struct ExState {
+    /// Whether `__CALLER__` may be read: in the clauses of a macro.
+    pub caller: bool,
     pub prematch: Prematch,
     /// Every variable defined so far, with its current version.
     pub read: Vars,
@@ -76,6 +78,7 @@ impl ExState {
     /// `elixir_env:env_to_ex/1` for an environment without variables.
     pub fn new() -> Self {
         Self {
+            caller: false,
             prematch: Prematch::None,
             read: Vars::new(),
             write: None,

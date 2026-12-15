@@ -143,6 +143,13 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
                 e,
             ))
         }
+        // In a macro's clause, `__CALLER__` stays as it is, for the
+        // evaluator to give the caller's environment where it runs.
+        ("__CALLER__", None) if context && s.caller && e.context != Context::Match => Ok((
+            Term::call(Term::atom(name), meta.clone(), args.clone()),
+            s,
+            e,
+        )),
         ("__CALLER__" | "__ENV__", None) if context => unsupported(name.to_owned()),
         ("__cursor__", Some(_)) => file_error(
             meta,

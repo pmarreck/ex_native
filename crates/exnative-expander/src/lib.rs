@@ -26,6 +26,7 @@
 pub mod at_macro;
 pub mod attributes;
 pub mod bitstrings;
+mod booleans;
 pub mod branches;
 pub mod calls;
 pub mod captures;
@@ -41,6 +42,7 @@ pub mod guards;
 pub mod imports;
 pub mod kernel;
 pub mod kernel_macros;
+mod kernel_source;
 pub mod lexical;
 pub mod macros;
 pub mod maps;

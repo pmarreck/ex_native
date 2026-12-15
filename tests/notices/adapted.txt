@@ -80,6 +80,8 @@ crates/exnative-expander/src/attributes.rs elixir:lib/elixir/src/elixir_module.e
 crates/exnative-expander/src/attributes.rs elixir:lib/elixir/src/elixir_quote.erl
 crates/exnative-expander/src/bitstrings.rs elixir:lib/elixir/src/elixir_bitstring.erl
 crates/exnative-expander/src/bitstrings/specs.rs elixir:lib/elixir/src/elixir_bitstring.erl
+crates/exnative-expander/src/booleans.rs elixir:lib/elixir/src/elixir_expand.erl
+crates/exnative-expander/src/booleans.rs elixir:lib/elixir/src/elixir_utils.erl
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_clauses.erl
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/branches.rs elixir:lib/elixir/src/elixir_fn.erl

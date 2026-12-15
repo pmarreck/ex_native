@@ -23,7 +23,8 @@ it.
    pinned version, the pinned packages already among the build inputs, such
    as Phoenix and Plug, and every Elixir file of the repository: our
    standard library and frontend, the test fixtures, the examples, the
-   benchmarks and the Nix helpers. Each top-level folder holding one is a
+   benchmarks, the Nix helpers and the expander's own Kernel
+   (`crates`, since 2026-12-14). Each top-level folder holding one is a
    root (`parserCorpusRootPaths` in `flake.nix`), and evaluation fails when a
    tracked `.ex` or `.exs` file lies outside them, so a new file is compared
    from the start (2026-12-11). The Elixir the build generates for programs

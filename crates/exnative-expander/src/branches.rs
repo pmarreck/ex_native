@@ -15,6 +15,7 @@
 
 use exnative_syntax::term::Term;
 
+use crate::booleans::{returns_boolean, rewrite_case_clauses};
 use crate::clauses::{Left, Where, expand_clauses, origin};
 use crate::expand::{Out, expand};
 use crate::meta::{self, atom, list, triple};
@@ -23,7 +24,7 @@ use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
 use crate::unused::{merge_and_check_unused_vars, reset_unused_vars};
 use crate::warnings::{Reason, file_warn_in_file};
-use crate::{Expanded, file_error, unsupported, worded};
+use crate::{Expanded, file_error, worded};
 
 /// `{name, [version: counter | meta], args}` and the state after it.
 fn versioned(name: &str, meta: &Term, args: Vec<Term>, mut s: ExState, e: Env) -> Out {
@@ -87,10 +88,14 @@ fn pair(key: &str, value: Term) -> Term {
 /// `expand_case/5` and `elixir_clauses:'case'/4`: `case expr do clauses end`.
 pub fn expand_case(meta: &Term, expr: &Term, opts: &Term, s: ExState, e: Env) -> Expanded<Out> {
     assert_no_match_or_guard_scope(meta, "case", &s, &e)?;
-    if meta::get(meta, "optimize_boolean").is_some() {
-        return unsupported("a case a macro marked optimize_boolean");
-    }
     let (expr, mut s, e) = expand(expr, s, e)?;
+    let rewritten;
+    let opts = if meta::is_true(meta, "optimize_boolean") && returns_boolean(&expr) {
+        rewritten = rewrite_case_clauses(opts);
+        &rewritten
+    } else {
+        opts
+    };
     let opts = options(meta, "case", opts)?;
     if opts.is_empty() {
         return file_error(meta, worded("missing_option", missing("case", &["do"])));

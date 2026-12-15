@@ -2,6 +2,9 @@ bitstrings.ex Elixir.EvalCase.BitsBuild
 bitstrings.ex Elixir.EvalCase.BitsLittleAndHalf
 bitstrings.ex Elixir.EvalCase.BitsMatch
 bitstrings.ex Elixir.EvalCase.BitsRaise
+booleans.ex Elixir.EvalCase.BadBool
+booleans.ex Elixir.EvalCase.BadBoolOr
+booleans.ex Elixir.EvalCase.GuardFails
 calls-out.ex Elixir.EvalCase.Lists
 calls-out.ex Elixir.EvalCase.ListsWithFunctions
 calls-out.ex Elixir.EvalCase.Maps

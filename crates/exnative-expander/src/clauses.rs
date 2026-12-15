@@ -47,6 +47,7 @@ fn match_with<T: ?Sized, R>(
 ) -> Expanded<(R, ExState, Env)> {
     let context = e.context;
     let call_s = ExState {
+        caller: before.caller,
         prematch: Prematch::Match {
             read: before.read.clone(),
             version: after.version,
@@ -63,6 +64,7 @@ fn match_with<T: ?Sized, R>(
         cycles.validate(meta, || quoted::to_string(&shown()))?;
     }
     let end_s = ExState {
+        caller: after.caller,
         prematch: before.prematch.clone(),
         read: se.read,
         write: se.write,

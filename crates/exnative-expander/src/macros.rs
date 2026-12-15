@@ -22,11 +22,13 @@
 use std::rc::Rc;
 
 use exnative_eval::{Program, Stop as Stopped, Value};
+use exnative_syntax::diff::elixir_like;
 use exnative_syntax::term::Term;
 
 use crate::expand::{Out, expand};
+use crate::kernel_source::{self, KERNEL};
 use crate::meta::{self, atom, list, triple};
-use crate::state::{Env, ExState};
+use crate::state::{Context, Env, ExState};
 use crate::{Expanded, unsupported};
 
 /// The kind of the definition `name/arity` among a payload's or a
@@ -89,6 +91,14 @@ pub(crate) fn required_macro(
     arity: usize,
     e: &Env,
 ) -> Option<Rc<Term>> {
+    // ExNative's Kernel, always required.
+    if receiver == KERNEL {
+        let kernel = kernel_source::with_macro(name, arity)?;
+        e.tracker
+            .borrow_mut()
+            .remote_dispatch(receiver, crate::lexical::Mode::Compile);
+        return Some(kernel.payload.clone());
+    }
     let payload = e.compiled.get(receiver)?;
     let required = meta::is_true(call_meta, "required")
         || e.requires
@@ -170,20 +180,20 @@ pub(crate) fn expand_macro(
     } else {
         args.to_vec()
     };
-    let mut program = Program::new();
-    for (module, compiled) in e.compiled.iter() {
-        if module != receiver
-            && let Err(stop) = program.load(module, compiled)
-        {
-            return unsupported(format!("a module the evaluator cannot load: {}", why(stop)));
-        }
-    }
-    if let Err(stop) = program.load(receiver, payload) {
-        return unsupported(format!(
-            "a macro's module the evaluator cannot load: {}",
-            why(stop)
-        ));
-    }
+    // ExNative's Kernel runs in the program that loaded it, once; while
+    // its source expands, its macros run as any module's own.
+    let kernel;
+    let loaded;
+    let program = if receiver == KERNEL && !kernel_source::building() {
+        let Some(built) = kernel_source::kernel() else {
+            return unsupported("a macro of ExNative's Kernel, whose source does not expand");
+        };
+        kernel = built;
+        &kernel.program
+    } else {
+        loaded = load(receiver, payload, &e)?;
+        &loaded
+    };
     let values = args
         .iter()
         .map(|arg| Value::from_term(arg).ok_or(()))
@@ -191,7 +201,7 @@ pub(crate) fn expand_macro(
     let Ok(values) = values else {
         return unsupported("a macro's argument the evaluator cannot hold");
     };
-    let result = match program.run_macro(receiver, name, values) {
+    let result = match program.run_macro(receiver, name, values, caller(call_meta, &e)) {
         Ok(result) => result,
         Err(stop) => {
             return unsupported(format!("a macro the evaluator does not run: {}", why(stop)));
@@ -211,10 +221,62 @@ pub(crate) fn expand_macro(
     expand(&quoted, s, e)
 }
 
+/// A program with `receiver`'s definitions, as `payload` holds them, and
+/// those of the modules the file defined before.
+fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
+    let mut program = Program::new();
+    for (module, compiled) in e.compiled.iter() {
+        if module != receiver
+            && let Err(stop) = program.load(module, compiled)
+        {
+            return unsupported(format!("a module the evaluator cannot load: {}", why(stop)));
+        }
+    }
+    if let Err(stop) = program.load(receiver, payload) {
+        return unsupported(format!(
+            "a macro's module the evaluator cannot load: {}",
+            why(stop)
+        ));
+    }
+    Ok(program)
+}
+
+/// `__CALLER__`, the environment of the call a macro runs for: as much of
+/// `Macro.Env` as the macros here read, its context, file, function, line
+/// and module.
+fn caller(call_meta: &Term, e: &Env) -> Value {
+    let context = match e.context {
+        Context::None => Value::nil(),
+        Context::Match => Value::atom("match"),
+        Context::Guard => Value::atom("guard"),
+    };
+    let function = e
+        .function
+        .as_ref()
+        .map_or_else(Value::nil, |(name, arity)| {
+            Value::tuple(vec![Value::atom(name), Value::Int(*arity as i64)])
+        });
+    let module = e.module.as_deref().map_or_else(Value::nil, Value::atom);
+    Value::map(vec![
+        (Value::atom("__struct__"), Value::atom("Elixir.Macro.Env")),
+        (Value::atom("context"), context),
+        (
+            Value::atom("file"),
+            Value::Binary(e.file.as_bytes().to_vec()),
+        ),
+        (Value::atom("function"), function),
+        (Value::atom("line"), Value::Int(meta::line(call_meta))),
+        (Value::atom("module"), module),
+    ])
+}
+
 fn why(stop: Stopped) -> String {
     match stop {
         Stopped::Unsupported(why) => why,
-        Stopped::Raised { .. } => "it raises, which fails the expansion".to_owned(),
+        Stopped::Raised { reason, .. } => match reason.to_term() {
+            Some(reason) => format!("it raises {}", elixir_like(&reason)),
+            None => "it raises".to_owned(),
+        },
     }
 }
 
