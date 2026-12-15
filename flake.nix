@@ -202,6 +202,16 @@
       cRuntime = import ./nix/c-runtime.nix { inherit pkgs; erlang = beam.erlang; };
       regexPcre2 = cRuntime.buildRegexPcre2 pkgs.pkgsMusl;
       dynamicRegexPcre2 = cRuntime.buildRegexPcre2 pkgs;
+      # Keep the frontend's validation pin independent of OTP and of the
+      # libraries linked into generated programs. Reuse the static, no-JIT build.
+      frontendPcre2 = dynamicRegexPcre2.overrideAttrs (final: previous: {
+        version = "10.50";
+        meta = previous.meta // { outputsToInstall = [ "out" "dev" ]; };
+        src = pkgs.fetchurl {
+          url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${final.version}/pcre2-${final.version}.tar.bz2";
+          hash = "sha256-f6sYTRfY8k9S3rTrN4KvdIRUGRPLx1KVxdKSsc+eGh0=";
+        };
+      });
       floatShort = cRuntime.buildFloatShort pkgs.pkgsMusl;
       dynamicFloatShort = cRuntime.buildFloatShort pkgs;
       wasiPcre2 = (cRuntime.buildRegexPcre2 pkgs.pkgsCross.wasi32).out;
@@ -8105,6 +8115,9 @@
         doCheck = true;
         # The parser's own tests and lints run in parserSyntax.
         checkPhase = ''
+          "$CC" -I${pkgs.lib.getDev frontendPcre2}/include ${./tests/expander/pcre2.c} \
+            ${frontendPcre2.out}/lib/libpcre2-8.a -o check-pcre2
+          ./check-pcre2 ${frontendPcre2.version}
           for crate in exnative-expander exnative-eval exnative-expander-tools; do
             (cd "$crate" &&
               cargo fmt --check &&
@@ -9706,6 +9719,7 @@
         math-libc-example = mathLibcExample;
         default = labeledCompiler;
         unit-tests = unitTests;
+        frontend-pcre2 = frontendPcre2;
         prime-job-worker = primeJobWorker;
         rust-crate-archive = rustCrateArchive;
         rust-crate-example = rustCrateExample;

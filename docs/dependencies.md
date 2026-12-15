@@ -62,6 +62,10 @@ Unicode 17.0 release source and its database readme.
 
 ## Compiler and test inputs
 
+- The experimental expander checks use the static 8-bit library from
+  [PCRE2 10.50](https://github.com/PCRE2Project/pcre2/releases/tag/pcre2-10.50)
+  (BSD-3-Clause with the PCRE2 exception). Build it with
+  `nix build .#frontend-pcre2`. Generated programs still use 10.47.
 - The compiler's [Cargo lockfile](../Cargo.lock) includes its build-time and
   platform-specific dependencies. The pinned crate manifests are predominantly
   MIT or Apache-2.0. `zmij` is MIT, `memchr` is Unlicense or MIT,

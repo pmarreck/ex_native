@@ -830,8 +830,8 @@ parsing.
   scope", reported to the owner. Elixir compiles a `~r` of plain text
   as it expands it and stores PCRE2's exported pattern,
   `:re.import({:re_exported_pattern, version, source, options, code})`,
-  whose version and code are PCRE2's bytes. ExNative has no PCRE2, and
-  its exchange (`frontend/exchange.exs`) reads such a pattern by its
+  whose version and code are PCRE2's bytes. ExNative's exchange
+  (`frontend/exchange.exs`) reads such a pattern by its
   source and options alone. Within that call the comparison
   (`expander-compare/difference.rs`) accepts any binaries for the
   version and the code, and compares the source and options, and the
@@ -841,6 +841,10 @@ parsing.
   allowance also takes the source or takes a pattern outside
   `:re.import`. What it gives up: Elixir rejects a pattern PCRE2 cannot
   compile as it expands it, and the expander does not yet (PLAN).
+  The frontend now pins upstream PCRE2 10.50 for validation. The
+  expander build checks the library version and compiles patterns
+  with explicit byte lengths in `tests/expander/pcre2.c`. Calling it
+  from the literal sigil expansion is still pending.
 
 ## Questions for the owner, answered 2026-12-13
 
