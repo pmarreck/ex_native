@@ -38,7 +38,7 @@ fn rank(value: &Value) -> u8 {
         Value::Map(_) => 7,
         Value::List { items, tail: None } if items.is_empty() => 8,
         Value::List { .. } => 9,
-        Value::Binary(_) => 10,
+        Value::Binary(_) | Value::Bits(_) => 10,
     }
 }
 
@@ -49,6 +49,12 @@ fn order(left: &Value, right: &Value, exact: bool) -> Ordering {
     match (left, right) {
         (Value::Atom(a), Value::Atom(b)) => a.as_bytes().cmp(b.as_bytes()),
         (Value::Binary(a), Value::Binary(b)) => a.cmp(b),
+        (Value::Binary(_) | Value::Bits(_), Value::Binary(_) | Value::Bits(_)) => {
+            match (left.as_bits(), right.as_bits()) {
+                (Some(a), Some(b)) => crate::bits::compare(&a, &b),
+                _ => Ordering::Equal,
+            }
+        }
         (Value::Tuple(a), Value::Tuple(b)) => {
             a.len().cmp(&b.len()).then_with(|| elements(a, b, exact))
         }

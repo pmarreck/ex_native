@@ -35,7 +35,12 @@ impl Frame<'_> {
         Ok(true)
     }
 
-    fn matches(&self, pattern: &Term, value: &Value, bound: &mut Bindings) -> Evaluated<bool> {
+    pub(crate) fn matches(
+        &self,
+        pattern: &Term,
+        value: &Value,
+        bound: &mut Bindings,
+    ) -> Evaluated<bool> {
         match pattern {
             Term::List { items, tail } => self.match_list(items, tail.as_deref(), value, bound),
             Term::Tuple(items) if items.len() == 2 => match value {
@@ -119,6 +124,7 @@ impl Frame<'_> {
                 }
                 Ok(true)
             }
+            ("<<>>", segments) => self.match_bitstring(segments, value, bound),
             (name, _) => unsupported(format!(
                 "a pattern {name}, which the evaluator does not match yet"
             )),

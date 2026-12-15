@@ -98,7 +98,7 @@ impl Frame<'_> {
                 Ok(())
             }
             Some((name, _, _)) if atom(name) == Some("<<>>") => {
-                unsupported("a bitstring generator, which the evaluator does not run yet")
+                unsupported("a bitstring generator, which the expander does not expand yet")
             }
             // A filter: neither nil nor false lets the rest run.
             _ => {
@@ -220,7 +220,7 @@ fn elements(enumerable: Value) -> Evaluated<Vec<Value>> {
 fn holds_atom_or_float(value: &Value) -> bool {
     match value {
         Value::Atom(_) | Value::Float(_) | Value::Fun(_) => true,
-        Value::Int(_) | Value::Big(_) | Value::Binary(_) => false,
+        Value::Int(_) | Value::Big(_) | Value::Binary(_) | Value::Bits(_) => false,
         Value::Tuple(items) => items.iter().any(holds_atom_or_float),
         Value::List { items, tail } => {
             items.iter().any(holds_atom_or_float)

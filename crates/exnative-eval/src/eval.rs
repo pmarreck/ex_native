@@ -14,7 +14,6 @@ use crate::{erlang, kernel};
 const NOT_YET: &[&str] = &[
     "receive",
     "with",
-    "<<>>",
     "%",
     "quote",
     "unquote",
@@ -124,6 +123,7 @@ impl<'p> Frame<'p> {
                 ("cond", [options]) => self.cond(options),
                 ("try", [options]) => self.try_form(options),
                 ("for", args) => self.comprehension(args),
+                ("<<>>", segments) => self.bitstring(segments),
                 ("fn", clauses) => self.closure(clauses),
                 ("&", [capture]) => self.capture(capture),
                 (name, _) if NOT_YET.contains(&name) => {

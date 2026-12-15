@@ -66,6 +66,10 @@ kept as special forms.
   A generator over any other map stops the evaluator, as one over a
   struct or a function does until `Enumerable`'s implementations come
   with the standard library.
+- Bitstrings are exact sequences of bits, a binary one whose length is
+  a whole number of bytes. 16-bit floats and little-endian integers
+  that are not a whole number of bytes stop the evaluator; a 32-bit
+  float past the largest one is built as infinity, as Erlang builds it.
 - What it does not run yet stops it with a reason, as the expander's
   `unsupported` does, rather than with a guess.
 
@@ -97,9 +101,10 @@ until `Kernel` lands, and its modules wait until then.
    name, captures, and the functions of `:erlang` that `Kernel`'s inlined
    functions call, `throw`, `exit` and `:erlang.error` among them. The
    crate, the oracle and `evaluatorComparison` land with it.
-2. **Control and data.** `try` with `rescue`, `catch`, `else` and
-   `after`, `for` comprehensions and integers of any size (done), and
-   bitstrings in values, patterns and generators.
+2. **Control and data** (done). `try` with `rescue`, `catch`, `else`
+   and `after`, `for` comprehensions, integers of any size, and
+   bitstrings built and matched. Binary generators wait on the
+   expander, which declines them.
 3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively,
    and ExNative's own standard library, interpreted from its expanded
    source.

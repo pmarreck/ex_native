@@ -192,6 +192,11 @@ impl Big {
         })
     }
 
+    /// 2 to the power `exponent`.
+    pub fn power_of_two(exponent: usize) -> Big {
+        Big::from_i64(1).shift_left(exponent)
+    }
+
     fn shift_left(&self, bits: usize) -> Big {
         let (limbs, bits) = (bits / 32, bits % 32);
         let mut shifted = vec![0u32; limbs];

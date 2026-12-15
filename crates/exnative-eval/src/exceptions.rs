@@ -260,9 +260,10 @@ fn wrong_arguments(function: &str, args: &[Value]) -> Option<Vec<(usize, &'stati
         ("hd" | "tl", [_]) => vec![(1, "not a nonempty list")],
         ("atom_to_binary", [value]) => first("not an atom", matches!(value, Value::Atom(_))),
         ("integer_to_binary", [value]) => first("not an integer", matches!(value, Value::Int(_))),
-        ("byte_size" | "bit_size", [value]) => {
-            first("not a bitstring", matches!(value, Value::Binary(_)))
-        }
+        ("byte_size" | "bit_size", [value]) => first(
+            "not a bitstring",
+            matches!(value, Value::Binary(_) | Value::Bits(_)),
+        ),
         ("abs" | "float" | "trunc" | "round" | "floor" | "ceil", [value]) => {
             first("not a number", number(value))
         }

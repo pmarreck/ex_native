@@ -162,6 +162,8 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
         ("tuple_size", [Value::Tuple(items)]) => Ok(Value::Int(items.len() as i64)),
         ("byte_size", [Value::Binary(bytes)]) => Ok(Value::Int(bytes.len() as i64)),
         ("bit_size", [Value::Binary(bytes)]) => Ok(Value::Int(bytes.len() as i64 * 8)),
+        ("byte_size", [Value::Bits(bits)]) => Ok(Value::Int(bits.len().div_ceil(8) as i64)),
+        ("bit_size", [Value::Bits(bits)]) => Ok(Value::Int(bits.len() as i64)),
         ("element", [Value::Int(index), Value::Tuple(items)]) => match usize::try_from(*index) {
             Ok(index) if index >= 1 && index <= items.len() => Ok(items[index - 1].clone()),
             _ => badarg(),
@@ -290,7 +292,8 @@ fn type_test(test: &str, value: &Value) -> Evaluated<Value> {
         "is_integer" => matches!(value, Value::Int(_) | Value::Big(_)),
         "is_float" => matches!(value, Value::Float(_)),
         "is_number" => matches!(value, Value::Int(_) | Value::Big(_) | Value::Float(_)),
-        "is_binary" | "is_bitstring" => matches!(value, Value::Binary(_)),
+        "is_binary" => matches!(value, Value::Binary(_)),
+        "is_bitstring" => matches!(value, Value::Binary(_) | Value::Bits(_)),
         "is_list" => matches!(value, Value::List { .. }),
         "is_tuple" => matches!(value, Value::Tuple(_)),
         "is_map" => matches!(value, Value::Map(_)),

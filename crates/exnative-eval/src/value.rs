@@ -7,6 +7,7 @@ use std::rc::Rc;
 use exnative_syntax::term::{Integer, Term};
 
 use crate::bigint::Big;
+use crate::bits::Bits;
 use crate::order;
 
 /// A variable as expansion numbers it: its name and version.
@@ -25,6 +26,9 @@ pub enum Value {
     Big(Big),
     Float(f64),
     Binary(Vec<u8>),
+    /// A bitstring whose length is not a whole number of bytes: never one
+    /// that is.
+    Bits(Bits),
     /// A list; `tail` is `None` for a proper list.
     List {
         items: Vec<Value>,
@@ -97,6 +101,24 @@ impl Value {
         Value::Map(map)
     }
 
+    /// A bitstring: `Binary` when its length is a whole number of bytes.
+    pub fn bitstring(bits: Bits) -> Self {
+        if bits.len() % 8 == 0 {
+            Value::Binary(bits.into_parts().0)
+        } else {
+            Value::Bits(bits)
+        }
+    }
+
+    /// This bitstring's bits, or `None` for what is not a bitstring.
+    pub fn as_bits(&self) -> Option<Bits> {
+        match self {
+            Value::Binary(bytes) => Some(Bits::from_bytes(bytes.clone())),
+            Value::Bits(bits) => Some(bits.clone()),
+            _ => None,
+        }
+    }
+
     /// An integer of any size: `Int` when it fits 64 bits.
     pub fn integer(value: Big) -> Self {
         match value.to_i64() {
@@ -139,6 +161,13 @@ impl Value {
             }
             Value::Float(value) => Term::Float(*value),
             Value::Binary(bytes) => Term::Binary(bytes.clone()),
+            Value::Bits(bits) => {
+                let (bytes, len) = bits.clone().into_parts();
+                Term::BitBinary {
+                    bytes,
+                    bits: (len % 8) as u8,
+                }
+            }
             Value::List { items, tail } => Term::List {
                 items: items.iter().map(Value::to_term).collect::<Option<_>>()?,
                 tail: match tail {
@@ -159,8 +188,7 @@ impl Value {
         })
     }
 
-    /// The value a literal term is, or `None` for what the evaluator does
-    /// not represent yet: a bitstring whose bits do not fill its bytes.
+    /// The value a literal term is.
     pub fn from_term(term: &Term) -> Option<Value> {
         Some(match term {
             Term::Atom(name) => Value::Atom(name.clone()),
@@ -169,7 +197,10 @@ impl Value {
                 negative,
                 magnitude,
             }) => Value::integer(Big::from_le_bytes(*negative, magnitude)),
-            Term::BitBinary { .. } => return None,
+            Term::BitBinary { bytes, bits } => {
+                let len = bytes.len().saturating_sub(1) * 8 + usize::from(*bits);
+                Value::bitstring(Bits::from_parts(bytes.clone(), len))
+            }
             Term::Float(value) => Value::Float(*value),
             Term::Binary(bytes) => Value::Binary(bytes.clone()),
             Term::List { items, tail } => {

@@ -13,6 +13,8 @@
 
 mod ast;
 pub mod bigint;
+mod binaries;
+pub mod bits;
 mod comprehensions;
 pub mod erlang;
 mod eval;
