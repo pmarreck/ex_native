@@ -148,6 +148,34 @@ impl Program {
         }
     }
 
+    /// Runs `module`'s macro `name` on `args`, the quoted code of a call's
+    /// arguments, as the expander runs a macro where it is called: its
+    /// first clause whose patterns match and one of whose guards holds,
+    /// and with none, `function_clause`. A macro reads `__CALLER__`, the
+    /// caller's environment, which the evaluator does not give: one that
+    /// does stops it, as a variable not bound.
+    pub fn run_macro(&self, module: &str, name: &str, args: Vec<Value>) -> Evaluated<Value> {
+        let macro_clauses = self
+            .modules
+            .get(module)
+            .and_then(|definitions| definitions.get(&(name.to_owned(), args.len())))
+            .filter(|definition| !definition.callable);
+        let Some(definition) = macro_clauses else {
+            return unsupported(format!(
+                "the macro {module}.{name}/{}, which the program does not hold",
+                args.len()
+            ));
+        };
+        let depth = self.depth.get();
+        if depth >= MAX_DEPTH {
+            return unsupported(format!("calls nested more than {MAX_DEPTH} deep"));
+        }
+        self.depth.set(depth + 1);
+        let result = self.run_clauses(module, &definition.clauses, &args);
+        self.depth.set(depth);
+        result
+    }
+
     fn run_clauses(&self, module: &str, clauses: &[Clause], args: &[Value]) -> Evaluated<Value> {
         for clause in clauses {
             let mut frame = Frame::new(self, module, Bindings::new());
@@ -236,4 +264,91 @@ fn definition_parts(definition: &Term) -> Evaluated<(String, usize, Definition)>
         clauses,
     };
     Ok((name.clone(), arity, definition))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::order::exactly_equal;
+
+    /// A payload of the module `Elixir.M` whose definitions are
+    /// `defmacro double(x)`, returning `{:*, [], [x, 2]}`, and
+    /// `def double(x, y)`, returning `x`.
+    fn payload() -> Term {
+        let x = || {
+            Term::call(
+                Term::atom("x"),
+                Term::keywords(vec![("version", Term::int(0))]),
+                Term::atom("nil"),
+            )
+        };
+        let y = Term::call(
+            Term::atom("y"),
+            Term::keywords(vec![("version", Term::int(1))]),
+            Term::atom("nil"),
+        );
+        let call = Term::call(
+            Term::atom("{}"),
+            Term::list(vec![]),
+            Term::list(vec![
+                Term::atom("*"),
+                Term::list(vec![]),
+                Term::list(vec![x(), Term::int(2)]),
+            ]),
+        );
+        let clause = |args: Vec<Term>, body: Term| {
+            Term::tuple(vec![
+                Term::list(vec![]),
+                Term::list(args),
+                Term::list(vec![]),
+                body,
+            ])
+        };
+        let definition = |name: &str, arity: i64, kind: &str, clause: Term| {
+            Term::tuple(vec![
+                Term::tuple(vec![Term::atom(name), Term::int(arity)]),
+                Term::atom(kind),
+                Term::list(vec![]),
+                Term::list(vec![clause]),
+            ])
+        };
+        let definitions = Term::list(vec![
+            definition("double", 1, "defmacro", clause(vec![x()], call)),
+            definition("double", 2, "def", clause(vec![x(), y], x())),
+        ]);
+        Term::tuple(vec![
+            Term::atom("elixir_v1"),
+            Term::Map(vec![(Term::atom("definitions"), definitions)]),
+            Term::list(vec![]),
+        ])
+    }
+
+    #[test]
+    fn a_macro_runs_on_the_code_of_its_arguments() {
+        let mut program = Program::new();
+        program.load("Elixir.M", &payload()).expect("loads");
+        let code = Value::atom("a");
+        let result = program
+            .run_macro("Elixir.M", "double", vec![code])
+            .expect("runs");
+        let expected = Value::tuple(vec![
+            Value::atom("*"),
+            Value::list(vec![]),
+            Value::list(vec![Value::atom("a"), Value::Int(2)]),
+        ]);
+        assert!(exactly_equal(&result, &expected), "{result:?}");
+    }
+
+    #[test]
+    fn a_function_or_a_missing_definition_is_no_macro() {
+        let mut program = Program::new();
+        program.load("Elixir.M", &payload()).expect("loads");
+        for (module, arity) in [("Elixir.M", 2), ("Elixir.M", 3), ("Elixir.N", 1)] {
+            let args = vec![Value::Int(1); arity];
+            let Err(Stop::Unsupported(why)) = program.run_macro(module, "double", args) else {
+                panic!("{module}.double/{arity} ran as a macro");
+            };
+            assert!(why.contains("does not hold"), "{why}");
+        }
+    }
 }

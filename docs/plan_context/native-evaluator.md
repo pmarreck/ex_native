@@ -31,7 +31,10 @@ kept as special forms.
 ## Shape
 
 - A crate of its own, `crates/exnative-eval`, ExNative's own code under
-  MIT, a workspace of its own like the expander's. It depends only on
+  MIT but for `quote.rs`, `:elixir_quote`'s functions adapted with
+  Elixir's notices (accepted by the owner on 2026-12-14 as an exception
+  to the evaluator's independence; decision 0013), a workspace of its
+  own like the expander's. It depends only on
   `crates/exnative-syntax` for terms: it takes expanded code as data, so
   the expander can call it for macros without a cycle.
 - Values are terms (`exnative_syntax::term::Term`'s kinds) and closures:
@@ -127,10 +130,13 @@ until `Kernel` lands, and its modules wait until then.
    the expander gives the evaluator answers `Module.__get_attribute__/4`
    on the module being defined) and top-level code, with the module
    being defined (`Module`'s other functions on it).
-5. **Macros.** `quote` and `unquote` (the expander expands them, done;
-   the evaluator runs the calls to `:elixir_quote` they leave next), and
-   a `defmacro` run when the expander reaches a call to it, its result
-   expanded in the caller.
+5. **Macros.** `quote` and `unquote` (done: the expander expands them,
+   and the evaluator runs the calls to `:elixir_quote` they leave, a
+   check that raises stopping it), `defmacro` stored (done: its clauses
+   expand and are stored with their kind), and a macro run when the
+   expander reaches a call to it, its result expanded in the caller
+   (done: `Program::run_macro` runs a loaded macro's clauses, which the
+   expander's `macros.rs` calls).
 
 Then `Kernel` (stage 4 of the expander), whose macros are Elixir source
 run by this evaluator.

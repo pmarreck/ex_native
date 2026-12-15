@@ -273,7 +273,9 @@ fn capture_import(expr: &Term, s: ExState, e: Env, args_type: ArgsType) -> Expan
                 s,
                 e,
             },
-            Import::Macro { .. } => return unsupported("a capture of a macro, which is an error"),
+            Import::Macro { .. } | Import::Defined { .. } => {
+                return unsupported("a capture of a macro, which is an error");
+            }
             Import::Local => Captured::Local {
                 fun: name.clone(),
                 arity,

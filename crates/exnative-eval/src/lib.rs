@@ -27,6 +27,7 @@ mod maps;
 pub mod order;
 mod pattern;
 pub mod program;
+mod quote;
 pub mod value;
 
 pub use program::{Host, Program};

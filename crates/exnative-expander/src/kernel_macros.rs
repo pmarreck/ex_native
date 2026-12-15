@@ -14,6 +14,9 @@
 //! - `def(head, body)` defines a public function and `defp(head, body)` a
 //!   private one; with no body, the call is a function head, which declares
 //!   the function without a clause to run.
+//! - `defmacro` and `defmacrop` define a public and a private macro the
+//!   same way, whose arguments are the quoted code of a call's arguments
+//!   and whose result is code expanded in the caller's place.
 //! - Outside `quote`, `unquote/1` in a definition is an unquote fragment:
 //!   the module body computes the definition's name, arguments or body
 //!   when it runs. The expander does not run module bodies yet.
@@ -49,6 +52,8 @@ fn kind(name: &str) -> Option<&'static str> {
     match name {
         "def" => Some("def"),
         "defp" => Some("defp"),
+        "defmacro" => Some("defmacro"),
+        "defmacrop" => Some("defmacrop"),
         _ => None,
     }
 }
@@ -195,7 +200,7 @@ mod tests {
     fn other_arities_and_names_are_not_definitions() {
         let none = call("def", 1, vec![]);
         let three = call("def", 1, vec![var("a"), var("b"), var("c")]);
-        let other = call("defmacro", 1, vec![var("a")]);
+        let other = call("defguard", 1, vec![var("a")]);
         assert_eq!(
             declined(function_clause(&none, &env())),
             "a module body form def/0"
@@ -206,10 +211,11 @@ mod tests {
         );
         assert_eq!(
             declined(function_clause(&other, &env())),
-            "a module body form defmacro/1"
+            "a module body form defguard/1"
         );
         assert!(defines_function("def") && defines_function("defp"));
-        assert!(!defines_function("defmacro") && !defines_function("defmodule"));
+        assert!(defines_function("defmacro") && defines_function("defmacrop"));
+        assert!(!defines_function("defmodule") && !defines_function("defguard"));
     }
 
     #[test]

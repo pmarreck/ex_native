@@ -15,11 +15,20 @@ expander/cases/guards.ex Elixir.ExpanderCase.Guards
 expander/cases/imports.ex Elixir.ExpanderImports
 expander/cases/imports.ex Elixir.ExpanderImportsExcept
 expander/cases/imports.ex Elixir.ExpanderImportsHelpers
+expander/cases/macros-run-more.ex Elixir.ExpanderCase.MacrosRunMore
+expander/cases/macros-run-more.ex Elixir.ExpanderCase.MacrosRunMore.Lib
+expander/cases/macros-run.ex Elixir.ExpanderCase.MacrosRun
+expander/cases/macros-run.ex Elixir.ExpanderCase.MacrosRun.Lib
+expander/cases/macros.ex Elixir.ExpanderCase.MacroCalls
+expander/cases/macros.ex Elixir.ExpanderCase.MacroUser
+expander/cases/macros.ex Elixir.ExpanderCase.Macros
 expander/cases/maps.ex Elixir.ExpanderCase.Maps
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
 expander/cases/quote.ex Elixir.ExpanderCase.Quote
 expander/cases/quote.ex Elixir.ExpanderCase.QuoteImports
 expander/cases/reachability.ex Elixir.ExpanderCase.Reachability
+expander/cases/require-unknown-macros.ex Elixir.ExpanderRequireTarget
+expander/cases/require-unknown-macros.ex Elixir.ExpanderRequireUser
 expander/cases/rewrites.ex Elixir.ExpanderCase.Rewrites
 expander/cases/script-directive.exs Elixir.ExNative.Script.SE89E7E96010A21E23FDB72CF71C1C21187C4846768C04096B84F0673A9FA7DCF
 expander/cases/script-directive.exs Elixir.ExpanderScriptDirectiveTarget
@@ -48,6 +57,7 @@ expander/cases/warnings-underscored.ex Elixir.ExpanderCase.WarningsUnderscored
 expander/cases/warnings-unused-attribute.ex Elixir.ExpanderCase.WarningsUnusedAttribute
 expander/cases/warnings-unused-def.ex Elixir.ExpanderCase.WarningsUnusedDef
 expander/cases/warnings-unused-def.ex Elixir.ExpanderCase.WarningsUnusedDefSecond
+expander/cases/warnings-unused-macro.ex Elixir.ExpanderCase.WarningsUnusedMacro
 expander/cases/warnings-unused.ex Elixir.ExpanderCase.WarningsUnused
 expander/cases/warnings-useless-attribute.ex Elixir.ExpanderCase.WarningsUselessAttribute
 frontend/stdlib/base.ex Elixir.ExNative.Std.Base
@@ -128,6 +138,7 @@ stdlib/native/list_tuple_sorter.ex Elixir.ListTupleSorterContract
 stdlib/native/local_nodes.ex Elixir.NativeLocalNodeContract
 stdlib/native/map_set.ex Elixir.NativeMapSetContract
 stdlib/native/mapset_enumerable.ex Elixir.MapSetEnumerableContract
+stdlib/native/module_info.ex Elixir.NativeModuleInfo
 stdlib/native/option_parser.ex Elixir.NativeOptionParserContract
 stdlib/native/orddict.ex Elixir.ErlangOrddictContract
 stdlib/native/ordsets.ex Elixir.ErlangOrdsetsContract
@@ -349,6 +360,7 @@ stdlib/prerequisites/raw_file_handle.ex Elixir.NativeRawFileHandleContract
 stdlib/prerequisites/read_file.ex Elixir.NativeReadFileContract
 stdlib/prerequisites/regex_pattern_inspection.ex Elixir.NativeRegexPatternInspectionContract
 stdlib/prerequisites/rename_file.ex Elixir.NativeRenameFileContract
+stdlib/prerequisites/runtime_code.ex Elixir.RuntimeCodeMacroFixture
 stdlib/prerequisites/safe_relative_path.ex Elixir.NativeSafeRelativePathContract
 stdlib/prerequisites/standard_input.ex Elixir.NativeStandardInputContract
 stdlib/prerequisites/string_bag_distance.ex Elixir.NativeStringBagDistanceContract

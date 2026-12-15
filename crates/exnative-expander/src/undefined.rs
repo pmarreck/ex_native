@@ -52,6 +52,7 @@ const GENERATED: &[(&str, usize)] = &[
 pub(crate) fn check<'a>(
     module: &str,
     definitions: impl Iterator<Item = (&'a str, usize, &'a str, &'a Term, &'a [Term])>,
+    used_private: &BTreeSet<(String, usize)>,
     e: &Env,
 ) -> Expanded<()> {
     let mut metas = BTreeMap::new();
@@ -71,6 +72,13 @@ pub(crate) fn check<'a>(
     };
     for (key, (kind, _)) in &definitions {
         if matches!(*kind, "def" | "defmacro") {
+            walk.definition(key)?;
+        }
+    }
+    // Then the private definitions expansion used, a private macro a call
+    // ran, and what they reach.
+    for key in used_private {
+        if definitions.contains_key(key) {
             walk.definition(key)?;
         }
     }

@@ -14,6 +14,7 @@ use exnative_syntax::term::Term;
 use crate::at_macro;
 use crate::dispatch::{self, Import};
 use crate::expand::{Out, expand, expand_args, expand_args_from, mapfold_expand};
+use crate::macros;
 use crate::meta::{self, atom, list, triple};
 use crate::quoted;
 use crate::rewrite;
@@ -42,12 +43,31 @@ pub(crate) fn expand_local_call(
         });
         return file_error(meta, worded("op_ambiguity", message));
     }
-    match dispatch::dispatch_import(meta, name, args.len(), &e)? {
+    let arity = args.len();
+    let import = match dispatch::dispatch_quoted(meta, name, arity, &e) {
+        Some(import) => import?,
+        None => {
+            let import = dispatch::dispatch_import(meta, name, arity, &e)?;
+            // `expand_import/7`: an import and a macro the module defines
+            // of one name and arity conflict.
+            if import != Import::Local && macros::is_local_macro(name, arity, &e) {
+                return unsupported("an import that conflicts with a macro the module defines");
+            }
+            import
+        }
+    };
+    match import {
         Import::Function { receiver, name } => {
             let sl = s.clone().prepare_write(&e);
             expand_remote(&Term::atom(&receiver), meta, &name, meta, args, s, sl, e)
         }
         Import::Macro { .. } => at_macro::expand_call(meta, args, s, e),
+        Import::Defined { receiver, payload } => {
+            macros::expand_macro(meta, &receiver, &payload, name, args, true, s, e)
+        }
+        Import::Local if macros::is_local_macro(name, arity, &e) => {
+            macros::expand_local(meta, name, args, s, e)
+        }
         Import::Local => {
             if e.function.is_none() {
                 let message = format!(
@@ -110,6 +130,13 @@ pub(crate) fn expand_dot_call(
             let (left, sl, el) = expand(left, sl, e)?;
             match atom(&left) {
                 Some(receiver) => {
+                    if let Some(payload) =
+                        macros::required_macro(meta, receiver, right, args.len(), &el)
+                    {
+                        return macros::expand_macro(
+                            meta, receiver, &payload, right, args, false, s, el,
+                        );
+                    }
                     let (receiver, right) =
                         dispatch::dispatch_require(meta, receiver, right, args.len(), &el)?;
                     expand_remote(

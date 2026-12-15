@@ -10,11 +10,14 @@
 //! a function of the module, a remote call to a function or to a required
 //! module's macro; and what an alias names.
 
+use std::rc::Rc;
+
 use exnative_syntax::term::Term;
 
 use crate::at_macro;
 use crate::kernel::{contains, exports, required_macros};
 use crate::lexical::{self, Mode};
+use crate::macros;
 use crate::meta::{atom, get, is_true, list};
 use crate::quoted;
 use crate::rewrite::inline;
@@ -31,6 +34,9 @@ pub enum Import {
     /// To one of Kernel's macros that the expander expands itself
     /// (crate::at_macro), traced as Elixir traces a macro's dispatch.
     Macro { receiver: String },
+    /// To a macro of a module the file defined before, whose payload
+    /// holds it, run where it is called (crate::macros).
+    Defined { receiver: String, payload: Rc<Term> },
 }
 
 /// `elixir_dispatch:dispatch_import/6` and `import_function/4`, without
@@ -53,9 +59,10 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
             .collect()
     };
     let (functions, macros) = (find(&e.functions), find(&e.macros));
-    // Reading the module's own macros (`elixir_def:local_for/5`) needs
-    // definitions of macros, which are not supported; none exist.
     let receiver = match (functions.as_slice(), macros.as_slice()) {
+        // Reading the module's own macros (`elixir_def:local_for/5`) is
+        // left to the end of the module, where a local call to one stops
+        // the expander (undefined.rs).
         ([], []) => return Ok(Import::Local),
         ([], [receiver]) if receiver == "Elixir.Kernel" && at_macro::expands(name, arity) => {
             // `{imported_macro, ...}` and `elixir_lexical:record_import/4`.
@@ -113,16 +120,90 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
 /// `is_import/2`: a call a macro quoted with the imports it saw, which
 /// names its receiver in `imports` and `context` metadata.
 fn is_import(meta: &Term, arity: usize) -> bool {
-    get(meta, "context").is_some()
-        && get(meta, "imports")
-            .and_then(list)
-            .is_some_and(|imports| !imports.is_empty() && imports_arity(imports, arity))
+    quoted_receiver(meta, arity).is_some()
 }
 
-fn imports_arity(imports: &[Term], arity: usize) -> bool {
-    imports.iter().any(|import| match import {
-        Term::Tuple(pair) if pair.len() == 2 => pair[0] == Term::int(arity as i64),
-        _ => false,
+/// The receiver `is_import/2` finds: the module of the first import of
+/// the call's arity, in a call with `context` metadata.
+fn quoted_receiver(meta: &Term, arity: usize) -> Option<&Term> {
+    get(meta, "context")?;
+    list(get(meta, "imports")?)?
+        .iter()
+        .find_map(|import| match import {
+            Term::Tuple(pair) if pair.len() == 2 && pair[0] == Term::int(arity as i64) => {
+                Some(&pair[1])
+            }
+            _ => None,
+        })
+}
+
+/// `find_import_by_name_arity/4`'s `{import, Receiver}`, for a local call
+/// a macro quoted with the imports it saw, then `do_expand_import/7`'s
+/// `expand_require/7` as required: one of the receiver's macros, or else
+/// its function, traced as a remote dispatch. `None` for any other call.
+pub fn dispatch_quoted(meta: &Term, name: &str, arity: usize, e: &Env) -> Option<Expanded<Import>> {
+    let receiver = quoted_receiver(meta, arity)?;
+    Some(quoted_import(receiver, name, arity, e))
+}
+
+fn quoted_import(receiver: &Term, name: &str, arity: usize, e: &Env) -> Expanded<Import> {
+    let Some(receiver) = atom(receiver) else {
+        return unsupported("a call quoted with an import that is not a module");
+    };
+    if e.module.as_deref() == Some(receiver) {
+        return unsupported("a call quoted with an import of the module being defined");
+    }
+    let defined = e.compiled.get(receiver);
+    let is_macro = match defined {
+        Some(payload) => macros::defines_macro(payload, name, arity),
+        None if e.loaded.contains_key(receiver) => {
+            return unsupported(
+                "a call quoted with an import of a module the expander did not expand",
+            );
+        }
+        None => match required_macros(receiver)
+            .or_else(|| exports(receiver).map(|(_, macros)| macros))
+        {
+            Some(macros) => contains(macros, name, arity),
+            None => {
+                return unsupported(format!(
+                    "a call quoted with an import of {}, whose macros the expander does not know",
+                    inspect_module(receiver)
+                ));
+            }
+        },
+    };
+    let mut tracker = e.tracker.borrow_mut();
+    if is_macro {
+        // `{remote_macro, ...}`.
+        tracker.remote_dispatch(receiver, Mode::Compile);
+        return match defined {
+            Some(payload) => Ok(Import::Defined {
+                receiver: receiver.to_owned(),
+                payload: Rc::clone(payload),
+            }),
+            None if receiver == "Elixir.Kernel" && at_macro::expands(name, arity) => {
+                Ok(Import::Macro {
+                    receiver: receiver.to_owned(),
+                })
+            }
+            None => unsupported(format!(
+                "a call to the macro {}.{name}/{arity}",
+                inspect_module(receiver)
+            )),
+        };
+    }
+    // `{remote_function, ...}`, then `elixir_rewrite:inline/3`.
+    tracker.remote_dispatch(receiver, lexical::mode(e));
+    Ok(match inline(receiver, name, arity) {
+        Some((module, function)) => Import::Function {
+            receiver: module.to_owned(),
+            name: function.to_owned(),
+        },
+        None => Import::Function {
+            receiver: receiver.to_owned(),
+            name: name.to_owned(),
+        },
     })
 }
 
@@ -148,9 +229,20 @@ pub fn dispatch_require(
         || e.requires
             .binary_search_by(|module| module.as_str().cmp(receiver))
             .is_ok();
+    // A macro of a module the file defined before: a call to a required
+    // one's runs it (crate::macros), before this dispatch; a capture of
+    // it, or a call to it unrequired, is an error.
+    if let Some(payload) = e.compiled.get(receiver)
+        && macros::defines_macro(payload, name, arity)
+    {
+        return unsupported(format!(
+            "a capture or an unrequired call of the macro {}.{name}/{arity}, which is an error",
+            inspect_module(receiver)
+        ));
+    }
     // `is_macro/4` asks a required module for its macros: Elixir's
     // modules' are known, the module being defined has none loaded yet,
-    // and a module of the file the expander expanded defines none.
+    // and the payload of a module of the file holds its macros.
     if required {
         let known = required_macros(receiver)
             .or_else(|| exports(receiver).map(|(_, macros)| macros))

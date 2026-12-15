@@ -648,6 +648,30 @@ its dependencies, which run Elixir at compile time.
    context, a fragment counted within a quote, no error for a pattern's
    `unquote`, quoted imports left unused, and variables without the
    quote's context.
+   `defmacro` and `defmacrop` expand as `def` and `defp` do since
+   2026-12-14, their clauses stored with their kind, and a private macro
+   no call reaches warns as Elixir warns. Since 2026-12-14 the macros run
+   where a call reaches them (`macros.rs`, adapted from elixir_dispatch,
+   elixir_def and elixir_quote): the module's own, stored before the call,
+   from a function other than the macro, and a required module's the file
+   defined before. The evaluator runs the macro's clauses on the code of
+   the call's arguments, with the modules the file defined before loaded
+   for the functions it calls; its result takes the call's line, the
+   caller module's next counter on its variables, aliases and directives,
+   and `generated` where the call had it, which the arguments of a local
+   or imported call stop, and expands in the caller's place. A call a
+   macro quoted with its imports dispatches to the module it imported
+   (`dispatch_quoted`): its function, inlined as Elixir inlines it, or
+   its macro. A private macro a call ran counts as used. A macro the
+   evaluator cannot run, or one that raises, stops the expander, as does
+   a capture of a file module's macro or an unrequired call to one,
+   which Elixir rejects or warns for: 414 of the 544 recorded modules
+   match. Controls: variables of the macro's context left without the
+   counter, the call's line not given, arguments that do not stop
+   `generated`, `generated` not followed, a used private macro warned as
+   unused, a quoted import not inlined or not dispatched, a function
+   taken for a macro, and a counter that does not advance fail the
+   check.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198

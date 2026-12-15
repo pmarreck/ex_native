@@ -42,6 +42,7 @@ pub mod imports;
 pub mod kernel;
 pub mod kernel_macros;
 pub mod lexical;
+pub mod macros;
 pub mod maps;
 pub mod meta;
 pub mod modules_table;

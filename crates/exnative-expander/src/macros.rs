@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_dispatch.erl (expand_import/7's local macros,
+// expand_require/7, expand_macro_fun/7, expand_quoted/7 and
+// stop_generated/1), lib/elixir/src/elixir_def.erl (local_for/5 and
+// track_defmacrop/2), lib/elixir/src/elixir_quote.erl
+// (linify_with_context_counter/3) and lib/elixir/src/elixir_utils.erl
+// (generated/1).
+
+//! Macros the file defines, run where a call reaches them: the module's
+//! own, stored before the call, from a function other than the macro, and
+//! a required module's the file defined before. ExNative's evaluator runs
+//! the macro's clauses on the call's arguments as the caller wrote them;
+//! its result takes the call's line and the caller module's next counter,
+//! which keeps the variables the macro introduced apart from the caller's,
+//! and expands in the caller's place. A macro the evaluator cannot run, or
+//! one that raises, stops the expander.
+
+use std::rc::Rc;
+
+use exnative_eval::{Program, Stop as Stopped, Value};
+use exnative_syntax::term::Term;
+
+use crate::expand::{Out, expand};
+use crate::meta::{self, atom, list, triple};
+use crate::state::{Env, ExState};
+use crate::{Expanded, unsupported};
+
+/// The kind of the definition `name/arity` among a payload's or a
+/// module's definition entries, `{{name, arity}, kind, meta, clauses}`.
+fn kind_of<'a>(entries: &'a [Term], name: &str, arity: usize) -> Option<&'a str> {
+    entries.iter().find_map(|entry| match entry {
+        Term::Tuple(parts) if parts.len() == 4 => match (&parts[0], &parts[1]) {
+            (Term::Tuple(key), Term::Atom(kind))
+                if key.len() == 2
+                    && atom(&key[0]) == Some(name)
+                    && key[1] == Term::int(arity as i64) =>
+            {
+                Some(kind.as_str())
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The definition entries of a payload, `{:elixir_v1, info, specs}`.
+fn entries(payload: &Term) -> &[Term] {
+    let Term::Tuple(parts) = payload else {
+        return &[];
+    };
+    let Some(Term::Map(info)) = parts.get(1) else {
+        return &[];
+    };
+    info.iter()
+        .find_map(|(key, value)| match key {
+            Term::Atom(name) if name == "definitions" => list(value),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// A payload holding `entries` as its definitions alone, which is all the
+/// evaluator loads.
+pub(crate) fn payload_of(entries: Vec<Term>) -> Term {
+    Term::tuple(vec![
+        Term::atom("elixir_v1"),
+        Term::Map(vec![(Term::atom("definitions"), Term::list(entries))]),
+        Term::list(vec![]),
+    ])
+}
+
+/// Whether the module `payload` holds defines the public macro
+/// `name/arity`.
+pub(crate) fn defines_macro(payload: &Term, name: &str, arity: usize) -> bool {
+    kind_of(entries(payload), name, arity) == Some("defmacro")
+}
+
+/// `expand_require/7` for a module the file defined before: its payload
+/// when the call's receiver is required and has the macro `name/arity`.
+/// The dispatch is a compile-time reference to the module.
+pub(crate) fn required_macro(
+    call_meta: &Term,
+    receiver: &str,
+    name: &str,
+    arity: usize,
+    e: &Env,
+) -> Option<Rc<Term>> {
+    let payload = e.compiled.get(receiver)?;
+    let required = meta::is_true(call_meta, "required")
+        || e.requires
+            .binary_search_by(|module| module.as_str().cmp(receiver))
+            .is_ok();
+    if !required || !defines_macro(payload, name, arity) {
+        return None;
+    }
+    // `{remote_macro, ...}`.
+    e.tracker
+        .borrow_mut()
+        .remote_dispatch(receiver, crate::lexical::Mode::Compile);
+    Some(payload.clone())
+}
+
+/// `local_for/5` for a macro: whether the module stored the macro
+/// `name/arity` before the call, which a function other than it reaches.
+pub(crate) fn is_local_macro(name: &str, arity: usize, e: &Env) -> bool {
+    let reaches = e
+        .function
+        .as_ref()
+        .is_some_and(|(function, function_arity)| function != name || *function_arity != arity);
+    reaches
+        && matches!(
+            kind_of(&e.defined.borrow(), name, arity),
+            Some("defmacro" | "defmacrop")
+        )
+}
+
+/// A call to the module's own macro `name/arity`, as an imported one's
+/// (`dispatch_import/6`), and a private macro counted used
+/// (`track_defmacrop/2`).
+pub(crate) fn expand_local(
+    call_meta: &Term,
+    name: &str,
+    args: &[Term],
+    s: ExState,
+    e: Env,
+) -> Expanded<Out> {
+    let Some(module) = e.module.clone() else {
+        return unsupported("a local macro outside a module");
+    };
+    let entries = e.defined.borrow().clone();
+    if kind_of(&entries, name, args.len()) == Some("defmacrop") {
+        e.used_private
+            .borrow_mut()
+            .insert((name.to_owned(), args.len()));
+    }
+    expand_macro(
+        call_meta,
+        &module,
+        &payload_of(entries),
+        name,
+        args,
+        true,
+        s,
+        e,
+    )
+}
+
+/// `expand_macro_fun/7` and `expand_quoted/7`: the macro `name` of
+/// `receiver`, whose definitions `payload` holds, run on a call's
+/// arguments, those of a local or imported call marked to stop the call's
+/// `generated` (`stop_generated/1`), with the modules the file defined
+/// before loaded beside it, for the functions it calls.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn expand_macro(
+    call_meta: &Term,
+    receiver: &str,
+    payload: &Term,
+    name: &str,
+    args: &[Term],
+    imported: bool,
+    s: ExState,
+    e: Env,
+) -> Expanded<Out> {
+    let args: Vec<Term> = if imported {
+        args.iter().map(stop_generated).collect()
+    } else {
+        args.to_vec()
+    };
+    let mut program = Program::new();
+    for (module, compiled) in e.compiled.iter() {
+        if module != receiver
+            && let Err(stop) = program.load(module, compiled)
+        {
+            return unsupported(format!("a module the evaluator cannot load: {}", why(stop)));
+        }
+    }
+    if let Err(stop) = program.load(receiver, payload) {
+        return unsupported(format!(
+            "a macro's module the evaluator cannot load: {}",
+            why(stop)
+        ));
+    }
+    let values = args
+        .iter()
+        .map(|arg| Value::from_term(arg).ok_or(()))
+        .collect::<Result<Vec<_>, ()>>();
+    let Ok(values) = values else {
+        return unsupported("a macro's argument the evaluator cannot hold");
+    };
+    let result = match program.run_macro(receiver, name, values) {
+        Ok(result) => result,
+        Err(stop) => {
+            return unsupported(format!("a macro the evaluator does not run: {}", why(stop)));
+        }
+    };
+    let Some(quoted) = result.to_term() else {
+        return unsupported("a macro whose result holds a function");
+    };
+    let counter = e.next_counter()?;
+    let linify = Linify {
+        line: meta::line(call_meta),
+        receiver,
+        counter: &counter,
+    };
+    let generated = meta::is_true(call_meta, "generated");
+    let quoted = linify.term(&quoted, generated)?;
+    expand(&quoted, s, e)
+}
+
+fn why(stop: Stopped) -> String {
+    match stop {
+        Stopped::Unsupported(why) => why,
+        Stopped::Raised { .. } => "it raises, which fails the expansion".to_owned(),
+    }
+}
+
+/// `stop_generated/1` for an argument.
+fn stop_generated(arg: &Term) -> Term {
+    match triple(arg) {
+        Some((head, arg_meta, rest)) if list(arg_meta).is_some() => Term::call(
+            head.clone(),
+            meta::prepend(arg_meta, "stop_generated", Term::atom("true")),
+            rest.clone(),
+        ),
+        _ => arg.clone(),
+    }
+}
+
+/// `linify_with_context_counter/3`: a macro's result marked with the
+/// call's line where a node has none, the counter on each variable of the
+/// macro's context, on each alias and directive and on a quote of that
+/// context, and `generated` where the call was, until a node that stops
+/// it.
+struct Linify<'a> {
+    line: i64,
+    receiver: &'a str,
+    counter: &'a Term,
+}
+
+/// The names `?lexical(Kind)` and `__aliases__`, which take the counter.
+const COUNTED: &[&str] = &["import", "alias", "require", "__aliases__"];
+
+impl Linify<'_> {
+    fn term(&self, term: &Term, generated: bool) -> Expanded<Term> {
+        if let Some((left, node_meta, right)) = triple(term)
+            && list(node_meta).is_some()
+        {
+            let name = atom(left);
+            let counted = match (name, right) {
+                (Some("quote"), Term::List { items, .. }) if !items.is_empty() => {
+                    meta::get(node_meta, "context") == Some(&Term::atom(self.receiver))
+                }
+                (Some(var), Term::Atom(context)) => var != "_" && context == self.receiver,
+                (Some(lexical), Term::List { items, .. }) => {
+                    !items.is_empty() && COUNTED.contains(&lexical)
+                }
+                _ => false,
+            };
+            let node_meta = if counted {
+                keynew(node_meta, "counter", self.counter.clone())
+            } else {
+                node_meta.clone()
+            };
+            return self.tuple(left, &node_meta, right, generated);
+        }
+        match term {
+            Term::Tuple(pair) if pair.len() == 2 => Ok(Term::tuple(vec![
+                self.term(&pair[0], generated)?,
+                self.term(&pair[1], generated)?,
+            ])),
+            Term::List { items, tail: None } => Ok(Term::list(
+                items
+                    .iter()
+                    .map(|item| self.term(item, generated))
+                    .collect::<Expanded<Vec<_>>>()?,
+            )),
+            Term::List { .. } => unsupported("a macro whose result holds an improper list"),
+            other => Ok(other.clone()),
+        }
+    }
+
+    /// `do_tuple_linify/6`.
+    fn tuple(
+        &self,
+        left: &Term,
+        node_meta: &Term,
+        right: &Term,
+        generated: bool,
+    ) -> Expanded<Term> {
+        let (node_meta, generated) = if meta::is_true(node_meta, "stop_generated") {
+            (meta::delete(node_meta, "stop_generated"), false)
+        } else if generated {
+            // `elixir_utils:generated/1`.
+            let first = list(node_meta).and_then(<[Term]>::first);
+            let marked = if first
+                == Some(&Term::tuple(vec![
+                    Term::atom("generated"),
+                    Term::atom("true"),
+                ])) {
+                node_meta.clone()
+            } else {
+                meta::prepend(node_meta, "generated", Term::atom("true"))
+            };
+            (marked, true)
+        } else {
+            (node_meta.clone(), false)
+        };
+        let node_meta = if self.line == 0 {
+            node_meta
+        } else {
+            keynew(&node_meta, "line", Term::int(self.line))
+        };
+        Ok(Term::tuple(vec![
+            self.term(left, generated)?,
+            node_meta,
+            self.term(right, generated)?,
+        ]))
+    }
+}
+
+/// `keynew/3`: `{key, value}` in front unless the metadata has `key`.
+fn keynew(node_meta: &Term, key: &str, value: Term) -> Term {
+    if meta::get(node_meta, key).is_some() {
+        node_meta.clone()
+    } else {
+        meta::prepend(node_meta, key, value)
+    }
+}

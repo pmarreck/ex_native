@@ -139,7 +139,13 @@ code above rather than rewrite it:
   `definitions.rs` adapted from `kernel.ex` until then, were rewritten
   that way in `kernel_macros.rs`, with what `Kernel.defmodule/2` does
   there.
-  The compile-time evaluator is written the same way.
+  The compile-time evaluator is written the same way, but for
+  `crates/exnative-eval/src/quote.rs`, which runs the functions of
+  `:elixir_quote` that quoted code calls as it runs. It is adapted from
+  `elixir_quote.erl`, opens with its notices and is listed in
+  `tests/notices/adapted.txt`. Told of the difference, the owner
+  accepted it on 2026-12-14: "I need something that works first. Just
+  let it be."
 - The expander runs in the compiler, as the parser does. Decision 0010's
   rule that no original code reaches a native program or the compiler's
   output is unchanged.

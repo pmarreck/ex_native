@@ -3,8 +3,10 @@ expander/cases/comprehensions.ex
 expander/cases/directives.ex
 expander/cases/elixir-modules.ex
 expander/cases/imports.ex
+expander/cases/macros-run-more.ex
 expander/cases/maps.ex
 expander/cases/reachability.ex
+expander/cases/require-unknown-macros.ex
 expander/cases/structs.ex
 expander/cases/warnings-blocks.ex
 expander/cases/warnings-deprecated.ex
@@ -16,6 +18,7 @@ expander/cases/warnings-try.ex
 expander/cases/warnings-underscored.ex
 expander/cases/warnings-unused-attribute.ex
 expander/cases/warnings-unused-def.ex
+expander/cases/warnings-unused-macro.ex
 expander/cases/warnings-unused.ex
 expander/cases/warnings-useless-attribute.ex
 expander/rejects/invalid_arg_for_pin/expression.ex

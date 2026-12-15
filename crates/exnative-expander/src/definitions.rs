@@ -15,7 +15,7 @@
 //! and the payload of the debug info Elixir writes for the module.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use exnative_syntax::term::Term;
@@ -94,6 +94,7 @@ pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
         return Ok(Expansion::Rejected(rejection));
     }
     let mut modules: Vec<ExpandedModule> = Vec::new();
+    let mut compiled: BTreeMap<String, Rc<Term>> = BTreeMap::new();
     for (meta, module, body, mut e) in pending {
         e.loaded = Rc::new(
             modules
@@ -101,9 +102,18 @@ pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
                 .map(|done| (done.name.clone(), done.exports.clone()))
                 .collect(),
         );
+        e.compiled = Rc::new(compiled.clone());
         if let Some(mut rejection) = compile_module(&meta, module, &body, e, &mut modules)? {
             rejection.warnings = top.warnings.take();
             return Ok(Expansion::Rejected(rejection));
+        }
+        if let Some(ExpandedModule {
+            name,
+            payload: Ok(payload),
+            ..
+        }) = modules.last()
+        {
+            compiled.insert(name.clone(), Rc::new(payload.clone()));
         }
     }
     lexical::warn_unused(&top);
@@ -258,7 +268,7 @@ fn compile_module(
             modules.push(ExpandedModule {
                 name: module,
                 payload: Ok(payload),
-                exports: Some(exports),
+                exports,
             });
             Ok(None)
         }
@@ -289,7 +299,12 @@ const RESERVED: &[&str] = &[
 
 /// `elixir_module:compile/6` for a module defined at the top level: its
 /// body, then the payload of its debug info.
-fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term, Exports)> {
+fn compile(
+    meta: &Term,
+    module: &str,
+    body: &Term,
+    mut e: Env,
+) -> Expanded<(Term, Option<Exports>)> {
     if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
         // `elixir_module:invalid_module_name/1` raises an ArgumentError.
         return raise("Elixir.ArgumentError");
@@ -332,6 +347,8 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
     // order, their bodies expanding as they are.
     e.counter = Rc::new(Cell::new(0));
     e.attributes = Rc::new(RefCell::new(Attributes::default()));
+    e.defined = Rc::new(RefCell::new(Vec::new()));
+    e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
     let mut s = ExState::new();
     let mut steps = Vec::with_capacity(forms.len());
     for form in &forms {
@@ -348,7 +365,7 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
             Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
                 steps.push(Step::Define(
                     form,
-                    kernel_macros::capture_definition(name, args, &e),
+                    Box::new(kernel_macros::capture_definition(name, args, &e)),
                 ));
             }
             Some((Term::Atom(name), form_meta, args)) if name == "@" => {
@@ -389,6 +406,7 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
                 let clause = kernel_macros::function_clause(form, &def_env)?;
                 let (kind, head, body) = (clause.kind, clause.head, clause.body);
                 functions::store_definition(kind, head, body, &clause.env, &mut definitions)?;
+                *e.defined.borrow_mut() = entries(&definitions.stored);
             }
         }
     }
@@ -400,7 +418,7 @@ fn compile(meta: &Term, module: &str, body: &Term, mut e: Env) -> Expanded<(Term
         .collect();
     Ok((
         payload(meta, module, &e, definitions.stored)?,
-        Rc::new(exports),
+        Some(Rc::new(exports)),
     ))
 }
 
@@ -413,7 +431,7 @@ enum Step<'a> {
         value: Term,
         line: i64,
     },
-    Define(&'a Term, Env),
+    Define(&'a Term, Box<Env>),
 }
 
 /// The `{:elixir_v1, info, specs}` payload `elixir_module:compile/7` builds
@@ -459,18 +477,7 @@ fn payload(
             module_error(&definition.meta, e, worded("import_conflict", message))?;
         }
     }
-    let mut entries = Vec::with_capacity(definitions.len());
-    for ((name, arity), definition) in definitions.iter().rev() {
-        if definition.clauses.is_empty() {
-            continue;
-        }
-        entries.push(Term::tuple(vec![
-            Term::tuple(vec![Term::atom(name), Term::int(*arity as i64)]),
-            Term::atom(&definition.kind),
-            definition.meta.clone(),
-            Term::list(definition.clauses.clone()),
-        ]));
-    }
+    let entries = entries(&definitions);
     // `compile_error_if_tainted/2`: a module that logged an error fails
     // here, before the type checker runs; `compile_module` rejects it for
     // its errors, so no payload is built.
@@ -488,7 +495,7 @@ fn payload(
             definition.clauses.as_slice(),
         )
     });
-    undefined::check(module, checked, e)?;
+    undefined::check(module, checked, &e.used_private.borrow(), e)?;
     let unreachable = unreachable(definitions.iter().map(|((name, arity), definition)| {
         (
             name.as_str(),
@@ -527,6 +534,25 @@ fn payload(
         (Term::atom("unreachable"), Term::list(unreachable)),
     ]);
     Ok(Term::tuple(vec![Term::atom("elixir_v1"), info, empty()]))
+}
+
+/// The payload's entries of the definitions that have clauses,
+/// `{{name, arity}, kind, meta, clauses}`, in the reverse order
+/// `elixir_def:fetch_definitions/2` collects them in.
+fn entries(definitions: &BTreeMap<(String, usize), Definition>) -> Vec<Term> {
+    definitions
+        .iter()
+        .rev()
+        .filter(|(_, definition)| !definition.clauses.is_empty())
+        .map(|((name, arity), definition)| {
+            Term::tuple(vec![
+                Term::tuple(vec![Term::atom(name), Term::int(*arity as i64)]),
+                Term::atom(&definition.kind),
+                definition.meta.clone(),
+                Term::list(definition.clauses.clone()),
+            ])
+        })
+        .collect()
 }
 
 /// `elixir_erl:get_ann/1`: the line, or the line and column, the last of

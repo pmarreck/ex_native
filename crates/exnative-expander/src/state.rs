@@ -13,7 +13,7 @@
 //! holds the module, the function and the context.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use exnative_syntax::term::Term;
@@ -199,6 +199,16 @@ pub struct Env {
     /// The attributes of the module being defined, shared by every
     /// environment of the module (crate::attributes).
     pub attributes: Rc<RefCell<Attributes>>,
+    /// The payloads of the modules the file defined before, whose macros a
+    /// call reaches (crate::macros).
+    pub compiled: Rc<BTreeMap<String, Rc<Term>>>,
+    /// The module's definitions stored so far, as payload entries, whose
+    /// macros a later local call reaches, shared by every environment of
+    /// the module.
+    pub defined: Rc<RefCell<Vec<Term>>>,
+    /// The module's private macros a call ran, which count as used
+    /// (`used_private`), shared by every environment of the module.
+    pub used_private: Rc<RefCell<BTreeSet<(String, usize)>>>,
     /// The errors logged in the module so far, which fail it at its end
     /// (`elixir_errors:module_error/4`), shared by every environment of
     /// the module.
@@ -229,6 +239,9 @@ impl Env {
             context_modules: Vec::new(),
             counter: Rc::new(Cell::new(0)),
             attributes: Rc::new(RefCell::new(Attributes::default())),
+            compiled: Rc::new(BTreeMap::new()),
+            defined: Rc::new(RefCell::new(Vec::new())),
+            used_private: Rc::new(RefCell::new(BTreeSet::new())),
             errors: Rc::new(RefCell::new(Vec::new())),
             warnings: Rc::new(RefCell::new(Warnings::default())),
             tracker: Rc::new(RefCell::new(Tracker::default())),

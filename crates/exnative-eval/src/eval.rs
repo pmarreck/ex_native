@@ -8,7 +8,7 @@ use crate::ast::{arrow, atom, head, keyword, list, triple, version};
 use crate::program::Program;
 use crate::value::{Bindings, Fun, Value, cons, get, put};
 use crate::{Evaluated, Stop, error, error_with, unsupported};
-use crate::{erlang, kernel};
+use crate::{erlang, kernel, quote};
 
 /// The special forms the evaluator does not run yet.
 const NOT_YET: &[&str] = &[
@@ -396,6 +396,9 @@ impl<'p> Frame<'p> {
         }
         if module == "maps" {
             return self.maps(function, args);
+        }
+        if module == "elixir_quote" {
+            return quote::call(function, args);
         }
         if let Some(answer) = self.program.host_call(module, function, &args) {
             return answer;

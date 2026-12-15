@@ -142,9 +142,12 @@ fn compare_case(args: &Args, case: &str, tally: &mut Tally) {
             return;
         }
     };
+    // As the oracle's `Code.compile_file/1` parses it, with the compiler's
+    // parser options, `[columns: true]`: code a case quotes at run time
+    // holds no token metadata.
     let options = Options {
         columns: true,
-        token_metadata: true,
+        token_metadata: false,
     };
     let quoted = match string_to_quoted(&source, case, options) {
         Ok(quoted) => quoted,
