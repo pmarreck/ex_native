@@ -13,6 +13,14 @@
 //! same module, and no two of Elixir's pair with the same one. Anywhere
 //! else, an integer, and a `{:counter, ...}` tuple that is not metadata,
 //! compares as it is.
+//!
+//! A regular expression's literal, `~r` of plain text, holds the pattern
+//! PCRE2 compiled as Elixir expanded it, exported:
+//! `:re.import({:re_exported_pattern, version, source, options, code})`.
+//! The version and the code are PCRE2's, which ExNative does not have,
+//! and its exchange reads such a pattern by its source and options
+//! alone, so within that call the comparison accepts any binaries for
+//! those two and compares the rest as it is (2026-12-15).
 
 use exnative_syntax::term::Term;
 
@@ -50,6 +58,16 @@ impl Walk {
     }
 
     fn walk(&mut self, expected: &Term, actual: &Term) -> Option<(String, Term, Term)> {
+        match (
+            without_compiled_code(expected),
+            without_compiled_code(actual),
+        ) {
+            (Some(elixir), Some(ours)) => self.compare(&elixir, &ours),
+            _ => self.compare(expected, actual),
+        }
+    }
+
+    fn compare(&mut self, expected: &Term, actual: &Term) -> Option<(String, Term, Term)> {
         match (expected, actual) {
             (Term::Tuple(left), Term::Tuple(right)) if left.len() == right.len() => {
                 // A node of code, `{name, metadata, arguments}`, whose
@@ -173,6 +191,70 @@ fn is_list(term: &Term) -> bool {
     matches!(term, Term::List { .. })
 }
 
+/// A call `:re.import({:re_exported_pattern, version, source, options,
+/// code})` with its version and code left empty, or `None` for any other
+/// term.
+fn without_compiled_code(term: &Term) -> Option<Term> {
+    let Term::Tuple(call) = term else {
+        return None;
+    };
+    let [dot, meta, Term::List { items, tail: None }] = call.as_slice() else {
+        return None;
+    };
+    let ([Term::Tuple(pattern)], true) = (items.as_slice(), is_remote(dot, "re", "import")) else {
+        return None;
+    };
+    let [
+        braces,
+        pattern_meta,
+        Term::List {
+            items: fields,
+            tail: None,
+        },
+    ] = pattern.as_slice()
+    else {
+        return None;
+    };
+    let [tag, Term::Binary(_), source, options, Term::Binary(_)] = fields.as_slice() else {
+        return None;
+    };
+    if *braces != Term::atom("{}") || *tag != Term::atom("re_exported_pattern") {
+        return None;
+    }
+    let empty = || Term::Binary(Vec::new());
+    let fields = vec![
+        tag.clone(),
+        empty(),
+        source.clone(),
+        options.clone(),
+        empty(),
+    ];
+    let pattern = Term::Tuple(vec![
+        braces.clone(),
+        pattern_meta.clone(),
+        Term::list(fields),
+    ]);
+    Some(Term::Tuple(vec![
+        dot.clone(),
+        meta.clone(),
+        Term::list(vec![pattern]),
+    ]))
+}
+
+/// Whether a call's head is `{:., _, [module, function]}`.
+fn is_remote(dot: &Term, module: &str, function: &str) -> bool {
+    let Term::Tuple(parts) = dot else {
+        return false;
+    };
+    match parts.as_slice() {
+        [Term::Atom(name), _, Term::List { items, tail: None }] if name == "." => matches!(
+            items.as_slice(),
+            [Term::Atom(m), Term::Atom(f)] if m == module && f == function
+        ),
+        _ => false,
+    }
+}
+
 /// The value of a `{:counter, {module, n}}` entry.
 fn counter(entry: &Term) -> Option<&Term> {
     let Term::Tuple(pair) = entry else {
@@ -232,6 +314,72 @@ mod tests {
             Term::atom("Elixir.Kernel"),
         );
         assert!(difference(&var(40), &other).is_some());
+    }
+
+    /// `:module.import(...)` of an exported pattern, or the same pattern
+    /// bare when `module` is `None`.
+    fn regex(
+        version: &[u8],
+        source: &str,
+        option: &str,
+        code: &[u8],
+        module: Option<&str>,
+    ) -> Term {
+        let meta = || Term::list(vec![]);
+        let pattern = Term::call(
+            Term::atom("{}"),
+            meta(),
+            Term::list(vec![
+                Term::atom("re_exported_pattern"),
+                Term::Binary(version.to_vec()),
+                Term::Binary(source.as_bytes().to_vec()),
+                Term::list(vec![Term::atom("export"), Term::atom(option)]),
+                Term::Binary(code.to_vec()),
+            ]),
+        );
+        let Some(module) = module else {
+            return pattern;
+        };
+        let dot = Term::call(
+            Term::atom("."),
+            meta(),
+            Term::list(vec![Term::atom(module), Term::atom("import")]),
+        );
+        Term::call(dot, meta(), Term::list(vec![pattern]))
+    }
+
+    #[test]
+    fn a_regex_compiled_by_pcre2_matches_one_by_its_source_and_options() {
+        let elixir = regex(
+            b"re-PCRE2..",
+            "^a$",
+            "caseless",
+            &[83, 50, 82, 80],
+            Some("re"),
+        );
+        let ours = regex(b"", "^a$", "caseless", b"", Some("re"));
+        assert_eq!(difference(&elixir, &ours), None);
+    }
+
+    #[test]
+    fn a_regex_of_another_source_or_options_differs() {
+        let elixir = regex(b"re-PCRE2..", "^a$", "caseless", &[83], Some("re"));
+        let source = difference(&elixir, &regex(b"", "^b$", "caseless", b"", Some("re")));
+        assert_eq!(source.map(|(at, ..)| at), Some("[2][0][2][2]".to_owned()));
+        let options = difference(&elixir, &regex(b"", "^a$", "dotall", b"", Some("re")));
+        assert_eq!(
+            options.map(|(at, ..)| at),
+            Some("[2][0][2][3][1]".to_owned())
+        );
+    }
+
+    #[test]
+    fn compiled_code_outside_re_import_compares_as_it_is() {
+        for module in [None, Some("other")] {
+            let elixir = regex(b"re-PCRE2..", "^a$", "caseless", &[83], module);
+            let ours = regex(b"", "^a$", "caseless", b"", module);
+            assert!(difference(&elixir, &ours).is_some(), "{module:?}");
+        }
     }
 
     #[test]

@@ -583,6 +583,41 @@ defmodule Kernel do
     :lists.map(fn each -> word(each, modifiers) end, words(text))
   end
 
+  # `~r/pattern/modifiers`: a regular expression, its pattern the text as
+  # written, which the parser has read but for an escaped delimiter.
+  # Plain text is a `Regex` struct whose pattern Elixir compiles as the
+  # macro runs and stores as PCRE2's exported form, which ExNative's
+  # exchange reads by its source and options alone: the version and the
+  # compiled code are left empty here, and the comparison does not ask
+  # for PCRE2's (`expander-compare/difference.rs`). Interpolated text is
+  # compiled when it runs, by `Regex.compile!/2`.
+  defmacro sigil_r({:<<>>, _, [text]}, modifiers) when :erlang.is_binary(text) do
+    options = regex_options(modifiers)
+    exported = {:{}, [], [:re_exported_pattern, <<>>, text, [:export | options], <<>>]}
+    pattern = {{:., [], [:re, :import]}, [], [exported]}
+    {:%{}, [], [__struct__: Regex, re_pattern: pattern, source: text, opts: options]}
+  end
+
+  defmacro sigil_r({:<<>>, meta, parts}, modifiers) do
+    regex_options(modifiers)
+    {{:., [], [Regex, :compile!]}, [], [{:<<>>, meta, parts}, :erlang.list_to_binary(modifiers)]}
+  end
+
+  # The options of a regular expression's modifiers, each modifier's
+  # put before the ones of the modifiers it follows.
+  defp regex_options(modifiers) do
+    :lists.foldl(fn modifier, acc -> :lists.append(regex_option(modifier), acc) end, [], modifiers)
+  end
+
+  defp regex_option(?i), do: [:caseless]
+  defp regex_option(?x), do: [:extended]
+  defp regex_option(?s), do: [:dotall, {:newline, :anycrlf}]
+  defp regex_option(?m), do: [:multiline]
+  defp regex_option(?u), do: [:unicode, :ucp]
+  defp regex_option(?f), do: [:firstline]
+  defp regex_option(?U), do: [:ungreedy]
+  defp regex_option(modifier), do: unverified({:regex_modifier, modifier})
+
   # `match?(pattern, expression)`: whether the expression's value matches
   # the pattern, its guard included, a case with a generated catch-all.
   defmacro match?(pattern, expression) do

@@ -20,6 +20,7 @@ expander/cases/kernel-counters.ex Elixir.ExpanderCase.KernelCounters
 expander/cases/kernel-macros.ex Elixir.ExpanderCase.KernelMacros
 expander/cases/kernel-paths.ex Elixir.ExpanderCase.KernelPaths
 expander/cases/kernel-raw-sigils-match.ex Elixir.ExpanderCase.KernelRawSigilsMatch
+expander/cases/kernel-regex.ex Elixir.ExpanderCase.KernelRegex
 expander/cases/kernel-sigil-escapes.ex Elixir.ExpanderCase.KernelSigilEscapes
 expander/cases/kernel-sigils-raise.ex Elixir.ExpanderCase.KernelSigilsRaise
 expander/cases/kernel-structs.ex Elixir.ExpanderCase.KernelStructs
@@ -112,9 +113,12 @@ m5/construction.ex Elixir.NativeBitConstruction
 m5/decoded-segments.ex Elixir.NativeDecodedSegments
 m5/encoding.ex Elixir.NativeBitEncoding
 m5/fast-paths.ex Elixir.NativeBinaryFastPaths
+m5/float-text.ex Elixir.NativeFloatText
 m5/graphemes.ex Elixir.NativeGraphemes
 m5/population.ex Elixir.NativePopulationFold
 m5/raw-bytes.ex Elixir.NativeRawBytes
+m5/regex-replace.ex Elixir.NativeRegexReplace
+m5/regex-replace.ex Elixir.RPNForthThing
 m5/segments.ex Elixir.BitWidthFixtures
 m5/slices.ex Elixir.NativeBitSlices
 m5/wide-integers.ex Elixir.NativeWideBitIntegers
@@ -135,6 +139,7 @@ stdlib/calls/option_parser.exs Elixir.StdlibCalls.OptionParser
 stdlib/calls/option_parser/parse_error.exs Elixir.StdlibCalls.OptionParser.ParseError
 stdlib/calls/orddict.exs Elixir.StdlibCalls.Orddict
 stdlib/calls/ordsets.exs Elixir.StdlibCalls.Ordsets
+stdlib/calls/process.exs Elixir.StdlibCalls.Process
 stdlib/calls/proplists.exs Elixir.StdlibCalls.Proplists
 stdlib/calls/queue.exs Elixir.StdlibCalls.Queue
 stdlib/calls/range.exs Elixir.StdlibCalls.Range
@@ -154,6 +159,7 @@ stdlib/native/base64.ex Elixir.ErlangBase64Contract
 stdlib/native/binary_basics.ex Elixir.ErlangBinaryBasics
 stdlib/native/config.ex Elixir.NativeStdlibConfig
 stdlib/native/coverage.exs Elixir.ExNative.Script.S03716D796EBB3783EE4D190C456B447E80AAC0BA550EA50324457CB5477F7770
+stdlib/native/coverage_helpers.exs Elixir.NativeCoverage
 stdlib/native/dynamic_setelement.ex Elixir.NativeTupleUpdateContract
 stdlib/native/enum.ex Elixir.NativeStdlibEnum
 stdlib/native/enum_consumers.ex Elixir.EnumConsumerContract

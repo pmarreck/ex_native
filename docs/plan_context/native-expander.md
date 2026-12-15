@@ -737,6 +737,18 @@ its dependencies, which run Elixir at compile time.
    unescaped, a braced code point read in decimal, and `match?`'s
    catch-all not generated or its wildcard out of Kernel's context fail
    the check.
+   `~r` followed: plain text is a `Regex` struct whose pattern is PCRE2's
+   exported form with its version and compiled code left empty, under
+   the allowance for compiled regular expressions below; interpolated
+   text is `Regex.compile!/2` of the parts and the modifiers. Each
+   modifier's options go before the ones of the modifiers it follows,
+   `s` adds `{:newline, :anycrlf}` to `:dotall`, and `E` and unknown
+   modifiers stop. The evaluator took `:erlang.list_to_binary/1` and
+   `iolist_to_binary/1` for the modifiers: 497 of the 554 recorded
+   modules match. Controls: modifiers' options appended, `s` without
+   its newline option, `:export` left out of the pattern's options,
+   the interpolated form's modifiers left a charlist, and the struct's
+   source left empty fail the check.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -812,6 +824,23 @@ parsing.
   Elixir's counters may become one of ours, one may become two, or one
   may change module. Elixir's other bookkeeping, such as a `generated`
   key it writes twice, is still compared as it is.
+- **The allowance for compiled regular expressions (2026-12-15).** An
+  agent decision under the owner's direction to use Elixir's behavior
+  as an oracle "but not as a perfect one for our rather different
+  scope", reported to the owner. Elixir compiles a `~r` of plain text
+  as it expands it and stores PCRE2's exported pattern,
+  `:re.import({:re_exported_pattern, version, source, options, code})`,
+  whose version and code are PCRE2's bytes. ExNative has no PCRE2, and
+  its exchange (`frontend/exchange.exs`) reads such a pattern by its
+  source and options alone. Within that call the comparison
+  (`expander-compare/difference.rs`) accepts any binaries for the
+  version and the code, and compares the source and options, and the
+  struct's own `source` and `opts`, as they are. Controls: without the
+  allowance `tests/expander/cases/kernel-regex.ex` and the corpus's
+  regular expressions fail, and the tool's unit tests fail when the
+  allowance also takes the source or takes a pattern outside
+  `:re.import`. What it gives up: Elixir rejects a pattern PCRE2 cannot
+  compile as it expands it, and the expander does not yet (PLAN).
 
 ## Questions for the owner, answered 2026-12-13
 

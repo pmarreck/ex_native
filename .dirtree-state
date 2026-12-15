@@ -965,6 +965,7 @@ annotate=[
 	tests/expander/cases/kernel-macros.ex = Case: Kernel's macros as ExNative's Kernel runs them, in bodies, guards and patterns
 	tests/expander/cases/kernel-paths.ex = Case: put_in and update_in over Access keys, map fields and both
 	tests/expander/cases/kernel-raw-sigils-match.ex = Case: uppercase sigils, words beyond ASCII, and match? with guards, pins and captures
+	tests/expander/cases/kernel-regex.ex = Case: regular expressions of each modifier, escapes, verbs and interpolation
 	tests/expander/cases/kernel-sigil-escapes.ex = Case: lowercase sigils reading escapes and keeping interpolations
 	tests/expander/cases/kernel-sigils-raise.ex = Case: ~c and ~w of plain text, raise/1 and raise/2 in each shape
 	tests/expander/cases/kernel-structs.ex = Case: is_struct in a guard and a body, and ~s of plain text

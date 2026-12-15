@@ -260,6 +260,14 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
                 .map(|&byte| Value::Int(i64::from(byte)))
                 .collect(),
         )),
+        ("list_to_binary", [list @ Value::List { .. }]) | ("iolist_to_binary", [list]) => {
+            let mut bytes = Vec::new();
+            if iolist(list, &mut bytes) {
+                Ok(Value::Binary(bytes))
+            } else {
+                badarg()
+            }
+        }
         ("integer_to_binary", [Value::Int(value)]) => {
             Ok(Value::Binary(value.to_string().into_bytes()))
         }
@@ -269,7 +277,7 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
         (
             "hd" | "tl" | "element" | "setelement" | "append_element" | "tuple_to_list"
             | "tuple_size" | "byte_size" | "bit_size" | "atom_to_binary" | "integer_to_binary"
-            | "binary_to_atom" | "binary_to_list",
+            | "binary_to_atom" | "binary_to_list" | "list_to_binary" | "iolist_to_binary",
             _,
         ) => badarg(),
         _ => unsupported(format!(
@@ -348,6 +356,32 @@ fn whole(value: f64) -> Evaluated<Value> {
 }
 
 /// The items of a proper list.
+/// Appends an iolist's bytes: a binary, or a list of bytes, binaries and
+/// iolists whose tail may be a binary. False for anything else, with
+/// `bytes` then left partly written.
+fn iolist(value: &Value, bytes: &mut Vec<u8>) -> bool {
+    match value {
+        Value::Binary(binary) => {
+            bytes.extend_from_slice(binary);
+            true
+        }
+        Value::List { items, tail } => {
+            let items = items.iter().all(|item| match item {
+                Value::Int(byte) => u8::try_from(*byte).map(|byte| bytes.push(byte)).is_ok(),
+                Value::Binary(_) | Value::List { .. } => iolist(item, bytes),
+                _ => false,
+            });
+            items
+                && match tail.as_deref() {
+                    None => true,
+                    Some(tail @ Value::Binary(_)) => iolist(tail, bytes),
+                    Some(_) => false,
+                }
+        }
+        _ => false,
+    }
+}
+
 fn proper(value: &Value) -> Option<&[Value]> {
     match value {
         Value::List { items, tail: None } => Some(items),
@@ -441,5 +475,34 @@ mod tests {
         let less = call("--", vec![list(vec![1, 2, 1]), list(vec![1])]).expect("evaluates");
         assert!(crate::order::exactly_equal(&less, &list(vec![2, 1])));
         assert_eq!(raised(call("length", vec![appended])), "badarg");
+    }
+
+    #[test]
+    fn iolists_flatten_to_binaries_and_reject_the_rest() {
+        let bytes = |text: &str| Value::Binary(text.as_bytes().to_vec());
+        let nested = Value::list(vec![
+            Value::Int(105),
+            Value::list(vec![bytes("u"), Value::Int(120)]),
+            Value::List {
+                items: vec![Value::Int(121)],
+                tail: Some(Box::new(bytes("z"))),
+            },
+        ]);
+        let flat = call("list_to_binary", vec![nested]).expect("evaluates");
+        assert!(
+            matches!(flat, Value::Binary(ref b) if b == b"iuxyz"),
+            "{flat:?}"
+        );
+        let same = call("iolist_to_binary", vec![bytes("ab")]).expect("evaluates");
+        assert!(matches!(same, Value::Binary(ref b) if b == b"ab"));
+        let wrong = |list| raised(call("list_to_binary", vec![list]));
+        assert_eq!(wrong(Value::list(vec![Value::Int(256)])), "badarg");
+        assert_eq!(wrong(Value::list(vec![Value::atom("a")])), "badarg");
+        assert_eq!(wrong(bytes("ab")), "badarg");
+        let improper = Value::List {
+            items: vec![Value::Int(97)],
+            tail: Some(Box::new(Value::Int(98))),
+        };
+        assert_eq!(wrong(improper), "badarg");
     }
 }
