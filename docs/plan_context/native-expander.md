@@ -722,6 +722,21 @@ its dependencies, which run Elixir at compile time.
    `update_in` over fields by a wrapped function, `put_in` over Access
    keys without `nil`, a field among Access keys by Access, and the
    second element not taken fail the check.
+   Its lowercase sigils then read their text's escapes as Elixir's
+   documentation lists them (`\xHH` a byte, `\uHHHH` and `\u{H...}` a
+   code point, the letters of control characters, any other character
+   as itself), in Kernel's own Elixir, and keep their interpolations:
+   `~s` as a binary of its parts, `~c` through `List.to_charlist/1`. A
+   line continuation and `\x{...}` stop until a case compares them. The
+   uppercase sigils `~S`, `~C` and `~W` take their text as written, the
+   words of `~w` and `~W` may be any characters but the ones Unicode
+   counts as white space beyond ASCII's, and `match?/2` is a case with a
+   generated catch-all: 491 of the 553 recorded modules match. Controls:
+   a byte's digits swapped, `\t` read as a space, interpolated text left
+   unread, `~c`'s interpolation through `List.to_string`, `~W`'s text
+   unescaped, a braced code point read in decimal, and `match?`'s
+   catch-all not generated or its wildcard out of Kernel's context fail
+   the check.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
