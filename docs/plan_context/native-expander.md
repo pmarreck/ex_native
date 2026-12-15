@@ -916,3 +916,25 @@ wordings). Controls: the rightmost defaults given first, `defaults` or
 `:elixir_def`'s context left out of the metadata, the `\\` of the last
 default filled, `super` not followed for reachability, and the unused
 defaults not warned of fail the check.
+
+`defstruct` is ExNative's own as well (`defstruct.rs`, 2026-12-15),
+written from its documentation and what the oracle records. Its fields
+expand with the module's body and run through the evaluator as the body
+runs, as an attribute's value does. The module then defines
+`__struct__/0`, the struct of the defaults escaped in a map's order of
+its keys, and `__struct__/1`, which reduces the given pairs into it,
+generated at line 0 in `Kernel.Utils`'s context; both are in Kernel's
+context at the call's line, stored apart from the definition stored
+last, so clauses on either side of `defstruct` do not warn. The
+payload's `struct` lists each field, its default and whether it is
+required, in the order given. A struct built later in the module, or
+in a module the file defines after it, takes its defaults from there,
+and Elixir's own structs from `structs_table.rs`. Required keys
+(`@enforce_keys`), whose `__struct__/1` checks them, stop the
+expander, as do fields Elixir rejects and structs of more than 31
+fields, whose map is in its hash's order. Controls: the defaults
+unsorted, unescaped in `__struct__/0` or in a struct built from them,
+the fields required, `__struct__`'s Kernel context left out, its
+function's version or its argument's metadata changed, and the
+payload's fields reversed fail the check, and the case's clauses split
+by `defstruct` warned of when its definitions were stored as the last.

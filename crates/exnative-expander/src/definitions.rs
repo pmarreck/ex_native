@@ -22,6 +22,7 @@ use exnative_syntax::term::Term;
 
 use crate::at_macro::{self, At};
 use crate::attributes::{self, Attributes};
+use crate::defstruct;
 use crate::dispatch::{self, Alias, Import};
 use crate::expand::expand;
 use crate::functions::{self, Definition, Definitions, describe};
@@ -354,6 +355,7 @@ fn compile(
     // order, their bodies expanding as they are.
     e.counter = Rc::new(Cell::new(0));
     e.attributes = Rc::new(RefCell::new(Attributes::default()));
+    e.struct_fields = Rc::new(RefCell::new(None));
     e.defined = Rc::new(RefCell::new(Vec::new()));
     e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
     let mut s = ExState::new();
@@ -400,6 +402,20 @@ fn compile(
                     line: meta::line(form_meta),
                 });
             }
+            Some((Term::Atom(name), form_meta, args))
+                if name == "defstruct" && list(args).is_some_and(|args| args.len() == 1) =>
+            {
+                // Kernel's macro, recorded and counted as `def`'s is; its
+                // fields expand now and run with the body.
+                kernel_macros::capture_definition(name, args, &e);
+                let fields = list(args).unwrap_or_default()[0].clone();
+                let (fields, next_s, next_e) = expand(&fields, s, e)?;
+                (s, e) = (next_s, next_e);
+                steps.push(Step::Struct {
+                    fields,
+                    line: meta::line(form_meta),
+                });
+            }
             _ => return unsupported(format!("a module body form {}", describe(form))),
         }
     }
@@ -408,6 +424,10 @@ fn compile(
         match step {
             Step::Set { name, value, line } => {
                 attributes::set(module, &e.attributes, name, &value, line)?;
+            }
+            Step::Struct { fields, line } => {
+                defstruct::define(module, &fields, line, &e, &mut definitions)?;
+                *e.defined.borrow_mut() = entries(&definitions.stored);
             }
             Step::Define(form, def_env) => {
                 let clause = kernel_macros::function_clause(form, &def_env)?;
@@ -439,6 +459,11 @@ enum Step<'a> {
         line: i64,
     },
     Define(&'a Term, Box<Env>),
+    /// `defstruct fields`, its fields expanded.
+    Struct {
+        fields: Term,
+        line: i64,
+    },
 }
 
 /// The `{:elixir_v1, info, specs}` payload `elixir_module:compile/7` builds
@@ -523,7 +548,6 @@ fn payload(
         .into_iter()
         .map(|(name, arity)| Term::tuple(vec![Term::atom(&name), Term::int(arity as i64)]))
         .collect();
-    let nil = Term::atom("nil");
     let empty = || Term::list(vec![]);
     let info = Term::Map(vec![
         (Term::atom("after_verify"), empty()),
@@ -537,7 +561,7 @@ fn payload(
         (Term::atom("impls"), empty()),
         (Term::atom("module"), Term::atom(module)),
         (Term::atom("relative_file"), Term::binary(file)),
-        (Term::atom("struct"), nil),
+        (Term::atom("struct"), defstruct::info(e)),
         (Term::atom("unreachable"), Term::list(unreachable)),
     ]);
     Ok(Term::tuple(vec![Term::atom("elixir_v1"), info, empty()]))

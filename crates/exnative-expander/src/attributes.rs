@@ -242,12 +242,7 @@ pub(crate) fn set(
     value: &Term,
     line: i64,
 ) -> Expanded<()> {
-    let host = Module {
-        name: module.to_owned(),
-        attributes: Rc::clone(attributes),
-    };
-    let program = Program::new().with_host(Rc::new(host));
-    let result = match evaluate(&program, module, value) {
+    let result = match run(module, attributes, value) {
         Ok(result) => result,
         Err(Stop::Unsupported(why)) => {
             return unsupported(format!(
@@ -279,6 +274,21 @@ pub(crate) fn set(
     };
     attributes.borrow_mut().put(name, term, line);
     Ok(())
+}
+
+/// `value`, expanded, as the module's body runs it, through the evaluator
+/// with the module as its host.
+pub(crate) fn run(
+    module: &str,
+    attributes: &Rc<RefCell<Attributes>>,
+    value: &Term,
+) -> Evaluated<Value> {
+    let host = Module {
+        name: module.to_owned(),
+        attributes: Rc::clone(attributes),
+    };
+    let program = Program::new().with_host(Rc::new(host));
+    evaluate(&program, module, value)
 }
 
 /// Whether `value`, the argument of `@name value`, names an alias where
@@ -314,7 +324,7 @@ pub(crate) fn escape(value: &Term) -> Expanded<Term> {
 }
 
 /// `do_escape/2`.
-fn quote(value: &Term) -> Expanded<Term> {
+pub(crate) fn quote(value: &Term) -> Expanded<Term> {
     let node = |name: &str, args: Vec<Term>| {
         Term::call(Term::atom(name), Term::list(vec![]), Term::list(args))
     };

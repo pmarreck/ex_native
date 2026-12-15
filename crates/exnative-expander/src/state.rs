@@ -205,6 +205,9 @@ pub struct Env {
     /// The payloads of the modules the file defined before, whose macros a
     /// call reaches (crate::macros).
     pub compiled: Rc<BTreeMap<String, Rc<Term>>>,
+    /// The fields of the module being defined once its `defstruct` ran
+    /// (crate::defstruct), shared by every environment of the module.
+    pub struct_fields: Rc<RefCell<Option<Vec<crate::defstruct::Field>>>>,
     /// The module's definitions stored so far, as payload entries, whose
     /// macros a later local call reaches, shared by every environment of
     /// the module.
@@ -243,6 +246,7 @@ impl Env {
             counter: Rc::new(Cell::new(0)),
             attributes: Rc::new(RefCell::new(Attributes::default())),
             compiled: Rc::new(BTreeMap::new()),
+            struct_fields: Rc::new(RefCell::new(None)),
             defined: Rc::new(RefCell::new(Vec::new())),
             used_private: Rc::new(RefCell::new(BTreeSet::new())),
             errors: Rc::new(RefCell::new(Vec::new())),

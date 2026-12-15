@@ -12,8 +12,9 @@
 
 use exnative_syntax::term::Term;
 
+use crate::state::Env;
 use crate::structs_table::STRUCTS;
-use crate::{Expanded, raise, unsupported};
+use crate::{Expanded, attributes, defstruct, raise, unsupported};
 
 /// A field of a struct: its name, whether it is required, its default.
 pub type Field = (&'static str, bool, Value);
@@ -95,11 +96,25 @@ pub fn fields(module: &str) -> Option<&'static [Field]> {
 /// default of each field not given, sorted by field and escaped, as Elixir
 /// puts them before the given ones. A key the struct lacks and a required
 /// key not given are errors, as `__struct__/1` raises for them.
-pub fn defaults(module: &str, given: &[&str]) -> Expanded<Vec<Term>> {
-    let Some(fields) = fields(module) else {
-        return unsupported(format!(
-            "a struct built outside a pattern whose fields are unknown: {module}"
-        ));
+pub fn defaults(module: &str, given: &[&str], e: &Env) -> Expanded<Vec<Term>> {
+    // A struct the file defines (ExNative's `defstruct.rs`), else one of
+    // Elixir's application.
+    let fields: Vec<(String, bool, Term)> = match defstruct::fields(module, e) {
+        Some(defined) => defined
+            .into_iter()
+            .map(|(field, required, default)| Ok((field, required, attributes::quote(&default)?)))
+            .collect::<Expanded<_>>()?,
+        None => match fields(module) {
+            Some(fields) => fields
+                .iter()
+                .map(|(field, required, value)| ((*field).to_owned(), *required, value.escape()))
+                .collect(),
+            None => {
+                return unsupported(format!(
+                    "a struct built outside a pattern whose fields are unknown: {module}"
+                ));
+            }
+        },
     };
     if given
         .iter()
@@ -110,19 +125,19 @@ pub fn defaults(module: &str, given: &[&str]) -> Expanded<Vec<Term>> {
     }
     if fields
         .iter()
-        .any(|(field, required, _)| *required && !given.contains(field))
+        .any(|(field, required, _)| *required && !given.contains(&field.as_str()))
     {
         // And an ArgumentError for a required key left out.
         return raise("Elixir.ArgumentError");
     }
-    let mut rest: Vec<&Field> = fields
-        .iter()
-        .filter(|(field, _, _)| !given.contains(field))
+    let mut rest: Vec<(String, bool, Term)> = fields
+        .into_iter()
+        .filter(|(field, _, _)| !given.contains(&field.as_str()))
         .collect();
     rest.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     Ok(rest
         .into_iter()
-        .map(|(field, _, value)| Term::Tuple(vec![Term::atom(field), value.escape()]))
+        .map(|(field, _, value)| Term::Tuple(vec![Term::atom(&field), value]))
         .collect())
 }
 
@@ -143,7 +158,8 @@ mod tests {
 
     #[test]
     fn defaults_leave_out_the_given_keys_and_require_the_enforced_ones() {
-        let date = defaults("Elixir.Date", &["year", "month", "day"]).expect("a whole date");
+        let e = Env::new("test.ex");
+        let date = defaults("Elixir.Date", &["year", "month", "day"], &e).expect("a whole date");
         assert_eq!(
             date,
             vec![Term::Tuple(vec![
@@ -151,7 +167,7 @@ mod tests {
                 Term::atom("Elixir.Calendar.ISO")
             ])]
         );
-        assert!(defaults("Elixir.Date", &["year"]).is_err());
-        assert!(defaults("Elixir.Date", &["year", "month", "day", "era"]).is_err());
+        assert!(defaults("Elixir.Date", &["year"], &e).is_err());
+        assert!(defaults("Elixir.Date", &["year", "month", "day", "era"], &e).is_err());
     }
 }

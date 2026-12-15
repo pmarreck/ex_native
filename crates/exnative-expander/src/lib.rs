@@ -35,6 +35,7 @@ pub mod comprehensions;
 pub mod cycles;
 mod defaults;
 pub mod definitions;
+mod defstruct;
 pub mod directives;
 pub mod dispatch;
 pub mod expand;

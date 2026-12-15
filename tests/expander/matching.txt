@@ -8,6 +8,10 @@ expander/cases/calls.ex Elixir.ExpanderCase.Second
 expander/cases/captures.ex Elixir.ExpanderCase.Captures
 expander/cases/comprehensions.ex Elixir.ExpanderCase.Comprehensions
 expander/cases/defaults.ex Elixir.ExpanderCase.Defaults
+expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Empty
+expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Item
+expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Split
+expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.User
 expander/cases/directives.ex Elixir.ExpanderDirectives
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Inner
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Other
@@ -106,6 +110,9 @@ m2/values/map-aliasing.ex Elixir.NativeMapAliasing
 m2/values/map-determinism.ex Elixir.NativeMapDeterminism
 m2/values/map-sizes.ex Elixir.NativeMapSizes
 m2/values/sequence.ex Elixir.NativeListSequence
+m2/values/structs.ex Elixir.NativeRecord
+m2/values/structs.ex Elixir.NativeStructs
+m2/values/structs.ex Elixir.OtherNativeRecord
 m5/bit-bindings.ex Elixir.NativeBitBindings
 m5/bit-slices.ex Elixir.NativeBitstringSlices
 m5/buffer-views.ex Elixir.NativeAlignedBufferViews
@@ -193,6 +200,9 @@ stdlib/native/list_tuple_sorter.ex Elixir.ListTupleSorterCompare
 stdlib/native/list_tuple_sorter.ex Elixir.ListTupleSorterContract
 stdlib/native/lists.ex Elixir.NativeStdlibLists
 stdlib/native/local_nodes.ex Elixir.NativeLocalNodeContract
+stdlib/native/map.ex Elixir.NativeStdlibMap
+stdlib/native/map.ex Elixir.NativeStdlibMap.Empty
+stdlib/native/map.ex Elixir.NativeStdlibMap.Record
 stdlib/native/map_path.ex Elixir.MapPathContract
 stdlib/native/map_set.ex Elixir.NativeMapSetContract
 stdlib/native/mapset_enumerable.ex Elixir.MapSetEnumerableContract
@@ -256,6 +266,9 @@ stdlib/native/task_start_context.ex Elixir.NativeSecondTaskTarget
 stdlib/native/task_start_context.ex Elixir.NativeTaskStartContextContract
 stdlib/native/task_yield_ignore.ex Elixir.NativeTaskYieldIgnoreContract
 stdlib/native/task_yield_many.ex Elixir.NativeTaskYieldManyContract
+stdlib/native/term_order.ex Elixir.NativeTermOrder
+stdlib/native/term_order.ex Elixir.NativeTermOrderOther
+stdlib/native/term_order.ex Elixir.NativeTermOrderPair
 stdlib/native/time.ex Elixir.NativeStdlibTime
 stdlib/native/time_actor.ex Elixir.NativeStdlibTimeActor
 stdlib/native/timer.ex Elixir.NativeStdlibTimer
@@ -368,6 +381,7 @@ stdlib/prerequisites/dynamic_struct.ex Elixir.NativeCustomConstructor
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeMissingTag
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeNonAtomTag
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeNonMap
+stdlib/prerequisites/dynamic_struct.ex Elixir.NativeOptionalEntry
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeWrongTag
 stdlib/prerequisites/erlang_atom_error.ex Elixir.NativeErlangAtomErrorContract
 stdlib/prerequisites/erlang_binary_to_list.ex Elixir.NativeErlangBinaryToListContract
@@ -398,6 +412,8 @@ stdlib/prerequisites/jaro_similarity.ex Elixir.NativeJaroSimilarityContract
 stdlib/prerequisites/list_directory.ex Elixir.NativeListDirectoryContract
 stdlib/prerequisites/local_calendar.ex Elixir.NativeLocalCalendarContract
 stdlib/prerequisites/malformed_grapheme.ex Elixir.NativeMalformedGraphemeContract
+stdlib/prerequisites/map_iterator.ex Elixir.NativeMapIteratorContract
+stdlib/prerequisites/map_iterator.ex Elixir.NativeMapLookupEntry
 stdlib/prerequisites/naive_erlang_tuples.ex Elixir.NativeNaiveErlangTuplesContract
 stdlib/prerequisites/naive_erlang_tuples.ex Elixir.NativeNaiveTupleEra
 stdlib/prerequisites/naive_erlang_tuples.ex Elixir.NativeNaiveTupleMissingTime

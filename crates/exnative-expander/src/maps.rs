@@ -147,7 +147,7 @@ fn build_struct(
     let Term::Atom(module) = &name else {
         return file_error(meta, "invalid_struct_name");
     };
-    if e.module.as_deref() == Some(module.as_str()) {
+    if e.module.as_deref() == Some(module.as_str()) && e.struct_fields.borrow().is_none() {
         return unsupported("a struct of the module being defined, which needs its defstruct");
     }
     let given: Vec<&str> = assocs
@@ -157,7 +157,7 @@ fn build_struct(
             _ => None,
         })
         .collect();
-    let mut args = structs::defaults(module, &given)?;
+    let mut args = structs::defaults(module, &given, &e)?;
     args.extend(assocs.iter().cloned());
     let map_meta =
         triple(map).map_or_else(|| Term::list(vec![]), |(_, map_meta, _)| map_meta.clone());
