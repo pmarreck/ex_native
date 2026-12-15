@@ -111,6 +111,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Future runtime performance
 
+- [ ] Use CPU time or retired instructions for runtime comparisons with BEAM. Record a baseline for each scope (process or whole run) and group samples by architecture and CPU model. Use operation counts for growth and reserve wall time for hang detection. (context: benchmarks/README.md, tags: #performance #benchmarks, id: 01a27a252ece7e4c9540789f5473a7ae, impact: 5, exposure: 5, upfront: 5, carrying: 3)
 - [ ] Close the measured twelve-CPU mailbox round-trip gap using checksum-verified samples against precompiled BEAM (context: benchmarks/README.md, id: 01a249d5403a7d12a7d36b796904856c)
 - [ ] Qualify indexed-map structural sharing with a stable flat update path, shared and unique updates, read and conversion costs, and separate promotion and demotion thresholds (context: docs/plan_context/runtime-optimization.md, id: 01a249d540537731b490ed5bdc738f81)
 - [ ] Reverse uniquely owned list spines in place in :lists.reverse/1,2 and Enum.reverse/1, copying from the first shared cell on, with matched BEAM benchmarks, from the owner discussion of 2026-12-05 (context: docs/plan_context/runtime-optimization.md, id: 01a249abd3647712a35565424c6de174)
