@@ -1,0 +1,233 @@
+//! `for`: generators and filters, then the body, collected into a list, a
+//! map or a binary (`into`, which expansion writes out as `[]` when the
+//! comprehension's value is used), without repeats (`uniq`), or folded
+//! (`reduce`).
+//!
+//! A generator takes a list, or a map as `{key, value}` pairs in the order
+//! Erlang keeps its keys. That order is term order only for a map of at
+//! most 32 keys none of which holds an atom or a float: Erlang orders
+//! atoms by when they were made and every integer before every float, and
+//! a larger map by hash, none of which the evaluator can follow, so such
+//! a map stops it. So do the enumerables of `Enumerable`'s other
+//! implementations, which come with the standard library.
+
+use exnative_syntax::term::Term;
+
+use crate::ast::{arrow, atom, head, keyword, list, triple};
+use crate::eval::Frame;
+use crate::order::exactly_equal;
+use crate::value::{Value, get, put};
+use crate::{Evaluated, error, error_with, unsupported};
+
+/// Where the body's values go.
+enum Collected {
+    /// Nowhere: the comprehension's value is not used.
+    Nothing,
+    List(Vec<Value>),
+    Map(Vec<(Value, Value)>),
+    Binary(Vec<u8>),
+    /// The accumulator of `reduce`.
+    Reduced(Value),
+}
+
+impl Frame<'_> {
+    pub(crate) fn comprehension(&mut self, args: &[Term]) -> Evaluated<Value> {
+        let Some((options, qualifiers)) = args.split_last() else {
+            return unsupported("a for without options");
+        };
+        let Some(body) = keyword(options, "do") else {
+            return unsupported("a for without do");
+        };
+        let mut collected = match (keyword(options, "into"), keyword(options, "reduce")) {
+            (_, Some(initial)) => Collected::Reduced(self.expr(initial)?),
+            (Some(into), None) => match self.expr(into)? {
+                Value::List { items, tail: None } => Collected::List(items),
+                Value::Map(entries) if get(&entries, &Value::atom("__struct__")).is_none() => {
+                    Collected::Map(entries)
+                }
+                Value::Binary(bytes) => Collected::Binary(bytes),
+                _ => return unsupported("collecting into other than a list, a map or a binary"),
+            },
+            (None, None) => Collected::Nothing,
+        };
+        let uniq = matches!(keyword(options, "uniq"), Some(Term::Atom(flag)) if flag == "true");
+        let mut seen = uniq.then(Vec::new);
+        let outer = self.bindings.clone();
+        let result = self.qualify(qualifiers, body, &mut collected, &mut seen);
+        self.bindings = outer;
+        result?;
+        Ok(match collected {
+            Collected::Nothing => Value::nil(),
+            Collected::List(items) => Value::list(items),
+            Collected::Map(entries) => Value::Map(entries),
+            Collected::Binary(bytes) => Value::Binary(bytes),
+            Collected::Reduced(accumulator) => accumulator,
+        })
+    }
+
+    /// The generators and filters from `qualifiers` on, and then the body
+    /// for each binding they make.
+    fn qualify(
+        &mut self,
+        qualifiers: &[Term],
+        body: &Term,
+        collected: &mut Collected,
+        seen: &mut Option<Vec<Value>>,
+    ) -> Evaluated<()> {
+        let Some((first, rest)) = qualifiers.split_first() else {
+            return self.collect(body, collected, seen);
+        };
+        match triple(first) {
+            Some((name, _, args)) if atom(name) == Some("<-") => {
+                let Some([left, right]) = list(args) else {
+                    return unsupported("a generator of another shape");
+                };
+                let (patterns, guard) = head(std::slice::from_ref(left));
+                let [pattern] = patterns else {
+                    return unsupported("a generator of other than one pattern");
+                };
+                let enumerable = self.expr(right)?;
+                let outer = self.bindings.clone();
+                for item in elements(enumerable)? {
+                    self.bindings = outer.clone();
+                    if self.match_pattern(pattern, &item)? && self.guard(guard)? {
+                        self.qualify(rest, body, collected, seen)?;
+                    }
+                }
+                self.bindings = outer;
+                Ok(())
+            }
+            Some((name, _, _)) if atom(name) == Some("<<>>") => {
+                unsupported("a bitstring generator, which the evaluator does not run yet")
+            }
+            // A filter: neither nil nor false lets the rest run.
+            _ => {
+                if self.expr(first)?.is_truthy() {
+                    self.qualify(rest, body, collected, seen)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn collect(
+        &mut self,
+        body: &Term,
+        collected: &mut Collected,
+        seen: &mut Option<Vec<Value>>,
+    ) -> Evaluated<()> {
+        if let Collected::Reduced(accumulator) = collected {
+            *accumulator = self.reduce_step(body, accumulator)?;
+            return Ok(());
+        }
+        let value = self.expr(body)?;
+        if let Some(seen) = seen {
+            if seen.iter().any(|earlier| exactly_equal(earlier, &value)) {
+                return Ok(());
+            }
+            seen.push(value.clone());
+        }
+        match collected {
+            Collected::Nothing | Collected::Reduced(_) => {}
+            Collected::List(items) => items.push(value),
+            Collected::Map(entries) => match value {
+                Value::Tuple(pair) if pair.len() == 2 => {
+                    let mut pair = pair.into_iter();
+                    let (key, value) = (pair.next(), pair.next());
+                    if let (Some(key), Some(value)) = (key, value) {
+                        put(entries, key, value);
+                    }
+                }
+                _ => {
+                    return unsupported(
+                        "collecting into a map what is not a pair, whose error inspects it",
+                    );
+                }
+            },
+            Collected::Binary(bytes) => match value {
+                Value::Binary(more) => bytes.extend(more),
+                _ => return unsupported("collecting into a binary what is not one"),
+            },
+        }
+        Ok(())
+    }
+
+    /// One step of `reduce`: the body's clauses on the accumulator, as a
+    /// `case`, which raises `{case_clause, accumulator}` when none matches.
+    fn reduce_step(&mut self, body: &Term, accumulator: &Value) -> Evaluated<Value> {
+        let outer = self.bindings.clone();
+        for clause in list(body).unwrap_or_default() {
+            let Some((left, clause_body)) = arrow(clause) else {
+                return unsupported("a reduce clause of another shape");
+            };
+            let (patterns, guard) = head(left);
+            let [pattern] = patterns else {
+                return unsupported("a reduce clause of other than one pattern");
+            };
+            if self.match_pattern(pattern, accumulator)? && self.guard(guard)? {
+                let result = self.expr(clause_body);
+                self.bindings = outer;
+                return result;
+            }
+            self.bindings = outer.clone();
+        }
+        error_with("case_clause", accumulator.clone())
+    }
+}
+
+/// What a generator takes from an enumerable, in order.
+fn elements(enumerable: Value) -> Evaluated<Vec<Value>> {
+    match enumerable {
+        Value::List { items, tail: None } => Ok(items),
+        Value::List { .. } => {
+            unsupported("a generator over an improper list, whose error names Enum's internals")
+        }
+        Value::Map(entries) if get(&entries, &Value::atom("__struct__")).is_some() => {
+            unsupported("a generator over a struct, which Enumerable's implementations take")
+        }
+        Value::Map(entries) => {
+            if entries.len() > 32 {
+                return unsupported(
+                    "a generator over a map of more than 32 keys, which Erlang orders by hash",
+                );
+            }
+            if entries.iter().any(|(key, _)| holds_atom_or_float(key)) {
+                return unsupported(
+                    "a generator over a map whose keys hold atoms or floats, which Erlang orders apart from term order",
+                );
+            }
+            Ok(entries
+                .into_iter()
+                .map(|(key, value)| Value::tuple(vec![key, value]))
+                .collect())
+        }
+        Value::Fun(_) => {
+            unsupported("a generator over a function, which Enumerable's implementation takes")
+        }
+        value => error(Value::map(vec![
+            (
+                Value::atom("__struct__"),
+                Value::atom("Elixir.Protocol.UndefinedError"),
+            ),
+            (Value::atom("__exception__"), Value::boolean(true)),
+            (Value::atom("protocol"), Value::atom("Elixir.Enumerable")),
+            (Value::atom("value"), value),
+            (Value::atom("description"), Value::Binary(Vec::new())),
+        ])),
+    }
+}
+
+fn holds_atom_or_float(value: &Value) -> bool {
+    match value {
+        Value::Atom(_) | Value::Float(_) | Value::Fun(_) => true,
+        Value::Int(_) | Value::Binary(_) => false,
+        Value::Tuple(items) => items.iter().any(holds_atom_or_float),
+        Value::List { items, tail } => {
+            items.iter().any(holds_atom_or_float)
+                || tail.as_deref().is_some_and(holds_atom_or_float)
+        }
+        Value::Map(entries) => entries
+            .iter()
+            .any(|(key, value)| holds_atom_or_float(key) || holds_atom_or_float(value)),
+    }
+}

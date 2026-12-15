@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 
 use crate::order::{compare, equal, exactly_equal};
 use crate::value::{Value, cons, get};
-use crate::{Class, Evaluated, Stop, error, unsupported};
+use crate::{Class, Evaluated, Origin, Stop, error, unsupported};
 
 fn badarg<T>() -> Evaluated<T> {
     error(Value::atom("badarg"))
@@ -42,9 +42,28 @@ fn number(value: &Value) -> Option<f64> {
     }
 }
 
-/// `:erlang.function(args)`.
+/// `:erlang.function(args)`. An error it raises comes from it, with its
+/// arguments.
 pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
-    match (function, args.as_slice()) {
+    bif(function, &args).map_err(|stop| match stop {
+        Stop::Raised {
+            class: Class::Error,
+            reason,
+            origin: None,
+        } => Stop::Raised {
+            class: Class::Error,
+            reason,
+            origin: Some(Origin::Bif {
+                function: function.to_owned(),
+                args,
+            }),
+        },
+        other => other,
+    })
+}
+
+fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
+    match (function, args) {
         ("throw", [reason]) => raise(Class::Throw, reason),
         ("exit", [reason]) => raise(Class::Exit, reason),
         // The arguments of error/2 go only to the stacktrace, which the
@@ -116,10 +135,12 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
             _ => badarg(),
         },
         (test, [a]) if test.starts_with("is_") => type_test(test, a),
+        ("is_function", [_, Value::Int(arity)]) if *arity < 0 => badarg(),
         ("is_function", [Value::Fun(fun), Value::Int(arity)]) => {
             Ok(Value::boolean(fun.arity() as i64 == *arity))
         }
-        ("is_function", [_, Value::Int(arity)]) if *arity >= 0 => Ok(Value::boolean(false)),
+        ("is_function", [_, Value::Int(_)]) => Ok(Value::boolean(false)),
+        ("is_function", [_, _]) => badarg(),
         ("is_map_key", [key, Value::Map(entries)]) => {
             Ok(Value::boolean(get(entries, key).is_some()))
         }
@@ -131,6 +152,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
             error(Value::tuple(vec![Value::atom("badmap"), map.clone()]))
         }
         ("map_size", [Value::Map(entries)]) => Ok(Value::Int(entries.len() as i64)),
+        ("map_size", [other]) => error(Value::tuple(vec![Value::atom("badmap"), other.clone()])),
         ("tuple_size", [Value::Tuple(items)]) => Ok(Value::Int(items.len() as i64)),
         ("byte_size", [Value::Binary(bytes)]) => Ok(Value::Int(bytes.len() as i64)),
         ("bit_size", [Value::Binary(bytes)]) => Ok(Value::Int(bytes.len() as i64 * 8)),
@@ -195,8 +217,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
         }
         (
             "hd" | "tl" | "element" | "setelement" | "append_element" | "tuple_to_list"
-            | "map_size" | "tuple_size" | "byte_size" | "bit_size" | "atom_to_binary"
-            | "integer_to_binary",
+            | "tuple_size" | "byte_size" | "bit_size" | "atom_to_binary" | "integer_to_binary",
             _,
         ) => badarg(),
         _ => unsupported(format!(
@@ -210,6 +231,7 @@ fn raise(class: Class, reason: &Value) -> Evaluated<Value> {
     Err(Stop::Raised {
         class,
         reason: reason.clone(),
+        origin: None,
     })
 }
 

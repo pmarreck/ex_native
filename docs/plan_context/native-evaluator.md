@@ -49,6 +49,23 @@ kept as special forms.
   `badarith`, `badarg`, `badarity`, `badfun`), turned into Elixir's
   exceptions where Elixir would rescue them. Integers are 64-bit for
   now: one beyond stops the evaluator, as below.
+- `rescue` binds the exception Elixir normalizes an error to, with the
+  fields Elixir fills from the top of the stacktrace: the module,
+  function and arity of a `function_clause` or `undef`, the map of a
+  failed `:erlang.map_get`, and the message describing which arguments
+  of a built-in function are wrong. So an error carries where it came
+  from, and an exception the evaluator cannot build as Elixir does (one
+  whose message inspects a term, or a `function_clause` of an anonymous
+  function, whose name Elixir's compiler makes up) stops it.
+- A remote call reaches only a module's public functions; a private one
+  raises `undef`, as a capture of it by the module's name does.
+- A `for` generator takes a map's pairs in the order Erlang keeps its
+  keys, which is term order only for a map of at most 32 keys none of
+  which holds an atom or a float: Erlang orders atoms by when they were
+  made and every integer before every float, and a larger map by hash.
+  A generator over any other map stops the evaluator, as one over a
+  struct or a function does until `Enumerable`'s implementations come
+  with the standard library.
 - What it does not run yet stops it with a reason, as the expander's
   `unsupported` does, rather than with a guess.
 
@@ -81,8 +98,8 @@ until `Kernel` lands, and its modules wait until then.
    functions call, `throw`, `exit` and `:erlang.error` among them. The
    crate, the oracle and `evaluatorComparison` land with it.
 2. **Control and data.** `try` with `rescue`, `catch`, `else` and
-   `after`, `for` comprehensions, bitstrings in values and patterns, and
-   integers of any size.
+   `after`, and `for` comprehensions (done), bitstrings in values,
+   patterns and generators, and integers of any size.
 3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively,
    and ExNative's own standard library, interpreted from its expanded
    source.

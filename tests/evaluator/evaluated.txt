@@ -1,3 +1,6 @@
+comprehensions.ex Elixir.EvalCase.ForLists
+comprehensions.ex Elixir.EvalCase.ForMaps
+comprehensions.ex Elixir.EvalCase.ForRaises
 control.ex Elixir.EvalCase.Case
 control.ex Elixir.EvalCase.Patterns
 control.ex Elixir.EvalCase.Recursion
@@ -15,6 +18,15 @@ errors.ex Elixir.EvalCase.Exit
 errors.ex Elixir.EvalCase.FunctionClause
 errors.ex Elixir.EvalCase.Throw
 functions.ex Elixir.EvalCase.Functions
+try.ex Elixir.EvalCase.Catch
+try.ex Elixir.EvalCase.HandlerOrder
+try.ex Elixir.EvalCase.NotHandled
+try.ex Elixir.EvalCase.RescueArguments
+try.ex Elixir.EvalCase.RescueFunctions
+try.ex Elixir.EvalCase.RescueNamed
+try.ex Elixir.EvalCase.RescueRaised
+try.ex Elixir.EvalCase.TryAfter
+try.ex Elixir.EvalCase.TryElse
 values.ex Elixir.EvalCase.Arithmetic
 values.ex Elixir.EvalCase.Comparisons
 values.ex Elixir.EvalCase.Data

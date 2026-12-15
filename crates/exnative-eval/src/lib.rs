@@ -12,8 +12,11 @@
 #![forbid(unsafe_code)]
 
 mod ast;
+mod comprehensions;
 pub mod erlang;
 mod eval;
+mod exceptions;
+mod handlers;
 mod kernel;
 pub mod order;
 mod pattern;
@@ -44,19 +47,40 @@ impl Class {
 /// Why evaluation stopped.
 #[derive(Debug)]
 pub enum Stop {
-    /// The code raised: its class and reason, as Erlang raises them.
-    Raised { class: Class, reason: Value },
+    /// The code raised: its class and reason, as Erlang raises them, and
+    /// where an error came from, which `rescue` needs.
+    Raised {
+        class: Class,
+        reason: Value,
+        origin: Option<Origin>,
+    },
     /// Code the evaluator does not run yet, and why.
     Unsupported(String),
 }
 
 pub type Evaluated<T> = Result<T, Stop>;
 
+/// Where an error came from, as far as `rescue` needs it: Elixir fills
+/// the fields of the exception it rescues from the top of the stacktrace.
+#[derive(Clone, Debug)]
+pub enum Origin {
+    /// A function of `:erlang` and the arguments it was called with.
+    Bif { function: String, args: Vec<Value> },
+    /// A function of a loaded module that has no clause for its arguments,
+    /// or that the module does not define.
+    Function {
+        module: String,
+        function: String,
+        arity: usize,
+    },
+}
+
 /// `erlang:error(Reason)`.
 pub fn error<T>(reason: Value) -> Evaluated<T> {
     Err(Stop::Raised {
         class: Class::Error,
         reason,
+        origin: None,
     })
 }
 

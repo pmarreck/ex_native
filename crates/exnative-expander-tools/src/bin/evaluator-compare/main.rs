@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use exnative_eval::{Program, Stop, Value, order};
 use exnative_expander::{Expansion, expand_file};
 use exnative_expander_tools::lists;
+use exnative_syntax::diff::{elixir_like, first_difference};
 use exnative_syntax::etf;
 use exnative_syntax::parse::{Options, string_to_quoted};
 use exnative_syntax::term::Term;
@@ -193,9 +194,9 @@ fn compare_case(args: &Args, case: &str, tally: &mut Tally) {
                 .push(label);
             continue;
         }
-        let actual = match program.call(module, "run", Vec::new()) {
+        let actual = match program.call(module, "run", Vec::new(), false) {
             Ok(value) => Value::tuple(vec![Value::atom("ok"), value]),
-            Err(Stop::Raised { class, reason }) => Value::tuple(vec![
+            Err(Stop::Raised { class, reason, .. }) => Value::tuple(vec![
                 Value::atom("raised"),
                 Value::atom(class.name()),
                 reason,
@@ -208,25 +209,35 @@ fn compare_case(args: &Args, case: &str, tally: &mut Tally) {
         if order::exactly_equal(expected, &actual) {
             tally.evaluated.push(label);
         } else {
-            let show = |value: &Value| {
-                value
-                    .to_term()
-                    .map_or_else(|| format!("{value:?}"), |term| format!("{term:?}"))
-            };
-            println!(
-                "FAILED {label}: Elixir {}, ours {}",
-                show(expected),
-                show(&actual)
-            );
+            println!("FAILED {label}: {}", mismatch(expected, &actual));
             tally.failures += 1;
         }
+    }
+}
+
+/// Where two results first differ, as Elixir prints terms.
+fn mismatch(expected: &Value, actual: &Value) -> String {
+    let (Some(expected), Some(actual)) = (expected.to_term(), actual.to_term()) else {
+        return format!("Elixir {expected:?}, ours {actual:?}");
+    };
+    match first_difference(&expected, &actual) {
+        Some((path, theirs, ours)) => format!(
+            "at {path}: Elixir {}, ours {}",
+            elixir_like(&theirs),
+            elixir_like(&ours)
+        ),
+        None => format!(
+            "Elixir {}, ours {}, which differ only exactly",
+            elixir_like(&expected),
+            elixir_like(&actual)
+        ),
     }
 }
 
 fn reason(stop: &Stop) -> String {
     match stop {
         Stop::Unsupported(why) => why.clone(),
-        Stop::Raised { class, reason } => format!("{} {reason:?}", class.name()),
+        Stop::Raised { class, reason, .. } => format!("{} {reason:?}", class.name()),
     }
 }
 

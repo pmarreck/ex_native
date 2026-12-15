@@ -45,11 +45,13 @@ pub enum Fun {
         bindings: Bindings,
         module: String,
     },
-    /// A function captured by name, `&Module.function/arity`.
+    /// A function captured by name: `&function/arity`, local, which may
+    /// be private, or `&Module.function/arity`, which must be public.
     Named {
         module: String,
         function: String,
         arity: usize,
+        local: bool,
     },
 }
 

@@ -12,9 +12,7 @@ use crate::{erlang, kernel};
 
 /// The special forms the evaluator does not run yet.
 const NOT_YET: &[&str] = &[
-    "try",
     "receive",
-    "for",
     "with",
     "<<>>",
     "%",
@@ -124,6 +122,8 @@ impl<'p> Frame<'p> {
                     self.case(&value, options)
                 }
                 ("cond", [options]) => self.cond(options),
+                ("try", [options]) => self.try_form(options),
+                ("for", args) => self.comprehension(args),
                 ("fn", clauses) => self.closure(clauses),
                 ("&", [capture]) => self.capture(capture),
                 (name, _) if NOT_YET.contains(&name) => {
@@ -132,7 +132,7 @@ impl<'p> Frame<'p> {
                 (name, args) => {
                     let args = self.all(args)?;
                     let module = self.module.clone();
-                    self.call(&module, name, args)
+                    self.call(&module, name, args, true)
                 }
             };
         }
@@ -164,7 +164,7 @@ impl<'p> Frame<'p> {
                     }
                     Value::Atom(module) => {
                         let args = self.all(args)?;
-                        self.call(&module, function, args)
+                        self.call(&module, function, args, false)
                     }
                     Value::Map(entries) if no_parens && args.is_empty() => {
                         let key = Value::atom(function);
@@ -319,13 +319,13 @@ impl<'p> Frame<'p> {
         };
         let arity =
             usize::try_from(*arity).map_err(|_| Stop::Unsupported("a negative arity".into()))?;
-        let (module, function) = match triple(callee) {
-            Some((Term::Atom(function), _, _)) => (self.module.clone(), function.clone()),
+        let (module, function, local) = match triple(callee) {
+            Some((Term::Atom(function), _, _)) => (self.module.clone(), function.clone(), true),
             Some((dot, _, _)) => {
                 match triple(dot).map(|(name, _, args)| (atom(name), list(args))) {
                     Some((Some("."), Some([receiver, Term::Atom(function)]))) => {
                         match self.expr(receiver)? {
-                            Value::Atom(module) => (module, function.clone()),
+                            Value::Atom(module) => (module, function.clone(), false),
                             _ => {
                                 return unsupported(
                                     "a capture of a function of a value that is not a module",
@@ -342,6 +342,7 @@ impl<'p> Frame<'p> {
             module,
             function,
             arity,
+            local,
         })))
     }
 
@@ -376,7 +377,14 @@ impl<'p> Frame<'p> {
 
     /// `module.function(args)`: `:erlang`'s functions natively, a loaded
     /// module's by its definitions.
-    fn call(&self, module: &str, function: &str, args: Vec<Value>) -> Evaluated<Value> {
+    /// A call from this module's code (`local`) or a remote one.
+    fn call(
+        &self,
+        module: &str,
+        function: &str,
+        args: Vec<Value>,
+        local: bool,
+    ) -> Evaluated<Value> {
         if module == "erlang" {
             return erlang::call(function, args);
         }
@@ -384,7 +392,7 @@ impl<'p> Frame<'p> {
             return kernel::call(function, args);
         }
         if self.program.has(module) {
-            return self.program.call(module, function, args);
+            return self.program.call(module, function, args, local);
         }
         unsupported(format!(
             "a call to {module}.{function}/{}, a module not loaded",
@@ -405,8 +413,11 @@ impl<'p> Frame<'p> {
         }
         match fun.as_ref() {
             Fun::Named {
-                module, function, ..
-            } => self.call(module, function, args),
+                module,
+                function,
+                local,
+                ..
+            } => self.call(module, function, args, *local),
             Fun::Closure {
                 clauses,
                 bindings,
@@ -475,10 +486,28 @@ mod tests {
         assert!(exactly_equal(&undecided, &expected), "{undecided:?}");
     }
 
+    /// No case can show which maps a generator declines: a module that
+    /// stops is only unsupported.
+    #[test]
+    fn a_generator_declines_maps_erlang_orders_apart_from_term_order() {
+        let ordered = eval("for _ <- %{2 => :b, 1 => :a}, into: [], do: 0").expect("evaluates");
+        assert!(exactly_equal(
+            &ordered,
+            &Value::list(vec![Value::Int(0), Value::Int(0)])
+        ));
+        for declined in ["%{a: 1}", "%{1.0 => 1}", "%{{1, :a} => 1}"] {
+            let source = format!("for _ <- {declined}, into: [], do: 0");
+            let Err(Stop::Unsupported(why)) = eval(&source) else {
+                panic!("{declined} is not declined");
+            };
+            assert!(why.contains("atoms or floats"), "{why}");
+        }
+    }
+
     /// No case records badarity: its reason holds the function.
     #[test]
     fn a_function_called_with_other_than_its_arity_raises_badarity() {
-        let Err(Stop::Raised { class, reason }) = eval("(fn -> 1 end).(2)") else {
+        let Err(Stop::Raised { class, reason, .. }) = eval("(fn -> 1 end).(2)") else {
             panic!("does not raise");
         };
         assert_eq!(class, Class::Error);
@@ -495,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_short_circuit_operator_raises_badarg_for_a_left_side_not_boolean() {
-        let Err(Stop::Raised { class, reason }) = eval(":erlang.orelse(1, true)") else {
+        let Err(Stop::Raised { class, reason, .. }) = eval(":erlang.orelse(1, true)") else {
             panic!("does not raise");
         };
         assert_eq!(class, Class::Error);

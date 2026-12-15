@@ -9,7 +9,7 @@ use exnative_syntax::term::{Integer, Term};
 
 use crate::eval::Frame;
 use crate::value::{Bindings, Value};
-use crate::{Evaluated, error, unsupported};
+use crate::{Evaluated, Origin, Stop, error, unsupported};
 
 /// How deep calls of interpreted functions may nest: the interpreter
 /// recurses as the code does, on the compiler's own stack.
@@ -24,11 +24,21 @@ pub struct Clause {
     pub body: Term,
 }
 
+/// A definition: whether code outside its module may call it (`def`),
+/// only its own module's code (`defp`), or none, as a macro's (`defmacro`,
+/// `defmacrop`), which expansion has run already; and its clauses.
+#[derive(Debug)]
+pub struct Definition {
+    pub public: bool,
+    pub callable: bool,
+    pub clauses: Vec<Clause>,
+}
+
 /// The modules loaded, by name, each with its definitions by name and
 /// arity.
 #[derive(Debug, Default)]
 pub struct Program {
-    modules: BTreeMap<String, BTreeMap<(String, usize), Vec<Clause>>>,
+    modules: BTreeMap<String, BTreeMap<(String, usize), Definition>>,
     depth: Cell<usize>,
 }
 
@@ -53,8 +63,8 @@ impl Program {
         };
         let mut definitions = BTreeMap::new();
         for definition in items {
-            let (name, arity, clauses) = definition_parts(definition)?;
-            definitions.insert((name, arity), clauses);
+            let (name, arity, definition) = definition_parts(definition)?;
+            definitions.insert((name, arity), definition);
         }
         self.modules.insert(module.to_owned(), definitions);
         Ok(())
@@ -68,16 +78,31 @@ impl Program {
     /// Calls `module.function(args)`: the first clause whose patterns
     /// match and one of whose guards holds runs; with none, the call
     /// raises `function_clause`, and a function the module does not
-    /// define raises `undef`.
-    pub fn call(&self, module: &str, function: &str, args: Vec<Value>) -> Evaluated<Value> {
+    /// define, or a private one called from outside it (`local` false),
+    /// raises `undef`.
+    pub fn call(
+        &self,
+        module: &str,
+        function: &str,
+        args: Vec<Value>,
+        local: bool,
+    ) -> Evaluated<Value> {
         let Some(definitions) = self.modules.get(module) else {
             return unsupported(format!(
                 "a call to {module}.{function}/{}, a module not loaded",
                 args.len()
             ));
         };
-        let Some(clauses) = definitions.get(&(function.to_owned(), args.len())) else {
-            return error(Value::atom("undef"));
+        let origin = || Origin::Function {
+            module: module.to_owned(),
+            function: function.to_owned(),
+            arity: args.len(),
+        };
+        let clauses = match definitions.get(&(function.to_owned(), args.len())) {
+            Some(definition) if definition.callable && (local || definition.public) => {
+                &definition.clauses
+            }
+            _ => return raise(Value::atom("undef"), origin()),
         };
         let depth = self.depth.get();
         if depth >= MAX_DEPTH {
@@ -86,7 +111,14 @@ impl Program {
         self.depth.set(depth + 1);
         let result = self.run_clauses(module, clauses, &args);
         self.depth.set(depth);
-        result
+        match result {
+            Err(Stop::Raised {
+                reason,
+                origin: None,
+                ..
+            }) if is_atom(&reason, "function_clause") => raise(reason, origin()),
+            other => other,
+        }
     }
 
     fn run_clauses(&self, module: &str, clauses: &[Clause], args: &[Value]) -> Evaluated<Value> {
@@ -104,16 +136,29 @@ impl Program {
     }
 }
 
+fn is_atom(value: &Value, name: &str) -> bool {
+    matches!(value, Value::Atom(atom) if atom == name)
+}
+
+/// An error raised by a call, from that call.
+fn raise<T>(reason: Value, origin: Origin) -> Evaluated<T> {
+    Err(Stop::Raised {
+        class: crate::Class::Error,
+        reason,
+        origin: Some(origin),
+    })
+}
+
 /// `{{name, arity}, kind, meta, clauses}`, each clause `{meta, args,
 /// guards, body}`.
-fn definition_parts(definition: &Term) -> Evaluated<(String, usize, Vec<Clause>)> {
+fn definition_parts(definition: &Term) -> Evaluated<(String, usize, Definition)> {
     let shape = || unsupported("a definition of another shape");
     let Term::Tuple(parts) = definition else {
         return shape();
     };
     let [
         Term::Tuple(key),
-        Term::Atom(_kind),
+        Term::Atom(kind),
         _meta,
         Term::List { items, tail: None },
     ] = parts.as_slice()
@@ -151,5 +196,17 @@ fn definition_parts(definition: &Term) -> Evaluated<(String, usize, Vec<Clause>)
     }
     let arity =
         usize::try_from(*arity).map_err(|_| crate::Stop::Unsupported("a negative arity".into()))?;
-    Ok((name.clone(), arity, clauses))
+    let (public, callable) = match kind.as_str() {
+        "def" => (true, true),
+        "defp" => (false, true),
+        "defmacro" => (true, false),
+        "defmacrop" => (false, false),
+        other => return unsupported(format!("a definition of kind {other}")),
+    };
+    let definition = Definition {
+        public,
+        callable,
+        clauses,
+    };
+    Ok((name.clone(), arity, definition))
 }
