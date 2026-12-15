@@ -16,7 +16,7 @@ use exnative_syntax::term::Term;
 use crate::ast::{arrow, atom, head, keyword, list, triple};
 use crate::eval::Frame;
 use crate::order::exactly_equal;
-use crate::value::{Value, get, put};
+use crate::value::{Value, get, in_term_order, put};
 use crate::{Evaluated, error, error_with, unsupported};
 
 /// Where the body's values go.
@@ -186,15 +186,8 @@ fn elements(enumerable: Value) -> Evaluated<Vec<Value>> {
             unsupported("a generator over a struct, which Enumerable's implementations take")
         }
         Value::Map(entries) => {
-            if entries.len() > 32 {
-                return unsupported(
-                    "a generator over a map of more than 32 keys, which Erlang orders by hash",
-                );
-            }
-            if entries.iter().any(|(key, _)| holds_atom_or_float(key)) {
-                return unsupported(
-                    "a generator over a map whose keys hold atoms or floats, which Erlang orders apart from term order",
-                );
+            if let Err(why) = in_term_order(&entries) {
+                return unsupported(format!("a generator over {why}"));
             }
             Ok(entries
                 .into_iter()
@@ -214,20 +207,5 @@ fn elements(enumerable: Value) -> Evaluated<Vec<Value>> {
             (Value::atom("value"), value),
             (Value::atom("description"), Value::Binary(Vec::new())),
         ])),
-    }
-}
-
-fn holds_atom_or_float(value: &Value) -> bool {
-    match value {
-        Value::Atom(_) | Value::Float(_) | Value::Fun(_) => true,
-        Value::Int(_) | Value::Big(_) | Value::Binary(_) | Value::Bits(_) => false,
-        Value::Tuple(items) => items.iter().any(holds_atom_or_float),
-        Value::List { items, tail } => {
-            items.iter().any(holds_atom_or_float)
-                || tail.as_deref().is_some_and(holds_atom_or_float)
-        }
-        Value::Map(entries) => entries
-            .iter()
-            .any(|(key, value)| holds_atom_or_float(key) || holds_atom_or_float(value)),
     }
 }

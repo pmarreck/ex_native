@@ -50,6 +50,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
             class: Class::Error,
             reason,
             origin: Some(Origin::Bif {
+                module: "erlang".to_owned(),
                 function: function.to_owned(),
                 args,
             }),

@@ -223,6 +223,37 @@ impl Value {
     }
 }
 
+/// Whether Erlang keeps a map's entries in term order, which it does for
+/// at most 32 keys none of which holds an atom or a float: it orders
+/// atoms by when they were made and every integer before every float,
+/// and a larger map by hash. Why not, when it does not.
+pub fn in_term_order(entries: &[(Value, Value)]) -> Result<(), &'static str> {
+    if entries.len() > 32 {
+        return Err("a map of more than 32 keys, which Erlang orders by hash");
+    }
+    if entries.iter().any(|(key, _)| holds_atom_or_float(key)) {
+        return Err(
+            "a map whose keys hold atoms or floats, which Erlang orders apart from term order",
+        );
+    }
+    Ok(())
+}
+
+fn holds_atom_or_float(value: &Value) -> bool {
+    match value {
+        Value::Atom(_) | Value::Float(_) | Value::Fun(_) => true,
+        Value::Int(_) | Value::Big(_) | Value::Binary(_) | Value::Bits(_) => false,
+        Value::Tuple(items) => items.iter().any(holds_atom_or_float),
+        Value::List { items, tail } => {
+            items.iter().any(holds_atom_or_float)
+                || tail.as_deref().is_some_and(holds_atom_or_float)
+        }
+        Value::Map(entries) => entries
+            .iter()
+            .any(|(key, value)| holds_atom_or_float(key) || holds_atom_or_float(value)),
+    }
+}
+
 /// `[heads | tail]`: a tail that is a list continues it, so a list is
 /// never kept as a tail.
 pub fn cons(mut heads: Vec<Value>, tail: Value) -> Value {

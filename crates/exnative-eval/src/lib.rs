@@ -21,6 +21,8 @@ mod eval;
 mod exceptions;
 mod handlers;
 mod kernel;
+mod lists;
+mod maps;
 pub mod order;
 mod pattern;
 pub mod program;
@@ -67,8 +69,13 @@ pub type Evaluated<T> = Result<T, Stop>;
 /// the fields of the exception it rescues from the top of the stacktrace.
 #[derive(Clone, Debug)]
 pub enum Origin {
-    /// A function of `:erlang` and the arguments it was called with.
-    Bif { function: String, args: Vec<Value> },
+    /// A function the evaluator runs natively, of `:erlang`, `:lists` or
+    /// `:maps`, and the arguments it was called with.
+    Bif {
+        module: String,
+        function: String,
+        args: Vec<Value>,
+    },
     /// A function of a loaded module that has no clause for its arguments,
     /// or that the module does not define.
     Function {

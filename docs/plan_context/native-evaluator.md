@@ -105,9 +105,10 @@ until `Kernel` lands, and its modules wait until then.
    and `after`, `for` comprehensions, integers of any size, and
    bitstrings built and matched. Binary generators wait on the
    expander, which declines them.
-3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively,
-   and ExNative's own standard library, interpreted from its expanded
-   source.
+3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively
+   (done: on the arguments they take, a map gone through only where
+   Erlang keeps term order), and ExNative's own standard library,
+   interpreted from its expanded source.
 4. **Module bodies.** Attributes and top-level code, with the module
    being defined (`Module`'s functions on it).
 5. **Macros.** `quote` and `unquote`, and a `defmacro` run when the

@@ -1,6 +1,10 @@
 bitstrings.ex Elixir.EvalCase.BitsBuild
 bitstrings.ex Elixir.EvalCase.BitsMatch
 bitstrings.ex Elixir.EvalCase.BitsRaise
+calls-out.ex Elixir.EvalCase.Lists
+calls-out.ex Elixir.EvalCase.ListsWithFunctions
+calls-out.ex Elixir.EvalCase.Maps
+calls-out.ex Elixir.EvalCase.MapsRaise
 comprehensions.ex Elixir.EvalCase.ForLists
 comprehensions.ex Elixir.EvalCase.ForMaps
 comprehensions.ex Elixir.EvalCase.ForRaises

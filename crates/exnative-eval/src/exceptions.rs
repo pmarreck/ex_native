@@ -163,18 +163,26 @@ pub fn normalize(reason: &Value, origin: Option<&Origin>) -> Evaluated<Value> {
             vec![("function", function.clone()), ("args", args.clone())],
         )
     } else if let Some(key) = single("badkey") {
-        // Only a map lookup that raises tells the map, by its arguments.
+        // Only a map lookup or update that raises tells the map, by its
+        // arguments.
         let map = match origin {
-            Some(Origin::Bif { function, args }) if function == "map_get" && args.len() == 2 => {
-                args[1].clone()
-            }
+            Some(Origin::Bif {
+                module,
+                function,
+                args,
+            }) => match (module.as_str(), function.as_str(), args.as_slice()) {
+                ("erlang", "map_get", [_, map])
+                | ("maps", "get", [_, map])
+                | ("maps", "update", [_, _, map]) => map.clone(),
+                _ => nil(),
+            },
             _ => nil(),
         };
         exception(
             "KeyError",
             vec![("key", key.clone()), ("term", map), ("message", nil())],
         )
-    } else if let Some([key, map]) = tagged(reason, "badkey", 3) {
+    } else if let Some([key, map @ Value::Map(_)]) = tagged(reason, "badkey", 3) {
         exception(
             "KeyError",
             vec![
@@ -183,7 +191,10 @@ pub fn normalize(reason: &Value, origin: Option<&Origin>) -> Evaluated<Value> {
                 ("message", nil()),
             ],
         )
-    } else if single("badarg").is_some() || single("else_clause").is_some() {
+    } else if single("badarg").is_some()
+        || single("else_clause").is_some()
+        || tagged(reason, "badkey", 3).is_some()
+    {
         return unsupported("an exception whose message inspects a term, which needs Inspect");
     } else {
         erlang_error(reason)
@@ -202,9 +213,17 @@ fn erlang_error(reason: &Value) -> Value {
 /// describes them, or Elixir's plain message for a function that gives
 /// none.
 fn argument_message(origin: Option<&Origin>) -> Evaluated<String> {
-    let Some(Origin::Bif { function, args }) = origin else {
+    let Some(Origin::Bif {
+        module,
+        function,
+        args,
+    }) = origin
+    else {
         return unsupported("the message of a badarg raised outside :erlang");
     };
+    if module != "erlang" {
+        return unsupported(format!("the message of a badarg of :{module}"));
+    }
     let Some(wrong) = wrong_arguments(function, args) else {
         return unsupported(format!(
             "the message of the badarg of :erlang.{function}/{}, which the evaluator does not describe yet",
@@ -273,4 +292,23 @@ fn wrong_arguments(function: &str, args: &[Value]) -> Option<Vec<(usize, &'stati
         ("++" | "--" | "not" | "and" | "or" | "xor" | "error", _) => Vec::new(),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Stop;
+
+    #[test]
+    fn a_key_error_whose_message_inspects_a_term_is_declined() {
+        let key = |term: Value| Value::tuple(vec![Value::atom("badkey"), Value::atom("k"), term]);
+        let Ok(Value::Map(entries)) = normalize(&key(Value::Map(Vec::new())), None) else {
+            panic!("a KeyError of a map is not built");
+        };
+        assert!(get(&entries, &Value::atom("term")).is_some());
+        assert!(matches!(
+            normalize(&key(Value::atom("not_a_map")), None),
+            Err(Stop::Unsupported(_))
+        ));
+    }
 }
