@@ -61,12 +61,10 @@ elixir_erl ill_defined_optional_callback needs @optional_callbacks, a module att
 elixir_erl spec_for_undefined_function needs @spec, a module attribute the expander declines.
 elixir_erl unknown_callback needs @optional_callbacks, a module attribute the expander declines.
 elixir_expand caller_not_allowed needs __CALLER__, which the expander stops on.
-elixir_expand invalid_bind_quoted_for_quote needs quote, which the expander stops on.
 elixir_expand invalid_clauses is worded by format_error/1 alone: no code of pinned Elixir raises it.
 elixir_expand invalid_expr_in_scope needs super, which the expander stops on.
 elixir_expand invalid_pid_in_function needs a PID in quoted code, which only a macro gives, and the expander stops on macros.
 elixir_expand nested_comparison is worded by format_error/1 alone: no code of pinned Elixir raises it.
-elixir_expand quote_in_pattern_with_unquote needs quote, which the expander stops on.
 elixir_expand super_in_genserver needs super, which the expander stops on.
 elixir_expand undefined_var_to_call needs a variable marked to become a call when undefined, which only a macro gives, and the expander stops on macros.
 elixir_expand wrong_number_of_args_for_super needs super, which the expander stops on.

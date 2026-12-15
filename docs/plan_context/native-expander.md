@@ -623,6 +623,31 @@ its dependencies, which run Elixir at compile time.
    its tokens' metadata. Two more match once the evaluator runs
    little-endian fields of any size, 16-bit floats, shifts and integer
    powers, which the corpus's attribute values use: 400 of 534.
+   `quote` expands since 2026-12-14 (`quote.rs`, `quote/quoting.rs` and
+   `quote/hygiene.rs`, adapted from `elixir_quote`, `elixir_expand`,
+   `elixir_dispatch` and `elixir_aliases`): into the code that
+   builds the quoted form, each node's metadata without its column and
+   with the line its options ask for, variables in the quote's context,
+   calls with the imports they saw, which counts as using them, aliases
+   with the module the environment's aliases name, and `unquote` and
+   `unquote_splicing` as calls to `:elixir_quote` that check the code
+   they put in. Outside a pattern the result goes through
+   `:elixir_quote.validate_quote/1`. An option known only as the code
+   runs stops the expander, as does `unquote_splicing` alone, which
+   Elixir raises for. A definition holds an unquote fragment only outside
+   any quote: Elixir's `has_unquotes/1` also counts a dotted `unquote`
+   within one, but escaping the definition then changes nothing. The
+   case `tests/expander/cases/quote.ex` quotes 28 forms and expands as
+   Elixir does, and Elixir's two errors for `quote`, a pattern's quote
+   with `unquote` and `bind_quoted` that is not a keyword list, are
+   rejected as Elixir rejects them: 402 of 536 modules match. Fourteen
+   mutants fail the check: metadata that keeps its column, imports before
+   the context, aliases never annotated, splices reversed, no
+   `validate_quote`, `location: :keep` without the line, no `generated`,
+   a binding that keeps its column, definition heads without their
+   context, a fragment counted within a quote, no error for a pattern's
+   `unquote`, quoted imports left unused, and variables without the
+   quote's context.
    The coverage also runs from Elixir's side
    (`expander-compare/inventory.rs`), since a reason the expander never
    built had nothing asking for a case. Pinned Elixir's source words 198
@@ -630,17 +655,17 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 120 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 78. The comparison fails when Elixir words
+   expander gives 122 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 76. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
    gives or Elixir does not. An error names no module, so where several
    of Elixir's modules give its reason the list names each but the one
    the expander builds, or `SHARED_ERRORS` names the ones it builds:
    `undefined_function`, for `elixir_expand`'s local call outside a
-   function and the type checker's. Of the 78:
-   - 49 need what the expander stops on: Kernel's macros, the module
-     attributes it declines, `quote`, `super`, `with`, default arguments,
-     a module inside another and code in a module's body;
+   function and the type checker's. Of the 76:
+   - 47 need what the expander stops on: Kernel's macros, the module
+     attributes it declines, `super`, `with`, default arguments, a module
+     inside another and code in a module's body;
    - 24 are the type checker's;
    - 1 is not built yet: the type checker's unused clause of a private
      function, which its types decide;

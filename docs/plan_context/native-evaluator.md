@@ -127,8 +127,10 @@ until `Kernel` lands, and its modules wait until then.
    the expander gives the evaluator answers `Module.__get_attribute__/4`
    on the module being defined) and top-level code, with the module
    being defined (`Module`'s other functions on it).
-5. **Macros.** `quote` and `unquote`, and a `defmacro` run when the
-   expander reaches a call to it, its result expanded in the caller.
+5. **Macros.** `quote` and `unquote` (the expander expands them, done;
+   the evaluator runs the calls to `:elixir_quote` they leave next), and
+   a `defmacro` run when the expander reaches a call to it, its result
+   expanded in the caller.
 
 Then `Kernel` (stage 4 of the expander), whose macros are Elixir source
 run by this evaluator.

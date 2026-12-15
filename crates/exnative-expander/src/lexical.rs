@@ -113,6 +113,17 @@ impl Tracker {
         self.imports.entry(module.to_owned()).or_default().warn = true;
     }
 
+    /// `import_quoted/4`: a quoted call that records `module`'s imports of
+    /// `name` at `arities`, which uses them, with no reference.
+    pub fn import_quoted(&mut self, module: &str, name: &str, arities: &[usize]) {
+        if let Some(entry) = self.imports.get_mut(module) {
+            entry.whole = None;
+            for arity in arities {
+                entry.listed.remove(&(name.to_owned(), *arity));
+            }
+        }
+    }
+
     /// `import_dispatch/4`: a call that dispatched through `module`'s
     /// import to `name/arity`.
     pub fn import_dispatch(&mut self, module: &str, name: &str, arity: usize, mode: Mode) {

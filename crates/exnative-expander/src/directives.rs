@@ -263,7 +263,7 @@ fn no_alias_opts(opts: &Term) -> Expanded<Term> {
 }
 
 /// `expand_opts/6`: the options expanded, then checked.
-fn expand_opts(
+pub(crate) fn expand_opts(
     meta: &Term,
     kind: &str,
     allowed: &[&str],

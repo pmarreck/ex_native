@@ -70,7 +70,7 @@ fn at_most_once(
 }
 
 /// The message of `{missing_option, Construct, Opts}`.
-fn missing(construct: &str, keys: &[&str]) -> String {
+pub(crate) fn missing(construct: &str, keys: &[&str]) -> String {
     let keys: Vec<String> = keys.iter().map(|key| format!(":{key}")).collect();
     format!("missing {} option in \"{construct}\"", keys.join("/"))
 }

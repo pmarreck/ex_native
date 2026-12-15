@@ -17,6 +17,8 @@ expander/cases/imports.ex Elixir.ExpanderImportsExcept
 expander/cases/imports.ex Elixir.ExpanderImportsHelpers
 expander/cases/maps.ex Elixir.ExpanderCase.Maps
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
+expander/cases/quote.ex Elixir.ExpanderCase.Quote
+expander/cases/quote.ex Elixir.ExpanderCase.QuoteImports
 expander/cases/reachability.ex Elixir.ExpanderCase.Reachability
 expander/cases/rewrites.ex Elixir.ExpanderCase.Rewrites
 expander/cases/script-directive.exs Elixir.ExNative.Script.SE89E7E96010A21E23FDB72CF71C1C21187C4846768C04096B84F0673A9FA7DCF

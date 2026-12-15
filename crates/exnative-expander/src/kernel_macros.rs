@@ -22,7 +22,7 @@ use exnative_syntax::term::Term;
 
 use crate::functions::describe;
 use crate::lexical;
-use crate::meta::{self, atom, list, triple};
+use crate::meta::{self, list, triple};
 use crate::state::Env;
 use crate::{Expanded, unsupported};
 
@@ -91,7 +91,7 @@ pub(crate) fn function_clause<'a>(form: &'a Term, captured: &Env) -> Expanded<Fu
         Some([head, body]) => (head, Some(body)),
         _ => return not_a_definition(),
     };
-    if mentions_unquote(head) || body.is_some_and(mentions_unquote) {
+    if has_fragment(head) || body.is_some_and(has_fragment) {
         return unsupported("unquote in a definition");
     }
     let mut env = captured.clone();
@@ -104,19 +104,34 @@ pub(crate) fn function_clause<'a>(form: &'a Term, captured: &Env) -> Expanded<Fu
     })
 }
 
-/// Whether a form named `unquote` or `unquote_splicing` appears anywhere
-/// in `term`. A call of either is an unquote fragment. A variable of either
-/// name is not, but counts too: the expander declines the definition
-/// rather than tell them apart.
-fn mentions_unquote(term: &Term) -> bool {
-    match term {
-        Term::Tuple(items) => {
-            let named =
-                items.len() == 3 && matches!(atom(&items[0]), Some("unquote" | "unquote_splicing"));
-            named || items.iter().any(mentions_unquote)
+/// Whether `term` holds an unquote fragment: a call of `unquote` or
+/// `unquote_splicing`, or a dotted `unquote` call, outside any `quote`.
+/// Within a quote's code they build the quoted form instead; the options
+/// of a quote with two arguments are not within it.
+fn has_fragment(term: &Term) -> bool {
+    if let Some((head, _, rest)) = triple(term)
+        && let Some(args) = list(rest)
+    {
+        match (head, args) {
+            (Term::Atom(name), [_]) if name == "quote" => return false,
+            (Term::Atom(name), [opts, _]) if name == "quote" => return has_fragment(opts),
+            (Term::Atom(name), [_]) if name == "unquote" || name == "unquote_splicing" => {
+                return true;
+            }
+            _ => {}
         }
+        if let Some((Term::Atom(dot), _, dot_args)) = triple(head)
+            && dot == "."
+            && matches!(list(dot_args), Some([_, Term::Atom(right)]) if right == "unquote")
+            && args.len() == 1
+        {
+            return true;
+        }
+    }
+    match term {
+        Term::Tuple(items) => items.iter().any(has_fragment),
         Term::List { items, tail } => {
-            items.iter().any(mentions_unquote) || tail.as_deref().is_some_and(mentions_unquote)
+            items.iter().any(has_fragment) || tail.as_deref().is_some_and(has_fragment)
         }
         _ => false,
     }
@@ -226,6 +241,33 @@ mod tests {
                 "unquote in a definition"
             );
         }
+    }
+
+    #[test]
+    fn an_unquote_inside_quote_is_no_fragment() {
+        let fragment = call("unquote", 2, vec![var("name")]);
+        let quoted = call("quote", 2, vec![Term::keywords(vec![("do", fragment)])]);
+        let form = call("def", 2, vec![call("f", 2, vec![]), do_body(quoted)]);
+        assert!(function_clause(&form, &env()).is_ok());
+        // A dotted unquote within a quote builds a call too.
+        let dot = Term::call(
+            Term::atom("."),
+            Term::list(vec![]),
+            Term::list(vec![Term::atom("lists"), Term::atom("unquote")]),
+        );
+        let dotted = Term::call(dot, Term::list(vec![]), Term::list(vec![var("fun")]));
+        let quoted = call(
+            "quote",
+            2,
+            vec![Term::keywords(vec![("do", dotted.clone())])],
+        );
+        let form = call("def", 2, vec![call("f", 2, vec![]), do_body(quoted)]);
+        assert!(function_clause(&form, &env()).is_ok());
+        let form = call("def", 2, vec![call("f", 2, vec![]), do_body(dotted)]);
+        assert_eq!(
+            declined(function_clause(&form, &env())),
+            "unquote in a definition"
+        );
     }
 
     #[test]

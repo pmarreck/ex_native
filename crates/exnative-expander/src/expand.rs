@@ -15,6 +15,7 @@ use crate::calls::{expand_dot_call, expand_local_call, invalid_call};
 use crate::dispatch::{self, Alias};
 use crate::lexical;
 use crate::meta::{atom, is_literal, list, triple};
+use crate::quote;
 use crate::quoted;
 use crate::scope::{assert_no_guard_scope, assert_no_match_scope};
 use crate::state::{Context, Env, ExState};
@@ -153,7 +154,9 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         ("unquote" | "unquote_splicing", Some([_])) => {
             file_error(meta, worded("unquote_outside_quote", format!("{name} called outside quote")))
         }
-        ("quote", Some(items)) if items.len() == 1 || items.len() == 2 => unsupported("quote"),
+        ("quote", Some(items)) if items.len() == 1 || items.len() == 2 => {
+            quote::expand_quote(meta, items, s, e)
+        }
         ("&", Some([arg])) => captures::expand_capture(meta, arg, s, e),
         ("fn", Some(_)) => branches::expand_fn(meta, args, s, e),
         ("cond", Some([opts])) => branches::expand_cond(meta, opts, s, e),

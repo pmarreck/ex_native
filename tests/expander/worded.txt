@@ -39,6 +39,7 @@ expander/rejects/invalid_arg_for_pin/expression.ex
 expander/rejects/invalid_args/case-options.ex
 expander/rejects/invalid_args_for_capture/variable.ex
 expander/rejects/invalid_arity_for_capture/too-large.ex
+expander/rejects/invalid_bind_quoted_for_quote/not-keyword.ex
 expander/rejects/invalid_call/integer-receiver.ex
 expander/rejects/invalid_def/integer.ex
 expander/rejects/invalid_expr_in_bitsize/case.ex
@@ -85,6 +86,7 @@ expander/rejects/op_ambiguity/minus.ex
 expander/rejects/options_are_not_keyword/alias.ex
 expander/rejects/parens_map_lookup/guard.ex
 expander/rejects/pin_outside_of_match/body.ex
+expander/rejects/quote_in_pattern_with_unquote/case-pattern.ex
 expander/rejects/raises/for-option-not-a-pair.ex
 expander/rejects/raises/module-named-nil.ex
 expander/rejects/raises/struct-missing-enforced-key.ex

@@ -110,6 +110,12 @@ crates/exnative-expander/src/lexical.rs elixir:lib/elixir/lib/kernel/lexical_tra
 crates/exnative-expander/src/lexical.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/lexical.rs elixir:lib/elixir/src/elixir_lexical.erl
 crates/exnative-expander/src/maps.rs elixir:lib/elixir/src/elixir_map.erl
+crates/exnative-expander/src/quote.rs elixir:lib/elixir/src/elixir_expand.erl
+crates/exnative-expander/src/quote.rs elixir:lib/elixir/src/elixir_quote.erl
+crates/exnative-expander/src/quote/hygiene.rs elixir:lib/elixir/src/elixir_aliases.erl
+crates/exnative-expander/src/quote/hygiene.rs elixir:lib/elixir/src/elixir_dispatch.erl
+crates/exnative-expander/src/quote/hygiene.rs elixir:lib/elixir/src/elixir_quote.erl
+crates/exnative-expander/src/quote/quoting.rs elixir:lib/elixir/src/elixir_quote.erl
 crates/exnative-expander/src/quoted.rs elixir:lib/elixir/lib/code/formatter.ex
 crates/exnative-expander/src/quoted.rs elixir:lib/elixir/lib/inspect.ex
 crates/exnative-expander/src/quoted.rs elixir:lib/elixir/src/elixir_utils.erl
