@@ -1,0 +1,196 @@
+//! The values the evaluator computes: Erlang's terms, and the functions
+//! code makes as it runs.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use exnative_syntax::term::{Integer, Term};
+
+use crate::order;
+
+/// A variable as expansion numbers it: its name and version.
+pub type Var = (String, i64);
+
+/// The variables bound so far, each to its value.
+pub type Bindings = BTreeMap<Var, Value>;
+
+/// A value: a term, or a function.
+#[derive(Clone, Debug)]
+pub enum Value {
+    Atom(String),
+    /// An integer; the evaluator stops on one beyond 64 bits for now.
+    Int(i64),
+    Float(f64),
+    Binary(Vec<u8>),
+    /// A list; `tail` is `None` for a proper list.
+    List {
+        items: Vec<Value>,
+        tail: Option<Box<Value>>,
+    },
+    Tuple(Vec<Value>),
+    /// A map's entries, sorted by key in term order, no two keys exactly
+    /// equal.
+    Map(Vec<(Value, Value)>),
+    Fun(Rc<Fun>),
+}
+
+/// A function made as code runs.
+#[derive(Debug)]
+pub enum Fun {
+    /// An anonymous function: its `->` clauses, the bindings it saw and
+    /// the module whose code made it.
+    Closure {
+        clauses: Vec<Term>,
+        arity: usize,
+        bindings: Bindings,
+        module: String,
+    },
+    /// A function captured by name, `&Module.function/arity`.
+    Named {
+        module: String,
+        function: String,
+        arity: usize,
+    },
+}
+
+impl Fun {
+    pub fn arity(&self) -> usize {
+        match self {
+            Fun::Closure { arity, .. } | Fun::Named { arity, .. } => *arity,
+        }
+    }
+}
+
+impl Value {
+    pub fn atom(name: &str) -> Self {
+        Value::Atom(name.to_owned())
+    }
+
+    pub fn boolean(value: bool) -> Self {
+        Value::atom(if value { "true" } else { "false" })
+    }
+
+    pub fn nil() -> Self {
+        Value::atom("nil")
+    }
+
+    pub fn list(items: Vec<Value>) -> Self {
+        Value::List { items, tail: None }
+    }
+
+    pub fn tuple(items: Vec<Value>) -> Self {
+        Value::Tuple(items)
+    }
+
+    /// A map of `entries`, sorted, a later key replacing an earlier one
+    /// exactly equal to it.
+    pub fn map(entries: Vec<(Value, Value)>) -> Self {
+        let mut map = Vec::with_capacity(entries.len());
+        for (key, value) in entries {
+            put(&mut map, key, value);
+        }
+        Value::Map(map)
+    }
+
+    /// Whether this is `true` or `false`, and which.
+    pub fn as_boolean(&self) -> Option<bool> {
+        match self {
+            Value::Atom(name) if name == "true" => Some(true),
+            Value::Atom(name) if name == "false" => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Elixir's truthiness: anything but `nil` and `false`.
+    pub fn is_truthy(&self) -> bool {
+        !matches!(self, Value::Atom(name) if name == "nil" || name == "false")
+    }
+
+    /// The term this value is, or `None` when it holds a function.
+    pub fn to_term(&self) -> Option<Term> {
+        Some(match self {
+            Value::Atom(name) => Term::Atom(name.clone()),
+            Value::Int(value) => Term::Integer(Integer::Small(*value)),
+            Value::Float(value) => Term::Float(*value),
+            Value::Binary(bytes) => Term::Binary(bytes.clone()),
+            Value::List { items, tail } => Term::List {
+                items: items.iter().map(Value::to_term).collect::<Option<_>>()?,
+                tail: match tail {
+                    Some(tail) => Some(Box::new(tail.to_term()?)),
+                    None => None,
+                },
+            },
+            Value::Tuple(items) => {
+                Term::Tuple(items.iter().map(Value::to_term).collect::<Option<_>>()?)
+            }
+            Value::Map(entries) => Term::Map(
+                entries
+                    .iter()
+                    .map(|(key, value)| Some((key.to_term()?, value.to_term()?)))
+                    .collect::<Option<_>>()?,
+            ),
+            Value::Fun(_) => return None,
+        })
+    }
+
+    /// The value a literal term is, or `None` for what the evaluator does
+    /// not represent yet: an integer beyond 64 bits, a bitstring whose
+    /// bits do not fill its bytes.
+    pub fn from_term(term: &Term) -> Option<Value> {
+        Some(match term {
+            Term::Atom(name) => Value::Atom(name.clone()),
+            Term::Integer(Integer::Small(value)) => Value::Int(*value),
+            Term::Integer(Integer::Big { .. }) | Term::BitBinary { .. } => return None,
+            Term::Float(value) => Value::Float(*value),
+            Term::Binary(bytes) => Value::Binary(bytes.clone()),
+            Term::List { items, tail } => {
+                let items = items.iter().map(Value::from_term).collect::<Option<_>>()?;
+                match tail {
+                    Some(tail) => cons(items, Value::from_term(tail)?),
+                    None => Value::list(items),
+                }
+            }
+            Term::Tuple(items) => {
+                Value::Tuple(items.iter().map(Value::from_term).collect::<Option<_>>()?)
+            }
+            Term::Map(entries) => Value::map(
+                entries
+                    .iter()
+                    .map(|(key, value)| Some((Value::from_term(key)?, Value::from_term(value)?)))
+                    .collect::<Option<_>>()?,
+            ),
+        })
+    }
+}
+
+/// `[heads | tail]`: a tail that is a list continues it, so a list is
+/// never kept as a tail.
+pub fn cons(mut heads: Vec<Value>, tail: Value) -> Value {
+    match tail {
+        Value::List { items, tail } => {
+            heads.extend(items);
+            Value::List { items: heads, tail }
+        }
+        other if heads.is_empty() => other,
+        other => Value::List {
+            items: heads,
+            tail: Some(Box::new(other)),
+        },
+    }
+}
+
+/// Puts `key` in a sorted map, replacing the value of a key exactly equal
+/// to it.
+pub fn put(map: &mut Vec<(Value, Value)>, key: Value, value: Value) {
+    match map.binary_search_by(|(existing, _)| order::compare_exact(existing, &key)) {
+        Ok(at) => map[at].1 = value,
+        Err(at) => map.insert(at, (key, value)),
+    }
+}
+
+/// The value of the key exactly equal to `key` in a sorted map.
+pub fn get<'m>(map: &'m [(Value, Value)], key: &Value) -> Option<&'m Value> {
+    map.binary_search_by(|(existing, _)| order::compare_exact(existing, key))
+        .ok()
+        .map(|at| &map[at].1)
+}

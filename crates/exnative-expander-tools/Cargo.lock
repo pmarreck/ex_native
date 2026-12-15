@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "exnative-eval"
+version = "0.1.0"
+dependencies = [
+ "exnative-syntax",
+]
+
+[[package]]
 name = "exnative-expander"
 version = "0.1.0"
 dependencies = [
@@ -13,6 +20,7 @@ dependencies = [
 name = "exnative-expander-tools"
 version = "0.1.0"
 dependencies = [
+ "exnative-eval",
  "exnative-expander",
  "exnative-syntax",
 ]

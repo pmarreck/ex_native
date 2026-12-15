@@ -1,0 +1,70 @@
+//! ExNative's own compile-time evaluator (docs/plan_context/native-evaluator.md):
+//! an interpreter over expanded Elixir code, which runs what Elixir runs
+//! while it compiles. It takes expanded code as data, the definitions of
+//! each module as ExNative's expander leaves them, and computes values or
+//! raises what the code raises, as Erlang classes and reasons. What it does
+//! not run yet stops it with the reason, never with a guess.
+//!
+//! Written independently: it adapts neither OTP's `erl_eval` nor Elixir's
+//! evaluation, and follows their documented behavior and what pinned
+//! Elixir records for the same code (the `evaluatorComparison` check).
+
+#![forbid(unsafe_code)]
+
+mod ast;
+pub mod erlang;
+mod eval;
+mod kernel;
+pub mod order;
+mod pattern;
+pub mod program;
+pub mod value;
+
+pub use program::Program;
+pub use value::Value;
+
+/// How an exception was raised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Error,
+    Throw,
+    Exit,
+}
+
+impl Class {
+    pub fn name(self) -> &'static str {
+        match self {
+            Class::Error => "error",
+            Class::Throw => "throw",
+            Class::Exit => "exit",
+        }
+    }
+}
+
+/// Why evaluation stopped.
+#[derive(Debug)]
+pub enum Stop {
+    /// The code raised: its class and reason, as Erlang raises them.
+    Raised { class: Class, reason: Value },
+    /// Code the evaluator does not run yet, and why.
+    Unsupported(String),
+}
+
+pub type Evaluated<T> = Result<T, Stop>;
+
+/// `erlang:error(Reason)`.
+pub fn error<T>(reason: Value) -> Evaluated<T> {
+    Err(Stop::Raised {
+        class: Class::Error,
+        reason,
+    })
+}
+
+/// `erlang:error({Tag, Value})`.
+pub fn error_with<T>(tag: &str, value: Value) -> Evaluated<T> {
+    error(Value::tuple(vec![Value::atom(tag), value]))
+}
+
+pub fn unsupported<T>(why: impl Into<String>) -> Evaluated<T> {
+    Err(Stop::Unsupported(why.into()))
+}

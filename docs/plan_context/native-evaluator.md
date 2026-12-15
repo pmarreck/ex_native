@@ -41,11 +41,14 @@ kept as special forms.
 - Bindings are keyed by a variable's name and version, as expansion
   numbers them; a closure keeps the bindings it saw.
 - Semantics follow Erlang where Elixir compiles to it: term order and
-  the two equalities, integer and float arithmetic (integers of any
-  size), guards whose errors mean false, `andalso` and `orelse`, and
+  the two equalities, integer and float arithmetic, guards whose errors
+  mean false, `andalso` and `orelse` (whose non-boolean left side raises
+  `{badarg, value}`; Kernel's `and` and `or` outside guards expand to a
+  `case` that raises `{badbool, and, value}` itself), and
   Erlang's error reasons (`badmatch`, `case_clause`, `function_clause`,
   `badarith`, `badarg`, `badarity`, `badfun`), turned into Elixir's
-  exceptions where Elixir would rescue them.
+  exceptions where Elixir would rescue them. Integers are 64-bit for
+  now: one beyond stops the evaluator, as below.
 - What it does not run yet stops it with a reason, as the expander's
   `unsupported` does, rather than with a guess.
 
@@ -54,15 +57,20 @@ kept as special forms.
 `tests/evaluator/cases/*.ex` each define modules with a `run/0`. The
 oracle, `tests/evaluator/oracle.exs`, compiles each case with pinned
 Elixir and records, for each module with `run/0`, `{:ok, value}` or
-`{:raised, exception}` in deterministic external term format. The
-`evaluatorComparison` check expands each case with ExNative's expander
-and runs `run/0` with the evaluator, and fails when a result differs, a
-case stops for a reason other than one the evaluator gives, or the cases
-evaluated as Elixir does are not exactly those
-`tests/evaluator/evaluated.txt` lists. An exception compares as its
-struct, module and fields, not its message, whose wording needs
-`Inspect` (a later stage). The cases avoid the `Kernel` macros the
-expander stops on until `Kernel` lands.
+`{:raised, class, reason}` as `catch` gives them, in deterministic
+external term format: Erlang's raw reason for what Erlang raises, and
+the exception struct, module and fields, for what `raise` raises, never
+a message, whose wording needs `Inspect` (a later stage). A result that
+holds a function, a pid, a port or a reference fails the recording,
+which records twice and must be the same both times. The
+`evaluatorComparison` check parses, expands and loads each case with
+ExNative's parser, expander and evaluator and runs each `run/0`, and
+fails when a result differs, a case does not parse or expand as Elixir
+compiled it, or the modules evaluated as Elixir does are not exactly
+those `tests/evaluator/evaluated.txt` lists. A module the expander or
+the evaluator does not handle yet counts as unsupported, with the
+reason; a case may use `Kernel`'s macros, which the expander stops on
+until `Kernel` lands, and its modules wait until then.
 
 ## Steps
 
@@ -70,11 +78,11 @@ expander stops on until `Kernel` lands.
    variables, `=` with patterns and pins, blocks, `case`, `cond`, `fn` and
    calls to it, guards, a module's own functions called locally and by
    name, captures, and the functions of `:erlang` that `Kernel`'s inlined
-   functions call. The crate, the oracle and `evaluatorComparison` land
-   with it.
+   functions call, `throw`, `exit` and `:erlang.error` among them. The
+   crate, the oracle and `evaluatorComparison` land with it.
 2. **Control and data.** `try` with `rescue`, `catch`, `else` and
-   `after`, `throw`, `exit` and `:erlang.error`, `for` comprehensions,
-   bitstrings in values and patterns.
+   `after`, `for` comprehensions, bitstrings in values and patterns, and
+   integers of any size.
 3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively,
    and ExNative's own standard library, interpreted from its expanded
    source.

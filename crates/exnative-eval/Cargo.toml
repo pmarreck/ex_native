@@ -1,0 +1,13 @@
+[package]
+name = "exnative-eval"
+version = "0.1.0"
+edition = "2024"
+description = "ExNative's own compile-time evaluator: an interpreter over expanded Elixir code"
+license = "MIT"
+publish = false
+
+[dependencies]
+exnative-syntax = { path = "../exnative-syntax" }
+
+# A workspace of its own, like the expander's (see the root Cargo.toml).
+[workspace]

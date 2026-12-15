@@ -2,17 +2,22 @@
 name = "exnative-expander-tools"
 version = "0.1.0"
 edition = "2024"
-description = "The programs that check ExNative's expander against pinned Elixir's expansion"
+description = "The programs that check ExNative's expander and evaluator against pinned Elixir"
 license = "MIT"
 publish = false
 
 [dependencies]
 exnative-syntax = { path = "../exnative-syntax" }
 exnative-expander = { path = "../exnative-expander" }
+exnative-eval = { path = "../exnative-eval" }
 
 [[bin]]
 name = "expander-compare"
 path = "src/bin/expander-compare/main.rs"
+
+[[bin]]
+name = "evaluator-compare"
+path = "src/bin/evaluator-compare/main.rs"
 
 # A workspace of its own, like the parser's (see the root Cargo.toml).
 [workspace]

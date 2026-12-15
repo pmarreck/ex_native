@@ -8079,18 +8079,20 @@
           done
         '';
       };
-      # ExNative's own macro expander as its own workspace, with its tests
-      # and lints, and the program its check runs, from
-      # crates/exnative-expander-tools. Nothing the compiler is built from
-      # uses it yet: until it expands each module as Elixir does, the
-      # frontend keeps Elixir's expansion (docs/plan_context/native-expander.md).
+      # ExNative's own macro expander and its compile-time evaluator, each
+      # its own workspace, with their tests and lints, and the programs their
+      # checks run, from crates/exnative-expander-tools. Nothing the compiler
+      # is built from uses them yet: until they expand each module as Elixir
+      # does, the frontend keeps Elixir's expansion
+      # (docs/plan_context/native-expander.md, native-evaluator.md).
       expanderTools = pkgs.stdenv.mkDerivation {
         pname = "exnative-expander";
         version = "0.1.0";
         src = pkgs.lib.fileset.toSource {
           root = ./crates;
           fileset = pkgs.lib.fileset.unions [
-            ./crates/exnative-syntax ./crates/exnative-expander ./crates/exnative-expander-tools
+            ./crates/exnative-syntax ./crates/exnative-expander ./crates/exnative-eval
+            ./crates/exnative-expander-tools
           ];
         };
         nativeBuildInputs = [ rust ];
@@ -8101,7 +8103,7 @@
         doCheck = true;
         # The parser's own tests and lints run in parserSyntax.
         checkPhase = ''
-          for crate in exnative-expander exnative-expander-tools; do
+          for crate in exnative-expander exnative-eval exnative-expander-tools; do
             (cd "$crate" &&
               cargo fmt --check &&
               cargo clippy --offline --frozen --all-targets -- -D warnings &&
@@ -8109,7 +8111,9 @@
           done
         '';
         installPhase = ''
-          install -Dm755 exnative-expander-tools/target/release/expander-compare "$out/bin/expander-compare"
+          for tool in expander-compare evaluator-compare; do
+            install -Dm755 "exnative-expander-tools/target/release/$tool" "$out/bin/$tool"
+          done
         '';
       };
       # exn parse, the compiler's way to try the parser on a file, whose
@@ -8182,7 +8186,8 @@
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./tests/notices ./crates/exnative-syntax/src ./crates/exnative-syntax-tools/src
-            ./crates/exnative-lalr/src ./crates/exnative-expander/src ./crates/exnative-expander-tools/src
+            ./crates/exnative-lalr/src ./crates/exnative-expander/src ./crates/exnative-eval/src
+            ./crates/exnative-expander-tools/src
             # The license texts the SPDX lines name.
             ./LICENSE ./LICENSES
             # The runtime files tests/notices/adapted.txt lists; one listed
@@ -8786,6 +8791,35 @@
           --unbuilt ${./tests/expander/unbuilt-diagnostics.txt} \
           --worded ${./tests/expander/worded.txt} \
           --warned ${./tests/expander/warned.txt} | tee "$out"
+        test "''${PIPESTATUS[0]}" = 0
+      '';
+      # The evaluator's oracle (docs/plan_context/native-evaluator.md): what
+      # each module's run/0 in tests/evaluator/cases returns or raises under
+      # pinned Elixir, recorded by tests/evaluator/oracle.exs. Recorded
+      # twice, it must be the same byte for byte, so that a comparison
+      # depends on the code alone.
+      evaluatorRecordings = pkgs.runCommand "exnative-evaluator-recordings" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        export HOME="$TMPDIR"
+        elixir ${./tests/evaluator/oracle.exs} ${./tests/evaluator/cases} "$out"
+        elixir ${./tests/evaluator/oracle.exs} ${./tests/evaluator/cases} "$TMPDIR/again"
+        diff -r "$out" "$TMPDIR/again"
+      '';
+      # ExNative's compile-time evaluator against its oracle
+      # (crates/exnative-expander-tools): each case parsed, expanded and
+      # loaded by ExNative's own parser, expander and evaluator, each
+      # module's run/0 must return or raise what Elixir's did, and the
+      # modules that do are exactly those tests/evaluator/evaluated.txt
+      # lists.
+      evaluatorComparison = pkgs.runCommand "exnative-evaluator-comparison" {
+        nativeBuildInputs = [ expanderTools ];
+        LANG = "C.UTF-8";
+      } ''
+        evaluator-compare --recordings ${evaluatorRecordings} --cases ${./tests/evaluator/cases} \
+          --evaluated ${./tests/evaluator/evaluated.txt} | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
@@ -9803,7 +9837,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations storedStdlib erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison upstreamNotices;
+        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
