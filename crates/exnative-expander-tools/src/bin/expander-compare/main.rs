@@ -9,7 +9,7 @@
 //!                    [--write-worded FILE] [--list-unworded]
 //!                    [--warned FILE] [--write-warned FILE]
 //!                    [--elixir-source DIR] [--unbuilt FILE]
-//!                    [--stdlib-source DIR] [--project MIX_DIR]...
+//!                    [--stdlib-source DIR] [--elixir-ebin DIR] [--project MIX_DIR]...
 //!                    [--require-source PATH=FILE]...
 //!
 //! For every program the recordings in DIR hold (DIR/programs.txt, and
@@ -109,6 +109,7 @@ struct Args {
     elixir_source: Option<PathBuf>,
     unbuilt: Option<PathBuf>,
     stdlib_source: Option<PathBuf>,
+    elixir_ebin: Option<String>,
     projects: Vec<PathBuf>,
     /// The files a source may require (`Code.require_file/2`), each by the
     /// path it resolves, given as `--require-source PATH=FILE`.
@@ -125,6 +126,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut worded, mut write_worded, mut list_unworded) = (None, None, false);
     let (mut expander_source, mut uncovered) = (None, None);
     let (mut warned, mut write_warned) = (None, None);
+    let mut elixir_ebin = None;
     let (mut elixir_source, mut unbuilt, mut stdlib_source) = (None, None, None);
     let mut projects = Vec::new();
     let mut require_sources = Vec::new();
@@ -154,6 +156,10 @@ fn parse_args() -> Result<Args, String> {
             "--write-warned" => write_warned = Some(value()?),
             "--elixir-source" => elixir_source = Some(value()?),
             "--unbuilt" => unbuilt = Some(value()?),
+            "--elixir-ebin" => {
+                let path = value()?;
+                elixir_ebin = Some(path.to_str().ok_or("--elixir-ebin needs UTF-8")?.to_owned());
+            }
             "--stdlib-source" => stdlib_source = Some(value()?),
             "--project" => projects.push(value()?),
             "--require-source" => {
@@ -189,6 +195,7 @@ fn parse_args() -> Result<Args, String> {
         elixir_source,
         unbuilt,
         stdlib_source,
+        elixir_ebin,
         projects,
         require_sources,
     })
@@ -220,6 +227,9 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+    }
+    if let Some(path) = &args.elixir_ebin {
+        args.library.set_elixir_ebin(path);
     }
     let mut tally = Tally::default();
     if let Some(path) = &args.kernel_info {

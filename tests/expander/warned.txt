@@ -34,3 +34,4 @@ expander/rejects/undefined_function/reach.ex
 expander/rejects/undefined_var/defined-in-sibling-argument.ex
 expander/rejects/undefined_var/top-level-after-warning.ex
 expander/rejects/undefined_var/with-right-side.ex
+m6/source-enumerable-range-shadow.ex

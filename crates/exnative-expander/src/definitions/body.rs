@@ -76,10 +76,18 @@ pub(super) fn compile(
     } else if MODULES.iter().any(|(name, ..)| *name == module)
         && !(module == "Elixir.Kernel" && kernel_source::building())
     {
-        warnings::unsupported(
-            &e,
-            "a module that redefines one of Elixir's, loaded from a path the expander cannot name",
-        );
+        if let Some(directory) = &e.library.elixir_ebin {
+            let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
+            let message = quoted::to_string(&Term::atom(module)).map(|display| {
+                format!("redefining module {display} (current version loaded from {directory}/{module}.beam)")
+            });
+            warnings::file_warn_worded(&line, &e, Reason::ModuleDefined, message);
+        } else {
+            warnings::unsupported(
+                &e,
+                "a module that redefines one of Elixir's, loaded from a path the expander cannot name",
+            );
+        }
     }
     let forms = match triple(body) {
         Some((Term::Atom(name), _, args)) if name == "__block__" => {

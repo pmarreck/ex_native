@@ -1331,3 +1331,14 @@ oracle. Including the new nested-module fixture brings the total to
 
 Nested names with multiple segments and computed names remain outside
 this subset.
+
+### Native and actor programs, 2026-12-16
+
+Adding the programs from milestones 4 and 6 through 10 brought in 152
+modules. All 866 recorded payloads match. One program redefines
+`Enumerable.Range`. The comparison supplies the pinned Elixir
+application's `ebin` directory as diagnostic context. The expander
+builds the module's file name and emits the complete warning, without
+reading the file. Definitions from the same compilation keep the
+in-memory warning. All 37 programs that warn now match, including
+the redefinition's path, position and wording.

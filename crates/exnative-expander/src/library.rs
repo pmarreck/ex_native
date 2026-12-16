@@ -10,7 +10,12 @@ use exnative_syntax::term::Term;
 use std::rc::Rc;
 
 #[derive(Debug, Default, Clone)]
-pub struct Library(Rc<Program>);
+pub struct Library {
+    program: Rc<Program>,
+    // Only for diagnostics about shadowing a module from pinned Elixir.
+    // Never used to read a module or to execute code.
+    pub(crate) elixir_ebin: Option<Rc<str>>,
+}
 
 impl Library {
     /// Compile each source in an independent environment. Only the
@@ -39,13 +44,22 @@ impl Library {
                 })?;
             }
         }
-        Ok(Self(Rc::new(program)))
+        Ok(Self {
+            program: Rc::new(program),
+            ..Self::default()
+        })
+    }
+
+    /// Set the location displayed in warnings for an existing Elixir
+    /// module. The path is supplied by the caller, like source paths.
+    pub fn set_elixir_ebin(&mut self, path: &str) {
+        self.elixir_ebin = Some(Rc::from(path.trim_end_matches('/')));
     }
 
     /// Evaluate in an independent program. Loading a user definition
     /// there can shadow a library module without changing other callers.
     pub fn program(&self) -> Program {
-        Program::with_modules_of(&self.0)
+        Program::with_modules_of(&self.program)
     }
 
     /// Expand a program with the compiled library available to macros

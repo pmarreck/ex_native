@@ -8741,7 +8741,7 @@
       # Elixir rejects.
       expanderPrograms = pkgs.lib.fileset.toSource {
         root = ./tests;
-        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m3 ./tests/m5 ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects ];
+        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m3 ./tests/m4 ./tests/m5 ./tests/m6 ./tests/m7 ./tests/m8 ./tests/m9 ./tests/m10 ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects ];
       };
       expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {
         nativeBuildInputs = [ elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
@@ -8833,7 +8833,9 @@
         ${schedulerProjects}
         projectArgs=()
         for project in "''${projects[@]}"; do projectArgs+=( --project "$project" ); done
-        expander-compare --recordings ${expanderRecordings} --tests ${expanderPrograms} \
+        elixir_ebin=$(elixir -e 'IO.write(Path.expand(:code.lib_dir(:elixir, :ebin)))')
+        test -d "$elixir_ebin"
+        expander-compare --elixir-ebin "$elixir_ebin" --recordings ${expanderRecordings} --tests ${expanderPrograms} \
           "''${projectArgs[@]}" \
           --matching ${./tests/expander/matching.txt} --kernel-info kernel-info.txt \
           --rewrite-source ${elixir.src}/lib/elixir/src/elixir_rewrite.erl \
