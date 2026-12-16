@@ -342,7 +342,7 @@ keep each upstream file's notices, except `at_macro.rs`, `attributes/module.rs`,
 `calendar.rs`, `definitions/exception.rs`, `definitions/fragments.rs`,
 `definitions/protocol.rs`, `definitions/specs.rs`,
 `defstruct.rs`, `enforce_keys.rs`, `environment.rs`, `kernel.rs`, `kernel_macros.rs`,
-`kernel_source.rs`, `library.rs`, `macro_expand.rs`, `meta.rs`, `modules_table.rs`, `regex.rs`,
+`kernel_source.rs`, `library.rs`, `macro_expand.rs`, `meta.rs`, `modules_table.rs`, `project.rs`, `regex.rs`,
 `require_file.rs`,
 `scripts.rs`, `sha256.rs`, `structs_table.rs` and the tests in
 `attributes/tests.rs`, which are ExNative's own. Kernel's macros are

@@ -308,7 +308,28 @@ pub(crate) fn names_alias(value: &Term) -> bool {
 /// its outermost node marked generated. Range uses the ordinary map
 /// representation. Other structs may provide their own escape function.
 pub(crate) fn escape(value: &Term) -> Expanded<Term> {
-    Ok(match quote(value)? {
+    generated(quote(value)?)
+}
+
+/// A project struct with no custom escape function has the ordinary
+/// map representation. Unknown tags can still have a custom escape.
+pub(crate) fn escape_in(value: &Term, e: &Env) -> Expanded<Term> {
+    if let Term::Map(entries) = value
+        && let Some(Term::Atom(module)) = entries
+            .iter()
+            .find_map(|(key, value)| (meta::atom(key) == Some("__struct__")).then_some(value))
+        && let Some(Some(exports)) = e.loaded.get(module)
+        && !exports
+            .iter()
+            .any(|(name, arity)| name == "__escape__" && *arity == 1)
+    {
+        return generated(quote_term(value, true)?);
+    }
+    escape(value)
+}
+
+fn generated(quoted: Term) -> Expanded<Term> {
+    Ok(match quoted {
         Term::Tuple(mut parts) if parts.len() == 3 && list(&parts[1]).is_some() => {
             parts[1] = meta::prepend(&parts[1], "generated", Term::atom("true"));
             Term::Tuple(parts)
@@ -319,6 +340,10 @@ pub(crate) fn escape(value: &Term) -> Expanded<Term> {
 
 /// `do_escape/2`.
 pub(crate) fn quote(value: &Term) -> Expanded<Term> {
+    quote_term(value, false)
+}
+
+fn quote_term(value: &Term, ordinary_struct: bool) -> Expanded<Term> {
     let node = |name: &str, args: Vec<Term>| {
         Term::call(Term::atom(name), Term::list(vec![]), Term::list(args))
     };
@@ -358,10 +383,12 @@ pub(crate) fn quote(value: &Term) -> Expanded<Term> {
             )
         }
         Term::Map(entries) => {
-            if entries.iter().any(|(key, value)| {
-                matches!(key, Term::Atom(name) if name == "__struct__")
-                    && matches!(value, Term::Atom(module) if module != "Elixir.Range")
-            }) {
+            if !ordinary_struct
+                && entries.iter().any(|(key, value)| {
+                    matches!(key, Term::Atom(name) if name == "__struct__")
+                        && matches!(value, Term::Atom(module) if module != "Elixir.Range")
+                })
+            {
                 return unsupported(
                     "an attribute whose value is a struct, which may escape itself",
                 );

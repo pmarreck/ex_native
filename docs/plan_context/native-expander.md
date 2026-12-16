@@ -1248,3 +1248,15 @@ A literal struct passed to `raise/1` goes through `Kernel.Utils.raise/1`.
 The fixtures compare multiple behaviours and true, false and named
 annotations. This covers eight more project modules, bringing the
 project comparison to 57 of 61.
+
+### Dependencies between files, 2026-12-16
+
+`Project::prepare` makes definitions available from sources that
+expand successfully, then processes blocked sources with those modules
+available. Stop when a pass resolves no new source. No reference
+payload enters the module table. Each source still sees its own
+definitions in source order. The scheduler fixture requires a macro
+and uses a struct defined in later files. The attribute containing
+the struct can escape as a map when the module is loaded and exports
+no custom escape function. The comparison now matches 58 of 61
+project modules.

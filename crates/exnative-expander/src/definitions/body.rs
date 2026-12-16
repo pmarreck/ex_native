@@ -164,7 +164,10 @@ pub(super) fn compile(
                 let module_option = name == "compile"
                     && matches!(value, Term::Tuple(pair)
                     if matches!(pair.as_slice(), [Term::Atom(key), _] if key == "no_warn_undefined"));
+                let struct_literal =
+                    matches!(triple(value), Some((Term::Atom(op), _, _)) if op == "%");
                 if !module_option
+                    && !struct_literal
                     && !matches!(name, "behaviour" | "impl")
                     && attributes::names_alias(value)
                 {

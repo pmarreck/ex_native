@@ -55,6 +55,7 @@ pub mod macros;
 pub mod maps;
 pub mod meta;
 pub mod modules_table;
+pub mod project;
 pub mod quote;
 pub mod quoted;
 pub mod reachable;

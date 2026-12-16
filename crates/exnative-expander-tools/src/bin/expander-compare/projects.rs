@@ -5,8 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-use crate::modules::{Kind, compare_source};
+use crate::modules::{Kind, compare_source, loader};
 use crate::{Args, Tally, read_recording, stdlib};
+use exnative_expander::project::{Project, Source};
+use exnative_syntax::parse::{Options, string_to_quoted};
 
 pub(super) fn compare(args: &Args, tally: &mut Tally) {
     let mut names = BTreeSet::new();
@@ -56,6 +58,7 @@ fn compare_project(args: &Args, root: &Path, name: &str, tally: &mut Tally) -> R
     if files.is_empty() {
         return Err("no modules recorded".into());
     }
+    let mut inputs = Vec::new();
     for (file, modules) in files {
         let path = Path::new(&file);
         if !path.components().all(|c| matches!(c, Component::Normal(_))) {
@@ -73,6 +76,30 @@ fn compare_project(args: &Args, root: &Path, name: &str, tally: &mut Tally) -> R
             .ok_or_else(|| format!("invalid application path {file}"))?;
         let source = std::fs::read_to_string(root.join(path))
             .map_err(|error| format!("cannot read {file}: {error}"))?;
+        let relative = relative.to_owned();
+        let parsed = string_to_quoted(
+            &source,
+            &file,
+            Options {
+                columns: true,
+                token_metadata: false,
+            },
+        );
+        inputs.push((file, relative, source, modules, parsed));
+    }
+    let sources: Vec<_> = inputs
+        .iter()
+        .filter_map(|(file, relative, _, _, parsed)| {
+            Some(Source {
+                forms: parsed.as_ref().ok()?,
+                file,
+                relative,
+            })
+        })
+        .collect();
+    let project = Project::prepare(&args.library, &sources, loader(args))
+        .map_err(|stop| format!("project dependencies: {stop:?}"))?;
+    for (file, relative, source, modules, _) in inputs {
         let label = format!("projects/{name}/{file}");
         compare_source(
             args,
@@ -80,8 +107,9 @@ fn compare_project(args: &Args, root: &Path, name: &str, tally: &mut Tally) -> R
             &source,
             &modules,
             Kind::Project {
+                project: &project,
                 file: &file,
-                relative,
+                relative: &relative,
             },
             tally,
         );

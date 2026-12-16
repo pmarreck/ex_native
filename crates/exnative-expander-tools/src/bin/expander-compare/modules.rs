@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use exnative_expander::project::{Project, Source};
 use exnative_expander::state::Loader;
 use exnative_expander::{Expansion, Stop, expand_file_with, scripts};
 use exnative_syntax::diff::elixir_like;
@@ -40,7 +41,11 @@ pub enum Kind<'a> {
     /// without its tokens' metadata.
     Library,
     /// A Mix source with separate project and application paths.
-    Project { file: &'a str, relative: &'a str },
+    Project {
+        project: &'a Project,
+        file: &'a str,
+        relative: &'a str,
+    },
 }
 
 pub fn compare_source(
@@ -107,10 +112,19 @@ pub fn compare_source(
     };
     // Compare the same bootstrap environment used to compile the library.
     let result = match kind {
-        Kind::Project { file, relative } => {
-            args.library
-                .expand_source(&compilation, file, relative, loader(args))
-        }
+        Kind::Project {
+            project,
+            file,
+            relative,
+        } => project.expand(
+            &args.library,
+            &Source {
+                forms: &compilation,
+                file,
+                relative,
+            },
+            loader(args),
+        ),
         Kind::Library => expand_file_with(&compilation, program, loader(args)),
         Kind::Program => args.library.expand(&compilation, program, loader(args)),
     };

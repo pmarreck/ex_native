@@ -26,7 +26,7 @@
 
 use exnative_syntax::term::Term;
 
-use crate::attributes::{escape, linify};
+use crate::attributes::{escape_in, linify};
 use crate::expand::{Out, expand};
 use crate::functions::describe;
 use crate::lexical::Mode;
@@ -175,7 +175,7 @@ pub(crate) fn read_quoted(name: &str, line: i64, e: &Env) -> Expanded<Term> {
         ("moduledoc", Term::Tuple(parts)) if parts.len() == 2 => parts[1].clone(),
         (_, value) => value,
     };
-    let escaped = escape(&value)?;
+    let escaped = escape_in(&value, e)?;
     e.counter.set(e.counter.get() + 1);
     Ok(linify(&escaped, line))
 }

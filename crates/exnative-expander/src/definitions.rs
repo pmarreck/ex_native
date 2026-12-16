@@ -107,9 +107,9 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
         return Ok(Expansion::Rejected(rejection));
     }
     let mut modules: Vec<ExpandedModule> = Vec::new();
-    let mut compiled: BTreeMap<String, Rc<Term>> = BTreeMap::new();
+    let mut compiled = (*top.compiled).clone();
     // The modules of the files required so far: loaded, not the file's.
-    let mut required: Vec<(String, Option<Exports>)> = Vec::new();
+    let mut required: Vec<(String, Option<Exports>)> = (*top.loaded).clone().into_iter().collect();
     for step in pending {
         let (declaration, mut e) = match step {
             Pending::Module(declaration, e) => (declaration, e),
