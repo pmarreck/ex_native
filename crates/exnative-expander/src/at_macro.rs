@@ -154,6 +154,13 @@ pub(crate) fn expand_call(meta: &Term, args: &[Term], s: ExState, e: Env) -> Exp
         ];
         return Ok((Term::call(dot, at_line, Term::list(args)), s, e));
     }
+    let quoted = read_quoted(name, line, &e)?;
+    expand(&quoted, s, e)
+}
+
+/// The escaped value of an attribute read in a function, before
+/// the caller decides how much of the quoted expression to expand.
+pub(crate) fn read_quoted(name: &str, line: i64, e: &Env) -> Expanded<Term> {
     let value = e
         .attributes
         .borrow_mut()
@@ -165,7 +172,7 @@ pub(crate) fn expand_call(meta: &Term, args: &[Term], s: ExState, e: Env) -> Exp
     };
     let escaped = escape(&value)?;
     e.counter.set(e.counter.get() + 1);
-    expand(&linify(&escaped, line), s, e)
+    Ok(linify(&escaped, line))
 }
 
 #[cfg(test)]

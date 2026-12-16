@@ -88,6 +88,7 @@ expander/cases/warnings-unused.ex Elixir.ExpanderCase.WarningsUnused
 expander/cases/warnings-useless-attribute.ex Elixir.ExpanderCase.WarningsUselessAttribute
 expander/cases/with.ex Elixir.ExpanderCase.With
 frontend/stdlib/base.ex Elixir.ExNative.Std.Base
+frontend/stdlib/config.ex Elixir.ExNative.Std.Config
 frontend/stdlib/enumerable.ex Elixir.ExNative.Std.Enumerable
 frontend/stdlib/erlang/base64.ex Elixir.ExNative.Std.Erlang.Base64
 frontend/stdlib/erlang/lists.ex Elixir.ExNative.Std.Erlang.Lists
@@ -310,6 +311,7 @@ stdlib/otp_base64.exs Elixir.ExNative.Script.S277219F47F67E81221CCC6C00FCCAA5876
 stdlib/otp_base64.exs Elixir.OtpBase64Suite
 stdlib/otp_base64.exs exnative_bif
 stdlib/otp_lists.exs Elixir.ExNative.Script.SAA12B964523FAE7F6FFD01DF0556CCD1A4D16EE40E0FBEC7FF61A6861129A32A
+stdlib/otp_lists.exs Elixir.OtpListsSuite
 stdlib/otp_lists.exs exnative_bif
 stdlib/otp_orddict.exs Elixir.ExNative.Script.SE5CAF2ADC8A3460DF3969EADC8B8B0969153FBE810FBB66E803A823688A4E16C
 stdlib/otp_orddict.exs Elixir.OtpOrddictSuite
@@ -531,7 +533,9 @@ stdlib/unicode_casing/unicode_case_contexts.ex Elixir.NativeUnicodeCaseContexts
 stdlib/unicode_grapheme/emoji_conformance.ex Elixir.NativeEmojiGraphemeConformance
 stdlib/unicode_grapheme/emoji_corpus.exs Elixir.ExNative.Script.S1A6A1C22A52ED8CCEDB09AB254EBCA099E8A06C3DEFEFC532D1F507023C8D575
 stdlib/unicode_grapheme/hangul_corpus.exs Elixir.ExNative.Script.S3CB6F5A0E4256088F22BF68DDC6BFAE55DDF0F4B68F0B84E577137F36D4CB5AA
+stdlib/unicode_grapheme/hangul_corpus.exs Elixir.HangulBoundaryCorpus
 stdlib/unicode_grapheme/precedence_corpus.exs Elixir.ExNative.Script.SB214201A21DB9699DF3F0D7671321ADED4F17D9A7BF84AB41E4315A25DC65D98
+stdlib/unicode_grapheme/precedence_corpus.exs Elixir.GraphemePrecedenceCorpus
 stdlib/unicode_grapheme/regional_indicator_corpus.exs Elixir.ExNative.Script.SDCB2A58BC87160162D2072BFDA16D11D7F3689804A99B629FEDD19DB872054DB
 stdlib/unicode_grapheme/regional_indicator_corpus.exs Elixir.RegionalIndicatorCorpus
 stdlib/unicode_grapheme/rule_conformance.ex Elixir.NativeGraphemeRuleConformance
@@ -540,4 +544,5 @@ stdlib/unicode_grapheme/rule_corpus.exs Elixir.GraphemeRuleCorpus
 stdlib/unicode_normalization/ordering_corpus.exs Elixir.ExNative.Script.SB989CF01017AE06B6429AC3624027C512C86217D963AAEA48778606366DDB80E
 stdlib/unicode_normalization/ordering_corpus.exs Elixir.UnicodeNormalizationOrderingCorpus
 stdlib/unicode_normalization/public_cases.exs Elixir.ExNative.Script.S919B96E42470982DC2118137BE5501D5C60562E7A23A07741983F78C53BDB57E
+stdlib/unicode_normalization/public_cases.exs Elixir.UnicodeNormalizationPublicCases
 stdlib/unicode_normalization/string_conformance.ex Elixir.NativeStringNormalizationConformance

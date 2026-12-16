@@ -713,11 +713,9 @@ its dependencies, which run Elixir at compile time.
    records, and expands as many macros as Elixir's does, since each
    advances the module's counter: `in` over a range calls `Kernel.and`
    remotely, as the doubled `generated` Elixir records shows. A shape
-   the oracle has not shown raises, which stops the expander rather than
-   guess: `..` over an operand that is neither a variable nor an integer,
-   whose expansion Elixir's `..` runs first, before its own
-   (`Macro.expand/2`, which the evaluator cannot ask the expander for
-   yet), `in` over a stepped range, `!` of a call that may give a
+   the oracle has not shown raises. The first subset stopped on a range
+   bound that needed `Macro.expand/2` (added below), `in` over a stepped
+   range, `!` of a call that may give a
    boolean, and `&&` or `||` in a guard. The expansion of `case` now
    follows Elixir's for a case a macro marks `optimize_boolean`, whose
    subject gives a boolean: only its `false` and `true` clauses stay
@@ -970,6 +968,29 @@ plain and guarded definitions, that brings the comparison to 543 of
 571 recorded modules, including 23 of the 25 library modules.
 The unit test fails if the expander skips guarded heads or stores
 the definition under `unquote` instead of the literal atom.
+
+### Expanding an argument while a macro runs
+
+`Macro.expand(expr, __CALLER__)` uses the lexical environment captured
+at the call site. The evaluator saves and restores both the caller and
+the callback when a macro invokes another macro. The expander follows
+the root of the expression through aliases, `__MODULE__`, attribute
+reads in functions, and local, imported and required macros. It leaves
+the children of a function call alone. `macros-run.ex` distinguishes
+an attribute passed through a local macro from the same syntax under
+`length/1`. A modified caller environment remains unsupported. A chain
+of 256 root expansions or more than 64 nested callbacks stops.
+
+Kernel expands range operands before choosing between a literal range
+and a call to `Range.new`. A range pattern can bind its bounds and
+step. A zero step raises `ArgumentError`. Membership handles lists from
+attributes, both directions of a range and a single point. A call on
+the left of a range test in a function body is evaluated once.
+`raise @message` expands a string attribute before building the
+exception. These cases bring in `ExNative.Std.Config`, the OTP lists
+suite and three Unicode corpus modules, taking the comparison to
+548 of 571 recorded modules, 24 of 25 library modules and 141
+rejections.
 
 Default arguments, `arg \\ default`, are ExNative's own too
 (`defaults.rs`, 2026-12-15), written from their documentation and the

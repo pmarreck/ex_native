@@ -40,4 +40,22 @@ defmodule ExpanderCase.KernelMacros do
   def in_guards(_), do: :none
 
   def ranges(x, y), do: {1..3, -1..10, 4..0//-3, x..y, x..y//2, 0..x}
+
+  @first -2
+  @last 6
+  @step 2
+  @letters [:a, :b, :c]
+  @message "missing"
+  def bounds(x), do: {@first..@last, @first..@last//@step, x..@last, @first..x//@step}
+  def member(x), do: {x in @letters, x in @first..@last}
+  def guarded(x) when x in @letters, do: :letter
+  def guarded(x) when x in @first..@last, do: :number
+  def guarded(_), do: :other
+  def fail, do: raise(@message)
+  def edges(x), do: {x in @first..@first, x in @last..@first, @last..@first}
+  def once(source), do: :binary.at(source, 0) in @first..@last
+  def lookup(x, map), do: x in Map.fetch!(map, :choices)
+  def limits(first..last//@step), do: {first, last}
+  def limits(first..last), do: {last, first}
+  def same(x, first, last) when x == first..last//2, do: true
 end

@@ -160,6 +160,11 @@ pub(crate) fn expand_local(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
+    let quoted = local_quoted(call_meta, name, args, &e)?;
+    expand(&quoted, s, e)
+}
+
+pub(crate) fn local_quoted(call_meta: &Term, name: &str, args: &[Term], e: &Env) -> Expanded<Term> {
     let Some(module) = e.module.clone() else {
         return unsupported("a local macro outside a module");
     };
@@ -169,14 +174,13 @@ pub(crate) fn expand_local(
             .borrow_mut()
             .insert((name.to_owned(), args.len()));
     }
-    expand_macro(
+    run_quoted(
         call_meta,
         &module,
         &payload_of(entries),
         name,
         args,
         true,
-        s,
         e,
     )
 }
@@ -197,6 +201,21 @@ pub(crate) fn expand_macro(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
+    let quoted = run_quoted(call_meta, receiver, payload, name, args, imported, &e)?;
+    expand(&quoted, s, e)
+}
+
+/// Stop before expanding the result's children. Macro.expand/2 only
+/// expands the root of this quoted expression again.
+pub(crate) fn run_quoted(
+    call_meta: &Term,
+    receiver: &str,
+    payload: &Term,
+    name: &str,
+    args: &[Term],
+    imported: bool,
+    e: &Env,
+) -> Expanded<Term> {
     let args: Vec<Term> = if imported {
         args.iter().map(stop_generated).collect()
     } else {
@@ -213,7 +232,7 @@ pub(crate) fn expand_macro(
         kernel = built;
         &kernel.program
     } else {
-        loaded = load(receiver, payload, &e)?;
+        loaded = load(receiver, payload, e)?;
         &loaded
     };
     let values = args
@@ -223,13 +242,20 @@ pub(crate) fn expand_macro(
     let Ok(values) = values else {
         return unsupported("a macro's argument the evaluator cannot hold");
     };
-    let result = match program.run_macro(receiver, name, values, caller(call_meta, &e)) {
+    let caller = caller(call_meta, e);
+    let host = crate::macro_expand::host(e, &caller);
+    let result = match program.run_macro(receiver, name, values, caller, Some(host)) {
         Ok(result) => result,
         Err(Stopped::Raised {
             class: exnative_eval::Class::Error,
             reason: Value::Atom(reason),
             ..
-        }) if receiver == KERNEL && name == "sigil_r" && reason == "Elixir.Regex.CompileError" => {
+        }) if receiver == KERNEL
+            && matches!(
+                (name, reason.as_str()),
+                ("sigil_r", "Elixir.Regex.CompileError") | ("..//", "Elixir.ArgumentError")
+            ) =>
+        {
             return crate::raise(&reason);
         }
         Err(stop) => {
@@ -246,8 +272,7 @@ pub(crate) fn expand_macro(
         counter: &counter,
     };
     let generated = meta::is_true(call_meta, "generated");
-    let quoted = linify.term(&quoted, generated)?;
-    expand(&quoted, s, e)
+    linify.term(&quoted, generated)
 }
 
 /// A program with `receiver`'s definitions, as `payload` holds them, and

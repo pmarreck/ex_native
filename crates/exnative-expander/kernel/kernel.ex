@@ -302,9 +302,22 @@ defmodule Kernel do
 
   # `left in right`: whether `left` is an element of `right`, a list or
   # a range, or else an enumerable.
-  defmacro left in right, do: membership(context(__CALLER__), left, right)
+  defmacro left in {:.., _, [first, last]} do
+    first = Macro.expand(first, __CALLER__)
+    last = Macro.expand(last, __CALLER__)
+    case integers?([first, last]) do
+      true -> in_range(context(__CALLER__), left, integer(first), integer(last))
+      false -> unverified({:in, :range, first, last})
+    end
+  end
 
-  defp membership(nil, left, [_ | _] = right), do: {{:., [], [:lists, :member]}, [], [left, right]}
+  defmacro left in right do
+    membership(context(__CALLER__), left, Macro.expand(right, __CALLER__))
+  end
+
+  defp membership(nil, left, right) when :erlang.is_list(right),
+    do: {{:., [], [:lists, :member]}, [], [left, right]}
+  defp membership(:guard, _, []), do: false
   defp membership(:guard, left, [only]), do: {:===, [], [left, only]}
 
   defp membership(:guard, left, [first | rest]) do
@@ -312,33 +325,43 @@ defmodule Kernel do
     :lists.foldl(either, {:===, [], [left, first]}, rest)
   end
 
-  defp membership(nil, left, {:.., _, [first, last]}), do: in_range(left, first, last)
-  defp membership(:guard, left, {:.., _, [first, last]}), do: in_range(left, first, last)
+  defp membership(nil, left, {{:., _, _}, _, _} = right) do
+    {{:., [], [Enum, :__in__]}, [], [left, right]}
+  end
 
-  defp membership(nil, left, {name, _, context} = right)
-       when :erlang.is_atom(name) and :erlang.is_atom(context) do
+  defp membership(nil, left, {name, _, _} = right)
+       when :erlang.is_atom(name) and :erlang."=/="(name, :%) do
     {{:., [], [Enum, :__in__]}, [], [left, right]}
   end
 
   defp membership(context, _left, right), do: unverified({:in, context, right})
 
-  # `is_integer(x) and (x >= first and x <= last)`, of a variable and
-  # integer bounds, by Kernel's `and` called remotely, generated.
-  defp in_range({name, _, context} = x, first, last)
+  # Evaluate a call on the left only once outside a guard. A singleton
+  # range just needs a strict comparison.
+  defp in_range(_, x, n, n), do: {:===, [], [x, n]}
+  defp in_range(_, {name, _, context} = x, first, last)
        when :erlang.is_atom(name) and :erlang.is_atom(context) do
-    case integers?([first, last]) do
-      true ->
-        generated = [generated: true]
-        both = fn left, right -> {{:., [], [Kernel, :and]}, generated, [left, right]} end
-        bounds = both.({:>=, [], [x, first]}, {:<=, [], [x, last]})
-        both.({:is_integer, generated, [x]}, bounds)
-
-      false ->
-        unverified({:in, :range, first, last})
-    end
+    bounds(x, first, last)
   end
 
-  defp in_range(x, first, last), do: unverified({:in, :range, x, first, last})
+  defp in_range(:guard, x, first, last), do: bounds(x, first, last)
+  defp in_range(nil, {_, _, _} = expr, first, last) do
+    var = {:var, [], Kernel}
+    {:__block__, [], [{:=, [], [var, expr]}, bounds(var, first, last)]}
+  end
+  defp in_range(_, x, first, last), do: bounds(x, first, last)
+
+  defp bounds(x, first, last) do
+    generated = [generated: true]
+    both = fn left, right -> {{:., [], [Kernel, :and]}, generated, [left, right]} end
+    {lower, upper} =
+      case :erlang.>(first, last) do
+        true -> {:<=, :>=}
+        false -> {:>=, :<=}
+      end
+    tests = both.({lower, [], [x, first]}, {upper, [], [x, last]})
+    both.({:is_integer, generated, [x]}, tests)
+  end
 
   # Ranges.
 
@@ -354,43 +377,35 @@ defmodule Kernel do
     :lists.all(fn value -> :erlang.is_integer(integer(value)) end, values)
   end
 
-  # Operands `Range.new` takes as they are. Elixir's `..` expands each
-  # operand first, so one that expands to an integer makes a struct: a
-  # module attribute's value, which stops here until the expander answers
-  # `Macro.expand/2` as a macro runs. A macro there also takes the
-  # module's counter before `..` does, which the comparison's allowance
-  # for counter values accepts.
-  defp plain?(values) do
-    :lists.all(
-      fn
-        {:@, _, _} -> false
-        _ -> true
-      end,
-      values
-    )
-  end
-
-  defp new_range(operands) do
-    case plain?(operands) do
-      true -> {{:., [], [Range, :new]}, [], operands}
-      false -> unverified({:.., :operands, operands})
-    end
-  end
-
-  # `first..last`: the range from `first` to `last`, by 1.
+  # Expand the operands before deciding whether to build a literal
+  # struct or leave a Range.new call in the caller's code.
   defmacro first..last do
+    first = Macro.expand(first, __CALLER__)
+    last = Macro.expand(last, __CALLER__)
     case {context(__CALLER__), integers?([first, last])} do
-      {nil, true} -> range(first, last, 1)
-      {nil, false} -> new_range([first, last])
+      {nil, true} ->
+        case :erlang.>(integer(first), integer(last)) do
+          true -> range(first, last, :erlang.-(1))
+          false -> range(first, last, 1)
+        end
+      {nil, false} -> {{:., [], [Range, :new]}, [], [first, last]}
+      {:match, _} ->
+        {:%, [], [Range, {:%{}, [], [first: integer(first), last: integer(last)]}]}
       other -> unverified({:.., other})
     end
   end
 
   # `first..last//step`: the range from `first` to `last`, by `step`.
   defmacro first..last//step do
-    case {context(__CALLER__), integers?([first, last, step])} do
-      {nil, true} -> range(first, last, step)
-      {nil, false} -> new_range([first, last, step])
+    first = Macro.expand(first, __CALLER__)
+    last = Macro.expand(last, __CALLER__)
+    step = Macro.expand(step, __CALLER__)
+    case {context(__CALLER__), integers?([first, last, step]), integer(step)} do
+      {_, _, 0} -> :erlang.error(ArgumentError)
+      {nil, true, _} -> range(first, last, step)
+      {nil, false, _} -> {{:., [], [Range, :new]}, [], [first, last, step]}
+      {:match, _, _} -> range(first, last, step)
+      {:guard, _, _} -> range(first, last, step)
       other -> unverified({:"..//", other})
     end
   end
@@ -409,11 +424,12 @@ defmodule Kernel do
   # `raise message`, a RuntimeError of a string, or `raise Module`, or
   # `raise exception` of a variable, which Kernel.Utils makes one of.
   defmacro raise(message) do
+    message = Macro.expand(message, __CALLER__)
     case {context(__CALLER__), message} do
       {nil, text} when :erlang.is_binary(text) -> raises(exception(RuntimeError, text))
       {nil, {:<<>>, _, _}} -> raises(exception(RuntimeError, message))
       {nil, {:<>, _, [_, _]}} -> raises(exception(RuntimeError, message))
-      {nil, {:__aliases__, _, _}} -> raises(exception(message, []))
+      {nil, module} when :erlang.is_atom(module) -> raises(exception(module, []))
       {nil, {name, _, context}} when :erlang.is_atom(name) and :erlang.is_atom(context) ->
         raises({{:., [], [Kernel.Utils, :raise]}, [], [message]})
       other -> unverified({:raise, other})

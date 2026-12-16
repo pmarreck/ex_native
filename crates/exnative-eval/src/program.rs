@@ -44,7 +44,15 @@ pub struct Program {
     host: Option<Rc<dyn Host>>,
     /// The environment of the call a running macro was called from, which
     /// its body reads as `__CALLER__`.
-    caller: RefCell<Option<Value>>,
+    caller: RefCell<Option<Caller>>,
+}
+
+/// A macro can reenter the expander with the caller's lexical environment.
+/// Keep that callback scoped to the call, even for a cached program.
+#[derive(Debug)]
+struct Caller {
+    env: Value,
+    host: Option<Rc<dyn Host>>,
 }
 
 /// What the code around the evaluator answers: the calls a module's body
@@ -74,7 +82,12 @@ impl Program {
         function: &str,
         args: &[Value],
     ) -> Option<Evaluated<Value>> {
-        self.host.as_ref()?.call(module, function, args)
+        // Drop the borrow before calling out. The callback may run
+        // another macro on this same program.
+        let scoped = self.caller.borrow().as_ref().and_then(|c| c.host.clone());
+        scoped
+            .and_then(|host| host.call(module, function, args))
+            .or_else(|| self.host.as_ref()?.call(module, function, args))
     }
 
     /// Loads `module` from its payload, `{:elixir_v1, info, specs}`.
@@ -162,6 +175,7 @@ impl Program {
         name: &str,
         args: Vec<Value>,
         caller: Value,
+        host: Option<Rc<dyn Host>>,
     ) -> Evaluated<Value> {
         let macro_clauses = self
             .modules
@@ -179,7 +193,7 @@ impl Program {
             return unsupported(format!("calls nested more than {MAX_DEPTH} deep"));
         }
         self.depth.set(depth + 1);
-        let outer = self.caller.replace(Some(caller));
+        let outer = self.caller.replace(Some(Caller { env: caller, host }));
         let result = self.run_clauses(module, &definition.clauses, &args);
         self.caller.replace(outer);
         self.depth.set(depth);
@@ -189,7 +203,7 @@ impl Program {
     /// `__CALLER__`, in the body of a macro that runs.
     pub(crate) fn caller(&self) -> Evaluated<Value> {
         match &*self.caller.borrow() {
-            Some(caller) => Ok(caller.clone()),
+            Some(caller) => Ok(caller.env.clone()),
             None => unsupported("__CALLER__ outside a macro that runs"),
         }
     }
@@ -354,7 +368,7 @@ mod tests {
         program.load("Elixir.M", &payload()).expect("loads");
         let code = Value::atom("a");
         let result = program
-            .run_macro("Elixir.M", "double", vec![code], Value::nil())
+            .run_macro("Elixir.M", "double", vec![code], Value::nil(), None)
             .expect("runs");
         let expected = Value::tuple(vec![
             Value::atom("*"),
@@ -371,7 +385,7 @@ mod tests {
         for (module, arity) in [("Elixir.M", 2), ("Elixir.M", 3), ("Elixir.N", 1)] {
             let args = vec![Value::Int(1); arity];
             let Err(Stop::Unsupported(why)) =
-                program.run_macro(module, "double", args, Value::nil())
+                program.run_macro(module, "double", args, Value::nil(), None)
             else {
                 panic!("{module}.double/{arity} ran as a macro");
             };

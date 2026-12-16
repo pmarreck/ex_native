@@ -496,6 +496,7 @@ annotate=[
 	crates/exnative-expander/src/kernel_source.rs = Expands ExNative's Kernel source once per thread, without Kernel's imports, for its macros to run
 	crates/exnative-expander/src/lexical.rs = The lexical tracker: aliases, imports and requires registered, used, and warned of when unused
 	crates/exnative-expander/src/lib.rs = Crate root: modules, the stops, and Elixir's error kinds: fatal, logged in a function or module, or a raised exception
+	crates/exnative-expander/src/macro_expand.rs = Answer Macro.expand/2 for the caller of a running macro
 	crates/exnative-expander/src/macros.rs = Macros the file defines, run by the evaluator where a call reaches them, their results linified and expanded in the caller (adapted from elixir_dispatch, elixir_def and elixir_quote)
 	crates/exnative-expander/src/maps.rs = Maps and map updates, expanded as one call's arguments and checked as Elixir checks them
 	crates/exnative-expander/src/meta.rs = Reading and building quoted forms, their keyword metadata and numbers

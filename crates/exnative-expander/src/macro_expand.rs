@@ -1,0 +1,184 @@
+//! Macro.expand/2 for a running macro, from the public contract and
+//! pinned expansion examples. Expand the outermost expression repeatedly,
+//! leaving the arguments of an ordinary call in their original form.
+
+use std::rc::Rc;
+
+use exnative_eval::{Evaluated, Host, Value, order::exactly_equal};
+use exnative_syntax::term::Term;
+
+use crate::at_macro::{self, At};
+use crate::dispatch::{self, Alias, Import};
+use crate::meta::{atom, line, list, triple};
+use crate::state::Env;
+use crate::{Expanded, lexical, macros, unsupported};
+
+#[derive(Debug)]
+struct Expansion {
+    env: Env,
+    caller: Value,
+}
+
+pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
+    let mut env = env.clone();
+    env.macro_expand_depth += 1;
+    Rc::new(Expansion {
+        env,
+        caller: caller.clone(),
+    })
+}
+
+impl Host for Expansion {
+    fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        if (module, function) != ("Elixir.Macro", "expand") {
+            return None;
+        }
+        let [expr, caller] = args else {
+            return None;
+        };
+        if self.env.macro_expand_depth > 64 {
+            return Some(exnative_eval::unsupported(
+                "Macro.expand nested more than 64 calls deep",
+            ));
+        }
+        if !exactly_equal(caller, &self.caller) {
+            return Some(exnative_eval::unsupported(
+                "Macro.expand with a different environment",
+            ));
+        }
+        let Some(ast) = expr.to_term() else {
+            return Some(exnative_eval::unsupported("Macro.expand on a function"));
+        };
+        Some(match root(ast, &self.env) {
+            Ok(quoted) => match Value::from_term(&quoted) {
+                Some(value) => Ok(value),
+                None => exnative_eval::unsupported(
+                    "Macro.expand returned code the evaluator cannot hold",
+                ),
+            },
+            Err(stop) => exnative_eval::unsupported(format!("Macro.expand stopped: {stop:?}")),
+        })
+    }
+}
+
+fn root(mut form: Term, e: &Env) -> Expanded<Term> {
+    // A macro can return another call to itself indefinitely.
+    for _ in 0..256 {
+        match once(&form, e)? {
+            Some(expanded) => form = expanded,
+            None => return Ok(form),
+        }
+    }
+    unsupported("Macro.expand exceeded 256 successive root expansions")
+}
+
+fn once(form: &Term, e: &Env) -> Expanded<Option<Term>> {
+    let Some((head, meta, rest)) = triple(form) else {
+        return Ok(None);
+    };
+    if atom(head) == Some("__MODULE__") && atom(rest).is_some() {
+        return Ok(Some(Term::atom(e.module.as_deref().unwrap_or("nil"))));
+    }
+    let Some(args) = list(rest) else {
+        return Ok(None);
+    };
+    match atom(head) {
+        Some("__aliases__") => {
+            let module = match dispatch::expand_or_concat(meta, args, e)? {
+                Alias::Module(module) => module,
+                Alias::Concat(head, mut tail) => {
+                    let first = root(head, e)?;
+                    if atom(&first).is_none() {
+                        return Ok(None);
+                    }
+                    tail.insert(0, first);
+                    dispatch::concat(&tail)?
+                }
+            };
+            lexical::alias_reference(&module, e);
+            Ok(Some(Term::atom(&module)))
+        }
+        Some(name) => local(name, meta, args, e),
+        None => {
+            let Some((Term::Atom(dot), _, parts)) = triple(head) else {
+                return Ok(None);
+            };
+            let Some([receiver, Term::Atom(name)]) = list(parts) else {
+                return Ok(None);
+            };
+            if dot != "." {
+                return Ok(None);
+            }
+            let Term::Atom(receiver) = root(receiver.clone(), e)? else {
+                return Ok(None);
+            };
+            let Some(payload) = macros::required_macro(meta, &receiver, name, args.len(), e) else {
+                return Ok(None);
+            };
+            macros::run_quoted(meta, &receiver, &payload, name, args, false, e).map(Some)
+        }
+    }
+}
+
+fn local(name: &str, meta: &Term, args: &[Term], e: &Env) -> Expanded<Option<Term>> {
+    let arity = args.len();
+    let own = macros::is_local_macro(name, arity, e);
+    let import = match dispatch::dispatch_quoted(meta, name, arity, e) {
+        Some(import) => import?,
+        None => {
+            // Looking at a function call must not mark its import used.
+            let key = (name.to_owned(), arity);
+            if !own && !e.macros.iter().any(|(_, set)| set.contains(&key)) {
+                return Ok(None);
+            }
+            let import = dispatch::dispatch_import(meta, name, arity, e)?;
+            if own && import != Import::Local {
+                return unsupported("a local macro conflicts with an import in Macro.expand");
+            }
+            import
+        }
+    };
+    match import {
+        Import::Macro { .. } => {
+            let At::Read { name } = at_macro::at(args, e)? else {
+                return unsupported("Macro.expand on an attribute assignment");
+            };
+            if e.function.is_none() {
+                return unsupported("Macro.expand on a module body attribute read");
+            }
+            at_macro::read_quoted(name, line(meta), e).map(Some)
+        }
+        Import::Defined { receiver, payload } => {
+            macros::run_quoted(meta, &receiver, &payload, name, args, true, e).map(Some)
+        }
+        Import::Local if own => macros::local_quoted(meta, name, args, e).map(Some),
+        Import::Local | Import::Function { .. } => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exnative_eval::Stop;
+
+    #[test]
+    fn only_answers_for_the_current_caller_and_limits_reentry() {
+        let mut env = Env::new("nofile");
+        let args = [Value::Int(1), Value::nil()];
+        let call = |env: &Env, caller| {
+            host(env, &caller)
+                .call("Elixir.Macro", "expand", &args)
+                .unwrap()
+        };
+        assert!(matches!(call(&env, Value::nil()), Ok(Value::Int(1))));
+        assert!(matches!(
+            call(&env, Value::atom("other")),
+            Err(Stop::Unsupported(_))
+        ));
+        env.macro_expand_depth = 64;
+        assert!(matches!(
+            call(&env, Value::nil()),
+            Err(Stop::Unsupported(_))
+        ));
+    }
+}

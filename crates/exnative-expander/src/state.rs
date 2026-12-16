@@ -172,6 +172,9 @@ pub struct Env {
     /// The function being defined, as a name and an arity.
     pub function: Option<(String, usize)>,
     pub context: Context,
+    /// Nested callbacks from the evaluator into Macro.expand/2. These
+    /// can span several independently loaded evaluator programs.
+    pub(crate) macro_expand_depth: usize,
     /// The modules required, sorted: Elixir's default, Application and
     /// Kernel, and those `require` adds.
     pub requires: Vec<String>,
@@ -258,6 +261,7 @@ impl Env {
             line: 1,
             function: None,
             context: Context::None,
+            macro_expand_depth: 0,
             requires: vec!["Elixir.Application".to_owned(), "Elixir.Kernel".to_owned()],
             aliases: Vec::new(),
             loaded: Rc::new(BTreeMap::new()),

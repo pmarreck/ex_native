@@ -8,6 +8,17 @@ defmodule ExpanderCase.MacrosRun.Lib do
   defmacro const, do: 42
   defmacro pair(a, b), do: {a, b}
 
+  # Macro.expand follows a chain of calls at the root. A function
+  # application's arguments must still be the caller's original syntax.
+  defmacro classify(expr) do
+    case Macro.expand(expr, __CALLER__) do
+      value when is_integer(value) -> value + 1
+      value when is_atom(value) -> value
+      {:length, _, [{:@, _, _}]} -> :untouched
+      _ -> :other
+    end
+  end
+
   defmacro hygienic(value) do
     quote do
       x = unquote(value)
@@ -32,4 +43,13 @@ defmodule ExpanderCase.MacrosRun do
   end
 
   def f, do: local_twice(3)
+
+  @answer 9
+  @items [1, 2]
+  defmacrop identity(expr), do: expr
+  def expanded do
+    {Lib.classify(@answer), Lib.classify(identity(@answer)), Lib.classify(Lib.const()),
+     Lib.classify(Lib), Lib.classify(__MODULE__), Lib.classify(length(@items))}
+  end
+  def items, do: @items
 end

@@ -47,6 +47,7 @@ pub mod kernel;
 pub mod kernel_macros;
 mod kernel_source;
 pub mod lexical;
+mod macro_expand;
 pub mod macros;
 pub mod maps;
 pub mod meta;
