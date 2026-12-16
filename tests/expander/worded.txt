@@ -96,7 +96,10 @@ expander/rejects/raises/calendar-non-utc.ex
 expander/rejects/raises/calendar-offset.ex
 expander/rejects/raises/calendar-time.ex
 expander/rejects/raises/for-option-not-a-pair.ex
+expander/rejects/raises/get-in-empty.ex
 expander/rejects/raises/module-named-nil.ex
+expander/rejects/raises/pop-in-empty.ex
+expander/rejects/raises/pop-in-field.ex
 expander/rejects/raises/range-zero-step.ex
 expander/rejects/raises/regex-export.ex
 expander/rejects/raises/regex-group.ex

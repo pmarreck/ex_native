@@ -1,3 +1,4 @@
+expander/cases/access-paths.ex Elixir.ExpanderCase.AccessPaths
 expander/cases/attributes.ex Elixir.ExpanderCase.Attributes
 expander/cases/attributes.ex Elixir.ExpanderCase.AttributesCompile
 expander/cases/behaviours.ex Elixir.ExpanderCase.App

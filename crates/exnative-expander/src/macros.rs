@@ -255,7 +255,13 @@ pub(crate) fn run_quoted(
                 (name, reason.as_str()),
                 ("sigil_r" | "sigil_R", "Elixir.Regex.CompileError")
                     | (
-                        "..//" | "sigil_D" | "sigil_T" | "sigil_N" | "sigil_U",
+                        "get_in"
+                            | "pop_in"
+                            | "..//"
+                            | "sigil_D"
+                            | "sigil_T"
+                            | "sigil_N"
+                            | "sigil_U",
                         "Elixir.ArgumentError"
                     )
             ) =>

@@ -1277,3 +1277,13 @@ paths and arbitrary Mix configuration scripts remain outside this
 subset. All 61 modules from the 18 successful Mix builds now match,
 as do all 599 modules from the standalone programs and library.
 The two deliberately failing projects still check scheduler errors.
+
+### Reading and popping paths, 2026-12-16
+
+`get_in/1` emits calls to `Access.get` for bracketed keys. A field
+emits a case with distinct branches for a map with the key, nil and
+a missing key. `pop_in/1` threads the outer access mode through to
+the innermost pop. A missing child can pop a bracketed key, while a
+field retains its nil value. Both macros reject paths with no keys,
+and popping a final field raises `ArgumentError`. All 661 recorded
+module payloads and all 151 rejections now match.

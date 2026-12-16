@@ -344,6 +344,61 @@ defmacro get_and_update_in(path, function) do
   end
 end
 
+# Reading a field short-circuits the rest of the path on nil. Access
+# calls, including consecutive ones, pass the result to the next key.
+defmacro get_in(path) do
+  case unnest(path, []) do
+    {_, []} -> :erlang.error(ArgumentError)
+    {data, keys} -> fetch_path(data, keys)
+  end
+end
+
+defp generated_clause(pattern, body), do: {:->, [generated: true], [[pattern], body]}
+
+defp fetch_path(data, []), do: data
+defp fetch_path(data, [{:access, key} | rest]) do
+  fetch_path(remote(Access, :get, [data, key]), rest)
+end
+
+defp fetch_path(data, [{:field, field} | rest]) do
+  meta = [generated: true]
+  x = {:x, [], Kernel}
+  pattern = {:%{}, meta, [{field, x}]}
+  badkey = {:{}, meta, [:badkey, field, x]}
+  error = {{:., meta, [:erlang, :error]}, meta, [badkey]}
+  found = generated_clause(pattern, fetch_path(x, rest))
+  clauses = [found, generated_clause(nil, nil), generated_clause(x, error)]
+  {:case, meta, [data, [do: clauses]]}
+end
+
+# A popped child can remove its parent key through Access. A map
+# field must survive, so report a nil result and leave it set to nil.
+defmacro pop_in(path) do
+  case unnest(path, []) do
+    {_, []} -> :erlang.error(ArgumentError)
+    {data, keys} -> pop_path(data, keys, {nil, nil})
+  end
+end
+
+defp pop_path(_, [{:field, _}], _), do: :erlang.error(ArgumentError)
+
+defp pop_path(data, [{:access, key}], missing) do
+  meta = [generated: true]
+  h = {:h, meta, Kernel}
+  pop = {{:., meta, [Access, :pop]}, meta, [h, key]}
+  clauses = [generated_clause(nil, missing), generated_clause(h, pop)]
+  {:case, meta, [data, [do: clauses]]}
+end
+
+defp pop_path(data, [{kind, _} = key | rest], _) do
+  x = {:x, [], Kernel}
+  missing = case kind do
+    :access -> :pop
+    :field -> {nil, nil}
+  end
+  call(:get_and_update, key, data, fun(x, pop_path(x, rest, missing)))
+end
+
 # Membership.
 
 # `left in right`: whether `left` is an element of `right`, a list or

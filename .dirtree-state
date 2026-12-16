@@ -975,6 +975,7 @@ annotate=[
 	tests/expander = The macro expander's oracle: recorder and its run over the test programs, the standard library, the fixture Mix projects and the Phoenix acceptance application
 	tests/expander/canonical-controls.exs = Controls showing the oracle's canonical clause order reorders only clauses that run the same in any order
 	tests/expander/cases = Programs exercising each expansion rule, recorded with the oracle and compared
+	tests/expander/cases/access-paths.ex = Case: get_in and pop_in with consecutive and mixed path segments
 	tests/expander/cases/attributes.ex = Case: attributes set, read in functions and guards, set again, @moduledoc and @compile
 	tests/expander/cases/behaviours.ex = Case: declared behaviours and callback metadata with defaults
 	tests/expander/cases/bitstrings.ex = Case: segment types, sizes and units, alignment, nested bitstrings, pinned sizes
