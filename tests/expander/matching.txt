@@ -202,6 +202,7 @@ stdlib/differential.exs Elixir.ExNative.Script.S4B9E5802A480D6805EAAD504E672D8B8
 stdlib/differential.exs exnative_bif
 stdlib/independent_upstream.exs Elixir.ExNative.Script.S2EF5CCB63A21A7A53246C097EA3C5B10E6DBDCEE30541ACD48141CB7777E033C
 stdlib/mix-version/lib/native_version_mix.ex Elixir.NativeVersionMix
+stdlib/native/access_paths.ex Elixir.NativeAccessPaths
 stdlib/native/actor_map_keys.ex Elixir.NativeActorMapKeysContract
 stdlib/native/base.ex Elixir.NativeBaseContract
 stdlib/native/base64.ex Elixir.ErlangBase64Contract

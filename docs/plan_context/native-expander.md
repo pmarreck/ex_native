@@ -1123,3 +1123,12 @@ fixture and the list differential suite now match, for 569 of 576.
 With the independent library loaded, the large integer arithmetic
 and integer differential programs expand. All 25 library modules
 continue to match in isolation. Of 576 recorded modules, 571 match.
+
+### 2026-12-16. Mixed paths
+
+For update_in with both fields and brackets, each field calls
+Map.get_and_update! and each bracket calls Access.get_and_update.
+Only the outer call extracts the updated data. For get_and_update_in
+the callback is used directly at the last key and the result keeps
+both values. The native access paths module now matches, for 572
+of 576 modules.

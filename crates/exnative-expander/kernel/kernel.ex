@@ -294,7 +294,16 @@ defmodule Kernel do
     case kind_of(keys) do
       :field -> nested(:update, data, keys, function)
       :access -> updated(data, keys, fun(x, {nil, {{:., [], [function]}, [], [x]}}))
-      other -> unverified({:update_in, other})
+      :mixed -> updated(data, keys, fun(x, {nil, {{:., [], [function]}, [], [x]}}))
+      :none -> unverified({:update_in, :none})
+    end
+  end
+
+  # Return both the value reported by the callback and the updated data.
+  defmacro get_and_update_in(path, function) do
+    case unnest(path, []) do
+      {_, []} -> unverified({:get_and_update_in, :none})
+      {data, keys} -> nested(:get_and_update, data, keys, function)
     end
   end
 
