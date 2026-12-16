@@ -9,6 +9,8 @@
 //!                    [--write-worded FILE] [--list-unworded]
 //!                    [--warned FILE] [--write-warned FILE]
 //!                    [--elixir-source DIR] [--unbuilt FILE]
+//!                    [--stdlib-source DIR] [--project MIX_DIR]...
+//!                    [--require-source PATH=FILE]...
 //!
 //! For every program the recordings in DIR hold (DIR/programs.txt, and
 //! DIR/programs/NAME.etf for each, NAME its path with `/` as `_`), parses
@@ -67,6 +69,7 @@ mod compare;
 mod difference;
 mod inventory;
 mod modules;
+mod projects;
 mod rejects;
 mod stdlib;
 mod tables;
@@ -106,6 +109,7 @@ struct Args {
     elixir_source: Option<PathBuf>,
     unbuilt: Option<PathBuf>,
     stdlib_source: Option<PathBuf>,
+    projects: Vec<PathBuf>,
     /// The files a source may require (`Code.require_file/2`), each by the
     /// path it resolves, given as `--require-source PATH=FILE`.
     require_sources: Vec<(String, PathBuf)>,
@@ -122,6 +126,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut expander_source, mut uncovered) = (None, None);
     let (mut warned, mut write_warned) = (None, None);
     let (mut elixir_source, mut unbuilt, mut stdlib_source) = (None, None, None);
+    let mut projects = Vec::new();
     let mut require_sources = Vec::new();
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -150,6 +155,7 @@ fn parse_args() -> Result<Args, String> {
             "--elixir-source" => elixir_source = Some(value()?),
             "--unbuilt" => unbuilt = Some(value()?),
             "--stdlib-source" => stdlib_source = Some(value()?),
+            "--project" => projects.push(value()?),
             "--require-source" => {
                 let given = value()?;
                 let given = given.to_str().ok_or("--require-source needs UTF-8")?;
@@ -183,6 +189,7 @@ fn parse_args() -> Result<Args, String> {
         elixir_source,
         unbuilt,
         stdlib_source,
+        projects,
         require_sources,
     })
 }
@@ -252,6 +259,7 @@ fn main() -> ExitCode {
     if let Some(source) = &args.stdlib_source {
         stdlib::compare(&args, source, &mut tally);
     }
+    projects::compare(&args, &mut tally);
     tally.matching.sort();
     tally.failures += lists::check(
         &tally.matching,
@@ -267,9 +275,10 @@ fn main() -> ExitCode {
     }
     let unsupported: usize = tally.unsupported.values().map(Vec::len).sum();
     println!(
-        "expander comparison: {} modules in {} programs: {} match, {unsupported} unsupported, {} failures",
+        "expander comparison: {} modules across {} standalone programs, the library and {} project inputs: {} match, {unsupported} unsupported, {} failures",
         tally.modules,
         programs.len(),
+        args.projects.len(),
         tally.matching.len(),
         tally.failures
     );

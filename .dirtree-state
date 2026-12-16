@@ -457,6 +457,7 @@ annotate=[
 	crates/exnative-expander-tools/src/bin/expander-compare/inventory.rs = Reads the diagnostics pinned Elixir words for its expansion and requires each built in the expander or listed as unbuilt
 	crates/exnative-expander-tools/src/bin/expander-compare/main.rs = Parses, expands and compares each recorded program; enforces the matching list and pinned tables
 	crates/exnative-expander-tools/src/bin/expander-compare/modules.rs = Compares the modules a program or library file expands into with the recorded ones, and their warnings
+	crates/exnative-expander-tools/src/bin/expander-compare/projects.rs = Compare Mix source files to scheduler recordings
 	crates/exnative-expander-tools/src/bin/expander-compare/rejects.rs = Compares the programs Elixir rejects, their errors' positions and exception, and the coverage of the expander's reasons
 	crates/exnative-expander-tools/src/bin/expander-compare/stdlib.rs = ExNative's own standard library against its recorded expansion, every file with a recording
 	crates/exnative-expander-tools/src/bin/expander-compare/tables.rs = Reads elixir_rewrite.erl and erl_internal.erl to check the expander's rewrite and guard tables

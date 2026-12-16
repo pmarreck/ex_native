@@ -32,13 +32,15 @@ pub(crate) fn loader(args: &Args) -> Loader {
 
 /// How the frontend compiles a source.
 #[derive(Clone, Copy)]
-pub enum Kind {
+pub enum Kind<'a> {
     /// A program: its statements wrapped as a script when it has any
     /// (`scripts.rs`), its warnings recorded beside it.
     Program,
     /// A module of ExNative's standard library, compiled as it is, parsed
     /// without its tokens' metadata.
     Library,
+    /// A Mix source with separate project and application paths.
+    Project { file: &'a str, relative: &'a str },
 }
 
 pub fn compare_source(
@@ -46,7 +48,7 @@ pub fn compare_source(
     program: &str,
     source: &str,
     recorded: &[(String, Term)],
-    kind: Kind,
+    kind: Kind<'_>,
     tally: &mut Tally,
 ) {
     // A module the program defines again is recorded once for each
@@ -92,7 +94,7 @@ pub fn compare_source(
     }
     let wrapped = match kind {
         Kind::Program => scripts::split_script_entry(&quoted, program),
-        Kind::Library => Ok((quoted, None)),
+        Kind::Library | Kind::Project { .. } => Ok((quoted, None)),
     };
     let compilation = match wrapped {
         Ok((compilation, _entry)) => compilation,
@@ -105,6 +107,10 @@ pub fn compare_source(
     };
     // Compare the same bootstrap environment used to compile the library.
     let result = match kind {
+        Kind::Project { file, relative } => {
+            args.library
+                .expand_source(&compilation, file, relative, loader(args))
+        }
         Kind::Library => expand_file_with(&compilation, program, loader(args)),
         Kind::Program => args.library.expand(&compilation, program, loader(args)),
     };
@@ -209,7 +215,7 @@ pub fn compare_source(
                 &warnings,
                 &mut tally.warnings,
             ),
-            Kind::Program => {}
+            Kind::Program | Kind::Project { .. } => {}
             // Elixir emitted none: the frontend refuses a library module
             // whose compilation has a diagnostic.
             Kind::Library if !warnings.list.is_empty() || !warnings.missing_require.is_empty() => {

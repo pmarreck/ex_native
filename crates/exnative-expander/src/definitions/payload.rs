@@ -142,7 +142,7 @@ pub(super) fn payload(
             exception.map_or_else(empty, |ex| ex.impls(file)),
         ),
         (Term::atom("module"), Term::atom(module)),
-        (Term::atom("relative_file"), Term::binary(file)),
+        (Term::atom("relative_file"), Term::binary(&e.relative_file)),
         (Term::atom("struct"), defstruct::info(e)),
         (Term::atom("unreachable"), Term::list(unreachable)),
     ]);

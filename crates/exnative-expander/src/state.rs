@@ -168,6 +168,8 @@ pub struct Env {
     /// The module being defined, as its atom's text.
     pub module: Option<String>,
     pub file: String,
+    /// Relative to the Mix application compiling the current source.
+    pub relative_file: String,
     pub line: i64,
     /// The function being defined, as a name and an arity.
     pub function: Option<(String, usize)>,
@@ -262,6 +264,7 @@ impl Env {
         Self {
             module: None,
             file: file.to_owned(),
+            relative_file: file.to_owned(),
             line: 1,
             function: None,
             context: Context::None,

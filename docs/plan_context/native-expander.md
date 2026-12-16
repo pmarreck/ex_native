@@ -1218,3 +1218,22 @@ and two predicates inside and outside guards. The assignments in the
 pinned expansion of `tap` carry line 1404 from its definition. A change
 to that location on a compiler upgrade will change the comparison.
 All 596 recorded modules match.
+
+### Mix projects, 2026-12-16
+
+The comparison now uses the scheduler's non-Phoenix project inputs,
+including the assembled environment-lifecycle fixture. The oracle
+records debug information for the 18 projects that compile. The other
+two, deadlock and raise, exercise scheduler failures and produce no
+modules. For each recorded source the expander reads the same project
+tree and determines its application root by walking up to the nearest
+`mix.exs`. That distinction matters for path dependencies. A helper's
+`file` can be `packages/helper/lib/helper.ex` while its `relative_file`
+is `lib/helper.ex`. Both fields must match.
+
+The first run matches 49 of 61 modules across those projects. Each
+match is required by `tests/expander/matching.txt`. The remaining twelve
+stop at unsupported forms. The project recordings contain compiled
+module payloads. The standalone warning and rejection checks continue
+to use their own compiler traces. The Phoenix project remains outside
+this step.

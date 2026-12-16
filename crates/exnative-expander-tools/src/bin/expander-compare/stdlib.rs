@@ -68,7 +68,7 @@ pub fn compare(args: &Args, source: &Path, tally: &mut Tally) {
 }
 
 /// The `file` of a payload's info, `{:elixir_v1, info, specs}`.
-fn recorded_file(payload: &Term) -> Option<String> {
+pub(super) fn recorded_file(payload: &Term) -> Option<String> {
     let Term::Tuple(parts) = payload else {
         return None;
     };

@@ -51,7 +51,20 @@ impl Library {
     /// Expand a program with the compiled library available to macros
     /// and expressions evaluated in module bodies.
     pub fn expand(&self, forms: &Term, file: &str, loader: Loader) -> Expanded<Expansion> {
+        self.expand_source(forms, file, file, loader)
+    }
+
+    /// A dependency file has a project path and a path relative to
+    /// the application whose Mix compiler handles it.
+    pub fn expand_source(
+        &self,
+        forms: &Term,
+        file: &str,
+        relative_file: &str,
+        loader: Loader,
+    ) -> Expanded<Expansion> {
         let mut top = Env::new(file);
+        relative_file.clone_into(&mut top.relative_file);
         top.loader = Some(loader);
         top.library = self.clone();
         expand_in(forms, top)

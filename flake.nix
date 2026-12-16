@@ -8810,7 +8810,11 @@
           echo "expander comparison: crates/exnative-expander/src/modules_table.rs is not what tests/expander/modules.exs prints" >&2
           exit 1
         fi
+        ${schedulerProjects}
+        projectArgs=()
+        for project in "''${projects[@]}"; do projectArgs+=( --project "$project" ); done
         expander-compare --recordings ${expanderRecordings} --tests ${expanderPrograms} \
+          "''${projectArgs[@]}" \
           --matching ${./tests/expander/matching.txt} --kernel-info kernel-info.txt \
           --rewrite-source ${elixir.src}/lib/elixir/src/elixir_rewrite.erl \
           --erl-internal ${beam.erlang.src}/lib/stdlib/src/erl_internal.erl \
