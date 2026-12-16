@@ -531,3 +531,17 @@ consumer, stage 2 of [singleton atom types](singleton-atoms.md), on which
 the EXN-CONFIG-MODULE diagnostic builds, takes that dependency, so that
 until then a parser change does not rebuild the compiler (assumed
 2026-12-08 05:30 EST; easy to reverse).
+
+## Parser mutations, 2026-12-16
+
+Character seeds 1441 through 1560 and line seeds 681 through 740 each
+produced 4,006 mutated files from the tests and Phoenix corpora. All
+three option sets matched Elixir across 2,163,240 comparisons, including
+the complete error terms in 612,465 rejections. Warnings matched too.
+The next seeds are 1561 for characters and 741 for lines.
+
+The regular `parserMutations` check keeps its fixed seeds 1 through 10
+for both kinds of mutation. For each seed and option set, the oracle
+writes the list of files it rejects. The check passes that list to
+`parser-compare --worded` so every rejection must have Elixir's
+metadata, message and token. The list changes with the corpus.

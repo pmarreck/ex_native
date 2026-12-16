@@ -8442,13 +8442,17 @@
       # The parser on every mutated file, in each option set: a tree other
       # than Elixir's, a tree where Elixir reports an error, or a file Elixir
       # parses that the parser reports as unsupported fails, and so do
-      # warnings other than Elixir's.
+      # warnings other than Elixir's. For each option set, require the
+      # entire error term for every file the oracle rejects.
       parserMutations = pkgs.runCommand "exnative-parser-mutations" {
         nativeBuildInputs = [ parserSyntax ];
       } ''
         for kind in lines chars; do for seed in 1 2 3 4 5 6 7 8 9 10; do run=$kind$seed
           for set in tokens columns plain; do
+            errors=${parserMutationOracle}/$run/oracle/$set.errors
+            test -s "$errors"
             parser-compare --frames ${parserMutationOracle}/$run/oracle/$set.frames \
+              --worded "$errors" \
               --warnings ${parserMutationOracle}/$run/oracle/$set.warnings \
               --set "$set" --require-accepted mutated=${parserMutationOracle}/$run/src \
               | sed "s/^/$run $set: /" | tee -a "$out"
