@@ -121,10 +121,13 @@ pub(crate) fn expand_dot_call(
     }
     match list(dot_args) {
         Some([left, Term::Atom(right)]) if matches!(left, Term::Tuple(_) | Term::Atom(_)) => {
-            if triple(left).is_some_and(|(name, _, kind)| {
-                atom(name) == Some("__ENV__") && atom(kind).is_some()
-            }) {
-                return unsupported("__ENV__");
+            if let Some((name, env_meta, kind)) = triple(left)
+                && atom(name) == Some("__ENV__")
+                && atom(kind).is_some()
+                && args.is_empty()
+                && meta::is_true(meta, "no_parens")
+            {
+                return Ok((crate::environment::field(right, env_meta, &s, &e)?, s, e));
             }
             let sl = s.clone().prepare_write(&e);
             let (left, sl, el) = expand(left, sl, e)?;

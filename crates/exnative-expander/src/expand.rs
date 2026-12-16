@@ -150,7 +150,8 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             s,
             e,
         )),
-        ("__CALLER__" | "__ENV__", None) if context => unsupported(name.to_owned()),
+        ("__ENV__", None) if context => Ok((crate::environment::quoted(meta, &s, &e)?, s, e)),
+        ("__CALLER__", None) if context => unsupported(name.to_owned()),
         ("__cursor__", Some(_)) => file_error(
             meta,
             worded(

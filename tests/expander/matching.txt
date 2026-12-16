@@ -21,6 +21,8 @@ expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.Host
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.None
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.Pair
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.User
+expander/cases/environment.ex Elixir.ExpanderCase.Environment
+expander/cases/environment.ex Elixir.ExpanderCase.OtherEnvironment
 expander/cases/exception.ex Elixir.ExpanderCase.FixedError
 expander/cases/exception.ex Elixir.ExpanderCase.LabelError
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
@@ -199,6 +201,7 @@ stdlib/calls/version.exs Elixir.StdlibCalls.Version
 stdlib/calls/version/invalid_requirement_error.exs Elixir.StdlibCalls.Version.InvalidRequirementError
 stdlib/calls/version/invalid_version_error.exs Elixir.StdlibCalls.Version.InvalidVersionError
 stdlib/differential.exs Elixir.ExNative.Script.S4B9E5802A480D6805EAAD504E672D8B83189CDD86724931F36B78E1D22A89CDA
+stdlib/differential.exs Elixir.StdlibDifferential
 stdlib/differential.exs exnative_bif
 stdlib/independent_upstream.exs Elixir.ExNative.Script.S2EF5CCB63A21A7A53246C097EA3C5B10E6DBDCEE30541ACD48141CB7777E033C
 stdlib/mix-version/lib/native_version_mix.ex Elixir.NativeVersionMix

@@ -1144,3 +1144,15 @@ variable. Diagnostics during expansion and bindings requiring hash
 order remain unsupported. Runtime evaluation still fails the closed
 world check in decision 0011. The recorded runtime code fixture now
 expands and 573 of 576 modules match.
+
+### 2026-12-16. The lexical environment
+
+An expression can now read __ENV__ or one of its fields. The set of
+fields comes from the pinned Macro.Env struct. The comparison covers
+an alias, a selective import, requires, function, line, file and the
+variable versions visible before a surrounding assignment completes.
+Files containing only modules compile each in a fresh context. When
+top-level statements precede them, module names accumulate newest
+first. A hygienic counter for a variable in the environment still
+stops expansion. Two new modules and the standard library differential
+driver match, for 576 of 578.

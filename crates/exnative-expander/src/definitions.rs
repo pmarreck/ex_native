@@ -270,9 +270,12 @@ fn top_level(
                     implementation: None,
                 }
             };
-            // On either path the module joins the modules the file defined
-            // so far, the environment's `context_modules`.
-            top.context_modules.push(declaration.module.clone());
+            // With only modules each compiles in its own top-level
+            // environment. Otherwise the newest declaration comes first.
+            if fast {
+                top.context_modules.clear();
+            }
+            top.context_modules.insert(0, declaration.module.clone());
             let mut e = top.clone();
             e.line = meta::line(meta);
             e.counter = Rc::new(Cell::new(0));

@@ -340,7 +340,7 @@ and the modules it calls, and OTP's `erl_internal.erl`
 Its files in `crates/exnative-expander/src/` are under the same license and
 keep each upstream file's notices, except `at_macro.rs`, `defaults.rs`,
 `definitions/exception.rs`, `definitions/protocol.rs`, `definitions/specs.rs`,
-`defstruct.rs`, `enforce_keys.rs`, `kernel.rs`, `kernel_macros.rs`,
+`defstruct.rs`, `enforce_keys.rs`, `environment.rs`, `kernel.rs`, `kernel_macros.rs`,
 `kernel_source.rs`, `library.rs`, `macro_expand.rs`, `meta.rs`, `modules_table.rs`, `regex.rs`,
 `require_file.rs`,
 `scripts.rs`, `sha256.rs`, `structs_table.rs` and the tests in

@@ -39,6 +39,7 @@ mod defstruct;
 pub mod directives;
 pub mod dispatch;
 mod enforce_keys;
+mod environment;
 pub mod expand;
 pub mod functions;
 pub mod guards;
