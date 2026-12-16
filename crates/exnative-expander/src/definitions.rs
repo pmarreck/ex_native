@@ -15,6 +15,7 @@
 mod body;
 mod exception;
 mod fragments;
+mod guards;
 mod payload;
 mod protocol;
 mod specs;

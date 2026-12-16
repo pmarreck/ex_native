@@ -28,6 +28,7 @@ expander/rejects/for_generator_start/filter-first.ex
 expander/rejects/for_invalid_uniq/integer.ex
 expander/rejects/for_with_reduce_bad_block/plain-body.ex
 expander/rejects/for_without_reduce_bad_block/clauses.ex
+expander/rejects/function_head/guard.ex
 expander/rejects/function_head/no-clauses.ex
 expander/rejects/function_head/tainted.ex
 expander/rejects/import/ambiguous.ex
@@ -50,6 +51,7 @@ expander/rejects/invalid_expr_in_guard/anonymous-call.ex
 expander/rejects/invalid_expr_in_guard/match.ex
 expander/rejects/invalid_function_head/guard.ex
 expander/rejects/invalid_function_head/pattern.ex
+expander/rejects/invalid_guard/guard-definition.ex
 expander/rejects/invalid_guard/remote-call.ex
 expander/rejects/invalid_guard/required-function.ex
 expander/rejects/invalid_guard/unrequired-macro.ex
@@ -97,6 +99,8 @@ expander/rejects/raises/calendar-offset.ex
 expander/rejects/raises/calendar-time.ex
 expander/rejects/raises/for-option-not-a-pair.ex
 expander/rejects/raises/get-in-empty.ex
+expander/rejects/raises/guard-multiple.ex
+expander/rejects/raises/guard-pattern.ex
 expander/rejects/raises/module-named-nil.ex
 expander/rejects/raises/pop-in-empty.ex
 expander/rejects/raises/pop-in-field.ex

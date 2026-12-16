@@ -1296,3 +1296,20 @@ In a guard the expansion uses only guard operations. The exception
 predicates check for the additional `__exception__` key. The oracle
 checks both forms with literal and variable names, including the
 generated metadata on the nested cases. All 662 modules match.
+
+### Guard definitions, 2026-12-16
+
+`defguard` and `defguardp` produce ordinary macros. The expander
+checks the test in guard context, assigning versions from right to
+left. It then defines the macro with the original argument order.
+Inside a guard it substitutes the arguments directly. Outside a guard
+it binds each used argument once, in declaration order, before testing
+the resulting values. The temporary bindings for checking the guard
+carry generated metadata so that only the source declaration warns
+about unused parameters.
+
+The comparison includes `tests/m3/guards.ex`, the public and private
+macros in `tests/expander/cases/guard-macros.ex`, a call with a side
+effect, and four invalid definitions. All 664 module payloads and 155
+rejections match. Default argument values and repeated parameter names
+in guard definitions are still unsupported.

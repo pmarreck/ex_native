@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use exnative_eval::value::get;
 use exnative_eval::{Evaluated, Host, Value, order::exactly_equal};
 use exnative_syntax::term::Term;
 
@@ -30,6 +31,14 @@ pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
 
 impl Host for Expansion {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        if (module, function) == ("Elixir.Macro.Env", "in_guard?")
+            && let [Value::Map(env)] = args
+            && let Some(context) = get(env, &Value::atom("context"))
+        {
+            return Some(Ok(Value::boolean(
+                matches!(context, Value::Atom(name) if name == "guard"),
+            )));
+        }
         if (module, function) == ("Elixir.Code", "eval_string")
             && let [Value::Binary(source)] = args
         {

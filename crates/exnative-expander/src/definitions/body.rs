@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::payload::{entries, payload};
-use super::{Implementation, exception, fragments, specs};
+use super::{Implementation, exception, fragments, guards, specs};
 use crate::at_macro::{self, At};
 use crate::attributes::{self, Attributes};
 use crate::dispatch::{self, Import};
@@ -114,6 +114,14 @@ pub(super) fn compile(
                 let (_, next_s, next_e) =
                     directives::expand_directive(name, form_meta, args, s, e)?;
                 (s, e) = (next_s, next_e);
+            }
+            Some((Term::Atom(name), _, args))
+                if matches!(name.as_str(), "defguard" | "defguardp") =>
+            {
+                let captured = kernel_macros::capture_definition(name, args, &e);
+                // The guard declaration also marks the macro's documentation.
+                e.counter.set(e.counter.get() + 1);
+                steps.push(Step::Guard(form, Box::new(captured)));
             }
             Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
                 let def_env = Box::new(kernel_macros::capture_definition(name, args, &e));
@@ -241,6 +249,10 @@ pub(super) fn compile(
                 }
                 *e.defined.borrow_mut() = entries(&definitions.stored);
             }
+            Step::Guard(form, env) => {
+                guards::store(form, &env, &mut definitions)?;
+                *env.defined.borrow_mut() = entries(&definitions.stored);
+            }
             Step::Define(form, def_env) => {
                 store(form, &def_env, &mut definitions)?;
             }
@@ -288,6 +300,7 @@ enum Step<'a> {
         line: i64,
     },
     Define(&'a Term, Box<Env>),
+    Guard(&'a Term, Box<Env>),
     Generated(Term, Box<Env>),
     /// Expanded fields and, for defexception, the macro invocation counter.
     Struct {

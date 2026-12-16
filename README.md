@@ -358,7 +358,7 @@ and the modules it calls, and OTP's `erl_internal.erl`
 ([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md#the-expander)).
 Its files in `crates/exnative-expander/src/` are under the same license and
 keep each upstream file's notices, except `at_macro.rs`, `attributes/module.rs`, `defaults.rs`,
-`calendar.rs`, `definitions/exception.rs`, `definitions/fragments.rs`,
+`calendar.rs`, `definitions/exception.rs`, `definitions/fragments.rs`, `definitions/guards.rs`,
 `definitions/protocol.rs`, `definitions/specs.rs`,
 `defstruct.rs`, `enforce_keys.rs`, `environment.rs`, `kernel.rs`, `kernel_macros.rs`,
 `kernel_source.rs`, `library.rs`, `macro_expand.rs`, `meta.rs`, `modules_table.rs`, `project.rs`, `regex.rs`,
@@ -368,6 +368,7 @@ keep each upstream file's notices, except `at_macro.rs`, `attributes/module.rs`,
 ExNative's own too, written from their documentation and Elixir's
 behavior: `kernel_macros.rs` holds `defmodule`, `def` and `defp`,
 `at_macro.rs` holds `@`, `defaults.rs` default arguments,
+`definitions/guards.rs` `defguard` and `defguardp`,
 `defstruct.rs` `defstruct` and `enforce_keys.rs` `@enforce_keys`, and
 the others written so far are Elixir
 source in `crates/exnative-expander/kernel/{kernel,predicates,sigils}.ex`, which
