@@ -975,3 +975,19 @@ the fields required, `__struct__`'s Kernel context left out, its
 function's version or its argument's metadata changed, and the
 payload's fields reversed fail the check, and the case's clauses split
 by `defstruct` warned of when its definitions were stored as the last.
+
+`@enforce_keys` followed (`enforce_keys.rs`, ExNative's own, written
+from Elixir's documentation and what the oracle records). `defstruct`
+reads the attribute, a list of keys or one key alone, which uses it,
+and marks each key required in the payload's `struct`; its
+`__struct__/1` takes each given key off the required ones, in the
+order the attribute gives them, as it puts the pairs, then raises an
+`ArgumentError` naming the keys left, generated as Elixir's is. A
+struct the file defines, built without a key it requires, is rejected
+as Elixir rejects it; a key that is not an atom, not a field or given
+twice still stops the expander, as Elixir raises for it. 524 of the
+565 recorded modules match. Unit tests catch lost requirements, reordered keys and a single
+atom ignored as a key. They also catch a supplied key left in the
+list of missing keys. The comparison catches a spurious unused
+attribute warning, incorrect line or version metadata, and a
+generated body that omits the check.

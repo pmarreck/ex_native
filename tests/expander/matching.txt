@@ -16,6 +16,11 @@ expander/cases/directives.ex Elixir.ExpanderDirectives
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Inner
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Other
 expander/cases/elixir-modules.ex Elixir.ExpanderElixirModules
+expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.After
+expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.Host
+expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.None
+expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.Pair
+expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.User
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
 expander/cases/imports.ex Elixir.ExpanderImports
 expander/cases/imports.ex Elixir.ExpanderImportsExcept
@@ -381,10 +386,13 @@ stdlib/prerequisites/datetime_utc_now.ex Elixir.NativeUtcNowIncompatibleCalendar
 stdlib/prerequisites/datetime_utc_now.ex Elixir.NativeUtcNowOffsetCalendar
 stdlib/prerequisites/dynamic_file_modes.ex Elixir.NativeDynamicFileModes
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeCustomConstructor
+stdlib/prerequisites/dynamic_struct.ex Elixir.NativeDynamicStructContract
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeMissingTag
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeNonAtomTag
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeNonMap
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeOptionalEntry
+stdlib/prerequisites/dynamic_struct.ex Elixir.NativeOrderedKeys
+stdlib/prerequisites/dynamic_struct.ex Elixir.NativeRequiredEntry
 stdlib/prerequisites/dynamic_struct.ex Elixir.NativeWrongTag
 stdlib/prerequisites/erlang_atom_error.ex Elixir.NativeErlangAtomErrorContract
 stdlib/prerequisites/erlang_binary_to_list.ex Elixir.NativeErlangBinaryToListContract

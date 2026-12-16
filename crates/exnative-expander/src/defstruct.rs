@@ -7,17 +7,19 @@
 //! defines `__struct__/0`, the struct of the defaults, and `__struct__/1`,
 //! which puts each given pair in it, both in Kernel's context at the
 //! call's line, and its payload's `struct` lists each field, its default
-//! and whether it is required, in the order given. A struct built later
-//! in the module, or in a module the file defines after it, takes its
-//! defaults from there (`structs.rs`).
+//! and whether it is required, in the order given. Keys `@enforce_keys`
+//! names are required, and `__struct__/1` checks them
+//! (`enforce_keys.rs`). A struct built later in the module, or in a
+//! module the file defines after it, takes its defaults and required keys
+//! from there (`structs.rs`).
 //!
-//! Required keys (`@enforce_keys`), whose `__struct__/1` checks them, and
-//! fields Elixir rejects stop the expander.
+//! Fields Elixir rejects stop the expander.
 
 use exnative_eval::Stop;
 use exnative_syntax::term::Term;
 
 use crate::attributes;
+use crate::enforce_keys;
 use crate::functions::{Definition, Definitions};
 use crate::meta::{self, list};
 use crate::state::Env;
@@ -52,7 +54,8 @@ pub(crate) fn define(
     let Some(value) = value.to_term() else {
         return unsupported("a struct field whose default holds a function");
     };
-    let fields = parse(&value)?;
+    let mut fields = parse(&value)?;
+    let required = enforce_keys::require(e, &mut fields)?;
     if fields.len() >= 32 {
         // A map of more than 32 keys is in its hash's order.
         return unsupported("a struct of more than 31 fields");
@@ -89,7 +92,11 @@ pub(crate) fn define(
         Term::keywords(vec![("version", Term::int(0))]),
         Term::atom("Elixir.Kernel.Utils"),
     );
-    let body = put_each(defaults);
+    let body = if required.is_empty() {
+        put_each(defaults)
+    } else {
+        enforce_keys::checked_body(module, defaults, &required)
+    };
     defined.insert((name(), 1), definition(clause(vec![kv], body)));
     *e.struct_fields.borrow_mut() = Some(fields);
     Ok(())

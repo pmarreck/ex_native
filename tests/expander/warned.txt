@@ -2,6 +2,7 @@ expander/cases/captures.ex
 expander/cases/comprehensions.ex
 expander/cases/directives.ex
 expander/cases/elixir-modules.ex
+expander/cases/enforce-keys.ex
 expander/cases/imports.ex
 expander/cases/macros-run-more.ex
 expander/cases/maps.ex

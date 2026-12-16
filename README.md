@@ -339,13 +339,15 @@ and the modules it calls, and OTP's `erl_internal.erl`
 ([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md#the-expander)).
 Its files in `crates/exnative-expander/src/` are under the same license and
 keep each upstream file's notices, except `at_macro.rs`, `defaults.rs`,
-`defstruct.rs`, `kernel.rs`, `kernel_macros.rs`, `kernel_source.rs`,
-`meta.rs`, `modules_table.rs`, `scripts.rs`, `sha256.rs`,
-`structs_table.rs` and the tests in `attributes/tests.rs`, which are
-ExNative's own. Kernel's macros are ExNative's own too, written from their
-documentation and Elixir's behavior: `kernel_macros.rs` holds `defmodule`,
-`def` and `defp`, `at_macro.rs` holds `@`, `defaults.rs` default arguments
-and `defstruct.rs` `defstruct`, and the others written so far are Elixir
+`defstruct.rs`, `enforce_keys.rs`, `kernel.rs`, `kernel_macros.rs`,
+`kernel_source.rs`, `meta.rs`, `modules_table.rs`, `scripts.rs`,
+`sha256.rs`, `structs_table.rs` and the tests in
+`attributes/tests.rs`, which are ExNative's own. Kernel's macros are
+ExNative's own too, written from their documentation and Elixir's
+behavior: `kernel_macros.rs` holds `defmodule`, `def` and `defp`,
+`at_macro.rs` holds `@`, `defaults.rs` default arguments,
+`defstruct.rs` `defstruct` and `enforce_keys.rs` `@enforce_keys`, and
+the others written so far are Elixir
 source in `crates/exnative-expander/kernel/kernel.ex`, which
 `kernel_source.rs` loads for the evaluator to run.
 The frontend's project scheduler, `frontend/parallel_compiler.exs` and the
