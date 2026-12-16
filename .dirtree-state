@@ -996,6 +996,7 @@ annotate=[
 	tests/expander/cases/top-level-alias.ex = Case: a top-level alias reaching the modules after it, their bodies and the names defmodule gives
 	tests/expander/cases/top-level-import.ex = Case: a top-level import reaching the module after it
 	tests/expander/cases/try.ex = Case: rescue and catch forms, else, after, __STACKTRACE__, scoping, rescuing function bodies
+	tests/expander/cases/unquoted-name.ex = Case: functions named by unquote of an atom, one with a guard, called locally and remotely
 	tests/expander/cases/warnings-blocks.ex = Case: literals and a variable whose value a block drops, 0.0 in a pattern, ungrouped clauses and a late head
 	tests/expander/cases/warnings-deprecated.ex = Case: reserved aliases, parentheses on a capture and a bitstring type, and imports listing a function twice or one not exported
 	tests/expander/cases/warnings-guards.ex = Case: a list's length compared with 0 by == and by > in case and fn clause heads, and the guards not warned of

@@ -64,6 +64,7 @@ expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested.Child
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevelUser
 expander/cases/top-level-import.ex Elixir.ExpanderTopLevelImport
 expander/cases/try.ex Elixir.ExpanderCase.Try
+expander/cases/unquoted-name.ex Elixir.ExpanderCase.UnquotedName
 expander/cases/warnings-blocks.ex Elixir.ExpanderCase.WarningsBlocks
 expander/cases/warnings-deprecated.ex Elixir.ExpanderCase.WarningsDeprecated
 expander/cases/warnings-guards.ex Elixir.ExpanderCase.WarningsGuards
@@ -93,6 +94,7 @@ frontend/stdlib/erlang/lists.ex Elixir.ExNative.Std.Erlang.Lists
 frontend/stdlib/erlang/orddict.ex Elixir.ExNative.Std.Erlang.Orddict
 frontend/stdlib/erlang/ordsets.ex Elixir.ExNative.Std.Erlang.Ordsets
 frontend/stdlib/erlang/proplists.ex Elixir.ExNative.Std.Erlang.Proplists
+frontend/stdlib/erlang/queue.ex Elixir.ExNative.Std.Erlang.Queue
 frontend/stdlib/erlang/timer.ex Elixir.ExNative.Std.Erlang.Timer
 frontend/stdlib/integer.ex Elixir.ExNative.Std.Integer
 frontend/stdlib/keyword.ex Elixir.ExNative.Std.Keyword

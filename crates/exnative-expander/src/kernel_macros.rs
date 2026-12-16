@@ -19,13 +19,19 @@
 //!   and whose result is code expanded in the caller's place.
 //! - Outside `quote`, `unquote/1` in a definition is an unquote fragment:
 //!   the module body computes the definition's name, arguments or body
-//!   when it runs. The expander does not run module bodies yet.
+//!   when it runs. A name unquoted from an atom, as
+//!   `def unquote(:in)(value, queue)` gives a name the parser would not
+//!   take, defines the function as the head of that name does; the
+//!   expander stops on other fragments, since it does not run module
+//!   bodies yet.
+
+use std::borrow::Cow;
 
 use exnative_syntax::term::Term;
 
 use crate::functions::describe;
 use crate::lexical;
-use crate::meta::{self, list, triple};
+use crate::meta::{self, atom, list, triple};
 use crate::state::Env;
 use crate::{Expanded, unsupported};
 
@@ -74,7 +80,7 @@ pub(crate) struct FunctionClause<'a> {
     /// `def` or `defp`.
     pub(crate) kind: &'static str,
     /// The function's name and arguments, with any guard.
-    pub(crate) head: &'a Term,
+    pub(crate) head: Cow<'a, Term>,
     /// The keyword list after the head, or nothing for a function head.
     pub(crate) body: Option<&'a Term>,
     /// The environment the call captured, at the call's line.
@@ -96,7 +102,11 @@ pub(crate) fn function_clause<'a>(form: &'a Term, captured: &Env) -> Expanded<Fu
         Some([head, body]) => (head, Some(body)),
         _ => return not_a_definition(),
     };
-    if has_fragment(head) || body.is_some_and(has_fragment) {
+    let head = match unquoted_name(head) {
+        Some(named) => Cow::Owned(named),
+        None => Cow::Borrowed(head),
+    };
+    if has_fragment(&head) || body.is_some_and(has_fragment) {
         return unsupported("unquote in a definition");
     }
     let mut env = captured.clone();
@@ -107,6 +117,31 @@ pub(crate) fn function_clause<'a>(form: &'a Term, captured: &Env) -> Expanded<Fu
         body,
         env,
     })
+}
+
+/// A head named `unquote(name)` of an atom, before any guard, as that
+/// atom's call: the head the definition is stored under.
+fn unquoted_name(head: &Term) -> Option<Term> {
+    let (name, meta, args) = triple(head)?;
+    if atom(name) == Some("when") {
+        let [call, guard] = list(args)? else {
+            return None;
+        };
+        let call = unquoted_name(call)?;
+        return Some(Term::call(
+            Term::atom("when"),
+            meta.clone(),
+            Term::list(vec![call, guard.clone()]),
+        ));
+    }
+    let (unquote, _, inner) = triple(name)?;
+    if atom(unquote) != Some("unquote") {
+        return None;
+    }
+    let [Term::Atom(function)] = list(inner)? else {
+        return None;
+    };
+    Some(Term::call(Term::atom(function), meta.clone(), args.clone()))
 }
 
 /// Whether `term` holds an unquote fragment: a call of `unquote` or
@@ -182,7 +217,7 @@ mod tests {
             let form = call(name, 3, vec![head.clone(), body.clone()]);
             let clause = function_clause(&form, &env()).ok().unwrap();
             assert_eq!(clause.kind, name);
-            assert_eq!(clause.head, &head);
+            assert_eq!(*clause.head, head);
             assert_eq!(clause.body, Some(&body));
             assert_eq!(clause.env.line, 3);
         }
@@ -246,6 +281,24 @@ mod tests {
                 declined(function_clause(&form, &env())),
                 "unquote in a definition"
             );
+        }
+    }
+
+    #[test]
+    fn a_name_unquoted_from_an_atom_names_the_function() {
+        let name = call("unquote", 2, vec![Term::atom("in")]);
+        let head = Term::call(name, Term::list(vec![]), Term::list(vec![var("x")]));
+        let guarded = call("when", 2, vec![head.clone(), Term::atom("true")]);
+        let plain = Term::call(
+            Term::atom("in"),
+            Term::list(vec![]),
+            Term::list(vec![var("x")]),
+        );
+        let plain_guarded = call("when", 2, vec![plain.clone(), Term::atom("true")]);
+        for (given, stored) in [(head, plain), (guarded, plain_guarded)] {
+            let form = call("def", 2, vec![given, do_body(var("x"))]);
+            let clause = function_clause(&form, &env()).ok().unwrap();
+            assert_eq!(*clause.head, stored);
         }
     }
 

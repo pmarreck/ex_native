@@ -944,11 +944,21 @@ documentation and the behavior the oracle records. A `def` or `defp`
 call is a dispatch of Kernel's macro, which counts on the module's
 counter and captures the environment; the clause it defines is stored
 when the module body runs, at the call's line. Outside `quote`, an
-`unquote` in a definition is a fragment, which the expander declines
-until it runs module bodies. Off Elixir's fast path, `defmodule`
+`unquote` in a definition is a fragment. The expander can resolve a
+literal atom in place of the function name, as in
+`def unquote(:in)(value, queue)`. It keeps the arguments, any guard
+and the head's metadata. Other fragments still need evaluation of
+the module body. Off Elixir's fast path, `defmodule`
 dispatches through Kernel's import and gives the module its alias's
 metadata. `kernel.ex` left the notices of `definitions.rs` and
 `functions.rs`, and the expander's results did not change.
+
+Resolving literal names lets `ExNative.Std.Erlang.Queue` expand.
+Together with `tests/expander/cases/unquoted-name.ex`, which exercises
+plain and guarded definitions, that brings the comparison to 543 of
+571 recorded modules, including 23 of the 25 library modules.
+The unit test fails if the expander skips guarded heads or stores
+the definition under `unquote` instead of the literal atom.
 
 Default arguments, `arg \\ default`, are ExNative's own too
 (`defaults.rs`, 2026-12-15), written from their documentation and the

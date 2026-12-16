@@ -486,7 +486,7 @@ fn compile(
             Step::Define(form, def_env) => {
                 let clause = kernel_macros::function_clause(form, &def_env)?;
                 let (kind, head, body) = (clause.kind, clause.head, clause.body);
-                functions::store_definition(kind, head, body, &clause.env, &mut definitions)?;
+                functions::store_definition(kind, &head, body, &clause.env, &mut definitions)?;
                 *e.defined.borrow_mut() = entries(&definitions.stored);
             }
         }
