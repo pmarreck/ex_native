@@ -57,6 +57,13 @@ expander/cases/module-body.ex Elixir.ExpanderCase.ModuleBody
 expander/cases/module-body.ex Elixir.ExpanderCase.Registered
 expander/cases/module-body.ex Elixir.String.Chars.ExpanderCase.BodyError
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
+expander/cases/protocol-targets.ex Elixir.ExpanderCase.After
+expander/cases/protocol-targets.ex Elixir.ExpanderCase.Blue
+expander/cases/protocol-targets.ex Elixir.ExpanderCase.Red
+expander/cases/protocol-targets.ex Elixir.Inspect.ExpanderCase.Blue
+expander/cases/protocol-targets.ex Elixir.List.Chars.ExpanderCase.Red
+expander/cases/protocol-targets.ex Elixir.String.Chars.ExpanderCase.Blue
+expander/cases/protocol-targets.ex Elixir.String.Chars.ExpanderCase.Red
 expander/cases/protocol.ex Elixir.Impl.Subject
 expander/cases/protocol.ex Elixir.String.Chars.Impl.Subject
 expander/cases/quote.ex Elixir.ExpanderCase.Quote

@@ -1197,3 +1197,13 @@ library macro, a captured function and suppression. All 583 modules in
 401 recorded programs now match, as do the 148 rejections. These
 numbers describe the recorded corpus. They leave upstream library
 and project coverage to measure.
+
+### Protocol targets, 2026-12-16
+
+A `defimpl` can name a list of targets. Resolve each alias and store a
+separate implementation with its own `@for`, `__MODULE__` and reflection
+functions. These generated modules do not extend the lexical list in
+`__ENV__.context_modules`. A following module still sees only the
+surrounding module declarations. The protocol fixture checks that
+distinction inside and after a pair of implementations, and covers
+`List.Chars` and `Inspect`. All 595 recorded modules match.

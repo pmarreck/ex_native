@@ -243,8 +243,8 @@ fn top_level(
             }
         }
         "defmodule" | "defimpl" => {
-            let declaration = if name == "defimpl" {
-                protocol::declaration(meta, args, top)?
+            let declarations = if name == "defimpl" {
+                protocol::declarations(meta, args, top)?
             } else {
                 let [alias, options] = args else {
                     return unsupported("a defmodule without an alias and a do block");
@@ -257,25 +257,31 @@ fn top_level(
                 } else {
                     kernel_macros::defmodule(alias, top)
                 };
-                Declaration {
+                vec![Declaration {
                     meta,
                     module,
                     body: body.clone(),
                     implementation: None,
-                }
+                }]
             };
             // With only modules each compiles in its own top-level
             // environment. Otherwise the newest declaration comes first.
             if fast {
                 top.context_modules.clear();
             }
-            top.context_modules.insert(0, declaration.module.clone());
-            let mut e = top.clone();
-            e.line = meta::line(meta);
-            e.counter = Rc::new(Cell::new(0));
-            e.errors = Rc::new(RefCell::new(Vec::new()));
-            e.imported = Rc::new(RefCell::new(BTreeMap::new()));
-            pending.push(Pending::Module(declaration, e));
+            for declaration in declarations {
+                // Protocol implementations are created when the body runs.
+                // Only defmodule adds a name to the lexical context.
+                if declaration.implementation.is_none() {
+                    top.context_modules.insert(0, declaration.module.clone());
+                }
+                let mut e = top.clone();
+                e.line = meta::line(meta);
+                e.counter = Rc::new(Cell::new(0));
+                e.errors = Rc::new(RefCell::new(Vec::new()));
+                e.imported = Rc::new(RefCell::new(BTreeMap::new()));
+                pending.push(Pending::Module(declaration, e));
+            }
             Ok(None)
         }
         _ => unsupported(format!("a top-level {name}")),

@@ -15,9 +15,9 @@ pub(super) struct Implementation {
     target: Term,
 }
 
-/// A single implementation with an explicit target. The module takes
+/// One implementation per explicit target. Each module takes
 /// the line of the macro call, without the column of either alias.
-pub(super) fn declaration(meta: &Term, args: &[Term], e: &Env) -> Expanded<Declaration> {
+pub(super) fn declarations(meta: &Term, args: &[Term], e: &Env) -> Expanded<Vec<Declaration>> {
     let [protocol, options, block] = args else {
         return unsupported("defimpl without an explicit target and block");
     };
@@ -35,20 +35,31 @@ pub(super) fn declaration(meta: &Term, args: &[Term], e: &Env) -> Expanded<Decla
     let name = module_name(protocol, e)?;
     if !matches!(
         name.as_str(),
-        "Elixir.String.Chars" | "Elixir.Collectable" | "Elixir.Enumerable"
+        "Elixir.String.Chars"
+            | "Elixir.List.Chars"
+            | "Elixir.Inspect"
+            | "Elixir.Collectable"
+            | "Elixir.Enumerable"
     ) {
         return unsupported(format!("defimpl for protocol {name}"));
     }
-    let target = Term::atom(&module_name(target, e)?);
-    let protocol = Term::atom(&name);
-    let module = dispatch::concat(&[protocol.clone(), target.clone()])?;
     lexical::kernel_macro("defimpl", 3, e);
-    Ok(Declaration {
-        meta: Term::keywords(vec![("line", Term::int(meta::line(meta)))]),
-        module,
-        body: linify(body, meta::line(meta)),
-        implementation: Some(Implementation { protocol, target }),
-    })
+    let targets = list(target).unwrap_or_else(|| std::slice::from_ref(target));
+    let body = linify(body, meta::line(meta));
+    targets
+        .iter()
+        .map(|target| {
+            let target = Term::atom(&module_name(target, e)?);
+            let protocol = Term::atom(&name);
+            let module = dispatch::concat(&[protocol.clone(), target.clone()])?;
+            Ok(Declaration {
+                meta: Term::keywords(vec![("line", Term::int(meta::line(meta)))]),
+                module,
+                body: body.clone(),
+                implementation: Some(Implementation { protocol, target }),
+            })
+        })
+        .collect()
 }
 
 impl Implementation {

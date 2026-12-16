@@ -1003,6 +1003,7 @@ annotate=[
 	tests/expander/cases/module-body.ex = Case: sequential bindings, definitions, registered attributes and computed struct defaults
 	tests/expander/cases/patterns.ex = Case: nested and parallel matches, pins, underscores and repeated variables
 	tests/expander/cases/quote.ex = Case: quoted forms with their context, imports and aliases, unquotes and splices, and each option
+	tests/expander/cases/protocol-targets.ex = Case: multiple protocol targets, alias resolution and lexical context
 	tests/expander/cases/protocol.ex = Case: resolving an aliased implementation target and its methods
 	tests/expander/cases/reachability.ex = Case: private functions reached through others and unreachable ones
 	tests/expander/cases/require-unknown-macros.ex = Case: a call to a required module whose macros the expander cannot know, left unexpanded
