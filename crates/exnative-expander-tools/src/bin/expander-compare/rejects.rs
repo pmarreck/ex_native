@@ -189,18 +189,21 @@ fn judge(case: &str, ours: &Rejection, recorded: &Recorded) -> Result<(), String
             ours.raised, recorded.raised
         ));
     }
-    let directory = case.rsplit('/').nth(1).unwrap_or_default();
+    // Milestone fixtures retain their original paths. Their first
+    // reason is just as much part of the contract as a reject directory.
+    let expected = match case {
+        "m1/fixtures/duplicate-default.ex" => "duplicate_defaults",
+        _ => case.rsplit('/').nth(1).unwrap_or_default(),
+    };
     let named = match ours.errors.first() {
-        _ if directory == "multiple" => return Ok(()),
+        _ if expected == "multiple" => return Ok(()),
         Some(first) => first.name(),
         None => "raises",
     };
-    if named == directory {
+    if named == expected {
         Ok(())
     } else {
-        Err(format!(
-            "its first error is {named}, its directory names {directory}"
-        ))
+        Err(format!("its first error is {named}, expected {expected}"))
     }
 }
 

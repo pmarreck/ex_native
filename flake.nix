@@ -8736,12 +8736,15 @@
       # (tests/expander/oracle.exs and record.sh). The frontend runs without
       # the compiler and so parses with Elixir's parser: the recordings
       # depend on the frontend and the sources, not on ExNative's parser.
-      # The programs the expander's oracle records: the test programs the
-      # parser's alias join reads, the expander's own cases, and the programs
-      # Elixir rejects.
+      # The standalone milestone programs, library fixtures, and the
+      # expander's own cases and rejections. m1 also holds test runners
+      # written as scripts. Its .ex files are the application sources.
       expanderPrograms = pkgs.lib.fileset.toSource {
         root = ./tests;
-        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m3 ./tests/m4 ./tests/m5 ./tests/m6 ./tests/m7 ./tests/m8 ./tests/m9 ./tests/m10 ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects ];
+        fileset = pkgs.lib.fileset.unions ([
+          (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex") ./tests/m1)
+          ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects
+        ] ++ map (n: ./tests + "/m${toString n}") (pkgs.lib.range 2 10));
       };
       expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {
         nativeBuildInputs = [ elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];

@@ -153,3 +153,4 @@ expander/rejects/unsupported_option/alias.ex
 expander/rejects/unsupported_option/for.ex
 expander/rejects/update_syntax_in_wrong_context/pattern.ex
 expander/rejects/wrong_number_of_args_for_clause/case.ex
+m1/fixtures/duplicate-default.ex

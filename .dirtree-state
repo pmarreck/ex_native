@@ -425,6 +425,7 @@ annotate=[
 	crates/exnative-eval/src/binaries.rs = <<>>: segments of every type built and matched, sizes, units, signedness and endianness
 	crates/exnative-eval/src/bits.rs = Bitstrings as exact bit sequences: integers and bytes written and read at any offset, Erlang's bitwise order
 	crates/exnative-eval/src/comprehensions.rs = for: generators over lists and maps Erlang orders by term order, filters, uniq, into and reduce
+	crates/exnative-eval/src/erlang/tests.rs = Evaluator tests for Erlang arithmetic, lists and iolists
 	crates/exnative-eval/src/erlang.rs = The :erlang functions run natively, raising as Erlang does: badarith, badarg, throw, exit
 	crates/exnative-eval/src/eval = The expression forms' unit tests
 	crates/exnative-eval/src/eval.rs = What each form of expanded code computes: blocks, matches, case, cond, fn, captures, calls

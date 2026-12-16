@@ -231,3 +231,17 @@ program. It shares immutable definitions and provides no mutable
 module host. It does not implement worker scheduling or effects.
 The project check compares the resulting list and both answers to
 `Code.ensure_compiled/1`. It now covers 60 of 61 project modules.
+
+### Bit operations during expansion, 2026-12-16
+
+The SDK greeting macros reached `Base.encode16/2` during compilation.
+The evaluator now combines signed integers of arbitrary size with
+`band`, `bor`, `bxor` and `bnot`. The binary operations keep one extra
+sign word while combining two's complement representations. Tests
+compare values across the 64-bit boundary with the pinned VM.
+
+A pinned bitstring size reads the enclosing binding even if a previous
+segment bound the same name. The evaluator checks the size before
+matching. A negative, noninteger, oversized or unavailable length
+cannot match the segment. The bitstring comparison includes a pattern
+that reads the original size while returning the new binding.

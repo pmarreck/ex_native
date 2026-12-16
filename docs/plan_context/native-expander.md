@@ -1342,3 +1342,16 @@ builds the module's file name and emits the complete warning, without
 reading the file. Definitions from the same compilation keep the
 in-memory warning. All 37 programs that warn now match, including
 the redefinition's path, position and wording.
+
+### SDK examples, 2026-12-16
+
+The `.ex` files under `tests/m1` add 24 modules and one program with
+duplicate defaults. The comparison checks the rejection at the fixture's
+own path, including the first error's reason. The SDK macros use the
+parser's NFC normalization and the expander's SHA-256 implementation on
+binary inputs. The resulting digest goes through ExNative's own
+`Base.encode16/2`. The uppercase sigil uses the default uppercase mapping
+on valid UTF-8. These operations do not implement general Erlang chardata,
+other hash algorithms or locale options.
+
+The comparison now covers all 890 recorded modules and 156 rejections.

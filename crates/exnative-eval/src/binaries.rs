@@ -385,6 +385,21 @@ impl Frame<'_> {
         let value = match size {
             Term::Integer(Integer::Small(size)) => Value::Int(*size),
             _ => match triple(size) {
+                Some((op, _, args)) if atom(op) == Some("^") => {
+                    let Some([pinned]) = list(args) else {
+                        return unsupported("an invalid pin in a pattern size");
+                    };
+                    let Some((Term::Atom(name), meta, Term::Atom(_))) = triple(pinned) else {
+                        return unsupported("a pinned size that is not a variable");
+                    };
+                    // A pin always reads the enclosing scope, including
+                    // when an earlier segment bound the same name.
+                    let key = (name.clone(), version(meta).unwrap_or(-1));
+                    match self.bindings.get(&key) {
+                        Some(value) => value.clone(),
+                        None => return unsupported(format!("unbound pinned size {name}")),
+                    }
+                }
                 Some((Term::Atom(name), meta, Term::Atom(_))) => {
                     let key = (name.clone(), version(meta).unwrap_or(-1));
                     match bound.get(&key).or_else(|| self.bindings.get(&key)) {
@@ -399,8 +414,9 @@ impl Frame<'_> {
         };
         match value {
             Value::Int(size) if size >= 0 => Ok(Some(size as usize)),
-            Value::Int(_) => Ok(None),
-            _ => unsupported("a pattern size that is not an integer"),
+            // A bad size makes this pattern fail, including integers
+            // too large to fit in any representable input.
+            _ => Ok(None),
         }
     }
 }

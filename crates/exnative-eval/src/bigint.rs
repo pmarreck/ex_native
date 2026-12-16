@@ -12,6 +12,15 @@ pub struct Big {
     limbs: Vec<u32>,
 }
 
+/// Negate a fixed-width little-endian integer, propagating the carry
+/// through any zero low words.
+fn twos_complement(words: &mut [u32]) {
+    let mut carry = true;
+    for word in words {
+        (*word, carry) = (!*word).overflowing_add(u32::from(carry));
+    }
+}
+
 impl Big {
     fn new(negative: bool, mut limbs: Vec<u32>) -> Self {
         while limbs.last() == Some(&0) {
@@ -40,6 +49,29 @@ impl Big {
         } else {
             i64::try_from(magnitude).ok()
         }
+    }
+
+    /// Erlang extends the sign indefinitely. One extra word is enough
+    /// to tell how every higher word of the result would look.
+    pub(crate) fn bitwise(&self, other: &Self, op: fn(u32, u32) -> u32) -> Self {
+        let width = self.limbs.len().max(other.limbs.len()) + 1;
+        let words = |n: &Self| {
+            let mut limbs = n.limbs.clone();
+            limbs.resize(width, 0);
+            if n.negative {
+                twos_complement(&mut limbs);
+            }
+            limbs
+        };
+        let mut result = words(self);
+        for (left, right) in result.iter_mut().zip(words(other)) {
+            *left = op(*left, right);
+        }
+        let negative = result[width - 1] != 0;
+        if negative {
+            twos_complement(&mut result);
+        }
+        Self::new(negative, result)
     }
 
     pub fn is_negative(&self) -> bool {

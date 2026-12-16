@@ -45,6 +45,11 @@ defmodule EvalCase.BitsMatch do
       header(<<9>>),
       overflow(<<2305843009213693952::64>>),
       sized(<<3::4, 5::6, 1::2, 7>>),
+      pinned(<<7, "abcdef">>, 2),
+      pinned(<<1, "a">>, 2),
+      pinned(<<2, "abc">>, -1),
+      pinned(<<3, "abc">>, :invalid),
+      pinned(<<4, "abc">>, 18_446_744_073_709_551_616),
       signed(<<255, 254>>),
       little(<<1, 2, 3, 4>>),
       floats(<<1.5::float, 2.5::float-32>>),
@@ -64,6 +69,13 @@ defmodule EvalCase.BitsMatch do
   defp header(other), do: {:no, other}
 
   defp sized(<<n::4, m::size(n)-unit(2), tail::bits>>), do: {n, m, tail}
+
+  defp pinned(input, n) do
+    case input do
+      <<n, data::binary-size(^n), rest::binary>> -> {n, data, rest}
+      _ -> :no_match
+    end
+  end
 
   defp signed(<<a::signed, b::8-signed>>), do: {a, b}
 

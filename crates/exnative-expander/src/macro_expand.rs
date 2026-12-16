@@ -12,7 +12,8 @@ use crate::at_macro::{self, At};
 use crate::dispatch::{self, Alias, Import};
 use crate::meta::{atom, line, list, triple};
 use crate::state::Env;
-use crate::{Expanded, lexical, macros, unsupported};
+use crate::{Expanded, lexical, macros, sha256, unsupported};
+use exnative_syntax::nfc;
 
 #[derive(Debug)]
 struct Expansion {
@@ -31,6 +32,26 @@ pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
 
 impl Host for Expansion {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        // These operations take only byte slices. The SDK macros compose
+        // them with Base.encode16, which runs from our library sources.
+        if !self.env.compiled.contains_key(module) {
+            match (module, function, args) {
+                ("crypto", "hash", [Value::Atom(algorithm), Value::Binary(input)])
+                    if algorithm == "sha256" =>
+                {
+                    return Some(Ok(Value::Binary(sha256::digest(input).to_vec())));
+                }
+                ("unicode", "characters_to_nfc_binary", [Value::Binary(input)]) => {
+                    let text = std::str::from_utf8(input).ok()?;
+                    return Some(Ok(Value::Binary(nfc(text).into_bytes())));
+                }
+                ("Elixir.String", "upcase", [Value::Binary(input)]) => {
+                    let text = std::str::from_utf8(input).ok()?;
+                    return Some(Ok(Value::Binary(text.to_uppercase().into_bytes())));
+                }
+                _ => {}
+            }
+        }
         if (module, function) == ("Elixir.Macro.Env", "in_guard?")
             && let [Value::Map(env)] = args
             && let Some(context) = get(env, &Value::atom("context"))
