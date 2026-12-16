@@ -28,3 +28,28 @@ defmodule EvalCase.Data do
     [elem(tuple, 1), put_elem(tuple, 0, :z), tuple_size(tuple), map_size(map), %{map | one: 10}, map.two, hd(list), tl(list), length(list), list ++ [4], list -- [2], is_list(list), is_map(map), is_atom(nil), is_boolean(false), is_number(1.0)]
   end
 end
+
+defmodule EvalCase.Structs do
+  def run do
+    range = 1..9//2
+    [
+      range,
+      %Range{range | last: 6},
+      kind(range),
+      kind(%{__struct__: "Range"}),
+      kind(%{}),
+      start(range),
+      start(%{__struct__: Other, first: 1}),
+      start(%{first: 1}),
+      for(i <- 5..1//-2, do: i),
+      for(i <- 1..5//-1, do: i),
+      for(i <- 9223372036854775807..9223372036854775809, do: i),
+      Enum.to_list(0..4//2)
+    ]
+  end
+
+  defp kind(%name{}), do: name
+  defp kind(_), do: nil
+  defp start(%Range{first: number}), do: number
+  defp start(_), do: :other
+end

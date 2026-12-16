@@ -13,7 +13,6 @@ use crate::{erlang, kernel, keyword, quote};
 /// The special forms the evaluator does not run yet.
 const NOT_YET: &[&str] = &[
     "receive",
-    "%",
     "quote",
     "unquote",
     "unquote_splicing",
@@ -115,6 +114,25 @@ impl<'p> Frame<'p> {
                 }
                 ("{}", items) => Ok(Value::tuple(self.all(items)?)),
                 ("%{}", pairs) => self.map(pairs),
+                ("%", [Term::Atom(module), map]) => {
+                    let Some((kind, _, args)) = triple(map) else {
+                        return unsupported("a struct without a map");
+                    };
+                    let Some(pairs) = list(args).filter(|_| atom(kind) == Some("%{}")) else {
+                        return unsupported("a struct without fields");
+                    };
+                    // Expansion fills the defaults. An update has ordinary
+                    // map semantics and preserves the receiver's tag.
+                    if let [pair] = pairs
+                        && let Some((op, _, _)) = triple(pair)
+                        && atom(op) == Some("|")
+                    {
+                        return self.map(pairs);
+                    }
+                    let mut entries = self.pairs(pairs)?;
+                    entries.push((Value::atom("__struct__"), Value::atom(module)));
+                    Ok(Value::map(entries))
+                }
                 ("case", [subject, options]) => {
                     let value = self.expr(subject)?;
                     self.case(&value, options)
@@ -397,6 +415,16 @@ impl<'p> Frame<'p> {
         // macros call.
         if module == "Elixir.Kernel" && !self.program.defines(module, function, args.len()) {
             return kernel::call(function, args);
+        }
+        if module == "Elixir.Enum"
+            && function == "to_list"
+            && args.len() == 1
+            && !self.program.has(module)
+        {
+            let mut args = args;
+            return Ok(Value::list(
+                crate::comprehensions::elements(args.remove(0))?.collect(),
+            ));
         }
         if module == "lists" {
             return self.lists(function, args);

@@ -125,6 +125,15 @@ impl Frame<'_> {
                 Ok(true)
             }
             ("<<>>", segments) => self.match_bitstring(segments, value, bound),
+            ("%", [name, fields]) => {
+                let Value::Map(entries) = value else {
+                    return Ok(false);
+                };
+                let Some(tag @ Value::Atom(_)) = get(entries, &Value::atom("__struct__")) else {
+                    return Ok(false);
+                };
+                Ok(self.matches(name, tag, bound)? && self.matches(fields, value, bound)?)
+            }
             (name, _) => unsupported(format!(
                 "a pattern {name}, which the evaluator does not match yet"
             )),

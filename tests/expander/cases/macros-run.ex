@@ -7,6 +7,7 @@ defmodule ExpanderCase.MacrosRun.Lib do
   defmacro twice(x), do: quote(do: unquote(x) * 2)
   defmacro const, do: 42
   defmacro pair(a, b), do: {a, b}
+  defmacro intervals, do: Macro.escape({:intervals, 4..10//3, <<5::3>>})
 
   # Macro.expand follows a chain of calls at the root. A function
   # application's arguments must still be the caller's original syntax.
@@ -52,4 +53,6 @@ defmodule ExpanderCase.MacrosRun do
      Lib.classify(Lib), Lib.classify(__MODULE__), Lib.classify(length(@items))}
   end
   def items, do: @items
+  @limits -4..6//2
+  def intervals, do: {@limits, Lib.intervals()}
 end

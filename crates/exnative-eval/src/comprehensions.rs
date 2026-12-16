@@ -214,11 +214,14 @@ impl Frame<'_> {
 }
 
 /// What a generator takes from an enumerable, in order.
-fn elements(enumerable: Value) -> Evaluated<Vec<Value>> {
+pub(crate) fn elements(enumerable: Value) -> Evaluated<Box<dyn Iterator<Item = Value>>> {
     match enumerable {
-        Value::List { items, tail: None } => Ok(items),
+        Value::List { items, tail: None } => Ok(Box::new(items.into_iter())),
         Value::List { .. } => {
             unsupported("a generator over an improper list, whose error names Enum's internals")
+        }
+        Value::Map(entries) if matches!(get(&entries, &Value::atom("__struct__")), Some(Value::Atom(name)) if name == "Elixir.Range") => {
+            range(&entries)
         }
         Value::Map(entries) if get(&entries, &Value::atom("__struct__")).is_some() => {
             unsupported("a generator over a struct, which Enumerable's implementations take")
@@ -227,10 +230,11 @@ fn elements(enumerable: Value) -> Evaluated<Vec<Value>> {
             if let Err(why) = in_term_order(&entries) {
                 return unsupported(format!("a generator over {why}"));
             }
-            Ok(entries
-                .into_iter()
-                .map(|(key, value)| Value::tuple(vec![key, value]))
-                .collect())
+            Ok(Box::new(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| Value::tuple(vec![key, value])),
+            ))
         }
         Value::Fun(_) => {
             unsupported("a generator over a function, which Enumerable's implementation takes")
@@ -246,4 +250,31 @@ fn elements(enumerable: Value) -> Evaluated<Vec<Value>> {
             (Value::atom("description"), Value::Binary(Vec::new())),
         ])),
     }
+}
+
+/// Advance one element at a time, including across the machine integer
+/// boundary. A step pointing away from the endpoint gives an empty range.
+fn range(entries: &[(Value, Value)]) -> Evaluated<Box<dyn Iterator<Item = Value>>> {
+    let field = |name| get(entries, &Value::atom(name)).and_then(Value::as_big);
+    let (Some(mut current), Some(last), Some(step)) =
+        (field("first"), field("last"), field("step"))
+    else {
+        return unsupported("a range without integer endpoints and step");
+    };
+    if step.to_i64() == Some(0) {
+        return unsupported("a range with step zero");
+    }
+    let beyond = if step.is_negative() {
+        std::cmp::Ordering::Less
+    } else {
+        std::cmp::Ordering::Greater
+    };
+    Ok(Box::new(std::iter::from_fn(move || {
+        let order = current.compare(&last);
+        if order == beyond {
+            return None;
+        }
+        let next = current.add(&step);
+        Some(Value::integer(std::mem::replace(&mut current, next)))
+    })))
 }

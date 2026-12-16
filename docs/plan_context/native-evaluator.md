@@ -66,9 +66,9 @@ kept as special forms.
   keys, which is term order only for a map of at most 32 keys none of
   which holds an atom or a float: Erlang orders atoms by when they were
   made and every integer before every float, and a larger map by hash.
-  A generator over any other map stops the evaluator, as one over a
-  struct or a function does until `Enumerable`'s implementations come
-  with the standard library.
+  Range generators advance an arbitrary-precision integer by the
+  given step. A generator over another struct, a function or a map
+  whose order is unknown stops the evaluator.
 - Bitstrings are exact sequences of bits, a binary one whose length is
   a whole number of bytes. A little-endian integer of any size lays out
   its least significant byte first and the bits above its last whole
@@ -159,3 +159,11 @@ function, line and module, which `Program::run_macro` holds while the
 macro runs, and a call to `Kernel` goes to ExNative's own Kernel when
 the program loaded it with the function, else to the functions the
 evaluator runs natively.
+
+### 2026-12-16. Structs and ranges
+
+The expander fills struct defaults. The evaluator adds the module tag
+when building a fresh struct and keeps the original tag on updates.
+Patterns can match a module name or bind a variable to an atom tag.
+Range enumeration also supports Enum.to_list/1 on the same inputs as
+a generator. All 59 evaluator cases at module level match pinned Elixir.

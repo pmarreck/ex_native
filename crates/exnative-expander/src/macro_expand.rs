@@ -30,6 +30,20 @@ pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
 
 impl Host for Expansion {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        if (module, function) == ("Elixir.Macro", "escape")
+            && let [value] = args
+        {
+            return Some(
+                match value
+                    .to_term()
+                    .and_then(|term| crate::attributes::quote(&term).ok())
+                    .and_then(|ast| Value::from_term(&ast))
+                {
+                    Some(quoted) => Ok(quoted),
+                    None => exnative_eval::unsupported("a value Macro.escape cannot quote"),
+                },
+            );
+        }
         if (module, function) != ("Elixir.Macro", "expand") {
             return None;
         }

@@ -165,6 +165,7 @@ m5/regex.ex Elixir.NativeInterpolationLabel
 m5/regex.ex Elixir.NativeInterpolationMissing
 m5/regex.ex Elixir.String.Chars.NativeInterpolationLabel
 m5/segments.ex Elixir.BitWidthFixtures
+m5/segments.ex Elixir.NativeBitFields
 m5/slices.ex Elixir.NativeBitSlices
 m5/wide-integers.ex Elixir.NativeWideBitIntegers
 stdlib/base64_malformed.exs Elixir.Base64Malformed
@@ -176,6 +177,7 @@ stdlib/calls/base64.exs Elixir.StdlibCalls.Base64
 stdlib/calls/config.exs Elixir.StdlibCalls.Config
 stdlib/calls/enumerable.exs Elixir.StdlibCalls.Enumerable
 stdlib/calls/keyword.exs Elixir.StdlibCalls.Keyword
+stdlib/calls/list.exs Elixir.StdlibCalls.List
 stdlib/calls/lists.exs Elixir.StdlibCalls.Lists
 stdlib/calls/logger/app.exs Elixir.StdlibCalls.Logger.App
 stdlib/calls/map.exs Elixir.StdlibCalls.Map

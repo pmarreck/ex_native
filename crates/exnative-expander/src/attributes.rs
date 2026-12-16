@@ -317,8 +317,8 @@ pub(crate) fn names_alias(value: &Term) -> bool {
 }
 
 /// `Macro.escape(value, generated: true)`: the code that builds `value`,
-/// its outermost node marked generated. A struct, which may escape itself,
-/// stops the expander.
+/// its outermost node marked generated. Range uses the ordinary map
+/// representation. Other structs may provide their own escape function.
 pub(crate) fn escape(value: &Term) -> Expanded<Term> {
     Ok(match quote(value)? {
         Term::Tuple(mut parts) if parts.len() == 3 && list(&parts[1]).is_some() => {
@@ -372,7 +372,7 @@ pub(crate) fn quote(value: &Term) -> Expanded<Term> {
         Term::Map(entries) => {
             if entries.iter().any(|(key, value)| {
                 matches!(key, Term::Atom(name) if name == "__struct__")
-                    && matches!(value, Term::Atom(_))
+                    && matches!(value, Term::Atom(module) if module != "Elixir.Range")
             }) {
                 return unsupported(
                     "an attribute whose value is a struct, which may escape itself",

@@ -1110,3 +1110,10 @@ including a trailing binary. The comparison now checks Elixir's
 diagnostic for an unsized generator and the wording of all 142
 rejected programs. The evaluator handles the resulting generator
 in the same loop over qualifiers as list and map generators.
+
+### 2026-12-16. Values used by macros
+
+The native bit field fixture builds bitstrings while iterating ranges
+and passes them to Macro.escape/1. The evaluator can now do that, and
+a range held by an attribute escapes as a map. Both the bit field
+fixture and the list differential suite now match, for 569 of 576.
