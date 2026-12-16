@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::payload::{entries, payload};
-use super::{Implementation, exception, specs};
+use super::{Implementation, exception, fragments, specs};
 use crate::at_macro::{self, At};
 use crate::attributes::{self, Attributes};
 use crate::dispatch::{self, Import};
@@ -116,10 +116,26 @@ pub(super) fn compile(
                 (s, e) = (next_s, next_e);
             }
             Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
-                steps.push(Step::Define(
-                    form,
-                    Box::new(kernel_macros::capture_definition(name, args, &e)),
-                ));
+                let def_env = Box::new(kernel_macros::capture_definition(name, args, &e));
+                if kernel_macros::has_fragment(form) {
+                    let template = Term::list(vec![fragments::template(form)?]);
+                    let (value, next_s, next_e) = expand(&template, s, e)?;
+                    (s, e) = (next_s, next_e);
+                    steps.push(Step::Generated(value, def_env));
+                } else {
+                    steps.push(Step::Define(form, def_env));
+                }
+            }
+            Some((Term::Atom(name), _, _)) if name == "for" => {
+                if let Some((template, def_env)) = fragments::comprehension(form, &e)? {
+                    let (value, next_s, next_e) = expand(&template, s, e)?;
+                    (s, e) = (next_s, next_e);
+                    steps.push(Step::Generated(value, def_env));
+                } else {
+                    let (value, next_s, next_e) = expand(form, s, e)?;
+                    (s, e) = (next_s, next_e);
+                    steps.push(Step::Eval(value));
+                }
             }
             Some((Term::Atom(name), form_meta, args)) if name == "@" => {
                 let args = list(args).unwrap_or_default();
@@ -220,10 +236,12 @@ pub(super) fn compile(
                 *e.defined.borrow_mut() = entries(&definitions.stored);
             }
             Step::Define(form, def_env) => {
-                let clause = kernel_macros::function_clause(form, &def_env)?;
-                let (kind, head, body) = (clause.kind, clause.head, clause.body);
-                functions::store_definition(kind, &head, body, &clause.env, &mut definitions)?;
-                *e.defined.borrow_mut() = entries(&definitions.stored);
+                store(form, &def_env, &mut definitions)?;
+            }
+            Step::Generated(value, def_env) => {
+                for form in fragments::evaluate(module, &e, &value)? {
+                    store(&form, &def_env, &mut definitions)?;
+                }
             }
         }
     }
@@ -264,10 +282,24 @@ enum Step<'a> {
         line: i64,
     },
     Define(&'a Term, Box<Env>),
+    Generated(Term, Box<Env>),
     /// Expanded fields and, for defexception, the macro invocation counter.
     Struct {
         counter: Option<Term>,
         fields: Term,
         line: i64,
     },
+}
+
+fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Expanded<()> {
+    let clause = kernel_macros::function_clause(form, env)?;
+    functions::store_definition(
+        clause.kind,
+        &clause.head,
+        clause.body,
+        &clause.env,
+        definitions,
+    )?;
+    *env.defined.borrow_mut() = entries(&definitions.stored);
+    Ok(())
 }

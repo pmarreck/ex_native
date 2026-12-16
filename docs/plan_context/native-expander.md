@@ -955,8 +955,8 @@ when the module body runs, at the call's line. Outside `quote`, an
 `unquote` in a definition is a fragment. The expander can resolve a
 literal atom in place of the function name, as in
 `def unquote(:in)(value, queue)`. It keeps the arguments, any guard
-and the head's metadata. Other fragments still need evaluation of
-the module body. Off Elixir's fast path, `defmodule`
+and the head's metadata. Dynamic fragments now run as part of
+[the module body](native-evaluator.md). Off Elixir's fast path, `defmodule`
 dispatches through Kernel's import and gives the module its alias's
 metadata. `kernel.ex` left the notices of `definitions.rs` and
 `functions.rs`, and the expander's results did not change.

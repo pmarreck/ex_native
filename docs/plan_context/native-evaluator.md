@@ -199,3 +199,20 @@ Exceptions and protocol implementations also retain these entries
 alongside their own metadata. All 588 modules in the expansion corpus
 match the pinned compiler. Calls that need another open module or an
 unsupported registration option stop expansion.
+
+### 2026-12-16. Definitions from values
+
+A module's `for` expression can run ordinary code, including calls
+to the open module's attribute table. For a comprehension that defines
+one function per iteration, the expander builds a template retaining the
+definition's syntax and source metadata. Its unquoted expressions use
+the iteration variables. The evaluator handles matching, filters and
+iteration order and returns the resulting definitions to the expander.
+A plain definition with unquoted fragments uses the same template.
+
+The generated-definitions case checks computed names, a guard,
+an attribute value, clauses built by a filtered comprehension and
+attribute writes in another comprehension. The comparison matches all
+597 modules and the evaluator's independent check matches all 60
+modules. Splicing fragments and mixed blocks of definitions and
+other expressions inside the same loop remain unsupported.

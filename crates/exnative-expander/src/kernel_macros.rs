@@ -21,9 +21,8 @@
 //!   the module body computes the definition's name, arguments or body
 //!   when it runs. A name unquoted from an atom, as
 //!   `def unquote(:in)(value, queue)` gives a name the parser would not
-//!   take, defines the function as the head of that name does; the
-//!   expander stops on other fragments, since it does not run module
-//!   bodies yet.
+//!   take. Other fragments run when the module stores the definition
+//!   (definitions/fragments.rs). Splicing remains unsupported.
 
 use std::borrow::Cow;
 
@@ -148,7 +147,7 @@ fn unquoted_name(head: &Term) -> Option<Term> {
 /// `unquote_splicing`, or a dotted `unquote` call, outside any `quote`.
 /// Within a quote's code they build the quoted form instead; the options
 /// of a quote with two arguments are not within it.
-fn has_fragment(term: &Term) -> bool {
+pub(crate) fn has_fragment(term: &Term) -> bool {
     if let Some((head, _, rest)) = triple(term)
         && let Some(args) = list(rest)
     {

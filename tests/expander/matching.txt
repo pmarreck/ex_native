@@ -26,6 +26,7 @@ expander/cases/environment.ex Elixir.ExpanderCase.Environment
 expander/cases/environment.ex Elixir.ExpanderCase.OtherEnvironment
 expander/cases/exception.ex Elixir.ExpanderCase.FixedError
 expander/cases/exception.ex Elixir.ExpanderCase.LabelError
+expander/cases/generated-defs.ex Elixir.ExpanderCase.Generated
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
 expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.All
 expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.Conditionals
