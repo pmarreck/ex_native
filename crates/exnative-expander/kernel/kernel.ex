@@ -593,13 +593,13 @@ defmodule Kernel do
   # compiled when it runs, by `Regex.compile!/2`.
   defmacro sigil_r({:<<>>, _, [text]}, modifiers) when :erlang.is_binary(text) do
     options = regex_options(modifiers)
+    :exnative_regex.validate(text, options)
     exported = {:{}, [], [:re_exported_pattern, <<>>, text, [:export | options], <<>>]}
     pattern = {{:., [], [:re, :import]}, [], [exported]}
     {:%{}, [], [__struct__: Regex, re_pattern: pattern, source: text, opts: options]}
   end
 
   defmacro sigil_r({:<<>>, meta, parts}, modifiers) do
-    regex_options(modifiers)
     {{:., [], [Regex, :compile!]}, [], [{:<<>>, meta, parts}, :erlang.list_to_binary(modifiers)]}
   end
 
@@ -616,7 +616,9 @@ defmodule Kernel do
   defp regex_option(?u), do: [:unicode, :ucp]
   defp regex_option(?f), do: [:firstline]
   defp regex_option(?U), do: [:ungreedy]
-  defp regex_option(modifier), do: unverified({:regex_modifier, modifier})
+  defp regex_option(?r), do: [:ungreedy]
+  defp regex_option(?E), do: [:export]
+  defp regex_option(_), do: :erlang.error(Regex.CompileError)
 
   # `match?(pattern, expression)`: whether the expression's value matches
   # the pattern, its guard included, a case with a generated catch-all.

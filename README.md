@@ -340,7 +340,7 @@ and the modules it calls, and OTP's `erl_internal.erl`
 Its files in `crates/exnative-expander/src/` are under the same license and
 keep each upstream file's notices, except `at_macro.rs`, `defaults.rs`,
 `defstruct.rs`, `enforce_keys.rs`, `kernel.rs`, `kernel_macros.rs`,
-`kernel_source.rs`, `meta.rs`, `modules_table.rs`, `require_file.rs`,
+`kernel_source.rs`, `meta.rs`, `modules_table.rs`, `regex.rs`, `require_file.rs`,
 `scripts.rs`, `sha256.rs`, `structs_table.rs` and the tests in
 `attributes/tests.rs`, which are ExNative's own. Kernel's macros are
 ExNative's own too, written from their documentation and Elixir's

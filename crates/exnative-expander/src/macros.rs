@@ -225,6 +225,13 @@ pub(crate) fn expand_macro(
     };
     let result = match program.run_macro(receiver, name, values, caller(call_meta, &e)) {
         Ok(result) => result,
+        Err(Stopped::Raised {
+            class: exnative_eval::Class::Error,
+            reason: Value::Atom(reason),
+            ..
+        }) if receiver == KERNEL && name == "sigil_r" && reason == "Elixir.Regex.CompileError" => {
+            return crate::raise(&reason);
+        }
         Err(stop) => {
             return unsupported(format!("a macro the evaluator does not run: {}", why(stop)));
         }

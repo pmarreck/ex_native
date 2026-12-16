@@ -92,6 +92,11 @@ expander/rejects/pin_outside_of_match/body.ex
 expander/rejects/quote_in_pattern_with_unquote/case-pattern.ex
 expander/rejects/raises/for-option-not-a-pair.ex
 expander/rejects/raises/module-named-nil.ex
+expander/rejects/raises/regex-export.ex
+expander/rejects/raises/regex-group.ex
+expander/rejects/raises/regex-modifier.ex
+expander/rejects/raises/regex-range.ex
+expander/rejects/raises/regex-unicode.ex
 expander/rejects/raises/struct-missing-enforced-key-of-file.ex
 expander/rejects/raises/struct-missing-enforced-key.ex
 expander/rejects/raises/struct-unknown-key.ex

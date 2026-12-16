@@ -8110,6 +8110,7 @@
           ];
         };
         nativeBuildInputs = [ rust ];
+        RUSTFLAGS = "-Lnative=${frontendPcre2.out}/lib";
         buildPhase = ''
           export CARGO_HOME="$TMPDIR/cargo"
           (cd exnative-expander-tools && cargo build --offline --frozen --release)

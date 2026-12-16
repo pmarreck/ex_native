@@ -12,5 +12,11 @@ defmodule ExpanderCase.KernelRegex do
 b/m]
   end
 
+  # Backreferences need backtracking. Extended mode treats the open group as a comment.
+  def valid, do: {~r/(a)\1/, ~r/#(/x, ~r/\x{100}/u, ~r/text/ss, ~r/text/r}
+
+  # Neither the incomplete group nor the unknown modifier is checked until runtime.
+  def deferred(x), do: {~r/(#{x}/, ~r/#{x}/z}
+
   def interpolated(x), do: {~r/^#{x}$/, ~r/a#{x}\d/iu}
 end

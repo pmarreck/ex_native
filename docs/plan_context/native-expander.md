@@ -768,8 +768,8 @@ its dependencies, which run Elixir at compile time.
    the allowance for compiled regular expressions below; interpolated
    text is `Regex.compile!/2` of the parts and the modifiers. Each
    modifier's options go before the ones of the modifiers it follows,
-   `s` adds `{:newline, :anycrlf}` to `:dotall`, and `E` and unknown
-   modifiers stop. The evaluator took `:erlang.list_to_binary/1` and
+   and `s` adds `{:newline, :anycrlf}` to `:dotall`.
+   The evaluator took `:erlang.list_to_binary/1` and
    `iolist_to_binary/1` for the modifiers: 497 of the 554 recorded
    modules match. Controls: modifiers' options appended, `s` without
    its newline option, `:export` left out of the pattern's options,
@@ -882,14 +882,25 @@ parsing.
   allowance `tests/expander/cases/kernel-regex.ex` and the corpus's
   regular expressions fail, and the tool's unit tests fail when the
   allowance also takes the source or takes a pattern outside
-  `:re.import`. What it gives up: Elixir rejects a pattern PCRE2 cannot
-  compile as it expands it, and the expander does not yet (PLAN).
+  `:re.import`. A valid literal with `/E` still stops as unsupported
+  because its exported bytes are directly observable.
   The frontend pins the [PCRE2 10.50 fork](../dependencies.md#compiler-and-test-inputs)
   for validation. The build checks the version and the fork’s DFA query
   and compiles patterns with explicit byte lengths in `tests/expander/pcre2.c`.
   The query distinguishes the fork from the upstream release. A valid
-  `~r` pattern may still need backtracking. Calling the compiler during
-  literal sigil expansion remains pending.
+  `~r` pattern may still need backtracking. The Kernel evaluator calls
+  the full PCRE2 compiler through `regex.rs` with the pattern's byte
+  length and translated options. A malformed literal or unknown modifier
+  raises `Regex.CompileError`. The rejection oracle compares the exception
+  module and all logged errors. It does not compare a raised exception's
+  own message. Interpolation defers both checks until runtime.
+  The deprecated `/r` expands like `/U`. Its deprecation comes from Regex
+  itself, outside the expansion warnings the oracle traces.
+  Five rejection fixtures cover an unclosed group, an unknown modifier,
+  a code point outside byte mode, one beyond Unicode and an invalid
+  exported pattern. The positive fixture includes backreferences and a
+  comment whose open parenthesis would fail without extended mode.
+  OTP uses PCRE2 10.47, so version-specific syntax can differ.
 
 ## Questions for the owner, answered 2026-12-13
 

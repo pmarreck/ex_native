@@ -54,6 +54,7 @@ pub mod modules_table;
 pub mod quote;
 pub mod quoted;
 pub mod reachable;
+mod regex;
 mod require_file;
 pub mod rewrite;
 pub mod scope;

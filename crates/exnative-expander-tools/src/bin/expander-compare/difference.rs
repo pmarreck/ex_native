@@ -17,8 +17,8 @@
 //! A regular expression's literal, `~r` of plain text, holds the pattern
 //! PCRE2 compiled as Elixir expanded it, exported:
 //! `:re.import({:re_exported_pattern, version, source, options, code})`.
-//! The version and the code are PCRE2's, which ExNative does not have,
-//! and its exchange reads such a pattern by its source and options
+//! OTP's version and compiled code are specific to its build of PCRE2.
+//! ExNative's exchange reads such a pattern by its source and options
 //! alone, so within that call the comparison accepts any binaries for
 //! those two and compares the rest as it is (2026-12-15).
 

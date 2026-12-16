@@ -94,7 +94,7 @@ pub(crate) fn build() -> Result<Kernel, String> {
         return Err("defines no module Kernel".to_owned());
     };
     let payload = module.payload.map_err(|stop| format!("stops: {stop:?}"))?;
-    let mut program = Program::new();
+    let mut program = Program::new().with_host(Rc::new(crate::regex::RegexHost));
     program
         .load(KERNEL, &payload)
         .map_err(|stop| format!("does not load: {stop:?}"))?;
