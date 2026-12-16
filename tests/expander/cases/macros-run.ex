@@ -7,6 +7,10 @@ defmodule ExpanderCase.MacrosRun.Lib do
   defmacro twice(x), do: quote(do: unquote(x) * 2)
   defmacro const, do: 42
   defmacro pair(a, b), do: {a, b}
+  defmacro evaluated do
+    result = Code.eval_string("z = 9; a = 5; z = z - 1; a * z")
+    Macro.escape(result)
+  end
   defmacro library_values do
     {Integer.pow(-3, 3), :ordsets.size([1, 2, 4])}
   end
@@ -56,6 +60,7 @@ defmodule ExpanderCase.MacrosRun do
      Lib.classify(Lib), Lib.classify(__MODULE__), Lib.classify(length(@items))}
   end
   def items, do: @items
+  def evaluated, do: Lib.evaluated()
   @large Integer.pow(3, 35)
   def library, do: {@large, Lib.library_values()}
   @limits -4..6//2

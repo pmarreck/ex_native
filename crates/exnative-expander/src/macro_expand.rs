@@ -30,6 +30,11 @@ pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
 
 impl Host for Expansion {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        if (module, function) == ("Elixir.Code", "eval_string")
+            && let [Value::Binary(source)] = args
+        {
+            return Some(eval_string(source, &self.env));
+        }
         if (module, function) == ("Elixir.Macro", "escape")
             && let [value] = args
         {
@@ -73,6 +78,54 @@ impl Host for Expansion {
             Err(stop) => exnative_eval::unsupported(format!("Macro.expand stopped: {stop:?}")),
         })
     }
+}
+
+/// Code.eval_string/1 reached while interpreting a macro. The expression
+/// has no access to the caller's variables, aliases or source loader.
+/// No host process runs the supplied string.
+fn eval_string(source: &[u8], caller: &Env) -> Evaluated<Value> {
+    use exnative_eval::{evaluate_with_bindings, unsupported};
+    use exnative_syntax::parse::{Options, string_to_quoted};
+
+    let Ok(text) = std::str::from_utf8(source) else {
+        return unsupported("non-UTF-8 source for Code.eval_string");
+    };
+    let options = Options {
+        columns: false,
+        token_metadata: false,
+    };
+    let Ok(quoted) = string_to_quoted(text, "nofile", options) else {
+        return unsupported("Code.eval_string source did not parse");
+    };
+    let mut env = Env::new("nofile");
+    env.library = caller.library.clone();
+    env.macro_expand_depth = caller.macro_expand_depth;
+    let (expr, state, env) = crate::expand::expand(&quoted, crate::state::ExState::new(), env)
+        .map_err(|stop| {
+            exnative_eval::Stop::Unsupported(format!("expanding Code.eval_string: {stop:?}"))
+        })?;
+    if !env.warnings.borrow().list.is_empty() {
+        return unsupported("warnings in Code.eval_string");
+    }
+    let program = env.library.program();
+    let (result, mut bindings) = evaluate_with_bindings(&program, "nil", &expr)?;
+    // The pinned frontend emits small bindings in reverse key order.
+    // A larger map has hash order, which we cannot reproduce.
+    let mut visible = Vec::new();
+    for ((name, context), version) in state.read.into_iter().rev() {
+        if context != ":nil" {
+            continue;
+        }
+        let key = Value::atom(&name);
+        let Some(value) = bindings.remove(&(name, version)) else {
+            return unsupported("an unavailable binding in Code.eval_string");
+        };
+        visible.push(Value::tuple(vec![key, value]));
+    }
+    if visible.len() > 32 {
+        return unsupported("a Code.eval_string binding with more than 32 keys");
+    }
+    Ok(Value::tuple(vec![result, Value::list(visible)]))
 }
 
 fn root(mut form: Term, e: &Env) -> Expanded<Term> {

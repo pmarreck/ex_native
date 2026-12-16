@@ -505,6 +505,7 @@ stdlib/prerequisites/raw_file_handle.ex Elixir.NativeRawFileHandleContract
 stdlib/prerequisites/read_file.ex Elixir.NativeReadFileContract
 stdlib/prerequisites/regex_pattern_inspection.ex Elixir.NativeRegexPatternInspectionContract
 stdlib/prerequisites/rename_file.ex Elixir.NativeRenameFileContract
+stdlib/prerequisites/runtime_code.ex Elixir.RuntimeCodeFixture
 stdlib/prerequisites/runtime_code.ex Elixir.RuntimeCodeMacroFixture
 stdlib/prerequisites/safe_relative_path.ex Elixir.NativeSafeRelativePathContract
 stdlib/prerequisites/standard_input.ex Elixir.NativeStandardInputContract

@@ -42,7 +42,19 @@ pub fn evaluate(
     module: &str,
     expr: &exnative_syntax::term::Term,
 ) -> Evaluated<Value> {
-    eval::Frame::new(program, module, value::Bindings::new()).expr(expr)
+    evaluate_with_bindings(program, module, expr).map(|(value, _)| value)
+}
+
+/// Evaluate a fresh expression and retain its versioned variables for
+/// a caller that needs its final binding, such as Code.eval_string.
+pub fn evaluate_with_bindings(
+    program: &Program,
+    module: &str,
+    expr: &exnative_syntax::term::Term,
+) -> Evaluated<(Value, value::Bindings)> {
+    let mut frame = eval::Frame::new(program, module, value::Bindings::new());
+    let result = frame.expr(expr)?;
+    Ok((result, frame.bindings))
 }
 
 /// How an exception was raised.

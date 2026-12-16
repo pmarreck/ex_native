@@ -1132,3 +1132,15 @@ Only the outer call extracts the updated data. For get_and_update_in
 the callback is used directly at the last key and the result keeps
 both values. The native access paths module now matches, for 572
 of 576 modules.
+
+### 2026-12-16. Evaluating source during macro expansion
+
+Code.eval_string/1 inside a macro parses the text in a fresh environment
+and evaluates it through the independent interpreter. The expansion
+can use the compiled standard library. Ordinary caller variables and
+the caller's file loader are unavailable. The evaluator returns the
+value and final visible bindings, with the latest version of a rebound
+variable. Diagnostics during expansion and bindings requiring hash
+order remain unsupported. Runtime evaluation still fails the closed
+world check in decision 0011. The recorded runtime code fixture now
+expands and 573 of 576 modules match.
