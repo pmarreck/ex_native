@@ -35,6 +35,9 @@ integers.ex Elixir.EvalCase.BigCompare
 integers.ex Elixir.EvalCase.BigConversions
 integers.ex Elixir.EvalCase.BigRaises
 integers.ex Elixir.EvalCase.BigShiftsAndPowers
+keyword.ex Elixir.EvalCase.KeywordChange
+keyword.ex Elixir.EvalCase.KeywordRaises
+keyword.ex Elixir.EvalCase.KeywordRead
 quote.ex Elixir.EvalCase.Quote
 try.ex Elixir.EvalCase.Catch
 try.ex Elixir.EvalCase.HandlerOrder
@@ -49,3 +52,6 @@ values.ex Elixir.EvalCase.Arithmetic
 values.ex Elixir.EvalCase.Comparisons
 values.ex Elixir.EvalCase.Data
 values.ex Elixir.EvalCase.Literals
+with.ex Elixir.EvalCase.WithClauseRaises
+with.ex Elixir.EvalCase.WithElse
+with.ex Elixir.EvalCase.WithMatch

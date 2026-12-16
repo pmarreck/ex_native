@@ -8,12 +8,11 @@ use crate::ast::{arrow, atom, head, keyword, list, triple, version};
 use crate::program::Program;
 use crate::value::{Bindings, Fun, Value, cons, get, put};
 use crate::{Evaluated, Stop, error, error_with, unsupported};
-use crate::{erlang, kernel, quote};
+use crate::{erlang, kernel, keyword, quote};
 
 /// The special forms the evaluator does not run yet.
 const NOT_YET: &[&str] = &[
     "receive",
-    "with",
     "%",
     "quote",
     "unquote",
@@ -122,6 +121,7 @@ impl<'p> Frame<'p> {
                 }
                 ("cond", [options]) => self.cond(options),
                 ("try", [options]) => self.try_form(options),
+                ("with", args) => self.with_form(args),
                 ("for", args) => self.comprehension(args),
                 ("<<>>", segments) => self.bitstring(segments),
                 ("fn", clauses) => self.closure(clauses),
@@ -406,6 +406,11 @@ impl<'p> Frame<'p> {
         }
         if module == "elixir_quote" {
             return quote::call(function, args);
+        }
+        // Keyword's functions macros call, natively, unless the program
+        // loaded a Keyword of its own.
+        if module == "Elixir.Keyword" && !self.program.has(module) {
+            return keyword::call(function, &args);
         }
         if let Some(answer) = self.program.host_call(module, function, &args) {
             return answer;

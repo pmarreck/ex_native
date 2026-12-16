@@ -22,6 +22,7 @@ mod exceptions;
 mod half;
 mod handlers;
 mod kernel;
+mod keyword;
 mod lists;
 mod maps;
 pub mod order;
@@ -29,6 +30,7 @@ mod pattern;
 pub mod program;
 mod quote;
 pub mod value;
+mod with;
 
 pub use program::{Host, Program};
 pub use value::Value;

@@ -125,6 +125,17 @@ until `Kernel` lands, and its modules wait until then.
    interpreted from its expanded source, which follows steps 4 and 5:
    none of its modules expands yet, since its files open with top-level
    code and use module attributes and `Kernel`'s macros.
+   `Keyword.fetch/2`, `get/2,3`, `delete/2` and `pop/2,3` run natively
+   since 2026-12-15 (`keyword.rs`, written from their documentation):
+   the conditionals the library's files import call them as those files
+   expand, before the library's own `Keyword`, which expands with those
+   conditionals, can run. `with` runs since then too (`with.rs`), a value
+   no `else` clause matches raising `{else_clause, value}` as Elixir's
+   does. The comparison catches a skipped guard, a skipped expression and
+   losing the unmatched value when there is no `else`. It distinguishes
+   `else_clause` from `with_clause`. The unit tests catch returning the
+   last value for a duplicate key, swapping the elements of the result
+   of `pop` and leaving the deleted key in the list.
 4. **Module bodies.** Attributes (done: `@name value` runs its value,
    expanded, through the evaluator as the module's body runs, and a host
    the expander gives the evaluator answers `Module.__get_attribute__/4`
