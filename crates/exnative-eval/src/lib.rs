@@ -142,3 +142,25 @@ pub fn error_with<T>(tag: &str, value: Value) -> Evaluated<T> {
 pub fn unsupported<T>(why: impl Into<String>) -> Evaluated<T> {
     Err(Stop::Unsupported(why.into()))
 }
+
+/// Evaluate an ordered compiler map without inheriting the caller's
+/// mutable host or macro environment. The supported mapper has no
+/// externally observable effects, so its output depends only on the
+/// input order. The isolated program cannot reenter a host callback.
+pub fn compiler_map(
+    program: &Program,
+    module: &str,
+    items: &Value,
+    fun: &Value,
+) -> Evaluated<Value> {
+    let Value::List { items, tail: None } = items else {
+        return unsupported("a compiler map over a non-list");
+    };
+    let isolated = Program::with_modules_of(program);
+    let frame = eval::Frame::new(&isolated, module, value::Bindings::new());
+    items
+        .iter()
+        .map(|item| frame.apply(fun.clone(), vec![item.clone()]))
+        .collect::<Evaluated<Vec<_>>>()
+        .map(Value::list)
+}

@@ -16,10 +16,27 @@ pub(super) struct Module {
     pub name: String,
     pub attributes: Rc<RefCell<Attributes>>,
     pub defined: Rc<RefCell<Vec<Term>>>,
+    pub loaded: Rc<std::collections::BTreeMap<String, Option<crate::state::Exports>>>,
+    pub queries: Option<Rc<crate::project::Queries>>,
+    pub library: crate::library::Library,
 }
 
 impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        match (module, function, args) {
+            ("Elixir.Code", "ensure_compiled", [Value::Atom(name)]) => {
+                return Some(self.ensure_compiled(name));
+            }
+            ("Elixir.Kernel.ParallelCompiler", "pmap", [items, fun]) => {
+                return Some(exnative_eval::compiler_map(
+                    &self.library.program(),
+                    &self.name,
+                    items,
+                    fun,
+                ));
+            }
+            _ => {}
+        }
         if module != "Elixir.Module" {
             return None;
         }
@@ -44,6 +61,23 @@ impl Host for Module {
 }
 
 impl Module {
+    fn ensure_compiled(&self, name: &str) -> Evaluated<Value> {
+        if matches!(self.loaded.get(name), Some(Some(_)))
+            || crate::modules_table::MODULES
+                .iter()
+                .any(|(module, ..)| *module == name)
+        {
+            return Ok(Value::tuple(vec![Value::atom("module"), Value::atom(name)]));
+        }
+        if name != self.name && self.queries.as_ref().is_some_and(|q| q.missing(name)) {
+            return Ok(Value::tuple(vec![
+                Value::atom("error"),
+                Value::atom("nofile"),
+            ]));
+        }
+        unsupported(format!("Code.ensure_compiled awaiting {name}"))
+    }
+
     fn defines(&self, key: &[Value], kind: Option<&str>) -> Evaluated<Value> {
         let [Value::Atom(name), Value::Int(arity @ 0..=255)] = key else {
             return unsupported("Module.defines? with an invalid signature");

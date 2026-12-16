@@ -280,6 +280,9 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
         name: module.to_owned(),
         attributes: Rc::clone(&e.attributes),
         defined: Rc::clone(&e.defined),
+        loaded: Rc::clone(&e.loaded),
+        queries: e.queries.clone(),
+        library: e.library.clone(),
     };
     let program = e.library.program().with_host(Rc::new(host));
     evaluate_in(&program, module, value, &mut e.body_bindings.borrow_mut())

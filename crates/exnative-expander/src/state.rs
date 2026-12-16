@@ -188,6 +188,7 @@ pub struct Env {
     /// the expander expanded it; its macros are in its payload, in
     /// `compiled`.
     pub loaded: Rc<BTreeMap<String, Option<Exports>>>,
+    pub(crate) queries: Option<Rc<crate::project::Queries>>,
     /// The functions and the macros imported, `functions` and `macros`:
     /// each module with the set it imports from, the latest import first.
     pub functions: Imports,
@@ -272,6 +273,7 @@ impl Env {
             requires: vec!["Elixir.Application".to_owned(), "Elixir.Kernel".to_owned()],
             aliases: Vec::new(),
             loaded: Rc::new(BTreeMap::new()),
+            queries: None,
             functions: kernel_imports(KERNEL_FUNCTIONS),
             macros: kernel_imports(KERNEL_MACROS),
             imported: Rc::new(RefCell::new(BTreeMap::new())),

@@ -219,6 +219,8 @@ projects/application-stop/lib/application_stop.ex Elixir.NativeApplicationStop.A
 projects/dependencies/lib/a_user.ex Elixir.SchedulerDependencies.User
 projects/dependencies/lib/b_point.ex Elixir.SchedulerDependencies.Point
 projects/dependencies/lib/c_macros.ex Elixir.SchedulerDependencies.Macros
+projects/dependencies/lib/d_soft.ex Elixir.SchedulerDependencies.Parallel
+projects/dependencies/lib/d_soft.ex Elixir.SchedulerDependencies.Soft
 projects/dependencies/lib/e_later.ex Elixir.SchedulerDependencies.Later
 projects/dependencies/lib/g_runtime.ex Elixir.SchedulerDependencies.Runtime
 projects/environment-lifecycle/lib/env_entrypoint.ex Elixir.EnvEntrypoint

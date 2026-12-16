@@ -216,3 +216,18 @@ attribute writes in another comprehension. The comparison matches all
 597 modules and the evaluator's independent check matches all 60
 modules. Splicing fragments and mixed blocks of definitions and
 other expressions inside the same loop remain unsupported.
+
+### Compiler queries, 2026-12-16
+
+`Code.ensure_compiled/1` can observe already loaded modules in the
+current project. A missing answer waits until no other file can
+progress. Pending names stay unresolved. If a top-level form stopped
+before revealing a file's module names, the evaluator cannot conclude
+that a module is missing.
+
+For the scheduler's pure `Kernel.ParallelCompiler.pmap/2` over lists,
+the evaluator applies the function in input order in an isolated
+program. It shares immutable definitions and provides no mutable
+module host. It does not implement worker scheduling or effects.
+The project check compares the resulting list and both answers to
+`Code.ensure_compiled/1`. It now covers 60 of 61 project modules.

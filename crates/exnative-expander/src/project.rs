@@ -2,7 +2,7 @@
 //! expanded payloads enter this table. A source never sees its own
 //! modules until it defines them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use exnative_syntax::term::Term;
@@ -22,6 +22,21 @@ struct Module {
 #[derive(Default, Debug)]
 pub struct Project {
     modules: BTreeMap<String, Module>,
+    queries: Option<Rc<Queries>>,
+}
+
+/// Code.ensure_compiled may report a missing module only after
+/// accounting for sources which have not finished expansion yet.
+#[derive(Debug, Default)]
+pub(crate) struct Queries {
+    pending: BTreeSet<String>,
+    incomplete: bool,
+}
+
+impl Queries {
+    pub(crate) fn missing(&self, name: &str) -> bool {
+        !self.incomplete && !self.pending.contains(name)
+    }
 }
 
 pub struct Source<'a> {
@@ -40,11 +55,13 @@ impl Project {
         let mut waiting: Vec<_> = sources.iter().collect();
         while !waiting.is_empty() {
             let mut blocked = Vec::new();
+            let mut queries = Queries::default();
             let before = waiting.len();
             for source in waiting {
                 let Ok(Expansion::Modules { modules, .. }) =
                     project.expand(library, source, loader.clone())
                 else {
+                    queries.incomplete = true;
                     blocked.push(source);
                     continue;
                 };
@@ -52,6 +69,9 @@ impl Project {
                     .iter()
                     .any(|m| m.payload.is_err() || m.exports.is_none())
                 {
+                    queries
+                        .pending
+                        .extend(modules.iter().map(|m| m.name.clone()));
                     blocked.push(source);
                     continue;
                 }
@@ -75,9 +95,20 @@ impl Project {
                 }
             }
             if blocked.len() == before {
-                break;
+                // Allow one final pass with negative answers, then stop
+                // if no more modules could be loaded.
+                let finalized = project.queries.is_some();
+                project.queries = Some(Rc::new(queries));
+                if finalized {
+                    break;
+                }
+            } else {
+                project.queries = None;
             }
             waiting = blocked;
+        }
+        if project.queries.is_none() {
+            project.queries = Some(Rc::default());
         }
         Ok(project)
     }
@@ -92,6 +123,7 @@ impl Project {
         source.relative.clone_into(&mut env.relative_file);
         env.loader = Some(loader);
         env.library = library.clone();
+        env.queries = self.queries.clone();
         for (name, module) in &self.modules {
             if module.file != source.file {
                 Rc::make_mut(&mut env.loaded).insert(name.clone(), Some(module.exports.clone()));
