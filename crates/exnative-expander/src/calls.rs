@@ -31,6 +31,12 @@ pub(crate) fn expand_local_call(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
+    if name == "config_env"
+        && args.is_empty()
+        && let Some(environment) = &e.config_env
+    {
+        return Ok((Term::atom(environment), s, e));
+    }
     if args.len() == 1
         && let Some(kind) = meta::get(meta, "ambiguous_op")
         && s.read
@@ -133,6 +139,16 @@ pub(crate) fn expand_dot_call(
             let (left, sl, el) = expand(left, sl, e)?;
             match atom(&left) {
                 Some(receiver) => {
+                    if receiver == "Elixir.Application"
+                        && el.settings.is_some()
+                        && el.function.is_none()
+                        && matches!(
+                            (right.as_str(), args.len()),
+                            ("compile_env", 2 | 3) | ("compile_env!", 2)
+                        )
+                    {
+                        return crate::settings::compile_env(meta, right, args, s, el);
+                    }
                     if let Some(payload) =
                         macros::required_macro(meta, receiver, right, args.len(), &el)
                     {

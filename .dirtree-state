@@ -531,6 +531,7 @@ annotate=[
 	crates/exnative-expander/src/rewrite/tables.rs = Guard functions and operators, and the inline and rewrite rules, checked against pinned Elixir and OTP
 	crates/exnative-expander/src/scope.rs = Where a construct may not appear: in a match, a guard or a bitstring size
 	crates/exnative-expander/src/scripts.rs = Scripts as the frontend compiles them: statements wrapped in a module named by the path's SHA-256, or a declared entry run
+	crates/exnative-expander/src/settings.rs = Evaluate Config expressions and resolve Application.compile_env on a project
 	crates/exnative-expander/src/sha256.rs = SHA-256 (FIPS 180-4) for the names of scripts' wrapper modules, checked against the standard's vectors
 	crates/exnative-expander/src/state.rs = The expansion state and environment: variables, versions, reads and writes
 	crates/exnative-expander/src/structs.rs = The defaults of a struct built outside a pattern, escaped as code, from the table of Elixir's structs

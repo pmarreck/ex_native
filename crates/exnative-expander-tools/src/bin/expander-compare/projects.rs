@@ -8,6 +8,7 @@ use std::path::{Component, Path};
 use crate::modules::{Kind, compare_source, loader};
 use crate::{Args, Tally, read_recording, stdlib};
 use exnative_expander::project::{Project, Source};
+use exnative_expander::settings::Settings;
 use exnative_syntax::parse::{Options, string_to_quoted};
 
 pub(super) fn compare(args: &Args, tally: &mut Tally) {
@@ -97,7 +98,13 @@ fn compare_project(args: &Args, root: &Path, name: &str, tally: &mut Tally) -> R
             })
         })
         .collect();
-    let project = Project::prepare(&args.library, &sources, loader(args))
+    let settings = match std::fs::read_to_string(root.join("config/config.exs")) {
+        Ok(source) => Settings::read(&source, "dev", &args.library)
+            .map_err(|stop| format!("configuration: {stop:?}"))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+        Err(error) => return Err(format!("cannot read configuration: {error}")),
+    };
+    let project = Project::prepare(&args.library, &sources, loader(args), settings)
         .map_err(|stop| format!("project dependencies: {stop:?}"))?;
     for (file, relative, source, modules, _) in inputs {
         let label = format!("projects/{name}/{file}");

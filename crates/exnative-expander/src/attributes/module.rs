@@ -18,12 +18,14 @@ pub(super) struct Module {
     pub defined: Rc<RefCell<Vec<Term>>>,
     pub loaded: Rc<std::collections::BTreeMap<String, Option<crate::state::Exports>>>,
     pub queries: Option<Rc<crate::project::Queries>>,
+    pub settings: Option<Rc<crate::settings::Settings>>,
     pub library: crate::library::Library,
 }
 
 impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
+            ("Elixir.Application", _, _) => return self.settings.as_ref()?.lookup(function, args),
             ("Elixir.Code", "ensure_compiled", [Value::Atom(name)]) => {
                 return Some(self.ensure_compiled(name));
             }

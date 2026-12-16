@@ -64,6 +64,7 @@ mod require_file;
 pub mod rewrite;
 pub mod scope;
 pub mod scripts;
+pub mod settings;
 pub mod sha256;
 pub mod state;
 pub mod structs;

@@ -1260,3 +1260,20 @@ and uses a struct defined in later files. The attribute containing
 the struct can escape as a map when the module is loaded and exports
 no custom escape function. The comparison now matches 58 of 61
 project modules.
+
+### Project configuration, 2026-12-16
+
+The expander reads each project's `config/config.exs` with its own
+parser and evaluates `config/2` and `config/3` after `import Config`.
+The Mix fixtures build in the default `dev` environment. The test
+also evaluates a conditional in `test` and checks that separate
+reads share no application state. A local counter supplies hygiene
+for configuration macros outside a module.
+
+`Application.compile_env` in a module body looks up an atom key in
+these settings and preserves the distinction between a missing key
+and a false value. Merges, dynamic application names, nested key
+paths and arbitrary Mix configuration scripts remain outside this
+subset. All 61 modules from the 18 successful Mix builds now match,
+as do all 599 modules from the standalone programs and library.
+The two deliberately failing projects still check scheduler errors.

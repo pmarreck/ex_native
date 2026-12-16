@@ -246,6 +246,7 @@ projects/logger-app-disabled-default/lib/boot.ex Elixir.NativeLoggerBoot
 projects/logger-app-disabled-default/lib/boot.ex Elixir.NativeLoggerBootRecorder
 projects/logger-application-resource/lib/resource.ex Elixir.NativeLoggerResource
 projects/mix-version/lib/native_version_mix.ex Elixir.NativeVersionMix
+projects/simple/lib/a_entry.ex Elixir.ProjectEntrypoint
 projects/simple/lib/atom_module.ex project_atom_helper
 projects/simple/lib/z_model.ex Elixir.ProjectModel
 projects/simple/packages/helper/lib/helper.ex Elixir.ProjectDependency

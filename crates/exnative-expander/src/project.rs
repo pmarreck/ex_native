@@ -23,6 +23,7 @@ struct Module {
 pub struct Project {
     modules: BTreeMap<String, Module>,
     queries: Option<Rc<Queries>>,
+    settings: Option<Rc<crate::settings::Settings>>,
 }
 
 /// Code.ensure_compiled may report a missing module only after
@@ -50,8 +51,16 @@ impl Project {
     /// the directory lists its files. Each round must finish at least
     /// one more source. Files that still require unavailable modules
     /// retain their ordinary unsupported diagnostics in the final pass.
-    pub fn prepare(library: &Library, sources: &[Source<'_>], loader: Loader) -> Expanded<Self> {
-        let mut project = Self::default();
+    pub fn prepare(
+        library: &Library,
+        sources: &[Source<'_>],
+        loader: Loader,
+        settings: crate::settings::Settings,
+    ) -> Expanded<Self> {
+        let mut project = Self {
+            settings: Some(Rc::new(settings)),
+            ..Self::default()
+        };
         let mut waiting: Vec<_> = sources.iter().collect();
         while !waiting.is_empty() {
             let mut blocked = Vec::new();
@@ -124,6 +133,7 @@ impl Project {
         env.loader = Some(loader);
         env.library = library.clone();
         env.queries = self.queries.clone();
+        env.settings = self.settings.clone();
         for (name, module) in &self.modules {
             if module.file != source.file {
                 Rc::make_mut(&mut env.loaded).insert(name.clone(), Some(module.exports.clone()));

@@ -189,6 +189,8 @@ pub struct Env {
     /// `compiled`.
     pub loaded: Rc<BTreeMap<String, Option<Exports>>>,
     pub(crate) queries: Option<Rc<crate::project::Queries>>,
+    pub(crate) config_env: Option<String>,
+    pub(crate) settings: Option<Rc<crate::settings::Settings>>,
     /// The functions and the macros imported, `functions` and `macros`:
     /// each module with the set it imports from, the latest import first.
     pub functions: Imports,
@@ -274,6 +276,8 @@ impl Env {
             aliases: Vec::new(),
             loaded: Rc::new(BTreeMap::new()),
             queries: None,
+            config_env: None,
+            settings: None,
             functions: kernel_imports(KERNEL_FUNCTIONS),
             macros: kernel_imports(KERNEL_MACROS),
             imported: Rc::new(RefCell::new(BTreeMap::new())),
@@ -296,6 +300,14 @@ impl Env {
 
     /// `elixir_module:next_counter/1`: `{Module, N}`, N counting from 1.
     pub fn next_counter(&self) -> Expanded<Term> {
+        // Config expressions run outside any module. A counter local to
+        // that evaluation keeps generated variables distinct without
+        // changing __MODULE__ or leaking into the compiled sources.
+        if self.module.is_none() && self.config_env.is_some() {
+            let next = self.counter.get() + 1;
+            self.counter.set(next);
+            return Ok(Term::int(next));
+        }
         let Some(module) = &self.module else {
             return unsupported("a capture outside a module");
         };

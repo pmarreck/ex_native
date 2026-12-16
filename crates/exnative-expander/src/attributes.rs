@@ -282,6 +282,7 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
         defined: Rc::clone(&e.defined),
         loaded: Rc::clone(&e.loaded),
         queries: e.queries.clone(),
+        settings: e.settings.clone(),
         library: e.library.clone(),
     };
     let program = e.library.program().with_host(Rc::new(host));

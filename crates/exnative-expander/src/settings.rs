@@ -1,0 +1,166 @@
+//! Compile-time application settings for one Mix project. Evaluate
+//! configuration with the independent interpreter. Never read the
+//! machine's own Mix environment or another project's application state.
+
+use std::collections::BTreeMap;
+
+use exnative_eval::{Evaluated, Value, evaluate};
+use exnative_syntax::parse::{Options, string_to_quoted};
+use exnative_syntax::term::Term;
+
+use crate::expand::{Out, expand};
+use crate::library::Library;
+use crate::meta::{atom, list, triple};
+use crate::state::{Env, ExState};
+use crate::{Expanded, Stop, unsupported};
+
+#[derive(Debug, Default)]
+pub struct Settings(BTreeMap<(String, String), Value>);
+
+impl Settings {
+    /// The two config forms from Config's public interface. Require
+    /// explicit import before interpreting local calls as Config macros.
+    pub fn read(source: &str, environment: &str, library: &Library) -> Expanded<Self> {
+        let path = "config/config.exs";
+        let options = Options {
+            columns: true,
+            token_metadata: false,
+        };
+        let tree = string_to_quoted(source, path, options)
+            .map_err(|err| Stop::Unsupported(format!("configuration syntax: {err:?}")))?;
+        let forms = match triple(&tree) {
+            Some((name, _, args)) if atom(name) == Some("__block__") => {
+                list(args).unwrap_or_default()
+            }
+            _ => std::slice::from_ref(&tree),
+        };
+        let mut settings = Self::default();
+        let mut imported = false;
+        let mut env = Env::new(path);
+        env.library = library.clone();
+        let mut state = ExState::new();
+        for form in forms {
+            let Some((Term::Atom(name), _, args)) = triple(form) else {
+                return unsupported("a configuration statement");
+            };
+            let args = list(args).unwrap_or_default();
+            if name == "import"
+                && let [module] = args
+            {
+                let (module, _, _) = expand(module, state.clone(), env.clone())?;
+                if atom(&module) == Some("Elixir.Config") {
+                    imported = true;
+                    env.config_env = Some(environment.to_owned());
+                    continue;
+                }
+            }
+            if !imported || name != "config" {
+                return unsupported(format!("a configuration call to {name}"));
+            }
+            let (application, values) = match args {
+                [Term::Atom(app), values] => (app, values.clone()),
+                [Term::Atom(app), key, value] => (
+                    app,
+                    Term::list(vec![Term::tuple(vec![key.clone(), value.clone()])]),
+                ),
+                _ => return unsupported("a configuration with a dynamic application name"),
+            };
+            let (expression, next, next_env) = expand(&values, state, env)?;
+            state = next;
+            env = next_env;
+            let Ok(Value::List { items, tail: None }) =
+                evaluate(&library.program(), "Elixir.Config", &expression)
+            else {
+                return unsupported("configuration without evaluable keyword options");
+            };
+            for item in items {
+                let Value::Tuple(pair) = item else {
+                    return unsupported("a non-pair in configuration");
+                };
+                let [Value::Atom(key), value] = pair.as_slice() else {
+                    return unsupported("a configuration key other than an atom");
+                };
+                if settings
+                    .0
+                    .insert((application.clone(), key.clone()), value.clone())
+                    .is_some()
+                {
+                    return unsupported("configuration values requiring a merge");
+                }
+            }
+        }
+        Ok(settings)
+    }
+
+    pub(crate) fn lookup(&self, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        let (app, key, default) = match (function, args) {
+            ("compile_env", [_, Value::Atom(app), Value::Atom(key), default]) => {
+                (app, key, Some(default))
+            }
+            ("compile_env!", [_, Value::Atom(app), Value::Atom(key)]) => (app, key, None),
+            _ => return None,
+        };
+        Some(match self.0.get(&(app.clone(), key.clone())).or(default) {
+            Some(value) => Ok(value.clone()),
+            None => exnative_eval::unsupported("missing application setting for compile_env!"),
+        })
+    }
+}
+
+/// Application's macros supply the caller's environment and, for the
+/// two-argument form, nil as a default. Evaluate the resulting call
+/// when the module body runs, like every other attribute expression.
+pub(crate) fn compile_env(
+    meta: &Term,
+    name: &str,
+    args: &[Term],
+    s: ExState,
+    e: Env,
+) -> Expanded<Out> {
+    let receiver = Term::atom("Elixir.Application");
+    let dot = Term::call(
+        Term::atom("."),
+        meta.clone(),
+        Term::list(vec![receiver.clone(), Term::atom(name)]),
+    );
+    let mut values = vec![Term::call(Term::atom("__ENV__"), meta.clone(), receiver)];
+    values.extend_from_slice(args);
+    if name == "compile_env" && args.len() == 2 {
+        values.push(Term::atom("nil"));
+    }
+    e.counter.set(e.counter.get() + 1);
+    expand(&Term::call(dot, meta.clone(), Term::list(values)), s, e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_expression_uses_only_the_requested_environment() {
+        let src = r#"import Config
+        config :sample, :number, if(config_env() == :test, do: 2, else: 3)
+        config :sample, active: false"#;
+        for (env, expected) in [("test", 2), ("dev", 3)] {
+            let settings = Settings::read(src, env, &Library::default()).expect("settings");
+            let read = |key| {
+                settings
+                    .lookup(
+                        "compile_env",
+                        &[
+                            Value::nil(),
+                            Value::atom("sample"),
+                            Value::atom(key),
+                            Value::Int(1),
+                        ],
+                    )
+                    .expect("call")
+                    .expect("value")
+                    .to_term()
+            };
+            assert_eq!(read("number"), Some(Term::int(expected)));
+            assert_eq!(read("active"), Some(Term::atom("false")));
+            assert_eq!(read("absent"), Some(Term::int(1)));
+        }
+    }
+}
