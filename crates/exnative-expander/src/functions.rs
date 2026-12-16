@@ -146,15 +146,17 @@ pub(crate) fn store_definition(
             return file_error(&line, worded("invalid_def", message));
         }
     };
-    if get(name_meta, "keep").is_some()
-        || get(name_meta, "generated").is_some()
-        || get(name_meta, "context").is_some()
-    {
+    if get(name_meta, "keep").is_some() || get(name_meta, "generated").is_some() {
         return unsupported("a definition a macro quoted");
     }
     let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
     if let Some(column) = get(name_meta, "column") {
         def_meta.push(Term::tuple(vec![Term::atom("column"), column.clone()]));
+    }
+    // A quoted head records the module that generated it. Its line
+    // belongs to the caller, its argument variables to the macro.
+    if let Some(context) = get(name_meta, "context") {
+        def_meta.push(Term::tuple(vec![Term::atom("context"), context.clone()]));
     }
     let def_meta = Term::list(def_meta);
     assert_valid_name(kind, &name, &args, &def_meta)?;

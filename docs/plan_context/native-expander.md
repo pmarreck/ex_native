@@ -1355,3 +1355,16 @@ on valid UTF-8. These operations do not implement general Erlang chardata,
 other hash algorithms or locale options.
 
 The comparison now covers all 890 recorded modules and 156 rejections.
+
+### Generated definitions, 2026-12-16
+
+The lexical fixture in m0 requires a macro that returns a single
+definition. The module body expands the remote macro before dispatching
+the resulting form. Its function head carries both the call site's line
+and the defining macro's context. Dropping the context changes the
+recorded definition even though its function still works.
+
+The comparison includes the original undefined call in m0/invalid.ex
+and checks the error even though the entry point never calls that
+function. With m0 through m10 included, the comparison covers 895
+modules and 157 rejections.

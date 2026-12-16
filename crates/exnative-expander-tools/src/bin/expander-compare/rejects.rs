@@ -192,6 +192,7 @@ fn judge(case: &str, ours: &Rejection, recorded: &Recorded) -> Result<(), String
     // Milestone fixtures retain their original paths. Their first
     // reason is just as much part of the contract as a reject directory.
     let expected = match case {
+        "m0/invalid.ex" => "undefined_function",
         "m1/fixtures/duplicate-default.ex" => "duplicate_defaults",
         _ => case.rsplit('/').nth(1).unwrap_or_default(),
     };

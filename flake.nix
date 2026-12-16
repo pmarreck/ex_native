@@ -8737,11 +8737,12 @@
       # the compiler and so parses with Elixir's parser: the recordings
       # depend on the frontend and the sources, not on ExNative's parser.
       # The standalone milestone programs, library fixtures, and the
-      # expander's own cases and rejections. m1 also holds test runners
-      # written as scripts. Its .ex files are the application sources.
+      # expander's own cases and rejections. m0 and m1 also hold test runners
+      # written as scripts. Their .ex files are the application sources.
       expanderPrograms = pkgs.lib.fileset.toSource {
         root = ./tests;
         fileset = pkgs.lib.fileset.unions ([
+          (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex") ./tests/m0)
           (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex") ./tests/m1)
           ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects
         ] ++ map (n: ./tests + "/m${toString n}") (pkgs.lib.range 2 10));

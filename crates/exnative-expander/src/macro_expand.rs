@@ -169,7 +169,7 @@ fn root(mut form: Term, e: &Env) -> Expanded<Term> {
     unsupported("Macro.expand exceeded 256 successive root expansions")
 }
 
-fn once(form: &Term, e: &Env) -> Expanded<Option<Term>> {
+pub(crate) fn once(form: &Term, e: &Env) -> Expanded<Option<Term>> {
     let Some((head, meta, rest)) = triple(form) else {
         return Ok(None);
     };

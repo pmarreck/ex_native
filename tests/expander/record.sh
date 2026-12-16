@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # record.sh ORACLE FRONTEND TESTS OUT JOBS [PROJECT...]: records the
 # expander's oracle with ORACLE (tests/expander/oracle.exs) and the
-# packaged frontend FRONTEND: for every program under TESTS/m1 through TESTS/m10,
+# packaged frontend FRONTEND: for every program under TESTS/m0 through TESTS/m10,
 # TESTS/stdlib and TESTS/expander/cases (each `.ex` and `.exs` file but
 # Mix's `mix.exs`), compiled in a VM and working directory of its own, into
 # OUT/programs/NAME.etf, NAME the program's path with `/` as `_`, with
@@ -100,13 +100,13 @@ project() {
 export -f record one rejected project
 
 cd "$tests"
-# Keep both sets disjoint. The invalid fixture belongs to the same
+# Keep both sets disjoint. The invalid fixtures belong to the same
 # rejection comparison as the expander's diagnostic cases.
-find m{1..10} stdlib expander/cases \( -name '*.ex' -o -name '*.exs' \) \
-    ! -name mix.exs ! -path 'm1/fixtures/duplicate-default.ex' | LC_ALL=C sort > "$out/programs.txt"
+find m{0..10} stdlib expander/cases \( -name '*.ex' -o -name '*.exs' \) \
+    ! -name mix.exs ! -path 'm0/invalid.ex' ! -path 'm1/fixtures/duplicate-default.ex' | LC_ALL=C sort > "$out/programs.txt"
 test -s "$out/programs.txt"
 xargs -P "$jobs" -I{} bash -c 'one "$@"' _ "$oracle" "$frontend" "$tests" "$out" {} < "$out/programs.txt"
-find expander/rejects m1/fixtures/duplicate-default.ex -name '*.ex' | LC_ALL=C sort > "$out/rejects.txt"
+find expander/rejects m0/invalid.ex m1/fixtures/duplicate-default.ex -name '*.ex' | LC_ALL=C sort > "$out/rejects.txt"
 test -s "$out/rejects.txt"
 mkdir -p "$out/rejects"
 xargs -P "$jobs" -I{} bash -c 'rejected "$@"' _ "$oracle" "$frontend" "$tests" "$out" {} < "$out/rejects.txt"

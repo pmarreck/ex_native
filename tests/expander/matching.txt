@@ -147,6 +147,11 @@ frontend/stdlib/string.chars.version.requirement.ex Elixir.ExNative.Std.String.C
 frontend/stdlib/version.ex Elixir.ExNative.Std.Version
 frontend/stdlib/version.invalid_requirement_error.ex Elixir.ExNative.Std.Version.InvalidRequirementError
 frontend/stdlib/version.invalid_version_error.ex Elixir.ExNative.Std.Version.InvalidVersionError
+m0/hello.ex Elixir.Hello
+m0/lexical.ex Elixir.M0.Inner
+m0/lexical.ex Elixir.M0.Lexical
+m0/lexical.ex Elixir.M0.Macros
+m0/lexical.ex Elixir.M0.Outer
 m1/cross-target.ex Elixir.NativeCrossTarget
 m1/fixtures/actor.ex Elixir.ActorCase
 m1/fixtures/calls.ex Elixir.Bridge

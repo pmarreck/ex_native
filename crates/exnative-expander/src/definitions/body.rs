@@ -23,8 +23,8 @@ use crate::modules_table::MODULES;
 use crate::state::{Env, ExState, Exports};
 use crate::warnings::{self, Reason};
 use crate::{
-    Expanded, defstruct, directives, file_error, kernel_macros, kernel_source, quoted, raise,
-    unsupported, worded,
+    Expanded, defstruct, directives, file_error, kernel_macros, kernel_source, macro_expand,
+    quoted, raise, unsupported, worded,
 };
 
 /// The modules `check_module_availability/3` reserves: those named like
@@ -89,7 +89,7 @@ pub(super) fn compile(
             );
         }
     }
-    let forms = match triple(body) {
+    let mut forms = match triple(body) {
         Some((Term::Atom(name), _, args)) if name == "__block__" => {
             list(args).unwrap_or_default().to_vec()
         }
@@ -113,7 +113,17 @@ pub(super) fn compile(
     let mut s = ExState::new();
     let mut steps = Vec::with_capacity(forms.len());
     let mut specs = specs::Specs::default();
-    for form in &forms {
+    for form in &mut forms {
+        // A required macro can return a definition. Dispatch that result
+        // as a module form before ordinary expression expansion reaches
+        // the generated def. Keep its counter and lexical metadata.
+        if let Some((head, _, _)) = triple(form)
+            && let Some((dot, _, _)) = triple(head)
+            && atom(dot) == Some(".")
+            && let Some(result) = macro_expand::once(form, &e)?
+        {
+            *form = result;
+        }
         match triple(form) {
             Some((Term::Atom(name), form_meta, args))
                 if matches!(name.as_str(), "alias" | "require" | "import")
