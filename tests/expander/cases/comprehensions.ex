@@ -2,6 +2,9 @@
 # uniq and reduce options, the into: [] Elixir adds when the value is used,
 # and comprehensions in statement position, which collect nothing.
 defmodule ExpanderCase.Comprehensions do
+  def packets(data), do: for(<<n, body::binary-size(n) <- data>>, do: body)
+  def filtered(tag, data), do: for(<<^tag, id::4, flags::4 <- data>>, flags > 0, do: id)
+
   def collected(list) do
     for {key, value} when is_atom(key) <- list, value > 0, do: {key, value}
   end

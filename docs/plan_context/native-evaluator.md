@@ -117,8 +117,11 @@ until `Kernel` lands, and its modules wait until then.
    crate, the oracle and `evaluatorComparison` land with it.
 2. **Control and data** (done). `try` with `rescue`, `catch`, `else`
    and `after`, `for` comprehensions, integers of any size, and
-   bitstrings built and matched. Binary generators wait on the
-   expander, which declines them.
+   bitstrings built and matched. Since 2026-12-16 binary generators
+   consume complete frames, skipping failed patterns and stopping on
+   incomplete input. All 58 evaluator modules match the oracle. The
+   tests cover partial bytes, variable widths, invalid UTF-8, pins,
+   repeated variables and widths that overflow when scaled by the unit.
 3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively
    (done: on the arguments they take, a map gone through only where
    Erlang keeps term order), and ExNative's own standard library,

@@ -134,6 +134,7 @@ expander/rejects/unhandled_arrow_op/parenthesized.ex
 expander/rejects/unhandled_cons_op/bar.ex
 expander/rejects/unhandled_type_op/type-operator.ex
 expander/rejects/unknown_match/tuple.ex
+expander/rejects/unsized_binary/generator.ex
 expander/rejects/unsized_binary/pattern.ex
 expander/rejects/unsupported_option/alias.ex
 expander/rejects/unsupported_option/for.ex

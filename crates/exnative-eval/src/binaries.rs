@@ -6,9 +6,7 @@
 //! `bitstring`, `utf8`, `utf16` or `utf32`, `signed` or `unsigned`, `big`,
 //! `little` or `native` (little, on the hosts ExNative compiles on), and
 //! `size(n)` and `unit(n)`. A segment that cannot be built raises
-//! `badarg`; one that cannot match fails the match. What the evaluator
-//! does not take yet stops it: 16-bit floats, and little-endian integers
-//! that are not a whole number of bytes.
+//! `badarg`; one that cannot match fails the match.
 
 use exnative_syntax::term::{Integer, Term};
 
@@ -206,7 +204,12 @@ impl Frame<'_> {
             let value = self.expr(value)?;
             let size = match spec.size {
                 Some(size) => match self.expr(size)? {
-                    Value::Int(size) if size >= 0 => Some(size as usize * spec.unit()),
+                    Value::Int(size) if size >= 0 => {
+                        let Some(width) = (size as usize).checked_mul(spec.unit()) else {
+                            return error(Value::atom("system_limit"));
+                        };
+                        Some(width)
+                    }
                     _ => return badarg(),
                 },
                 None => spec.default_size().map(|size| size as usize * spec.unit()),
@@ -266,24 +269,32 @@ impl Frame<'_> {
         let Some(bits) = value.as_bits() else {
             return Ok(false);
         };
-        Ok(self.match_segments(segments, &bits, 0, bound)? == Some(bits.len()))
+        Ok(self.match_segments(segments, &bits, 0, bound, false)? == Some((bits.len(), true)))
     }
 
-    /// Matches `segments` against `bits` from `from`: where the match ends,
-    /// or `None` when it fails.
+    /// Matches `segments` against `bits` from `from`: where the frame ends
+    /// and whether its patterns match. A generator skips a complete frame
+    /// on mismatch and stops if a segment cannot be decoded.
     pub(crate) fn match_segments(
         &self,
         segments: &[Term],
         bits: &Bits,
         from: usize,
         bound: &mut Bindings,
-    ) -> Evaluated<Option<usize>> {
+        generator: bool,
+    ) -> Evaluated<Option<(usize, bool)>> {
         let mut at = from;
+        let mut matched = true;
         for term in segments {
             let (pattern, spec) = segment(term)?;
             let size = match spec.size {
                 Some(size) => match self.size_of(size, bound)? {
-                    Some(size) => Some(size * spec.unit()),
+                    Some(size) => {
+                        let Some(width) = size.checked_mul(spec.unit()) else {
+                            return Ok(None);
+                        };
+                        Some(width)
+                    }
                     None => return Ok(None),
                 },
                 // A literal string matches its own bytes.
@@ -358,11 +369,14 @@ impl Frame<'_> {
                 }
             };
             if !self.matches(pattern, &value, bound)? {
-                return Ok(None);
+                if !generator {
+                    return Ok(None);
+                }
+                matched = false;
             }
             at += taken;
         }
-        Ok(Some(at))
+        Ok(Some((at, matched)))
     }
 
     /// A pattern segment's size, from a literal or a variable bound

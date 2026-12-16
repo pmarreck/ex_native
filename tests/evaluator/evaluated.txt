@@ -1,4 +1,5 @@
 bitstrings.ex Elixir.EvalCase.BitsBuild
+bitstrings.ex Elixir.EvalCase.BitsGenerate
 bitstrings.ex Elixir.EvalCase.BitsLittleAndHalf
 bitstrings.ex Elixir.EvalCase.BitsMatch
 bitstrings.ex Elixir.EvalCase.BitsRaise

@@ -16,7 +16,7 @@ use exnative_syntax::term::Term;
 use crate::ast::{arrow, atom, head, keyword, list, triple};
 use crate::eval::Frame;
 use crate::order::exactly_equal;
-use crate::value::{Value, get, in_term_order, put};
+use crate::value::{Bindings, Value, get, in_term_order, put};
 use crate::{Evaluated, error, error_with, unsupported};
 
 /// Where the body's values go.
@@ -97,8 +97,46 @@ impl Frame<'_> {
                 self.bindings = outer;
                 Ok(())
             }
-            Some((name, _, _)) if atom(name) == Some("<<>>") => {
-                unsupported("a bitstring generator, which the expander does not expand yet")
+            Some((name, _, args)) if atom(name) == Some("<<>>") => {
+                let Some([generator]) = list(args) else {
+                    return unsupported("a binary generator without one arrow");
+                };
+                let Some((op, _, pair)) = triple(generator) else {
+                    return unsupported("a binary generator without an arrow");
+                };
+                let Some([left, right]) = list(pair).filter(|_| atom(op) == Some("<-")) else {
+                    return unsupported("a binary generator without a pattern and source");
+                };
+                let Some((name, _, segments)) = triple(left) else {
+                    return unsupported("a binary generator without a bitstring pattern");
+                };
+                let Some(segments) = list(segments).filter(|_| atom(name) == Some("<<>>")) else {
+                    return unsupported("a binary generator without segments");
+                };
+                let input = self.expr(right)?;
+                let Some(bits) = input.as_bits() else {
+                    return error_with("bad_generator", input);
+                };
+                let outer = self.bindings.clone();
+                let mut from = 0;
+                while from < bits.len() {
+                    let mut bound = Bindings::new();
+                    let Some((end, matched)) =
+                        self.match_segments(segments, &bits, from, &mut bound, true)?
+                    else {
+                        break;
+                    };
+                    if end == from {
+                        return unsupported("a binary generator with a zero-width frame");
+                    }
+                    if matched {
+                        self.bindings.extend(bound);
+                        self.qualify(rest, body, collected, seen)?;
+                        self.bindings = outer.clone();
+                    }
+                    from = end;
+                }
+                Ok(())
             }
             // A filter: neither nil nor false lets the rest run.
             _ => {

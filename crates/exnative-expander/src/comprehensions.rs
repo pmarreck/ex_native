@@ -21,7 +21,7 @@ use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Env, ExState};
 use crate::unused::{merge_and_check_unused_vars, reset_unused_vars};
 use crate::warnings::{Reason, file_warn};
-use crate::{Expanded, file_error, raise, unsupported, worded};
+use crate::{Expanded, file_error, raise, worded};
 
 /// `expand_for/4`: `for` with `args`, `returns` when its value is used.
 pub fn expand_for(meta: &Term, args: &[Term], returns: bool, s: ExState, e: Env) -> Expanded<Out> {
@@ -144,19 +144,45 @@ fn expand_generator(case: &Term, s: ExState, e: Env) -> Expanded<Out> {
             );
             Ok((generator, sl, el))
         }
-        Some((Term::Atom(name), _, args))
-            if name == "<<>>" && list(args).is_some_and(ends_with_generator) =>
+        Some((Term::Atom(name), meta, args))
+            if name == "<<>>"
+                && let Some((last, prefix)) = list(args).and_then(<[_]>::split_last)
+                && let Some((op, arrow, pair)) = triple(last)
+                && atom(op) == Some("<-")
+                && let Some([last, input]) = list(pair) =>
         {
-            unsupported("a bitstring generator")
+            // In <<a, b <- input>> only b is on the arrow's left.
+            // The expanded arrow has the entire bitstring as its pattern.
+            let mut segments = prefix.to_vec();
+            segments.push(last.clone());
+            let before = s.clone();
+            let (input, state, e) = expand(input, s, e)?;
+            let state = state.reset_read(&before);
+            let (pattern, state, e) = crate::clauses::match_with(
+                |args, s, e| crate::bitstrings::expand_bitstring(meta, args, true, s, e),
+                arrow,
+                segments.as_slice(),
+                || {
+                    Term::call(
+                        Term::atom("<<>>"),
+                        meta.clone(),
+                        Term::list(segments.clone()),
+                    )
+                },
+                state.clone(),
+                &state,
+                e,
+            )?;
+            let arrow = Term::call(
+                Term::atom("<-"),
+                arrow.clone(),
+                Term::list(vec![pattern, input]),
+            );
+            let generator = Term::call(Term::atom("<<>>"), meta.clone(), Term::list(vec![arrow]));
+            Ok((generator, state, e))
         }
         _ => expand(case, s, e),
     }
-}
-
-fn ends_with_generator(args: &[Term]) -> bool {
-    args.last().and_then(triple).is_some_and(|(name, _, args)| {
-        atom(name) == Some("<-") && list(args).is_some_and(|a| a.len() == 2)
-    })
 }
 
 /// `assert_generator_start/3`: whether a comprehension begins with a

@@ -43,6 +43,7 @@ defmodule EvalCase.BitsMatch do
     [
       header(<<1, 2, 0, 5, "rest">>),
       header(<<9>>),
+      overflow(<<2305843009213693952::64>>),
       sized(<<3::4, 5::6, 1::2, 7>>),
       signed(<<255, 254>>),
       little(<<1, 2, 3, 4>>),
@@ -55,6 +56,9 @@ defmodule EvalCase.BitsMatch do
       odd(<<1::3, 2::5, 6::4>>)
     ]
   end
+
+  defp overflow(<<n::64, data::binary-size(n)>>), do: data
+  defp overflow(_), do: :no_match
 
   defp header(<<a, b, len::16, rest::binary>>), do: {a, b, len, rest}
   defp header(other), do: {:no, other}
@@ -81,6 +85,12 @@ defmodule EvalCase.BitsGenerate do
   def run do
     [
       for(<<c <- id("abc")>>, do: c),
+      for(<<1, n <- id(<<2, 11, 1, 19>>)>>, do: n),
+      for(<<a, a <- id(<<1, 2, 3, 3>>)>>, do: a),
+      for(<<n, b::binary-size(n) <- id(<<1, 6, 2, 7, 8, 1>>)>>, do: b),
+      for(<<c::utf8 <- id(<<65, 255, 66>>)>>, do: c),
+      for(<<c::3 <- id(<<1::3, 5::3, 1::1>>)>>, do: c),
+      for(tag <- [1, 2], <<^tag, v <- id(<<2, 4, 1, 9>>)>>, do: {tag, v}),
       for(<<a::4, b::4 <- id(<<0x12, 0x34>>)>>, do: {a, b}),
       for(<<c::utf8 <- id("hé!")>>, do: c),
       for(<<c <- id(<<1, 2, 3>>)>>, c > 1, do: c),
@@ -96,6 +106,8 @@ defmodule EvalCase.BitsRaise do
   def run do
     [
       caught(fn -> <<id(:a)>> end),
+      caught(fn -> <<id("")::binary-size(id(2305843009213693952))>> end),
+      caught(fn -> for(<<x <- id(:error)>>, do: x) end),
       caught(fn -> <<id(1.5)::integer>> end),
       caught(fn -> <<id(<<1::4>>)::binary>> end),
       caught(fn -> <<id("ab")::binary-size(5)>> end),

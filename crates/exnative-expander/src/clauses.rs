@@ -36,7 +36,7 @@ pub fn match_pattern(
 /// `elixir_clauses:match/6`: `fun` expands `expr` in a match, whose
 /// variables may not depend on themselves (`validate_cycles/4` at `meta`,
 /// with `shown`, the pattern as Elixir writes it).
-fn match_with<T: ?Sized, R>(
+pub(crate) fn match_with<T: ?Sized, R>(
     fun: impl FnOnce(&T, ExState, Env) -> Expanded<(R, ExState, Env)>,
     meta: &Term,
     expr: &T,

@@ -1101,3 +1101,12 @@ The comparison includes the callback metadata even after replacement.
 A unit test checks the exact counter in a subsequent conditional for
 both defstruct and defexception. The actor message failure program and
 two new modules bring the total to 567 of 576.
+
+### 2026-12-16. Binary generators
+
+The arrow inside a bitstring generator takes the entire preceding
+sequence of segments as its pattern. All segments require a size,
+including a trailing binary. The comparison now checks Elixir's
+diagnostic for an unsized generator and the wording of all 142
+rejected programs. The evaluator handles the resulting generator
+in the same loop over qualifiers as list and map generators.
