@@ -1,4 +1,4 @@
-//! ExNative's own Kernel (`kernel/kernel.ex`): the macros of Kernel that
+//! ExNative's own Kernel (sources in `kernel/`): the macros of Kernel that
 //! the expander does not expand itself, as Elixir source written from
 //! Kernel's documentation and the expansion Elixir records for them, not
 //! adapted from Elixir's `kernel.ex`. The expander expands it once per
@@ -18,7 +18,15 @@ use crate::macros;
 use crate::state::Env;
 
 /// The source, as the expander ships it.
-const SOURCE: &str = include_str!("../kernel/kernel.ex");
+// Assemble both groups as a single module. The sigils use the same
+// private helpers and lack of implicit imports as the other macros.
+const SOURCE: &str = concat!(
+    "defmodule Kernel do\n",
+    include_str!("../kernel/kernel.ex"),
+    "\n",
+    include_str!("../kernel/sigils.ex"),
+    "\nend\n",
+);
 
 /// The file the source expands as.
 const FILE: &str = "kernel.ex";
@@ -144,6 +152,13 @@ mod tests {
             ("or", 2),
             ("|>", 2),
             ("to_string", 1),
+            ("to_charlist", 1),
+            ("tap", 2),
+            ("then", 2),
+            ("is_nil", 1),
+            ("is_non_struct_map", 1),
+            ("..", 0),
+            ("sigil_w", 2),
             ("<>", 2),
             ("in", 2),
             ("..", 2),

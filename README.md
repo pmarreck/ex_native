@@ -350,8 +350,8 @@ behavior: `kernel_macros.rs` holds `defmodule`, `def` and `defp`,
 `at_macro.rs` holds `@`, `defaults.rs` default arguments,
 `defstruct.rs` `defstruct` and `enforce_keys.rs` `@enforce_keys`, and
 the others written so far are Elixir
-source in `crates/exnative-expander/kernel/kernel.ex`, which
-`kernel_source.rs` loads for the evaluator to run.
+source in `crates/exnative-expander/kernel/{kernel,sigils}.ex`, which
+`kernel_source.rs` combines in one module for the evaluator to run.
 The frontend's project scheduler, `frontend/parallel_compiler.exs` and the
 three `parallel_compiler_*.exs` beside it, adapts Elixir's
 `lib/kernel/parallel_compiler.ex` and keeps its Apache 2.0 notice.

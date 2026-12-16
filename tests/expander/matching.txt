@@ -43,6 +43,7 @@ expander/cases/kernel-regex.ex Elixir.ExpanderCase.KernelRegex
 expander/cases/kernel-sigil-escapes.ex Elixir.ExpanderCase.KernelSigilEscapes
 expander/cases/kernel-sigils-raise.ex Elixir.ExpanderCase.KernelSigilsRaise
 expander/cases/kernel-structs.ex Elixir.ExpanderCase.KernelStructs
+expander/cases/kernel-values.ex Elixir.ExpanderCase.KernelValues
 expander/cases/macros-run-more.ex Elixir.ExpanderCase.MacrosRunMore
 expander/cases/macros-run-more.ex Elixir.ExpanderCase.MacrosRunMore.Lib
 expander/cases/macros-run.ex Elixir.ExpanderCase.MacrosRun

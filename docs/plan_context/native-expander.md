@@ -1207,3 +1207,14 @@ functions. These generated modules do not extend the lexical list in
 surrounding module declarations. The protocol fixture checks that
 distinction inside and after a pair of implementations, and covers
 `List.Chars` and `Inspect`. All 595 recorded modules match.
+
+### Value macros, 2026-12-16
+
+`kernel_source.rs` combines the expressions in `kernel/kernel.ex` and
+`kernel/sigils.ex` in one module. The same parser, expander and evaluator
+process both groups. The fixture compares calls through `then`, the
+order of hygienic bindings in `tap`, charlist conversion, the full range
+and two predicates inside and outside guards. The assignments in the
+pinned expansion of `tap` carry line 1404 from its definition. A change
+to that location on a compiler upgrade will change the comparison.
+All 596 recorded modules match.
