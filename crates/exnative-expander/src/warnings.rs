@@ -145,9 +145,69 @@ pub struct Warning {
     pub site: Option<(String, String, usize)>,
 }
 
+/// The checker warns when a function call targets a public macro.
+/// Compile options can suppress a diagnostic even if they occur later.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MissingRequire {
+    pub line: i64,
+    pub column: Option<i64>,
+    pub message: String,
+    owner: String,
+    target: String,
+    name: String,
+    arity: usize,
+}
+
+pub(crate) fn missing_require(meta: &Term, e: &Env, receiver: &str, name: &str, arity: usize) {
+    let Some(owner) = &e.module else {
+        return;
+    };
+    if e.function.is_none() || meta::is_true(meta, "generated") {
+        return;
+    }
+    let module = crate::dispatch::inspect_module(receiver);
+    let message = format!(
+        "{module}.{name}/{arity} is undefined or private. However, there is a macro with the same name and arity. Be sure to require {module} if you intend to invoke this macro"
+    );
+    e.warnings
+        .borrow_mut()
+        .missing_require
+        .push(MissingRequire {
+            line: meta::line(meta),
+            column: small(meta::get(meta, "column")),
+            message,
+            owner: owner.clone(),
+            target: receiver.to_owned(),
+            name: name.to_owned(),
+            arity,
+        });
+}
+
+impl MissingRequire {
+    fn suppressed(&self, option: &Term) -> bool {
+        match option {
+            Term::Atom(module) => module == &self.target || module == "all_warnings",
+            Term::Tuple(items) => matches!(items.as_slice(),
+                [Term::Atom(module), Term::Atom(name), arity]
+                if module == &self.target && name == &self.name && *arity == Term::int(self.arity as i64)),
+            _ => meta::list(option).is_some_and(|items| items.iter().any(|v| self.suppressed(v))),
+        }
+    }
+}
+
+pub(crate) fn apply_options(e: &Env, module: &str, options: &Term) {
+    let opts = meta::list(options).unwrap_or_default();
+    e.warnings.borrow_mut().missing_require.retain(|warning| {
+        warning.owner != module || !opts.iter().any(|item| matches!(item, Term::Tuple(fields)
+            if matches!(fields.as_slice(), [Term::Atom(key), value] if key == "no_warn_undefined" && warning.suppressed(value))))
+    });
+}
+
 /// The warnings of a file, in the order Elixir emits them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Warnings {
+    /// Missing-require diagnostics, checked after a module compiles.
+    pub missing_require: Vec<MissingRequire>,
     pub list: Vec<Warning>,
     /// Why the list may differ from Elixir's even where the expander
     /// follows Elixir: an order or a column that the expander does not

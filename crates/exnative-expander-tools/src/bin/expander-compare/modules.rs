@@ -212,7 +212,7 @@ pub fn compare_source(
             Kind::Program => {}
             // Elixir emitted none: the frontend refuses a library module
             // whose compilation has a diagnostic.
-            Kind::Library if !warnings.list.is_empty() => {
+            Kind::Library if !warnings.list.is_empty() || !warnings.missing_require.is_empty() => {
                 println!(
                     "FAILED {program}: the expander warns, but Elixir compiles it without a diagnostic"
                 );

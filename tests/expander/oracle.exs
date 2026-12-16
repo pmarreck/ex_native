@@ -188,6 +188,18 @@ defmodule ExpansionOracle do
     Enum.reverse(warnings)
   end
 
+  # Missing require is a checker warning after expansion. Keep it
+  # separate from the ordered file_warn trace. Parallel checkers can
+  # deliver diagnostics in different orders, so compare by location.
+  def missing_require(diagnostics) do
+    for %{severity: :warning, message: message, position: at, span: span} <- diagnostics,
+        String.contains?(message, "there is a macro with the same name and arity") do
+      {line, column} = if is_tuple(at), do: at, else: {at, nil}
+      {line, column, span, message}
+    end
+    |> Enum.sort()
+  end
+
   def write_warnings(out, warnings, absent) do
     binary = :erlang.term_to_binary(warnings, [:deterministic])
     absent!(binary, absent)
@@ -267,15 +279,17 @@ case System.argv() do
     tracer = ExpansionOracle.trace_warnings()
     source = File.read!(Path.join(root, program))
 
-    case ExNative.Frontend.Capture.compile(source, program) do
-      {{:ok, _}, _diagnostics} -> :ok
-      {{:error, error}, _diagnostics} -> raise error
+    {status, diagnostics} = ExNative.Frontend.Capture.compile(source, program)
+    case status do
+      {:ok, _} -> :ok
+      {:error, error} -> raise error
     end
 
     warnings = ExpansionOracle.warnings(tracer)
     absent = [Path.expand(frontend), Path.expand(root), File.cwd!()]
     ExpansionOracle.write(out, absent)
     ExpansionOracle.write_warnings(out <> ".warnings", warnings, absent)
+    ExpansionOracle.write_warnings(out <> ".require", ExpansionOracle.missing_require(diagnostics), absent)
 
   ["reject", frontend, root, program, out] ->
     ExpansionOracle.start(frontend)

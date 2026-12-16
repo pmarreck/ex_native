@@ -60,6 +60,11 @@ pub struct Tally {
 /// rejects as Elixir does.
 pub fn compare(dir: &Path, kind: &str, program: &str, ours: &Warnings, tally: &mut Tally) {
     tally.compared += 1;
+    if kind == "programs"
+        && let Err(message) = compare_require(dir, program, ours)
+    {
+        tally.failures.push(format!("{program}: {message}"));
+    }
     let path = dir
         .join(kind)
         .join(format!("{}.etf.warnings", program.replace('/', "_")));
@@ -163,6 +168,41 @@ fn term(warning: &Warning) -> Term {
         Term::Binary(warning.message.clone().into_bytes()),
         site,
     ])
+}
+
+/// A separate check of diagnostics delivered after expansion. Sorting
+/// removes scheduler order while keeping duplicates and exact locations.
+fn compare_require(dir: &Path, program: &str, ours: &Warnings) -> Result<(), String> {
+    let path = dir
+        .join("programs")
+        .join(format!("{}.etf.require", program.replace('/', "_")));
+    let bytes =
+        std::fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let expected =
+        etf::decode(&bytes).map_err(|error| format!("invalid checker diagnostics: {error:?}"))?;
+    let mut sorted = ours.missing_require.iter().collect::<Vec<_>>();
+    sorted.sort_by_key(|warning| (warning.line, warning.column, &warning.message));
+    let actual = Term::list(
+        sorted
+            .iter()
+            .map(|warning| {
+                Term::tuple(vec![
+                    Term::int(warning.line),
+                    warning.column.map_or_else(|| Term::atom("nil"), Term::int),
+                    Term::atom("nil"),
+                    Term::binary(&warning.message),
+                ])
+            })
+            .collect(),
+    );
+    if actual != expected {
+        return Err(format!(
+            "missing require: Elixir {}, ours {}",
+            elixir_like(&expected),
+            elixir_like(&actual)
+        ));
+    }
+    Ok(())
 }
 
 /// The recorded warnings: each its emitter, its reason's name and itself.

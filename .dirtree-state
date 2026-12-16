@@ -1003,6 +1003,7 @@ annotate=[
 	tests/expander/cases/protocol.ex = Case: resolving an aliased implementation target and its methods
 	tests/expander/cases/reachability.ex = Case: private functions reached through others and unreachable ones
 	tests/expander/cases/require-unknown-macros.ex = Case: a call to a required module whose macros the expander cannot know, left unexpanded
+	tests/expander/cases/require-warning.ex = Case: calls and captures of macros without require and compiler option suppression
 	tests/expander/cases/rewrites.ex = Case: remote calls rewritten as Erlang calls, and calls on aliases, atoms and the module
 	tests/expander/cases/script-directive.exs = Case: a script whose top-level alias reaches the module after it and the statements it wraps
 	tests/expander/cases/script-entry.exs = Case: a script whose one statement runs a function of a module it declares, compiled without a wrapper

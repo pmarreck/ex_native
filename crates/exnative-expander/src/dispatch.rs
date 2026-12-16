@@ -275,14 +275,20 @@ pub fn dispatch_require(
         || e.requires
             .binary_search_by(|module| module.as_str().cmp(receiver))
             .is_ok();
-    // A macro of a module the file defined before: a call to a required
-    // one's runs it (crate::macros), before this dispatch; a capture of
-    // it, or a call to it unrequired, is an error.
-    if let Some(payload) = e.compiled.get(receiver)
-        && macros::defines_macro(payload, name, arity)
+    // Without require even a known macro compiles as a remote
+    // function. The checker warns about it after expansion.
+    let file_macro = e
+        .compiled
+        .get(receiver)
+        .is_some_and(|payload| macros::defines_macro(payload, name, arity));
+    if !required
+        && (file_macro || exports(receiver).is_some_and(|(_, table)| contains(table, name, arity)))
     {
+        crate::warnings::missing_require(meta, e, receiver, name, arity);
+    }
+    if required && file_macro {
         return unsupported(format!(
-            "a capture or an unrequired call of the macro {}.{name}/{arity}, which is an error",
+            "a capture of the required macro {}.{name}/{arity}",
             inspect_module(receiver)
         ));
     }

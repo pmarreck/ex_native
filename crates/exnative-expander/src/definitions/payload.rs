@@ -96,6 +96,7 @@ pub(super) fn payload(
             .is_some_and(|definition| !definition.clauses.is_empty())
     };
     let compile_opts = e.attributes.borrow().compile_opts(defined, &unreachable)?;
+    crate::warnings::apply_options(e, module, &compile_opts);
     if let Some(implementation) = implementation {
         specs.add_implementation(meta, implementation)?;
     }

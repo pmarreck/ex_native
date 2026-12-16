@@ -5,7 +5,8 @@
 # TESTS/stdlib and TESTS/expander/cases (each `.ex` and `.exs` file but
 # Mix's `mix.exs`), compiled in a VM and working directory of its own, into
 # OUT/programs/NAME.etf, NAME the program's path with `/` as `_`, with
-# the warnings Elixir's expansion emits for it in NAME.etf.warnings; for
+# the warnings Elixir's expansion emits for it in NAME.etf.warnings and the checker warnings for calling
+# macros without require in NAME.etf.require; for
 # every program under TESTS/expander/rejects, which Elixir rejects, the
 # errors it reports into OUT/rejects/NAME.etf, with the warnings it emits
 # before it stops in NAME.etf.warnings, listed in OUT/rejects.txt;

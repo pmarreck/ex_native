@@ -59,6 +59,10 @@ expander/cases/quote.ex Elixir.ExpanderCase.QuoteImports
 expander/cases/reachability.ex Elixir.ExpanderCase.Reachability
 expander/cases/require-unknown-macros.ex Elixir.ExpanderRequireTarget
 expander/cases/require-unknown-macros.ex Elixir.ExpanderRequireUser
+expander/cases/require-warning.ex Elixir.ExpanderCase.CapturedMacro
+expander/cases/require-warning.ex Elixir.ExpanderCase.Suppressed
+expander/cases/require-warning.ex Elixir.ExpanderCase.Unrequired
+expander/cases/require-warning.ex Elixir.ExpanderCase.UnrequiredCaller
 expander/cases/rewrites.ex Elixir.ExpanderCase.Rewrites
 expander/cases/script-directive.exs Elixir.ExNative.Script.SE89E7E96010A21E23FDB72CF71C1C21187C4846768C04096B84F0673A9FA7DCF
 expander/cases/script-directive.exs Elixir.ExpanderScriptDirectiveTarget

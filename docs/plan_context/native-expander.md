@@ -1181,3 +1181,19 @@ header includes a big-endian CRC32 and the caller's Unicode flag.
 An inline `(*UTF)` leaves that flag clear. Tests compare every byte
 for plain, raw and Unicode patterns, repeated export modifiers and
 an escaped NUL. All 579 modules in the 400 recorded programs match.
+
+### Missing require, 2026-12-16
+
+A public macro in a module the caller has not required expands as a
+function call. The checker can warn after expansion, when all compile
+options are known. Its diagnostics never reach the ordered expansion
+warning trace. The oracle now saves them separately from the compiler's
+diagnostic list. It sorts them by location so checker scheduling cannot
+change the comparison. The comparison includes the message, line,
+column and span, and checks for missing and extra warnings.
+
+The fixture covers a macro defined earlier in the file, a standard
+library macro, a captured function and suppression. All 583 modules in
+401 recorded programs now match, as do the 148 rejections. These
+numbers describe the recorded corpus. They leave upstream library
+and project coverage to measure.
