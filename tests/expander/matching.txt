@@ -121,6 +121,7 @@ m2/fixtures/bitwise-big.ex Elixir.BigBitwise
 m2/fixtures/bitwise.ex Elixir.BoundedBitwise
 m2/fixtures/bounded.ex Elixir.BoundedIntegers
 m2/fixtures/comparison.ex Elixir.ScalarComparisons
+m2/fixtures/float-big.ex Elixir.FloatBigArithmetic
 m2/fixtures/float-overflow.ex Elixir.FloatOverflow
 m2/fixtures/float-zero.ex Elixir.FloatZeroDivisor
 m2/fixtures/float.ex Elixir.FloatArithmetic
@@ -176,6 +177,7 @@ stdlib/calls/base.exs Elixir.StdlibCalls.Base
 stdlib/calls/base64.exs Elixir.StdlibCalls.Base64
 stdlib/calls/config.exs Elixir.StdlibCalls.Config
 stdlib/calls/enumerable.exs Elixir.StdlibCalls.Enumerable
+stdlib/calls/integer.exs Elixir.StdlibCalls.Integer
 stdlib/calls/keyword.exs Elixir.StdlibCalls.Keyword
 stdlib/calls/list.exs Elixir.StdlibCalls.List
 stdlib/calls/lists.exs Elixir.StdlibCalls.Lists

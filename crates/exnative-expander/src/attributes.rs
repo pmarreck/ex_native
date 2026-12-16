@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use exnative_eval::order::compare;
-use exnative_eval::{Evaluated, Host, Program, Stop, Value, evaluate};
+use exnative_eval::{Evaluated, Host, Stop, Value, evaluate};
 use exnative_syntax::term::{Integer, Term};
 
 use crate::meta::{self, list, triple};
@@ -241,14 +241,8 @@ impl Host for Module {
 
 /// `@name value` as the module's body runs it: `value`, expanded, runs
 /// through the evaluator, and the attribute takes its result.
-pub(crate) fn set(
-    module: &str,
-    attributes: &Rc<RefCell<Attributes>>,
-    name: &str,
-    value: &Term,
-    line: i64,
-) -> Expanded<()> {
-    let result = match run(module, attributes, value) {
+pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) -> Expanded<()> {
+    let result = match run(module, e, value) {
         Ok(result) => result,
         Err(Stop::Unsupported(why)) => {
             return unsupported(format!(
@@ -278,22 +272,18 @@ pub(crate) fn set(
     } else {
         term
     };
-    attributes.borrow_mut().put(name, term, line);
+    e.attributes.borrow_mut().put(name, term, line);
     Ok(())
 }
 
 /// `value`, expanded, as the module's body runs it, through the evaluator
 /// with the module as its host.
-pub(crate) fn run(
-    module: &str,
-    attributes: &Rc<RefCell<Attributes>>,
-    value: &Term,
-) -> Evaluated<Value> {
+pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
     let host = Module {
         name: module.to_owned(),
-        attributes: Rc::clone(attributes),
+        attributes: Rc::clone(&e.attributes),
     };
-    let program = Program::new().with_host(Rc::new(host));
+    let program = e.library.program().with_host(Rc::new(host));
     evaluate(&program, module, value)
 }
 

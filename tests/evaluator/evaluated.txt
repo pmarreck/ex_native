@@ -51,6 +51,7 @@ try.ex Elixir.EvalCase.TryAfter
 try.ex Elixir.EvalCase.TryElse
 values.ex Elixir.EvalCase.Arithmetic
 values.ex Elixir.EvalCase.Comparisons
+values.ex Elixir.EvalCase.Copy
 values.ex Elixir.EvalCase.Data
 values.ex Elixir.EvalCase.Literals
 values.ex Elixir.EvalCase.Structs

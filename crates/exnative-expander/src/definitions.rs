@@ -530,7 +530,7 @@ fn compile(
     for step in steps {
         match step {
             Step::Set { name, value, line } => {
-                attributes::set(module, &e.attributes, name, &value, line)?;
+                attributes::set(module, &e, name, &value, line)?;
             }
             Step::Struct {
                 fields,

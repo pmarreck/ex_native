@@ -20,7 +20,7 @@ use crate::{Args, Tally, warned};
 
 /// What the expander may read for a `Code.require_file/2`: the files
 /// `--require-source` names, each by the path a source resolves.
-fn loader(args: &Args) -> Loader {
+pub(crate) fn loader(args: &Args) -> Loader {
     let files: BTreeMap<String, std::path::PathBuf> =
         args.require_sources.iter().cloned().collect();
     Loader(Rc::new(move |path: &str| {
@@ -103,7 +103,12 @@ pub fn compare_source(
             return;
         }
     };
-    let (expanded, warnings) = match expand_file_with(&compilation, program, loader(args)) {
+    // Compare the same bootstrap environment used to compile the library.
+    let result = match kind {
+        Kind::Library => expand_file_with(&compilation, program, loader(args)),
+        Kind::Program => args.library.expand(&compilation, program, loader(args)),
+    };
+    let (expanded, warnings) = match result {
         Ok(Expansion::Modules { modules, warnings }) => (modules, warnings),
         Ok(Expansion::Rejected(rejection)) => {
             println!(

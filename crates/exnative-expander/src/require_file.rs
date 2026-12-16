@@ -120,6 +120,7 @@ pub(crate) fn require(path: &str, e: &Env) -> Expanded<Vec<ExpandedModule>> {
     })?;
     let mut required = Env::new(path);
     required.loader = e.loader.clone();
+    required.library = e.library.clone();
     let mut requiring = e.requiring.as_ref().clone();
     requiring.push(path.to_owned());
     required.requiring = Rc::new(requiring);

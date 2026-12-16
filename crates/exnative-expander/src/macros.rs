@@ -278,7 +278,7 @@ pub(crate) fn run_quoted(
 /// A program with `receiver`'s definitions, as `payload` holds them, and
 /// those of the modules the file defined before.
 fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
-    let mut program = Program::new();
+    let mut program = e.library.program();
     for (module, compiled) in e.compiled.iter() {
         if module != receiver
             && let Err(stop) = program.load(module, compiled)

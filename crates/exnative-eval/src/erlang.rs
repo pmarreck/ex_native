@@ -55,10 +55,41 @@ fn number(value: &Value) -> Option<f64> {
     }
 }
 
+/// The binary copying BIF used by String.duplicate/2. Validate both
+/// arguments even when zero copies or an empty input give an empty result.
+pub(crate) fn copy(args: Vec<Value>) -> Evaluated<Value> {
+    // Bound the allocation before materializing a repeated byte sequence.
+    let result = match args.as_slice() {
+        [Value::Binary(bytes), Value::Int(count)] if *count >= 0 => {
+            let Some(size) = bytes.len().checked_mul(*count as usize) else {
+                return unsupported("binary copy size exceeds the address space");
+            };
+            if size > 1 << 24 {
+                return unsupported("a compile-time binary copy larger than 16 MiB");
+            }
+            Ok(Value::Binary(bytes.repeat(*count as usize)))
+        }
+        [_, Value::Big(_)] => unsupported("binary copy count outside the machine integer range"),
+        [_, _] => badarg(),
+        _ => return unsupported("binary.copy of another arity"),
+    };
+    with_origin("binary", "copy", args, result)
+}
+
 /// `:erlang.function(args)`. An error it raises comes from it, with its
 /// arguments.
 pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
-    bif(function, &args).map_err(|stop| match stop {
+    let result = bif(function, &args);
+    with_origin("erlang", function, args, result)
+}
+
+fn with_origin(
+    module: &str,
+    function: &str,
+    args: Vec<Value>,
+    result: Evaluated<Value>,
+) -> Evaluated<Value> {
+    result.map_err(|stop| match stop {
         Stop::Raised {
             class: Class::Error,
             reason,
@@ -67,7 +98,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
             class: Class::Error,
             reason,
             origin: Some(Origin::Bif {
-                module: "erlang".to_owned(),
+                module: module.to_owned(),
                 function: function.to_owned(),
                 args,
             }),

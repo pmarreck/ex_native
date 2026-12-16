@@ -232,6 +232,8 @@ pub struct Env {
     /// What reads the files `Code.require_file/2` requires, when the
     /// expander's caller gives one (crate::require_file).
     pub loader: Option<Loader>,
+    /// The independent library available to expressions run at compile time.
+    pub library: crate::library::Library,
     /// The files being required, the latest last, none of which is
     /// required again while it is.
     pub requiring: Rc<Vec<String>>,
@@ -279,6 +281,7 @@ impl Env {
             warnings: Rc::new(RefCell::new(Warnings::default())),
             tracker: Rc::new(RefCell::new(Tracker::default())),
             loader: None,
+            library: crate::library::Library::default(),
             requiring: Rc::new(Vec::new()),
         }
     }

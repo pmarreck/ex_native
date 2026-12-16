@@ -85,6 +85,7 @@ use compare::normalize;
 use modules::{Kind, compare_source};
 
 struct Args {
+    library: exnative_expander::library::Library,
     recordings: PathBuf,
     tests: PathBuf,
     matching: Option<PathBuf>,
@@ -161,6 +162,7 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(Args {
+        library: exnative_expander::library::Library::default(),
         recordings: recordings.ok_or("--recordings is required")?,
         tests: tests.ok_or("--tests is required")?,
         matching,
@@ -196,13 +198,22 @@ struct Tally {
 }
 
 fn main() -> ExitCode {
-    let args = match parse_args() {
+    let mut args = match parse_args() {
         Ok(args) => args,
         Err(message) => {
             eprintln!("expander-compare: {message}");
             return ExitCode::from(2);
         }
     };
+    if let Some(source) = &args.stdlib_source {
+        args.library = match stdlib::compile(&args, source) {
+            Ok(library) => library,
+            Err(message) => {
+                eprintln!("FAILED loading the standard library: {message}");
+                return ExitCode::FAILURE;
+            }
+        };
+    }
     let mut tally = Tally::default();
     if let Some(path) = &args.kernel_info {
         check_kernel_info(path, &mut tally);

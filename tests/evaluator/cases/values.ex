@@ -1,5 +1,18 @@
 # Literals, containers and Kernel's arithmetic and comparisons, which
 # expand to calls to :erlang, as the values run/0 returns.
+defmodule EvalCase.Copy do
+  def run do
+    [:binary.copy(<<0, 255>>, 3), :binary.copy("one", 0), :binary.copy("", 5),
+     attempt(<<1::4>>, 0), attempt(:atom, 2), attempt("x", -1)]
+  end
+
+  defp attempt(bytes, count) do
+    :binary.copy(bytes, count)
+  catch
+    kind, reason -> {kind, reason}
+  end
+end
+
 defmodule EvalCase.Literals do
   def run do
     {:atom, 1, 2.5, "binary", [1, 2 | [3]], {1, 2, 3}, %{a: 1, b: [2]}, [1 | 2], {}, %{}}

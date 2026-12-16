@@ -407,6 +407,9 @@ impl<'p> Frame<'p> {
         args: Vec<Value>,
         local: bool,
     ) -> Evaluated<Value> {
+        if module == "binary" && function == "copy" {
+            return erlang::copy(args);
+        }
         if module == "erlang" {
             return erlang::call(function, args);
         }

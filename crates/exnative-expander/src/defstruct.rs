@@ -40,7 +40,7 @@ pub(crate) fn define(
     if e.struct_fields.borrow().is_some() {
         return unsupported("a second defstruct in a module");
     }
-    let value = match attributes::run(module, &e.attributes, fields) {
+    let value = match attributes::run(module, e, fields) {
         Ok(value) => value,
         Err(Stop::Unsupported(why)) => {
             return unsupported(format!(

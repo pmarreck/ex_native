@@ -105,3 +105,27 @@ fn collect_sources(dir: &Path, relative: &str, into: &mut Vec<String>) -> std::i
     }
     Ok(())
 }
+
+/// Compile from the source directory alone. The recording is used only
+/// for the independent comparison of each file's original module.
+pub fn compile(args: &Args, source: &Path) -> Result<exnative_expander::library::Library, String> {
+    use exnative_expander::state::Loader;
+    use std::rc::Rc;
+
+    let mut names = Vec::new();
+    collect_sources(source, "", &mut names).map_err(|error| error.to_string())?;
+    if names.is_empty() {
+        return Err("no library sources".into());
+    }
+    let sources: BTreeMap<_, _> = names
+        .into_iter()
+        .map(|name| (format!("{PREFIX}{name}"), source.join(name)))
+        .collect();
+    let files = sources.keys().cloned().collect::<Vec<_>>();
+    let required = crate::modules::loader(args);
+    let loader = Loader(Rc::new(move |path| match sources.get(path) {
+        Some(file) => std::fs::read_to_string(file).ok(),
+        None => (required.0)(path),
+    }));
+    exnative_expander::library::Library::compile(&files, loader).map_err(|stop| format!("{stop:?}"))
+}

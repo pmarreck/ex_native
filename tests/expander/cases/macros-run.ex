@@ -7,6 +7,9 @@ defmodule ExpanderCase.MacrosRun.Lib do
   defmacro twice(x), do: quote(do: unquote(x) * 2)
   defmacro const, do: 42
   defmacro pair(a, b), do: {a, b}
+  defmacro library_values do
+    {Integer.pow(-3, 3), :ordsets.size([1, 2, 4])}
+  end
   defmacro intervals, do: Macro.escape({:intervals, 4..10//3, <<5::3>>})
 
   # Macro.expand follows a chain of calls at the root. A function
@@ -53,6 +56,8 @@ defmodule ExpanderCase.MacrosRun do
      Lib.classify(Lib), Lib.classify(__MODULE__), Lib.classify(length(@items))}
   end
   def items, do: @items
+  @large Integer.pow(3, 35)
+  def library, do: {@large, Lib.library_values()}
   @limits -4..6//2
   def intervals, do: {@limits, Lib.intervals()}
 end

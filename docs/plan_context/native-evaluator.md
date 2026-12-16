@@ -122,12 +122,10 @@ until `Kernel` lands, and its modules wait until then.
    incomplete input. All 58 evaluator modules match the oracle. The
    tests cover partial bytes, variable widths, invalid UTF-8, pins,
    repeated variables and widths that overflow when scaled by the unit.
-3. **Calls out.** Erlang modules macros call (`:lists`, `:maps`), natively
-   (done: on the arguments they take, a map gone through only where
-   Erlang keeps term order), and ExNative's own standard library,
-   interpreted from its expanded source, which follows steps 4 and 5:
-   all 25 modules expand as of 2026-12-16 (native-expander.md), and
-   interpreting them comes next.
+3. **Calls out** (done). Functions of `:lists` and `:maps` that macros
+   call run natively. As of 2026-12-16 the evaluator loads all 25
+   modules of ExNative’s own standard library from expanded source.
+   Macros and module attributes can call their public functions.
    `Keyword.fetch/2`, `get/2,3`, `delete/2` and `pop/2,3` run natively
    since 2026-12-15 (`keyword.rs`, written from their documentation):
    the conditionals the library's files import call them as those files
@@ -167,3 +165,20 @@ when building a fresh struct and keeps the original tag on updates.
 Patterns can match a module name or bind a variable to an atom tag.
 Range enumeration also supports Enum.to_list/1 on the same inputs as
 a generator. All 59 evaluator cases at module level match pinned Elixir.
+
+### 2026-12-16. Library calls
+
+Library::compile receives the source names and an explicit loader.
+The evaluator shares only immutable definitions between programs.
+Each program gets its own call depth, callbacks and module dictionary.
+The public module names replace private names in literals and remote
+calls too. A missing, duplicate or foreign module fails loading.
+
+The expander comparison loads the library from the sources alone.
+It compares each library file again in its bootstrap environment.
+The macro and attribute fixtures exercise Integer.pow/2 and
+:ordsets.size/1. Individual library functions can still encounter
+unsupported operations. The native implementation of :binary.copy/2,
+used by String.duplicate/2, returns unsupported before allocating
+more than 16 MiB for a single copy during evaluation. The evaluator
+comparison now matches all 60 modules.

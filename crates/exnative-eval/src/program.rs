@@ -35,11 +35,13 @@ pub struct Definition {
     pub clauses: Vec<Clause>,
 }
 
+type Module = BTreeMap<(String, usize), Definition>;
+
 /// The modules loaded, by name, each with its definitions by name and
 /// arity.
 #[derive(Debug, Default)]
 pub struct Program {
-    modules: BTreeMap<String, BTreeMap<(String, usize), Definition>>,
+    modules: BTreeMap<String, Rc<Module>>,
     depth: Cell<usize>,
     host: Option<Rc<dyn Host>>,
     /// The environment of the call a running macro was called from, which
@@ -67,6 +69,15 @@ pub trait Host: std::fmt::Debug {
 impl Program {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Share immutable definitions with a fresh program. Bindings,
+    /// callbacks and recursion depth belong to each evaluation.
+    pub fn with_modules_of(other: &Self) -> Self {
+        Self {
+            modules: other.modules.clone(),
+            ..Self::default()
+        }
     }
 
     /// The program, with `host` answering the calls it answers.
@@ -109,7 +120,7 @@ impl Program {
             let (name, arity, definition) = definition_parts(definition)?;
             definitions.insert((name, arity), definition);
         }
-        self.modules.insert(module.to_owned(), definitions);
+        self.modules.insert(module.to_owned(), Rc::new(definitions));
         Ok(())
     }
 

@@ -1117,3 +1117,9 @@ The native bit field fixture builds bitstrings while iterating ranges
 and passes them to Macro.escape/1. The evaluator can now do that, and
 a range held by an attribute escapes as a map. Both the bit field
 fixture and the list differential suite now match, for 569 of 576.
+
+### 2026-12-16. The standard library at compile time
+
+With the independent library loaded, the large integer arithmetic
+and integer differential programs expand. All 25 library modules
+continue to match in isolation. Of 576 recorded modules, 571 match.
