@@ -1076,3 +1076,18 @@ function clauses and a user-defined enumerable. Nine previously
 unsupported modules and two new ones match, for 559 of 573. The tenth
 module in those files, `NativeRegexFixture`, also needs `~R` and explicit
 export of a compiled pattern.
+
+### 2026-12-16. Function specifications and compile options
+
+The debug information now includes specifications for public and
+reachable private functions. Alternatives keep source order within
+a name and arity. A remote type takes its position from the dot.
+The tests distinguish literal pairs and lists without positions from
+annotated tuple and list constructors, and required from optional map
+keys. The expander still declines constrained specifications and
+specifications for macros.
+
+Resolving the module in a no_warn_undefined option lets OptionParser
+expand. All 25 modules in ExNative's standard library match pinned
+Elixir. The registry cleanup and contract fixtures match too. Including
+the new test module, 563 of 574 recorded modules now match.

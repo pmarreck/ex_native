@@ -54,7 +54,7 @@ pub(super) fn declaration(meta: &Term, args: &[Term], e: &Env) -> Expanded<Decla
 impl Implementation {
     /// The two literal signatures of __impl__/1. Protocol supplies the
     /// line for the function types. Atom literals have no position.
-    pub(super) fn spec(&self, meta: &Term) -> Term {
+    pub(super) fn signatures(&self, meta: &Term) -> Vec<Term> {
         let line = Term::int(meta::line(meta));
         let literal = |value| Term::tuple(vec![Term::atom("atom"), Term::int(0), value]);
         let ty = |name, args| {
@@ -69,17 +69,10 @@ impl Implementation {
             let input = ty("product", vec![literal(Term::atom(key))]);
             ty("fun", vec![input, literal(result)])
         };
-        let key = Term::tuple(vec![Term::atom("__impl__"), Term::int(1)]);
-        let alternatives = Term::list(vec![
+        vec![
             signature("for", self.target.clone()),
             signature("protocol", self.protocol.clone()),
-        ]);
-        Term::tuple(vec![
-            Term::atom("attribute"),
-            line,
-            Term::atom("spec"),
-            Term::tuple(vec![key, alternatives]),
-        ])
+        ]
     }
 
     /// The attributes available to functions in the implementation.

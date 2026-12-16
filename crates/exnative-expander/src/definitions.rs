@@ -14,6 +14,7 @@
 
 mod payload;
 mod protocol;
+mod specs;
 
 use payload::{entries, payload};
 use protocol::Implementation;
@@ -437,6 +438,7 @@ fn compile(
     e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
     let mut s = ExState::new();
     let mut steps = Vec::with_capacity(forms.len());
+    let mut specs = specs::Specs::default();
     for form in &forms {
         match triple(form) {
             Some((Term::Atom(name), form_meta, args))
@@ -462,10 +464,23 @@ fn compile(
                 ) {
                     return unsupported("@ that is not Kernel's macro");
                 }
-                let At::Set { name, value } = at_macro::at(args, &e)? else {
-                    return unsupported("an attribute read alone in a module's body");
+                let (name, value) = match at_macro::at(args, &e)? {
+                    At::Spec(spec) => {
+                        e.counter.set(e.counter.get() + 1);
+                        specs.add(spec, &e)?;
+                        continue;
+                    }
+                    At::Read { .. } => {
+                        return unsupported("an attribute read alone in a module's body");
+                    }
+                    At::Set { name, value } => (name, value),
                 };
-                if attributes::names_alias(value) {
+                // Compile options are consumed by the compiler. The module
+                // alias in no_warn_undefined resolves where it is written.
+                let module_option = name == "compile"
+                    && matches!(value, Term::Tuple(pair)
+                    if matches!(pair.as_slice(), [Term::Atom(key), _] if key == "no_warn_undefined"));
+                if !module_option && attributes::names_alias(value) {
                     return unsupported(
                         "an attribute whose value names an alias, which Elixir traces at each read",
                     );
@@ -524,7 +539,7 @@ fn compile(
         .map(|(key, _)| key.clone())
         .collect();
     Ok((
-        payload(meta, module, &e, definitions.stored, implementation)?,
+        payload(meta, module, &e, definitions.stored, implementation, specs)?,
         Some(Rc::new(exports)),
     ))
 }

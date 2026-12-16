@@ -60,6 +60,7 @@ expander/cases/script-directive.exs Elixir.ExpanderScriptDirectiveTarget
 expander/cases/script-entry.exs Elixir.ExpanderScriptEntry
 expander/cases/script-other-module.exs Elixir.ExNative.Script.S84E2D10CA13817FEDBFB35E1670F6543ECAC29A6FDC787FB08215CC71AC4D4CE
 expander/cases/script-other-module.exs Elixir.ExpanderScriptOtherModule
+expander/cases/specs.ex Elixir.ExpanderCase.Specs
 expander/cases/structs.ex Elixir.ExpanderCase.Structs
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested.Child
@@ -105,6 +106,7 @@ frontend/stdlib/list.ex Elixir.ExNative.Std.List
 frontend/stdlib/logger.app.ex Elixir.ExNative.Std.Logger.App
 frontend/stdlib/map.ex Elixir.ExNative.Std.Map
 frontend/stdlib/map_set.ex Elixir.ExNative.Std.MapSet
+frontend/stdlib/option_parser.ex Elixir.ExNative.Std.OptionParser
 frontend/stdlib/option_parser.parse_error.ex Elixir.ExNative.Std.OptionParser.ParseError
 frontend/stdlib/process.ex Elixir.ExNative.Std.Process
 frontend/stdlib/range.ex Elixir.ExNative.Std.Range
@@ -132,6 +134,7 @@ m2/math/oracle.exs Elixir.ExNative.Script.SEB022691F8CB3A6F31C718BFB866942766A24
 m2/math/oracle.exs Elixir.MathResultOracle
 m2/math/size.ex Elixir.NativeMathSize
 m2/values/collections.ex Elixir.TypedCollections
+m2/values/contracts.ex Elixir.ContractValues
 m2/values/deep-maps.ex Elixir.NativeDeepMaps
 m2/values/equality.ex Elixir.StructuralEquality
 m2/values/list-ops.ex Elixir.NativeListOps
@@ -272,6 +275,7 @@ stdlib/native/range.ex Elixir.NativeRangeContract
 stdlib/native/recursive_actor_exit.ex Elixir.NativeRecursiveExitChain
 stdlib/native/recursive_exit_join.ex Elixir.NativeRecursiveExitJoinContract
 stdlib/native/recursive_exit_value.ex Elixir.NativeRecursiveExitValue
+stdlib/native/registry_cleanup.ex Elixir.NativeRegistryCleanupContract
 stdlib/native/registry_duplicate.ex Elixir.NativeDuplicateRegistryContract
 stdlib/native/registry_key_partition.ex Elixir.NativeKeyPartitionedRegistryContract
 stdlib/native/registry_listeners.ex Elixir.NativeRegistryListenersContract

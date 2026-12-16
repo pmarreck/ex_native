@@ -26,6 +26,7 @@ pub(super) fn payload(
     e: &Env,
     definitions: BTreeMap<(String, usize), Definition>,
     implementation: Option<&super::Implementation>,
+    mut specs: super::specs::Specs,
 ) -> Expanded<Term> {
     let file = e.file.as_str();
     if file.starts_with('/') {
@@ -94,6 +95,10 @@ pub(super) fn payload(
             .is_some_and(|definition| !definition.clauses.is_empty())
     };
     let compile_opts = e.attributes.borrow().compile_opts(defined, &unreachable)?;
+    if let Some(implementation) = implementation {
+        specs.add_implementation(meta, implementation)?;
+    }
+    let specs = specs.finish(&definitions, &unreachable)?;
     // `warn_unused_attributes/4`, once the module is compiled.
     e.attributes.borrow().warn_unused(e);
     let unreachable = unreachable
@@ -119,7 +124,6 @@ pub(super) fn payload(
         (Term::atom("struct"), defstruct::info(e)),
         (Term::atom("unreachable"), Term::list(unreachable)),
     ]);
-    let specs = implementation.map_or_else(empty, |imp| Term::list(vec![imp.spec(meta)]));
     Ok(Term::tuple(vec![Term::atom("elixir_v1"), info, specs]))
 }
 
@@ -144,7 +148,7 @@ pub(super) fn entries(definitions: &BTreeMap<(String, usize), Definition>) -> Ve
 
 /// `elixir_erl:get_ann/1`: the line, or the line and column, the last of
 /// each in the metadata.
-fn annotation(meta: &Term) -> Expanded<Term> {
+pub(super) fn annotation(meta: &Term) -> Expanded<Term> {
     let (mut line, mut column) = (Term::int(0), None);
     for item in list(meta).unwrap_or_default() {
         match item {

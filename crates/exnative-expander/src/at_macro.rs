@@ -18,9 +18,8 @@
 //!   and read only in a module.
 //! - `@type`, `@spec` and the other typespec attributes declare types, and
 //!   the attributes Elixir reserves carry meanings of their own. Of these,
-//!   the expander handles `@moduledoc`, the module's documentation, and
-//!   `@compile`, options for the module's compilation, accumulated, and
-//!   stops on the others.
+//!   the expander handles module documentation, accumulated compile
+//!   options and function specifications for supported built-in types.
 //!
 //! Each expansion of `@` advances the module's counter, as every macro's
 //! does.
@@ -73,6 +72,8 @@ pub(crate) fn expands(name: &str, arity: usize) -> bool {
 /// What a call of `@` asks for.
 #[derive(Debug, PartialEq)]
 pub(crate) enum At<'a> {
+    /// A function specification written in the module body.
+    Spec(&'a Term),
     /// `@name value`.
     Set { name: &'a str, value: &'a Term },
     /// `@name`.
@@ -94,12 +95,18 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
     if e.module.is_none() {
         return unsupported("@ outside a module, which raises");
     }
-    if DECLINED.contains(&name.as_str()) {
-        return unsupported(format!("the module attribute @{name}"));
-    }
     let function = e.function.is_some();
     if !function && e.context != Context::None {
         return unsupported("@ in a pattern or a guard outside a function, which raises");
+    }
+    if !function
+        && name == "spec"
+        && let Some([value]) = list(rest)
+    {
+        return Ok(At::Spec(value));
+    }
+    if DECLINED.contains(&name.as_str()) {
+        return unsupported(format!("the module attribute @{name}"));
     }
     match rest {
         Term::Atom(_) => Ok(At::Read { name }),
@@ -119,7 +126,7 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
 pub(crate) fn expand_call(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Out> {
     let name = match at(args, &e)? {
         At::Read { name } => name,
-        At::Set { .. } => {
+        At::Set { .. } | At::Spec(_) => {
             return unsupported("an attribute set within code, outside the module's body");
         }
     };
