@@ -36,8 +36,8 @@ use crate::warnings::{self, Reason};
 use crate::{Expanded, unsupported};
 
 /// The attributes the expander accumulates (`build/4` sets them up so):
-/// of Elixir's, only `@compile`, whose values the payload holds.
-const ACCUMULATED: &[&str] = &["compile"];
+/// compile options and behaviour declarations.
+const ACCUMULATED: &[&str] = &["compile", "behaviour"];
 
 /// The attributes whose value `Module` keeps as `{line, doc}`, of those
 /// the expander sets: `@moduledoc`, which never warns unused.
@@ -55,9 +55,34 @@ pub struct Attributes {
     warned: Vec<String>,
     registered: std::collections::BTreeSet<String>,
     persisted: Vec<String>,
+    pub(crate) impls: Vec<Term>,
 }
 
 impl Attributes {
+    /// A source @impl describes just the following definition, even
+    /// when several clauses or wrappers implement the callback.
+    pub(crate) fn record_impl(
+        &mut self,
+        e: &Env,
+        kind: &str,
+        name: &str,
+        arity: usize,
+        defaults: usize,
+    ) {
+        let Some((value, _)) = self.set.remove("impl") else {
+            return;
+        };
+        self.impls.push(Term::tuple(vec![
+            Term::tuple(vec![Term::atom(name), Term::int(arity as i64)]),
+            Term::atom("nil"),
+            Term::int(defaults as i64),
+            Term::atom(kind),
+            Term::int(e.line),
+            Term::binary(&e.file),
+            value,
+        ]));
+    }
+
     /// An attribute supplied by the macro that created this module.
     /// The user need not read it to avoid an unused attribute warning.
     pub(crate) fn implicit(&mut self, name: &str, value: Term) {
@@ -225,6 +250,9 @@ pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) ->
     let Some(term) = result.to_term() else {
         return unsupported("an attribute whose value holds a function");
     };
+    if matches!(name, "behaviour" | "impl") && meta::atom(&term).is_none() {
+        return unsupported(format!("a non-atom @{name}"));
+    }
     let term = if DOCS.contains(&name) {
         // `preprocess_attribute/2`: a doc is a string, `false` or `nil`;
         // a keyword list is metadata, kept apart.

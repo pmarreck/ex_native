@@ -44,7 +44,7 @@ impl Exception {
     }
 
     /// One entry per original clause, even when the user replaces it.
-    pub(super) fn impls(&self, file: &str) -> Term {
+    pub(super) fn impls(&self, file: &str) -> Vec<Term> {
         let entry = |name| {
             Term::tuple(vec![
                 Term::tuple(vec![Term::atom(name), Term::int(1)]),
@@ -62,7 +62,7 @@ impl Exception {
             entries.push(entry("exception"));
         }
         entries.push(entry("exception"));
-        Term::list(entries)
+        entries
     }
 
     fn var(&self, name: &str) -> Term {

@@ -109,6 +109,8 @@ pub(super) fn payload(
         .collect();
     let empty = || Term::list(vec![]);
     let mut persisted = e.attributes.borrow().persisted();
+    let mut impls = exception.map_or_else(Vec::new, |ex| ex.impls(file));
+    impls.extend_from_slice(&e.attributes.borrow().impls);
     let info = Term::Map(vec![
         (Term::atom("after_verify"), empty()),
         (Term::atom("anno"), annotation(meta)?),
@@ -137,10 +139,7 @@ pub(super) fn payload(
         (Term::atom("definitions"), Term::list(entries)),
         (Term::atom("deprecated"), empty()),
         (Term::atom("file"), Term::binary(file)),
-        (
-            Term::atom("impls"),
-            exception.map_or_else(empty, |ex| ex.impls(file)),
-        ),
+        (Term::atom("impls"), Term::list(impls)),
         (Term::atom("module"), Term::atom(module)),
         (Term::atom("relative_file"), Term::binary(&e.relative_file)),
         (Term::atom("struct"), defstruct::info(e)),

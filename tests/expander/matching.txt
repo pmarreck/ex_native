@@ -1,5 +1,7 @@
 expander/cases/attributes.ex Elixir.ExpanderCase.Attributes
 expander/cases/attributes.ex Elixir.ExpanderCase.AttributesCompile
+expander/cases/behaviours.ex Elixir.ExpanderCase.App
+expander/cases/behaviours.ex Elixir.ExpanderCase.Text
 expander/cases/bitstrings.ex Elixir.ExpanderCase.Bitstrings
 expander/cases/branches.ex Elixir.ExpanderCase.Branches
 expander/cases/calendar.ex Elixir.ExpanderCase.Calendar
@@ -197,14 +199,17 @@ projects/appenv/packages/env_helper/lib/env_helper.ex Elixir.EnvHelper
 projects/application-concurrent/lib/probe.ex Elixir.NativeConcurrentStartupProbe
 projects/application-concurrent/lib/probe.ex Elixir.NativeConcurrentStartupProbe.Boot
 projects/application-modes/lib/modes.ex Elixir.ExNativeApplicationModes
+projects/application-modes/lib/modes.ex Elixir.ExNativeApplicationModes.Boot
 projects/application-process-group-refused/lib/contract.ex Elixir.NativeStopContract
 projects/application-process-group-refused/lib/contract.ex Elixir.NativeStopContract.App
 projects/application-process-groups/lib/contract.ex Elixir.NativeStopContract
 projects/application-process-groups/lib/contract.ex Elixir.NativeStopContract.App
+projects/application-startup/dependency/lib/dependency.ex Elixir.NativeAppStartup.Dependency
 projects/application-startup/lib/dynamic_metadata.ex Elixir.NativeAppStartup.DynamicMetadata
 projects/application-startup/lib/serial_start.ex Elixir.NativeAppSerialStart
 projects/application-startup/lib/single_start.ex Elixir.NativeAppSingleStart
 projects/application-startup/lib/startup.ex Elixir.NativeAppStartup
+projects/application-startup/lib/startup.ex Elixir.NativeAppStartup.Boot
 projects/application-stop-state/lib/contract.ex Elixir.NativeStopContract
 projects/application-stop-state/lib/contract.ex Elixir.NativeStopContract.App
 projects/application-stop-transfers/lib/contract.ex Elixir.NativeStopContract
@@ -226,8 +231,10 @@ projects/erlangdep/lib/dispatch.ex Elixir.Shouter
 projects/erlangdep/lib/erlang_entrypoint.ex Elixir.ErlangEntrypoint
 projects/erlangdep/lib/erlang_errors.ex Elixir.ErlangErrors
 projects/erlangdep/lib/needs_actors.ex Elixir.NeedsActors
+projects/erlangdep/lib/raising.ex Elixir.OddMessage
 projects/erlangdep/lib/raising.ex Elixir.Overdrawn
 projects/erlangdep/lib/raising.ex Elixir.Point
+projects/erlangdep/lib/raising.ex Elixir.Raising
 projects/erlangdep/lib/unreachable.ex Elixir.Unreachable
 projects/erlangdep/lib/uses_macros.ex Elixir.MyMacros
 projects/erlangdep/lib/uses_macros.ex Elixir.UsesMacros
@@ -240,7 +247,10 @@ projects/simple/lib/atom_module.ex project_atom_helper
 projects/simple/lib/z_model.ex Elixir.ProjectModel
 projects/simple/packages/helper/lib/helper.ex Elixir.ProjectDependency
 projects/simple/packages/util/lib/util.ex Elixir.ProjectUtility
+projects/supervised-application/dependency/lib/dependency.ex Elixir.NativeOtpFixture.Dependency.Application
+projects/supervised-application/lib/application.ex Elixir.NativeOtpFixture.Application
 projects/supervised-application/lib/entry.ex Elixir.NativeOtpFixture
+projects/supervised-application/lib/worker.ex Elixir.NativeOtpFixture.Worker
 stdlib/base64_malformed.exs Elixir.Base64Malformed
 stdlib/base64_malformed.exs Elixir.ExNative.Script.S5203B9005F4057412769ABE1860CEA1553693E081BCC4553D907F99D5F413B3F
 stdlib/base64_malformed.exs exnative_bif

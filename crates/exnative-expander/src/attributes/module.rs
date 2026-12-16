@@ -147,6 +147,13 @@ impl Attributes {
 
     pub(crate) fn persisted(&self) -> Vec<Term> {
         let mut pairs = Vec::new();
+        if let Some(values) = self.accumulated.get("behaviour") {
+            pairs.extend(
+                values
+                    .iter()
+                    .map(|value| Term::tuple(vec![Term::atom("behaviour"), value.clone()])),
+            );
+        }
         for name in &self.persisted {
             if let Some(values) = self.accumulated.get(name) {
                 pairs.extend(

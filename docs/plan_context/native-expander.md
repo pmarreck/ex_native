@@ -1237,3 +1237,14 @@ stop at unsupported forms. The project recordings contain compiled
 module payloads. The standalone warning and rejection checks continue
 to use their own compiler traces. The Phoenix project remains outside
 this step.
+
+### Behaviour metadata and exceptions, 2026-12-16
+
+The compiler persists behaviours in declaration order and reads
+`@behaviour` newest first. An `@impl` marks the next definition with
+its full arity, count of defaults, source path and line. Retain both
+the generated exception callbacks and annotations on user clauses.
+A literal struct passed to `raise/1` goes through `Kernel.Utils.raise/1`.
+The fixtures compare multiple behaviours and true, false and named
+annotations. This covers eight more project modules, bringing the
+project comparison to 57 of 61.

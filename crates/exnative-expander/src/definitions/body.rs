@@ -164,7 +164,10 @@ pub(super) fn compile(
                 let module_option = name == "compile"
                     && matches!(value, Term::Tuple(pair)
                     if matches!(pair.as_slice(), [Term::Atom(key), _] if key == "no_warn_undefined"));
-                if !module_option && attributes::names_alias(value) {
+                if !module_option
+                    && !matches!(name, "behaviour" | "impl")
+                    && attributes::names_alias(value)
+                {
                     return unsupported(
                         "an attribute whose value names an alias, which Elixir traces at each read",
                     );

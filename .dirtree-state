@@ -974,6 +974,7 @@ annotate=[
 	tests/expander/canonical-controls.exs = Controls showing the oracle's canonical clause order reorders only clauses that run the same in any order
 	tests/expander/cases = Programs exercising each expansion rule, recorded with the oracle and compared
 	tests/expander/cases/attributes.ex = Case: attributes set, read in functions and guards, set again, @moduledoc and @compile
+	tests/expander/cases/behaviours.ex = Case: declared behaviours and callback metadata with defaults
 	tests/expander/cases/bitstrings.ex = Case: segment types, sizes and units, alignment, nested bitstrings, pinned sizes
 	tests/expander/cases/branches.ex = Case: case, cond, receive and fn, their guards, and clause variables that do not outlive them
 	tests/expander/cases/call-argument-variables.ex = Case: variables defined in a call's arguments, readable after the call

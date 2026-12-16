@@ -160,6 +160,9 @@ pub(crate) fn store_definition(
     assert_valid_name(kind, &name, &args, &def_meta)?;
     let (args, defaults) = defaults::split(&args);
     let arity = args.len();
+    e.attributes
+        .borrow_mut()
+        .record_impl(e, kind, &name, arity, defaults.len());
     let mut fun_env = e.clone();
     fun_env.function = Some((name.clone(), arity));
     let clauses = match body {
