@@ -108,16 +108,24 @@ pub(super) fn payload(
         .map(|(name, arity)| Term::tuple(vec![Term::atom(&name), Term::int(arity as i64)]))
         .collect();
     let empty = || Term::list(vec![]);
+    let mut persisted = e.attributes.borrow().persisted();
     let info = Term::Map(vec![
         (Term::atom("after_verify"), empty()),
         (Term::atom("anno"), annotation(meta)?),
         (
             Term::atom("attributes"),
             match (implementation, exception) {
-                (None, None) => empty(),
-                (Some(implementation), None) => implementation.attributes(),
+                (None, None) => Term::list(persisted),
+                (Some(implementation), None) => implementation.attributes(persisted),
                 (None, Some(_)) => {
-                    Term::keywords(vec![("behaviour", Term::atom("Elixir.Exception"))])
+                    persisted.insert(
+                        0,
+                        Term::tuple(vec![
+                            Term::atom("behaviour"),
+                            Term::atom("Elixir.Exception"),
+                        ]),
+                    );
+                    Term::list(persisted)
                 }
                 (Some(_), Some(_)) => {
                     return unsupported("an exception defined in a protocol implementation");

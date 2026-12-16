@@ -1,0 +1,163 @@
+//! The open module visible to code running in its own body. Definitions
+//! become visible when their declaration executes. Registered attributes
+//! preserve declaration order in debug info and read newest values first.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use exnative_eval::{Evaluated, Host, Stop, Value, unsupported};
+use exnative_syntax::term::Term;
+
+use super::Attributes;
+use crate::meta;
+
+#[derive(Debug)]
+pub(super) struct Module {
+    pub name: String,
+    pub attributes: Rc<RefCell<Attributes>>,
+    pub defined: Rc<RefCell<Vec<Term>>>,
+}
+
+impl Host for Module {
+    fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        if module != "Elixir.Module" {
+            return None;
+        }
+        let [Value::Atom(target), rest @ ..] = args else {
+            return None;
+        };
+        if *target != self.name {
+            return Some(unsupported("Module call on another module"));
+        }
+        match (function, rest) {
+            ("open?", []) => Some(Ok(Value::boolean(true))),
+            ("defines?", [Value::Tuple(key)]) => Some(self.defines(key, None)),
+            ("defines?", [Value::Tuple(key), Value::Atom(kind)]) => {
+                Some(self.defines(key, Some(kind)))
+            }
+            (_, [Value::Atom(name), args @ ..]) => {
+                self.attributes.borrow_mut().call(function, name, args)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Module {
+    fn defines(&self, key: &[Value], kind: Option<&str>) -> Evaluated<Value> {
+        let [Value::Atom(name), Value::Int(arity @ 0..=255)] = key else {
+            return unsupported("Module.defines? with an invalid signature");
+        };
+        let signature = Term::tuple(vec![Term::atom(name), Term::int(*arity)]);
+        Ok(Value::boolean(self.defined.borrow().iter().any(|entry| {
+            matches!(entry, Term::Tuple(parts) if matches!(parts.as_slice(),
+                [id, Term::Atom(tag), _, _] if *id == signature && kind.is_none_or(|k| tag == k)))
+        })))
+    }
+}
+
+impl Attributes {
+    fn call(&mut self, function: &str, name: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        Some(match (function, args) {
+            ("__get_attribute__", [_, _]) | ("get_attribute", []) => self.get(name, false, None),
+            ("get_attribute", [default]) => self.get(name, false, Some(default)),
+            ("get_last_attribute", []) => self.get(name, true, None),
+            ("get_last_attribute", [default]) => self.get(name, true, Some(default)),
+            ("has_attribute?", []) => Ok(Value::boolean(self.has(name))),
+            ("put_attribute", [value]) => self.put_value(name, value),
+            ("delete_attribute", []) => self.delete(name),
+            ("register_attribute", [options]) => self.register(name, options),
+            _ => return None,
+        })
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.set.contains_key(name)
+            || self.registered.contains(name)
+            || self.accumulated.contains_key(name)
+            || super::ACCUMULATED.contains(&name)
+    }
+
+    fn get(&mut self, name: &str, last: bool, default: Option<&Value>) -> Evaluated<Value> {
+        let term = if last
+            && (super::ACCUMULATED.contains(&name) || self.accumulated.contains_key(name))
+        {
+            self.accumulated.get(name).and_then(|v| v.last()).cloned()
+        } else {
+            self.read(name)
+        };
+        match term {
+            Some(value) => Value::from_term(&value).ok_or_else(|| {
+                Stop::Unsupported("an attribute whose value the evaluator cannot hold".into())
+            }),
+            None => Ok(default.cloned().unwrap_or_else(Value::nil)),
+        }
+    }
+
+    fn put_value(&mut self, name: &str, value: &Value) -> Evaluated<Value> {
+        let Some(term) = value.to_term() else {
+            return unsupported("an attribute holding a function");
+        };
+        if super::DOCS.contains(&name) {
+            return unsupported("a documentation attribute set through Module");
+        }
+        if super::ACCUMULATED.contains(&name) || self.accumulated.contains_key(name) {
+            self.accumulated
+                .entry(name.to_owned())
+                .or_default()
+                .push(term);
+        } else {
+            // Module.put_attribute has no source location for an unused write.
+            self.implicit(name, term);
+        }
+        Ok(Value::atom("ok"))
+    }
+
+    fn delete(&mut self, name: &str) -> Evaluated<Value> {
+        let value = self.get(name, false, None)?;
+        if let Some(items) = self.accumulated.get_mut(name) {
+            items.clear();
+        } else {
+            self.set.remove(name);
+            self.registered.remove(name);
+            self.warned.retain(|key| key != name);
+        }
+        Ok(value)
+    }
+
+    fn register(&mut self, name: &str, options: &Value) -> Evaluated<Value> {
+        let Some(opts) = options.to_term() else {
+            return unsupported("dynamic attribute options");
+        };
+        if self.has(name) || meta::list(&opts).is_none_or(|items| items.iter().any(|item| {
+            !matches!(item, Term::Tuple(pair) if matches!(pair.as_slice(), [Term::Atom(key), Term::Atom(value)]
+                if matches!(key.as_str(), "accumulate" | "persist") && matches!(value.as_str(), "true" | "false")))
+        })) {
+            return unsupported("a repeated attribute registration or unknown options");
+        }
+        self.registered.insert(name.to_owned());
+        if meta::is_true(&opts, "accumulate") {
+            self.accumulated.insert(name.to_owned(), Vec::new());
+        }
+        if meta::is_true(&opts, "persist") {
+            self.persisted.push(name.to_owned());
+        }
+        Ok(Value::atom("ok"))
+    }
+
+    pub(crate) fn persisted(&self) -> Vec<Term> {
+        let mut pairs = Vec::new();
+        for name in &self.persisted {
+            if let Some(values) = self.accumulated.get(name) {
+                pairs.extend(
+                    values
+                        .iter()
+                        .map(|value| Term::tuple(vec![Term::atom(name), value.clone()])),
+                );
+            } else if let Some((value, _)) = self.set.get(name) {
+                pairs.push(Term::tuple(vec![Term::atom(name), value.clone()]));
+            }
+        }
+        pairs
+    }
+}

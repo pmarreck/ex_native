@@ -82,15 +82,17 @@ impl Implementation {
     }
 
     /// The two entries Elixir persists in the module's debug information.
-    pub(super) fn attributes(&self) -> Term {
+    pub(super) fn attributes(&self, mut persisted: Vec<Term>) -> Term {
         let info = Term::keywords(vec![
             ("protocol", self.protocol.clone()),
             ("for", self.target.clone()),
         ]);
-        Term::keywords(vec![
-            ("behaviour", self.protocol.clone()),
-            ("__impl__", info),
-        ])
+        persisted.insert(
+            0,
+            Term::tuple(vec![Term::atom("behaviour"), self.protocol.clone()]),
+        );
+        persisted.push(Term::tuple(vec![Term::atom("__impl__"), info]));
+        Term::list(persisted)
     }
 
     /// Protocol reflection exposes both the protocol and its target.

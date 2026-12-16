@@ -51,6 +51,11 @@ expander/cases/macros.ex Elixir.ExpanderCase.MacroCalls
 expander/cases/macros.ex Elixir.ExpanderCase.MacroUser
 expander/cases/macros.ex Elixir.ExpanderCase.Macros
 expander/cases/maps.ex Elixir.ExpanderCase.Maps
+expander/cases/module-body.ex Elixir.ExpanderCase.BodyError
+expander/cases/module-body.ex Elixir.ExpanderCase.BodyStruct
+expander/cases/module-body.ex Elixir.ExpanderCase.ModuleBody
+expander/cases/module-body.ex Elixir.ExpanderCase.Registered
+expander/cases/module-body.ex Elixir.String.Chars.ExpanderCase.BodyError
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
 expander/cases/protocol.ex Elixir.Impl.Subject
 expander/cases/protocol.ex Elixir.String.Chars.Impl.Subject

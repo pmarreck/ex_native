@@ -16,7 +16,7 @@ their documented behavior and what the oracle below records. Drafted
 - The bodies of macros, user code's and dependencies' as well as
   `Kernel`'s, which receive quoted code and return quoted code.
 - Module bodies: attribute values, code at a module's top level and the
-  calls it makes to `Module`, which the expander now declines.
+  calls it makes to `Module` on the module being defined.
 - What those call at compile time: Erlang's built-in functions, and the
   standard library functions macros use (`Enum`, `Keyword`, `Macro`,
   `String`, `Map`, `List`), from ExNative's own standard library, never
@@ -137,11 +137,10 @@ until `Kernel` lands, and its modules wait until then.
    `else_clause` from `with_clause`. The unit tests catch returning the
    last value for a duplicate key, swapping the elements of the result
    of `pop` and leaving the deleted key in the list.
-4. **Module bodies.** Attributes (done: `@name value` runs its value,
-   expanded, through the evaluator as the module's body runs, and a host
-   the expander gives the evaluator answers `Module.__get_attribute__/4`
-   on the module being defined) and top-level code, with the module
-   being defined (`Module`'s other functions on it).
+4. **Module bodies.** The evaluator shares versioned bindings between
+   expressions, attribute values and struct defaults in a single module.
+   A fresh module starts with empty bindings. The host exposes the
+   definitions already stored and the current attribute table.
 5. **Macros.** `quote` and `unquote` (done: the expander expands them,
    and the evaluator runs the calls to `:elixir_quote` they leave, a
    check that raises stopping it), `defmacro` stored (done: its clauses
@@ -182,3 +181,21 @@ unsupported operations. The native implementation of :binary.copy/2,
 used by String.duplicate/2, returns unsupported before allocating
 more than 16 MiB for a single copy during evaluation. The evaluator
 comparison now matches all 60 modules.
+
+### 2026-12-16. Sequential module expressions
+
+`definitions/body.rs` expands module expressions before executing the
+resulting steps in order. Each definition captures its own lexical
+environment and sees the attributes in effect when it is stored. A
+call to `Module.defines?` can distinguish earlier and later definitions
+and filter by kind. The host handles `open?`, attribute registration,
+reads, writes, deletion, presence and last-value queries on this module.
+
+The module-body fixture checks variable rebinding, computed struct
+defaults, and both kinds of registered attribute. Reading an accumulated
+attribute yields the newest value first. Persistent entries follow
+registration order, with values of each attribute in the order written.
+Exceptions and protocol implementations also retain these entries
+alongside their own metadata. All 588 modules in the expansion corpus
+match the pinned compiler. Calls that need another open module or an
+unsupported registration option stop expansion.

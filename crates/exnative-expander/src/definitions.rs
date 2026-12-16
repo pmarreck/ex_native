@@ -12,36 +12,30 @@
 //! ExNative's own kernel_macros.rs takes apart and functions.rs stores,
 //! and the payload of the debug info Elixir writes for the module.
 
+mod body;
 mod exception;
 mod payload;
 mod protocol;
 mod specs;
 
-use payload::{entries, payload};
+use body::compile;
 use protocol::Implementation;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
-use crate::at_macro::{self, At};
-use crate::attributes::{self, Attributes};
-use crate::defstruct;
-use crate::dispatch::{self, Alias, Import};
+use crate::dispatch::{self, Alias};
 use crate::expand::expand;
-use crate::functions::{self, Definitions, describe};
 use crate::kernel_macros;
-use crate::kernel_source;
 use crate::lexical;
 use crate::meta::{self, atom, list, triple};
-use crate::modules_table::MODULES;
-use crate::quoted;
 use crate::require_file;
 use crate::state::{Env, ExState, Exports, Loader};
-use crate::warnings::{self, Reason, Warnings};
-use crate::{Diagnostic, Expanded, Stop, directives, file_error, raise, unsupported, worded};
+use crate::warnings::Warnings;
+use crate::{Diagnostic, Expanded, Stop, directives, unsupported};
 
 /// A module the file defines: its name, as its atom's text, and its
 /// `{:elixir_v1, info, specs}` payload, or why the expansion stopped.
@@ -365,235 +359,4 @@ fn compile_module(
             Ok(None)
         }
     }
-}
-
-/// The modules `check_module_availability/3` reserves: those named like
-/// the types of Elixir's protocols and `Elixir` itself.
-const RESERVED: &[&str] = &[
-    "Elixir.True",
-    "Elixir.False",
-    "Elixir.Nil",
-    "Elixir.Any",
-    "Elixir.BitString",
-    "Elixir.PID",
-    "Elixir.Reference",
-    "Elixir.Elixir",
-    "Elixir",
-];
-
-/// `elixir_module:compile/6` for a module defined at the top level: its
-/// body, then the payload of its debug info.
-fn compile(
-    meta: &Term,
-    module: &str,
-    body: &Term,
-    implementation: Option<&Implementation>,
-    mut e: Env,
-) -> Expanded<(Term, Option<Exports>)> {
-    if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
-        // `elixir_module:invalid_module_name/1` raises an ArgumentError.
-        return raise("Elixir.ArgumentError");
-    }
-    e.module = Some(module.to_owned());
-    // `check_module_availability/3`, at the line of the module's metadata
-    // alone: a module Elixir reserves stops the file.
-    if RESERVED.contains(&module) {
-        let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
-        let message = quoted::to_string(&Term::atom(module))
-            .map(|module| format!("module {module} is reserved and cannot be defined"));
-        return file_error(&line, worded("module_reserved", message));
-    }
-    // A module the file defined before is loaded, defined in memory. One
-    // of Elixir's is loaded from its file, whose path the expander cannot
-    // name.
-    if e.loaded.contains_key(module) {
-        let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
-        let message = quoted::to_string(&Term::atom(module)).map(|module| {
-            format!("redefining module {module} (current version defined in memory)")
-        });
-        warnings::file_warn_worded(&line, &e, Reason::ModuleDefined, message);
-    } else if MODULES.iter().any(|(name, ..)| *name == module)
-        && !(module == "Elixir.Kernel" && kernel_source::building())
-    {
-        warnings::unsupported(
-            &e,
-            "a module that redefines one of Elixir's, loaded from a path the expander cannot name",
-        );
-    }
-    let forms = match triple(body) {
-        Some((Term::Atom(name), _, args)) if name == "__block__" => {
-            list(args).unwrap_or_default().to_vec()
-        }
-        _ => vec![body.clone()],
-    };
-    // The body expands before it runs: its directives change the
-    // environment of what follows, each of its `def` and `defp` macros
-    // advances the module's counter and captures the environment, each
-    // `@name value` expands its value, and only then does the body run:
-    // the attributes take their values and the definitions are stored, in
-    // order, their bodies expanding as they are.
-    e.counter = Rc::new(Cell::new(0));
-    e.attributes = Rc::new(RefCell::new(Attributes::default()));
-    if let Some(implementation) = implementation {
-        implementation.init(&mut e.attributes.borrow_mut());
-    }
-    e.struct_fields = Rc::new(RefCell::new(None));
-    e.defined = Rc::new(RefCell::new(Vec::new()));
-    e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
-    let mut s = ExState::new();
-    let mut steps = Vec::with_capacity(forms.len());
-    let mut specs = specs::Specs::default();
-    for form in &forms {
-        match triple(form) {
-            Some((Term::Atom(name), form_meta, args))
-                if matches!(name.as_str(), "alias" | "require" | "import")
-                    && list(args).is_some_and(|args| !args.is_empty()) =>
-            {
-                let args = list(args).unwrap_or_default();
-                let (_, next_s, next_e) =
-                    directives::expand_directive(name, form_meta, args, s, e)?;
-                (s, e) = (next_s, next_e);
-            }
-            Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
-                steps.push(Step::Define(
-                    form,
-                    Box::new(kernel_macros::capture_definition(name, args, &e)),
-                ));
-            }
-            Some((Term::Atom(name), form_meta, args)) if name == "@" => {
-                let args = list(args).unwrap_or_default();
-                if !matches!(
-                    dispatch::dispatch_import(form_meta, name, args.len(), &e)?,
-                    Import::Macro { .. }
-                ) {
-                    return unsupported("@ that is not Kernel's macro");
-                }
-                let (name, value) = match at_macro::at(args, &e)? {
-                    At::Spec(spec) => {
-                        e.counter.set(e.counter.get() + 1);
-                        specs.add(spec, &e)?;
-                        continue;
-                    }
-                    At::Read { .. } => {
-                        return unsupported("an attribute read alone in a module's body");
-                    }
-                    At::Set { name, value } => (name, value),
-                };
-                // Compile options are consumed by the compiler. The module
-                // alias in no_warn_undefined resolves where it is written.
-                let module_option = name == "compile"
-                    && matches!(value, Term::Tuple(pair)
-                    if matches!(pair.as_slice(), [Term::Atom(key), _] if key == "no_warn_undefined"));
-                if !module_option && attributes::names_alias(value) {
-                    return unsupported(
-                        "an attribute whose value names an alias, which Elixir traces at each read",
-                    );
-                }
-                e.counter.set(e.counter.get() + 1);
-                let (value, next_s, next_e) = expand(value, s, e)?;
-                (s, e) = (next_s, next_e);
-                steps.push(Step::Set {
-                    name,
-                    value,
-                    line: meta::line(form_meta),
-                });
-            }
-            Some((Term::Atom(name), form_meta, args))
-                if matches!(name.as_str(), "defstruct" | "defexception")
-                    && list(args).is_some_and(|args| args.len() == 1) =>
-            {
-                // Kernel's macro, recorded and counted as `def`'s is; its
-                // fields expand now and run with the body.
-                kernel_macros::capture_definition(name, args, &e);
-                let fields = &list(args).unwrap_or_default()[0];
-                let (fields, counter) = if name == "defexception" {
-                    let counter = Term::tuple(vec![Term::atom(module), Term::int(e.counter.get())]);
-                    // The nested struct, callback definitions and attributes together
-                    // advance the module counter thirteen more times in pinned Elixir.
-                    e.counter.set(e.counter.get() + 13);
-                    (exception::fields(fields)?, Some(counter))
-                } else {
-                    // Both generated __struct__ definitions capture this environment.
-                    e.counter.set(e.counter.get() + 2);
-                    (fields.clone(), None)
-                };
-                let (fields, next_s, next_e) = expand(&fields, s, e)?;
-                (s, e) = (next_s, next_e);
-                steps.push(Step::Struct {
-                    counter,
-                    fields,
-                    line: meta::line(form_meta),
-                });
-            }
-            _ => return unsupported(format!("a module body form {}", describe(form))),
-        }
-    }
-    let mut definitions = Definitions::default();
-    let mut exception = None;
-    for step in steps {
-        match step {
-            Step::Set { name, value, line } => {
-                attributes::set(module, &e, name, &value, line)?;
-            }
-            Step::Struct {
-                fields,
-                line,
-                counter,
-            } => {
-                defstruct::define(module, &fields, line, &e, &mut definitions)?;
-                if let Some(counter) = counter {
-                    exception = Some(exception::Exception::new(line, counter, &e));
-                }
-                *e.defined.borrow_mut() = entries(&definitions.stored);
-            }
-            Step::Define(form, def_env) => {
-                let clause = kernel_macros::function_clause(form, &def_env)?;
-                let (kind, head, body) = (clause.kind, clause.head, clause.body);
-                functions::store_definition(kind, &head, body, &clause.env, &mut definitions)?;
-                *e.defined.borrow_mut() = entries(&definitions.stored);
-            }
-        }
-    }
-    if let Some(implementation) = implementation {
-        implementation.define(meta, &mut definitions)?;
-    }
-    if let Some(exception) = &exception {
-        exception.define(module, &mut definitions)?;
-    }
-    let exports = definitions
-        .stored
-        .iter()
-        .filter(|(_, definition)| definition.kind == "def" && !definition.clauses.is_empty())
-        .map(|(key, _)| key.clone())
-        .collect();
-    Ok((
-        payload(
-            meta,
-            module,
-            &e,
-            definitions.stored,
-            implementation,
-            exception.as_ref(),
-            specs,
-        )?,
-        Some(Rc::new(exports)),
-    ))
-}
-
-/// What a module's body does as it runs, in order: an attribute set to its
-/// value, expanded, or a definition, with the environment its `def` or
-/// `defp` captured.
-enum Step<'a> {
-    Set {
-        name: &'a str,
-        value: Term,
-        line: i64,
-    },
-    Define(&'a Term, Box<Env>),
-    /// Expanded fields and, for defexception, the macro invocation counter.
-    Struct {
-        counter: Option<Term>,
-        fields: Term,
-        line: i64,
-    },
 }

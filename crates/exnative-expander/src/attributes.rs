@@ -21,12 +21,13 @@
 //! At the module's end, an attribute set and never used warns, and
 //! `@compile`'s values become the payload's `compile_opts`.
 
-use std::cell::RefCell;
+mod module;
+use module::Module;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use exnative_eval::order::compare;
-use exnative_eval::{Evaluated, Host, Stop, Value, evaluate};
+use exnative_eval::{Evaluated, Stop, Value, evaluate_in};
 use exnative_syntax::term::{Integer, Term};
 
 use crate::meta::{self, list, triple};
@@ -52,6 +53,8 @@ pub struct Attributes {
     /// The attributes that warn unless used, each added as it is first set
     /// (the data bag's `warn_attributes`).
     warned: Vec<String>,
+    registered: std::collections::BTreeSet<String>,
+    persisted: Vec<String>,
 }
 
 impl Attributes {
@@ -64,7 +67,7 @@ impl Attributes {
     /// `__put_attribute__/5`: `@name value` set at `line`. A set again
     /// replaces the value, unread from its new line on.
     pub fn put(&mut self, name: &str, value: Term, line: i64) {
-        if ACCUMULATED.contains(&name) {
+        if ACCUMULATED.contains(&name) || self.accumulated.contains_key(name) {
             self.accumulated
                 .entry(name.to_owned())
                 .or_default()
@@ -82,7 +85,7 @@ impl Attributes {
     /// read uses; `nil` for `@moduledoc` before it is set; and `None` for
     /// an attribute never set, which reads as `nil`.
     pub fn read(&mut self, name: &str) -> Option<Term> {
-        if ACCUMULATED.contains(&name) {
+        if ACCUMULATED.contains(&name) || self.accumulated.contains_key(name) {
             let values = self.accumulated.get(name).cloned().unwrap_or_default();
             return Some(Term::list(values.into_iter().rev().collect()));
         }
@@ -205,40 +208,6 @@ fn compile_opt(
     }
 }
 
-/// The module being defined, as the evaluator's host: the calls the code
-/// of its body makes to `Module`'s functions on it.
-#[derive(Debug)]
-pub struct Module {
-    pub name: String,
-    pub attributes: Rc<RefCell<Attributes>>,
-}
-
-impl Host for Module {
-    fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
-        if module != "Elixir.Module" || function != "__get_attribute__" {
-            return None;
-        }
-        let [Value::Atom(target), Value::Atom(name), _line, _trace] = args else {
-            return Some(exnative_eval::unsupported(
-                "Module.__get_attribute__/4 of arguments @ does not give",
-            ));
-        };
-        if *target != self.name {
-            return Some(exnative_eval::unsupported(
-                "Module.__get_attribute__/4 on a module other than the one being defined",
-            ));
-        }
-        let value = self
-            .attributes
-            .borrow_mut()
-            .read(name)
-            .unwrap_or_else(|| Term::atom("nil"));
-        Some(Value::from_term(&value).ok_or_else(|| {
-            Stop::Unsupported("an attribute whose value the evaluator cannot hold".into())
-        }))
-    }
-}
-
 /// `@name value` as the module's body runs it: `value`, expanded, runs
 /// through the evaluator, and the attribute takes its result.
 pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) -> Expanded<()> {
@@ -282,9 +251,10 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
     let host = Module {
         name: module.to_owned(),
         attributes: Rc::clone(&e.attributes),
+        defined: Rc::clone(&e.defined),
     };
     let program = e.library.program().with_host(Rc::new(host));
-    evaluate(&program, module, value)
+    evaluate_in(&program, module, value, &mut e.body_bindings.borrow_mut())
 }
 
 /// Whether `value`, the argument of `@name value`, names an alias where

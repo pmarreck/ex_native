@@ -52,9 +52,23 @@ pub fn evaluate_with_bindings(
     module: &str,
     expr: &exnative_syntax::term::Term,
 ) -> Evaluated<(Value, value::Bindings)> {
-    let mut frame = eval::Frame::new(program, module, value::Bindings::new());
-    let result = frame.expr(expr)?;
-    Ok((result, frame.bindings))
+    let mut bindings = value::Bindings::new();
+    let result = evaluate_in(program, module, expr, &mut bindings)?;
+    Ok((result, bindings))
+}
+
+/// Continue in the same lexical scope across separately expanded
+/// expressions, such as successive steps in a module's body.
+pub fn evaluate_in(
+    program: &Program,
+    module: &str,
+    expr: &exnative_syntax::term::Term,
+    bindings: &mut value::Bindings,
+) -> Evaluated<Value> {
+    let mut frame = eval::Frame::new(program, module, std::mem::take(bindings));
+    let result = frame.expr(expr);
+    *bindings = frame.bindings;
+    result
 }
 
 /// How an exception was raised.

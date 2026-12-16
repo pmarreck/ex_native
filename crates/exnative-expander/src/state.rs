@@ -206,6 +206,8 @@ pub struct Env {
     /// The attributes of the module being defined, shared by every
     /// environment of the module (crate::attributes).
     pub attributes: Rc<RefCell<Attributes>>,
+    /// Versioned variables shared by expressions within this module only.
+    pub body_bindings: Rc<RefCell<exnative_eval::value::Bindings>>,
     /// The payloads of the modules the file defined before, whose macros a
     /// call reaches (crate::macros).
     pub compiled: Rc<BTreeMap<String, Rc<Term>>>,
@@ -273,6 +275,7 @@ impl Env {
             context_modules: Vec::new(),
             counter: Rc::new(Cell::new(0)),
             attributes: Rc::new(RefCell::new(Attributes::default())),
+            body_bindings: Rc::default(),
             compiled: Rc::new(BTreeMap::new()),
             struct_fields: Rc::new(RefCell::new(None)),
             defined: Rc::new(RefCell::new(Vec::new())),
