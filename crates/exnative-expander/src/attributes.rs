@@ -55,6 +55,12 @@ pub struct Attributes {
 }
 
 impl Attributes {
+    /// An attribute supplied by the macro that created this module.
+    /// The user need not read it to avoid an unused attribute warning.
+    pub(crate) fn implicit(&mut self, name: &str, value: Term) {
+        self.set.insert(name.to_owned(), (value, None));
+    }
+
     /// `__put_attribute__/5`: `@name value` set at `line`. A set again
     /// replaces the value, unread from its new line on.
     pub fn put(&mut self, name: &str, value: Term, line: i64) {

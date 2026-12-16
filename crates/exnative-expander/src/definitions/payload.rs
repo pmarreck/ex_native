@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Elixir Team
+// SPDX-FileCopyrightText: 2012 Plataformatec
+//
+// Adapted into Rust by ExNative from the Erlang code of Elixir's
+// lib/elixir/src/elixir_module.erl, lib/elixir/src/elixir_def.erl,
+// lib/elixir/src/elixir_import.erl and lib/elixir/src/elixir_erl.erl.
+
+//! The module checks and debug info produced after storing its definitions.
+
+use std::collections::BTreeMap;
+
+use exnative_syntax::term::Term;
+
+use crate::functions::Definition;
+use crate::meta::{atom, list};
+use crate::reachable::unreachable;
+use crate::state::Env;
+use crate::{Expanded, defstruct, module_error, quoted, undefined, unsupported, worded};
+
+/// The `{:elixir_v1, info, specs}` payload `elixir_module:compile/7` builds
+/// and `elixir_erl` writes, including the persisted protocol attributes.
+pub(super) fn payload(
+    meta: &Term,
+    module: &str,
+    e: &Env,
+    definitions: BTreeMap<(String, usize), Definition>,
+    implementation: Option<&super::Implementation>,
+) -> Expanded<Term> {
+    let file = e.file.as_str();
+    if file.starts_with('/') {
+        return unsupported(
+            "an absolute file path, which relative_file makes relative to the working directory",
+        );
+    }
+    // `elixir_def:fetch_definitions/2` sorts the definitions and collects
+    // them in reverse. The map orders names by their bytes, as Erlang
+    // orders atoms.
+    // A head no clause followed Elixir logs as it fetches the definitions,
+    // in their order, and leaves out.
+    for ((name, arity), definition) in &definitions {
+        if definition.clauses.is_empty() {
+            let kind = &definition.kind;
+            let message =
+                format!("implementation not provided for predefined {kind} {name}/{arity}");
+            module_error(&definition.meta, e, worded("function_head", message))?;
+        }
+    }
+    // `elixir_import:ensure_no_local_conflict/3`, over the fetched
+    // definitions in the reverse order they collect in: an imported
+    // function or macro a function called conflicts with a local
+    // definition of its name and arity.
+    let imported = e.imported.borrow().clone();
+    for ((name, arity), definition) in definitions.iter().rev() {
+        if !definition.clauses.is_empty()
+            && let Some(receiver) = imported.get(&(name.clone(), *arity))
+        {
+            let message = quoted::to_string(&Term::atom(receiver)).map(|receiver| {
+                format!("imported {receiver}.{name}/{arity} conflicts with local function")
+            });
+            module_error(&definition.meta, e, worded("import_conflict", message))?;
+        }
+    }
+    let entries = entries(&definitions);
+    // `compile_error_if_tainted/2`: a module that logged an error fails
+    // here, before the type checker runs; `compile_module` rejects it for
+    // its errors, so no payload is built.
+    if !e.errors.borrow().is_empty() {
+        return Ok(Term::atom("nil"));
+    }
+    // `Module.Types.infer/7` logs each local call no definition answers,
+    // and warns of each private definition no public one reaches.
+    let checked = definitions.iter().map(|((name, arity), definition)| {
+        (
+            name.as_str(),
+            *arity,
+            definition.kind.as_str(),
+            &definition.meta,
+            definition.clauses.as_slice(),
+        )
+    });
+    undefined::check(module, checked, &e.used_private.borrow(), e)?;
+    let unreachable = unreachable(definitions.iter().map(|((name, arity), definition)| {
+        (
+            name.as_str(),
+            *arity,
+            definition.kind.as_str(),
+            definition.clauses.as_slice(),
+        )
+    }));
+    let defined = |name: &str, arity: usize| {
+        definitions
+            .get(&(name.to_owned(), arity))
+            .is_some_and(|definition| !definition.clauses.is_empty())
+    };
+    let compile_opts = e.attributes.borrow().compile_opts(defined, &unreachable)?;
+    // `warn_unused_attributes/4`, once the module is compiled.
+    e.attributes.borrow().warn_unused(e);
+    let unreachable = unreachable
+        .into_iter()
+        .map(|(name, arity)| Term::tuple(vec![Term::atom(&name), Term::int(arity as i64)]))
+        .collect();
+    let empty = || Term::list(vec![]);
+    let info = Term::Map(vec![
+        (Term::atom("after_verify"), empty()),
+        (Term::atom("anno"), annotation(meta)?),
+        (
+            Term::atom("attributes"),
+            implementation.map_or_else(empty, super::Implementation::attributes),
+        ),
+        (Term::atom("compile_opts"), compile_opts),
+        (Term::atom("defines_behaviour"), Term::atom("false")),
+        (Term::atom("definitions"), Term::list(entries)),
+        (Term::atom("deprecated"), empty()),
+        (Term::atom("file"), Term::binary(file)),
+        (Term::atom("impls"), empty()),
+        (Term::atom("module"), Term::atom(module)),
+        (Term::atom("relative_file"), Term::binary(file)),
+        (Term::atom("struct"), defstruct::info(e)),
+        (Term::atom("unreachable"), Term::list(unreachable)),
+    ]);
+    let specs = implementation.map_or_else(empty, |imp| Term::list(vec![imp.spec(meta)]));
+    Ok(Term::tuple(vec![Term::atom("elixir_v1"), info, specs]))
+}
+
+/// The payload's entries of the definitions that have clauses,
+/// `{{name, arity}, kind, meta, clauses}`, in the reverse order
+/// `elixir_def:fetch_definitions/2` collects them in.
+pub(super) fn entries(definitions: &BTreeMap<(String, usize), Definition>) -> Vec<Term> {
+    definitions
+        .iter()
+        .rev()
+        .filter(|(_, definition)| !definition.clauses.is_empty())
+        .map(|((name, arity), definition)| {
+            Term::tuple(vec![
+                Term::tuple(vec![Term::atom(name), Term::int(*arity as i64)]),
+                Term::atom(&definition.kind),
+                definition.meta.clone(),
+                Term::list(definition.clauses.clone()),
+            ])
+        })
+        .collect()
+}
+
+/// `elixir_erl:get_ann/1`: the line, or the line and column, the last of
+/// each in the metadata.
+fn annotation(meta: &Term) -> Expanded<Term> {
+    let (mut line, mut column) = (Term::int(0), None);
+    for item in list(meta).unwrap_or_default() {
+        match item {
+            Term::Tuple(pair) if pair.len() == 2 => match (atom(&pair[0]), &pair[1]) {
+                (Some("generated"), value) if atom(value) == Some("true") => {
+                    return unsupported("a generated module");
+                }
+                (Some("line"), value @ Term::Integer(_)) => line = value.clone(),
+                (Some("column"), value @ Term::Integer(_)) => column = Some(value.clone()),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    Ok(match column {
+        Some(column) => Term::tuple(vec![line, column]),
+        None => line,
+    })
+}

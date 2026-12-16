@@ -1059,3 +1059,20 @@ atom ignored as a key. They also catch a supplied key left in the
 list of missing keys. The comparison catches a spurious unused
 attribute warning, incorrect line or version metadata, and a
 generated body that omits the check.
+
+### Protocol implementations
+
+The top level accepts a single explicit target for `String.Chars`,
+`Enumerable` and `Collectable`. ExNative's `definitions/protocol.rs`
+resolves both names in the caller's aliases and gives the implementation
+module the line of the `defimpl` call. Its body follows the same path as
+a module body, with `@for` and `@protocol` bound. Nodes without their own
+line inherit the call's line. The debug info includes the protocol
+attributes and both clauses and type signatures of `__impl__/1`.
+The remaining forms, including target lists, still stop.
+
+The comparison covers an aliased target, a collector with anonymous
+function clauses and a user-defined enumerable. Nine previously
+unsupported modules and two new ones match, for 559 of 573. The tenth
+module in those files, `NativeRegexFixture`, also needs `~R` and explicit
+export of a compiled pattern.

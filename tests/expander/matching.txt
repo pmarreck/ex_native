@@ -47,6 +47,8 @@ expander/cases/macros.ex Elixir.ExpanderCase.MacroUser
 expander/cases/macros.ex Elixir.ExpanderCase.Macros
 expander/cases/maps.ex Elixir.ExpanderCase.Maps
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
+expander/cases/protocol.ex Elixir.Impl.Subject
+expander/cases/protocol.ex Elixir.String.Chars.Impl.Subject
 expander/cases/quote.ex Elixir.ExpanderCase.Quote
 expander/cases/quote.ex Elixir.ExpanderCase.QuoteImports
 expander/cases/reachability.ex Elixir.ExpanderCase.Reachability
@@ -154,6 +156,9 @@ m5/population.ex Elixir.NativePopulationFold
 m5/raw-bytes.ex Elixir.NativeRawBytes
 m5/regex-replace.ex Elixir.NativeRegexReplace
 m5/regex-replace.ex Elixir.RPNForthThing
+m5/regex.ex Elixir.NativeInterpolationLabel
+m5/regex.ex Elixir.NativeInterpolationMissing
+m5/regex.ex Elixir.String.Chars.NativeInterpolationLabel
 m5/segments.ex Elixir.BitWidthFixtures
 m5/slices.ex Elixir.NativeBitSlices
 m5/wide-integers.ex Elixir.NativeWideBitIntegers
@@ -192,6 +197,9 @@ stdlib/native/actor_map_keys.ex Elixir.NativeActorMapKeysContract
 stdlib/native/base.ex Elixir.NativeBaseContract
 stdlib/native/base64.ex Elixir.ErlangBase64Contract
 stdlib/native/binary_basics.ex Elixir.ErlangBinaryBasics
+stdlib/native/collection_into.ex Elixir.Collectable.NativeIntoProbeCollector
+stdlib/native/collection_into.ex Elixir.NativeIntoContract
+stdlib/native/collection_into.ex Elixir.NativeIntoProbeCollector
 stdlib/native/config.ex Elixir.NativeStdlibConfig
 stdlib/native/coverage.exs Elixir.ExNative.Script.S03716D796EBB3783EE4D190C456B447E80AAC0BA550EA50324457CB5477F7770
 stdlib/native/coverage_helpers.exs Elixir.NativeCoverage
@@ -209,6 +217,9 @@ stdlib/native/enum_random.ex Elixir.NativeEnumRandomContract
 stdlib/native/enum_reductions.ex Elixir.EnumReductionsContract
 stdlib/native/enum_slide.ex Elixir.NativeEnumSlideContract
 stdlib/native/enum_sum.ex Elixir.EnumSumContract
+stdlib/native/enumerable.ex Elixir.Enumerable.NativeEnumerableRange
+stdlib/native/enumerable.ex Elixir.NativeEnumerableRange
+stdlib/native/enumerable.ex Elixir.NativeStdlibEnumerable
 stdlib/native/erlang_arithmetic_reason.ex Elixir.ErlangArithmeticReasonContract
 stdlib/native/ets_lookup_default.ex Elixir.NativeEtsLookupDefaultContract
 stdlib/native/ets_tables.ex Elixir.NativeEtsTablesContract

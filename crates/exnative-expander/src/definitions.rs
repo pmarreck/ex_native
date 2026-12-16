@@ -4,15 +4,19 @@
 //
 // Adapted into Rust by ExNative from the Erlang code of Elixir's
 // lib/elixir/src/elixir_compiler.erl (the top level and the defmodule
-// fast path), lib/elixir/src/elixir_module.erl,
-// lib/elixir/src/elixir_def.erl, lib/elixir/src/elixir_import.erl
-// (ensure_no_local_conflict/3) and lib/elixir/src/elixir_erl.erl
-// (get_ann/1).
+// fast path) and lib/elixir/src/elixir_module.erl. The debug-info
+// checks and their source notices are in definitions/payload.rs.
 
 //! Modules and their definitions: a file whose top level only defines
 //! modules, each module's body, its `def` and `defp` forms, which
 //! ExNative's own kernel_macros.rs takes apart and functions.rs stores,
 //! and the payload of the debug info Elixir writes for the module.
+
+mod payload;
+mod protocol;
+
+use payload::{entries, payload};
+use protocol::Implementation;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,21 +29,17 @@ use crate::attributes::{self, Attributes};
 use crate::defstruct;
 use crate::dispatch::{self, Alias, Import};
 use crate::expand::expand;
-use crate::functions::{self, Definition, Definitions, describe};
+use crate::functions::{self, Definitions, describe};
 use crate::kernel_macros;
 use crate::kernel_source;
 use crate::lexical;
 use crate::meta::{self, atom, list, triple};
 use crate::modules_table::MODULES;
 use crate::quoted;
-use crate::reachable::unreachable;
 use crate::require_file;
 use crate::state::{Env, ExState, Exports, Loader};
-use crate::undefined;
 use crate::warnings::{self, Reason, Warnings};
-use crate::{
-    Diagnostic, Expanded, Stop, directives, file_error, module_error, raise, unsupported, worded,
-};
+use crate::{Diagnostic, Expanded, Stop, directives, file_error, raise, unsupported, worded};
 
 /// A module the file defines: its name, as its atom's text, and its
 /// `{:elixir_v1, info, specs}` payload, or why the expansion stopped.
@@ -114,8 +114,8 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
     // The modules of the files required so far: loaded, not the file's.
     let mut required: Vec<(String, Option<Exports>)> = Vec::new();
     for step in pending {
-        let (meta, module, body, mut e) = match step {
-            Pending::Module(meta, module, body, e) => (meta, module, body, e),
+        let (declaration, mut e) = match step {
+            Pending::Module(declaration, e) => (declaration, e),
             Pending::Require(path, e) => {
                 for done in require_file::require(&path, &e)? {
                     if let Ok(payload) = &done.payload {
@@ -138,7 +138,7 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
                 .collect(),
         );
         e.compiled = Rc::new(compiled.clone());
-        if let Some(mut rejection) = compile_module(&meta, module, &body, e, &mut modules)? {
+        if let Some(mut rejection) = compile_module(declaration, e, &mut modules)? {
             rejection.warnings = top.warnings.take();
             return Ok(Expansion::Rejected(rejection));
         }
@@ -160,10 +160,17 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
 enum Pending {
     /// A module it defines: its metadata, name, body and the environment
     /// its `defmodule` captured.
-    Module(Term, String, Term, Env),
+    Module(Declaration, Env),
     /// A file `Code.require_file/2` requires: its path and the environment
     /// of the call.
     Require(String, Env),
+}
+
+struct Declaration {
+    meta: Term,
+    module: String,
+    body: Term,
+    implementation: Option<Implementation>,
 }
 
 /// `elixir_compiler:only_defmodule/1`: whether Elixir takes its fast path.
@@ -239,29 +246,37 @@ fn top_level(
                 Err(unsupported) => Err(unsupported),
             }
         }
-        "defmodule" => {
-            let [alias, options] = args else {
-                return unsupported("a defmodule without an alias and a do block");
-            };
-            let body = do_block(options)
-                .ok_or_else(|| Stop::Unsupported("a defmodule without a do block".into()))?;
-            let module = module_name(alias, top)?;
-            // Elixir's fast path compiles the module directly, with the
-            // `defmodule`'s metadata; off it, `defmodule` is Kernel's macro.
-            let module_meta = if fast {
-                meta.clone()
+        "defmodule" | "defimpl" => {
+            let declaration = if name == "defimpl" {
+                protocol::declaration(meta, args, top)?
             } else {
-                kernel_macros::defmodule(alias, top)
+                let [alias, options] = args else {
+                    return unsupported("a defmodule without an alias and a do block");
+                };
+                let body = do_block(options)
+                    .ok_or_else(|| Stop::Unsupported("a defmodule without a do block".into()))?;
+                let module = module_name(alias, top)?;
+                let meta = if fast {
+                    meta.clone()
+                } else {
+                    kernel_macros::defmodule(alias, top)
+                };
+                Declaration {
+                    meta,
+                    module,
+                    body: body.clone(),
+                    implementation: None,
+                }
             };
             // On either path the module joins the modules the file defined
             // so far, the environment's `context_modules`.
-            top.context_modules.push(module.clone());
+            top.context_modules.push(declaration.module.clone());
             let mut e = top.clone();
             e.line = meta::line(meta);
             e.counter = Rc::new(Cell::new(0));
             e.errors = Rc::new(RefCell::new(Vec::new()));
             e.imported = Rc::new(RefCell::new(BTreeMap::new()));
-            pending.push(Pending::Module(module_meta, module, body.clone(), e));
+            pending.push(Pending::Module(declaration, e));
             Ok(None)
         }
         _ => unsupported(format!("a top-level {name}")),
@@ -298,14 +313,18 @@ fn do_block(options: &Term) -> Option<&Term> {
 /// or the errors it logged, with the error or exception that stopped it,
 /// reject the file.
 fn compile_module(
-    meta: &Term,
-    module: String,
-    body: &Term,
+    declaration: Declaration,
     e: Env,
     modules: &mut Vec<ExpandedModule>,
 ) -> Expanded<Option<Rejection>> {
     let logged = e.errors.clone();
-    let payload = compile(meta, &module, body, e);
+    let Declaration {
+        meta,
+        module,
+        body,
+        implementation,
+    } = declaration;
+    let payload = compile(&meta, &module, &body, implementation.as_ref(), e);
     let mut errors = logged.take();
     let rejected = |errors, raised| {
         Ok(Some(Rejection {
@@ -363,6 +382,7 @@ fn compile(
     meta: &Term,
     module: &str,
     body: &Term,
+    implementation: Option<&Implementation>,
     mut e: Env,
 ) -> Expanded<(Term, Option<Exports>)> {
     if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
@@ -409,6 +429,9 @@ fn compile(
     // order, their bodies expanding as they are.
     e.counter = Rc::new(Cell::new(0));
     e.attributes = Rc::new(RefCell::new(Attributes::default()));
+    if let Some(implementation) = implementation {
+        implementation.init(&mut e.attributes.borrow_mut());
+    }
     e.struct_fields = Rc::new(RefCell::new(None));
     e.defined = Rc::new(RefCell::new(Vec::new()));
     e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
@@ -491,6 +514,9 @@ fn compile(
             }
         }
     }
+    if let Some(implementation) = implementation {
+        implementation.define(meta, &mut definitions)?;
+    }
     let exports = definitions
         .stored
         .iter()
@@ -498,7 +524,7 @@ fn compile(
         .map(|(key, _)| key.clone())
         .collect();
     Ok((
-        payload(meta, module, &e, definitions.stored)?,
+        payload(meta, module, &e, definitions.stored, implementation)?,
         Some(Rc::new(exports)),
     ))
 }
@@ -518,147 +544,4 @@ enum Step<'a> {
         fields: Term,
         line: i64,
     },
-}
-
-/// The `{:elixir_v1, info, specs}` payload `elixir_module:compile/7` builds
-/// and `elixir_erl` writes, for a module without types or the attributes
-/// Elixir persists, and whose `@compile` gives its compile options.
-fn payload(
-    meta: &Term,
-    module: &str,
-    e: &Env,
-    definitions: BTreeMap<(String, usize), Definition>,
-) -> Expanded<Term> {
-    let file = e.file.as_str();
-    if file.starts_with('/') {
-        return unsupported(
-            "an absolute file path, which relative_file makes relative to the working directory",
-        );
-    }
-    // `elixir_def:fetch_definitions/2` sorts the definitions and collects
-    // them in reverse. The map orders names by their bytes, as Erlang
-    // orders atoms.
-    // A head no clause followed Elixir logs as it fetches the definitions,
-    // in their order, and leaves out.
-    for ((name, arity), definition) in &definitions {
-        if definition.clauses.is_empty() {
-            let kind = &definition.kind;
-            let message =
-                format!("implementation not provided for predefined {kind} {name}/{arity}");
-            module_error(&definition.meta, e, worded("function_head", message))?;
-        }
-    }
-    // `elixir_import:ensure_no_local_conflict/3`, over the fetched
-    // definitions in the reverse order they collect in: an imported
-    // function or macro a function called conflicts with a local
-    // definition of its name and arity.
-    let imported = e.imported.borrow().clone();
-    for ((name, arity), definition) in definitions.iter().rev() {
-        if !definition.clauses.is_empty()
-            && let Some(receiver) = imported.get(&(name.clone(), *arity))
-        {
-            let message = quoted::to_string(&Term::atom(receiver)).map(|receiver| {
-                format!("imported {receiver}.{name}/{arity} conflicts with local function")
-            });
-            module_error(&definition.meta, e, worded("import_conflict", message))?;
-        }
-    }
-    let entries = entries(&definitions);
-    // `compile_error_if_tainted/2`: a module that logged an error fails
-    // here, before the type checker runs; `compile_module` rejects it for
-    // its errors, so no payload is built.
-    if !e.errors.borrow().is_empty() {
-        return Ok(Term::atom("nil"));
-    }
-    // `Module.Types.infer/7` logs each local call no definition answers,
-    // and warns of each private definition no public one reaches.
-    let checked = definitions.iter().map(|((name, arity), definition)| {
-        (
-            name.as_str(),
-            *arity,
-            definition.kind.as_str(),
-            &definition.meta,
-            definition.clauses.as_slice(),
-        )
-    });
-    undefined::check(module, checked, &e.used_private.borrow(), e)?;
-    let unreachable = unreachable(definitions.iter().map(|((name, arity), definition)| {
-        (
-            name.as_str(),
-            *arity,
-            definition.kind.as_str(),
-            definition.clauses.as_slice(),
-        )
-    }));
-    let defined = |name: &str, arity: usize| {
-        definitions
-            .get(&(name.to_owned(), arity))
-            .is_some_and(|definition| !definition.clauses.is_empty())
-    };
-    let compile_opts = e.attributes.borrow().compile_opts(defined, &unreachable)?;
-    // `warn_unused_attributes/4`, once the module is compiled.
-    e.attributes.borrow().warn_unused(e);
-    let unreachable = unreachable
-        .into_iter()
-        .map(|(name, arity)| Term::tuple(vec![Term::atom(&name), Term::int(arity as i64)]))
-        .collect();
-    let empty = || Term::list(vec![]);
-    let info = Term::Map(vec![
-        (Term::atom("after_verify"), empty()),
-        (Term::atom("anno"), annotation(meta)?),
-        (Term::atom("attributes"), empty()),
-        (Term::atom("compile_opts"), compile_opts),
-        (Term::atom("defines_behaviour"), Term::atom("false")),
-        (Term::atom("definitions"), Term::list(entries)),
-        (Term::atom("deprecated"), empty()),
-        (Term::atom("file"), Term::binary(file)),
-        (Term::atom("impls"), empty()),
-        (Term::atom("module"), Term::atom(module)),
-        (Term::atom("relative_file"), Term::binary(file)),
-        (Term::atom("struct"), defstruct::info(e)),
-        (Term::atom("unreachable"), Term::list(unreachable)),
-    ]);
-    Ok(Term::tuple(vec![Term::atom("elixir_v1"), info, empty()]))
-}
-
-/// The payload's entries of the definitions that have clauses,
-/// `{{name, arity}, kind, meta, clauses}`, in the reverse order
-/// `elixir_def:fetch_definitions/2` collects them in.
-fn entries(definitions: &BTreeMap<(String, usize), Definition>) -> Vec<Term> {
-    definitions
-        .iter()
-        .rev()
-        .filter(|(_, definition)| !definition.clauses.is_empty())
-        .map(|((name, arity), definition)| {
-            Term::tuple(vec![
-                Term::tuple(vec![Term::atom(name), Term::int(*arity as i64)]),
-                Term::atom(&definition.kind),
-                definition.meta.clone(),
-                Term::list(definition.clauses.clone()),
-            ])
-        })
-        .collect()
-}
-
-/// `elixir_erl:get_ann/1`: the line, or the line and column, the last of
-/// each in the metadata.
-fn annotation(meta: &Term) -> Expanded<Term> {
-    let (mut line, mut column) = (Term::int(0), None);
-    for item in list(meta).unwrap_or_default() {
-        match item {
-            Term::Tuple(pair) if pair.len() == 2 => match (atom(&pair[0]), &pair[1]) {
-                (Some("generated"), value) if atom(value) == Some("true") => {
-                    return unsupported("a generated module");
-                }
-                (Some("line"), value @ Term::Integer(_)) => line = value.clone(),
-                (Some("column"), value @ Term::Integer(_)) => column = Some(value.clone()),
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-    Ok(match column {
-        Some(column) => Term::tuple(vec![line, column]),
-        None => line,
-    })
 }
