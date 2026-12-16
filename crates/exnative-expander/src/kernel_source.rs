@@ -18,11 +18,13 @@ use crate::macros;
 use crate::state::Env;
 
 /// The source, as the expander ships it.
-// Assemble both groups as a single module. The sigils use the same
+// Assemble the source fragments as one module. They share the same
 // private helpers and lack of implicit imports as the other macros.
 const SOURCE: &str = concat!(
     "defmodule Kernel do\n",
     include_str!("../kernel/kernel.ex"),
+    "\n",
+    include_str!("../kernel/predicates.ex"),
     "\n",
     include_str!("../kernel/sigils.ex"),
     "\nend\n",
@@ -157,6 +159,9 @@ mod tests {
             ("then", 2),
             ("is_nil", 1),
             ("is_non_struct_map", 1),
+            ("is_exception", 1),
+            ("is_exception", 2),
+            ("is_struct", 2),
             ("..", 0),
             ("sigil_w", 2),
             ("<>", 2),

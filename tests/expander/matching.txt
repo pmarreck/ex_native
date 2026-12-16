@@ -42,6 +42,7 @@ expander/cases/imports.ex Elixir.ExpanderImportsHelpers
 expander/cases/kernel-counters.ex Elixir.ExpanderCase.KernelCounters
 expander/cases/kernel-macros.ex Elixir.ExpanderCase.KernelMacros
 expander/cases/kernel-paths.ex Elixir.ExpanderCase.KernelPaths
+expander/cases/kernel-predicates.ex Elixir.ExpanderCase.Predicates
 expander/cases/kernel-raw-sigils-match.ex Elixir.ExpanderCase.KernelRawSigilsMatch
 expander/cases/kernel-regex.ex Elixir.ExpanderCase.KernelRegex
 expander/cases/kernel-sigil-escapes.ex Elixir.ExpanderCase.KernelSigilEscapes

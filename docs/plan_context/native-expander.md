@@ -1287,3 +1287,12 @@ the innermost pop. A missing child can pop a bracketed key, while a
 field retains its nil value. Both macros reject paths with no keys,
 and popping a final field raises `ArgumentError`. All 661 recorded
 module payloads and all 151 rejections now match.
+
+### Struct and exception predicates, 2026-12-16
+
+In an expression, `is_struct/2` checks the name once and pins that
+name in a map pattern. A non-atom name raises `ArgumentError`.
+In a guard the expansion uses only guard operations. The exception
+predicates check for the additional `__exception__` key. The oracle
+checks both forms with literal and variable names, including the
+generated metadata on the nested cases. All 662 modules match.
