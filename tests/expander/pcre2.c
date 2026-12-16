@@ -22,7 +22,14 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Valid pattern failed with error %d at %zu\n", error, offset);
         return 1;
     }
+    // Check both the fork's header and the implementation in the linked archive.
+    int compatibility;
+    int rc = pcre2_pattern_info(code, PCRE2_INFO_DFA_COMPATIBILITY, &compatibility);
     pcre2_code_free(code);
+    if (rc != 0 || compatibility != 0) {
+        fputs("Expected the PCRE2 fork's DFA query to accept a literal\n", stderr);
+        return 1;
+    }
     code = pcre2_compile(pattern, sizeof(pattern), 0, &error, &offset, NULL);
     if (code || error != PCRE2_ERROR_MISSING_CLOSING_PARENTHESIS || offset != sizeof(pattern)) {
         pcre2_code_free(code);

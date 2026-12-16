@@ -63,7 +63,7 @@ Unicode 17.0 release source and its database readme.
 ## Compiler and test inputs
 
 - The experimental expander checks use the static 8-bit library from
-  [PCRE2 10.50](https://github.com/PCRE2Project/pcre2/releases/tag/pcre2-10.50)
+  [the PCRE2 10.50 fork](https://github.com/pmarreck/pcre2/commit/1c0ad21a03f3a45e953424d90bed51fb4c6e00cb)
   (BSD-3-Clause with the PCRE2 exception). Build it with
   `nix build .#frontend-pcre2`. Generated programs still use 10.47.
 - The compiler's [Cargo lockfile](../Cargo.lock) includes its build-time and

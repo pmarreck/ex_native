@@ -204,12 +204,14 @@
       dynamicRegexPcre2 = cRuntime.buildRegexPcre2 pkgs;
       # Keep the frontend's validation pin independent of OTP and of the
       # libraries linked into generated programs. Reuse the static, no-JIT build.
-      frontendPcre2 = dynamicRegexPcre2.overrideAttrs (final: previous: {
+      frontendPcre2 = dynamicRegexPcre2.overrideAttrs (_: previous: {
         version = "10.50";
         meta = previous.meta // { outputsToInstall = [ "out" "dev" ]; };
-        src = pkgs.fetchurl {
-          url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${final.version}/pcre2-${final.version}.tar.bz2";
-          hash = "sha256-f6sYTRfY8k9S3rTrN4KvdIRUGRPLx1KVxdKSsc+eGh0=";
+        src = pkgs.fetchFromGitHub {
+          owner = "pmarreck";
+          repo = "pcre2";
+          rev = "1c0ad21a03f3a45e953424d90bed51fb4c6e00cb";
+          hash = "sha256-qvwb4XTxEx9u1Q4FUIW/RzKeeopiNAJDQPyRoYfZKsU=";
         };
       });
       floatShort = cRuntime.buildFloatShort pkgs.pkgsMusl;

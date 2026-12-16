@@ -841,10 +841,12 @@ parsing.
   allowance also takes the source or takes a pattern outside
   `:re.import`. What it gives up: Elixir rejects a pattern PCRE2 cannot
   compile as it expands it, and the expander does not yet (PLAN).
-  The frontend now pins upstream PCRE2 10.50 for validation. The
-  expander build checks the library version and compiles patterns
-  with explicit byte lengths in `tests/expander/pcre2.c`. Calling it
-  from the literal sigil expansion is still pending.
+  The frontend pins the [PCRE2 10.50 fork](../dependencies.md#compiler-and-test-inputs)
+  for validation. The build checks the version and the fork’s DFA query
+  and compiles patterns with explicit byte lengths in `tests/expander/pcre2.c`.
+  The query distinguishes the fork from the upstream release. A valid
+  `~r` pattern may still need backtracking. Calling the compiler during
+  literal sigil expansion remains pending.
 
 ## Questions for the owner, answered 2026-12-13
 
