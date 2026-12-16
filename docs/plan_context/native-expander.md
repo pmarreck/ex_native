@@ -672,6 +672,20 @@ its dependencies, which run Elixir at compile time.
    unused, a quoted import not inlined or not dispatched, a function
    taken for a macro, and a counter that does not advance fail the
    check.
+   An imported macro of a module the file defined before runs too since
+   2026-12-15: until then `import` took only such a module's functions,
+   so a call to one of its macros was rejected as an undefined function
+   where Elixir compiles it. The import now takes the macros the
+   module's payload holds as well, under `only` and `except` as
+   Elixir's, and a call to one dispatches to it, traced as an imported
+   macro is, and runs as a required module's does: 529 of the 570
+   recorded modules match, with the new case
+   `tests/expander/cases/imported-macros.ex`, which imports all of a
+   module, one macro, its macros alone, and its own `if/2` in place of
+   Kernel's, as ExNative's standard library imports its conditionals.
+   The comparison fails if an import drops the module's macros,
+   selects functions in their place, leaves the import marked unused
+   or skips the macro call.
    ExNative's own Kernel (`crates/exnative-expander/kernel/kernel.ex`,
    since 2026-12-14) holds Kernel's macros as Elixir source, written from
    their documentation and the expansion the oracle records, not adapted

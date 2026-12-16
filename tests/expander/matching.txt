@@ -22,6 +22,11 @@ expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.None
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.Pair
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.User
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
+expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.All
+expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.Conditionals
+expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.Defs
+expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.Only
+expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.OnlyMacros
 expander/cases/imports.ex Elixir.ExpanderImports
 expander/cases/imports.ex Elixir.ExpanderImportsExcept
 expander/cases/imports.ex Elixir.ExpanderImportsHelpers

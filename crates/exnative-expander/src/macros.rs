@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use exnative_eval::{Program, Stop as Stopped, Value};
 use exnative_syntax::diff::elixir_like;
-use exnative_syntax::term::Term;
+use exnative_syntax::term::{Integer, Term};
 
 use crate::expand::{Out, expand};
 use crate::kernel_source::{self, KERNEL};
@@ -79,6 +79,28 @@ pub(crate) fn payload_of(entries: Vec<Term>) -> Term {
 /// `name/arity`.
 pub(crate) fn defines_macro(payload: &Term, name: &str, arity: usize) -> bool {
     kind_of(entries(payload), name, arity) == Some("defmacro")
+}
+
+/// The public macros of the module `payload` holds, each `name/arity`,
+/// which an `import` of the module brings in beside its functions.
+pub(crate) fn public_macros(payload: &Term) -> Vec<(String, usize)> {
+    entries(payload)
+        .iter()
+        .filter_map(|entry| match entry {
+            Term::Tuple(parts) if parts.len() == 4 && atom(&parts[1]) == Some("defmacro") => {
+                match &parts[0] {
+                    Term::Tuple(key) if key.len() == 2 => match (&key[0], &key[1]) {
+                        (Term::Atom(name), Term::Integer(Integer::Small(arity))) => {
+                            Some((name.clone(), usize::try_from(*arity).ok()?))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// `expand_require/7` for a module the file defined before: its payload

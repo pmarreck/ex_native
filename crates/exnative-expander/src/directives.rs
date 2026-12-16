@@ -18,6 +18,7 @@ use crate::expand::{Out, expand, expand_aliases};
 use crate::imports::{self, Info};
 use crate::kernel;
 use crate::lexical::{self, Mode};
+use crate::macros;
 use crate::meta::{atom, get, is_true, list, triple};
 use crate::quoted;
 use crate::scope::assert_no_match_or_guard_scope;
@@ -199,9 +200,15 @@ fn expand_import(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env)
                 .map(|&(name, arity)| (name.to_owned(), arity))
                 .collect(),
         },
+        // A module the file defined before: its functions, and the macros
+        // its payload holds.
         (None, Some(Some(exports))) => Info {
             functions: exports.to_vec(),
-            macros: Vec::new(),
+            macros: e
+                .compiled
+                .get(&module)
+                .map(|payload| macros::public_macros(payload.as_ref()))
+                .unwrap_or_default(),
         },
         _ => {
             return unsupported(format!(

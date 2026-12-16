@@ -965,6 +965,7 @@ annotate=[
 	tests/expander/cases/elixir-modules.ex = Case: Elixir's modules required, imported whole and by :only, and called
 	tests/expander/cases/enforce-keys.ex = Case: structs with required keys, one key alone, none, the attribute set after defstruct, and structs built with their keys
 	tests/expander/cases/guards.ex = Case: guard functions, when alternatives and the elem and is_map_key guard rewrites
+	tests/expander/cases/imported-macros.ex = Case: macros of a module the file defines, imported whole, one alone, as :macros, and an if/2 in place of Kernel's
 	tests/expander/cases/imports.ex = Case: whole and narrowed imports, :except on what is imported, underscored names left out, captures of imports
 	tests/expander/cases/kernel-counters.ex = Case: ranges of macro operands, whose counters match only under the allowance
 	tests/expander/cases/kernel-macros.ex = Case: Kernel's macros as ExNative's Kernel runs them, in bodies, guards and patterns

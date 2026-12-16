@@ -41,9 +41,11 @@ pub enum Import {
 }
 
 /// `elixir_dispatch:dispatch_import/6` and `import_function/4`, without
-/// the expansion they call back: of the calls to imported macros, only
-/// those to the Kernel macros the expander expands itself are supported
-/// (crate::at_macro). A call imported from two modules is ambiguous; an
+/// the expansion they call back: the calls to imported macros supported
+/// are those to the Kernel macros the expander expands itself
+/// (crate::at_macro), to ExNative's Kernel's and to the macros of modules
+/// the file defined before (crate::macros). A call imported from two
+/// modules is ambiguous; an
 /// imported function a function calls is recorded
 /// (`elixir_import:record/4`), for a local definition that conflicts
 /// with it.
@@ -94,11 +96,27 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
                 payload: kernel.payload.clone(),
             });
         }
+        // A macro of a module the file defined before, run where the call
+        // is.
         ([], [receiver]) => {
-            return unsupported(format!(
-                "a call to the macro {}.{name}/{arity}",
-                inspect_module(receiver)
-            ));
+            let Some(payload) = e.compiled.get(receiver) else {
+                return unsupported(format!(
+                    "a call to the macro {}.{name}/{arity}",
+                    inspect_module(receiver)
+                ));
+            };
+            e.tracker
+                .borrow_mut()
+                .import_dispatch(receiver, name, arity, Mode::Compile);
+            if e.function.is_some() && e.module.as_deref() != Some(receiver.as_str()) {
+                e.imported
+                    .borrow_mut()
+                    .insert((name.to_owned(), arity), receiver.clone());
+            }
+            return Ok(Import::Defined {
+                receiver: receiver.clone(),
+                payload: Rc::clone(payload),
+            });
         }
         ([receiver], []) => receiver.clone(),
         _ => {

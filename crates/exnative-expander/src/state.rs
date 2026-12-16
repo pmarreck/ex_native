@@ -180,7 +180,8 @@ pub struct Env {
     pub aliases: Vec<(String, String)>,
     /// The modules the file defined before the one being defined, which
     /// are loaded when it compiles, each with its public functions when
-    /// the expander expanded it, and so knows it defines no macros.
+    /// the expander expanded it; its macros are in its payload, in
+    /// `compiled`.
     pub loaded: Rc<BTreeMap<String, Option<Exports>>>,
     /// The functions and the macros imported, `functions` and `macros`:
     /// each module with the set it imports from, the latest import first.
