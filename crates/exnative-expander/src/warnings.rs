@@ -81,6 +81,8 @@ reasons! {
     InvalidMatchOnZeroFloat => ("elixir_expand", "invalid_match_on_zero_float"),
     /// A head without a body after a clause of the same function.
     LateFunctionHead => ("elixir_def", "late_function_head"),
+    /// Defaults beside other clauses of their function, outside a head.
+    MixedDefaults => ("elixir_def", "mixed_defaults"),
     /// A clause after one of another function of the same name.
     UngroupedName => ("elixir_def", "ungrouped_name"),
     /// A clause after one of another function.

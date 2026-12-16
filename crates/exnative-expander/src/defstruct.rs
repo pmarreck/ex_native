@@ -78,11 +78,7 @@ pub(crate) fn define(
             body,
         ])
     };
-    let definition = |clause: Term| Definition {
-        kind: "def".to_owned(),
-        meta: def_meta.clone(),
-        clauses: vec![clause],
-    };
+    let definition = |clause: Term| Definition::generated("def", def_meta.clone(), vec![clause]);
     // Stored apart from the definition stored last, whose clauses may go
     // on after `defstruct` without a warning.
     let name = || "__struct__".to_owned();

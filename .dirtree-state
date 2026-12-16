@@ -992,6 +992,7 @@ annotate=[
 	tests/expander/cases/warnings-deprecated.ex = Case: reserved aliases, parentheses on a capture and a bitstring type, and imports listing a function twice or one not exported
 	tests/expander/cases/warnings-guards.ex = Case: a list's length compared with 0 by == and by > in case and fn clause heads, and the guards not warned of
 	tests/expander/cases/warnings-lexical.ex = Case: unused aliases, imports and requires, warn: false, and an import replacing an earlier one's entry
+	tests/expander/cases/warnings-mixed-defaults.ex = Case: defaults beside other clauses, warned of once, and defaults in a head, which do not warn
 	tests/expander/cases/warnings-module-defined.ex = Case: modules defined again in the file, by an alias and by an Erlang atom, each warned of
 	tests/expander/cases/warnings-special-forms.ex = Case: imports of functions named as special forms, whole and by :only, which Elixir discards and warns of
 	tests/expander/cases/warnings-try.ex = Case: a try with only an else clause, and a rescue after a catch in a try and in a definition's body

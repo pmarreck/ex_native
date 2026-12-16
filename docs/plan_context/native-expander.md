@@ -773,15 +773,15 @@ its dependencies, which run Elixir at compile time.
    clauses of its Erlang modules, except the tokenizer's, which the
    parser's comparison covers, and of the diagnostic clauses of
    `Module.Types`, its type checker's modules and `Module.Behaviour`. The
-   expander gives 124 of them, and `tests/expander/unbuilt-diagnostics.txt`
-   says why not for the other 74. The comparison fails when Elixir words
+   expander gives 127 of them, and `tests/expander/unbuilt-diagnostics.txt`
+   says why not for the other 71. The comparison fails when Elixir words
    a diagnostic that is neither, or when a line names one the expander
    gives or Elixir does not. An error names no module, so where several
    of Elixir's modules give its reason the list names each but the one
    the expander builds, or `SHARED_ERRORS` names the ones it builds:
    `undefined_function`, for `elixir_expand`'s local call outside a
-   function and the type checker's. Of the 74:
-   - 45 need what the expander stops on: Kernel's macros, the module
+   function and the type checker's. Of the 71:
+   - 42 need what the expander stops on: Kernel's macros, the module
      attributes it declines, `super`, a module inside another and code
      in a module's body;
    - 24 are the type checker's;
@@ -939,6 +939,20 @@ wordings). Controls: the rightmost defaults given first, `defaults` or
 `:elixir_def`'s context left out of the metadata, the `\\` of the last
 default filled, `super` not followed for reachability, and the unused
 defaults not warned of fail the check.
+
+Then the diagnostics of defaults beside other definitions and clauses,
+from `elixir_def`'s checks: a definition of an arity that another
+definition's defaults fill, or defaults that fill the arity of another
+definition with defaults, rejects the file (`defs_with_defaults`), where
+the expander had taken the first as one more clause of the definition
+the defaults made; defaults in two clauses of one definition reject it
+(`duplicate_defaults`); and a clause with a body and without defaults
+right after one with both warns (`mixed_defaults`), as do defaults after
+clauses without them, which then stop the expander. Each message names
+the line of the definition's first clause. The comparison catches missed conflicts in both directions and
+duplicate defaults accepted across clauses. It also catches an
+omitted source line, repeated warnings after the first clause
+without defaults and a warning for a head without a body.
 
 `defstruct` is ExNative's own as well (`defstruct.rs`, 2026-12-15),
 written from its documentation and what the oracle records. Its fields

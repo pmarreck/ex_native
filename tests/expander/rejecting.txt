@@ -18,6 +18,9 @@ expander/rejects/changed_kind/def-then-defp.ex
 expander/rejects/circular_module/own-module.ex
 expander/rejects/clauses_with_different_arities/fn.ex
 expander/rejects/defaults_in_args/fn.ex
+expander/rejects/defs_with_defaults/lower-arity-after.ex
+expander/rejects/defs_with_defaults/wider-defaults.ex
+expander/rejects/duplicate_defaults/two-clauses.ex
 expander/rejects/duplicated_clauses/try-rescue.ex
 expander/rejects/expected_compile_time_module/variable.ex
 expander/rejects/for_conflicting_reduce_into_uniq/reduce-into.ex

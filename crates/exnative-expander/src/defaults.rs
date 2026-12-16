@@ -115,11 +115,11 @@ pub(crate) fn store(
         ]);
         definitions.stored.insert(
             (name.to_owned(), given),
-            Definition {
-                kind: kind.to_owned(),
-                meta: meta::prepend(&location, "context", Term::atom("elixir_def")),
-                clauses: vec![clause],
-            },
+            Definition::generated(
+                kind,
+                meta::prepend(&location, "context", Term::atom("elixir_def")),
+                vec![clause],
+            ),
         );
     }
     Ok(())

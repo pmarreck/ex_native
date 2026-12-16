@@ -22,11 +22,31 @@ use crate::warnings::{Reason, file_warn_in_file};
 use crate::{Expanded, file_error, module_error, unsupported, worded};
 
 /// A definition as `elixir_def` stores it: its kind, the metadata of its
-/// first clause, and its expanded clauses.
+/// first clause, its expanded clauses, and what `check_valid_defaults/11`
+/// reads of it: the most defaults one of its clauses declared, and the
+/// defaults of the clause stored last and whether that clause had a body.
 pub(crate) struct Definition {
     pub(crate) kind: String,
     pub(crate) meta: Term,
     pub(crate) clauses: Vec<Term>,
+    max_defaults: usize,
+    last_defaults: usize,
+    last_has_body: bool,
+}
+
+impl Definition {
+    /// A definition the expander makes of clauses without defaults: a
+    /// default's, or a struct's.
+    pub(crate) fn generated(kind: &str, meta: Term, clauses: Vec<Term>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            meta,
+            last_has_body: !clauses.is_empty(),
+            clauses,
+            max_defaults: 0,
+            last_defaults: 0,
+        }
+    }
 }
 
 /// A module's definitions under their names and arities, in Erlang's
@@ -36,6 +56,9 @@ pub(crate) struct Definition {
 pub(crate) struct Definitions {
     pub(crate) stored: BTreeMap<(String, usize), Definition>,
     last: Option<(String, usize)>,
+    /// `{default, Name}` in the module's bag: the name, arity and number
+    /// of defaults of each definition stored with defaults, in order.
+    defaults: Vec<(String, usize, usize)>,
 }
 
 /// What a form is, for an unsupported one.
@@ -173,10 +196,15 @@ pub(crate) fn store_definition(
             }
         },
     };
+    let has_body = !clauses.is_empty();
+    check_previous_defaults(
+        &def_meta,
+        kind,
+        (&name, arity),
+        defaults.len(),
+        &definitions.defaults,
+    )?;
     match definitions.stored.get_mut(&(name.clone(), arity)) {
-        Some(_) if !defaults.is_empty() => {
-            return unsupported("defaults in a later clause of a definition");
-        }
         Some(stored) => {
             if stored.kind != kind {
                 let line = get(&stored.meta, "line")
@@ -188,9 +216,23 @@ pub(crate) fn store_definition(
                 );
                 return file_error(&def_meta, worded("changed_kind", message));
             }
+            check_valid_defaults(
+                &def_meta,
+                e,
+                kind,
+                (&name, arity),
+                stored,
+                defaults.len(),
+                has_body,
+            )?;
+            if !defaults.is_empty() {
+                return unsupported("defaults in a later clause of a definition");
+            }
             let last = definitions.last.as_ref();
             check_valid_clause(&def_meta, e, kind, (&name, arity), stored, last, &clauses);
             stored.clauses.extend(clauses);
+            stored.last_defaults = 0;
+            stored.last_has_body = has_body;
         }
         None => {
             let meta = if defaults.is_empty() {
@@ -204,14 +246,84 @@ pub(crate) fn store_definition(
                     kind: kind.to_owned(),
                     meta,
                     clauses,
+                    max_defaults: defaults.len(),
+                    last_defaults: defaults.len(),
+                    last_has_body: has_body,
                 },
             );
             if !defaults.is_empty() {
+                definitions
+                    .defaults
+                    .push((name.clone(), arity, defaults.len()));
                 defaults::store(kind, &name, arity, &def_meta, &defaults, e, definitions)?;
             }
         }
     }
     definitions.last = Some((name, arity));
+    Ok(())
+}
+
+/// `check_previous_defaults/7`: a definition whose arity is one another
+/// definition of the name fills with its defaults, or whose defaults fill
+/// the arity of another with defaults, rejects the file.
+fn check_previous_defaults(
+    meta: &Term,
+    kind: &str,
+    (name, arity): (&str, usize),
+    count: usize,
+    stored: &[(String, usize, usize)],
+) -> Expanded<()> {
+    for (other, a, d) in stored {
+        let a = *a;
+        let conflicts = (arity + d >= a && arity < a) || (a + count >= arity && a < arity);
+        if other != name || a == arity || !conflicts {
+            continue;
+        }
+        let message = if arity > a {
+            format!("{kind} {name}/{arity} defaults conflicts with {name}/{a}")
+        } else {
+            format!("{kind} {name}/{arity} conflicts with defaults from {name}/{a}")
+        };
+        return file_error(meta, worded("defs_with_defaults", message));
+    }
+    Ok(())
+}
+
+/// `check_valid_defaults/11`: a later clause of a stored definition that
+/// declares defaults when an earlier one did rejects the file; one that
+/// declares them after clauses without, or a clause with a body and
+/// without defaults right after one with both, warns with the file alone.
+fn check_valid_defaults(
+    meta: &Term,
+    e: &Env,
+    kind: &str,
+    (name, arity): (&str, usize),
+    stored: &Definition,
+    count: usize,
+    has_body: bool,
+) -> Expanded<()> {
+    // `maybe_stored_meta_line/1`.
+    let previous = match meta::line(&stored.meta) {
+        line if line > 0 => format!("\nthe previous clause is defined on line {line}\n"),
+        _ => String::new(),
+    };
+    if count > 0 && stored.max_defaults > 0 {
+        let message = format!(
+            "{kind} {name}/{arity} defines defaults multiple times. Elixir allows defaults to be declared once per definition. Instead of:\n\n    def foo(:first_clause, b \\\\ :default) do ... end\n    def foo(:second_clause, b \\\\ :default) do ... end\n\none should write:\n\n    def foo(a, b \\\\ :default)\n    def foo(:first_clause, b) do ... end\n    def foo(:second_clause, b) do ... end\n{previous}"
+        );
+        return file_error(meta, worded("duplicate_defaults", message));
+    }
+    let mixed = if count > 0 {
+        stored.max_defaults == 0
+    } else {
+        has_body && stored.last_has_body && stored.last_defaults > 0
+    };
+    if mixed {
+        let message = format!(
+            "{kind} {name}/{arity} has multiple clauses and also declares default values. In such cases, the default values should be defined in a header. Instead of:\n\n    def foo(:first_clause, b \\\\ :default) do ... end\n    def foo(:second_clause, b) do ... end\n\none should write:\n\n    def foo(a, b \\\\ :default)\n    def foo(:first_clause, b) do ... end\n    def foo(:second_clause, b) do ... end\n{previous}"
+        );
+        file_warn_in_file(meta, e, Reason::MixedDefaults, message);
+    }
     Ok(())
 }
 

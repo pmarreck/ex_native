@@ -47,9 +47,6 @@ elixir_aliases deadlock_module needs a require of a module the expander cannot t
 elixir_aliases unloaded_module needs a require of a module the expander cannot tell is loaded, which it stops on.
 elixir_bitstring undefined_var_in_spec is worded by format_error/1 alone: no code of pinned Elixir raises it.
 elixir_clauses duplicate_match needs two identical nodes, metadata included, and every node ExNative's parser gives carries its column.
-elixir_def defs_with_defaults needs defaults that conflict with another definition, which the expander stops on.
-elixir_def duplicate_defaults needs default arguments, which the expander stops on.
-elixir_def mixed_defaults needs default arguments, which the expander stops on.
 elixir_def no_module needs a definition outside a module, a top-level form the expander stops on.
 elixir_dispatch compile_env needs Application's environment read in a module body, a body form the expander stops on.
 elixir_dispatch deprecated needs a call outside a function, in a module body form the expander stops on, or a call to a macro, which it stops on: Elixir leaves a function's calls to the check after compiling.
