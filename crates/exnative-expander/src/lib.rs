@@ -54,6 +54,7 @@ pub mod modules_table;
 pub mod quote;
 pub mod quoted;
 pub mod reachable;
+mod require_file;
 pub mod rewrite;
 pub mod scope;
 pub mod scripts;
@@ -71,7 +72,7 @@ use exnative_syntax::term::{Integer, Term};
 
 use crate::state::Env;
 
-pub use definitions::{ExpandedModule, Expansion, Rejection, expand_file};
+pub use definitions::{ExpandedModule, Expansion, Rejection, expand_file, expand_file_with};
 
 /// An error as Elixir reports it: the line and column of the metadata its
 /// call site passes, and its reason, Elixir's name for the error followed

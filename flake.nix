@@ -8809,6 +8809,7 @@
           --unbuilt ${./tests/expander/unbuilt-diagnostics.txt} \
           --worded ${./tests/expander/worded.txt} \
           --warned ${./tests/expander/warned.txt} \
+          --require-source frontend/kernel_conditionals.exs=${./frontend/kernel_conditionals.exs} \
           --stdlib-source ${./frontend/stdlib} | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';

@@ -6,8 +6,10 @@
 //! frontend compiles only without a diagnostic.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use exnative_expander::{Expansion, Stop, expand_file, scripts};
+use exnative_expander::state::Loader;
+use exnative_expander::{Expansion, Stop, expand_file_with, scripts};
 use exnative_syntax::diff::elixir_like;
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
 use exnative_syntax::term::Term;
@@ -15,6 +17,18 @@ use exnative_syntax::term::Term;
 use crate::compare::{canonical, normalize};
 use crate::difference::difference;
 use crate::{Args, Tally, warned};
+
+/// What the expander may read for a `Code.require_file/2`: the files
+/// `--require-source` names, each by the path a source resolves.
+fn loader(args: &Args) -> Loader {
+    let files: BTreeMap<String, std::path::PathBuf> =
+        args.require_sources.iter().cloned().collect();
+    Loader(Rc::new(move |path: &str| {
+        files
+            .get(path)
+            .and_then(|file| std::fs::read_to_string(file).ok())
+    }))
+}
 
 /// How the frontend compiles a source.
 #[derive(Clone, Copy)]
@@ -89,7 +103,7 @@ pub fn compare_source(
             return;
         }
     };
-    let (expanded, warnings) = match expand_file(&compilation, program) {
+    let (expanded, warnings) = match expand_file_with(&compilation, program, loader(args)) {
         Ok(Expansion::Modules { modules, warnings }) => (modules, warnings),
         Ok(Expansion::Rejected(rejection)) => {
             println!(

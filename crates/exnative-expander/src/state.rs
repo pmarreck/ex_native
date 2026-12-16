@@ -226,6 +226,27 @@ pub struct Env {
     /// Which directives the file used, for the warnings of those it did
     /// not, shared by every environment of the file (crate::lexical).
     pub tracker: Rc<RefCell<Tracker>>,
+    /// What reads the files `Code.require_file/2` requires, when the
+    /// expander's caller gives one (crate::require_file).
+    pub loader: Option<Loader>,
+    /// The files being required, the latest last, none of which is
+    /// required again while it is.
+    pub requiring: Rc<Vec<String>>,
+}
+
+/// Reads the source of a file `Code.require_file/2` requires, by the path
+/// the requiring file resolves: those the expander's caller lets it read,
+/// `None` for any other.
+#[derive(Clone)]
+pub struct Loader(pub Rc<ReadSource>);
+
+/// The function a `Loader` holds: a path to its source.
+pub type ReadSource = dyn Fn(&str) -> Option<String>;
+
+impl std::fmt::Debug for Loader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Loader")
+    }
 }
 
 impl Env {
@@ -253,6 +274,8 @@ impl Env {
             errors: Rc::new(RefCell::new(Vec::new())),
             warnings: Rc::new(RefCell::new(Warnings::default())),
             tracker: Rc::new(RefCell::new(Tracker::default())),
+            loader: None,
+            requiring: Rc::new(Vec::new()),
         }
     }
 

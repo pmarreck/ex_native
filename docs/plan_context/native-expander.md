@@ -596,6 +596,18 @@ its dependencies, which run Elixir at compile time.
    first for (native-evaluator.md, steps 4 and 5). A library file parses
    as `ExNative.Frontend.Parser` parses it, with columns and without its
    tokens' metadata.
+   Since 2026-12-15 22 of the 25 match: the expander requires the file
+   a top-level `Code.require_file/2` names (`require_file.rs`,
+   ExNative's own), read through a loader its caller gives it and
+   compiled as Elixir compiles it, without its tokens' metadata, before
+   the modules after the call, and the conditionals' `if`, `and` and
+   `or`, which the library's modules import in place of Kernel's, run
+   through the evaluator. The comparison lets it read
+   `frontend/kernel_conditionals.exs` (`--require-source`). 541 of the
+   570 recorded modules match. The comparison fails if the loader omits a required module, leaves
+   it unavailable to imports or parses its source with token metadata.
+   Unit tests distinguish `Code.require_file` from other calls and
+   catch a path that retains `..`.
    Module attributes expand since 2026-12-14: `at_macro.rs` is ExNative's
    own `@/1`, written from its documentation and Elixir's behavior, and
    `attributes.rs` keeps the attributes as `Module` and `elixir_module`

@@ -33,7 +33,8 @@ use crate::meta::{self, atom, list, triple};
 use crate::modules_table::MODULES;
 use crate::quoted;
 use crate::reachable::unreachable;
-use crate::state::{Env, ExState, Exports};
+use crate::require_file;
+use crate::state::{Env, ExState, Exports, Loader};
 use crate::undefined;
 use crate::warnings::{self, Reason, Warnings};
 use crate::{
@@ -74,14 +75,23 @@ pub struct Rejection {
 }
 
 /// The modules a file defines, from the quoted expressions its source
-/// parses to, as `Code.compile_quoted/2` expands them: `defmodule` forms
-/// and the lexical directives around them. Any other top-level form is
-/// not supported. An error in a top-level directive stops the file before
+/// parses to, as `Code.compile_quoted/2` expands them: `defmodule` forms,
+/// the lexical directives around them and the files `Code.require_file/2`
+/// requires (`expand_file_with/3`). Any other top-level form is not
+/// supported. An error in a top-level directive stops the file before
 /// any module compiles; then the first module with an error stops it, as
 /// Elixir raises at the end of a module it logged errors in, or at the
 /// error that stops it.
 pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
     expand_in(forms, Env::new(file))
+}
+
+/// `expand_file/2` with `loader` reading the files a `Code.require_file/2`
+/// at the top level requires (crate::require_file).
+pub fn expand_file_with(forms: &Term, file: &str, loader: Loader) -> Expanded<Expansion> {
+    let mut top = Env::new(file);
+    top.loader = Some(loader);
+    expand_in(forms, top)
 }
 
 /// `expand_file/2` with the environment `top` the file starts in.
@@ -101,11 +111,30 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
     }
     let mut modules: Vec<ExpandedModule> = Vec::new();
     let mut compiled: BTreeMap<String, Rc<Term>> = BTreeMap::new();
-    for (meta, module, body, mut e) in pending {
+    // The modules of the files required so far: loaded, not the file's.
+    let mut required: Vec<(String, Option<Exports>)> = Vec::new();
+    for step in pending {
+        let (meta, module, body, mut e) = match step {
+            Pending::Module(meta, module, body, e) => (meta, module, body, e),
+            Pending::Require(path, e) => {
+                for done in require_file::require(&path, &e)? {
+                    if let Ok(payload) = &done.payload {
+                        compiled.insert(done.name.clone(), Rc::new(payload.clone()));
+                    }
+                    required.push((done.name, done.exports));
+                }
+                continue;
+            }
+        };
         e.loaded = Rc::new(
-            modules
+            required
                 .iter()
-                .map(|done| (done.name.clone(), done.exports.clone()))
+                .cloned()
+                .chain(
+                    modules
+                        .iter()
+                        .map(|done| (done.name.clone(), done.exports.clone())),
+                )
                 .collect(),
         );
         e.compiled = Rc::new(compiled.clone());
@@ -127,9 +156,15 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
     Ok(Expansion::Modules { modules, warnings })
 }
 
-/// A module the top level defines: its metadata, name, body and the
-/// environment its `defmodule` captured.
-type Pending = (Term, String, Term, Env);
+/// What the top level does, in order, once it has expanded.
+enum Pending {
+    /// A module it defines: its metadata, name, body and the environment
+    /// its `defmodule` captured.
+    Module(Term, String, Term, Env),
+    /// A file `Code.require_file/2` requires: its path and the environment
+    /// of the call.
+    Require(String, Env),
+}
 
 /// `elixir_compiler:only_defmodule/1`: whether Elixir takes its fast path.
 fn only_defmodule(form: &Term) -> bool {
@@ -155,6 +190,25 @@ fn top_level(
     top: &mut Env,
     pending: &mut Vec<Pending>,
 ) -> Expanded<Option<Rejection>> {
+    if require_file::is_require(form) {
+        return match expand(form, s.clone(), top.clone()) {
+            Ok((expanded, next_s, next_e)) => {
+                let path = require_file::required_path(&expanded)?;
+                (*s, *top) = (next_s, next_e);
+                pending.push(Pending::Require(path, top.clone()));
+                Ok(None)
+            }
+            Err(Stop::Error(fatal)) => Ok(Some(Rejection {
+                errors: vec![fatal],
+                ..Rejection::default()
+            })),
+            Err(Stop::Raised(exception)) => Ok(Some(Rejection {
+                raised: Some(exception),
+                ..Rejection::default()
+            })),
+            Err(unsupported) => Err(unsupported),
+        };
+    }
     let Some((Term::Atom(name), meta, args)) = triple(form) else {
         return unsupported("a top-level form that is not a defmodule or a directive");
     };
@@ -207,7 +261,7 @@ fn top_level(
             e.counter = Rc::new(Cell::new(0));
             e.errors = Rc::new(RefCell::new(Vec::new()));
             e.imported = Rc::new(RefCell::new(BTreeMap::new()));
-            pending.push((module_meta, module, body.clone(), e));
+            pending.push(Pending::Module(module_meta, module, body.clone(), e));
             Ok(None)
         }
         _ => unsupported(format!("a top-level {name}")),

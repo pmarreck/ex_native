@@ -123,8 +123,8 @@ until `Kernel` lands, and its modules wait until then.
    (done: on the arguments they take, a map gone through only where
    Erlang keeps term order), and ExNative's own standard library,
    interpreted from its expanded source, which follows steps 4 and 5:
-   none of its modules expands yet, since its files open with top-level
-   code and use module attributes and `Kernel`'s macros.
+   22 of its 25 modules expand since 2026-12-15 (native-expander.md);
+   interpreting them comes next.
    `Keyword.fetch/2`, `get/2,3`, `delete/2` and `pop/2,3` run natively
    since 2026-12-15 (`keyword.rs`, written from their documentation):
    the conditionals the library's files import call them as those files

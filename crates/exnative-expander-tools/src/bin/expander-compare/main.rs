@@ -105,6 +105,9 @@ struct Args {
     elixir_source: Option<PathBuf>,
     unbuilt: Option<PathBuf>,
     stdlib_source: Option<PathBuf>,
+    /// The files a source may require (`Code.require_file/2`), each by the
+    /// path it resolves, given as `--require-source PATH=FILE`.
+    require_sources: Vec<(String, PathBuf)>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -118,6 +121,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut expander_source, mut uncovered) = (None, None);
     let (mut warned, mut write_warned) = (None, None);
     let (mut elixir_source, mut unbuilt, mut stdlib_source) = (None, None, None);
+    let mut require_sources = Vec::new();
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -145,6 +149,14 @@ fn parse_args() -> Result<Args, String> {
             "--elixir-source" => elixir_source = Some(value()?),
             "--unbuilt" => unbuilt = Some(value()?),
             "--stdlib-source" => stdlib_source = Some(value()?),
+            "--require-source" => {
+                let given = value()?;
+                let given = given.to_str().ok_or("--require-source needs UTF-8")?;
+                let (path, file) = given
+                    .split_once('=')
+                    .ok_or("--require-source needs PATH=FILE")?;
+                require_sources.push((path.to_owned(), PathBuf::from(file)));
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -169,6 +181,7 @@ fn parse_args() -> Result<Args, String> {
         elixir_source,
         unbuilt,
         stdlib_source,
+        require_sources,
     })
 }
 

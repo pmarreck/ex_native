@@ -508,6 +508,7 @@ annotate=[
 	crates/exnative-expander/src/quoted.rs = Quoted code and atoms as Elixir's error messages print them, for the forms it can print exactly
 	crates/exnative-expander/src/quoted/atoms.rs = Atoms and operators as quoted code shows them, with Elixir's classification
 	crates/exnative-expander/src/reachable.rs = Private functions no public function reaches, Elixir's unreachable list
+	crates/exnative-expander/src/require_file.rs = Resolve top-level Code.require_file calls and expand the source supplied by the loader
 	crates/exnative-expander/src/rewrite = Rewrite parts: the tables the rewrites read
 	crates/exnative-expander/src/rewrite.rs = Elixir calls compiled as Erlang calls, and guard rewrites
 	crates/exnative-expander/src/rewrite/tables.rs = Guard functions and operators, and the inline and rewrite rules, checked against pinned Elixir and OTP
