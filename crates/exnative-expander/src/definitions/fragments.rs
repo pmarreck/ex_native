@@ -55,7 +55,18 @@ pub(super) fn comprehension(form: &Term, e: &Env) -> Expanded<Option<(Term, Box<
     let [key, body] = pair.as_slice() else {
         return Ok(None);
     };
-    let Some((Term::Atom(name), _, def_args)) = triple(body) else {
+    // Leave assignments and effects before the definition inside the
+    // loop. Each unquote then sees the bindings for just that iteration.
+    let (prefix, definition) = match triple(body) {
+        Some((op, _, items)) if atom(op) == Some("__block__") => {
+            let Some((last, earlier)) = list(items).and_then(|items| items.split_last()) else {
+                return Ok(None);
+            };
+            (earlier, last)
+        }
+        _ => (&[][..], body),
+    };
+    let Some((Term::Atom(name), _, def_args)) = triple(definition) else {
         return Ok(None);
     };
     if atom(key) != Some("do") || !kernel_macros::defines_function(name) {
@@ -63,7 +74,17 @@ pub(super) fn comprehension(form: &Term, e: &Env) -> Expanded<Option<(Term, Box<
     }
     let env = kernel_macros::capture_definition(name, def_args, e);
     let mut args = generators.to_vec();
-    args.push(Term::keywords(vec![("do", template(body)?)]));
+    let mut result = template(definition)?;
+    if !prefix.is_empty() {
+        let mut steps = prefix.to_vec();
+        steps.push(result);
+        result = Term::call(
+            Term::atom("__block__"),
+            Term::list(vec![]),
+            Term::list(steps),
+        );
+    }
+    args.push(Term::keywords(vec![("do", result)]));
     let value = Term::call(head.clone(), meta.clone(), Term::list(args));
     Ok(Some((value, Box::new(env))))
 }

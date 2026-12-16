@@ -534,6 +534,8 @@ defmacro raise(message) do
     {nil, {:<>, _, [_, _]}} -> raises(exception(RuntimeError, message))
     {nil, module} when :erlang.is_atom(module) -> raises(exception(module, []))
     {nil, {:%, _, _}} -> raises({{:., [], [Kernel.Utils, :raise]}, [], [message]})
+    {nil, {name, _, args}} when :erlang.is_atom(name) and :erlang.is_list(args) ->
+      raises({{:., [], [Kernel.Utils, :raise]}, [], [message]})
     {nil, {name, _, context}} when :erlang.is_atom(name) and :erlang.is_atom(context) ->
       raises({{:., [], [Kernel.Utils, :raise]}, [], [message]})
     other -> unverified({:raise, other})

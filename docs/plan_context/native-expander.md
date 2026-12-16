@@ -1313,3 +1313,21 @@ macros in `tests/expander/cases/guard-macros.ex`, a call with a side
 effect, and four invalid definitions. All 664 module payloads and 155
 rejections match. Default argument values and repeated parameter names
 in guard definitions are still unsupported.
+
+### Pattern matching programs, 2026-12-16
+
+All 47 modules in the 39 programs under `tests/m3` now match the
+oracle. Including the new nested-module fixture brings the total to
+714 matching modules. The comparison caught three missing behaviors.
+
+* A simple relative `defmodule` inside another module creates a child
+  under the parent's name and implicitly aliases it in the parent.
+  The child compiles in its own environment. The parent, siblings and
+  later modules in the file can use the child's struct and exports.
+* A module-level `for` can make bindings before a final definition.
+  Unquotes in the definition read the bindings of that iteration.
+* A local call passed to `raise` produces its value at run time. The
+  expansion preserves the call for `Kernel.Utils.raise/1`.
+
+Nested names with multiple segments and computed names remain outside
+this subset.

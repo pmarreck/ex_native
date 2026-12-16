@@ -8,17 +8,17 @@
 
 use exnative_syntax::term::Term;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::payload::{entries, payload};
-use super::{Implementation, exception, fragments, guards, specs};
+use super::{ExpandedModule, Implementation, do_block, exception, fragments, guards, specs};
 use crate::at_macro::{self, At};
 use crate::attributes::{self, Attributes};
 use crate::dispatch::{self, Import};
 use crate::expand::expand;
 use crate::functions::{self, Definitions};
-use crate::meta::{self, list, triple};
+use crate::meta::{self, atom, list, triple};
 use crate::modules_table::MODULES;
 use crate::state::{Env, ExState, Exports};
 use crate::warnings::{self, Reason};
@@ -49,6 +49,7 @@ pub(super) fn compile(
     body: &Term,
     implementation: Option<&Implementation>,
     mut e: Env,
+    modules: &mut Vec<ExpandedModule>,
 ) -> Expanded<(Term, Option<Exports>)> {
     if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
         // `elixir_module:invalid_module_name/1` raises an ArgumentError.
@@ -122,6 +123,41 @@ pub(super) fn compile(
                 // The guard declaration also marks the macro's documentation.
                 e.counter.set(e.counter.get() + 1);
                 steps.push(Step::Guard(form, Box::new(captured)));
+            }
+            Some((Term::Atom(name), form_meta, args)) if name == "defmodule" => {
+                let Some([alias, options]) = list(args) else {
+                    return unsupported("a nested module without a body");
+                };
+                let Some(child_body) = do_block(options) else {
+                    return unsupported("options on a nested module");
+                };
+                let Some((head, _, parts)) = triple(alias) else {
+                    return unsupported("a nested module with a computed name");
+                };
+                let Some([Term::Atom(part)]) = list(parts) else {
+                    return unsupported("a nested module without a simple alias");
+                };
+                if atom(head) != Some("__aliases__") || part == "Elixir" {
+                    return unsupported("a nested module without a relative alias");
+                }
+                let child = format!("{module}.{part}");
+                let child_meta = kernel_macros::defmodule(alias, &e);
+                e.counter.set(e.counter.get() + 1);
+                e.context_modules.insert(0, child.clone());
+                let mut captured = e.clone();
+                captured.line = meta::line(form_meta);
+                captured.imported = Rc::new(RefCell::new(BTreeMap::new()));
+                steps.push(Step::Nested(
+                    child_meta,
+                    child.clone(),
+                    child_body,
+                    Box::new(captured),
+                ));
+                // The declaration implicitly aliases its child in the
+                // parent. The alias does not warn when it goes unused.
+                let key = format!("Elixir.{part}");
+                e.aliases.retain(|(name, _)| *name != key);
+                e.aliases.push((key, child));
             }
             Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
                 let def_env = Box::new(kernel_macros::capture_definition(name, args, &e));
@@ -228,8 +264,36 @@ pub(super) fn compile(
     }
     let mut definitions = Definitions::default();
     let mut exception = None;
-    for step in steps {
+    for mut step in steps {
+        // Keep each declaration's lexical snapshot, but make every child
+        // compiled up to this point available to the code that runs now.
+        match &mut step {
+            Step::Nested(_, _, _, env)
+            | Step::Define(_, env)
+            | Step::Guard(_, env)
+            | Step::Generated(_, env) => {
+                env.loaded = e.loaded.clone();
+                env.compiled = e.compiled.clone();
+            }
+            Step::Eval(_) | Step::Set { .. } | Step::Struct { .. } => {}
+        }
         match step {
+            Step::Nested(meta, name, body, captured) => {
+                let start = modules.len();
+                let (payload, exports) = compile(&meta, &name, body, None, *captured, modules)?;
+                modules.push(ExpandedModule {
+                    name,
+                    payload: Ok(payload),
+                    exports,
+                });
+                for done in &modules[start..] {
+                    Rc::make_mut(&mut e.loaded).insert(done.name.clone(), done.exports.clone());
+                    if let Ok(payload) = &done.payload {
+                        Rc::make_mut(&mut e.compiled)
+                            .insert(done.name.clone(), Rc::new(payload.clone()));
+                    }
+                }
+            }
             Step::Eval(value) => {
                 if let Err(stop) = attributes::run(module, &e, &value) {
                     return unsupported(format!("a module expression stopped: {stop:?}"));
@@ -299,6 +363,7 @@ enum Step<'a> {
         value: Term,
         line: i64,
     },
+    Nested(Term, String, &'a Term, Box<Env>),
     Define(&'a Term, Box<Env>),
     Guard(&'a Term, Box<Env>),
     Generated(Term, Box<Env>),

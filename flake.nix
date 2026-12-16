@@ -8741,7 +8741,7 @@
       # Elixir rejects.
       expanderPrograms = pkgs.lib.fileset.toSource {
         root = ./tests;
-        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m3/guards.ex ./tests/m5 ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects ];
+        fileset = pkgs.lib.fileset.unions [ ./tests/m2 ./tests/m3 ./tests/m5 ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects ];
       };
       expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {
         nativeBuildInputs = [ elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];

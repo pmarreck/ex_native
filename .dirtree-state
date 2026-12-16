@@ -1014,6 +1014,7 @@ annotate=[
 	tests/expander/cases/macros.ex = Case: defmacro clauses stored; a local call to a macro and a required module's, which run
 	tests/expander/cases/maps.ex = Case: map literals, updates and their scoping, patterns with pinned and literal keys
 	tests/expander/cases/module-body.ex = Case: sequential bindings, definitions, registered attributes and computed struct defaults
+	tests/expander/cases/nested-module.ex = A nested struct visible to a sibling, the parent and a later module
 	tests/expander/cases/patterns.ex = Case: nested and parallel matches, pins, underscores and repeated variables
 	tests/expander/cases/quote.ex = Case: quoted forms with their context, imports and aliases, unquotes and splices, and each option
 	tests/expander/cases/protocol-targets.ex = Case: multiple protocol targets, alias resolution and lexical context

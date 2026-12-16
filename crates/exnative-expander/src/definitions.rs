@@ -136,17 +136,16 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
                 .collect(),
         );
         e.compiled = Rc::new(compiled.clone());
+        let start = modules.len();
         if let Some(mut rejection) = compile_module(declaration, e, &mut modules)? {
             rejection.warnings = top.warnings.take();
             return Ok(Expansion::Rejected(rejection));
         }
-        if let Some(ExpandedModule {
-            name,
-            payload: Ok(payload),
-            ..
-        }) = modules.last()
-        {
-            compiled.insert(name.clone(), Rc::new(payload.clone()));
+        // A declaration can compile nested modules before its own.
+        for done in &modules[start..] {
+            if let Ok(payload) = &done.payload {
+                compiled.insert(done.name.clone(), Rc::new(payload.clone()));
+            }
         }
     }
     lexical::warn_unused(&top);
@@ -331,7 +330,7 @@ fn compile_module(
         body,
         implementation,
     } = declaration;
-    let payload = compile(&meta, &module, &body, implementation.as_ref(), e);
+    let payload = compile(&meta, &module, &body, implementation.as_ref(), e, modules);
     let mut errors = logged.take();
     let rejected = |errors, raised| {
         Ok(Some(Rejection {
