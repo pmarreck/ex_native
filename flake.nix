@@ -7120,6 +7120,21 @@
           ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} "''${projects[@]}" | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
+      # Reuse each target's generated Rust across the four Cargo builds.
+      raiseProfiles =
+        let
+          pair = name: flags:
+            let
+              native = applicationWith ./tests/m1 "raise-profiles" "NativeRaiseProfiles.fail/0" flags;
+              actor = applicationTargetWith "actor" ./tests/m1 "raise-profiles" "NativeRaiseProfiles.actor/0"
+                (flags // { inherit actorVendor; });
+            in "${name} ${native} ${actor}";
+        in pkgs.lib.concatStringsSep " " [
+          (pair "debug" { release = false; })
+          (pair "release" { })
+          (pair "fast" { inherit fastAllocator; })
+          (pair "small" { inherit smallSysroot; })
+        ];
       m1 = pkgs.runCommand "exnative-m1-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         ERL_FLAGS = "+S 2:2";
@@ -7129,6 +7144,7 @@
       } ''
         timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex} \
           ${./tests/progress-limit.sh}
+        bash ${./tests/m1/raise-profiles.sh} ${./README.md} ${raiseProfiles}
         bash ${./tests/m1/count-work.sh} ${cliHelpersFor "count-work"}/cli-helpers.sh
         bash ${./tests/m1/work-budgets.sh} ${cliHelpersFor "work-budgets"}/cli-helpers.sh
         elixir ${./tests/m1/frontend-work.exs} ${./frontend}/work.exs

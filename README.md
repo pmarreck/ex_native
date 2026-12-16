@@ -107,6 +107,25 @@ closure argument that may be nil, compiles with a warning and raises
 `ArithmeticError` at run time if the value is not a number, as in Elixir.
 `--warnings-as-errors` makes a warning fail the command.
 
+### Uncaught exceptions
+
+In Linux AMD64 builds, an uncaught `raise ArgumentError, "bad argument"`
+in the native or actor entry point exits with status 1. In all four
+profiles (`--debug`, `--release`, `--fast`, and `--small`), stderr contains
+one line.
+
+```text
+** (ArgumentError) bad argument
+```
+
+If a monitored child raises instead, it prints the same line and exits.
+The parent can receive `:DOWN` with the exception and continue. This
+also works with `--small`. A Rust panic in that profile aborts the whole
+OS process.
+
+ExNative currently omits the stack trace that Elixir prints. A child
+failure also lacks Elixir's timestamped Logger error report.
+
 ### Trying ExNative's own parser
 
 `exn parse FILE` runs ExNative's own Elixir parser on one file. It prints the
