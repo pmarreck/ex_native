@@ -5,6 +5,7 @@
 defmodule ExpanderCase.KernelSigilsRaise do
   def sigils, do: {~c"abc", ~c"héllo", ~w(a b  c), ~w(x y)a, ~w(p q)c, ~w(s t)s, ~w()}
 
+  def words(x), do: {~w(a #{x}), ~w(#{x} b)s, ~w(c #{x})a, ~w(#{x} d)c}
   def raise_message, do: raise("boom")
   def raise_interpolated(x), do: raise("bad #{x}")
   def raise_concatenated(x), do: raise(x <> "!")

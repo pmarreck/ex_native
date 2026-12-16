@@ -599,6 +599,26 @@ defmodule Kernel do
     :lists.map(fn each -> word(each, modifiers) end, words(unescape(text)))
   end
 
+  # With interpolation the split, and any per-word conversion, must
+  # happen at runtime. Preserve the location on the input bitstring.
+  defmacro sigil_w({:<<>>, meta, parts}, modifiers) do
+    text = {:<<>>, meta, unescape_parts(parts)}
+    words = {{:., [], [String, :split]}, [], [text]}
+
+    case modifiers do
+      [] -> words
+      [?s] -> words
+      [?a] -> convert_words(words, :to_atom)
+      [?c] -> convert_words(words, :to_charlist)
+    end
+  end
+
+  defp convert_words(words, function) do
+    name = {{:., [], [String, function]}, [no_parens: true], []}
+    convert = {:&, [], [{:/, [context: Kernel, imports: [{2, Kernel}]], [name, 1]}]}
+    {{:., [], [:lists, :map]}, [], [convert, words]}
+  end
+
   # The uppercase sigils take their text as it is written, escapes and
   # all: `~S` a string, `~C` its code points and `~W` its words.
   defmacro sigil_S({:<<>>, _, [text]}, []) when :erlang.is_binary(text), do: text
@@ -606,6 +626,17 @@ defmodule Kernel do
 
   defmacro sigil_W({:<<>>, _, [text]}, modifiers) when :erlang.is_binary(text) do
     :lists.map(fn each -> word(each, modifiers) end, words(text))
+  end
+
+  # ISO date and time sigils build structs with all fields explicit.
+  defmacro sigil_D({:<<>>, _, [text]}, []), do: calendar_literal(Date, text)
+  defmacro sigil_T({:<<>>, _, [text]}, []), do: calendar_literal(Time, text)
+  defmacro sigil_N({:<<>>, _, [text]}, []), do: calendar_literal(NaiveDateTime, text)
+  defmacro sigil_U({:<<>>, _, [text]}, []), do: calendar_literal(DateTime, text)
+
+  defp calendar_literal(module, text) do
+    fields = :exnative_calendar.fields(module, text)
+    {:%, [], [module, {:%{}, [], fields}]}
   end
 
   # `~r/pattern/modifiers`: a regular expression, its pattern the text as

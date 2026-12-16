@@ -1156,3 +1156,17 @@ top-level statements precede them, module names accumulate newest
 first. A hygienic counter for a variable in the environment still
 stops expansion. Two new modules and the standard library differential
 driver match, for 576 of 578.
+
+### Calendar and word sigils, 2026-12-16
+
+Kernel expands ISO dates, times, naive datetimes and UTC datetimes to
+struct literals. The evaluator checks the Gregorian month length and leap
+year, retains the fractional precision up to six digits, and requires an
+explicit zero offset for UTC. It leaves other calendars unsupported.
+Five rejection cases exercise malformed dates, times and offsets.
+
+The calendar program in `m5/chardata.ex` also uses interpolated word
+sigils. Once the date expressions expanded, those calls were the next
+unsupported expressions in the same module. Kernel now emits a runtime
+`String.split/1` and maps a conversion over the result for charlists or
+atoms. The focused fixture exercises the default and all three modifiers.

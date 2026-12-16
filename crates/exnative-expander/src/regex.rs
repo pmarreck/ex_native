@@ -4,26 +4,9 @@
 use std::ffi::{c_int, c_void};
 use std::ptr::null_mut;
 
-use exnative_eval::{Evaluated, Host, Value, error, unsupported};
+use exnative_eval::{Evaluated, Value, error, unsupported};
 
-#[derive(Debug)]
-pub(crate) struct RegexHost;
-
-impl Host for RegexHost {
-    fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
-        if (module, function) != ("exnative_regex", "validate") {
-            return None;
-        }
-        let [Value::Binary(pattern), Value::List { items, tail: None }] = args else {
-            return Some(unsupported(
-                "invalid arguments for literal regex validation",
-            ));
-        };
-        Some(validate(pattern, items))
-    }
-}
-
-fn validate(pattern: &[u8], options: &[Value]) -> Evaluated<Value> {
+pub(super) fn validate(pattern: &[u8], options: &[Value]) -> Evaluated<Value> {
     let mut flags = 0;
     let mut any_crlf = false;
     let mut export = false;

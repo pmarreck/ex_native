@@ -2,6 +2,7 @@ expander/cases/attributes.ex Elixir.ExpanderCase.Attributes
 expander/cases/attributes.ex Elixir.ExpanderCase.AttributesCompile
 expander/cases/bitstrings.ex Elixir.ExpanderCase.Bitstrings
 expander/cases/branches.ex Elixir.ExpanderCase.Branches
+expander/cases/calendar.ex Elixir.ExpanderCase.Calendar
 expander/cases/call-argument-variables.ex Elixir.ExpanderCase.CallArgumentVariables
 expander/cases/calls.ex Elixir.ExpanderCase.Calls
 expander/cases/calls.ex Elixir.ExpanderCase.Second
@@ -154,6 +155,7 @@ m2/values/structs.ex Elixir.OtherNativeRecord
 m5/bit-bindings.ex Elixir.NativeBitBindings
 m5/bit-slices.ex Elixir.NativeBitstringSlices
 m5/buffer-views.ex Elixir.NativeAlignedBufferViews
+m5/chardata.ex Elixir.NativeChardata
 m5/construction.ex Elixir.NativeBitConstruction
 m5/decoded-segments.ex Elixir.NativeDecodedSegments
 m5/encoding.ex Elixir.NativeBitEncoding

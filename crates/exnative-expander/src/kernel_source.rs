@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use exnative_eval::Program;
+use exnative_eval::{Evaluated, Host, Program, Value, unsupported};
 use exnative_syntax::parse::{Options, string_to_quoted};
 use exnative_syntax::term::Term;
 
@@ -94,7 +94,7 @@ pub(crate) fn build() -> Result<Kernel, String> {
         return Err("defines no module Kernel".to_owned());
     };
     let payload = module.payload.map_err(|stop| format!("stops: {stop:?}"))?;
-    let mut program = Program::new().with_host(Rc::new(crate::regex::RegexHost));
+    let mut program = Program::new().with_host(Rc::new(KernelHost));
     program
         .load(KERNEL, &payload)
         .map_err(|stop| format!("does not load: {stop:?}"))?;
@@ -102,6 +102,29 @@ pub(crate) fn build() -> Result<Kernel, String> {
         payload: Rc::new(payload),
         program,
     })
+}
+
+/// Native operations available to the independent Kernel's macros.
+#[derive(Debug)]
+struct KernelHost;
+
+impl Host for KernelHost {
+    fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        match (module, function, args) {
+            (
+                "exnative_regex",
+                "validate",
+                [Value::Binary(pattern), Value::List { items, tail: None }],
+            ) => Some(crate::regex::validate(pattern, items)),
+            ("exnative_regex", "validate", _) => Some(unsupported(
+                "invalid arguments for literal regex validation",
+            )),
+            ("exnative_calendar", "fields", [Value::Atom(module), Value::Binary(source)]) => {
+                Some(crate::calendar::fields(module, source))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -90,6 +90,11 @@ expander/rejects/options_are_not_keyword/alias.ex
 expander/rejects/parens_map_lookup/guard.ex
 expander/rejects/pin_outside_of_match/body.ex
 expander/rejects/quote_in_pattern_with_unquote/case-pattern.ex
+expander/rejects/raises/calendar-date.ex
+expander/rejects/raises/calendar-naive.ex
+expander/rejects/raises/calendar-non-utc.ex
+expander/rejects/raises/calendar-offset.ex
+expander/rejects/raises/calendar-time.ex
 expander/rejects/raises/for-option-not-a-pair.ex
 expander/rejects/raises/module-named-nil.ex
 expander/rejects/raises/range-zero-step.ex

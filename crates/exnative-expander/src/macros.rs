@@ -253,13 +253,21 @@ pub(crate) fn run_quoted(
         }) if receiver == KERNEL
             && matches!(
                 (name, reason.as_str()),
-                ("sigil_r", "Elixir.Regex.CompileError") | ("..//", "Elixir.ArgumentError")
+                ("sigil_r", "Elixir.Regex.CompileError")
+                    | (
+                        "..//" | "sigil_D" | "sigil_T" | "sigil_N" | "sigil_U",
+                        "Elixir.ArgumentError"
+                    )
             ) =>
         {
             return crate::raise(&reason);
         }
         Err(stop) => {
-            return unsupported(format!("a macro the evaluator does not run: {}", why(stop)));
+            return unsupported(format!(
+                "cannot evaluate {receiver}.{name}/{arity}: {}",
+                why(stop),
+                arity = args.len()
+            ));
         }
     };
     let Some(quoted) = result.to_term() else {

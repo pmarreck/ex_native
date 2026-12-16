@@ -443,7 +443,13 @@ mod tests {
             dispatch_import(&meta, "if", 2, &env()),
             Ok(Import::Defined { receiver, .. }) if receiver == "Elixir.Kernel"
         ));
-        assert!(dispatch_import(&meta, "sigil_D", 2, &env()).is_err());
+        for name in ["sigil_D", "sigil_T", "sigil_N", "sigil_U"] {
+            assert!(matches!(
+                dispatch_import(&meta, name, 2, &env()),
+                Ok(Import::Defined { receiver, .. }) if receiver == "Elixir.Kernel"
+            ));
+        }
+        assert!(dispatch_import(&meta, "dbg", 2, &env()).is_err());
     }
 
     #[test]
