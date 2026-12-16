@@ -10,6 +10,7 @@ defmodule ExpanderCase.Defstruct.Item do
 end
 
 defmodule ExpanderCase.Defstruct.Empty do
+  def describe(x), do: if(x, do: :ok)
   defstruct []
   def make, do: %ExpanderCase.Defstruct.Empty{}
 end

@@ -339,7 +339,7 @@ and the modules it calls, and OTP's `erl_internal.erl`
 ([decision 0013](docs/decisions/0013-grammar-derived-parser-tables.md#the-expander)).
 Its files in `crates/exnative-expander/src/` are under the same license and
 keep each upstream file's notices, except `at_macro.rs`, `defaults.rs`,
-`definitions/protocol.rs`, `definitions/specs.rs`,
+`definitions/exception.rs`, `definitions/protocol.rs`, `definitions/specs.rs`,
 `defstruct.rs`, `enforce_keys.rs`, `kernel.rs`, `kernel_macros.rs`,
 `kernel_source.rs`, `macro_expand.rs`, `meta.rs`, `modules_table.rs`, `regex.rs`,
 `require_file.rs`,

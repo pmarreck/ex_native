@@ -12,6 +12,7 @@
 //! ExNative's own kernel_macros.rs takes apart and functions.rs stores,
 //! and the payload of the debug info Elixir writes for the module.
 
+mod exception;
 mod payload;
 mod protocol;
 mod specs;
@@ -495,15 +496,28 @@ fn compile(
                 });
             }
             Some((Term::Atom(name), form_meta, args))
-                if name == "defstruct" && list(args).is_some_and(|args| args.len() == 1) =>
+                if matches!(name.as_str(), "defstruct" | "defexception")
+                    && list(args).is_some_and(|args| args.len() == 1) =>
             {
                 // Kernel's macro, recorded and counted as `def`'s is; its
                 // fields expand now and run with the body.
                 kernel_macros::capture_definition(name, args, &e);
-                let fields = list(args).unwrap_or_default()[0].clone();
+                let fields = &list(args).unwrap_or_default()[0];
+                let (fields, counter) = if name == "defexception" {
+                    let counter = Term::tuple(vec![Term::atom(module), Term::int(e.counter.get())]);
+                    // The nested struct, callback definitions and attributes together
+                    // advance the module counter thirteen more times in pinned Elixir.
+                    e.counter.set(e.counter.get() + 13);
+                    (exception::fields(fields)?, Some(counter))
+                } else {
+                    // Both generated __struct__ definitions capture this environment.
+                    e.counter.set(e.counter.get() + 2);
+                    (fields.clone(), None)
+                };
                 let (fields, next_s, next_e) = expand(&fields, s, e)?;
                 (s, e) = (next_s, next_e);
                 steps.push(Step::Struct {
+                    counter,
                     fields,
                     line: meta::line(form_meta),
                 });
@@ -512,13 +526,21 @@ fn compile(
         }
     }
     let mut definitions = Definitions::default();
+    let mut exception = None;
     for step in steps {
         match step {
             Step::Set { name, value, line } => {
                 attributes::set(module, &e.attributes, name, &value, line)?;
             }
-            Step::Struct { fields, line } => {
+            Step::Struct {
+                fields,
+                line,
+                counter,
+            } => {
                 defstruct::define(module, &fields, line, &e, &mut definitions)?;
+                if let Some(counter) = counter {
+                    exception = Some(exception::Exception::new(line, counter, &e));
+                }
                 *e.defined.borrow_mut() = entries(&definitions.stored);
             }
             Step::Define(form, def_env) => {
@@ -532,6 +554,9 @@ fn compile(
     if let Some(implementation) = implementation {
         implementation.define(meta, &mut definitions)?;
     }
+    if let Some(exception) = &exception {
+        exception.define(module, &mut definitions)?;
+    }
     let exports = definitions
         .stored
         .iter()
@@ -539,7 +564,15 @@ fn compile(
         .map(|(key, _)| key.clone())
         .collect();
     Ok((
-        payload(meta, module, &e, definitions.stored, implementation, specs)?,
+        payload(
+            meta,
+            module,
+            &e,
+            definitions.stored,
+            implementation,
+            exception.as_ref(),
+            specs,
+        )?,
         Some(Rc::new(exports)),
     ))
 }
@@ -554,8 +587,9 @@ enum Step<'a> {
         line: i64,
     },
     Define(&'a Term, Box<Env>),
-    /// `defstruct fields`, its fields expanded.
+    /// Expanded fields and, for defexception, the macro invocation counter.
     Struct {
+        counter: Option<Term>,
         fields: Term,
         line: i64,
     },

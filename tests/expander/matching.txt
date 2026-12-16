@@ -21,6 +21,8 @@ expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.Host
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.None
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.Pair
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.User
+expander/cases/exception.ex Elixir.ExpanderCase.FixedError
+expander/cases/exception.ex Elixir.ExpanderCase.LabelError
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
 expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.All
 expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.Conditionals
@@ -337,6 +339,8 @@ stdlib/otp_proplists.exs Elixir.OtpProplistsSuite
 stdlib/otp_queue.exs Elixir.ExNative.Script.S05778A9A0CDBA9E892FCEC1230F1080AED7BD25F7286612A9A100C217004A705
 stdlib/otp_queue.exs Elixir.OtpQueueSuite
 stdlib/otp_queue.exs exnative_bif
+stdlib/prerequisites/actor_exception_message_failure.ex Elixir.ActorMessageFailure
+stdlib/prerequisites/actor_exception_message_failure.ex Elixir.NativeActorExceptionMessageFailure
 stdlib/prerequisites/actor_undefined_rescue.ex Elixir.NativeActorUndefinedRescueContract
 stdlib/prerequisites/binary_atoms.ex Elixir.BinaryAtomContract
 stdlib/prerequisites/binary_device.ex Elixir.NativeBinaryDeviceContract

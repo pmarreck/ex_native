@@ -26,6 +26,7 @@ pub(super) fn payload(
     e: &Env,
     definitions: BTreeMap<(String, usize), Definition>,
     implementation: Option<&super::Implementation>,
+    exception: Option<&super::exception::Exception>,
     mut specs: super::specs::Specs,
 ) -> Expanded<Term> {
     let file = e.file.as_str();
@@ -111,14 +112,26 @@ pub(super) fn payload(
         (Term::atom("anno"), annotation(meta)?),
         (
             Term::atom("attributes"),
-            implementation.map_or_else(empty, super::Implementation::attributes),
+            match (implementation, exception) {
+                (None, None) => empty(),
+                (Some(implementation), None) => implementation.attributes(),
+                (None, Some(_)) => {
+                    Term::keywords(vec![("behaviour", Term::atom("Elixir.Exception"))])
+                }
+                (Some(_), Some(_)) => {
+                    return unsupported("an exception defined in a protocol implementation");
+                }
+            },
         ),
         (Term::atom("compile_opts"), compile_opts),
         (Term::atom("defines_behaviour"), Term::atom("false")),
         (Term::atom("definitions"), Term::list(entries)),
         (Term::atom("deprecated"), empty()),
         (Term::atom("file"), Term::binary(file)),
-        (Term::atom("impls"), empty()),
+        (
+            Term::atom("impls"),
+            exception.map_or_else(empty, |ex| ex.impls(file)),
+        ),
         (Term::atom("module"), Term::atom(module)),
         (Term::atom("relative_file"), Term::binary(file)),
         (Term::atom("struct"), defstruct::info(e)),

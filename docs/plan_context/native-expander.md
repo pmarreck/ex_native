@@ -1091,3 +1091,13 @@ Resolving the module in a no_warn_undefined option lets OptionParser
 expand. All 25 modules in ExNative's standard library match pinned
 Elixir. The registry cleanup and contract fixtures match too. Including
 the new test module, 563 of 574 recorded modules now match.
+
+### 2026-12-16. Exception definitions
+
+A literal field list in defexception now generates a struct, a list
+constructor and, when it has a message field, a binary constructor and
+a message callback. A definition in the module can replace a callback.
+The comparison includes the callback metadata even after replacement.
+A unit test checks the exact counter in a subsequent conditional for
+both defstruct and defexception. The actor message failure program and
+two new modules bring the total to 567 of 576.
