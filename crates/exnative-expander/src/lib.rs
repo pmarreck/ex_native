@@ -64,6 +64,7 @@ pub mod undefined;
 pub mod unused;
 pub mod variables;
 pub mod warnings;
+pub mod with;
 
 use exnative_syntax::term::{Integer, Term};
 

@@ -305,13 +305,41 @@ fn form(name: &str, meta: &Term, args: &[Term], scope: &mut Scope, out: &mut Vec
             .for_each(|arg| walk(arg, &mut scope.clone(), out)),
         ("->", args) => walk_list(args, &mut scope.clone(), out),
         ("__block__", args) => walk_list(args, scope, out),
+        // A with clause can introduce a directive for subsequent clauses
+        // and do. Each else clause starts in the enclosing scope.
+        ("with", args) => {
+            let mut inner = scope.clone();
+            for arg in args {
+                if let Term::List { items, .. } = arg
+                    && (keyword(arg, "do").is_some() || keyword(arg, "else").is_some())
+                {
+                    for item in items {
+                        let mut branch = match item {
+                            Term::Tuple(pair) if pair.first() == Some(&Term::atom("else")) => {
+                                scope.clone()
+                            }
+                            _ => inner.clone(),
+                        };
+                        walk(item, &mut branch, out);
+                    }
+                } else {
+                    walk(arg, &mut inner, out);
+                }
+            }
+        }
         (name, args) if templates::TEMPLATES.contains(&name) => {
             templates::template(name, meta, args, scope, out)
         }
         (_, args) => {
             for arg in args {
-                if keyword(arg, "do").is_some() {
-                    walk(arg, &mut scope.clone(), out);
+                if let Term::List { items, .. } = arg
+                    && keyword(arg, "do").is_some()
+                {
+                    // Sibling blocks such as if's do and else each
+                    // inherit the same directives from outside the call.
+                    for item in items {
+                        walk(item, &mut scope.clone(), out);
+                    }
                 } else {
                     walk(arg, scope, out);
                 }

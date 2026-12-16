@@ -115,6 +115,8 @@ expander/rejects/undefined_var/body.ex
 expander/rejects/undefined_var/defined-in-sibling-argument.ex
 expander/rejects/undefined_var/in-guard.ex
 expander/rejects/undefined_var/top-level-after-warning.ex
+expander/rejects/undefined_var/with-else.ex
+expander/rejects/undefined_var/with-right-side.ex
 expander/rejects/undefined_var_pin/unbound.ex
 expander/rejects/underscore_in_cond/last.ex
 expander/rejects/unexpected_option/try.ex

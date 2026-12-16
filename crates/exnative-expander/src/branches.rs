@@ -27,7 +27,7 @@ use crate::warnings::{Reason, file_warn_in_file};
 use crate::{Expanded, file_error, worded};
 
 /// `{name, [version: counter | meta], args}` and the state after it.
-fn versioned(name: &str, meta: &Term, args: Vec<Term>, mut s: ExState, e: Env) -> Out {
+pub(crate) fn versioned(name: &str, meta: &Term, args: Vec<Term>, mut s: ExState, e: Env) -> Out {
     let counter = s.version;
     s.version += 1;
     let meta = meta::prepend(meta, "version", Term::int(counter));
@@ -77,7 +77,7 @@ pub(crate) fn missing(construct: &str, keys: &[&str]) -> String {
 }
 
 /// The message of `{unexpected_option, Kind, Option}`.
-fn unexpected(construct: &str, key: &str) -> Option<String> {
+pub(crate) fn unexpected(construct: &str, key: &str) -> Option<String> {
     quoted::inspect_atom(key).map(|key| format!("unexpected option {key} in \"{construct}\""))
 }
 

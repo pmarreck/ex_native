@@ -147,3 +147,6 @@ crates/exnative-expander/src/unused.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/variables.rs elixir:lib/elixir/src/elixir_expand.erl
 crates/exnative-expander/src/warnings.rs elixir:lib/elixir/src/elixir_errors.erl
 crates/exnative-expander/src/warnings.rs elixir:lib/elixir/src/elixir_utils.erl
+crates/exnative-expander/src/with.rs elixir:lib/elixir/src/elixir_clauses.erl
+crates/exnative-expander/src/with.rs elixir:lib/elixir/src/elixir_expand.erl
+crates/exnative-expander/src/with.rs elixir:lib/elixir/src/elixir_utils.erl

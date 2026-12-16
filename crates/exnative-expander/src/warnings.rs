@@ -111,6 +111,8 @@ reasons! {
     TryWithOnlyElseClause => ("elixir_clauses", "try_with_only_else_clause"),
     /// A `try`'s `rescue` written after its `catch`.
     CatchBeforeRescue => ("elixir_clauses", "catch_before_rescue"),
+    /// A `with`'s `else` when every clause binds a variable alone.
+    UnmatchableElseInWith => ("elixir_clauses", "unmatchable_else_in_with"),
     /// A clause's guard that compares a list's length with 0 by `==`.
     ZeroListLengthInGuard => ("elixir_clauses", "zero_list_length_in_guard"),
     /// A clause's guard that compares a list's length with 0 by `>`.

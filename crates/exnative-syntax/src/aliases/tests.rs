@@ -243,3 +243,48 @@ fn records_derived_listed_and_atom_named_definitions() {
         ]
     );
 }
+
+#[test]
+fn with_clauses_feed_do_but_not_else_or_the_next_expression() {
+    let source = r#"alias Outer.Value, as: Selected
+with alias(Clause.Value, as: Selected),
+     :ok <- x,
+     first = Selected do
+  alias Inner.Value, as: Selected
+  {first, Selected}
+else
+  _ -> Selected
+end
+Selected
+"#;
+    assert_eq!(
+        traced(source),
+        vec![
+            (4, 14, "Elixir.Clause.Value".into()),
+            (6, 11, "Elixir.Inner.Value".into()),
+            (8, 8, "Elixir.Outer.Value".into()),
+            (10, 1, "Elixir.Outer.Value".into()),
+        ]
+    );
+}
+
+#[test]
+fn conditional_branches_do_not_share_aliases() {
+    let source = r#"alias Outer.Value, as: Selected
+if x do
+  alias Inner.Value, as: Selected
+  Selected
+else
+  Selected
+end
+Selected
+"#;
+    assert_eq!(
+        traced(source),
+        vec![
+            (4, 3, "Elixir.Inner.Value".into()),
+            (6, 3, "Elixir.Outer.Value".into()),
+            (8, 1, "Elixir.Outer.Value".into()),
+        ]
+    );
+}

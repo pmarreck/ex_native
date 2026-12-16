@@ -22,7 +22,7 @@ use crate::state::{Context, Env, ExState};
 use crate::variables::{expand_pin, expand_underscore, expand_var};
 use crate::warnings::{Reason, file_warn, file_warn_worded};
 use crate::{Expanded, file_error, function_error, unsupported, worded};
-use crate::{bitstrings, branches, captures, clauses, comprehensions, directives, maps};
+use crate::{bitstrings, branches, captures, clauses, comprehensions, directives, maps, with};
 
 /// An expansion with the state and environment after it.
 pub type Out = (Term, ExState, Env);
@@ -173,7 +173,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
         ("for", Some(items)) if !items.is_empty() => {
             comprehensions::expand_for(meta, items, true, s, e)
         }
-        ("with", Some(items)) if !items.is_empty() => unsupported("with"),
+        ("with", Some(items)) if !items.is_empty() => with::expand_with(meta, items, s, e),
         ("super", Some(_)) => unsupported("super"),
         ("^", Some([arg])) => expand_pin(meta, arg, s, e),
         ("_", None) if context => expand_underscore(meta, args, s, e),

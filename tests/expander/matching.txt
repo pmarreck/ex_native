@@ -74,6 +74,7 @@ expander/cases/warnings-unused-defaults.ex Elixir.ExpanderCase.WarningsUnusedDef
 expander/cases/warnings-unused-macro.ex Elixir.ExpanderCase.WarningsUnusedMacro
 expander/cases/warnings-unused.ex Elixir.ExpanderCase.WarningsUnused
 expander/cases/warnings-useless-attribute.ex Elixir.ExpanderCase.WarningsUselessAttribute
+expander/cases/with.ex Elixir.ExpanderCase.With
 frontend/stdlib/base.ex Elixir.ExNative.Std.Base
 frontend/stdlib/erlang/orddict.ex Elixir.ExNative.Std.Erlang.Orddict
 frontend/stdlib/erlang/ordsets.ex Elixir.ExNative.Std.Erlang.Ordsets
@@ -109,6 +110,7 @@ m2/values/list-ops.ex Elixir.NativeListOps
 m2/values/map-aliasing.ex Elixir.NativeMapAliasing
 m2/values/map-determinism.ex Elixir.NativeMapDeterminism
 m2/values/map-sizes.ex Elixir.NativeMapSizes
+m2/values/maps.ex Elixir.TypedMaps
 m2/values/sequence.ex Elixir.NativeListSequence
 m2/values/structs.ex Elixir.NativeRecord
 m2/values/structs.ex Elixir.NativeStructs

@@ -1,7 +1,7 @@
 # Structs: fields given out of order, with list, string, tuple, map and
 # computed defaults, an empty struct, a struct built in its own module
 # and in a later one, matched in a pattern, a def on each side of
-# defstruct, and clauses defstruct splits, which Elixir warns of.
+# defstruct, and two clauses separated by defstruct without a warning.
 defmodule ExpanderCase.Defstruct.Item do
   def before, do: :before
   defstruct [:b, a: 1, labels: ["x"], note: "", size: 2 * 3, pair: {1, 2, 3}, opts: %{a: 1}]

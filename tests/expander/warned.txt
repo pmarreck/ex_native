@@ -22,6 +22,7 @@ expander/cases/warnings-unused-defaults.ex
 expander/cases/warnings-unused-macro.ex
 expander/cases/warnings-unused.ex
 expander/cases/warnings-useless-attribute.ex
+expander/cases/with.ex
 expander/rejects/invalid_arg_for_pin/expression.ex
 expander/rejects/pin_outside_of_match/body.ex
 expander/rejects/undefined_bittype/unknown-name.ex
@@ -29,3 +30,4 @@ expander/rejects/undefined_function/private.ex
 expander/rejects/undefined_function/reach.ex
 expander/rejects/undefined_var/defined-in-sibling-argument.ex
 expander/rejects/undefined_var/top-level-after-warning.ex
+expander/rejects/undefined_var/with-right-side.ex
