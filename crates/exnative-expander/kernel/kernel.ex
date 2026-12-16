@@ -639,24 +639,33 @@ defmodule Kernel do
     {:%, [], [module, {:%{}, [], fields}]}
   end
 
-  # `~r/pattern/modifiers`: a regular expression, its pattern the text as
-  # written, which the parser has read but for an escaped delimiter.
-  # Plain text is a `Regex` struct whose pattern Elixir compiles as the
-  # macro runs and stores as PCRE2's exported form, which ExNative's
-  # exchange reads by its source and options alone: the version and the
-  # compiled code are left empty here, and the comparison does not ask
-  # for PCRE2's (`expander-compare/difference.rs`). Interpolated text is
-  # compiled when it runs, by `Regex.compile!/2`.
+  # The parser already handles delimiters. Only lowercase sigils can
+  # interpolate, in which case compilation is deferred to runtime.
   defmacro sigil_r({:<<>>, _, [text]}, modifiers) when :erlang.is_binary(text) do
-    options = regex_options(modifiers)
-    :exnative_regex.validate(text, options)
-    exported = {:{}, [], [:re_exported_pattern, <<>>, text, [:export | options], <<>>]}
-    pattern = {{:., [], [:re, :import]}, [], [exported]}
-    {:%{}, [], [__struct__: Regex, re_pattern: pattern, source: text, opts: options]}
+    literal_regex(text, modifiers)
   end
 
   defmacro sigil_r({:<<>>, meta, parts}, modifiers) do
     {{:., [], [Regex, :compile!]}, [], [{:<<>>, meta, parts}, :erlang.list_to_binary(modifiers)]}
+  end
+
+  defmacro sigil_R({:<<>>, _, [text]}, modifiers), do: literal_regex(text, modifiers)
+
+  defp literal_regex(text, modifiers) do
+    options = regex_options(modifiers)
+    pattern =
+      case :exnative_regex.validate(text, options) do
+        :ok ->
+          # The exchange reads only source and options inside :re.import.
+          exported = {:{}, [], [:re_exported_pattern, <<>>, text, [:export | options], <<>>]}
+          {{:., [], [:re, :import]}, [], [exported]}
+
+        {version, code} ->
+          # With /E the serialized bytes are part of the visible value.
+          {:{}, [], [:re_exported_pattern, version, text, options, code]}
+      end
+
+    {:%{}, [], [__struct__: Regex, re_pattern: pattern, source: text, opts: options]}
   end
 
   # The options of a regular expression's modifiers, each modifier's

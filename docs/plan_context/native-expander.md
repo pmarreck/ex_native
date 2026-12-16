@@ -880,8 +880,7 @@ parsing.
   allowance `tests/expander/cases/kernel-regex.ex` and the corpus's
   regular expressions fail, and the tool's unit tests fail when the
   allowance also takes the source or takes a pattern outside
-  `:re.import`. A valid literal with `/E` still stops as unsupported
-  because its exported bytes are directly observable.
+  `:re.import`. For `/E` the comparison requires exact exported bytes.
   The frontend pins the [PCRE2 10.50 fork](../dependencies.md#compiler-and-test-inputs)
   for validation. The build checks the version and the fork’s DFA query
   and compiles patterns with explicit byte lengths in `tests/expander/pcre2.c`.
@@ -1170,3 +1169,15 @@ sigils. Once the date expressions expanded, those calls were the next
 unsupported expressions in the same module. Kernel now emits a runtime
 `String.split/1` and maps a conversion over the result for charlists or
 atoms. The focused fixture exercises the default and all three modifiers.
+
+### Raw regular expressions and explicit exports, 2026-12-16
+
+`~R` preserves backslashes and interpolation syntax as pattern text.
+All literal patterns go through the fork first. For `/E`, OTP exposes
+the serialized program itself. A separate wrapper linked with the
+runtime version serializes the same pattern and options. Its PCRE2
+symbols are private and it frees its own allocations. The version
+header includes a big-endian CRC32 and the caller's Unicode flag.
+An inline `(*UTF)` leaves that flag clear. Tests compare every byte
+for plain, raw and Unicode patterns, repeated export modifiers and
+an escaped NUL. All 579 modules in the 400 recorded programs match.

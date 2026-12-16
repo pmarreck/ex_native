@@ -1,5 +1,5 @@
-//! The native operation used by Kernel.sigil_r/2 for plain text. Only
-//! compilation matters here. Matching and importing belong to the runtime.
+//! Validate literal regexes with the frontend fork. Only an explicit
+//! export also needs the bytecode of the runtime version.
 
 use std::ffi::{c_int, c_void};
 use std::ptr::null_mut;
@@ -38,9 +38,7 @@ pub(super) fn validate(pattern: &[u8], options: &[Value]) -> Evaluated<Value> {
     }
     compile(pattern, flags, any_crlf)?;
     if export {
-        // /E exposes the actual bytes to user code. The exchange's
-        // source-only representation is valid only inside :re.import.
-        return unsupported("the exported PCRE2 bytes of a literal regex with /E");
+        return exported(pattern, flags, any_crlf);
     }
     Ok(Value::atom("ok"))
 }
@@ -108,6 +106,58 @@ fn compile(pattern: &[u8], flags: u32, any_crlf: bool) -> Evaluated<()> {
     Ok(())
 }
 
+#[link(name = "exnative-regex-export", kind = "static")]
+unsafe extern "C" {
+    fn exnative_regex_export(
+        source: *const u8,
+        length: usize,
+        flags: u32,
+        any_crlf: c_int,
+        size: *mut usize,
+    ) -> *mut u8;
+    fn exnative_regex_export_free(bytes: *mut u8);
+}
+
+/// OTP's exported pattern carries a big-endian CRC32 of the exact
+/// serialized program. The bytecode format depends on PCRE2's version.
+fn exported(pattern: &[u8], flags: u32, any_crlf: bool) -> Evaluated<Value> {
+    let mut size = 0;
+    // SAFETY: The input is readable for the stated length, including
+    // embedded NULs. The wrapper writes the size before returning bytes.
+    let bytes = unsafe {
+        exnative_regex_export(
+            pattern.as_ptr(),
+            pattern.len(),
+            flags,
+            any_crlf.into(),
+            &mut size,
+        )
+    };
+    if bytes.is_null() {
+        return unsupported("the runtime PCRE2 cannot export this validated pattern");
+    }
+    // SAFETY: The serializer returns a single initialized allocation
+    // of size bytes. Copy it before freeing it through the same library.
+    let code = unsafe { std::slice::from_raw_parts(bytes, size) }.to_vec();
+    // SAFETY: The pointer is still owned here and no slice escapes.
+    unsafe { exnative_regex_export_free(bytes) };
+    let mut crc = u32::MAX;
+    for &byte in &code {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ if crc & 1 == 0 { 0 } else { 0xedb8_8320 };
+        }
+    }
+    let mut version = b"re-PCRE2".to_vec();
+    version.extend_from_slice(&(!crc).to_be_bytes());
+    // OTP stores whether the caller passed :unicode. A pattern can
+    // also enable UTF mode. A leading (*UTF) alone leaves this byte clear.
+    version.extend_from_slice(&[1, u8::from(flags & 0x0008_0000 != 0)]);
+    Ok(Value::tuple(vec![
+        Value::Binary(version),
+        Value::Binary(code),
+    ]))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,12 +184,16 @@ mod tests {
     }
 
     #[test]
-    fn export_does_not_hide_compile_errors_or_invent_bytes() {
+    fn export_validates_first_and_returns_the_runtime_format() {
         let options = [Value::atom("export")];
         assert!(rejected(validate(b"(", &options)));
-        assert!(matches!(
-            validate(b"a", &options),
-            Err(Stop::Unsupported(_))
-        ));
+        let Ok(Value::Tuple(parts)) = validate(b"ex", &options) else {
+            panic!("missing export");
+        };
+        let [Value::Binary(version), Value::Binary(code)] = parts.as_slice() else {
+            panic!("malformed export");
+        };
+        assert_eq!(version, b"re-PCRE2\xb4\x60\x82\x9e\x01\x00");
+        assert!(code.starts_with(b"S2RP\x0a\x00\x2f\x00"));
     }
 }

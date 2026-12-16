@@ -253,7 +253,7 @@ pub(crate) fn run_quoted(
         }) if receiver == KERNEL
             && matches!(
                 (name, reason.as_str()),
-                ("sigil_r", "Elixir.Regex.CompileError")
+                ("sigil_r" | "sigil_R", "Elixir.Regex.CompileError")
                     | (
                         "..//" | "sigil_D" | "sigil_T" | "sigil_N" | "sigil_U",
                         "Elixir.ArgumentError"

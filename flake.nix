@@ -214,6 +214,17 @@
           hash = "sha256-qvwb4XTxEx9u1Q4FUIW/RzKeeopiNAJDQPyRoYfZKsU=";
         };
       });
+      # The bytes of /E are directly observable. Isolate the runtime
+      # serializer so its PCRE2 can never resolve the validator's calls.
+      regexExporter = pkgs.runCommandCC "exnative-regex-exporter" {} ''
+        "$CC" -O2 -std=c11 -Wall -Wextra -Werror -c ${./crates/exnative-expander/regex-export.c} \
+          -I${pkgs.lib.getDev dynamicRegexPcre2}/include -o export.o
+        "$LD" -r export.o ${dynamicRegexPcre2.out}/lib/libpcre2-8.a -o runtime.o
+        "$OBJCOPY" --keep-global-symbol=exnative_regex_export \
+          --keep-global-symbol=exnative_regex_export_free runtime.o isolated.o
+        mkdir -p "$out/lib"
+        "$AR" rcs "$out/lib/libexnative-regex-export.a" isolated.o
+      '';
       floatShort = cRuntime.buildFloatShort pkgs.pkgsMusl;
       dynamicFloatShort = cRuntime.buildFloatShort pkgs;
       wasiPcre2 = (cRuntime.buildRegexPcre2 pkgs.pkgsCross.wasi32).out;
@@ -8110,7 +8121,7 @@
           ];
         };
         nativeBuildInputs = [ rust ];
-        RUSTFLAGS = "-Lnative=${frontendPcre2.out}/lib";
+        RUSTFLAGS = "-Lnative=${frontendPcre2.out}/lib -Lnative=${regexExporter}/lib";
         buildPhase = ''
           export CARGO_HOME="$TMPDIR/cargo"
           (cd exnative-expander-tools && cargo build --offline --frozen --release)

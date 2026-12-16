@@ -65,7 +65,9 @@ Unicode 17.0 release source and its database readme.
 - The experimental expander validates literal regex patterns with the static 8-bit library from
   [the PCRE2 10.50 fork](https://github.com/pmarreck/pcre2/commit/1c0ad21a03f3a45e953424d90bed51fb4c6e00cb)
   (BSD-3-Clause with the PCRE2 exception). Build it with
-  `nix build .#frontend-pcre2`. Generated programs still use 10.47.
+  `nix build .#frontend-pcre2`. Generated programs still use 10.47. The expander also
+  links an isolated 10.47 serializer for the bytecode exposed by `/E`.
+  Its PCRE2 symbols stay private to that wrapper.
 - The compiler's [Cargo lockfile](../Cargo.lock) includes its build-time and
   platform-specific dependencies. The pinned crate manifests are predominantly
   MIT or Apache-2.0. `zmij` is MIT, `memchr` is Unlicense or MIT,

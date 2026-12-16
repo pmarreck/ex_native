@@ -15,6 +15,12 @@ b/m]
   # Backreferences need backtracking. Extended mode treats the open group as a comment.
   def valid, do: {~r/(a)\1/, ~r/#(/x, ~r/\x{100}/u, ~r/text/ss, ~r/text/r}
 
+  def raw, do: {~R/^(foo)\1$/, ~R/abc\d+/i, ~R/^#{name}$/}
+
+  # Compare the actual exported version and code, including a mixed
+  # option list, repeated modifiers and an escaped NUL.
+  def exported, do: {~r/ex/E, ~R/^abc$/iE, ~r/ä/suE, ~r/(*UTF)x/E, ~r/foo/EE, ~r/a\x{0}/E}
+
   # Neither the incomplete group nor the unknown modifier is checked until runtime.
   def deferred(x), do: {~r/(#{x}/, ~r/#{x}/z}
 

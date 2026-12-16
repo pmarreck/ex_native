@@ -168,6 +168,7 @@ m5/regex-replace.ex Elixir.NativeRegexReplace
 m5/regex-replace.ex Elixir.RPNForthThing
 m5/regex.ex Elixir.NativeInterpolationLabel
 m5/regex.ex Elixir.NativeInterpolationMissing
+m5/regex.ex Elixir.NativeRegexFixture
 m5/regex.ex Elixir.String.Chars.NativeInterpolationLabel
 m5/segments.ex Elixir.BitWidthFixtures
 m5/segments.ex Elixir.NativeBitFields

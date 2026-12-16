@@ -103,6 +103,7 @@ expander/rejects/raises/regex-group.ex
 expander/rejects/raises/regex-modifier.ex
 expander/rejects/raises/regex-range.ex
 expander/rejects/raises/regex-unicode.ex
+expander/rejects/raises/regex-uppercase.ex
 expander/rejects/raises/struct-missing-enforced-key-of-file.ex
 expander/rejects/raises/struct-missing-enforced-key.ex
 expander/rejects/raises/struct-unknown-key.ex

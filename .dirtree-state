@@ -466,6 +466,7 @@ annotate=[
 	crates/exnative-expander/Cargo.lock = Lockfile for the expander crate, whose only dependency is the parser
 	crates/exnative-expander/Cargo.toml = Package manifest; standalone workspace depending on the parser crate
 	crates/exnative-expander/kernel/kernel.ex = ExNative's own Kernel macros as Elixir source, written from docs and the oracle, not adapted from kernel.ex
+	crates/exnative-expander/regex-export.c = Serialize explicit regex exports using a separately linked copy of the runtime PCRE2
 	crates/exnative-expander/src = The expander's sources, adapted from Elixir's expansion
 	crates/exnative-expander/src/at_macro.rs = ExNative's own Kernel @/1, which sets and reads module attributes, written from its documentation and Elixir's behavior
 	crates/exnative-expander/src/attributes = Module attribute parts: tests
