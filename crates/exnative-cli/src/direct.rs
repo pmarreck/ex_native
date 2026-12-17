@@ -7,6 +7,7 @@ mod closures;
 mod delegates;
 mod enumerable;
 mod expressions;
+mod float_frames;
 mod handlers;
 mod helpers;
 mod library;
@@ -306,6 +307,7 @@ fn translate(
             .and_then(|(_, v)| list(v))
             .ok_or("missing definitions")?;
         refs.module.clone_from(&module.name);
+        let float_calls = float_frames::Calls::collect(definitions);
         refs.reserved.clear();
         for entry in definitions {
             if let Some(signature) = tuple(entry).first()
@@ -345,6 +347,7 @@ fn translate(
             let implementation = patterns::implementation(clauses, arity, &id, &span, &mut refs)?;
             let mut function = function(module_atom, name, arity, span, implementation);
             function.public = public;
+            function.direct_float_frame = float_calls.frame(&function);
             function.specs = signatures
                 .remove(&(name.to_owned(), arity))
                 .unwrap_or_default();

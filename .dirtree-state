@@ -158,6 +158,7 @@ annotate=[
 	crates/exnative-cli/src/direct/delegates/finish.rs = Preserves cleanup order and protocol result transformations
 	crates/exnative-cli/src/direct/enumerable.rs = Adapts source Enumerable reducers for Enum and list comprehensions
 	crates/exnative-cli/src/direct/expressions.rs = Translates expanded calls, containers, control flow and literal values
+	crates/exnative-cli/src/direct/float_frames.rs = Distinguishes direct float helpers from general arithmetic for error frames
 	crates/exnative-cli/src/direct/handlers.rs = Translates try bodies, rescue and catch clauses, and cleanup
 	crates/exnative-cli/src/direct/helpers.rs = Selects and compiles native adapter helper modules from source
 	crates/exnative-cli/src/direct/library.rs = Links runtime definitions from the compile-time library
