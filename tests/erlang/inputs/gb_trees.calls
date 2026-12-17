@@ -1,0 +1,14 @@
+[gb_trees__from_orddict__1]
+:gb_trees.from_orddict([])
+:gb_trees.from_orddict([{1, :a}])
+:gb_trees.from_orddict([{1, :a}, {2, :b}, {3, :c}])
+[gb_trees__lookup__2]
+:gb_trees.lookup(0, {0, nil})
+:gb_trees.lookup(2, {0, nil})
+:gb_trees.lookup(0, {1, {1, :a, nil, nil}})
+:gb_trees.lookup(2, {1, {1, :a, nil, nil}})
+:gb_trees.lookup(0, {3, {2, :b, {1, :a, nil, nil}, {3, :c, nil, nil}}})
+:gb_trees.lookup(2, {3, {2, :b, {1, :a, nil, nil}, {3, :c, nil, nil}}})
+[gb_trees__to_list__1]
+:gb_trees.to_list({4, {2, :b, {1, :a, nil, nil}, {3, :c, nil, {4, :new, nil, nil}}}})
+:gb_trees.to_list({4, {2, :b, {1, :a, {0, :new, nil, nil}, nil}, {3, :c, nil, nil}}})

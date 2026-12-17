@@ -1,0 +1,98 @@
+[translation_effects__bits__1]
+:translation_effects.bits("")
+:translation_effects.bits("abc")
+:translation_effects.bits("\0\xFF")
+[translation_effects__caught__1]
+:translation_effects.caught(:throw)
+:translation_effects.caught(:exit)
+:translation_effects.caught(:error)
+:translation_effects.caught(1)
+:translation_effects.caught(2)
+:translation_effects.caught(5)
+:translation_effects.caught(:other)
+[translation_effects__counter__1]
+:translation_effects.counter([])
+:translation_effects.counter([1, 2, 3])
+:translation_effects.counter([5])
+[translation_effects__decode__1]
+:translation_effects.decode("\x03abcde")
+:translation_effects.decode("\0")
+:translation_effects.decode("\t\x01\x02")
+:translation_effects.decode("\xAB\xCD")
+:translation_effects.decode(<<1::size(1), ""::binary>>)
+:translation_effects.decode("")
+:translation_effects.decode("\xFF\x01")
+[translation_effects__drain__1]
+:translation_effects.drain(0)
+:translation_effects.drain(1)
+:translation_effects.drain(3)
+[translation_effects__dynamic__3]
+:translation_effects.dynamic(:lists, :reverse, [[1, 2]])
+:translation_effects.dynamic(:erlang, :hd, [[]])
+:translation_effects.dynamic(:nope, :f, [])
+:translation_effects.dynamic(:erlang, :throw, [:t])
+:translation_effects.dynamic(:erlang, :exit, [:e])
+[translation_effects__echo__1]
+:translation_effects.echo(:hi)
+:translation_effects.echo([1, 2])
+:translation_effects.echo(%{k: 1})
+[translation_effects__flush_first__1]
+:translation_effects.flush_first(:a)
+:translation_effects.flush_first(:other)
+[translation_effects__key_lookup__2]
+:translation_effects.key_lookup(:a, %{})
+:translation_effects.key_lookup(1, %{})
+:translation_effects.key_lookup(:a, %{a: 1})
+:translation_effects.key_lookup(1, %{a: 1})
+:translation_effects.key_lookup(:a, %{1 => :x})
+:translation_effects.key_lookup(1, %{1 => :x})
+[translation_effects__mailbox__1]
+:translation_effects.mailbox(0)
+:translation_effects.mailbox(1)
+:translation_effects.mailbox(5)
+[translation_effects__map_ops__2]
+:translation_effects.map_ops(%{}, :a)
+:translation_effects.map_ops(%{}, :count)
+:translation_effects.map_ops(%{}, 1)
+:translation_effects.map_ops(%{count: 1}, :a)
+:translation_effects.map_ops(%{count: 1}, :count)
+:translation_effects.map_ops(%{count: 1}, 1)
+:translation_effects.map_ops(%{a: 2}, :a)
+:translation_effects.map_ops(%{a: 2}, :count)
+:translation_effects.map_ops(%{a: 2}, 1)
+[translation_effects__maybe_sum__2]
+:translation_effects.maybe_sum(1, 2)
+:translation_effects.maybe_sum(1, 2.5)
+:translation_effects.maybe_sum(1, :y)
+:translation_effects.maybe_sum(1.5, 2)
+:translation_effects.maybe_sum(1.5, 2.5)
+:translation_effects.maybe_sum(1.5, :y)
+:translation_effects.maybe_sum(:x, 2)
+:translation_effects.maybe_sum(:x, 2.5)
+:translation_effects.maybe_sum(:x, :y)
+[translation_effects__nap__1]
+:translation_effects.nap(0)
+:translation_effects.nap(1)
+[translation_effects__nested__1]
+:translation_effects.nested([])
+:translation_effects.nested([1, 2, 3, 4])
+:translation_effects.nested([:a, 6])
+[translation_effects__pick__2]
+:translation_effects.pick(0, 0)
+:translation_effects.pick(0, 1)
+:translation_effects.pick(5, 0)
+:translation_effects.pick(5, 1)
+:translation_effects.pick(10, 0)
+:translation_effects.pick(10, 1)
+:translation_effects.pick(100, 0)
+:translation_effects.pick(100, 1)
+[translation_effects__rethrow__1]
+:translation_effects.rethrow(:throw)
+:translation_effects.rethrow(:exit)
+:translation_effects.rethrow(:error)
+:translation_effects.rethrow(:none)
+[translation_effects__sign__1]
+:translation_effects.sign(1)
+:translation_effects.sign(-1)
+[translation_effects__strict__1]
+:translation_effects.strict({:ok, 1})
