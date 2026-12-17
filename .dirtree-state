@@ -160,6 +160,7 @@ annotate=[
 	crates/exnative-cli/src/direct/project.rs = Loads path dependencies, compile settings and project source definitions in Rust
 	crates/exnative-cli/src/direct/project/manifest.rs = Reads literal Mix project definitions and rejects unknown options
 	crates/exnative-cli/src/direct/receivers.rs = Tracks function arguments forwarded to module receivers
+	crates/exnative-cli/src/direct/regex.rs = Recognizes regex programs in the expanded literal struct
 	crates/exnative-cli/src/direct/specs.rs = Translates expanded function signatures into native contracts
 	crates/exnative-cli/src/direct/structs.rs = Struct field order, literal and dynamic tags, and pattern matching
 	crates/exnative-cli/src/emit = Rust code generation from the typed IR, one module per feature

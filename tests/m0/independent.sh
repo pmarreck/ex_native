@@ -397,3 +397,22 @@ diff -u expected bit-bindings.out
 exn check "${20}" --native
 exn check "${21}" --actor
 exn check "${22}" --actor
+
+exn emit-rust "${23}" --native --out-dir text-regex
+RUSTFLAGS="-L native=${25} -L native=${26}" cargo build --manifest-path text-regex/Cargo.toml --offline --frozen
+text-regex/target/debug/exnative-application café >match.out
+printf 'true\n1.25\n' >expected
+diff -u expected match.out
+text-regex/target/debug/exnative-application cafe >miss.out
+printf 'false\n1.25\n' >expected
+diff -u expected miss.out
+exn check "${24}" --native
+exn emit-rust "${24}" --native --out-dir regex
+RUSTFLAGS="-L native=${25}" cargo build --manifest-path regex/Cargo.toml --offline --frozen
+for word in É-É word-other; do
+  regex/target/debug/exnative-application "$word" >regex.out
+  selected=true
+  if [[ $word == word-other ]]; then selected=false; fi
+  printf '%s\n' "$selected" true true true true true true true false true >expected
+  diff -u expected regex.out
+done

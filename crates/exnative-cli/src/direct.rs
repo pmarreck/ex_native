@@ -11,6 +11,7 @@ use expressions::expression;
 mod patterns;
 mod project;
 mod receivers;
+mod regex;
 mod specs;
 mod structs;
 use crate::analysis::{EnvKey, ExprKind, Program};

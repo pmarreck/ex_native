@@ -28,6 +28,9 @@ pub(super) fn list_parts<'a>(
 }
 
 fn map(entries: &[Term], id: &str, span: &Span, refs: &mut Lowering) -> Result<Node, String> {
+    if let Some(regex) = super::regex::literal(entries, id, span, refs)? {
+        return Ok(regex);
+    }
     if let [update] = entries
         && let Some((op, _, args)) = triple(update)
         && atom(op) == Some("|")
