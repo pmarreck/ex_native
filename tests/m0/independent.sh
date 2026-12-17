@@ -146,3 +146,18 @@ jq -e '
     any(.role=="name" and .atom=="Elixir.Independent.First" and (.receiver_argument|not)) and
     (map(select(.role=="value" and .atom=="Elixir.Independent.First" and (.receiver_argument|not)))|length)==2)
 ' receivers.json
+
+exn emit-rust "$8" --native --out-dir structs
+cargo build --manifest-path structs/Cargo.toml --offline --frozen
+structs/target/debug/exnative-application >structs.out
+printf '0\ndefault\nElixir.NativeRecord\n7\ntrue\nfalse\nfalse\ntrue\ntrue\nfalse\nfalse\n9\n10\nfirst\nsecond\n11\n' >expected
+diff -u expected structs.out
+exn explain-reachability "$8" --native >structs.json
+jq -e '.source_aliases |
+  any(.confirmed_struct and .atom=="Elixir.NativeRecord") and
+  any(.role=="value" and .atom=="Elixir.NativeRecord" and (.confirmed_struct|not))' structs.json
+if exn check "$8" --native --entry NativeStructs.updated/0 >stdout 2>stderr; then
+  echo "independent compiler accepted unsupported struct update" >&2
+  exit 1
+fi
+grep -F 'struct update' stderr

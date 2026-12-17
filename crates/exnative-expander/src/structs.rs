@@ -12,6 +12,7 @@
 
 use exnative_syntax::term::Term;
 
+pub use crate::defstruct::payload_fields;
 use crate::state::Env;
 use crate::structs_table::STRUCTS;
 use crate::{Expanded, attributes, defstruct, raise, unsupported};

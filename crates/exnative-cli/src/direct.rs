@@ -8,6 +8,7 @@ mod handlers;
 use expressions::expression;
 mod patterns;
 mod receivers;
+mod structs;
 use crate::analysis::Reachability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Function, Implementation};
@@ -31,6 +32,7 @@ pub(crate) struct References {
     // conflate distinct atoms. A macro may generate calls at the same site.
     calls: BTreeSet<(usize, usize, String)>,
     receivers: BTreeSet<(usize, usize, String)>,
+    structs: BTreeSet<(usize, usize, String)>,
 }
 
 pub(crate) fn explain(program: &Reachability, refs: &References) -> serde_json::Result<String> {
@@ -60,9 +62,14 @@ pub(crate) fn explain(program: &Reachability, refs: &References) -> serde_json::
                 && refs
                     .receivers
                     .contains(&(fact.line, fact.column, module.clone()));
+            let structure = fact.role == Role::Struct
+                && !fact.assumed
+                && fact.site.is_some_and(|(line, column)| {
+                    refs.structs.contains(&(line, column, module.clone()))
+                });
             occurrences.push(json!({
                 "file":refs.source.files[fact.file], "line":fact.line, "column":fact.column,
-                "atom":module, "role":role, "confirmed_call":confirmed, "receiver_argument":forwarded, "assumed":fact.assumed
+                "atom":module, "role":role, "confirmed_call":confirmed, "receiver_argument":forwarded, "confirmed_struct":structure, "assumed":fact.assumed
             }));
         }
     }
@@ -217,6 +224,12 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
             continue;
         }
         let payload = module.payload.map_err(|e| stopped(file, e))?;
+        if let Some(fields) = exnative_expander::structs::payload_fields(&payload) {
+            refs.declared.insert(
+                module.name.clone(),
+                fields.into_iter().map(|(key, _, _)| key).collect(),
+            );
+        }
         let Some((kind, Term::Map(info), specs)) = triple(&payload) else {
             return Err("invalid expansion".into());
         };
@@ -292,6 +305,7 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
 
 #[derive(Default)]
 struct Lowering {
+    declared: std::collections::BTreeMap<String, Vec<String>>,
     report: References,
     module: String,
     reserved: BTreeSet<String>,

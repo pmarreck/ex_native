@@ -49,19 +49,8 @@ pub(super) fn pattern(
                     version: Some(version),
                 }
             }
-            ("%{}", Some(fields)) => {
-                let mut entries = Vec::new();
-                for (i, pair) in fields.iter().enumerate() {
-                    let [key, value] = tuple(pair) else {
-                        return Err(format!("{id}: invalid map pattern"));
-                    };
-                    entries.push((
-                        pattern(key, format!("{id}.{i}.key"), &span, refs)?,
-                        pattern(value, format!("{id}.{i}.value"), &span, refs)?,
-                    ));
-                }
-                PatternNode::Fields { entries }
-            }
+            ("%{}", Some(fields)) => super::structs::fields(None, fields, &id, &span, refs)?,
+            ("%", Some(args)) => super::structs::match_struct(args, &id, &span, refs)?,
             ("<<>>", Some(parts)) => PatternNode::Segments {
                 segments: super::bits::matches(parts, &id, &span, refs)?,
             },

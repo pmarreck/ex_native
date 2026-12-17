@@ -223,7 +223,12 @@ pub(crate) fn fields(module: &str, e: &Env) -> Option<Vec<Field>> {
         return e.struct_fields.borrow().clone();
     }
     let payload = e.compiled.get(module)?;
-    let Term::Tuple(parts) = payload.as_ref() else {
+    payload_fields(payload)
+}
+
+/// The declared order, requirements and defaults from a compiled payload.
+pub fn payload_fields(payload: &Term) -> Option<Vec<(String, bool, Term)>> {
+    let Term::Tuple(parts) = payload else {
         return None;
     };
     let Some(Term::Map(info)) = parts.get(1) else {

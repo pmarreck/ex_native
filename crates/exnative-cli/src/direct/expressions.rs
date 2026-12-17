@@ -188,9 +188,7 @@ pub(super) fn expression(
                 Some("with") => super::branches::with(args, &id, &span, refs)?,
                 Some("cond") => super::branches::cond(args, &id, &span, refs)?,
                 Some("&") => closures::capture(args)?,
-                Some("%") => {
-                    return Err(format!("{id}: unsupported special form {head:?}"));
-                }
+                Some("%") => super::structs::literal(args, &id, &span, refs)?,
                 Some(name) => Node::Call {
                     module: None,
                     name: name.into(),

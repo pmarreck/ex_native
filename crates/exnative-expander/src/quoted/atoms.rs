@@ -149,7 +149,7 @@ pub fn inspect_atom(name: &str) -> Option<String> {
 }
 
 /// `Macro.inspect_atom(:key, atom)`.
-pub(super) fn inspect_key(name: &str) -> Option<String> {
+pub fn inspect_key(name: &str) -> Option<String> {
     match classify(name)? {
         Class::Alias => Some(format!("\"{name}\":")),
         Class::Quoted => Some(format!("{}:", string(name.as_bytes())?)),

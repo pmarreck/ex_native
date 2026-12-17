@@ -156,6 +156,7 @@ annotate=[
 	crates/exnative-cli/src/direct/handlers.rs = Translates try bodies, rescue and catch clauses, and cleanup
 	crates/exnative-cli/src/direct/patterns.rs = Translates assignment and case patterns from expanded definitions
 	crates/exnative-cli/src/direct/receivers.rs = Tracks function arguments forwarded to module receivers
+	crates/exnative-cli/src/direct/structs.rs = Struct field order, literal and dynamic tags, and pattern matching
 	crates/exnative-cli/src/emit = Rust code generation from the typed IR, one module per feature
 	crates/exnative-cli/src/emit.rs = Core emitter: assembles generated Rust program from analyzed Program
 	crates/exnative-cli/src/emit/actor_frames.rs = Maps call sites to actor frames and float multiply sites
