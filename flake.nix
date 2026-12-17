@@ -616,6 +616,7 @@
         { root = tailFixtures; programs = tailApplications; }
         { root = bitFixtures; programs = bitApplications; }
         { root = comprehensionFixtures; programs = comprehensionApplications; }
+        { root = ./tests/m9; programs = processApplications; }
       ];
       independentFrontend = pkgs.runCommand "exnative-independent-frontend" {
         nativeBuildInputs = [ independentCompiler rust pkgs.jq ];
@@ -637,7 +638,7 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
-            applications.defaults applications.sigil applications.pruned independentTupleSize
+            applications.defaults applications.sigil applications.pruned
           ] ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues independentActors
             ++ pkgs.lib.concatMap (family: builtins.attrValues family.programs) independentFamilies)}
         bash ${./nix/derivation-closure.sh} roots > inputs
@@ -7914,7 +7915,6 @@
         cargoVendor = bigintVendor;
       };
       independentTupleSize = applicationTargetWith "actor" ./tests/m9 "tuple-size" "NativeActorTupleSize.main/0" {
-        independent = true;
         inherit actorVendor;
       };
       independentActors = {
@@ -7999,10 +7999,7 @@
         cp ${actorTransferCheck false} "$out/debug"
         cp ${actorTransferCheck true} "$out/release"
       '';
-      m9Processes = pkgs.runCommand "exnative-m9-processes-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
-      } ''
-        bash ${./tests/m9/check.sh} ${cliHelpersFor "local-processes"}/cli-helpers.sh ${./tests/m9} ${applicationPaths "m9-processes" {
+      processApplications = {
           references = applicationTargetWith "actor" ./tests/m9 "references" "NativeActorReferences.main/0" {
             inherit actorVendor;
           };
@@ -8138,7 +8135,11 @@
             inherit actorVendor;
             cargoVendor = bigintVendor;
           };
-        }}
+      };
+      m9Processes = pkgs.runCommand "exnative-m9-processes-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+      } ''
+        bash ${./tests/m9/check.sh} ${cliHelpersFor "local-processes"}/cli-helpers.sh ${./tests/m9} ${applicationPaths "m9-processes" processApplications}
         touch "$out"
       '';
       etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
