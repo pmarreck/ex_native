@@ -47,7 +47,14 @@ if exn check "$fixtures/invalid.ex" --native >stdout 2>stderr; then
 fi
 grep -F 'missing_function' stderr
 
-exn explain-reachability "$fixtures/lexical.ex" --native --entry M0.Lexical.sample/0 >lexical.json
+# This fixture ends its case with a named binding, not a wildcard.
+if exn check "$fixtures/lexical.ex" --native --entry M0.Lexical.sample/0 >stdout 2>stderr; then
+  echo "accepted a case without the required wildcard" >&2
+  exit 1
+fi
+grep -F "lexical.ex:37:7:" stderr
+grep -F "EXN_ALLOW_MISSING_ELSE=1" stderr
+EXN_ALLOW_MISSING_ELSE=1 exn explain-reachability "$fixtures/lexical.ex" --native --entry M0.Lexical.sample/0 >lexical.json
 jq -e '.source_aliases |
   any(.atom == "Elixir.M0.Outer" and .confirmed_call) and
   any(.atom == "Elixir.M0.Inner" and .confirmed_call)' lexical.json

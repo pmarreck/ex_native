@@ -10,6 +10,9 @@ defmodule NativeMathFixture do
 
       ["order"] ->
         print_bits(:math.pow(observed("left", 2), observed("right", 3)))
+
+      _ ->
+        raise ArgumentError, "unknown math test"
     end
   end
 

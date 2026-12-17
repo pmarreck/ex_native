@@ -10,7 +10,7 @@ defmodule ExNativePrimeJob do
   defp count_odd(candidate, limit, total) do
     next = case prime?(candidate, 3) do
       true -> total + 1
-      false -> total
+      _ -> total
     end
     count_odd(candidate + 2, limit, next)
   end

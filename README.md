@@ -53,6 +53,26 @@ Elixir's file evaluation.
 The `.exn` extension can identify source that uses APIs such as ExNative FFI.
 [Runnable examples](examples/README.md)
 
+ExNative requires explicit fallbacks by default. Write `else` on every
+`if`, `unless`, and `with`. Use `else: nil` when a conditional should
+return `nil`. To pass an unmatched value through a `with`, write
+`else value -> value`. End each `case` with an unguarded `_ -> ...`,
+even if the preceding patterns cover every expected value. A named variable
+or a guarded wildcard does not count.
+
+```elixir
+case System.argv() do
+  [name] -> IO.puts(name)
+  _ -> IO.puts("expected one name")
+end
+```
+
+Set `EXN_ALLOW_MISSING_ELSE=1` on a compiler invocation to use ordinary
+Elixir behavior, for example `EXN_ALLOW_MISSING_ELSE=1 exn check legacy.ex --native`.
+The check runs on source before macro expansion. It covers standalone
+files, Mix application sources (including cached builds), and the project's
+`config/runtime.exs`. Dependencies and compiler libraries are exempt.
+
 You can also pass a Mix project directory. The frontend runs pinned Mix
 compilation, including the project's configured source paths and available
 dependencies, then analyzes their expanded Elixir definitions. A unique public
@@ -162,8 +182,10 @@ returns the same tree, or rejects the source with the same error, with the
 same warnings, and otherwise the first difference. `--tokens` adds columns
 and token metadata, as the compiler parses. The compiler parses a single
 file, a project's `config/runtime.exs` and a Mix project's files, its
-dependencies' included, with this parser, and reports the same warnings
-and errors Elixir would. Mix compiles a project with a scheduler of
+dependencies' included, with this parser. The explicit fallback rule applies
+when compiling application code. `exn parse` and `exn parse --compare`
+remain syntax tools and accept Elixir's implicit fallbacks.
+Mix compiles a project with a scheduler of
 ExNative's own in place of Elixir's `Kernel.ParallelCompiler`, which
 parses each file with this parser
 ([own frontend](docs/plan_context/native-frontend.md)).

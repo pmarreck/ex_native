@@ -78,6 +78,8 @@ defmodule ExNative.Frontend.OriginalMacroEvidence do
     :ok
   end
 
+  def parsed?(evidence, file), do: Map.has_key?(evidence, {:defaults, Path.expand(file)})
+
   def trace({:on_module, beam, _warnings}, env) do
     case :persistent_term.get(@state, nil) do
       {table, _standard} ->

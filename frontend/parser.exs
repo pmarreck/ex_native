@@ -17,26 +17,86 @@ defmodule ExNative.Frontend.Parser do
   has no `EXN_PARSER` and parses with Elixir's parser.
   """
 
+  alias ExNative.Frontend.OriginalMacroEvidence
+  @sources {__MODULE__, :sources}
+
+  defmodule MissingElse do
+    @moduledoc false
+    defexception [:file, :line, :column, :message]
+  end
+
   @doc """
   The quoted form of `source`, as `Code.string_to_quoted!(source, options)`
   gives it. The options are the ones the frontend uses: `:file`,
-  `:columns` and `:token_metadata`; any other is refused.
+  `:columns` and `:token_metadata`. Application source also receives
+  ExNative's explicit fallback check before macro expansion.
   """
-  def string_to_quoted!(source, options) when is_binary(source) do
+  def string_to_quoted!(source, options, kind \\ :library) when is_binary(source) do
     if Keyword.keys(options) -- [:file, :columns, :token_metadata] != [] or
          not is_boolean(Keyword.get(options, :columns, false)) or
          not is_boolean(Keyword.get(options, :token_metadata, false)) do
       raise ArgumentError, "unsupported parser options #{inspect(options)}"
     end
 
+    require_else =
+      case kind do
+        :library -> false
+        :application -> strict?()
+        :project -> MapSet.member?(:persistent_term.get(@sources, MapSet.new()), Path.expand(options[:file]))
+      end
+
     flags =
       if(Keyword.get(options, :columns, false), do: ["--columns"], else: []) ++
-        if Keyword.get(options, :token_metadata, false), do: ["--token-metadata"], else: []
+        if(Keyword.get(options, :token_metadata, false), do: ["--token-metadata"], else: []) ++
+        if require_else, do: ["--require-else"], else: []
 
     case System.get_env("EXN_PARSER") do
       nil -> Code.string_to_quoted!(source, options)
       parser -> parse(parser, source, Keyword.get(options, :file, "nofile"), flags, options)
     end
+  end
+
+  defp strict?, do: System.get_env("EXN_ALLOW_MISSING_ELSE") != "1"
+
+  # Mix uses the same workers for dependencies. Mark only the configured
+  # sources of the root application(s) for checking as each file is parsed.
+  def compile_project(compile) do
+    if strict?() and System.get_env("EXN_PARSER") != nil do
+      files =
+        case Mix.Project.apps_paths() do
+          nil -> sources()
+          apps -> Enum.flat_map(apps, fn {app, path} ->
+            Mix.Project.in_project(app, path, fn _ -> sources() end)
+          end)
+        end
+
+      files = MapSet.new(files)
+      :persistent_term.put(@sources, files)
+
+      try do
+        {{status, _}, trace} = captured = OriginalMacroEvidence.capture(compile)
+        # A warm cache may come from a build with the opt-out. Validate
+        # skipped files without replaying warnings or recording expansions.
+        if status in [:ok, :noop] do
+          for file <- Enum.sort(files), not OriginalMacroEvidence.parsed?(trace, file) do
+            parse(System.fetch_env!("EXN_PARSER"), File.read!(file), file,
+              ["--columns", "--require-else"], :cached)
+          end
+        end
+        captured
+      after
+        :persistent_term.erase(@sources)
+      end
+    else
+      OriginalMacroEvidence.capture(compile)
+    end
+  end
+
+  defp sources do
+    Mix.Project.config()
+    |> Keyword.get(:elixirc_paths, ["lib"])
+    |> Mix.Utils.extract_files([:ex])
+    |> Enum.map(&Path.expand/1)
   end
 
   @doc """
@@ -52,7 +112,7 @@ defmodule ExNative.Frontend.Parser do
     file = Path.expand(path)
     options = [file: file] ++ Code.get_compiler_option(:parser_options)
     forms = string_to_quoted!(File.read!(file), options)
-    ExNative.Frontend.OriginalMacroEvidence.parsed(file, forms)
+    OriginalMacroEvidence.parsed(file, forms)
     Code.compile_quoted(forms, file)
   end
 
@@ -61,11 +121,14 @@ defmodule ExNative.Frontend.Parser do
     # not UTF-8; the error snippet reads the source as this charlist.
     chars = to_charlist(source)
     {status, value, warnings} = parsed(parser, source, flags)
-    :elixir.emit_warnings(warnings, file, options)
+    if options != :cached, do: :elixir.emit_warnings(warnings, file, options)
 
     case {status, value} do
       {:ok, quoted} ->
         quoted
+
+      {:missing_else, {line, column, message}} ->
+        raise MissingElse, file: file, line: line, column: column, message: message
 
       {:error, {meta, message, token}} ->
         :elixir_errors.parse_error(meta, file, message, token, {chars, 1, 1, 0})

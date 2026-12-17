@@ -14,7 +14,7 @@ defmodule ExNative.Frontend.Capture do
     {result, diagnostics} =
       Code.with_diagnostics(fn ->
         try do
-          quoted = Parser.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
+          quoted = Parser.string_to_quoted!(source, [file: file, columns: true, token_metadata: true], :application)
           {quoted, tagged} = entry_annotations(quoted, file)
           {compilation, entry} = split_script_entry(quoted, file)
           {modules, trace} =

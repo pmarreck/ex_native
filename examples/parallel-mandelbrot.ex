@@ -7,9 +7,9 @@ defmodule ExNativeParallelMandelbrot do
 
     if side < 1 or limit < 1 or actors < 1 do
       raise ArgumentError, "size, iterations, and actor count must be positive"
+    else
+      IO.puts(checksum(side, limit, actors))
     end
-
-    IO.puts(checksum(side, limit, actors))
   end
 
   def benchmark do

@@ -141,6 +141,9 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
         ParseError::Unsupported(reason) => format!("{file}: unsupported syntax: {reason}"),
         ParseError::Syntax(reason) => format!("{file}: syntax error: {reason}"),
     })?;
+    if !helper {
+        crate::explicit_else::check_source(file, &forms)?;
+    }
     let mut diagnostics: Vec<_> = warnings
         .into_iter()
         .map(|w| warning(file, w.line as u32, w.column.map(|c| c as u32), w.message))

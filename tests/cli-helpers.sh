@@ -54,6 +54,12 @@ setup() {
     # ERL_FLAGS included, overrides ERL_AFLAGS.
     test_env=(PATH="$PATH" HOME="$work" TMPDIR="$work" LANG=C.UTF-8 'ERL_FLAGS=+S 2:2'
         'ERL_AFLAGS=+sbwt none +sbwtdcpu none +sbwtdio none')
+    # These differential checks compile ordinary Elixir fixtures, including
+    # unmatched cases and implicit returns. Keep the default for other checks.
+    case "$check_name" in
+        values|case|bit-segments|comprehensions|pruning|local-processes|supervision|snippets|project)
+            test_env+=(EXN_ALLOW_MISSING_ELSE=1) ;;
+    esac
 }
 
 # Ends a check: one that passed must also have stayed within its work

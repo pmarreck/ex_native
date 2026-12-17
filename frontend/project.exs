@@ -46,7 +46,7 @@ end
 
 defmodule ExNative.Frontend.Project do
   @moduledoc false
-  alias ExNative.Frontend.{Capture, Erlang, OriginalMacroEvidence, Reach, RuntimeConfig, Stdlib}
+  alias ExNative.Frontend.{Capture, Erlang, Parser, Reach, RuntimeConfig, Stdlib}
 
   # The application key of library modules captured from the code path.
   @library {:exnative, :library}
@@ -67,7 +67,7 @@ defmodule ExNative.Frontend.Project do
             Mix.Task.run("loadconfig")
             persistent_env = Mix.Tasks.Loadconfig.read_compile()
             arguments = ["--return-errors", "--no-listeners", "--tracer", inspect(ExNative.Frontend.MacroTracer)]
-            {compilation, trace} = OriginalMacroEvidence.capture(fn -> Mix.Task.run("compile", arguments) end)
+            {compilation, trace} = Parser.compile_project(fn -> Mix.Task.run("compile", arguments) end)
             case compilation do
               {status, diagnostics} when status in [:ok, :noop] ->
                 {modules, applications, application_specs, runtime} = modules(path, entry, trace)

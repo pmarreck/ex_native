@@ -17,7 +17,7 @@ defmodule ExNativeGraphemeClip do
   defp prefix_bytes(text, remaining, bytes) do
     case String.next_grapheme_size(text) do
       {width, rest} -> prefix_bytes(rest, remaining - 1, bytes + width)
-      nil -> bytes
+      _ -> bytes
     end
   end
 end

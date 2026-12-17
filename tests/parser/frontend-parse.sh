@@ -20,12 +20,12 @@
 #   while a module whose file no parse recorded stays unmeasured, which
 #   shows that the evidence does not parse the file itself.
 #
-# Usage: frontend-parse.sh EXN FRONTEND PROGRESS_LIMIT CLI_HELPERS
+# Usage: frontend-parse.sh EXN FRONTEND PROGRESS_LIMIT CLI_HELPERS EXAMPLES
 # EXN is the compiler, FRONTEND the frontend's sources, and PROGRESS_LIMIT
 # and CLI_HELPERS are tests/progress-limit.sh and tests/cli-helpers.sh,
 # which give each compiler and frontend run the idle limit.
 set -euo pipefail
-exn=$1 frontend=$2 limit=$3 helpers=$4
+exn=$1 frontend=$2 limit=$3 helpers=$4 examples=$5
 work=$(mktemp -d)
 trap 'rm -rf -- "${work:?}"' EXIT
 fail() { printf 'frontend parse check failed: %s\n' "$*" >&2; exit 1; }
@@ -133,6 +133,117 @@ expect_check encoding.ex 1 \
     'error[EXN-SOURCE]: invalid syntax found on encoding.ex:2:17:' \
     '    error: invalid encoding in atom: invalid encoding starting at <<255>>'
 
+# Source policy is separate from parser parity. Exercise both targets and
+# ensure a permissive Mix build cannot bypass the next strict check.
+cat > implicit.ex <<'ELIXIR'
+defmodule Implicit do
+  def main, do: if(System.argv() == [], do: :ok)
+end
+ELIXIR
+cat > unless.ex <<'ELIXIR'
+defmodule WithoutElse do
+  def main, do: unless(System.argv() == [], do: :ok)
+end
+ELIXIR
+cat > with.ex <<'ELIXIR'
+defmodule Unmatched do
+  def main do
+    with [first | _] <- System.argv(), do: first
+  end
+end
+ELIXIR
+cat > explicit.ex <<'ELIXIR'
+defmodule Explicit do
+  def main do
+    value = if System.argv() == [], do: :ok, else: nil
+    with :ok <- value do
+      case value do
+        :ok -> :ok
+        _ -> :other
+      end
+    else
+      nil -> nil
+    end
+  end
+end
+ELIXIR
+missing_else() {
+    local form=$1 status=0
+    shift
+    HOME="$work" limited "$@" > implicit.out 2>&1 || status=$?
+    if [[ $status != 1 ]] || ! grep -Fq "for \`$form\`" implicit.out ||
+        ! grep -Fq 'EXN_ALLOW_MISSING_ELSE=1' implicit.out; then
+        cat implicit.out >&2
+        fail "missing fallback for $form, expected a source error (exit $status)"
+    fi
+}
+missing_else if "$exn" check --native implicit.ex
+grep -Fq 'implicit.ex:2:17' implicit.out || { cat implicit.out >&2; fail 'wrong if location'; }
+EXN_ALLOW_MISSING_ELSE=0 missing_else if "$exn" emit-rust --actor implicit.ex --out-dir rejected
+EXN_ALLOW_MISSING_ELSE=1 expect_check implicit.ex 0
+missing_else unless "$exn" check --native unless.ex
+EXN_ALLOW_MISSING_ELSE=1 expect_check unless.ex 0
+missing_else with "$exn" check --actor with.ex
+EXN_ALLOW_MISSING_ELSE=1 expect_check with.ex 0
+expect_check explicit.ex 0
+limited "$exn" parse implicit.ex --compare || fail 'source policy changed parser parity'
+
+mkdir -p project/src
+cat > project/mix.exs <<'ELIXIR'
+defmodule Fallback.MixProject do
+  use Mix.Project
+  def project, do: [app: :fallback, version: "0.1.0", elixirc_paths: ["src"]]
+end
+ELIXIR
+cat > project/src/fallback.ex <<'ELIXIR'
+defmodule Fallback do
+  def main do
+    case System.argv() do
+      [] -> :empty
+      other -> other
+    end
+  end
+end
+ELIXIR
+missing_else case "$exn" check --native project --diagnostics json
+grep -Fq '/src/fallback.ex","line":3,"column":5' implicit.out ||
+    { cat implicit.out >&2; fail 'wrong Mix source location'; }
+EXN_ALLOW_MISSING_ELSE=1 expect_check project 0
+missing_else case "$exn" check --native project --diagnostics json
+grep -Fq '/src/fallback.ex","line":3,"column":5' implicit.out ||
+    { cat implicit.out >&2; fail 'wrong cached Mix source location'; }
+
+# An external dependency can still use ordinary Elixir.
+mkdir -p root/lib
+cat > root/mix.exs <<'ELIXIR'
+defmodule Root.MixProject do
+  use Mix.Project
+  def project, do: [app: :root, version: "0.1.0", deps: [{:fallback, path: "../project"}]]
+end
+ELIXIR
+cat > root/lib/root.ex <<'ELIXIR'
+defmodule Root do
+  def main, do: Fallback.main()
+end
+ELIXIR
+expect_check root 0
+mkdir root/config
+cat > root/config/runtime.exs <<'ELIXIR'
+import Config
+if config_env() == :prod, do: :ok
+ELIXIR
+missing_else if "$exn" check --native root --diagnostics json
+grep -Fq '/config/runtime.exs","line":2,"column":1' implicit.out ||
+    { cat implicit.out >&2; fail 'wrong runtime configuration location'; }
+EXN_ALLOW_MISSING_ELSE=1 expect_check root 0
+
+for example in binary-codec event-index grapheme-clip prime-job; do
+    limited "$exn" check --native "$examples/$example.ex" || fail "$example needs a fallback"
+done
+for example in http-loopback parallel-mandelbrot; do
+    limited "$exn" check --actor "$examples/$example.ex" || fail "$example needs a fallback"
+done
+
 # exn check parses with the compiler's own parser. It names itself to the
 # frontend in EXN_PARSER, which a spy elixir (EXN_ELIXIR) records, or
 # "(unset)" without one; and the frontend parses with the program
@@ -169,7 +280,7 @@ EXN_PARSER="$work/spy-parser" HOME="$work" limited "$exn" check --native warned.
 cmp -s warned.ex.out parser-spied.out ||
     { diff warned.ex.out parser-spied.out >&2; fail 'exn check warned.ex reported otherwise through the spy parser'; }
 if [[ $(grep -c -- --token-metadata parser.log) != 1 ]] ||
-    grep -Evq '^parsed --columns( --token-metadata)? [^ ]+\.ex [^ ]+\.etf$' parser.log; then
+    grep -Evq '^parsed --columns( --token-metadata --require-else)? [^ ]+\.ex [^ ]+\.etf$' parser.log; then
     cat parser.log >&2
     fail 'the frontend of exn check did not parse warned.ex once, and its other files, with the program EXN_PARSER names'
 fi

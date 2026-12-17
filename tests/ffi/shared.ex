@@ -29,6 +29,9 @@ defmodule NativeSharedLibrary do
           10
         ])
         IO.puts(result)
+
+      _ ->
+        raise ArgumentError, "expected two library paths or a shared library test"
     end
   end
 

@@ -63,7 +63,7 @@ defmodule ExNative.Frontend.ParallelCompiler.Worker do
   defp compile_forms(file, parent) do
     source = File.read!(file)
     options = [file: file] ++ Code.get_compiler_option(:parser_options)
-    forms = ExNative.Frontend.Parser.string_to_quoted!(source, options)
+    forms = ExNative.Frontend.Parser.string_to_quoted!(source, options, :project)
     ExNative.Frontend.OriginalMacroEvidence.parsed(file, forms)
     :elixir_compiler.quoted(forms, file, &each_file(&1, &2, parent))
   end

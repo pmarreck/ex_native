@@ -24,7 +24,7 @@ defmodule ExNativeHttpLoopback do
         :gen_tcp.send(socket,
           "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nnot found\n")
 
-      :incomplete ->
+      _ ->
         :ok
     end
 
@@ -43,7 +43,7 @@ defmodule ExNativeHttpLoopback do
       true ->
         case :gen_tcp.recv(socket, 0, 1000) do
           {:ok, more} -> headers(socket, previous <> more)
-          {:error, _} -> :incomplete
+          _ -> :incomplete
         end
     end
   end

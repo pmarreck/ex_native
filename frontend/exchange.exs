@@ -53,7 +53,10 @@ defmodule ExNative.Frontend.Exchange do
           end
 
         {:error, error} ->
-          %{status: "source_error", diagnostics: add_error(diagnostics, error, source_path)}
+          # Cached sources and runtime configuration are checked outside
+          # a Mix worker. Report the file instead of the project directory.
+          file = if is_struct(error, Parser.MissingElse), do: error.file, else: source_path
+          %{status: "source_error", diagnostics: add_error(diagnostics, error, file)}
       end
 
     # Spans name their file by its index in a table written ahead of the

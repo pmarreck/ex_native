@@ -30,6 +30,7 @@ defmodule NativeCScalars do
       ["overflow"] -> FFI.call("int32_t exnative_fixture_i32(int32_t, int32_t)", [1099511627776, 1])
       ["null"] -> FFI.with_handle(@open, [-1], @close, fn _ -> IO.puts("invalid") end)
       ["array-overflow"] -> FFI.call(@window, [{17, {0, 0, 2147483648}, 1.0, 0}, 6])
+      _ -> raise ArgumentError, "unknown scalar test"
     end
   end
 

@@ -41,13 +41,11 @@ defmodule ExNativeBinaryCodec do
   end
 
   defp roundtrip(payload) do
-    case encode(17, payload) do
-      {:ok, packet} when is_binary(packet) ->
-        IO.puts(byte_size(packet))
-        print_result(decode(packet))
-
-      {:error, reason} ->
-        IO.puts(reason)
+    with {:ok, packet} when is_binary(packet) <- encode(17, payload) do
+      IO.puts(byte_size(packet))
+      print_result(decode(packet))
+    else
+      {:error, reason} -> IO.puts(reason)
     end
   end
 

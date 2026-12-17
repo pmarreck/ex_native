@@ -17,6 +17,7 @@ defmodule NativeCCallback do
       ["thread"] -> wrong_thread()
       ["reentry"] -> reentry()
       ["overflow"] -> overflow()
+      _ -> raise ArgumentError, "unknown callback test"
     end
   end
 

@@ -34,7 +34,7 @@ defmodule ExNative.Frontend.RuntimeConfig do
   # Return the compiled loader and the stock macro events attributed to its definitions.
   def build(path, applications) do
     source = File.read!(path)
-    body = Parser.string_to_quoted!(source, file: path)
+    body = Parser.string_to_quoted!(source, [file: path, columns: true], :application)
 
     with {:ok, body, keys} <- rewrite(body) do
       keys = keys |> Enum.uniq() |> Enum.filter(fn {app, _key} -> app in applications end)
@@ -50,6 +50,8 @@ defmodule ExNative.Frontend.RuntimeConfig do
       {:ok, binary, origins}
     end
   rescue
+    # Source errors apply even when the entry never reads configuration.
+    error in Parser.MissingElse -> reraise error, __STACKTRACE__
     error -> {:error, Exception.message(error)}
   end
 

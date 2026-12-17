@@ -9,6 +9,7 @@ mod diagnostic;
 #[cfg(feature = "independent")]
 mod direct;
 mod emit;
+mod explicit_else;
 mod ffi;
 mod frontend_vm;
 // A runtime template compiled into the compiler for its shared types;

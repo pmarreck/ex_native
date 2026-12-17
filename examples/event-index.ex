@@ -1,8 +1,9 @@
 defmodule ExNativeEventIndex do
   def main do
-    case System.argv() do
+    events = System.argv()
+    case events do
       [] -> report(["int:1", "int:+1", "real:one", "text:label", "int:oops", "text:"])
-      events -> report(events)
+      _ -> report(events)
     end
   end
 

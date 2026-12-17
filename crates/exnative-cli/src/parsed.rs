@@ -1,4 +1,4 @@
-//! `exn parsed [--columns] [--token-metadata] FILE OUT`: the frontend's parse
+//! `exn parsed [--columns] [--token-metadata] [--require-else] FILE OUT`: the frontend's parse
 //! of a source file
 //! with ExNative's own parser (crates/exnative-syntax) in place of Elixir's
 //! `Code.string_to_quoted/2`. The frontend runs it with the path the
@@ -12,6 +12,8 @@
 //! The term is:
 //!
 //! - `{ok, Tree, Warnings}` for source Elixir parses;
+//! - `{missing_else, {Line, Column, Message}, Warnings}` for a missing
+//!   fallback in application source when requested by the frontend;
 //! - `{error, {Meta, Message, Token}, Warnings}` for source Elixir rejects,
 //!   the error as `Code.string_to_quoted/2` returns it, which the frontend
 //!   raises as Elixir's exception;
@@ -36,16 +38,18 @@ use std::process::ExitCode;
 /// Runs `exn parsed` with the arguments after `parsed`.
 pub(crate) fn run(args: &[OsString]) -> ExitCode {
     let mut options = Options::default();
+    let mut require_else = false;
     let mut paths = Vec::new();
     for arg in args {
         match arg.to_str() {
             Some("--columns") => options.columns = true,
             Some("--token-metadata") => options.token_metadata = true,
+            Some("--require-else") => require_else = true,
             _ => paths.push(arg),
         }
     }
     let [file, out] = paths[..] else {
-        eprintln!("usage: exn parsed [--columns] [--token-metadata] FILE OUT");
+        eprintln!("usage: exn parsed [--columns] [--token-metadata] [--require-else] FILE OUT");
         return ExitCode::from(2);
     };
     let bytes = match std::fs::read(file) {
@@ -58,7 +62,7 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let term = parsed(&bytes, &file.to_string_lossy(), options);
+    let term = parsed(&bytes, &file.to_string_lossy(), options, require_else);
     match std::fs::write(out, etf::encode(&term)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -72,7 +76,7 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
 }
 
 /// The parse of `bytes` as the term `exn parsed` prints.
-pub(crate) fn parsed(bytes: &[u8], file: &str, options: Options) -> Term {
+fn parsed(bytes: &[u8], file: &str, options: Options, require_else: bool) -> Term {
     // The frontend converts the source to a charlist first, as
     // `Code.string_to_quoted/2` does, which raises for bytes that are not
     // UTF-8; they never reach the parser from there.
@@ -81,7 +85,17 @@ pub(crate) fn parsed(bytes: &[u8], file: &str, options: Options) -> Term {
     };
     let (result, warnings) = string_to_quoted_with_warnings(source, file, options);
     match result {
-        Ok(tree) => outcome("ok", tree, &warnings),
+        Ok(tree) => {
+            if require_else && let Err(error) = crate::explicit_else::check(&tree) {
+                let detail = Term::tuple(vec![
+                    Term::int(error.line),
+                    error.column.map_or_else(|| Term::atom("nil"), Term::int),
+                    Term::binary(&error.message),
+                ]);
+                return outcome("missing_else", detail, &warnings);
+            }
+            outcome("ok", tree, &warnings)
+        }
         Err(ParseError::Syntax(error)) => outcome("error", error.to_term(), &warnings),
         Err(ParseError::Unsupported(reason)) => {
             outcome("unsupported", Term::binary(&reason), &warnings)
@@ -110,7 +124,7 @@ mod tests {
     use super::*;
 
     fn plain(source: &str) -> Term {
-        parsed(source.as_bytes(), "nofile", Options::default())
+        parsed(source.as_bytes(), "nofile", Options::default(), false)
     }
 
     #[test]
@@ -160,7 +174,7 @@ mod tests {
 
     #[test]
     fn declines_source_that_is_not_utf8() {
-        let term = parsed(b"\xff", "nofile", Options::default());
+        let term = parsed(b"\xff", "nofile", Options::default(), false);
         let Term::Tuple(items) = term else {
             panic!("not a tuple");
         };

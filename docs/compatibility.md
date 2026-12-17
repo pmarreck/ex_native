@@ -2,6 +2,11 @@
 
 The matrix tracks full requirements and gates. The [M0 report](m0.md) records the linux-amd64 bootstrap results. The [M1 report](m1.md) records compiler and application evidence for the hello-world subsets of G00, G01, and G07. The [M2 report](m2.md) records current G02 and G03 value and numeric evidence. Those gates have a broader version-1 corpus.
 
+ExNative requires [explicit fallbacks](../README.md#build-and-run) in application
+source. Differential fixtures that exercise implicit `nil`, unmatched `with`
+values, and `CaseClauseError` use `EXN_ALLOW_MISSING_ELSE=1`. The
+`frontendParser` check exercises the default and the opt-out separately.
+
 ## Requirements
 
 | ID | Status | Acceptance evidence |

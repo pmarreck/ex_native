@@ -65,6 +65,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 - Accept arithmetic on an operand that may be an integer or a float, which Elixir compiles and ExNative rejects (EXN-TYPE requires an integer) (context: docs/plan_context/diagnostics.md, impact: 5, exposure: 5, upfront: 5, carrying: 1, id: 01a274f02eb97344ae9f6a2e1a9de571)
 - Blame arithmetic on an operand that was not a number in actor programs as BEAM does: the :erlang frame in __STACKTRACE__ and the operation in the top-level report, which only native programs give today (context: docs/plan_context/diagnostics.md, impact: 5, exposure: 1, upfront: 5, carrying: 1, id: 01a274f048c07f09a68871e922bb4f42)
 - With the parser crate's next change, print an integer past 64 bits in decimal in diff::elixir_like, which mismatch reports use and which prints one in Rust's debug form now (impact: 1, exposure: 1, upfront: 1, carrying: 1, id: 01a2772eb64f723ea29b68e7d8574f2f)
+- [x] Require explicit `else` in application `if`, `unless`, and `with`, and a final unguarded `_ -> ...` in `case` before expansion. EXN_ALLOW_MISSING_ELSE=1 restores Elixir behavior. Focused verification passed for unit-tests, frontendParser (both targets, dependencies, cold and cached Mix, runtime config), parserScriptCorpus, and native runs of binary-codec and the opt-out with fixture. (impact: 5, exposure: 10, upfront: 3, carrying: 2, id: 01a280edbc4f7e679f45cc84cb557317, done: 2026-12-16T17:21:20.664458106-05:00)
 
 ## Independent OTP behavior
 

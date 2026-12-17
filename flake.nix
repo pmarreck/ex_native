@@ -6297,7 +6297,7 @@
         ${stdlibNativeApplications.collection_into} > collection-into-native.out
         diff -u collection-into-beam.out collection-into-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.collection_into.src}/reachability.json > /dev/null
-        if exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
+        if EXN_ALLOW_MISSING_ELSE=1 exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
           echo "a map with an unresolved struct tag was accepted as a plain enumerable map" >&2
           exit 1
         fi
@@ -7068,6 +7068,9 @@
           src = generatedRust fixture ({
             nativeBuildInputs = [ compiler ];
             EXN_CORE_MATH_SOURCE = coreMathPath;
+            # Differential fixtures exercise Elixir's implicit returns and
+            # CaseClauseError. The runnable examples use the shipping default.
+            EXN_ALLOW_MISSING_ELSE = if fixtureRoot == ./examples then null else "1";
             ERL_FLAGS = "+S 2:2";
             LANG = "C.UTF-8";
           } // pkgs.lib.optionalAttrs contentAddressed {
@@ -7111,7 +7114,7 @@
       } ''
         export HOME="$TMPDIR"
         bash ${./tests/parser/frontend-parse.sh} ${compiler}/bin/exn ${./frontend} \
-          ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} | tee "$out"
+          ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} ${./examples} | tee "$out"
       '';
       # The frontend's project scheduler (frontend/parallel_compiler.exs)
       # against Elixir's (tests/scheduler/oracle.sh): every Mix
