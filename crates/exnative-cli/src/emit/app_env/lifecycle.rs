@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, coerce, initializer, type_name, writer_lock};
+use super::{Mapping, Representation, initializer, writer_lock};
 use crate::analysis::{EnvCell, FunctionId, Program, Type};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -34,7 +34,7 @@ pub(super) fn retained_cell<'a>(
         mappings,
         representation,
     );
-    let layout = type_name(cell.layout, representation);
+    let layout = representation.rust_type(cell.layout);
     let persisted = format!("EXN_ENV_PERSISTED_{index}");
     let (get, set, store) = if representation.actor_context {
         writeln!(rust, "static {persisted}: std::sync::Mutex<Option<Option<{layout}>>> = std::sync::Mutex::new(None);").unwrap();
@@ -166,10 +166,10 @@ pub(in crate::emit) fn transition(
         format!("{action}?")
     };
     let shapes = representation.shapes;
-    let success = coerce("\"ok\"", Type::ATOM, result, shapes);
+    let success = shapes.convert("\"ok\"", Type::ATOM, result);
     let raw_error =
         format!("crate::ExnShared::new((\"error\", crate::ExnShared::new((_reason, {app:?}))))");
-    let error = coerce(&raw_error, failure, result, shapes);
+    let error = shapes.convert(&raw_error, failure, result);
     write!(
         rust,
         "match {outcome} {{ \"ok\" => {success}, _reason => {error} }}"

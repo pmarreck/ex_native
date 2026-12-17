@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, coerce};
+use super::{Representation, Shape, Type};
 use crate::emit::actor_delay;
 use std::fmt::Write;
 
@@ -24,12 +24,7 @@ pub(super) fn next(
             if !shapes.may_have_tuple_tag(layout, layout, "continue") {
                 return "None".into();
             }
-            let payload = coerce(
-                &format!("({value}).1.clone()"),
-                fields[1],
-                continuation,
-                shapes,
-            );
+            let payload = shapes.convert(&format!("({value}).1.clone()"), fields[1], continuation);
             format!(
                 "if ({value}).0 == \"continue\" {{ Some(gen_server::Next::Continue({payload})) }} else {{ None }}"
             )

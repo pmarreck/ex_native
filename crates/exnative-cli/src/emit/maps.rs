@@ -4,8 +4,8 @@
 
 use super::equality::map_key_call;
 use super::{
-    Mapping, Representation, case, coerce, exception, expression, list_element, list_iteration,
-    located_bif_error, map_keys, match_term_error, needs_clone, type_name,
+    Mapping, Representation, case, exception, expression, list_element, list_iteration,
+    located_bif_error, map_keys, match_term_error, needs_clone,
 };
 use crate::analysis::{
     ExprKind, FunctionId, ListDomain, MapFieldAccess, MapPart, MapsOperation, MatchException, Type,
@@ -51,7 +51,7 @@ pub(super) fn get_required<'a>(
         write!(
             rust,
             "let {name}: {} = ",
-            type_name(value.ty, representation)
+            representation.rust_type(value.ty)
         )
         .unwrap();
         expression(value, indices, rust, line, mappings, representation);
@@ -66,8 +66,8 @@ pub(super) fn get_required<'a>(
             |arguments| {
                 let element =
                     list_element(arguments, shapes).expect("BIF arguments have an element");
-                let key = coerce("_key.clone()", key.ty, element, shapes);
-                let map = coerce("_map.clone()", map.ty, element, shapes);
+                let key = shapes.convert("_key.clone()", key.ty, element);
+                let map = shapes.convert("_map.clone()", map.ty, element);
                 format!("{key}, {map}")
             },
             representation,
@@ -265,7 +265,7 @@ pub(super) fn maps<'a>(
         write!(
             rust,
             "let {name}: {} = ",
-            type_name(operand.ty, representation)
+            representation.rust_type(operand.ty)
         )
         .unwrap();
         expression(operand, indices, rust, line, mappings, representation);
@@ -300,16 +300,16 @@ pub(super) fn maps<'a>(
                         for (key, value, value_ty) in entries {
                             let entry = match part {
                                 MapPart::Keys => format!("{key:?}"),
-                                MapPart::Values => coerce(&value, value_ty, item, shapes),
+                                MapPart::Values => shapes.convert(&value, value_ty, item),
                                 MapPart::Entries => {
                                     let Some(Shape::Tuple(fields)) = shapes.get(item) else {
                                         unreachable!("a map entry is a key and a value");
                                     };
-                                    let value = coerce(&value, value_ty, fields[1], shapes);
+                                    let value = shapes.convert(&value, value_ty, fields[1]);
                                     format!("crate::ExnShared::new(({key:?}, {value}))")
                                 }
                             };
-                            let entry = coerce(&entry, item, element, shapes);
+                            let entry = shapes.convert(&entry, item, element);
                             write!(rust, "_items.push({entry}); ").unwrap();
                         }
                         return;
@@ -325,7 +325,7 @@ pub(super) fn maps<'a>(
                         MapPart::Keys => ("(*_k).clone()", key),
                         MapPart::Values => ("(*_v).clone()", value),
                     };
-                    let item = coerce(item, item_ty, element, shapes);
+                    let item = shapes.convert(item, item_ty, element);
                     write!(
                         rust,
                         "for (_k, _v) in _layout.iter() {{ _items.push({item}); }}"
@@ -385,7 +385,7 @@ pub(super) fn maps<'a>(
                 if let Some((_, storage)) = destination {
                     for (index, (name, ty)) in fields.iter().enumerate() {
                         let value =
-                            coerce(&format!("_struct.{index}.clone()"), *ty, storage, shapes);
+                            shapes.convert(&format!("_struct.{index}.clone()"), *ty, storage);
                         write!(rust, "_fields.insert({name:?}, {value}); ").unwrap();
                     }
                 }
@@ -407,7 +407,7 @@ pub(super) fn maps<'a>(
         }
         MapsOperation::Take => {
             let key = operands[0].ty;
-            let missing = coerce("\"error\"", Type::ATOM, expr.ty, shapes);
+            let missing = shapes.convert("\"error\"", Type::ATOM, expr.ty);
             let found_tuple = shapes
                 .alternatives(&expr.ty)
                 .iter()
@@ -429,9 +429,9 @@ pub(super) fn maps<'a>(
                     let Some(Shape::Tuple(fields)) = shapes.get(tuple) else {
                         unreachable!("take finds a tuple")
                     };
-                    let taken = coerce("_found", value, fields[0], shapes);
+                    let taken = shapes.convert("_found", value, fields[0]);
                     let pair = format!("crate::ExnShared::new(({taken}, {}))", wrapped(layout));
-                    let found = coerce(&pair, tuple, expr.ty, shapes);
+                    let found = shapes.convert(&pair, tuple, expr.ty);
                     let lookup =
                         map_key_call("_layout", "get", "&_key", key, domain, representation);
                     let remove = map_key_call(
@@ -467,8 +467,8 @@ pub(super) fn maps<'a>(
                     let Some((entry_key, entry_value)) = layout.1 else {
                         return;
                     };
-                    let inserted_key = coerce("(*_k).clone()", entry_key, key, shapes);
-                    let inserted_value = coerce("(*_v).clone()", entry_value, value, shapes);
+                    let inserted_key = shapes.convert("(*_k).clone()", entry_key, key);
+                    let inserted_value = shapes.convert("(*_v).clone()", entry_value, value);
                     write!(rust, "for (_k, _v) in _layout.iter() {{ _entries.insert({inserted_key}, {inserted_value}); }}").unwrap();
                 });
             }
@@ -508,8 +508,8 @@ pub(super) fn maps<'a>(
                     .expect("a list of keys with entries has an element"),
                 ListDomain::Union(element) => *element,
             };
-            let inserted_key = coerce("_key", element, *key, shapes);
-            let inserted_value = coerce("_value.clone()", operands[1].ty, *value, shapes);
+            let inserted_key = shapes.convert("_key", element, *key);
+            let inserted_value = shapes.convert("_value.clone()", operands[1].ty, *value);
             let create = map_keys::constructor(Some(*key), None, representation);
             write!(rust, "let mut _entries = {create}; for _key in ").unwrap();
             list_iteration(rust, operands[0].ty, domain, shapes);
@@ -530,7 +530,7 @@ pub(super) fn fetch(
     let Some(Shape::Tuple(fields)) = shapes.get(hit) else {
         unreachable!("a successful map lookup returns an ok tuple")
     };
-    let missing = coerce("\"error\"", Type::ATOM, result, shapes);
+    let missing = shapes.convert("\"error\"", Type::ATOM, result);
     dispatch(
         rust,
         "&_map",
@@ -540,12 +540,11 @@ pub(super) fn fetch(
                 && shapes.map_keys_overlap(domain, key)
             {
                 let search = map_key_call("_layout", "get", "&_key", key, domain, representation);
-                let value = coerce("(*_value).clone()", value, fields[1], shapes);
-                let found = coerce(
+                let value = shapes.convert("(*_value).clone()", value, fields[1]);
+                let found = shapes.convert(
                     &format!("crate::ExnShared::new((\"ok\", {value}))"),
                     hit,
                     result,
-                    shapes,
                 );
                 write!(
                     rust,

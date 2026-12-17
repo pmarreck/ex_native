@@ -1,0 +1,25 @@
+[manifest] = System.argv()
+
+expected =
+  manifest
+  |> File.stream!()
+  |> Stream.map(&String.trim/1)
+  |> Stream.reject(&(&1 == "" or String.starts_with?(&1, "#")))
+  |> Enum.sort()
+
+ast = File.read!("lib/native_manifest.ex") |> Code.string_to_quoted!()
+{_, called} = Macro.prewalk(ast, [], fn
+  {{:., _, [{:__aliases__, _, [:IO]}, :inspect]}, _, [
+    {{:., _, [module, name]}, _, args}
+  ]} = node, entries when is_atom(module) ->
+    {node, ["#{module}__#{name}__#{length(args)}" | entries]}
+
+  node, entries ->
+    {node, entries}
+end)
+
+if Enum.sort(called) != expected do
+  raise "manifest calls differ: missing #{inspect(expected -- called)}, extra #{inspect(called -- expected)}"
+else
+  NativeManifest.main()
+end

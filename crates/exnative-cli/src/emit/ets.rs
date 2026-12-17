@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, coerce, map_keys, typed_operand};
+use super::{Representation, Shape, Type, map_keys};
 use crate::analysis::{EtsCall, EtsOperation};
 use std::fmt::Write;
 
@@ -42,7 +42,7 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
         let settings = options("_ets_arg1", call.args[1].ty, rep);
         let table = |value: &str, ty| {
             if rep.shapes.alternatives(&result).contains(&ty) {
-                coerce(value, ty, result, rep.shapes)
+                rep.shapes.convert(value, ty, result)
             } else {
                 r#"unreachable!("ETS table identity agrees with the compiled options")"#.into()
             }
@@ -213,7 +213,7 @@ fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> Stri
     let lookup = keyed("lookup_with_kind", call.args[1].ty, rep);
     let missing = call.args.get(3).map_or_else(
         || format!("return Err({KEY})"),
-        |default| coerce("_ets_arg3", default.ty, result, rep.shapes),
+        |default| rep.shapes.convert("_ets_arg3", default.ty, result),
     );
     let found = call.element.map_or_else(
         || format!("return Err({LOOKUP_POSITION_ERROR})"),
@@ -247,23 +247,21 @@ fn lookup_found_elements(
             {
                 continue;
             }
-            let field = coerce(
-                &format!("{value}.{index}.clone()"),
-                field,
-                element,
-                rep.shapes,
-            );
+            let field = rep
+                .shapes
+                .convert(&format!("{value}.{index}.clone()"), field, element);
             write!(code, "{position} => Ok({field}), ").unwrap();
         }
         write!(code, "_ => Err({LOOKUP_POSITION_ERROR}), }}").unwrap();
         code
     });
-    let list_value = coerce("List::from_values(fields)", list, result, rep.shapes);
-    let single = coerce(
+    let list_value = rep
+        .shapes
+        .convert("List::from_values(fields)", list, result);
+    let single = rep.shapes.convert(
         "fields.next().expect(\"existing ETS key\")",
         element,
         result,
-        rep.shapes,
     );
     format!(
         "let values = rows.into_iter().map(|_object| {extract}).collect::<Result<Vec<_>, RuntimeError>>()?;
@@ -284,18 +282,18 @@ fn info(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
         } else {
             "size as i64"
         };
-        let size = coerce(integer, Type::Integer, result, rep.shapes);
+        let size = rep.shapes.convert(integer, Type::Integer, result);
         write!(fields, "Some(\"size\") => {size}, ").unwrap();
     }
     if let Some(&pid) = types
         .iter()
         .find(|&&ty| matches!(rep.shapes.get(ty), Some(Shape::ActorPid)))
     {
-        let owner = coerce("owner", pid, result, rep.shapes);
+        let owner = rep.shapes.convert("owner", pid, result);
         write!(fields, "Some(\"owner\") => {owner}, ").unwrap();
     }
-    let missing = coerce("\"undefined\"", Type::ATOM, result, rep.shapes);
-    let item = typed_operand("_ets_arg1", call.args[1].ty, Type::ATOM, rep);
+    let missing = rep.shapes.convert("\"undefined\"", Type::ATOM, result);
+    let item = rep.project_operand("_ets_arg1", call.args[1].ty, Type::ATOM);
     format!(
         "match _actor.table_info(table) {{
             None => {missing},
@@ -338,7 +336,9 @@ fn encode_record(value: &str, ty: Type, rep: Representation<'_>) -> String {
         };
         let key = map_keys::identity(&format!("&{value}.0"), fields[0], rep);
         let identity = map_keys::identity(&format!("&{value}"), ty, rep);
-        let object = coerce(value, ty, rep.ets_row.expect("storage layout"), rep.shapes);
+        let object = rep
+            .shapes
+            .convert(value, ty, rep.ets_row.expect("storage layout"));
         format!("(({key}).0, actor_runtime::TableObject::new(({identity}).0, {object}))")
     });
     format!("{{ let _ets_row = {value}; {row} }}")
@@ -374,9 +374,9 @@ fn options(value: &str, ty: Type, rep: Representation<'_>) -> String {
                         && let [key, flag] = fields.as_slice()
                     {
                         let key =
-                            typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
+                            rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
                         let flag =
-                            typed_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM, rep);
+                            rep.project_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM);
                         format!(
                         "match ({key}, {flag}) {{
                             (Some(\"read_concurrency\" | \"write_concurrency\" | \"decentralized_counters\"), Some(\"true\" | \"false\")) => (),

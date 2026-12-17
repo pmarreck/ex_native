@@ -1385,3 +1385,9 @@ On 2026-12-17 the comparison reached 917 modules across 557 standalone
 programs, the library and 20 project inputs, plus 160 expected rejections.
 The new cases construct and match `Logger.Formatter` structs and query
 exports before capturing a callback on a runtime-selected module.
+
+The Erlang manifest project brings the comparison to 918 matching
+modules across the same 557 standalone programs, the library and
+21 project inputs. All 160 expected rejections match, including
+diagnostic wording. The manifest uses the pinned compiler only in
+the reference check.

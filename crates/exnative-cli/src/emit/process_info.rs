@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, coerce, references, typed_operand};
+use super::{Representation, Shape, Type, references};
 use crate::analysis::{ProcessInfoCall, ProcessInfoItem};
 use std::fmt::Write;
 
@@ -25,26 +25,22 @@ pub(super) fn process_info(
     } else {
         "\"undefined\""
     };
-    let missing = coerce(missing, Type::ATOM, result, rep.shapes);
+    let missing = rep.shapes.convert(missing, Type::ATOM, result);
     // `{dictionary, Key}`: the cell of the process's dictionary, read
     // after the task table's lock is released.
     if let Some(dictionary) = &call.dictionary {
         let tuple = |value: &str| {
             let value = format!("crate::ExnShared::new((_item.clone(), {value}))");
-            coerce(&value, dictionary.tuple, result, rep.shapes)
+            rep.shapes.convert(&value, dictionary.tuple, result)
         };
-        let present = tuple(&coerce(
-            "_value",
-            dictionary.layout,
-            dictionary.value,
-            rep.shapes,
-        ));
-        let absent = tuple(&coerce(
-            "\"undefined\"",
-            Type::ATOM,
-            dictionary.value,
-            rep.shapes,
-        ));
+        let present = tuple(
+            &rep.shapes
+                .convert("_value", dictionary.layout, dictionary.value),
+        );
+        let absent = tuple(
+            &rep.shapes
+                .convert("\"undefined\"", Type::ATOM, dictionary.value),
+        );
         return format!(
             "let _process: actor_runtime::ActorId = {pid}; match _actor.process_dictionary(_process) {{ \
              Some(_dictionary) => {{ let _stored = _dictionary.cell_{}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(); \
@@ -52,7 +48,7 @@ pub(super) fn process_info(
             dictionary.cell
         );
     }
-    let item = typed_operand("_item", call.item.ty, Type::ATOM, rep);
+    let item = rep.project_operand("_item", call.item.ty, Type::ATOM);
     if let Some(list) = call.list {
         let output = snapshot(call, list, result, &missing, rep);
         return format!("let _process: actor_runtime::ActorId = {pid}; {output}");
@@ -62,7 +58,7 @@ pub(super) fn process_info(
         let label = field.label();
         let tuple = |value: &str| {
             let value = format!("crate::ExnShared::new(({label:?}, {value}))");
-            coerce(&value, tuple_type, result, rep.shapes)
+            rep.shapes.convert(&value, tuple_type, result)
         };
         let branch = match field {
             ProcessInfoItem::RegisteredName => {
@@ -73,11 +69,11 @@ pub(super) fn process_info(
                     };
                     let value_type = fields[1];
                     (
-                        tuple(&coerce("name", Type::ATOM, value_type, rep.shapes)),
-                        tuple(&coerce(EMPTY_LIST, empty, value_type, rep.shapes)),
+                        tuple(&rep.shapes.convert("name", Type::ATOM, value_type)),
+                        tuple(&rep.shapes.convert(EMPTY_LIST, empty, value_type)),
                     )
                 } else {
-                    (tuple("name"), coerce(EMPTY_LIST, empty, result, rep.shapes))
+                    (tuple("name"), rep.shapes.convert(EMPTY_LIST, empty, result))
                 };
                 format!(
                     "match _actor.process_registered_name(_process) {{
@@ -174,7 +170,7 @@ fn snapshot(
         |list, ty| match rep.shapes.list_element(ty) {
             Some(None) => "Vec::new()".into(),
             Some(Some(element)) => {
-                let operand = typed_operand("_field", element, Type::ATOM, rep);
+                let operand = rep.project_operand("_field", element, Type::ATOM);
                 format!(
                     "{{ let mut fields = Vec::with_capacity({list}.len());
                      for _field in {list}.iter().cloned() {{
@@ -194,7 +190,7 @@ fn snapshot(
         || EMPTY_LIST.into(),
         |element| snapshot_values(call, element, rep),
     );
-    let present = coerce(&output, list, result, rep.shapes);
+    let present = rep.shapes.convert(&output, list, result);
     format!(
         "let fields: Vec<actor_runtime::ProcessInfoField> = {selection};
          match _actor.process_info_snapshot(_process, &fields) {{
@@ -214,8 +210,8 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
                     unreachable!("registered name tuple")
                 };
                 let empty = call.unregistered.expect("registered name empty list");
-                let name = coerce("name", Type::ATOM, fields[1], rep.shapes);
-                let empty = coerce(EMPTY_LIST, empty, fields[1], rep.shapes);
+                let name = rep.shapes.convert("name", Type::ATOM, fields[1]);
+                let empty = rep.shapes.convert(EMPTY_LIST, empty, fields[1]);
                 format!("match value {{ Some(name) => {name}, None => {empty} }}")
             }
             ProcessInfoItem::TrapExit => r#"if value { "true" } else { "false" }"#.into(),
@@ -228,7 +224,7 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
             ProcessInfoItem::MessageQueueLen => "value as i64".into(),
         };
         let rendered = format!("crate::ExnShared::new(({label:?}, {value}))");
-        let rendered = coerce(&rendered, tuple, element, rep.shapes);
+        let rendered = rep.shapes.convert(&rendered, tuple, element);
         write!(
             arms,
             "actor_runtime::ProcessInfoValue::{field:?}(value) => {rendered}, "
@@ -266,12 +262,11 @@ fn monitor_list(value: &str, result_pair: Type, rep: Representation<'_>) -> Stri
         .copied()
         .find(|&ty| matches!(shapes.get(ty), Some(Shape::Tuple(_))))
         .expect("monitor subjects include registered node names");
-    let pid = coerce("pid", pid, subject, shapes);
-    let name = coerce(
+    let pid = shapes.convert("pid", pid, subject);
+    let name = shapes.convert(
         r#"crate::ExnShared::new((name, "nonode@nohost"))"#,
         name,
         subject,
-        shapes,
     );
     format!(
         "List::from_values({value}.into_iter().map(|monitor| {{

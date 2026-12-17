@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, coerce, references};
+use super::{Representation, Shape, Type, references};
 use crate::analysis::DynamicTupleSet;
 use std::fmt::Write;
 
@@ -51,16 +51,13 @@ pub(super) fn dynamic(call: &DynamicTupleSet, result: Type, rep: Representation<
                     tuple.push_str("_value, ");
                     continue;
                 }
-                let old = coerce(
-                    &format!("{value}.{position}.clone()"),
-                    previous,
-                    field,
-                    rep.shapes,
-                );
+                let old =
+                    rep.shapes
+                        .convert(&format!("{value}.{position}.clone()"), previous, field);
                 if call.fixed_position.is_some() {
                     write!(tuple, "{old}, ").unwrap();
                 } else {
-                    let updated = coerce("_value.clone()", call.value.ty, field, rep.shapes);
+                    let updated = rep.shapes.convert("_value.clone()", call.value.ty, field);
                     write!(
                         tuple,
                         "if _selected == {position} {{ {updated} }} else {{ {old} }}, "
@@ -69,7 +66,7 @@ pub(super) fn dynamic(call: &DynamicTupleSet, result: Type, rep: Representation<
                 }
             }
             tuple.push_str("))");
-            let tuple = coerce(&tuple, output_type, result, rep.shapes);
+            let tuple = rep.shapes.convert(&tuple, output_type, result);
             let arity = input.len();
             format!(
                 "{{ let TupleWriteIndex::Positive(Some(_selected)) = _position else {{

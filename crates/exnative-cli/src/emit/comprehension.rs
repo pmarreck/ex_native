@@ -1,7 +1,4 @@
-use super::{
-    Mapping, Representation, coerce, expression, finish_bit_writer, project, signed_offset,
-    type_name,
-};
+use super::{Mapping, Representation, expression, finish_bit_writer, project, signed_offset};
 use crate::analysis::{
     ExprKind, ForCollection, FunctionId, Projection, StreamOperation, Type, TypedExpr,
 };
@@ -31,8 +28,8 @@ pub(super) fn consume_stream<'a>(
     let Some(Shape::StreamIterate { initial, .. }) = shapes.get(stream.ty) else {
         unreachable!("stream enumeration retains the source layout");
     };
-    let state_type = type_name(*state, representation);
-    let initial = coerce("_for_source.0.clone()", *initial, *state, shapes);
+    let state_type = representation.rust_type(*state);
+    let initial = shapes.convert("_for_source.0.clone()", *initial, *state);
     rust.push_str("{ let _for_source = ");
     expression(stream, indices, rust, line, mappings, representation);
     rust.push_str("; let _number = ");
@@ -44,7 +41,7 @@ pub(super) fn consume_stream<'a>(
     } else {
         rust.push_str("let _next = ");
         expression(next, indices, rust, line, mappings, representation);
-        let next = coerce("_next", next.ty, *state, shapes);
+        let next = shapes.convert("_next", next.ty, *state);
         write!(rust, "; Ok({next})").unwrap();
     }
     rust.push_str(" }; if _negative { loop { _stream_state = _advance(_stream_state)?; } } let _limit = _offset.map_err(|_| RuntimeError::SystemLimit)?; ");
@@ -94,11 +91,10 @@ pub(super) fn custom_collect<'a>(
     let initial = field(0, collector.initial);
     let callback = field(1, collector.callback);
     write!(rust, "; let _product = &_for_setup; let _for_initial = {initial}; let _for_callback = {callback}; ").unwrap();
-    let accumulator = coerce(
+    let accumulator = representation.shapes.convert(
         "_for_initial.clone()",
         collector.initial,
         collector.accumulator,
-        representation.shapes,
     );
     write!(rust, "let mut _for_accumulator = {accumulator}; ").unwrap();
     let asynchronous_push = collector
@@ -116,19 +112,16 @@ pub(super) fn custom_collect<'a>(
         write!(
             rust,
             "let mut _for_push = {asynchronous}|_for_yielded_item: {}| -> Result<(), RuntimeError> {{ ",
-            type_name(*element, representation)
+            representation.rust_type(*element)
         )
         .unwrap();
         rust.push_str("let _next = ");
         expression(append, indices, rust, line, mappings, representation);
         rust.push_str("; ");
         if !append.diverges() {
-            let next = coerce(
-                "_next",
-                append.ty,
-                collector.accumulator,
-                representation.shapes,
-            );
+            let next = representation
+                .shapes
+                .convert("_next", append.ty, collector.accumulator);
             write!(rust, "_for_accumulator = {next}; ").unwrap();
         }
         rust.push_str("Ok(()) }; ");
@@ -219,18 +212,17 @@ pub(super) fn collect<'a>(
             write!(
                 rust,
                 "let mut _collected: {storage}<{}, {}> = {create}; ",
-                type_name(*key, representation),
-                type_name(*value, representation)
+                representation.rust_type(*key),
+                representation.rust_type(*value)
             )
             .unwrap();
             if let Some((seed_key, seed_value)) = seed_entry {
-                let key = coerce("(*key).clone()", *seed_key, *key, representation.shapes);
-                let value = coerce(
-                    "(*value).clone()",
-                    *seed_value,
-                    *value,
-                    representation.shapes,
-                );
+                let key = representation
+                    .shapes
+                    .convert("(*key).clone()", *seed_key, *key);
+                let value = representation
+                    .shapes
+                    .convert("(*value).clone()", *seed_value, *value);
                 write!(
                     rust,
                     "for (key, value) in _for_seed.iter() {{ _collected.insert({key}, {value}); }} "
@@ -241,7 +233,7 @@ pub(super) fn collect<'a>(
         ForCollection::Seed => {}
     }
     if let Some(element) = element {
-        let element = type_name(*element, representation);
+        let element = representation.rust_type(*element);
         write!(
             rust,
             "let mut _for_push = |item: {element}| -> Result<(), RuntimeError> {{ "
@@ -305,7 +297,9 @@ fn map_item(
     (key, value): (Type, Type),
     representation: Representation<'_>,
 ) {
-    let key = coerce("item.0.clone()", key, domain, representation.shapes);
-    let value = coerce("item.1.clone()", value, values, representation.shapes);
+    let key = representation.shapes.convert("item.0.clone()", key, domain);
+    let value = representation
+        .shapes
+        .convert("item.1.clone()", value, values);
     write!(rust, "_collected.insert({key}, {value}); ").unwrap();
 }

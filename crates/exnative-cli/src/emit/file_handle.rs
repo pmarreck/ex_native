@@ -1,4 +1,4 @@
-use super::{FunctionId, Mapping, Representation, Type, coerce, expression, integer_option};
+use super::{FunctionId, Mapping, Representation, Type, expression, integer_option};
 use crate::analysis::{FileHandleCall, FileHandleOp, SeekOrigin};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -37,11 +37,10 @@ pub(super) fn emit<'a>(
             call.modes
         ),
         CookedDescriptor | BinaryDescriptor | ListDescriptor => {
-            let options = coerce(
+            let options = representation.shapes.convert(
                 "_file_arg1",
                 call.arguments[1].ty,
                 call.mode_list.expect("cooked descriptor option list"),
-                representation.shapes,
             );
             let read_ahead = integer_option("_file_arg2", "usize", representation);
             let cooked = call.operation == CookedDescriptor;
@@ -128,16 +127,19 @@ pub(super) fn emit<'a>(
         }
         CheckOwner => unreachable!("owner checking does not return a filesystem error"),
     };
-    let success = coerce(&success, call.success, result_type, representation.shapes);
-    let error = coerce(
+    let success = representation
+        .shapes
+        .convert(&success, call.success, result_type);
+    let error = representation.shapes.convert(
         r#"ExnShared::new(("error", reason))"#,
         call.error,
         result_type,
-        representation.shapes,
     );
     write!(rust, "match {operation} {{ ").unwrap();
     if matches!(call.operation, Read | ReadLine | ReadUtf8 | Pread) {
-        let eof = coerce(r#""eof""#, Type::ATOM, result_type, representation.shapes);
+        let eof = representation
+            .shapes
+            .convert(r#""eof""#, Type::ATOM, result_type);
         write!(rust, "Ok(None) => {eof}, Ok(Some(_value)) => {success}, ").unwrap();
     } else {
         let retain = if representation.actor_context

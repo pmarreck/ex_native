@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, expression, scalar_order, type_name, typed_operand};
+use super::{Mapping, Representation, expression, scalar_order};
 use crate::analysis::{ExprKind, FunctionId, InspectionDocumentLayout, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Shape, Shapes};
@@ -88,7 +88,7 @@ pub(super) fn emit<'a>(
     }
     for ty in layouts {
         let name = function(ty);
-        let rust_type = type_name(ty, representation);
+        let rust_type = representation.rust_type(ty);
         if let Some(dispatch) = custom_layouts.get(&ty) {
             let line = rust.lines().count() + 1;
             write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ (|| -> Result<(), RuntimeError> {{ match out.custom_site {{ ").unwrap();
@@ -399,12 +399,8 @@ fn version(
         .iter()
         .any(|member| member.is_atom())
     {
-        let atom = typed_operand(
-            &format!("&value.{build}"),
-            build_type,
-            Type::ATOM,
-            representation,
-        );
+        let atom =
+            representation.project_operand(&format!("&value.{build}"), build_type, Type::ATOM);
         format!("!({atom}).is_some_and(|atom| *atom == \"nil\")")
     } else {
         "true".to_owned()
@@ -511,18 +507,10 @@ fn regex_option(ty: Type, value: &str, representation: Representation<'_>) -> St
                         .any(|member| member.is_atom())
                 }) =>
         {
-            let first = typed_operand(
-                &format!("&{value}.0"),
-                fields[0],
-                Type::ATOM,
-                representation,
-            );
-            let second = typed_operand(
-                &format!("&{value}.1"),
-                fields[1],
-                Type::ATOM,
-                representation,
-            );
+            let first =
+                representation.project_operand(&format!("&{value}.0"), fields[0], Type::ATOM);
+            let second =
+                representation.project_operand(&format!("&{value}.1"), fields[1], Type::ATOM);
             format!(
                 r#"if matches!(({first}, {second}), (Some(&"newline"), Some(&"anycrlf"))) {{
                 RegexInspectOption::NewlineAnyCrlf
@@ -546,7 +534,7 @@ fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> Stri
         .iter()
         .any(|member| member.is_atom())
     {
-        let atom = typed_operand("key", key, Type::ATOM, representation);
+        let atom = representation.project_operand("key", key, Type::ATOM);
         (
             format!(
                 "let keywords = entries.iter().all(|(key, _)| ({atom}).is_some_and(|atom| !atom.starts_with(\"Elixir.\")));"

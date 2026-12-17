@@ -10,7 +10,7 @@ mod lifecycle;
 pub(super) use controller::controlled;
 pub(super) use lifecycle::transition;
 
-use super::{Mapping, Representation, coerce, expression, type_name};
+use super::{Mapping, Representation, expression};
 use crate::analysis::{DictAction, EnvKey, FunctionId, Program, Type, TypedExpr};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
@@ -59,7 +59,7 @@ pub(super) fn cells<'a>(
         rust.push_str("static EXN_PERSISTENT_TERM_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());\n");
     }
     for (index, cell) in program.application_env.iter().enumerate() {
-        let layout = type_name(cell.layout, representation);
+        let layout = representation.rust_type(cell.layout);
         match &cell.name {
             EnvKey::Application(app, key) => {
                 writeln!(rust, "// Application environment :{app} :{key}").unwrap();
@@ -155,7 +155,7 @@ fn initializer<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    let layout_name = type_name(layout, representation);
+    let layout_name = representation.rust_type(layout);
     writeln!(
         rust,
         "fn exn_env_{name}_{index}() -> Result<Option<{layout_name}>, {error}> {{"
@@ -166,7 +166,7 @@ fn initializer<'a>(
             let line = rust.lines().count() + 1;
             rust.push_str("    let _initial = ");
             expression(value, indices, rust, line, mappings, representation);
-            let value = coerce("_initial", value.ty, layout, representation.shapes);
+            let value = representation.shapes.convert("_initial", value.ty, layout);
             writeln!(rust, ";\n    Ok(Some({value}))\n}}").unwrap();
         }
         None => rust.push_str("    Ok(None)\n}\n"),
@@ -186,7 +186,7 @@ fn actor_dictionary(program: &Program, rust: &mut String, representation: Repres
     }
     rust.push_str("#[derive(Default)]\nstruct ActorDictionary {\n");
     for (index, cell) in cells {
-        let layout = type_name(cell.layout, representation);
+        let layout = representation.rust_type(cell.layout);
         writeln!(
             rust,
             "    cell_{index}: std::sync::Mutex<Option<{layout}>>,"
@@ -214,7 +214,9 @@ pub(super) fn read<'a>(
     )
     .unwrap();
     expression(present, indices, rust, line, mappings, representation);
-    let found = coerce("_env_present", present.ty, expr.ty, representation.shapes);
+    let found = representation
+        .shapes
+        .convert("_env_present", present.ty, expr.ty);
     write!(rust, "; {found} }}, None => ").unwrap();
     match absent {
         // A raise diverges, so it needs no conversion to the result layout.
@@ -224,7 +226,9 @@ pub(super) fn read<'a>(
         Some(absent) => {
             rust.push_str("{ let _env_absent = ");
             expression(absent, indices, rust, line, mappings, representation);
-            let value = coerce("_env_absent", absent.ty, expr.ty, representation.shapes);
+            let value = representation
+                .shapes
+                .convert("_env_absent", absent.ty, expr.ty);
             write!(rust, "; {value} }}").unwrap();
         }
         None => rust.push_str("unreachable!(\"configured application environment\")"),
@@ -255,7 +259,9 @@ pub(super) fn write<'a>(
     };
     rust.push_str("{ let _env_store = ");
     expression(value, indices, rust, line, mappings, representation);
-    let stored = coerce("_env_store", value.ty, layout, representation.shapes);
+    let stored = representation
+        .shapes
+        .convert("_env_store", value.ty, layout);
     write!(
         rust,
         "; exn_env_write_{cell}(Some({stored}), {persistent}); \"ok\" }}"
@@ -292,12 +298,10 @@ pub(super) fn batch_write<'a>(
         "write"
     };
     for (index, (&(cell, layout), value)) in cells.iter().zip(values).enumerate() {
-        let stored = coerce(
-            &format!("_env_store_{index}"),
-            value.ty,
-            layout,
-            representation.shapes,
-        );
+        let stored =
+            representation
+                .shapes
+                .convert(&format!("_env_store_{index}"), value.ty, layout);
         write!(
             rust,
             "exn_env_{store}_{cell}(Some({stored}), {persistent}); "
@@ -341,11 +345,11 @@ pub(super) fn dictionary<'a>(
     let shapes = representation.shapes;
     rust.push_str("{ let _env_absent = ");
     expression(absent, indices, rust, line, mappings, representation);
-    let missing = coerce("_env_absent", absent.ty, expr.ty, shapes);
+    let missing = shapes.convert("_env_absent", absent.ty, expr.ty);
     let stored = if let DictAction::Store(value) = action {
         rust.push_str("; let _env_store = ");
         expression(value, indices, rust, line, mappings, representation);
-        Some(coerce("_env_store", value.ty, layout, shapes))
+        Some(shapes.convert("_env_store", value.ty, layout))
     } else {
         None
     };
@@ -383,6 +387,6 @@ pub(super) fn dictionary<'a>(
     }
     rust.push_str("Some(_env_value) => { let _env_present = ");
     expression(present, indices, rust, line, mappings, representation);
-    let found = coerce("_env_present", present.ty, expr.ty, shapes);
+    let found = shapes.convert("_env_present", present.ty, expr.ty);
     write!(rust, "; {found} }}, None => {missing} }} }}").unwrap();
 }

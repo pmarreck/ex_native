@@ -1,6 +1,5 @@
 use super::{
-    Representation, Shape, Type, coerce, down_message_value, exit_message, process_monitor,
-    references, type_name, typed_operand,
+    Representation, Shape, Type, down_message_value, exit_message, process_monitor, references,
 };
 use crate::analysis::ActorSpawnSettings;
 
@@ -36,7 +35,7 @@ pub(super) fn options(settings: &ActorSpawnSettings, rep: Representation<'_>) ->
             }
         },
     );
-    let tag_type = type_name(tag, rep);
+    let tag_type = rep.rust_type(tag);
     format!(
         "{{ let settings: (bool, Option<(Option<actor_runtime::MonitorAliasMode>, bool, {tag_type})>) = {parsed};
             settings }}"
@@ -48,7 +47,7 @@ fn option(value: &str, ty: Type, tag: Type, position: usize, rep: Representation
     let unsupported = r#"return Err(RuntimeError::UnsupportedActorOption("spawn option requires unsupported scheduler or heap settings"))"#;
     references::variants(value, ty, "_style_variant", rep.shapes, |value, ty| {
         if ty.is_atom() {
-            let default = coerce("\"DOWN\"", Type::ATOM, tag, rep.shapes);
+            let default = rep.shapes.convert("\"DOWN\"", Type::ATOM, tag);
             return format!(
                 "match *{value} {{
                 \"link\" => settings.0 = true,
@@ -60,7 +59,7 @@ fn option(value: &str, ty: Type, tag: Type, position: usize, rep: Representation
         if let Some(Shape::Tuple(fields)) = rep.shapes.get(ty)
             && let [key, argument] = fields.as_slice()
         {
-            let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
+            let key = rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
             let monitor = process_monitor::options_in(
                 &format!("{value}.1.clone()"),
                 *argument,
@@ -68,7 +67,7 @@ fn option(value: &str, ty: Type, tag: Type, position: usize, rep: Representation
                 process_monitor::OptionContext::Spawn(position),
                 rep,
             );
-            let atom = typed_operand(&format!("{value}.1.clone()"), *argument, Type::ATOM, rep);
+            let atom = rep.project_operand(&format!("{value}.1.clone()"), *argument, Type::ATOM);
             return format!("match {key} {{
                 Some(\"monitor\") => settings.1 = Some({monitor}),
                 Some(\"priority\") => match {atom} {{
@@ -97,13 +96,12 @@ pub(super) fn finish(
         settings.down,
         rep,
     );
-    let pid = || coerce("_child", settings.pid, result, rep.shapes);
+    let pid = || rep.shapes.convert("_child", settings.pid, result);
     let monitor = || {
-        coerce(
+        rep.shapes.convert(
             "crate::ExnShared::new((_child, _reference))",
             settings.monitored,
             result,
-            rep.shapes,
         )
     };
     let value = match settings.monitor {

@@ -1,5 +1,5 @@
 //! Render caught source frames independently of process supervision.
-use super::{ActorFailures, Representation, Type, coerce, type_name};
+use super::{ActorFailures, Representation, Type};
 use std::fmt::Write as _;
 pub(super) fn emit(
     rust: &mut String,
@@ -7,7 +7,7 @@ pub(super) fn emit(
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
-    let stack = type_name(failures.stack, representation);
+    let stack = representation.rust_type(failures.stack);
     let integer = |text: &str| {
         if representation.bigint {
             format!("Integer::Small({text})")
@@ -16,34 +16,26 @@ pub(super) fn emit(
         }
     };
     let point = integer("i64::from(point as u32)");
-    let line = coerce(
+    let line = shapes.convert(
         &integer("origin.line"),
         Type::Integer,
         failures.location_value,
-        shapes,
     );
-    let arity = coerce(
+    let arity = shapes.convert(
         &integer("origin.arity"),
         Type::Integer,
         failures.frame_argument,
-        shapes,
     );
-    let file = coerce("file", failures.file, failures.location_value, shapes);
-    let error_info = coerce(
-        "error_info",
-        failures.error_info,
-        failures.location_value,
-        shapes,
-    );
+    let file = shapes.convert("file", failures.file, failures.location_value);
+    let error_info = shapes.convert("error_info", failures.error_info, failures.location_value);
     let builtin_frame = failures
         .arithmetic
         .as_ref()
         .map_or_else(String::new, |layout| {
-            let operands = coerce(
+            let operands = shapes.convert(
                 "List::from_array(operands.0.clone())",
                 layout.operands,
                 failures.frame_argument,
-                shapes,
             );
             format!(
                 r#"
@@ -64,7 +56,7 @@ pub(super) fn emit(
                 .match_exception_terms
                 .binary_search(ty)
                 .expect("actor BIF arguments retained");
-            let arguments = coerce("(*arguments).clone()", *ty, failures.frame_argument, shapes);
+            let arguments = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
             write!(
                 cases,
                 "MatchExceptionTerm::V{member}(arguments) => {arguments}, "
@@ -89,7 +81,7 @@ pub(super) fn emit(
             for ty in &layout.arguments {
                 let member = representation.match_exception_terms.binary_search(ty)
                     .expect("actor function arguments retained");
-                let argument = coerce("(*arguments).clone()", *ty, failures.frame_argument, shapes);
+                let argument = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
                 write!(cases, "MatchExceptionTerm::V{member}(arguments) => {argument}, ").unwrap();
             }
             format!(
@@ -106,7 +98,7 @@ pub(super) fn emit(
                 .match_exception_terms
                 .binary_search(ty)
                 .expect("source error arguments retained");
-            let arguments = coerce("(*arguments).clone()", *ty, failures.frame_argument, shapes);
+            let arguments = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
             write!(
                 cases,
                 "Some(MatchExceptionTerm::V{member}(arguments)) => {arguments}, "

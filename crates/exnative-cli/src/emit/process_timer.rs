@@ -1,5 +1,5 @@
 use super::references;
-use super::{Representation, Shape, Type, coerce, typed_operand};
+use super::{Representation, Shape, Type};
 use crate::analysis::{TimerCall, TimerOperation};
 use std::fmt::Write;
 
@@ -88,13 +88,13 @@ fn query_reference(
         unreachable!("timer replies have tuple layouts");
     };
     let tag = if cancel { "cancel_timer" } else { "read_timer" };
-    let reference = coerce("reference", ty, fields[1], rep.shapes);
+    let reference = rep.shapes.convert("reference", ty, fields[1]);
     let payload = actor_message(
         &format!("crate::ExnShared::new(({tag:?}, {reference}, {status}))"),
         message,
         rep,
     );
-    let ok = coerce("\"ok\"", Type::ATOM, call.result, rep.shapes);
+    let ok = rep.shapes.convert("\"ok\"", Type::ATOM, call.result);
     let request = if actor_reference {
         format!(
             "_actor.request_process_timer({value}, {cancel}, info.then_some(|reference, remaining| {payload}));"
@@ -116,12 +116,9 @@ fn query_reference(
 }
 
 fn actor_message(value: &str, ty: Type, rep: Representation<'_>) -> String {
-    let value = coerce(
-        value,
-        ty,
-        rep.actor_message.expect("timer message"),
-        rep.shapes,
-    );
+    let value = rep
+        .shapes
+        .convert(value, ty, rep.actor_message.expect("timer message"));
     format!("ActorMessage({value})")
 }
 
@@ -131,8 +128,8 @@ fn query_result(value: &str, result: Type, rep: Representation<'_>) -> String {
     } else {
         "ms as i64"
     };
-    let pending = coerce(integer, Type::Integer, result, rep.shapes);
-    let missing = coerce("\"false\"", Type::ATOM, result, rep.shapes);
+    let pending = rep.shapes.convert(integer, Type::Integer, result);
+    let missing = rep.shapes.convert("\"false\"", Type::ATOM, result);
     format!("match {value} {{ Some(ms) => {pending}, None => {missing} }}")
 }
 
@@ -197,8 +194,9 @@ fn parse_options(
                     let [key, flag] = fields.as_slice() else {
                         return invalid;
                     };
-                    let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
-                    let flag = typed_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM, rep);
+                    let key = rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
+                    let flag =
+                        rep.project_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM);
                     let choices = match operation {
                         TimerOperation::Create { .. } => r#"Some("abs") => settings.0 = enabled,"#,
                         TimerOperation::Query { cancel: false, .. } => {

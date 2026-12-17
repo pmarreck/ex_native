@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, builtin_function_clause, coerce, typed_operand};
+use super::{Representation, Shape, Type, builtin_function_clause};
 use crate::analysis::{HomeDirectory, SystemInfoCall, SystemInfoItem, WorkingDirectory};
 use std::fmt::Write;
 
@@ -50,13 +50,13 @@ pub(super) fn information(call: &SystemInfoCall, result: Type, rep: Representati
                 )
             }
         };
-        coerce(&text, ty, result, rep.shapes)
+        rep.shapes.convert(&text, ty, result)
     };
     let Some(item) = &call.item else {
         let (field, ty) = call.values[0];
         return value(field, ty);
     };
-    let option = typed_operand("_system_info_item", item.ty, Type::ATOM, rep);
+    let option = rep.project_operand("_system_info_item", item.ty, Type::ATOM);
     let mut arms = String::new();
     for &(field, ty) in &call.values {
         write!(arms, "Some({:?}) => {}, ", field.key(), value(field, ty)).unwrap();
@@ -89,19 +89,19 @@ pub(super) fn home_directory(
             let characters = format!("List::from_values(os_environment_characters(bytes).into_iter().map(|point| {point}))");
             (
                 format!("crate::ExnShared::new((\"ok\", List::from_array([List::from_array([{characters}])])))"),
-                coerce("\"error\"", Type::ATOM, result, rep.shapes),
+                rep.shapes.convert("\"error\"", Type::ATOM, result),
             )
         }
         HomeDirectory::Optional => (
             "Binary::Literal(bytes)".into(),
-            coerce("\"nil\"", Type::ATOM, result, rep.shapes),
+            rep.shapes.convert("\"nil\"", Type::ATOM, result),
         ),
         HomeDirectory::Required => (
             "Binary::Literal(bytes)".into(),
             r#"return Err(RuntimeError::Raised(b"could not find the user home, please set the HOME environment variable".to_vec()))"#.into(),
         ),
     };
-    let present = coerce(&present, found, result, rep.shapes);
+    let present = rep.shapes.convert(&present, found, result);
     format!("match startup_home_directory() {{ Some(bytes) => {present}, None => {absent} }}")
 }
 
@@ -135,11 +135,10 @@ pub(super) fn working_directory(
         let path = format!(
             "List::from_values(path.chars().map(|character| {point}).collect::<Vec<_>>().into_iter())"
         );
-        let undecodable = coerce(
+        let undecodable = rep.shapes.convert(
             r#"crate::ExnShared::new(("ok", crate::ExnShared::new(("error", "warning"))))"#,
             warning,
             result,
-            rep.shapes,
         );
         (path, undecodable)
     } else {
@@ -149,17 +148,15 @@ pub(super) fn working_directory(
             format!("return Err({error})"),
         )
     };
-    let success = coerce(
+    let success = rep.shapes.convert(
         &format!("crate::ExnShared::new((\"ok\", {path}))"),
         call.ok,
         result,
-        rep.shapes,
     );
-    let failure = coerce(
+    let failure = rep.shapes.convert(
         r#"crate::ExnShared::new(("error", reason))"#,
         call.error,
         result,
-        rep.shapes,
     );
     format!(
         "match working_directory() {{ Ok(Some(path)) => {success}, Ok(None) => {undecodable}, Err(reason) => {failure} }}"

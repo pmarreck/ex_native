@@ -1,4 +1,4 @@
-use super::{Representation, Type, coerce, references};
+use super::{Representation, Type, references};
 use crate::analysis::WildcardCall;
 
 pub(super) fn result(call: &WildcardCall, result: Type, rep: Representation<'_>) -> String {
@@ -25,29 +25,19 @@ pub(super) fn result(call: &WildcardCall, result: Type, rep: Representation<'_>)
     let name = format!(
         "List::from_values(name.chars().map(|value| {{ let point = u32::from(value); {int} }}).collect::<Vec<_>>().into_iter())"
     );
-    let names = coerce(
-        &format!(
+    let names = rep.shapes.convert(&format!(
             r#"crate::ExnShared::new(("ok", List::from_values(names.into_iter().map(|name| {name}))))"#
-        ),
-        call.names,
-        result,
-        rep.shapes,
-    );
-    let codepoint = coerce(int, Type::Integer, call.token, rep.shapes);
-    let atom_token = coerce("name", Type::ATOM, call.token, rep.shapes);
+        ), call.names, result);
+    let codepoint = rep.shapes.convert(int, Type::Integer, call.token);
+    let atom_token = rep.shapes.convert("name", Type::ATOM, call.token);
     let tokens = format!(
         "List::from_values(tokens.into_iter().map(|token| match token {{
             WildcardDiagnosticToken::Point(point) => {codepoint},
             WildcardDiagnosticToken::Atom(name) => {atom_token},
         }}))"
     );
-    let nested = coerce(
-        r#"crate::ExnShared::new(("nested", _tokens(prefix), List::from_values(arms.into_iter().map(_tokens))))"#,
-        call.pattern_error,
-        result,
-        rep.shapes,
-    );
-    let status = |atom| coerce(atom, Type::ATOM, result, rep.shapes);
+    let nested = rep.shapes.convert(r#"crate::ExnShared::new(("nested", _tokens(prefix), List::from_values(arms.into_iter().map(_tokens))))"#, call.pattern_error, result);
+    let status = |atom| rep.shapes.convert(atom, Type::ATOM, result);
     let empty = status(r#""empty_pattern""#);
     let delimiter = status(r#""missing_delimiter""#);
     let bad_pattern = status(r#""invalid_pattern""#);

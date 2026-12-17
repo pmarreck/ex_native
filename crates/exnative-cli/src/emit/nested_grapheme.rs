@@ -1,6 +1,4 @@
-use super::{
-    Representation, Type, builtin_function_clause, case, coerce, recursive_list, references,
-};
+use super::{Representation, Type, builtin_function_clause, case, recursive_list, references};
 use crate::analysis::{GraphemeLengthCall, NestedGraphemeCall};
 
 mod deep;
@@ -34,7 +32,7 @@ pub(super) fn scalar_projections(leaf: Type, rep: Representation<'_>) -> (String
     (
         classifier,
         decoder,
-        coerce("value", Type::Binary, leaf, shapes),
+        shapes.convert("value", Type::Binary, leaf),
     )
 }
 
@@ -54,7 +52,9 @@ fn invocation(
 ) -> (String, String) {
     let (classifier, decoder, binary) = scalar_projections(leaf, rep);
     let point = point_value(rep);
-    let integer = coerce("point_value(point)", Type::Integer, leaf, rep.shapes);
+    let integer = rep
+        .shapes
+        .convert("point_value(point)", Type::Integer, leaf);
     (
         format!("let point_value = |point: u32| {point}; let integer = |point: u32| {integer};"),
         format!(
@@ -70,32 +70,20 @@ pub(super) fn outcome(call: &NestedGraphemeCall, result: Type, rep: Representati
     let shapes = rep.shapes;
     let input = recursive_list("&_input", call.value.ty, call.leaf, false, shapes);
     let (setup, scan) = invocation("nested_grapheme", &input, call.leaf, rep);
-    let empty = coerce("List::from_array([])", call.proper, result, shapes);
-    let proper = coerce(
-        "rest.prepend(std::iter::once(head))",
-        call.proper,
-        result,
-        shapes,
-    );
-    let improper = coerce(
+    let empty = shapes.convert("List::from_array([])", call.proper, result);
+    let proper = shapes.convert("rest.prepend(std::iter::once(head))", call.proper, result);
+    let improper = shapes.convert(
         "crate::ExnShared::new((heads.prepend(std::iter::once(cluster())), tail))",
         call.improper,
         result,
-        shapes,
     );
-    let scalar = coerce(
-        "point_value(points[0])",
-        Type::Integer,
-        call.cluster,
-        shapes,
-    );
-    let charlist = coerce(
+    let scalar = shapes.convert("point_value(points[0])", Type::Integer, call.cluster);
+    let charlist = shapes.convert(
         "List::from_values(points.iter().copied().map(point_value))",
         call.charlist,
         call.cluster,
-        shapes,
     );
-    let dotted_point = coerce("point.clone()", Type::Integer, call.cluster, shapes);
+    let dotted_point = shapes.convert("point.clone()", Type::Integer, call.cluster);
     let dotted_head = references::variants("leaf", call.leaf, "_value", shapes, |value, ty| {
         if ty.is_integer() {
             format!("{{ let point = {value}; {dotted_point} }}")
@@ -104,17 +92,15 @@ pub(super) fn outcome(call: &NestedGraphemeCall, result: Type, rep: Representati
             "unreachable!(\"dotted chardata prefix contains only decoded integers\")".into()
         }
     });
-    let invalid_binary = coerce(
+    let invalid_binary = shapes.convert(
         r#"crate::ExnShared::new(("error", rest))"#,
         call.binary_error,
         result,
-        shapes,
     );
-    let invalid_list = coerce(
+    let invalid_list = shapes.convert(
         r#"crate::ExnShared::new(("error", rest))"#,
         call.list_error,
         result,
-        shapes,
     );
     let single = builtin_function_clause(":unicode_util.cp/1");
     let multiple = builtin_function_clause(":unicode_util.cpl/2");
@@ -203,7 +189,7 @@ fn bad_argument_remainder(
     let inspected = case::value_text("&rest", source, rep);
     let reason = match rep.match_exception_terms.binary_search(&call.error) {
         Ok(member) => {
-            let remainder = coerce("rest", source, call.remainder, rep.shapes);
+            let remainder = rep.shapes.convert("rest", source, call.remainder);
             format!(
                 r#"Some(Box::new(MatchExceptionTerm::V{member}(crate::ExnShared::new(("badarg", {remainder})))))"#
             )

@@ -1915,9 +1915,9 @@ comprehensions	backstop	120	-	ten times the longest command, 3 s: exn check m6/c
 deadline	instructions	19907265882	19907265814	bash -c (for piece in 1 2 3 4 5 6; do for ((n = 0; n < 2...(96 bytes)
 deadline	instructions	19887811025	19887811811	bash -c for piece in 1 2 3 4 5 6; do for ((n = 0; n < 20...(86 bytes)
 deadline	backstop	120	-	ten times the longest command, 9 s: bash -c (for piece in 1 2 3 4 5 6; do for ((n = 0; n < 2...(96 bytes)
-erlang-native	instructions	21090347	25991307	env -i PATH=/unavailable exnative-application-0.0.0
-erlang-native	instructions	5772540003	5777926497	mix compile
-erlang-native	instructions	2461547689	2462028127	mix run --no-start --no-compile -e NativeOracle.main()
+erlang-native	instructions	31534026	41519762	env -i PATH=/unavailable exnative-application-0.0.0
+erlang-native	instructions	5845679905	5845703628	mix compile
+erlang-native	instructions	2523789527	2524470927	mix run --no-start --no-compile -e NativeOracle.main()
 erlang-native	backstop	120	-	ten times the longest command, 1 s: mix compile
 erlang-translation	instructions	1360042709	-	erlc +debug_info -o ebin erlang/translation_basics.erl erlang/translation_effects.erl
 erlang-translation	instructions	22827094500	-	elixir erlang/oracle.exs frontend ebin

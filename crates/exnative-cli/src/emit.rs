@@ -22,6 +22,7 @@ mod frame_file;
 mod gen_server;
 mod inspect;
 mod iodata;
+mod layout;
 mod list_myers;
 mod local_nodes;
 mod map_keys;
@@ -1288,7 +1289,7 @@ pub fn package(
         }
         emit_match_exception_terms(&mut rust, representation);
         let ty = program.transfer_type;
-        let type_text = type_name(ty, representation);
+        let type_text = representation.rust_type(ty);
         let text = case::value_text("&self.0", ty, representation);
         let status = exit_status("&self.0", ty, representation);
         writeln!(rust, "\nstruct TransferReason({type_text});\nimpl TransferReason {{\n    fn exit_status(&self) -> Option<Result<u8, String>> {{ {status} }}\n}}\nimpl std::fmt::Debug for TransferReason {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
@@ -1497,7 +1498,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             .iter()
             .map(|(version, ty)| {
                 let mutable = if looping { "mut " } else { "" };
-                format!("{mutable}v{version}: {}", type_name(*ty, representation))
+                format!("{mutable}v{version}: {}", representation.rust_type(*ty))
             })
             .chain(
                 representation
@@ -1512,7 +1513,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         } else {
             ""
         };
-        let body_type = type_name(function.body.ty, representation);
+        let body_type = representation.rust_type(function.body.ty);
         let result = if runtime_errors {
             format!("Result<{body_type}, RuntimeError>")
         } else {
@@ -1628,7 +1629,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         if capabilities.contains_key("ets") {
             let row = program
                 .ets_row
-                .map_or_else(|| "()".into(), |ty| type_name(ty, representation));
+                .map_or_else(|| "()".into(), |ty| representation.rust_type(ty));
             writeln!(rust, "type EtsValue = {row};").unwrap();
         }
         rust.push_str("\nmod actor_runtime {\n");
@@ -1707,7 +1708,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         let run = if representation.actor_context {
             let layout = representation
                 .actor_message
-                .map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
+                .map_or(Cow::Borrowed("()"), |ty| representation.rust_type(ty));
             writeln!(rust, "#[derive(Clone)]\nstruct ActorMessage({layout});").unwrap();
             emit_actor_exit_reason(&mut rust, representation);
             let reason = actor_exit_reason("error", representation);
@@ -1892,7 +1893,7 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
     let float_multiply = !representation.native_float_multiply.is_empty();
     let blame = !representation.arithmetic_blame.is_empty();
     if operands {
-        let ty = type_name(Type::Integer, representation);
+        let ty = representation.rust_type(Type::Integer);
         writeln!(rust, "struct ArithmeticOperands([{ty}; 2]);").unwrap();
         rust.push_str(include_str!("runtime/int_operands.rs"));
     }
@@ -2159,21 +2160,6 @@ fn runtime_package(
     (manifest, lock)
 }
 
-fn type_name(ty: Type, representation: Representation<'_>) -> Cow<'static, str> {
-    match ty {
-        Type::Binary if representation.owned_binary => "Binary",
-        Type::Binary => "&'static [u8]",
-        Type::Bitstring => "Bitstring",
-        Type::BinaryList => "BinaryList",
-        Type::Atom(_) => "&'static str",
-        Type::Integer if representation.integer_runtime => "Integer",
-        Type::Integer => "i64",
-        Type::Float => "Float",
-        Type::Shape(id) => return format!("Shape{id}").into(),
-    }
-    .into()
-}
-
 fn has_float(expr: &TypedExpr) -> bool {
     expr.ty.is_float() || expr.children().any(has_float)
 }
@@ -2289,7 +2275,7 @@ fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Repre
         .recursive_source_stack_body(Type::Shape(id))
     {
         let text = case::value_text("value", body, representation);
-        writeln!(rust, "type Shape{id} = {};\nfn inspect_recursive_source_stack(value: &Shape{id}) -> String {{ {text} }}\n", type_name(body, representation)).unwrap();
+        writeln!(rust, "type Shape{id} = {};\nfn inspect_recursive_source_stack(value: &Shape{id}) -> String {{ {text} }}\n", representation.rust_type(body)).unwrap();
         return;
     }
     if let Some(body) = representation
@@ -2300,13 +2286,13 @@ fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Repre
         writeln!(
             rust,
             "type Shape{id} = {};\nfn inspect_recursive_exit(value: &Shape{id}) -> String {{ {text} }}\n",
-            type_name(body, representation)
+            representation.rust_type(body)
         )
         .unwrap();
         return;
     }
     if let Some(map) = representation.shapes.recursive_map_body(Type::Shape(id)) {
-        let map = type_name(map, representation);
+        let map = representation.rust_type(map);
         writeln!(
             rust,
             r#"#[derive(Clone)]
@@ -2330,8 +2316,8 @@ impl std::ops::Deref for Shape{id} {{
                 (Cow::Borrowed("()"), Cow::Borrowed("()")),
                 |(key, value)| {
                     (
-                        type_name(key, representation),
-                        type_name(value, representation),
+                        representation.rust_type(key),
+                        representation.rust_type(value),
                     )
                 },
             );
@@ -2349,7 +2335,7 @@ impl std::ops::Deref for Shape{id} {{
             };
             writeln!(rust, "#[derive({traits})]\nenum Shape{id} {{").unwrap();
             for (index, ty) in types.iter().enumerate() {
-                writeln!(rust, "    V{index}({}),", type_name(*ty, representation)).unwrap();
+                writeln!(rust, "    V{index}({}),", representation.rust_type(*ty)).unwrap();
             }
             rust.push_str("}\n\n");
             if types.iter().all(|ty| ty.is_bit_sequence()) {
@@ -2397,8 +2383,8 @@ impl std::ops::Deref for Shape{id} {{
             emit_product(rust, representation, id, [*head, *tail].into_iter());
         }
         Shape::ImproperList { item, terminal } => {
-            let item = type_name(*item, representation);
-            let terminal = type_name(*terminal, representation);
+            let item = representation.rust_type(*item);
+            let terminal = representation.rust_type(*terminal);
             writeln!(
                 rust,
                 "type Shape{id} = crate::ExnShared<(List<{item}>, {terminal})>;\n"
@@ -2412,7 +2398,7 @@ impl std::ops::Deref for Shape{id} {{
         Shape::Closure { captures, .. } => match captures.as_slice() {
             [] => writeln!(rust, "type Shape{id} = ();\n").unwrap(),
             [capture] if inline_closure(captures, representation.shapes) => {
-                let capture = type_name(*capture, representation);
+                let capture = representation.rust_type(*capture);
                 writeln!(rust, "type Shape{id} = ({capture},);\n").unwrap();
             }
             _ => emit_product(rust, representation, id, captures.iter().copied()),
@@ -2440,8 +2426,8 @@ impl std::ops::Deref for Shape{id} {{
             writeln!(
                 rust,
                 "type Shape{id} = crate::ExnShared<({}, {})>;\n",
-                type_name(*initial, representation),
-                type_name(*next, representation)
+                representation.rust_type(*initial),
+                representation.rust_type(*next)
             )
             .unwrap();
         }
@@ -2449,22 +2435,22 @@ impl std::ops::Deref for Shape{id} {{
             writeln!(
                 rust,
                 "type Shape{id} = crate::ExnShared<({}, {}, {})>;\n",
-                type_name(*start, representation),
-                type_name(*next, representation),
-                type_name(*after, representation)
+                representation.rust_type(*start),
+                representation.rust_type(*next),
+                representation.rust_type(*after)
             )
             .unwrap();
         }
         Shape::List(element) => {
-            let element = element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
+            let element = element.map_or(Cow::Borrowed("()"), |ty| representation.rust_type(ty));
             writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
         }
         Shape::RecursiveList(leaf) => {
-            let leaf = type_name(*leaf, representation);
+            let leaf = representation.rust_type(*leaf);
             writeln!(rust, "type Shape{id} = List<RecursiveItem<{leaf}>>;\n").unwrap();
         }
         Shape::ListPrefix { element, .. } => {
-            let element = type_name(*element, representation);
+            let element = representation.rust_type(*element);
             writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
         }
     }
@@ -2488,7 +2474,7 @@ fn emit_product(
 ) {
     write!(rust, "type Shape{id} = crate::ExnShared<(").unwrap();
     for ty in fields {
-        write!(rust, "{}, ", type_name(ty, representation)).unwrap();
+        write!(rust, "{}, ", representation.rust_type(ty)).unwrap();
     }
     rust.push_str(")>;\n\n");
 }
@@ -2516,91 +2502,14 @@ fn call_argument<'a>(
         Some(parameter) if parameter != arg.ty => {
             let mut value = String::new();
             expression(arg, indices, &mut value, line, mappings, representation);
-            rust.push_str(&widened_argument(
-                &value,
-                arg.ty,
-                parameter,
-                representation.shapes,
-            ));
+            rust.push_str(
+                &representation
+                    .shapes
+                    .widen_argument(&value, arg.ty, parameter),
+            );
         }
         _ => expression(arg, indices, rust, line, mappings, representation),
     }
-}
-
-fn widened_argument(value: &str, source: Type, target: Type, shapes: &Shapes) -> String {
-    if source == target {
-        return value.into();
-    }
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
-        let mut arms = String::new();
-        for (index, member) in members.iter().enumerate() {
-            let converted = widened_argument("_member", *member, target, shapes);
-            write!(arms, "Shape{id}::V{index}(_member) => {converted}, ").unwrap();
-        }
-        return format!("match {value} {{ {arms} }}");
-    }
-    if let (Some(Shape::ImproperCons { .. }), Some(Shape::ImproperList { item, terminal })) =
-        (shapes.get(source), shapes.get(target))
-    {
-        let (heads, tail) = shapes.cons_prefix(source);
-        assert_eq!(
-            tail, *terminal,
-            "a widened improper list keeps its terminal"
-        );
-        let mut code = format!(
-            "{{ let _cons0 = {value}; let mut _items = Vec::with_capacity({}); ",
-            heads.len()
-        );
-        for (index, head) in heads.iter().enumerate() {
-            let pushed = coerce(&format!("_cons{index}.0.clone()"), *head, *item, shapes);
-            write!(
-                code,
-                "_items.push({pushed}); let _cons{} = _cons{index}.1.clone(); ",
-                index + 1
-            )
-            .unwrap();
-        }
-        write!(
-            code,
-            "crate::ExnShared::new((List::from_values(_items.into_iter()), _cons{})) }}",
-            heads.len()
-        )
-        .unwrap();
-        return code;
-    }
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (target, shapes.get(target))
-        && !members.contains(&source)
-        && let Some(index) = members
-            .iter()
-            .position(|member| matches!(shapes.get(*member), Some(Shape::ImproperList { .. })))
-    {
-        let converted = widened_argument(value, source, members[index], shapes);
-        return format!("Shape{id}::V{index}({converted})");
-    }
-    coerce(value, source, target, shapes)
-}
-
-fn coerce(value: &str, source: Type, destination: Type, shapes: &Shapes) -> String {
-    if source == destination {
-        return value.into();
-    }
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
-        let mut arms = String::new();
-        for (index, ty) in members.iter().enumerate() {
-            let selected = coerce("member", *ty, destination, shapes);
-            write!(arms, "Shape{id}::V{index}(member) => {selected}, ").unwrap();
-        }
-        return format!("match {value} {{ {arms} }}");
-    }
-    let (Type::Shape(id), Some(Shape::Union(members))) = (destination, shapes.get(destination))
-    else {
-        unreachable!("analysis selected a destination that cannot hold the source type");
-    };
-    let index = members
-        .iter()
-        .position(|ty| *ty == source)
-        .expect("union contains the source type");
-    format!("Shape{id}::V{index}({value})")
 }
 
 fn map_has_key(
@@ -2645,7 +2554,7 @@ fn map_has_key(
                 .map(|name| format!("{name:?}"))
                 .collect::<Vec<_>>()
                 .join(" | ");
-            let atom = typed_operand("&_key", key, Type::ATOM, representation);
+            let atom = representation.project_operand("&_key", key, Type::ATOM);
             format!(r#"if matches!({atom}, Some(&({names}))) {{ "true" }} else {{ "false" }}"#)
         }
         _ => format!("return Err({})", raise(map, ty)),
@@ -2683,12 +2592,9 @@ fn match_term_error(
     representation: Representation<'_>,
 ) -> String {
     if let Ok(member) = representation.match_exception_terms.binary_search(&term) {
-        let value = coerce(
-            &format!("(*({value})).clone()"),
-            ty,
-            term,
-            representation.shapes,
-        );
+        let value = representation
+            .shapes
+            .convert(&format!("(*({value})).clone()"), ty, term);
         let class = exception.class();
         let description = exception.description();
         format!(
@@ -2744,7 +2650,7 @@ fn dot_field_read(
             .map_or_else(
                 |_| "None".to_owned(),
                 |index| {
-                    let value = coerce("_product", member, failure.map, representation.shapes);
+                    let value = representation.shapes.convert("_product", member, failure.map);
                     format!("Some(Box::new(MatchExceptionTerm::V{index}(crate::ExnShared::new((_key, {value})))))")
                 },
             );
@@ -2839,7 +2745,7 @@ fn list_iteration(rust: &mut String, source: Type, domain: &ListDomain, shapes: 
                 write!(rust, "let _list_{index} = if let Shape{id}::V{index}(list) = &_source {{ Some(list.iter()) }} else {{ None }}; ").unwrap();
                 let mut iterator = format!("_list_{index}.into_iter().flatten().cloned()");
                 if member != *element {
-                    let item = coerce("item", member, *element, shapes);
+                    let item = shapes.convert("item", member, *element);
                     write!(iterator, ".map(|item| {item})").unwrap();
                 }
                 candidates.push(iterator);
@@ -2884,7 +2790,7 @@ fn mixed_iteration(
                 Type::Integer,
             ),
         };
-        let value = coerce("item", item, element, representation.shapes);
+        let value = representation.shapes.convert("item", item, element);
         write!(rust, "let _items_{index} = if let Shape{id}::V{index}(value) = &_source {{ Some({iterator}.map(|item| {value})) }} else {{ None }}; ").unwrap();
         chains.push(format!("_items_{index}.into_iter().flatten()"));
     }
@@ -2917,7 +2823,7 @@ fn collect_list_items(
         return;
     }
     if flatten && let Some(Shape::RecursiveList(leaf)) = shapes.get(source) {
-        let item = coerce("_leaf.clone()", *leaf, element, shapes);
+        let item = shapes.convert("_leaf.clone()", *leaf, element);
         write!(
             rust,
             "flatten_recursive_list({value}, |_leaf| _items.push({item})); "
@@ -2931,14 +2837,14 @@ fn collect_list_items(
             if flatten {
                 collect_list_items(rust, "_item", item, element, true, shapes);
             } else {
-                let item = coerce("(*_item).clone()", item, element, shapes);
+                let item = shapes.convert("(*_item).clone()", item, element);
                 write!(rust, "_items.push({item}); ").unwrap();
             }
             rust.push_str("} ");
         }
         Some(None) => {}
         None => {
-            let item = coerce(&format!("(*({value})).clone()"), source, element, shapes);
+            let item = shapes.convert(&format!("(*({value})).clone()"), source, element);
             write!(rust, "_items.push({item}); ").unwrap();
         }
     }
@@ -2958,7 +2864,7 @@ fn recursive_list(value: &str, source: Type, leaf: Type, item: bool, shapes: &Sh
         if *existing == leaf {
             format!("({value}).clone()")
         } else {
-            let convert = coerce("_leaf.clone()", *existing, leaf, shapes);
+            let convert = shapes.convert("_leaf.clone()", *existing, leaf);
             format!("map_recursive_list({value}, &|_leaf| {convert})")
         }
     } else {
@@ -2972,7 +2878,7 @@ fn recursive_list(value: &str, source: Type, leaf: Type, item: bool, shapes: &Sh
             Some(None) => "List::from_array([])".into(),
             None => {
                 assert!(item, "analysis requires a list at the root");
-                let converted = coerce(&format!("({value}).clone()"), source, leaf, shapes);
+                let converted = shapes.convert(&format!("({value}).clone()"), source, leaf);
                 return format!("RecursiveItem::Leaf({converted})");
             }
         }
@@ -3004,7 +2910,7 @@ fn list_prepend(value: &str, source: Type, target: Type, shapes: &Shapes) -> Str
     if element == layout && !source.is_binary_list() && !target.is_binary_list() {
         return format!("{value}.prepend(items.into_iter())");
     }
-    let item = coerce("item", element, layout, shapes);
+    let item = shapes.convert("item", element, layout);
     format!(
         "{{ let _values = items.into_iter().chain({value}.iter().cloned().map(|item| {item})).collect::<Vec<_>>(); List::from_values(_values.into_iter()) }}"
     )
@@ -3032,15 +2938,14 @@ fn list_access(
             ListAccess::Head => (0, *head),
             ListAccess::Tail => (1, *tail),
         };
-        return coerce(&format!("{value}.{index}.clone()"), ty, result, shapes);
+        return shapes.convert(&format!("{value}.{index}.clone()"), ty, result);
     }
     if let Some(Shape::ImproperList { item, terminal }) = shapes.get(source) {
         return match operation {
-            ListAccess::Head => coerce(
+            ListAccess::Head => shapes.convert(
                 &format!("{value}.0.first().expect(\"nonempty improper list\").clone()"),
                 *item,
                 result,
-                shapes,
             ),
             ListAccess::Tail => {
                 let tail = improper_remainder(value, "_rest", source, *terminal, result, shapes);
@@ -3053,8 +2958,8 @@ fn list_access(
     if let Some(Shape::RecursiveList(leaf)) = shapes.get(source) {
         return match operation {
             ListAccess::Head => {
-                let first_leaf = coerce("_leaf.clone()", *leaf, result, shapes);
-                let first_branch = coerce("_branch.clone()", source, result, shapes);
+                let first_leaf = shapes.convert("_leaf.clone()", *leaf, result);
+                let first_branch = shapes.convert("_branch.clone()", source, result);
                 format!(
                     "match {value}.first().ok_or(RuntimeError::NonemptyList)? {{
                         RecursiveItem::Leaf(_leaf) => {first_leaf},
@@ -3062,11 +2967,10 @@ fn list_access(
                     }}"
                 )
             }
-            ListAccess::Tail => coerce(
+            ListAccess::Tail => shapes.convert(
                 &format!("{value}.match_prefix::<1>(false).ok_or(RuntimeError::NonemptyList)?.1"),
                 source,
                 result,
-                shapes,
             ),
         };
     }
@@ -3083,7 +2987,7 @@ fn list_access(
             source,
         ),
     };
-    coerce(&read, ty, result, shapes)
+    shapes.convert(&read, ty, result)
 }
 
 fn improper_remainder(
@@ -3094,12 +2998,11 @@ fn improper_remainder(
     result: Type,
     shapes: &Shapes,
 ) -> String {
-    let empty = coerce(&format!("{value}.1.clone()"), terminal, result, shapes);
-    let nonempty = coerce(
+    let empty = shapes.convert(&format!("{value}.1.clone()"), terminal, result);
+    let nonempty = shapes.convert(
         &format!("crate::ExnShared::new(({rest}, {value}.1.clone()))"),
         source,
         result,
-        shapes,
     );
     format!("if {rest}.len() == 0 {{ {empty} }} else {{ {nonempty} }}")
 }
@@ -3131,7 +3034,7 @@ fn list_endpoint(
             } else {
                 format!("{value}.0.clone()")
             };
-            return coerce(&head_value, *head, result, shapes);
+            return shapes.convert(&head_value, *head, result);
         }
         let function = if empty == ListFallback::Raise {
             "List.last!/1"
@@ -3156,7 +3059,7 @@ fn list_endpoint(
                 ListEnd::First => "first()",
                 ListEnd::Last => "iter().last()",
             };
-            let item = coerce("(*item).clone()", element, result, shapes);
+            let item = shapes.convert("(*item).clone()", element, result);
             format!("match {value}.{read} {{ Some(item) => {item}, None => {fallback} }}")
         }
     }
@@ -3186,26 +3089,22 @@ fn project_with_tuple_error(
 ) -> String {
     let shapes = representation.shapes;
     match (shapes.get(value), projection) {
-        (Some(Shape::Tuple(fields)), Projection::TupleElement(index)) => coerce(
-            &format!("_product.{index}.clone()"),
-            fields[*index],
-            result,
-            shapes,
-        ),
+        (Some(Shape::Tuple(fields)), Projection::TupleElement(index)) => {
+            shapes.convert(&format!("_product.{index}.clone()"), fields[*index], result)
+        }
         (Some(Shape::Struct { module, .. }), Projection::StructField(field))
             if field == "__struct__" =>
         {
-            coerce(&format!("{module:?}"), Type::ATOM, result, shapes)
+            shapes.convert(&format!("{module:?}"), Type::ATOM, result)
         }
         (Some(Shape::Struct { fields, .. }), Projection::StructField(name)) => {
             let index = fields
                 .binary_search_by(|(field, _)| field.cmp(name))
                 .expect("field resolved by analysis");
-            coerce(
+            shapes.convert(
                 &format!("_product.{index}.clone()"),
                 fields[index].1,
                 result,
-                shapes,
             )
         }
         (Some(Shape::Union(types)), _) => {
@@ -3238,7 +3137,7 @@ fn tuple_element_at(
         Some(Shape::Tuple(fields)) => {
             let mut read = String::from("match _position { ");
             for (index, &field) in fields.iter().enumerate() {
-                let field = coerce(&format!("({value}).{index}.clone()"), field, result, shapes);
+                let field = shapes.convert(&format!("({value}).{index}.clone()"), field, result);
                 write!(read, "Some({index}) => {field}, ").unwrap();
             }
             write!(
@@ -3480,14 +3379,14 @@ fn comparison_expression<'a>(
     write!(
         rust,
         "{{ let _left: &{} = ",
-        type_name(left.ty, representation)
+        representation.rust_type(left.ty)
     )
     .unwrap();
     borrow_expression(left, indices, rust, line, mappings, representation);
     write!(
         rust,
         "; let _right: &{} = ",
-        type_name(right.ty, representation)
+        representation.rust_type(right.ty)
     )
     .unwrap();
     borrow_expression(right, indices, rust, line, mappings, representation);
@@ -3561,18 +3460,7 @@ fn integer_operand(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
 }
 
 fn integer_pattern(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
-    member_pattern(name, ty, Type::Integer, shapes)
-}
-
-fn member_pattern(name: &str, ty: Type, member: Type, shapes: &Shapes) -> Option<String> {
-    if ty == member {
-        return Some(name.into());
-    }
-    let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) else {
-        return None;
-    };
-    let index = members.iter().position(|&candidate| candidate == member)?;
-    Some(format!("Shape{id}::V{index}({name})"))
+    shapes.pattern_for(name, ty, Type::Integer)
 }
 
 fn optional_integer(name: &str, ty: Type, shapes: &Shapes) -> String {
@@ -3710,7 +3598,7 @@ fn math_argument(
 }
 
 fn emit_radix(rust: &mut String, representation: Representation<'_>, parse: bool, format: bool) {
-    let integer = type_name(Type::Integer, representation);
+    let integer = representation.rust_type(Type::Integer);
     let unpack_radix = if representation.bigint {
         "match value { Integer::Small(value) => Some(value), Integer::Big(_) => None }"
     } else {
@@ -3848,11 +3736,11 @@ fn list_values<'a>(
             write!(
                 rust,
                 "{{ let item: {} = ",
-                type_name(item.ty, representation)
+                representation.rust_type(item.ty)
             )
             .unwrap();
             expression(item, indices, rust, line, mappings, representation);
-            let value = coerce("item", item.ty, element, representation.shapes);
+            let value = representation.shapes.convert("item", item.ty, element);
             write!(rust, "; {value} }}, ").unwrap();
         }
     }
@@ -3990,7 +3878,7 @@ fn expression<'a>(
             expression(callback, indices, rust, line, mappings, representation);
             if let Some(schema) = schema {
                 let request = etf::decode(schema, representation);
-                let result = type_name(body.ty, representation);
+                let result = representation.rust_type(body.ty);
                 write!(rust, "; etf_runtime::serve(std::io::stdin().lock(), std::io::BufWriter::new(std::io::stdout().lock()), \"term\", |_wire| Ok({request}), |_etf_input, _etf_reply| -> Result<(), RuntimeError> {{ let _etf_output: {result} = ").unwrap();
                 expression(body, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
@@ -4000,10 +3888,8 @@ fn expression<'a>(
                 rust.push_str("Ok(()) })?; \"ok\" }");
                 return;
             }
-            let result = type_name(
-                payload.scalar_type().expect("scalar worker output type"),
-                representation,
-            );
+            let result =
+                representation.rust_type(payload.scalar_type().expect("scalar worker output type"));
             let (serve, handler) = match payload {
                 EtfPayload::Int64 => ("serve_int64", "|_etf_input| -> Result<i64, RuntimeError>"),
                 EtfPayload::Integer => (
@@ -4048,10 +3934,10 @@ fn expression<'a>(
             rust.push_str("{ let _device = ");
             expression(value, indices, rust, line, mappings, representation);
             let shapes = representation.shapes;
-            let standard_io = coerce(r#""standard_io""#, Type::ATOM, expr.ty, shapes);
-            let standard_error = coerce(r#""standard_error""#, Type::ATOM, expr.ty, shapes);
-            let missing = coerce(r#""undefined""#, Type::ATOM, expr.ty, shapes);
-            let endpoint = coerce("_endpoint", *pid, expr.ty, shapes);
+            let standard_io = shapes.convert(r#""standard_io""#, Type::ATOM, expr.ty);
+            let standard_error = shapes.convert(r#""standard_error""#, Type::ATOM, expr.ty);
+            let missing = shapes.convert(r#""undefined""#, Type::ATOM, expr.ty);
+            let endpoint = shapes.convert("_endpoint", *pid, expr.ty);
             let group = if representation.application_start {
                 "let _endpoint = _actor.route_application_io(_endpoint); "
             } else {
@@ -4096,8 +3982,8 @@ fn expression<'a>(
             expression(first, indices, rust, line, mappings, representation);
             rust.push_str("; let _second = ");
             expression(second, indices, rust, line, mappings, representation);
-            let first = typed_operand("_first", first.ty, *pid, representation);
-            let second = typed_operand("_second", second.ty, *pid, representation);
+            let first = representation.project_operand("_first", first.ty, *pid);
+            let second = representation.project_operand("_second", second.ty, *pid);
             let (target, leader) = if *elixir {
                 ("first", "second")
             } else {
@@ -4408,7 +4294,7 @@ fn expression<'a>(
         ExprKind::ActorUnregister(name) => {
             rust.push_str("{ let _name = ");
             expression(name, indices, rust, line, mappings, representation);
-            let name = typed_operand("_name", name.ty, Type::ATOM, representation);
+            let name = representation.project_operand("_name", name.ty, Type::ATOM);
             write!(
                 rust,
                 "; if ({name}).is_some_and(|name| _actor.unregister(name)) {{ \"true\" }} else {{ return Err(RuntimeError::ProcessArgument(\"not a pid\")); }} }}"
@@ -4425,10 +4311,10 @@ fn expression<'a>(
         ExprKind::ActorWhereis { name, pid, direct } => {
             rust.push_str("{ let _name = ");
             expression(name, indices, rust, line, mappings, representation);
-            let name = typed_operand("_name", name.ty, Type::ATOM, representation);
-            let found = coerce("_pid", *pid, expr.ty, representation.shapes);
+            let name = representation.project_operand("_name", name.ty, Type::ATOM);
+            let found = representation.shapes.convert("_pid", *pid, expr.ty);
             let missing = if *direct { "\"undefined\"" } else { "\"nil\"" };
-            let missing = coerce(missing, Type::ATOM, expr.ty, representation.shapes);
+            let missing = representation.shapes.convert(missing, Type::ATOM, expr.ty);
             write!(rust, "; let Some(name) = {name} else {{ return Err(RuntimeError::BifArgument(\"  * 1st argument: not an atom\\n\")); }}; match _actor.whereis(name) {{ Some(_pid) => {found}, None => {missing} }} }}").unwrap();
         }
         ExprKind::ProcessInfo(call) => {
@@ -4560,12 +4446,10 @@ fn expression<'a>(
             rust.push_str("; let _reason = ");
             expression(reason, indices, rust, line, mappings, representation);
             let signal = exit_message(*message, representation);
-            let reason = coerce(
-                "_reason",
-                reason.ty,
-                representation.actor_exit,
-                representation.shapes,
-            );
+            let reason =
+                representation
+                    .shapes
+                    .convert("_reason", reason.ty, representation.actor_exit);
             write!(
                 rust,
                 "; _actor.exit_signal(_recipient, ActorExitReason({reason}), {signal}).await; \"true\" }}"
@@ -4587,7 +4471,7 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _actor_callback = ");
             expression(callback, indices, rust, line, mappings, representation);
-            let result = type_name(body.ty, representation);
+            let result = representation.rust_type(body.ty);
             let spawn = if let Some(settings) = settings {
                 rust.push_str("; let _options = ");
                 expression(
@@ -4637,13 +4521,12 @@ fn expression<'a>(
             expression(pid, indices, rust, line, mappings, representation);
             rust.push_str("; let _message = ");
             expression(value, indices, rust, line, mappings, representation);
-            let message = coerce(
+            let message = representation.shapes.convert(
                 "_message.clone()",
                 value.ty,
                 representation
                     .actor_message
                     .expect("an emitted send contributes to the message layout"),
-                representation.shapes,
             );
             let (priority, result) = if let Some(options) = options {
                 rust.push_str("; let _options = ");
@@ -4694,7 +4577,7 @@ fn expression<'a>(
             for (index, clause) in clauses.iter().enumerate() {
                 write!(rust, "Case{index}(").unwrap();
                 for (_, binding) in &clause.bindings {
-                    write!(rust, "{}, ", type_name(binding.ty, representation)).unwrap();
+                    write!(rust, "{}, ", representation.rust_type(binding.ty)).unwrap();
                 }
                 rust.push_str("), ");
             }
@@ -4752,7 +4635,7 @@ fn expression<'a>(
             expression(function, indices, rust, line, mappings, representation);
             rust.push_str("; let _arity = ");
             expression(arity, indices, rust, line, mappings, representation);
-            let expected = typed_operand("_arity", arity.ty, Type::Integer, representation);
+            let expected = representation.project_operand("_arity", arity.ty, Type::Integer);
             let noninteger =
                 "errors were found at the given arguments:\n\n  * 2nd argument: not an integer";
             let negative =
@@ -4952,25 +4835,20 @@ fn expression<'a>(
             } else {
                 "i64::from(point)"
             };
-            let found = coerce(
+            let found = representation.shapes.convert(
                 &format!(
                     "crate::ExnShared::new(({point}, _text.byte_slice(width, bytes.len() - width)))"
                 ),
                 *found,
                 expr.ty,
-                representation.shapes,
             );
-            let empty = coerce(
-                "List::from_array([])",
-                *empty,
-                expr.ty,
-                representation.shapes,
-            );
-            let error = coerce(
+            let empty = representation
+                .shapes
+                .convert("List::from_array([])", *empty, expr.ty);
+            let error = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", _text))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -5008,9 +4886,9 @@ fn expression<'a>(
             expression(tag, indices, rust, line, mappings, representation);
             rust.push_str("; let _reference = ");
             expression(reference, indices, rust, line, mappings, representation);
-            let tag = typed_operand("_tag", tag.ty, Type::ATOM, representation);
+            let tag = representation.project_operand("_tag", tag.ty, Type::ATOM);
             let reference =
-                typed_operand("_reference", reference.ty, *reference_type, representation);
+                representation.project_operand("_reference", reference.ty, *reference_type);
             write!(rust,
                 "; let (Some(_tag), Some(_reference)) = ({tag}, {reference}) else {{ return Err(invalid_binary_pattern(2)); }};
                  _reference.needles(_tag)? }}").unwrap();
@@ -5043,18 +4921,12 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _text = ");
             expression(value, indices, rust, line, mappings, representation);
-            let good = coerce(
+            let good = representation.shapes.convert(
                 "Binary::from_buffer(text.into_bytes())",
                 Type::Binary,
                 expr.ty,
-                representation.shapes,
             );
-            let invalid = coerce(
-                "crate::ExnShared::new((\"error\", Binary::from_buffer(prefix.into_bytes()), _text.byte_slice(offset, _text.byte_length() - offset)))",
-                *error_tuple,
-                expr.ty,
-                representation.shapes,
-            );
+            let invalid = representation.shapes.convert("crate::ExnShared::new((\"error\", Binary::from_buffer(prefix.into_bytes()), _text.byte_slice(offset, _text.byte_length() - offset)))", *error_tuple, expr.ty);
             write!(rust,
                 "; match unicode_normalization::normalize(_text.as_bytes(), unicode_normalization::Form::{form:?}) {{
                     Ok(text) => {good},
@@ -5108,16 +4980,14 @@ fn expression<'a>(
             write!(
                 rust,
                 "{{ let _reason: {} = ",
-                type_name(value.ty, representation)
+                representation.rust_type(value.ty)
             )
             .unwrap();
             expression(value, indices, rust, line, mappings, representation);
-            let reason = coerce(
-                "_reason",
-                value.ty,
-                representation.transfer_type,
-                representation.shapes,
-            );
+            let reason =
+                representation
+                    .shapes
+                    .convert("_reason", value.ty, representation.transfer_type);
             let variant = transfer_variant(*kind);
             let error = sourced_error(
                 format!("RuntimeError::{variant}(TransferReason({reason}))"),
@@ -5197,18 +5067,12 @@ fn expression<'a>(
                 rust.push_str("_program");
             }
             if let Some(result) = result {
-                let success = coerce(
+                let success = representation.shapes.convert(
                     "crate::ExnShared::new((\"ok\", _regex))",
                     result.success,
                     expr.ty,
-                    representation.shapes,
                 );
-                let failure = coerce(
-                    "crate::ExnShared::new((\"error\", crate::ExnShared::new((_reason, _position))))",
-                    result.failure,
-                    expr.ty,
-                    representation.shapes,
-                );
+                let failure = representation.shapes.convert("crate::ExnShared::new((\"error\", crate::ExnShared::new((_reason, _position))))", result.failure, expr.ty);
                 let (point, position) = if representation.bigint {
                     (
                         "Integer::Small(i64::from(point))",
@@ -5275,8 +5139,8 @@ fn expression<'a>(
                         .copied()
                         .find(|&ty| !ty.is_atom())
                         .expect("capture result includes a collection");
-                    let none = coerce("\"nil\"", Type::ATOM, expr.ty, shapes);
-                    let some = coerce("_captures", captures_type, expr.ty, shapes);
+                    let none = shapes.convert("\"nil\"", Type::ATOM, expr.ty);
+                    let some = shapes.convert("_captures", captures_type, expr.ty);
                     let captures =
                         regex_capture_result(run, program, subject, representation.bigint);
                     write!(rust, "; match {program}.match_subject({subject}.as_bytes(), {offset})? {{ None => {none}, Some(_matched) => {{ let _found = _matched.captures(); let _captures = {captures}; {some} }} }} }}").unwrap();
@@ -5426,17 +5290,15 @@ fn expression<'a>(
                 rust.push_str("; let _options = ");
                 expression(options, indices, rust, line, mappings, representation);
             }
-            let success = coerce(
+            let success = representation.shapes.convert(
                 r#"crate::ExnShared::new(("ok", binary))"#,
                 *ok,
                 expr.ty,
-                representation.shapes,
             );
-            let failure = coerce(
+            let failure = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", reason))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -5473,13 +5335,12 @@ fn expression<'a>(
                 "standard_input::StandardInputRead::Line".to_owned()
             };
             let shapes = representation.shapes;
-            let data = coerce("Binary::from_buffer(bytes)", Type::Binary, expr.ty, shapes);
-            let eof = coerce("\"eof\"", Type::ATOM, expr.ty, shapes);
-            let failure = coerce(
+            let data = shapes.convert("Binary::from_buffer(bytes)", Type::Binary, expr.ty);
+            let eof = shapes.convert("\"eof\"", Type::ATOM, expr.ty);
+            let failure = shapes.convert(
                 r#"crate::ExnShared::new(("error", "terminated"))"#,
                 *error,
                 expr.ty,
-                shapes,
             );
             let encoding = if translation_error.is_some() {
                 "standard_input::StandardInputEncoding::Latin1"
@@ -5488,12 +5349,7 @@ fn expression<'a>(
             };
             let no_translation = translation_error.map_or_else(
                 || "unreachable!(\"Unicode input can represent every decoded character\")".into(),
-                |ty| coerce(
-                    r#"crate::ExnShared::new(("error", crate::ExnShared::new(("no_translation", "unicode", "latin1"))))"#,
-                    ty,
-                    expr.ty,
-                    shapes,
-                ),
+                |ty| shapes.convert(r#"crate::ExnShared::new(("error", crate::ExnShared::new(("no_translation", "unicode", "latin1"))))"#, ty, expr.ty),
             );
             let call = if *asynchronous {
                 format!(
@@ -5526,12 +5382,13 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _path = ");
             expression(path, indices, rust, line, mappings, representation);
-            let success = coerce(r#""ok""#, Type::ATOM, expr.ty, representation.shapes);
-            let failure = coerce(
+            let success = representation
+                .shapes
+                .convert(r#""ok""#, Type::ATOM, expr.ty);
+            let failure = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", reason))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -5565,12 +5422,13 @@ fn expression<'a>(
                     )
                 },
             );
-            let success = coerce(r#""ok""#, Type::ATOM, expr.ty, representation.shapes);
-            let failure = coerce(
+            let success = representation
+                .shapes
+                .convert(r#""ok""#, Type::ATOM, expr.ty);
+            let failure = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", reason))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -5618,17 +5476,15 @@ fn expression<'a>(
             } else {
                 "bytes"
             };
-            let success = coerce(
+            let success = representation.shapes.convert(
                 &format!(r#"crate::ExnShared::new(("ok", {count}))"#),
                 *ok,
                 expr.ty,
-                representation.shapes,
             );
-            let failure = coerce(
+            let failure = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", reason))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -5660,17 +5516,15 @@ fn expression<'a>(
                 rust.push_str("; let _options = ");
                 expression(options, indices, rust, line, mappings, representation);
             }
-            let success = coerce(
+            let success = representation.shapes.convert(
                 r#"crate::ExnShared::new(("ok", kind))"#,
                 *ok,
                 expr.ty,
-                representation.shapes,
             );
-            let failure = coerce(
+            let failure = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", reason))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -5686,17 +5540,15 @@ fn expression<'a>(
             } else {
                 "i64::from(point)"
             };
-            let success = coerce(
+            let success = representation.shapes.convert(
                 r#"crate::ExnShared::new(("ok", target))"#,
                 *ok,
                 expr.ty,
-                representation.shapes,
             );
-            let failure = coerce(
+            let failure = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", reason))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -5742,14 +5594,17 @@ fn expression<'a>(
             } else {
                 "i64::from(point)"
             };
-            let characters = coerce(
+            let characters = representation.shapes.convert(
                 &format!("List::from_values(points.into_iter().map(|point| {point}))"),
                 *charlist,
                 expr.ty,
-                representation.shapes,
             );
-            let binary = coerce("bytes", Type::Binary, expr.ty, representation.shapes);
-            let unsafe_path = coerce(r#""unsafe""#, Type::ATOM, expr.ty, representation.shapes);
+            let binary = representation
+                .shapes
+                .convert("bytes", Type::Binary, expr.ty);
+            let unsafe_path = representation
+                .shapes
+                .convert(r#""unsafe""#, Type::ATOM, expr.ty);
             write!(
                 rust,
                 "; match safe_relative_path({path}, {cwd})? {{
@@ -5769,12 +5624,13 @@ fn expression<'a>(
             expression(&paths[0], indices, rust, line, mappings, representation);
             rust.push_str("; let _new = ");
             expression(&paths[1], indices, rust, line, mappings, representation);
-            let success = coerce(r#""ok""#, Type::ATOM, expr.ty, representation.shapes);
-            let failure = coerce(
+            let success = representation
+                .shapes
+                .convert(r#""ok""#, Type::ATOM, expr.ty);
+            let failure = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", reason))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -5791,17 +5647,15 @@ fn expression<'a>(
             } else {
                 "i64::from(point)"
             };
-            let success = coerce(
+            let success = representation.shapes.convert(
                 r#"crate::ExnShared::new(("ok", names))"#,
                 *ok,
                 expr.ty,
-                representation.shapes,
             );
-            let failure = coerce(
+            let failure = representation.shapes.convert(
                 r#"crate::ExnShared::new(("error", reason))"#,
                 *error,
                 expr.ty,
-                representation.shapes,
             );
             write!(
                 rust,
@@ -6030,13 +5884,17 @@ fn expression<'a>(
             } else {
                 ("u32::try_from(*point).ok()", "|point| i64::from(point)")
             };
-            let found = coerce("_value", *value, expr.ty, representation.shapes);
+            let found = representation.shapes.convert("_value", *value, expr.ty);
             let missing = if let Some(default) = default {
                 rust.push_str("; let _default = ");
                 expression(default, indices, rust, line, mappings, representation);
-                coerce("_default", default.ty, expr.ty, representation.shapes)
+                representation
+                    .shapes
+                    .convert("_default", default.ty, expr.ty)
             } else {
-                coerce("\"false\"", Type::ATOM, expr.ty, representation.shapes)
+                representation
+                    .shapes
+                    .convert("\"false\"", Type::ATOM, expr.ty)
             };
             write!(
                 rust,
@@ -6065,8 +5923,12 @@ fn expression<'a>(
                 "None".into()
             };
             let name = system_info::charlist_points("_name", name.ty, representation);
-            let found = coerce("_value", *characters, expr.ty, representation.shapes);
-            let missing = coerce("\"false\"", Type::ATOM, expr.ty, representation.shapes);
+            let found = representation
+                .shapes
+                .convert("_value", *characters, expr.ty);
+            let missing = representation
+                .shapes
+                .convert("\"false\"", Type::ATOM, expr.ty);
             write!(
                 rust,
                 "; match os_find_executable(({name}).into_iter(), {search}, {make}) {{ Some(_value) => {found}, None => {missing} }} }}"
@@ -6085,26 +5947,25 @@ fn expression<'a>(
             let missing = if let Some(default) = default {
                 rust.push_str("; let _default = ");
                 expression(default, indices, rust, line, mappings, representation);
-                coerce("_default", default.ty, expr.ty, representation.shapes)
+                representation
+                    .shapes
+                    .convert("_default", default.ty, expr.ty)
             } else {
                 let atom = if *op == SystemEnvOp::Fetch {
                     "error"
                 } else {
                     "nil"
                 };
-                coerce(
-                    &format!("{atom:?}"),
-                    Type::ATOM,
-                    expr.ty,
-                    representation.shapes,
-                )
+                representation
+                    .shapes
+                    .convert(&format!("{atom:?}"), Type::ATOM, expr.ty)
             };
             let value = if *op == SystemEnvOp::Fetch {
                 "crate::ExnShared::new((\"ok\", _value))"
             } else {
                 "_value"
             };
-            let present = coerce(value, *found, expr.ty, representation.shapes);
+            let present = representation.shapes.convert(value, *found, expr.ty);
             write!(
                 rust,
                 "; match system_getenv(&_name)? {{ Some(_value) => {present}, None => {missing} }} }}"
@@ -6168,7 +6029,7 @@ fn expression<'a>(
                     .iter()
                     .any(|member| member.is_atom())
                 {
-                    let borrowed = typed_operand("&_value", value.ty, Type::ATOM, representation);
+                    let borrowed = representation.project_operand("&_value", value.ty, Type::ATOM);
                     format!("({borrowed}).copied()")
                 } else {
                     "None::<&str>".into()
@@ -6192,13 +6053,10 @@ fn expression<'a>(
         ExprKind::FloatParse { value, parsed } => {
             rust.push_str("{ let _source = ");
             expression(value, indices, rust, line, mappings, representation);
-            let hit = coerce(
-                "crate::ExnShared::new((_parsed, _source.byte_slice(_end, _source.byte_length() - _end)))",
-                *parsed,
-                expr.ty,
-                representation.shapes,
-            );
-            let missing = coerce("\"error\"", Type::ATOM, expr.ty, representation.shapes);
+            let hit = representation.shapes.convert("crate::ExnShared::new((_parsed, _source.byte_slice(_end, _source.byte_length() - _end)))", *parsed, expr.ty);
+            let missing = representation
+                .shapes
+                .convert("\"error\"", Type::ATOM, expr.ty);
             write!(rust, "; match parse_float(_source.as_bytes()) {{ Some((_parsed, _end)) => {hit}, None => {missing} }} }}").unwrap();
         }
         ExprKind::RoundFloat(value) => {
@@ -6232,7 +6090,7 @@ fn expression<'a>(
             };
             for (index, &ty) in fields.iter().enumerate() {
                 if index == *field {
-                    let name = type_name(ty, representation);
+                    let name = representation.rust_type(ty);
                     write!(rust, "{name}(_recursive_result.{index}.clone()), ").unwrap();
                 } else {
                     write!(rust, "_recursive_result.{index}.clone(), ").unwrap();
@@ -6308,7 +6166,7 @@ fn expression<'a>(
                 rust.push_str("match _wrap { ");
                 for (index, (&input, &output)) in members.iter().zip(results).enumerate() {
                     let wrapped = list_wrap("_item", input, output);
-                    let converted = coerce(&wrapped, output, expr.ty, representation.shapes);
+                    let converted = representation.shapes.convert(&wrapped, output, expr.ty);
                     write!(rust, "Shape{id}::V{index}(_item) => {converted}, ").unwrap();
                 }
                 rust.push('}');
@@ -6785,9 +6643,10 @@ fn expression<'a>(
                 } else {
                     rust.push_str("10i64");
                 }
-                let pattern =
-                    member_pattern("_binary", value.ty, Type::Binary, representation.shapes)
-                        .expect("analysis admits a binary alternative");
+                let pattern = representation
+                    .shapes
+                    .pattern_for("_binary", value.ty, Type::Binary)
+                    .expect("analysis admits a binary alternative");
                 let text = if representation.owned_binary {
                     "_binary.as_bytes()"
                 } else {
@@ -6849,7 +6708,9 @@ fn expression<'a>(
             let fail = format!("return Err({})", builtin_function_clause("Integer.parse/2"));
             if !value.ty.is_binary() {
                 let Some(pattern) =
-                    member_pattern("_binary", value.ty, Type::Binary, representation.shapes)
+                    representation
+                        .shapes
+                        .pattern_for("_binary", value.ty, Type::Binary)
                 else {
                     write!(rust, "{fail}; }}").unwrap();
                     return;
@@ -6860,13 +6721,10 @@ fn expression<'a>(
                 )
                 .unwrap();
             }
-            let hit = coerce(
-                "crate::ExnShared::new((parse_integer_digits(&_text.as_bytes()[.._end], _radix)?, _text.byte_slice(_end, _text.byte_length() - _end)))",
-                *parsed,
-                expr.ty,
-                representation.shapes,
-            );
-            let missing = coerce("\"error\"", Type::ATOM, expr.ty, representation.shapes);
+            let hit = representation.shapes.convert("crate::ExnShared::new((parse_integer_digits(&_text.as_bytes()[.._end], _radix)?, _text.byte_slice(_end, _text.byte_length() - _end)))", *parsed, expr.ty);
+            let missing = representation
+                .shapes
+                .convert("\"error\"", Type::ATOM, expr.ty);
             write!(rust, "match int_digits::digit_prefix(_text.as_bytes(), _radix) {{ Some(_end) => {hit}, None => {missing} }} }}").unwrap();
         }
         ExprKind::Compare(..) => {
@@ -6893,7 +6751,7 @@ fn expression<'a>(
             write!(
                 rust,
                 "{{ let _type_value: {} = ",
-                type_name(value.ty, representation)
+                representation.rust_type(value.ty)
             )
             .unwrap();
             expression(value, indices, rust, line, mappings, representation);
@@ -6906,8 +6764,8 @@ fn expression<'a>(
             rust.push_str("; let _right = ");
             expression(right, indices, rust, line, mappings, representation);
             let test = scalar_test(*operation, left.ty, right.ty, representation);
-            let left = coerce("_left", left.ty, expr.ty, representation.shapes);
-            let right = coerce("_right", right.ty, expr.ty, representation.shapes);
+            let left = representation.shapes.convert("_left", left.ty, expr.ty);
+            let right = representation.shapes.convert("_right", right.ty, expr.ty);
             write!(rust, "; if {{ let (_left, _right) = (&_left, &_right); {test} }} {{ {left} }} else {{ {right} }} }}").unwrap();
         }
         ExprKind::ShortBoolean(operation, left, right) => {
@@ -6917,20 +6775,18 @@ fn expression<'a>(
             };
             rust.push_str("match ");
             expression(left, indices, rust, line, mappings, representation);
-            let short_result = coerce(
-                &format!("{short:?}"),
-                Type::ATOM,
-                expr.ty,
-                representation.shapes,
-            );
+            let short_result =
+                representation
+                    .shapes
+                    .convert(&format!("{short:?}"), Type::ATOM, expr.ty);
             write!(
                 rust,
                 " {{ {short:?} => {short_result}, {evaluate:?} => {{ let _right: {} = ",
-                type_name(right.ty, representation)
+                representation.rust_type(right.ty)
             )
             .unwrap();
             expression(right, indices, rust, line, mappings, representation);
-            let result = coerce("_right", right.ty, expr.ty, representation.shapes);
+            let result = representation.shapes.convert("_right", right.ty, expr.ty);
             write!(
                 rust,
                 "; {result} }}, _ => return Err(RuntimeError::InvalidBoolean) }}"
@@ -6980,7 +6836,7 @@ fn expression<'a>(
         ExprKind::EmptyEnumeration => write!(
             rust,
             "Err::<{}, _>(RuntimeError::EmptyEnumeration)?",
-            type_name(expr.ty, representation)
+            representation.rust_type(expr.ty)
         )
         .unwrap(),
         ExprKind::BifArgumentError { details, origin } => {
@@ -7091,7 +6947,7 @@ fn expression<'a>(
                 write!(
                     rust,
                     "let _condition: {} = ",
-                    type_name(condition.ty, representation)
+                    representation.rust_type(condition.ty)
                 )
                 .unwrap();
                 expression(condition, indices, rust, line, mappings, representation);
@@ -7101,9 +6957,9 @@ fn expression<'a>(
                     expression(body, indices, rust, line, mappings, representation);
                     rust.push_str("; } ");
                 } else {
-                    write!(rust, "let _body: {} = ", type_name(body.ty, representation)).unwrap();
+                    write!(rust, "let _body: {} = ", representation.rust_type(body.ty)).unwrap();
                     expression(body, indices, rust, line, mappings, representation);
-                    let result = coerce("_body", body.ty, expr.ty, representation.shapes);
+                    let result = representation.shapes.convert("_body", body.ty, expr.ty);
                     write!(rust, "; break 'exn_cond {result}; }} ").unwrap();
                 }
             }
@@ -7160,7 +7016,7 @@ fn expression<'a>(
             amount,
             element,
         } => {
-            let item = element.map_or_else(|| "()".into(), |ty| type_name(ty, representation));
+            let item = element.map_or_else(|| "()".into(), |ty| representation.rust_type(ty));
             write!(rust, "{{ let mut _for_taken: Vec<{item}> = Vec::new(); let mut _for_remaining = {amount}i64; let _ = ").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str("; List::from_values(_for_taken.into_iter()) }");
@@ -7195,28 +7051,25 @@ fn expression<'a>(
             write!(
                 rust,
                 "{{ let _for_source: {} = ",
-                type_name(source.ty, representation)
+                representation.rust_type(source.ty)
             )
             .unwrap();
             expression(source, indices, rust, line, mappings, representation);
             write!(
                 rust,
                 "; let _for_initial: {} = ",
-                type_name(initial.ty, representation)
+                representation.rust_type(initial.ty)
             )
             .unwrap();
             expression(initial, indices, rust, line, mappings, representation);
             let accumulator_ty = accumulator.unwrap_or(expr.ty);
-            let seed = coerce(
-                "_for_initial",
-                initial.ty,
-                accumulator_ty,
-                representation.shapes,
-            );
+            let seed = representation
+                .shapes
+                .convert("_for_initial", initial.ty, accumulator_ty);
             write!(
                 rust,
                 "; let mut _for_accumulator: {} = {seed}; ",
-                type_name(accumulator_ty, representation)
+                representation.rust_type(accumulator_ty)
             )
             .unwrap();
             if accumulator.is_none() {
@@ -7257,7 +7110,7 @@ fn expression<'a>(
             write!(
                 rust,
                 "{{ let _next: {} = ",
-                type_name(value.ty, representation)
+                representation.rust_type(value.ty)
             )
             .unwrap();
             {
@@ -7267,7 +7120,9 @@ fn expression<'a>(
                     moves::AccumulatorScope::enter(moves::accumulator_movable(expr, value));
                 expression(value, indices, rust, line, mappings, representation);
             }
-            let next = coerce("_next", value.ty, *destination, representation.shapes);
+            let next = representation
+                .shapes
+                .convert("_next", value.ty, *destination);
             write!(rust, "; _for_accumulator = {next}; \"nil\" }}").unwrap();
         }
         ExprKind::ForAccumulator => {
@@ -7448,8 +7303,8 @@ fn expression<'a>(
                     } else {
                         "_index as i64"
                     };
-                    let found = coerce(index, Type::Integer, expr.ty, shapes);
-                    let missing = coerce("\"nil\"", Type::ATOM, expr.ty, shapes);
+                    let found = shapes.convert(index, Type::Integer, expr.ty);
+                    let missing = shapes.convert("\"nil\"", Type::ATOM, expr.ty);
                     write!(
                         rust,
                         "; if {truth} {{ break 'found {found}; }} }} {missing} }} }}"
@@ -7479,7 +7334,7 @@ fn expression<'a>(
             }
         }
         ExprKind::Map(entries) => {
-            let name = type_name(expr.ty, representation);
+            let name = representation.rust_type(expr.ty);
             let fields = map_fields(expr.ty, representation.shapes);
             let capacity = entries.len().to_string();
             let create =
@@ -7487,17 +7342,19 @@ fn expression<'a>(
             write!(rust, "{{ let mut _entries = {create}; ").unwrap();
             if let Some((key_type, value_type)) = fields {
                 for (key, value) in entries {
-                    write!(rust, "let _key: {} = ", type_name(key.ty, representation)).unwrap();
+                    write!(rust, "let _key: {} = ", representation.rust_type(key.ty)).unwrap();
                     expression(key, indices, rust, line, mappings, representation);
                     write!(
                         rust,
                         "; let _value: {} = ",
-                        type_name(value.ty, representation)
+                        representation.rust_type(value.ty)
                     )
                     .unwrap();
                     expression(value, indices, rust, line, mappings, representation);
-                    let key = coerce("_key", key.ty, key_type, representation.shapes);
-                    let value = coerce("_value", value.ty, value_type, representation.shapes);
+                    let key = representation.shapes.convert("_key", key.ty, key_type);
+                    let value = representation
+                        .shapes
+                        .convert("_value", value.ty, value_type);
                     write!(rust, "; _entries.insert({key}, {value}); ").unwrap();
                 }
             }
@@ -7578,7 +7435,7 @@ fn expression<'a>(
                 write!(
                     rust,
                     "let {name}: {} = ",
-                    type_name(operand.ty, representation)
+                    representation.rust_type(operand.ty)
                 )
                 .unwrap();
                 expression(operand, indices, rust, line, mappings, representation);
@@ -7646,7 +7503,9 @@ fn expression<'a>(
                         unreachable!("analyzed keyword tuple");
                     };
                     let output =
-                        coerce("_pair.1.clone()", fields[1], expr.ty, representation.shapes);
+                        representation
+                            .shapes
+                            .convert("_pair.1.clone()", fields[1], expr.ty);
                     format!("if _pair.0 == _key {{ break 'lookup {output}; }}")
                 };
                 if let (Type::Shape(id), Some(Shape::Union(items))) =
@@ -7663,7 +7522,9 @@ fn expression<'a>(
                 rust.push_str("} ");
             }
             let fallback = default.as_ref().map_or(Type::ATOM, |value| value.ty);
-            let fallback = coerce("_fallback", fallback, expr.ty, representation.shapes);
+            let fallback = representation
+                .shapes
+                .convert("_fallback", fallback, expr.ty);
             write!(rust, "{fallback} }} }}").unwrap();
         }
         ExprKind::MapGet {
@@ -7701,14 +7562,14 @@ fn expression<'a>(
                 rust.push_str("; let _key = ");
                 tuple_values(items, indices, rust, line, mappings, representation);
             } else {
-                write!(rust, "; let _key: {} = ", type_name(key.ty, representation)).unwrap();
+                write!(rust, "; let _key: {} = ", representation.rust_type(key.ty)).unwrap();
                 expression(key, indices, rust, line, mappings, representation);
             }
             let fallback_type = default.as_ref().map_or(Type::ATOM, |value| value.ty);
             write!(
                 rust,
                 "; let _fallback: {} = ",
-                type_name(fallback_type, representation)
+                representation.rust_type(fallback_type)
             )
             .unwrap();
             if let Some(value) = default {
@@ -7725,7 +7586,7 @@ fn expression<'a>(
                 .unwrap();
                 return;
             }
-            let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
+            let fallback = shapes.convert("_fallback", fallback_type, expr.ty);
             if let Some((id, members)) = union {
                 rust.push_str("; match _map { ");
                 for (index, &member) in members.iter().enumerate() {
@@ -7734,7 +7595,7 @@ fn expression<'a>(
                         Some((domain, value)) if shapes.map_keys_overlap(domain, key.ty) => {
                             let search =
                                 map_lookup("_map", "&_key", key.ty, domain, representation);
-                            let found = coerce("(*value).clone()", value, expr.ty, shapes);
+                            let found = shapes.convert("(*value).clone()", value, expr.ty);
                             format!(
                                 "match ({search}) {{ Some(value) => {found}, None => {fallback} }}"
                             )
@@ -7749,7 +7610,7 @@ fn expression<'a>(
             match fields {
                 Some((domain, value)) if shapes.map_keys_overlap(domain, key.ty) => {
                     let search = map_lookup("_map", "&_key", key.ty, domain, representation);
-                    let found = coerce("(*value).clone()", value, expr.ty, shapes);
+                    let found = shapes.convert("(*value).clone()", value, expr.ty);
                     write!(
                         rust,
                         "; match ({search}) {{ Some(value) => {found}, None => {fallback} }} }}"
@@ -7800,7 +7661,7 @@ fn expression<'a>(
                 write!(
                     rust,
                     "let {name}: {} = ",
-                    type_name(value.ty, representation)
+                    representation.rust_type(value.ty)
                 )
                 .unwrap();
                 expression(value, indices, rust, line, mappings, representation);
@@ -7831,7 +7692,7 @@ fn expression<'a>(
                 write!(
                     rust,
                     "let {name}: {} = ",
-                    type_name(operand.ty, representation)
+                    representation.rust_type(operand.ty)
                 )
                 .unwrap();
                 expression(operand, indices, rust, line, mappings, representation);
@@ -7849,8 +7710,8 @@ fn expression<'a>(
                     let shapes = representation.shapes;
                     let element =
                         list_element(arguments, shapes).expect("BIF arguments have an element");
-                    let key = coerce("_key.clone()", key.ty, element, shapes);
-                    let bad_value = coerce(&format!("(*({value})).clone()"), ty, element, shapes);
+                    let key = shapes.convert("_key.clone()", key.ty, element);
+                    let bad_value = shapes.convert(&format!("(*({value})).clone()"), ty, element);
                     let member = representation
                         .match_exception_terms
                         .binary_search(&arguments)
@@ -7888,12 +7749,9 @@ fn expression<'a>(
                     error,
                     *actor_arguments,
                     |_| {
-                        coerce(
-                            &format!("(*({value})).clone()"),
-                            ty,
-                            term,
-                            representation.shapes,
-                        )
+                        representation
+                            .shapes
+                            .convert(&format!("(*({value})).clone()"), ty, term)
                     },
                     representation,
                 )
@@ -7972,7 +7830,7 @@ fn expression<'a>(
                 write!(
                     rust,
                     "let _field{index}: {} = ",
-                    type_name(value.ty, representation)
+                    representation.rust_type(value.ty)
                 )
                 .unwrap();
                 expression(value, indices, rust, line, mappings, representation);
@@ -8003,7 +7861,7 @@ fn expression<'a>(
                 rust.push_str("match _tail { ");
                 for (index, (&member, &layout)) in members.iter().zip(layouts).enumerate() {
                     let value = prepend_cons(items, member, layout, shapes);
-                    let result = coerce(&value, layout, expr.ty, shapes);
+                    let result = shapes.convert(&value, layout, expr.ty);
                     write!(rust, "Shape{id}::V{index}(_tail) => {{ {result} }}, ").unwrap();
                 }
                 rust.push('}');
@@ -8014,7 +7872,7 @@ fn expression<'a>(
         }
         ExprKind::List { items, tail } => {
             let shapes = representation.shapes;
-            let name = type_name(expr.ty, representation);
+            let name = representation.rust_type(expr.ty);
             rust.push_str("{ let items = ");
             list_values(
                 items,
@@ -8057,8 +7915,8 @@ fn expression<'a>(
                     } else {
                         format!("{position}i64")
                     };
-                    let position = coerce(&position, Type::Integer, element, shapes);
-                    let argument = coerce("_tuple.clone()", value.ty, element, shapes);
+                    let position = shapes.convert(&position, Type::Integer, element);
+                    let argument = shapes.convert("_tuple.clone()", value.ty, element);
                     format!("{position}, {argument}")
                 },
                 representation,
@@ -8076,7 +7934,7 @@ fn expression<'a>(
             write!(
                 rust,
                 "{{ let _product: {} = ",
-                type_name(value.ty, representation)
+                representation.rust_type(value.ty)
             )
             .unwrap();
             expression(value, indices, rust, line, mappings, representation);
@@ -8094,14 +7952,14 @@ fn expression<'a>(
             write!(
                 rust,
                 "{{ let _product: {} = ",
-                type_name(tuple.ty, representation)
+                representation.rust_type(tuple.ty)
             )
             .unwrap();
             expression(tuple, indices, rust, line, mappings, representation);
             write!(
                 rust,
                 "; let _value: {} = ",
-                type_name(value.ty, representation)
+                representation.rust_type(value.ty)
             )
             .unwrap();
             expression(value, indices, rust, line, mappings, representation);
@@ -8157,8 +8015,8 @@ fn expression<'a>(
                         } else {
                             "(_index + 1)"
                         };
-                        let position = coerce(one_based, Type::Integer, element, shapes);
-                        let argument = coerce("_tuple.clone()", tuple.ty, element, shapes);
+                        let position = shapes.convert(one_based, Type::Integer, element);
+                        let argument = shapes.convert("_tuple.clone()", tuple.ty, element);
                         format!("{position}, {argument}")
                     },
                     representation,
@@ -8184,18 +8042,18 @@ fn expression<'a>(
             expression(list, indices, rust, line, mappings, representation);
             rust.push_str("; ");
             let fallback = match empty {
-                ListFallback::Nil => coerce("\"nil\"", Type::ATOM, expr.ty, shapes),
+                ListFallback::Nil => shapes.convert("\"nil\"", Type::ATOM, expr.ty),
                 ListFallback::Default => {
                     let value = default.as_ref().expect("explicit default");
                     write!(
                         rust,
                         "let _fallback: {} = ",
-                        type_name(value.ty, representation)
+                        representation.rust_type(value.ty)
                     )
                     .unwrap();
                     expression(value, indices, rust, line, mappings, representation);
                     rust.push_str("; ");
-                    coerce("_fallback", value.ty, expr.ty, shapes)
+                    shapes.convert("_fallback", value.ty, expr.ty)
                 }
                 ListFallback::Raise => {
                     let item = match end {
@@ -8253,13 +8111,13 @@ fn expression<'a>(
             write!(
                 rust,
                 "; let _right: {} = ",
-                type_name(right.ty, representation)
+                representation.rust_type(right.ty)
             )
             .unwrap();
             expression(right, indices, rust, line, mappings, representation);
             rust.push_str("; let mut _items = Vec::new(); ");
             collect_list_items(rust, "&_left", left.ty, *element, false, shapes);
-            let empty = coerce("_right", right.ty, expr.ty, shapes);
+            let empty = shapes.convert("_right", right.ty, expr.ty);
             write!(
                 rust,
                 "if _items.is_empty() {{ {empty} }} else {{ let items = _items; "
@@ -8519,7 +8377,7 @@ fn expression<'a>(
                     args.iter()
                         .enumerate()
                         .map(|(index, arg)| {
-                            coerce(&format!("_part_{index}.clone()"), arg.ty, element, shapes)
+                            shapes.convert(&format!("_part_{index}.clone()"), arg.ty, element)
                         })
                         .collect::<Vec<_>>()
                         .join(", ")
@@ -8624,7 +8482,7 @@ fn expression<'a>(
                     rust.push_str("Some(_) => ");
                 }
                 if let Some(binding) = &rescue.binding {
-                    let ty = type_name(binding.ty, representation);
+                    let ty = representation.rust_type(binding.ty);
                     if let RescueMessage::ExceptionStruct = binding.message {
                         let value = exception::rescued(binding.ty, representation);
                         write!(rust, "{{ let v{}: {ty} = {value}; ", binding.version).unwrap();
@@ -8740,9 +8598,9 @@ fn expression<'a>(
                             );
                             if let Some(update_keys) = update_keys {
                                 let value = match_exception_value(update_keys, representation);
-                                let key = coerce(&value, update_keys, key, representation.shapes);
+                                let key = representation.shapes.convert(&value, update_keys, key);
                                 let term =
-                                    coerce("\"nil\"", Type::ATOM, term, representation.shapes);
+                                    representation.shapes.convert("\"nil\"", Type::ATOM, term);
                                 write!(rust, "RuntimeError::TypedMatchException {{ term: _term, .. }} => ({key}, {term}), ").unwrap();
                             }
                             if let Some(pairs) = missing_pairs {
@@ -8763,11 +8621,10 @@ fn expression<'a>(
                             }
                             rust.push_str("_ => return Err(_try_error), }; ");
                             if includes_raised {
-                                let value = coerce(
+                                let value = representation.shapes.convert(
                                     "crate::ExnShared::new((\"true\", _key, \"nil\", _term))",
                                     native,
                                     binding.ty,
-                                    representation.shapes,
                                 );
                                 write!(rust, "{value} }} }}; ").unwrap();
                                 ""
@@ -9087,7 +8944,7 @@ fn expression<'a>(
             write!(rust, "exn_persistent_term_erase_{cell}()").unwrap()
         }
         ExprKind::LoggerPrimaryTransaction(operation) => {
-            let result = type_name(expr.ty, representation);
+            let result = representation.rust_type(expr.ty);
             write!(rust, "(|| -> Result<{result}, RuntimeError> {{ let _logger_writer = EXN_LOGGER_PRIMARY_WRITER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()); Ok(").unwrap();
             expression(operation, indices, rust, line, mappings, representation);
             rust.push_str(") })()?");
@@ -9184,10 +9041,14 @@ fn expression<'a>(
         } => {
             write!(rust, "if exn_app_loaded_{index}() {{ let _metadata = ").unwrap();
             expression(loaded, indices, rust, line, mappings, representation);
-            let present = coerce("_metadata", loaded.ty, expr.ty, representation.shapes);
+            let present = representation
+                .shapes
+                .convert("_metadata", loaded.ty, expr.ty);
             write!(rust, "; {present} }} else {{ let _metadata = ").unwrap();
             expression(unloaded, indices, rust, line, mappings, representation);
-            let absent = coerce("_metadata", unloaded.ty, expr.ty, representation.shapes);
+            let absent = representation
+                .shapes
+                .convert("_metadata", unloaded.ty, expr.ty);
             write!(rust, "; {absent} }}").unwrap();
         }
         ExprKind::Dictionary {
@@ -9234,8 +9095,10 @@ fn expression<'a>(
                 "crate::ExnShared::new(({}, {}, {}))",
                 values[0], values[1], values[2]
             );
-            let some = coerce(&tuple, *previous, expr.ty, representation.shapes);
-            let none = coerce("\"undefined\"", Type::ATOM, expr.ty, representation.shapes);
+            let some = representation.shapes.convert(&tuple, *previous, expr.ty);
+            let none = representation
+                .shapes
+                .convert("\"undefined\"", Type::ATOM, expr.ty);
             write!(rust, "; match random_runtime::legacy_seed([{fields}]) {{ Some(values) => {some}, None => {none} }} }}").unwrap();
         }
         ExprKind::LegacyRandomUniform(range) => {
@@ -9612,8 +9475,8 @@ fn emit_map_insertion(
     let (key_type, value_type) =
         map_fields(destination, shapes).expect("map insertion has entries");
     let same_layout = fields == Some((key_type, value_type));
-    let inserted_key = coerce("_key", key, key_type, shapes);
-    let inserted_value = coerce("_value", value, value_type, shapes);
+    let inserted_key = shapes.convert("_key", key, key_type);
+    let inserted_value = shapes.convert("_value", value, value_type);
     if let Some(missing_key) = missing_key {
         if same_layout && key == key_type {
             let target = equality::map_key_call(
@@ -9642,8 +9505,8 @@ fn emit_map_insertion(
         let create = map_keys::constructor(Some(key_type), Some("_map.len() + 1"), representation);
         write!(rust, "let mut _entries = {create}; ").unwrap();
         if let Some((old_key, old_value)) = fields {
-            let widened_key = coerce("(*_old_key).clone()", old_key, key_type, shapes);
-            let widened_value = coerce("(*_old_value).clone()", old_value, value_type, shapes);
+            let widened_key = shapes.convert("(*_old_key).clone()", old_key, key_type);
+            let widened_value = shapes.convert("(*_old_value).clone()", old_value, value_type);
             write!(rust, "for (_old_key, _old_value) in _map.iter() {{ _entries.insert({widened_key}, {widened_value}); }} ").unwrap();
         }
         write!(
@@ -9799,7 +9662,7 @@ fn prepend_cons(items: &[TypedExpr], tail: Type, result: Type, shapes: &Shapes) 
     if let Some(Shape::ImproperList { item, terminal }) = shapes.get(result) {
         let mut text = String::from("{ let _prefix = [");
         for (index, value) in items.iter().enumerate() {
-            let converted = coerce(&format!("_head{index}"), value.ty, *item, shapes);
+            let converted = shapes.convert(&format!("_head{index}"), value.ty, *item);
             write!(text, "{converted}, ").unwrap();
         }
         text.push_str("]; ");
@@ -9810,7 +9673,7 @@ fn prepend_cons(items: &[TypedExpr], tail: Type, result: Type, shapes: &Shapes) 
     if let Some(element) = shapes.list_element(result).flatten() {
         let mut result_text = String::from("{ let items = [");
         for (index, item) in items.iter().enumerate() {
-            let field = coerce(&format!("_head{index}"), item.ty, element, shapes);
+            let field = shapes.convert(&format!("_head{index}"), item.ty, element);
             write!(result_text, "{field}, ").unwrap();
         }
         let list = list_prepend("_tail", tail, result, shapes);
@@ -9839,7 +9702,7 @@ fn prepend_improper(
             let prefix = if *old == item {
                 format!("_existing.prepend({items}.into_iter())")
             } else {
-                let existing = coerce("value.clone()", *old, item, shapes);
+                let existing = shapes.convert("value.clone()", *old, item);
                 format!(
                     "List::from_values({items}.into_iter().chain(_existing.iter().map(|value| {existing})).collect::<Vec<_>>().into_iter())"
                 )
@@ -9853,22 +9716,21 @@ fn prepend_improper(
             let mut offset = String::new();
             let mut prefix = String::new();
             for head in heads {
-                let value = coerce(&format!("{tail}{offset}.0.clone()"), head, item, shapes);
+                let value = shapes.convert(&format!("{tail}{offset}.0.clone()"), head, item);
                 write!(prefix, "{value}, ").unwrap();
                 offset.push_str(".1");
             }
-            let terminal = coerce(
+            let terminal = shapes.convert(
                 &format!("{tail}{offset}.clone()"),
                 original_terminal,
                 terminal,
-                shapes,
             );
             format!(
                 "{{ let mut _extended = {items}; _extended.extend([{prefix}]); crate::ExnShared::new((List::from_values(_extended.into_iter()), {terminal})) }}"
             )
         }
         _ => {
-            let terminal = coerce(tail, source, terminal, shapes);
+            let terminal = shapes.convert(tail, source, terminal);
             format!("crate::ExnShared::new((List::from_values({items}.into_iter()), {terminal}))")
         }
     }
@@ -9880,7 +9742,7 @@ fn append_tail(source: Type, layout: Type, result: Type, shapes: &Shapes) -> Str
     } else {
         list_prepend("_right", source, layout, shapes)
     };
-    coerce(&appended, layout, result, shapes)
+    shapes.convert(&appended, layout, result)
 }
 
 fn list_wrap(value: &str, source: Type, target: Type) -> String {
@@ -9923,7 +9785,7 @@ fn list_sequence(
         return selected;
     }
 
-    let missing = || coerce("\"error\"", Type::ATOM, result, shapes);
+    let missing = || shapes.convert("\"error\"", Type::ATOM, result);
     let drop_exact = |count| {
         let function = builtin_function_info("Enum.drop_exact/2");
         let (owner, span) = origin.expect("exact drop has a source location");
@@ -9958,13 +9820,13 @@ fn list_sequence(
             | ListOperation::ToList
             | ListOperation::Sort
             | ListOperation::Uniq => match element {
-                Some(ty) => format!("List::<{}>::from_array([])", type_name(ty, representation)),
+                Some(ty) => format!("List::<{}>::from_array([])", representation.rust_type(ty)),
                 None => "List::<()>::from_array([])".into(),
             },
             ListOperation::Fetch => missing(),
             ListOperation::DropExact(count) => {
                 let item = element
-                    .map_or_else(|| "()".into(), |element| type_name(element, representation));
+                    .map_or_else(|| "()".into(), |element| representation.rust_type(element));
                 format!(
                     "let _ = {}; List::<{item}>::from_array([])",
                     drop_exact(count)
@@ -9972,12 +9834,12 @@ fn list_sequence(
             }
             ListOperation::Min | ListOperation::Max => format!(
                 "Err::<{}, _>(RuntimeError::EmptyEnumeration)?",
-                type_name(result, representation)
+                representation.rust_type(result)
             ),
         };
     };
     let element = element.expect("list items have an output layout");
-    let item = coerce("item", source_element, element, shapes);
+    let item = shapes.convert("item", source_element, element);
     let items = format!("_list.iter().cloned().map(|item| {item})");
     match operation {
         ListOperation::Reverse => format!("List::reversed({items})"),
@@ -10064,7 +9926,7 @@ fn list_sequence(
         ),
         ListOperation::Fetch => {
             let hit = hit.expect("nonempty layout can produce a tuple");
-            let found = coerce("crate::ExnShared::new((\"ok\", item))", hit, result, shapes);
+            let found = shapes.convert("crate::ExnShared::new((\"ok\", item))", hit, result);
             let missing = missing();
             format!(
                 "let _start = if _negative {{ _list.len().checked_sub(_offset) }} else {{ Some(_offset) }}; match _start.and_then(|start| ({items}).nth(start)) {{ Some(item) => {found}, None => {missing} }}"
@@ -10303,27 +10165,9 @@ fn grapheme_outcome(
             unreachable!("handled string computation")
         }
     };
-    let found = coerce(&found, content, result, representation.shapes);
-    let nil = coerce("\"nil\"", Type::ATOM, result, representation.shapes);
+    let found = representation.shapes.convert(&found, content, result);
+    let nil = representation.shapes.convert("\"nil\"", Type::ATOM, result);
     format!("match {width} {{ Some(width) => {found}, None => {nil} }}")
-}
-
-fn typed_operand(
-    value: &str,
-    source: Type,
-    expected: Type,
-    representation: Representation<'_>,
-) -> String {
-    if source == expected {
-        return format!("Some({value})");
-    }
-    if let (Type::Shape(id), Some(Shape::Union(members))) =
-        (source, representation.shapes.get(source))
-        && let Some(index) = members.iter().position(|&ty| ty == expected)
-    {
-        return format!("match {value} {{ Shape{id}::V{index}(value) => Some(value), _ => None }}");
-    }
-    format!("None::<{}>", type_name(expected, representation))
 }
 
 fn binary_bytes_operand(value: &str, ty: Type, representation: Representation<'_>) -> String {
@@ -10335,7 +10179,7 @@ fn binary_bytes_operand(value: &str, ty: Type, representation: Representation<'_
     {
         return "None".into();
     }
-    let borrowed = typed_operand(value, ty, Type::Binary, representation);
+    let borrowed = representation.project_operand(value, ty, Type::Binary);
     if representation.owned_binary {
         format!("({borrowed}).map(|binary| binary.as_bytes())")
     } else {
@@ -10362,11 +10206,11 @@ fn grapheme_range(
             format!("{{ let number = {value}; {small} }}")
         }
     };
-    let text = typed_operand("_grapheme_text", text_type, Type::Binary, representation);
-    let index = typed_operand("_grapheme_index", index_type, Type::Integer, representation);
+    let text = representation.project_operand("_grapheme_text", text_type, Type::Binary);
+    let index = representation.project_operand("_grapheme_index", index_type, Type::Integer);
     let mut result_code = String::new();
     if let Some(count) = count_type {
-        let count = typed_operand("_grapheme_count", count, Type::Integer, representation);
+        let count = representation.project_operand("_grapheme_count", count, Type::Integer);
         let size = coordinate("_length");
         write!(result_code, "let _length = ({count}).ok_or({error})?; let (_negative, _count) = {size}; if _negative {{ return Err({error}); }} if _count == 0 {{ Binary::Literal(&[]) }} else {{ ").unwrap();
     }
@@ -10380,13 +10224,8 @@ fn grapheme_range(
     match operation {
         GraphemeRange::At => {
             let shapes = representation.shapes;
-            let hit = coerce(
-                "_text.byte_slice(start, width)",
-                Type::Binary,
-                result,
-                shapes,
-            );
-            let nil = coerce("\"nil\"", Type::ATOM, result, shapes);
+            let hit = shapes.convert("_text.byte_slice(start, width)", Type::Binary, result);
+            let nil = shapes.convert("\"nil\"", Type::ATOM, result);
             write!(
                 result_code,
                 "match _view {{ Some((start, width)) if width > 0 => {hit}, _ => {nil} }}"
@@ -10411,7 +10250,7 @@ fn emit_protected<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    let result = type_name(body.ty, representation);
+    let result = representation.rust_type(body.ty);
     if body.suspends(representation.suspending) {
         write!(rust, "(async {{ Ok::<{result}, RuntimeError>(").unwrap();
         expression(body, indices, rust, line, mappings, representation);
@@ -10555,7 +10394,7 @@ fn actor_options(
     match shapes.list_element(ty) {
         Some(None) => default.into(),
         Some(Some(member)) => {
-            let option = typed_operand("(*_option).clone()", member, Type::ATOM, representation);
+            let option = representation.project_operand("(*_option).clone()", member, Type::ATOM);
             let invalid = failure("invalid option in list");
             format!(
                 "{{ let mut settings = {default};
@@ -10593,26 +10432,24 @@ fn down_message_value(
     representation: Representation<'_>,
 ) -> String {
     let reason = actor_message_reason(message, representation);
-    let mail = coerce(
+    let mail = representation.shapes.convert(
         &format!("crate::ExnShared::new(({tag}, reference, \"process\", {object}, {reason}))"),
         message,
         representation
             .actor_message
             .expect("monitor contributes the DOWN layout"),
-        representation.shapes,
     );
     format!("ActorMessage({mail})")
 }
 
 fn exit_message(message: Type, representation: Representation<'_>) -> String {
     let reason = actor_message_reason(message, representation);
-    let mail = coerce(
+    let mail = representation.shapes.convert(
         &format!("crate::ExnShared::new((\"EXIT\", sender, {reason}))"),
         message,
         representation
             .actor_message
             .expect("exit signal contributes the EXIT layout"),
-        representation.shapes,
     );
     format!("|sender, reason| ActorMessage({mail})")
 }
@@ -10621,19 +10458,18 @@ fn actor_message_reason(message: Type, representation: Representation<'_>) -> St
     let Some(Shape::Tuple(fields)) = representation.shapes.get(message) else {
         unreachable!("actor notifications use tuple layouts");
     };
-    coerce(
+    representation.shapes.convert(
         "reason.0",
         representation.actor_exit,
         *fields.last().expect("actor notification reason"),
-        representation.shapes,
     )
 }
 
 fn emit_actor_exit_reason(rust: &mut String, representation: Representation<'_>) {
     let ty = representation.actor_exit;
     let shapes = representation.shapes;
-    let type_text = type_name(ty, representation);
-    let atom = coerce("name", Type::ATOM, ty, shapes);
+    let type_text = representation.rust_type(ty);
+    let atom = shapes.convert("name", Type::ATOM, ty);
     let atom_name = if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
         let index = members
             .iter()
@@ -10657,14 +10493,14 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
     let source = representation.transfer_type;
     let destination = representation.actor_exit;
     let shapes = representation.shapes;
-    let fallback = coerce("\"error\"", Type::ATOM, destination, shapes);
+    let fallback = shapes.convert("\"error\"", Type::ATOM, destination);
     let destination_members = shapes.alternatives(&destination);
     let value = if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source))
     {
         let mut code = String::from("match reason { ");
         for (index, member) in members.iter().enumerate() {
             let value = if destination_members.contains(member) {
-                coerce("(*_member).clone()", *member, destination, shapes)
+                shapes.convert("(*_member).clone()", *member, destination)
             } else {
                 fallback.clone()
             };
@@ -10673,7 +10509,7 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
         code.push('}');
         code
     } else if destination_members.contains(&source) {
-        coerce("(*reason).clone()", source, destination, shapes)
+        shapes.convert("(*reason).clone()", source, destination)
     } else {
         fallback.clone()
     };
@@ -10821,7 +10657,7 @@ fn bad_argument_binary(value: &str, ty: Type, representation: Representation<'_>
 
 fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
-    let coerce_reason = |value: &str, ty| coerce(value, ty, layout.reason, shapes);
+    let coerce_reason = |value: &str, ty| shapes.convert(value, ty, layout.reason);
     let mut reason = String::from("match _try_error.source_error() { ");
     let atom = coerce_reason("*reason", Type::ATOM);
     write!(
@@ -10899,7 +10735,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                 write!(reason, "{pattern} => Some({payload}), ").unwrap();
             }
             RawErrorKind::RaisedStruct(term) => {
-                let ty = type_name(term, representation);
+                let ty = representation.rust_type(term);
                 let payload = coerce_reason("_value.clone()", source);
                 write!(
                     raised_structs,
@@ -11084,43 +10920,43 @@ fn emit_actor_failures(
             ..representation
         },
     );
-    let fallback = coerce("\"error\"", Type::ATOM, target, shapes);
+    let fallback = shapes.convert("\"error\"", Type::ATOM, target);
     rust.push_str("fn actor_failure_reason(error: &RuntimeError) -> ActorExitReason {\n    if let RuntimeError::Source(failure) = error && !matches!(&failure.cause, RuntimeError::Exited(_)) { return ActorExitReason(match &failure.cause {\n");
     for (&kind, layout) in &failures.raised {
         let (variant, metadata) = match kind {
             RaiseKind::Runtime => ("Raised", true),
             RaiseKind::Argument => ("ExplicitArgument", false),
         };
-        let payload = type_name(layout.payload, representation);
-        let reason = coerce("reason", layout.reason, target, shapes);
+        let payload = representation.rust_type(layout.payload);
+        let reason = shapes.convert("reason", layout.reason, target);
         writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, source_stack(failure, {metadata}, None))); {reason} }},").unwrap();
     }
     if let Some(layout) = &failures.arithmetic {
-        let reason = coerce("reason", layout.reason, target, shapes);
+        let reason = shapes.convert("reason", layout.reason, target);
         writeln!(rust, r#"        RuntimeError::ArithmeticCall(..) => {{ let reason = crate::ExnShared::new(("badarith", source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.raised_arithmetic {
-        let reason = coerce("reason", layout, target, shapes);
+        let reason = shapes.convert("reason", layout, target);
         writeln!(rust, r#"        RuntimeError::Arithmetic => {{ let reason = crate::ExnShared::new(("badarith", source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.cond_clause {
-        let reason = coerce("reason", layout, target, shapes);
+        let reason = shapes.convert("reason", layout, target);
         writeln!(rust, r#"        RuntimeError::CondClause => {{ let reason = crate::ExnShared::new(("cond_clause", source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.timeout_value {
-        let reason = coerce("reason", layout, target, shapes);
+        let reason = shapes.convert("reason", layout, target);
         writeln!(rust, r#"        RuntimeError::InvalidTimeout => {{ let reason = crate::ExnShared::new(("timeout_value", source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.badarg {
-        let reason = coerce("reason", layout, target, shapes);
+        let reason = shapes.convert("reason", layout, target);
         writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.erlang_atom {
-        let reason = coerce("reason", layout, target, shapes);
+        let reason = shapes.convert("reason", layout, target);
         writeln!(rust, r#"        RuntimeError::ErlangAtom {{ reason, .. }} => {{ let reason = crate::ExnShared::new((*reason, source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
-        let reason = coerce("reason", layout.reason, target, shapes);
+        let reason = shapes.convert("reason", layout.reason, target);
         writeln!(rust, r#"        RuntimeError::TypedFunctionClause {{ .. }} => {{ let reason = crate::ExnShared::new(("function_clause", source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if !failures.matched.is_empty() {
@@ -11135,9 +10971,9 @@ fn emit_actor_failures(
                 .binary_search(&ty)
                 .expect("actor exception payload retained");
             let class = exception.class();
-            let payload = type_name(layout.payload, representation);
+            let payload = representation.rust_type(layout.payload);
             let value = tagged_failure_payload(exception, "term");
-            let reason = coerce("reason", layout.reason, target, shapes);
+            let reason = shapes.convert("reason", layout.reason, target);
             let outcome = format!(
                 "{{ let payload: {payload} = {value}; let reason = crate::ExnShared::new((payload, source_stack(failure, false, None))); {reason} }}"
             );
@@ -11191,16 +11027,16 @@ fn emit_actor_failures(
                 .match_exception_terms
                 .binary_search(&ty)
                 .expect("actor boolean error payload retained");
-            let payload = type_name(layout.payload, representation);
-            let reason = coerce("reason", layout.reason, target, shapes);
+            let payload = representation.rust_type(layout.payload);
+            let reason = shapes.convert("reason", layout.reason, target);
             writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let payload: {payload} = crate::ExnShared::new((\"badbool\", *operation, (*term).clone())); let reason = crate::ExnShared::new((payload, source_stack(failure, false, None))); {reason} }},").unwrap();
         }
         writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
     }
     if !failures.exceptions.is_empty() {
         let reason = |ty: Type, layout: &FailureLayout| {
-            let name = type_name(ty, representation);
-            let reason = coerce("reason", layout.reason, target, shapes);
+            let name = representation.rust_type(ty);
+            let reason = shapes.convert("reason", layout.reason, target);
             format!(
                 "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), source_stack(failure, false, None))); {reason} }} else "
             )
@@ -11217,8 +11053,8 @@ fn emit_actor_failures(
         let source = representation.transfer_type;
         let thrown = |ty, value: &str| {
             failures.thrown.get(&ty).map_or(fallback.clone(), |layout| {
-                let payload = type_name(layout.payload, representation);
-                let reason = coerce("reason", layout.reason, target, shapes);
+                let payload = representation.rust_type(layout.payload);
+                let reason = shapes.convert("reason", layout.reason, target);
                 format!("{{ let payload: {payload} = crate::ExnShared::new((\"nocatch\", ({value}).clone())); let reason = crate::ExnShared::new((payload, source_stack(failure, false, None))); {reason} }}")
             })
         };
@@ -11368,7 +11204,7 @@ fn tuple_exit_status(
 fn emit_match_exception_terms(rust: &mut String, representation: Representation<'_>) {
     rust.push_str("\nenum MatchExceptionTerm {\n");
     for (member, &ty) in representation.match_exception_terms.iter().enumerate() {
-        writeln!(rust, "    V{member}({}),", type_name(ty, representation)).unwrap();
+        writeln!(rust, "    V{member}({}),", representation.rust_type(ty)).unwrap();
     }
     rust.push_str("}\n\nimpl std::fmt::Debug for MatchExceptionTerm {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        match *self {\n");
     for (member, &ty) in representation.match_exception_terms.iter().enumerate() {
@@ -11392,7 +11228,7 @@ fn match_exception_value(ty: Type, representation: Representation<'_>) -> String
             .iter()
             .all(|ty| allowed.contains(ty))
         {
-            let term = coerce("_term.clone()", source, ty, shapes);
+            let term = shapes.convert("_term.clone()", source, ty);
             write!(value, "MatchExceptionTerm::V{member}(_term) => {term}, ").unwrap();
         }
     }
@@ -11447,7 +11283,7 @@ fn caught_value(ty: Type, representation: Representation<'_>) -> String {
     let mut value = String::from("match _reason { ");
     for (index, &member) in members.iter().enumerate() {
         if allowed.contains(&member) {
-            let result = coerce(owned(member), member, ty, shapes);
+            let result = shapes.convert(owned(member), member, ty);
             write!(value, "Shape{id}::V{index}(_reason) => {result}, ").unwrap();
         }
     }
@@ -11471,11 +11307,11 @@ fn emit_rescue_result<'a>(
     write!(
         rust,
         "{{ let _handled: {} = ",
-        type_name(body.ty, representation)
+        representation.rust_type(body.ty)
     )
     .unwrap();
     expression(body, indices, rust, line, mappings, representation);
-    let result = coerce("_handled", body.ty, target, representation.shapes);
+    let result = representation.shapes.convert("_handled", body.ty, target);
     write!(rust, "; {result} }}").unwrap();
 }
 
@@ -11516,7 +11352,7 @@ fn borrow_expression<'a>(
                 write!(
                     rust,
                     "&{{ let _value: {} = ",
-                    type_name(expr.ty, representation)
+                    representation.rust_type(expr.ty)
                 )
                 .unwrap();
             }
@@ -11598,17 +11434,15 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                         format!("({value}).bit_view().bitstring_slice({start}, {width})")
                     }
                     Type::Shape(_) => {
-                        let binary = coerce(
+                        let binary = representation.shapes.convert(
                             &format!("_view.binary_slice({start}, _width)"),
                             Type::Binary,
                             *ty,
-                            representation.shapes,
                         );
-                        let bitstring = coerce(
+                        let bitstring = representation.shapes.convert(
                             &format!("_view.bitstring_slice({start}, _width)"),
                             Type::Bitstring,
                             *ty,
-                            representation.shapes,
                         );
                         format!(
                             "{{ let _source = &({value}); let _view = _source.bit_view(); let _width: usize = {width}; if _width.is_multiple_of(8) {{ {binary} }} else {{ {bitstring} }} }}"
@@ -11647,8 +11481,10 @@ fn finish_bit_writer(writer: &str, ty: Type, representation: Representation<'_>)
         Type::Binary => binary,
         Type::Bitstring => bitstring,
         Type::Shape(_) => {
-            let binary = coerce(&binary, Type::Binary, ty, representation.shapes);
-            let bitstring = coerce(&bitstring, Type::Bitstring, ty, representation.shapes);
+            let binary = representation.shapes.convert(&binary, Type::Binary, ty);
+            let bitstring = representation
+                .shapes
+                .convert(&bitstring, Type::Bitstring, ty);
             format!("if {writer}.bits.is_multiple_of(8) {{ {binary} }} else {{ {bitstring} }}")
         }
         _ => unreachable!("bit writer produces a bit sequence"),

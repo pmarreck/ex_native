@@ -1,4 +1,4 @@
-use super::{Representation, Type, builtin_function_clause, coerce, references};
+use super::{Representation, Type, builtin_function_clause, references};
 use crate::shapes::Shape;
 
 pub(super) struct Layout {
@@ -21,27 +21,21 @@ pub(super) fn charlist_result(
     } else {
         "match *value { point @ 0..=0x10ffff => Some(point as u32), _ => None }"
     };
-    let cluster = coerce("cluster", charlist, item, rep.shapes);
-    let point = coerce("point.clone()", Type::Integer, item, rep.shapes);
-    let empty = coerce("List::from_array([])", charlist, result, rep.shapes);
-    let replaced = coerce(
-        "List::from_values(result.into_iter())",
-        clustered,
-        result,
-        rep.shapes,
-    );
+    let cluster = rep.shapes.convert("cluster", charlist, item);
+    let point = rep.shapes.convert("point.clone()", Type::Integer, item);
+    let empty = rep.shapes.convert("List::from_array([])", charlist, result);
+    let replaced = rep
+        .shapes
+        .convert("List::from_values(result.into_iter())", clustered, result);
     let single = builtin_function_clause(":unicode_util.cp/1");
     let multiple = builtin_function_clause(":unicode_util.cpl/2");
     references::variants("&_text", input, "_chars", rep.shapes, |value, member| {
         if rep.shapes.list_element(member) == Some(None) {
             return empty.clone();
         }
-        let unchanged = coerce(
-            &format!("(*({value})).clone()"),
-            charlist,
-            result,
-            rep.shapes,
-        );
+        let unchanged = rep
+            .shapes
+            .convert(&format!("(*({value})).clone()"), charlist, result);
         format!(
             "match charlist_grapheme_width({value}, |value| {decode}) {{
             Ok(0 | 1) => {unchanged},
@@ -74,28 +68,26 @@ pub(super) fn result(ty: Type, layout: Layout, rep: Representation<'_>) -> Strin
         "i64::from(point)"
     };
     let tagged = |target| {
-        let scalar = coerce("codepoint(first)", Type::Integer, target, shapes);
-        let cluster = coerce("cluster()", layout.charlist, target, shapes);
+        let scalar = shapes.convert("codepoint(first)", Type::Integer, target);
+        let cluster = shapes.convert("cluster()", layout.charlist, target);
         format!("if singleton {{ {scalar} }} else {{ {cluster} }}")
     };
     let cons_head = tagged(*head);
     let list_head = tagged(item);
-    let list_tail = coerce("remainder()", Type::Binary, item, shapes);
-    let pair = coerce(
+    let list_tail = shapes.convert("remainder()", Type::Binary, item);
+    let pair = shapes.convert(
         &format!("crate::ExnShared::new(({cons_head}, remainder()))"),
         layout.pair,
         ty,
-        shapes,
     );
-    let list = |contents: &str| coerce(contents, layout.list, ty, shapes);
+    let list = |contents: &str| shapes.convert(contents, layout.list, ty);
     let empty = list("List::from_array([])");
     let only_cluster = list(&format!("List::from_array([{list_head}])"));
     let invalid_list = list(&format!("List::from_array([{list_head}, {list_tail}])"));
-    let error = coerce(
+    let error = shapes.convert(
         r#"crate::ExnShared::new(("error", _text))"#,
         layout.error,
         ty,
-        shapes,
     );
     format!(
         r#"let bytes = _text.as_bytes(); match binary_grapheme(bytes) {{

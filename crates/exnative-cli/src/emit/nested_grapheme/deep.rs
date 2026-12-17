@@ -1,6 +1,6 @@
 use super::{bad_argument_remainder, point_value, scalar_projections};
 use crate::analysis::{DeepUnicodeLayout, GraphemeLengthCall, NestedGraphemeCall};
-use crate::emit::{Representation, Type, builtin_function_clause, coerce, unicode_conversion};
+use crate::emit::{Representation, Type, builtin_function_clause, unicode_conversion};
 use unicode_conversion::deep::project_tail;
 
 pub(super) fn outcome(
@@ -14,10 +14,10 @@ pub(super) fn outcome(
     let (classifier, decoder, binary) = scalar_projections(layout.scalar, rep);
     let packers = unicode_conversion::deep::packers(layout, rep);
     let point = point_value(rep);
-    let integer = coerce(point, Type::Integer, layout.scalar, shapes);
-    let empty = coerce("List::from_array([])", call.proper, result, shapes);
-    let proper = coerce("rest", call.proper, result, shapes);
-    let improper = coerce("rest", call.improper, result, shapes);
+    let integer = shapes.convert(point, Type::Integer, layout.scalar);
+    let empty = shapes.convert("List::from_array([])", call.proper, result);
+    let proper = shapes.convert("rest", call.proper, result);
+    let improper = shapes.convert("rest", call.improper, result);
     let success = project_tail(
         "rest.prepend(std::iter::once(head))",
         layout,
@@ -25,14 +25,8 @@ pub(super) fn outcome(
         &proper,
         &improper,
     );
-    let error = |source| {
-        coerce(
-            r#"crate::ExnShared::new(("error", rest))"#,
-            source,
-            result,
-            shapes,
-        )
-    };
+    let error =
+        |source| shapes.convert(r#"crate::ExnShared::new(("error", rest))"#, source, result);
     let failure = project_tail(
         "remainder",
         layout,

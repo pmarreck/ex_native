@@ -1,0 +1,207 @@
+//! The emitter names, constructs and projects Rust values using layout
+//! identity. Semantic types enter through Shapes::repr, including the
+//! members of a union. The field stays private to this module.
+use super::{Representation, Shape, Shapes, Type};
+use std::borrow::Cow;
+use std::fmt::Write;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Repr(Type);
+
+impl Shapes {
+    pub(super) fn repr(&self, ty: Type) -> Repr {
+        // For now semantic types and layouts share the same interner.
+        Repr(ty)
+    }
+}
+
+impl Repr {
+    fn union(self, shapes: &Shapes) -> Option<(usize, &[Type])> {
+        match (self.0, shapes.get(self.0)) {
+            (Type::Shape(id), Some(Shape::Union(members))) => Some((id, members)),
+            _ => None,
+        }
+    }
+
+    fn variant(self, member: Repr, shapes: &Shapes) -> Option<(usize, usize)> {
+        let (id, members) = self.union(shapes)?;
+        let index = members.iter().position(|&ty| shapes.repr(ty) == member)?;
+        Some((id, index))
+    }
+}
+
+fn type_name(Repr(ty): Repr, representation: Representation<'_>) -> Cow<'static, str> {
+    match ty {
+        Type::Binary if representation.owned_binary => "Binary",
+        Type::Binary => "&'static [u8]",
+        Type::Bitstring => "Bitstring",
+        Type::BinaryList => "BinaryList",
+        Type::Atom(_) => "&'static str",
+        Type::Integer if representation.integer_runtime => "Integer",
+        Type::Integer => "i64",
+        Type::Float => "Float",
+        Type::Shape(id) => return format!("Shape{id}").into(),
+    }
+    .into()
+}
+
+fn coerce(value: &str, source: Repr, destination: Repr, shapes: &Shapes) -> String {
+    if source == destination {
+        return value.into();
+    }
+    if let Some((id, members)) = source.union(shapes) {
+        let mut arms = String::new();
+        for (index, &ty) in members.iter().enumerate() {
+            let selected = coerce("member", shapes.repr(ty), destination, shapes);
+            write!(arms, "Shape{id}::V{index}(member) => {selected}, ").unwrap();
+        }
+        return format!("match {value} {{ {arms} }}");
+    }
+    let (id, index) = destination
+        .variant(source, shapes)
+        .expect("union contains the source layout");
+    format!("Shape{id}::V{index}({value})")
+}
+
+fn member_pattern(name: &str, ty: Repr, member: Repr, shapes: &Shapes) -> Option<String> {
+    if ty == member {
+        return Some(name.into());
+    }
+    let (id, index) = ty.variant(member, shapes)?;
+    Some(format!("Shape{id}::V{index}({name})"))
+}
+
+fn typed_operand(
+    value: &str,
+    source: Repr,
+    expected: Repr,
+    representation: Representation<'_>,
+) -> String {
+    if source == expected {
+        return format!("Some({value})");
+    }
+    if let Some((id, index)) = source.variant(expected, representation.shapes) {
+        return format!("match {value} {{ Shape{id}::V{index}(value) => Some(value), _ => None }}");
+    }
+    format!("None::<{}>", type_name(expected, representation))
+}
+
+fn widened_argument(value: &str, source: Repr, target: Repr, shapes: &Shapes) -> String {
+    if source == target {
+        return value.into();
+    }
+    if let Some((id, members)) = source.union(shapes) {
+        let mut arms = String::new();
+        for (index, member) in members.iter().enumerate() {
+            let converted = widened_argument("_member", shapes.repr(*member), target, shapes);
+            write!(arms, "Shape{id}::V{index}(_member) => {converted}, ").unwrap();
+        }
+        return format!("match {value} {{ {arms} }}");
+    }
+    if let (Some(Shape::ImproperCons { .. }), Some(Shape::ImproperList { item, terminal })) =
+        (shapes.get(source.0), shapes.get(target.0))
+    {
+        let (heads, tail) = shapes.cons_prefix(source.0);
+        assert_eq!(
+            shapes.repr(tail),
+            shapes.repr(*terminal),
+            "a widened improper list keeps its terminal"
+        );
+        let mut code = format!(
+            "{{ let _cons0 = {value}; let mut _items = Vec::with_capacity({}); ",
+            heads.len()
+        );
+        for (index, head) in heads.iter().enumerate() {
+            let pushed = coerce(
+                &format!("_cons{index}.0.clone()"),
+                shapes.repr(*head),
+                shapes.repr(*item),
+                shapes,
+            );
+            write!(
+                code,
+                "_items.push({pushed}); let _cons{} = _cons{index}.1.clone(); ",
+                index + 1
+            )
+            .unwrap();
+        }
+        write!(
+            code,
+            "crate::ExnShared::new((List::from_values(_items.into_iter()), _cons{})) }}",
+            heads.len()
+        )
+        .unwrap();
+        return code;
+    }
+    if let Some((id, members)) = target.union(shapes)
+        && target.variant(source, shapes).is_none()
+        && let Some(index) = members
+            .iter()
+            .position(|member| matches!(shapes.get(*member), Some(Shape::ImproperList { .. })))
+    {
+        let converted = widened_argument(value, source, shapes.repr(members[index]), shapes);
+        return format!("Shape{id}::V{index}({converted})");
+    }
+    coerce(value, source, target, shapes)
+}
+
+// These are the only entry points from the typed IR. Map both operands
+// with the same interner before comparing or projecting layouts.
+impl Shapes {
+    pub(super) fn convert(&self, value: &str, source: Type, destination: Type) -> String {
+        coerce(value, self.repr(source), self.repr(destination), self)
+    }
+
+    pub(super) fn widen_argument(&self, value: &str, source: Type, destination: Type) -> String {
+        widened_argument(value, self.repr(source), self.repr(destination), self)
+    }
+
+    pub(super) fn pattern_for(&self, name: &str, ty: Type, member: Type) -> Option<String> {
+        member_pattern(name, self.repr(ty), self.repr(member), self)
+    }
+}
+
+impl Representation<'_> {
+    pub(super) fn rust_type(self, ty: Type) -> Cow<'static, str> {
+        type_name(self.shapes.repr(ty), self)
+    }
+
+    pub(super) fn project_operand(self, value: &str, source: Type, expected: Type) -> String {
+        typed_operand(
+            value,
+            self.shapes.repr(source),
+            self.shapes.repr(expected),
+            self,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn injection_and_pattern_choose_the_same_layout() {
+        let mut shapes = Shapes::default();
+        let pair = shapes.union([Type::Integer, Type::ATOM]);
+        let larger = shapes.union([pair, Type::Binary]);
+        assert_eq!(shapes.convert("x", pair, pair), "x");
+        assert_eq!(shapes.pattern_for("x", pair, Type::Float), None);
+        let converted = shapes.convert("x", pair, larger);
+        for member in [Type::Integer, Type::ATOM] {
+            let input = shapes.pattern_for("member", pair, member).unwrap();
+            let output = shapes.pattern_for("member", larger, member).unwrap();
+            assert_ne!(input, output);
+            assert_eq!(shapes.convert("member", member, larger), output);
+            assert!(converted.contains(&format!("{input} => {output},")));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "union contains the source layout")]
+    fn missing_union_member_cannot_be_injected() {
+        let mut shapes = Shapes::default();
+        let pair = shapes.union([Type::Integer, Type::ATOM]);
+        shapes.convert("x", Type::Float, pair);
+    }
+}

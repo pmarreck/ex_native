@@ -1,4 +1,4 @@
-use super::{Representation, coerce, map_keys, needs_clone, scalar_order, type_name};
+use super::{Representation, map_keys, needs_clone, scalar_order};
 use crate::analysis::{ExprKind, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::Shape;
@@ -66,8 +66,8 @@ impl Equality {
             writeln!(
                 self.source,
                 "fn {name}(_left: &{}, _right: &{}) -> bool {{ {test} }}\n",
-                type_name(left, representation),
-                type_name(right, representation)
+                representation.rust_type(left),
+                representation.rust_type(right)
             )
             .unwrap();
         }
@@ -495,6 +495,6 @@ pub(super) fn map_key_call(
     } else {
         format!("*({key})")
     };
-    let key = coerce(&key, source, domain, shapes);
+    let key = shapes.convert(&key, source, domain);
     format!("{map}.{method}(&({key}))")
 }

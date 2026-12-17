@@ -1,8 +1,8 @@
-use super::{FunctionId, Mapping, Representation, Shape, Type, coerce, emit_protected, expression};
+use super::{FunctionId, Mapping, Representation, Shape, Type, emit_protected, expression};
 use crate::analysis::{
     ExprKind, GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest,
 };
-use crate::emit::{actor_delay, comparison_expression, down_message, type_name};
+use crate::emit::{actor_delay, comparison_expression, down_message};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -15,11 +15,10 @@ pub(in crate::emit) fn reply<'a>(
     representation: Representation<'_>,
 ) {
     let mailbox = representation.actor_message.expect("GenServer mailbox");
-    let message = coerce(
+    let message = representation.shapes.convert(
         "crate::ExnShared::new((_from.1, _response))",
         reply.message,
         mailbox,
-        representation.shapes,
     );
     rust.push_str("{ let _from = ");
     expression(&reply.from, indices, rust, line, mappings, representation);
@@ -72,7 +71,7 @@ pub(in crate::emit) fn request<'a>(
             "crate::ExnShared::new((\"$gen_stop\", crate::ExnShared::new((pid, reference)), _payload.clone()))"
         }
     };
-    let packet = coerce(packet, request.message, mailbox, shapes);
+    let packet = shapes.convert(packet, request.message, mailbox);
     let Some(call) = &request.call else {
         write!(
             rust,
@@ -92,7 +91,7 @@ pub(in crate::emit) fn request<'a>(
         let Some(Shape::Tuple(fields)) = shapes.get(reply) else {
             unreachable!()
         };
-        let response = coerce("signal.1.clone()", fields[1], result, shapes);
+        let response = shapes.convert("signal.1.clone()", fields[1], result);
         let pattern = variant_pattern(reply, "signal", representation);
         write!(
             select,
@@ -104,12 +103,7 @@ pub(in crate::emit) fn request<'a>(
     let Some(Shape::Tuple(fields)) = shapes.get(call.down) else {
         unreachable!()
     };
-    let reason = coerce(
-        "signal.4.clone()",
-        fields[4],
-        representation.actor_exit,
-        shapes,
-    );
+    let reason = shapes.convert("signal.4.clone()", fields[4], representation.actor_exit);
     write!(select, "{pattern} if signal.0 == \"DOWN\" && signal.1 == reference => Some(gen_server::Call::Exit(ActorExitReason({reason}))), _ => None }}").unwrap();
     let reply = if call.matches_stop.is_some() {
         "()"
@@ -147,9 +141,9 @@ pub(in crate::emit) fn request<'a>(
         .list_element(mfa[2])
         .flatten()
         .expect("call failure arguments");
-    let destination = coerce("_destination", request.destination.ty, element, shapes);
-    let payload = coerce("_payload", request.payload.ty, element, shapes);
-    let timeout = coerce("_timeout", call.timeout.ty, element, shapes);
+    let destination = shapes.convert("_destination", request.destination.ty, element);
+    let payload = shapes.convert("_payload", request.payload.ty, element);
+    let timeout = shapes.convert("_timeout", call.timeout.ty, element);
     let operation = if call.matches_stop.is_some() {
         "stop"
     } else {
@@ -157,8 +151,8 @@ pub(in crate::emit) fn request<'a>(
     };
     let reported =
         crate::emit::supervisor::startup_error_reason("reason.0", fields[0], representation);
-    let timed_out = coerce("\"timeout\"", Type::ATOM, fields[0], shapes);
-    let self_call = coerce("\"calling_self\"", Type::ATOM, fields[0], shapes);
+    let timed_out = shapes.convert("\"timeout\"", Type::ATOM, fields[0]);
+    let self_call = shapes.convert("\"calling_self\"", Type::ATOM, fields[0]);
     write!(rust, "let _reason = match _failed {{ gen_server::Call::Exit(reason) => {reported}, gen_server::Call::Timeout => {timed_out}, gen_server::Call::CallingSelf => {self_call}, gen_server::Call::Reply(_) => unreachable!() }}; let _server_failure = crate::ExnShared::new((_reason, crate::ExnShared::new((\"Elixir.GenServer\", {operation:?}, List::from_array([{destination}, {payload}, {timeout}]))))); ").unwrap();
     expression(&call.failure, indices, rust, line, mappings, representation);
     rust.push_str(" } } }");
@@ -209,14 +203,14 @@ pub(super) fn run<'a>(
         rust.push_str("|_actor, _initial: ()| Box::pin(async {})");
         return;
     };
-    let state_name = type_name(state, representation);
+    let state_name = representation.rust_type(state);
     let actions = plan
         .actions
         .as_ref()
         .expect("actions accompany initialized state");
     let continuation = actions.continuation;
     let continuation_name =
-        continuation.map_or_else(|| "()".into(), |layout| type_name(layout, representation));
+        continuation.map_or_else(|| "()".into(), |layout| representation.rust_type(layout));
     write!(rust, "move |_actor, (_state, _next): ({state_name}, gen_server::Next<{continuation_name}>)| Box::pin(async move {{ gen_server::serve(_actor, _state, _next, move |_actor, _event, _state| Box::pin(async move {{ match _event {{ ").unwrap();
     if let Some(mail) = representation.actor_message {
         rust.push_str("gen_server::Event::Message(message) => match &message.0 { ");
@@ -226,21 +220,19 @@ pub(super) fn run<'a>(
             let Some(Shape::Tuple(fields)) = representation.shapes.get(exit) else {
                 unreachable!()
             };
-            let reason = coerce(
+            let reason = representation.shapes.convert(
                 "signal.2.clone()",
                 fields[2],
                 representation.actor_exit,
-                representation.shapes,
             );
             write!(rust, "{pattern} if signal.0 == \"EXIT\" && signal.1 == _server_parent => gen_server::Step::stop(ActorExitReason({reason}), _state), ").unwrap();
         }
         for stop in &plan.stops {
             let pattern = variant_pattern(stop.message, "signal", representation);
-            let reason = coerce(
+            let reason = representation.shapes.convert(
                 "signal.2.clone()",
                 stop.reason,
                 representation.actor_exit,
-                representation.shapes,
             );
             write!(rust, "{pattern} if signal.0 == \"$gen_stop\" => gen_server::Step::stop(ActorExitReason({reason}), _state), ").unwrap();
         }
@@ -299,7 +291,9 @@ pub(super) fn run<'a>(
             let ExprKind::Call(_, args) = &receive.invocation.kind else {
                 unreachable!()
             };
-            let input = coerce("message.0.clone()", mail, args[0].ty, representation.shapes);
+            let input = representation
+                .shapes
+                .convert("message.0.clone()", mail, args[0].ty);
             write!(rust, "let _server_arg0 = {input}; ").unwrap();
             emit_event(receive, plan, indices, rust, line, mappings, representation);
         } else {
@@ -311,7 +305,9 @@ pub(super) fn run<'a>(
         let ExprKind::Call(_, args) = &receive.invocation.kind else {
             unreachable!()
         };
-        let input = coerce("\"timeout\"", Type::ATOM, args[0].ty, representation.shapes);
+        let input = representation
+            .shapes
+            .convert("\"timeout\"", Type::ATOM, args[0].ty);
         write!(
             rust,
             "gen_server::Event::Timeout => {{ let _server_arg0 = {input}; "
@@ -445,7 +441,7 @@ fn callback_result(
             .all(|field| shapes.alternatives(&state).contains(field))
     {
         let payload = reply_message(&format!("{value}.1.clone()"), fields[1], representation);
-        let new_state = coerce(&format!("{value}.2.clone()"), fields[2], state, shapes);
+        let new_state = shapes.convert(&format!("{value}.2.clone()"), fields[2], state);
         let next = callback_next(
             value,
             fields.get(3).copied(),
@@ -462,7 +458,7 @@ fn callback_result(
             .iter()
             .all(|field| shapes.alternatives(&state).contains(field))
     {
-        let new_state = coerce(&format!("{value}.1.clone()"), fields[1], state, shapes);
+        let new_state = shapes.convert(&format!("{value}.1.clone()"), fields[1], state);
         let next = callback_next(
             value,
             fields.get(2).copied(),
@@ -477,18 +473,16 @@ fn callback_result(
         .unwrap();
     }
     if (fields.len() == 3 || is_call && fields.len() == 4) && tagged("stop") {
-        let reason = coerce(
+        let reason = shapes.convert(
             &format!("{value}.1.clone()"),
             fields[1],
             representation.actor_exit,
-            shapes,
         );
         let state_index = fields.len() - 1;
-        let state = coerce(
+        let state = shapes.convert(
             &format!("{value}.{state_index}.clone()"),
             fields[state_index],
             state,
-            shapes,
         );
         if fields.len() == 4 {
             let response = reply_message(&format!("{value}.2.clone()"), fields[2], representation);
@@ -509,10 +503,9 @@ fn reply_message(value: &str, layout: Type, representation: Representation<'_>) 
     let shapes = representation.shapes;
     let mailbox = representation.actor_message.expect("GenServer mailbox");
     let reply = shapes.alternatives(&mailbox).iter().copied().find(|&candidate| matches!(shapes.get(candidate), Some(Shape::Tuple(reply)) if reply.len() == 2 && matches!(shapes.get(reply[0]), Some(Shape::ActorReference)) && reply[1] == layout)).expect("callback reply mailbox");
-    coerce(
+    shapes.convert(
         &format!("crate::ExnShared::new((signal.1.1, {value}))"),
         reply,
         mailbox,
-        shapes,
     )
 }

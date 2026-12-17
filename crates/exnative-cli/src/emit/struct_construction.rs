@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, case, coerce, expression, type_name, typed_operand};
+use super::{Mapping, Representation, case, expression};
 use crate::analysis::struct_construction::{
     ConstructorField, ConstructorLayout, ConstructorResult,
 };
@@ -23,7 +23,7 @@ pub(super) fn validate<'a>(
         write!(
             rust,
             "let {name}: {} = ",
-            type_name(operand.ty, representation)
+            representation.rust_type(operand.ty)
         )
         .unwrap();
         expression(operand, indices, rust, line, mappings, representation);
@@ -32,7 +32,7 @@ pub(super) fn validate<'a>(
     let emit = |rust: &mut String, member: Type, layout: &ConstructorLayout| match layout {
         ConstructorLayout::Invalid => rust.push_str(&invalid(member, representation)),
         ConstructorLayout::Struct(actual) if *actual == result.expected => {
-            rust.push_str(&coerce("_entry", member, expr.ty, shapes));
+            rust.push_str(&shapes.convert("_entry", member, expr.ty));
         }
         ConstructorLayout::Struct(actual) => {
             rust.push_str(&wrong_tag(&format!("{actual:?}")));
@@ -43,7 +43,7 @@ pub(super) fn validate<'a>(
             fields,
         } => {
             let lookup = project(tag, representation);
-            let atom = typed_operand("_tag", tag.ty, Type::ATOM, representation);
+            let atom = representation.project_operand("_tag", tag.ty, Type::ATOM);
             write!(
                 rust,
                 "let _tag = {lookup}; match _tag.as_ref().and_then(|_tag| {atom}) {{ "
@@ -68,7 +68,7 @@ pub(super) fn validate<'a>(
             } else {
                 "_entry".to_owned()
             };
-            let value = coerce(&value, *output, expr.ty, shapes);
+            let value = shapes.convert(&value, *output, expr.ty);
             write!(rust, "Some(actual) if *actual == _expected => {value}, Some(actual) => {}, None => {}, }}",
                     wrong_tag("*actual"), invalid(member, representation)).unwrap();
         }

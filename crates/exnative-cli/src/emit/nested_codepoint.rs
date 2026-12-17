@@ -1,4 +1,4 @@
-use super::{Representation, Type, builtin_function_clause, coerce, recursive_list, references};
+use super::{Representation, Type, builtin_function_clause, recursive_list, references};
 use crate::analysis::{DeepUnicodeLayout, NestedCodepointCall};
 
 pub(super) fn outcome(call: &NestedCodepointCall, result: Type, rep: Representation<'_>) -> String {
@@ -24,26 +24,23 @@ pub(super) fn outcome(call: &NestedCodepointCall, result: Type, rep: Representat
     } else {
         "i64::from(point)"
     };
-    let integer = coerce(point, Type::Integer, call.item, shapes);
-    let binary = coerce("value", Type::Binary, call.item, shapes);
-    let proper = coerce("rest", call.proper, result, shapes);
-    let improper = coerce(
+    let integer = shapes.convert(point, Type::Integer, call.item);
+    let binary = shapes.convert("value", Type::Binary, call.item);
+    let proper = shapes.convert("rest", call.proper, result);
+    let improper = shapes.convert(
         "crate::ExnShared::new((heads, rest))",
         call.improper,
         result,
-        shapes,
     );
-    let invalid_list = coerce(
+    let invalid_list = shapes.convert(
         r#"crate::ExnShared::new(("error", rest))"#,
         call.list_error,
         result,
-        shapes,
     );
-    let invalid_binary = coerce(
+    let invalid_binary = shapes.convert(
         r#"crate::ExnShared::new(("error", rest))"#,
         call.binary_error,
         result,
-        shapes,
     );
     let clause = builtin_function_clause(":unicode_util.cp/1");
     let continuation_clause = builtin_function_clause(":unicode_util.cpl/2");
@@ -72,11 +69,11 @@ fn improper_outcome(
     let shapes = rep.shapes;
     let input = chardata_input("&_input", call.value.ty, layout, rep);
     let (classifier, decoder, binary) = scalar_projections(layout.scalar, rep);
-    let integer = coerce(point_value(rep), Type::Integer, layout.scalar, shapes);
+    let integer = shapes.convert(point_value(rep), Type::Integer, layout.scalar);
     let packers = packers(layout, rep);
-    let empty = coerce("List::from_array([])", call.proper, result, shapes);
-    let proper = coerce("rest", call.proper, result, shapes);
-    let improper = coerce("rest", call.improper, result, shapes);
+    let empty = shapes.convert("List::from_array([])", call.proper, result);
+    let proper = shapes.convert("rest", call.proper, result);
+    let improper = shapes.convert("rest", call.improper, result);
     let success = project_tail(
         "rest.prepend(std::iter::once(head))",
         layout,
@@ -84,14 +81,8 @@ fn improper_outcome(
         &proper,
         &improper,
     );
-    let error = |source| {
-        coerce(
-            r#"crate::ExnShared::new(("error", rest))"#,
-            source,
-            result,
-            shapes,
-        )
-    };
+    let error =
+        |source| shapes.convert(r#"crate::ExnShared::new(("error", rest))"#, source, result);
     let failure = project_tail(
         "remainder",
         layout,

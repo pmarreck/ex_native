@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, typed_operand};
+use super::{Representation, Shape, Type};
 use std::fmt::Write as _;
 
 pub(super) fn needles(value: &str, ty: Type, representation: Representation<'_>) -> String {
@@ -33,7 +33,7 @@ pub(super) fn needles(value: &str, ty: Type, representation: Representation<'_>)
                 .iter()
                 .any(|ty| ty.is_binary()) =>
         {
-            let item = typed_operand("_needle.clone()", element, Type::Binary, representation);
+            let item = representation.project_operand("_needle.clone()", element, Type::Binary);
             format!(
                 "{{ let mut _needles = Vec::with_capacity({value}.len());
                     for _needle in {value}.iter() {{

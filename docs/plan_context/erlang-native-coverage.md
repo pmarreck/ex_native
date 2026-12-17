@@ -179,3 +179,25 @@ remaining diagnostics, 43 report missing calls, eight concern types,
 and five require the actor target. An accepted source check alone says
 nothing about the generated program's behavior. Promote additional
 entries only after compiling and comparing the executable with OTP.
+
+### From compiler acceptance to executable coverage
+
+All 104 accepted entries now pass two separate comparisons.
+
+* The source-only project exercises each manifest entry on hand-written
+  inputs. Its native and actor executables run without an executable
+  search path. Both reports require zero original functions, original
+  macro expansions and unmeasured macro functions. The independent
+  build receives only the project sources, two Erlang fixtures and the
+  manifest. A separate Mix build verifies the module, function and
+  arity of every inspected call and supplies the comparison output.
+* The generated differential still uses OTP to select returning
+  inputs. The Rust compiler reads the generated source files only.
+  Default and safe builds both match 3,023 output lines. The only
+  order normalization is sorting the unspecified result of
+  `proplists.get_keys/1` on both sides, retaining duplicate keys.
+
+The original 62-entry instruction budgets describe a smaller program.
+At 104 entries the default and safe executables retired 31,534,026 and
+41,519,762 instructions. Both passed against the new measurements with
+the same tolerance.

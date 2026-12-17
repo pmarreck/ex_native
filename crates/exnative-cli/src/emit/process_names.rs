@@ -1,7 +1,7 @@
-use super::{Representation, Shape, Type, references, typed_operand};
+use super::{Representation, Shape, Type, references};
 
 pub(super) fn registration(name: Type, pid: Type, rep: Representation<'_>) -> String {
-    let name = typed_operand("_name", name, Type::ATOM, rep);
+    let name = rep.project_operand("_name", name, Type::ATOM);
     let pid = references::variants("_pid", pid, "_variant", rep.shapes, |value, ty| {
         if matches!(rep.shapes.get(ty), Some(Shape::ActorPid)) {
             format!("Some({value})")

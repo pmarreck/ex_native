@@ -1,4 +1,4 @@
-use super::{Representation, Type, map_keys, typed_operand};
+use super::{Representation, Type, map_keys};
 use crate::analysis::TypedExpr;
 
 pub(super) fn result(
@@ -21,7 +21,7 @@ pub(super) fn result(
 }
 
 fn selection(ty: Type, rep: Representation<'_>) -> String {
-    let integer = typed_operand("_hash_range", ty, Type::Integer, rep);
+    let integer = rep.project_operand("_hash_range", ty, Type::Integer);
     let small = if rep.bigint {
         "match _integer {
             Integer::Small(value) => value,

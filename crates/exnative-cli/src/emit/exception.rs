@@ -2,7 +2,7 @@
 //! analysis/exception.rs), their rescue bindings, and the atom keys
 //! KeyError.blame/2 suggests from.
 
-use super::{Representation, case, coerce};
+use super::{Representation, case};
 use crate::analysis::{ChardataMode, FunctionId, Type};
 use crate::shapes::Shape;
 use std::fmt::Write;
@@ -187,12 +187,7 @@ fn union_match(
 /// carries, taken back as one of the layouts the protected body raises.
 pub(super) fn rescued(ty: Type, representation: Representation<'_>) -> String {
     let raised = "match _try_error.source_error() { RuntimeError::Exception(_raised) => _raised.value.as_ref(), RuntimeError::KeyStruct(_raised) => _raised.value.as_ref(), _ => unreachable!(\"a raised exception struct\") }";
-    let take = |ty: Type| {
-        format!(
-            "_raised.downcast_ref::<{}>()",
-            super::type_name(ty, representation)
-        )
-    };
+    let take = |ty: Type| format!("_raised.downcast_ref::<{}>()", representation.rust_type(ty));
     match (ty, representation.shapes.get(ty)) {
         (Type::Shape(id), Some(Shape::Union(members))) => {
             let mut text = format!("{{ let _raised: &dyn std::any::Any = {raised}; ");
@@ -228,7 +223,7 @@ pub(super) fn rescued_function_clause(
     let normalized = format!(
         "crate::ExnShared::new((\"true\", \"nil\", {arity}, \"nil\", _function.name, \"nil\", _function.module))"
     );
-    let value = coerce(&normalized, native, ty, representation.shapes);
+    let value = representation.shapes.convert(&normalized, native, ty);
     let native = format!(
         "{{ let Some(_function) = _try_error.function_clause_info() else {{ return Err(_try_error); }}; {value} }}"
     );
@@ -293,6 +288,6 @@ pub(super) fn unicode_conversion_payload(
     );
     (
         pattern,
-        coerce(&value, source, target, representation.shapes),
+        representation.shapes.convert(&value, source, target),
     )
 }

@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, coerce, expression, regex_capture_result};
+use super::{Mapping, Representation, expression, regex_capture_result};
 use crate::analysis::{ExprKind, FunctionId, RegexCapture, Type, TypedExpr};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -54,7 +54,7 @@ pub(super) fn run<'a>(
         rust.push_str("let _offset = 0; ");
     }
 
-    let atom = |value: &str| coerce(value, Type::ATOM, expr.ty, representation.shapes);
+    let atom = |value: &str| representation.shapes.convert(value, Type::ATOM, expr.ty);
     let nomatch = atom("\"nomatch\"");
     let matched = atom("\"match\"");
     let once = "_pattern.match_subject(_subject.as_bytes(), _offset)?";
@@ -70,11 +70,10 @@ pub(super) fn run<'a>(
         write!(rust, "if _pattern.names()?.len() == 0 {{ if {once}.is_some() {{ {matched} }} else {{ {nomatch} }} }} else {{ ").unwrap();
     }
     let item = regex_capture_result(&settings.run, "_pattern", "_subject", representation.bigint);
-    let result = coerce(
+    let result = representation.shapes.convert(
         "crate::ExnShared::new((\"match\", _captures))",
         found,
         expr.ty,
-        representation.shapes,
     );
     if settings.global {
         write!(rust, "let mut _rows = Vec::new(); _pattern.scan_subject(_subject.as_bytes(), _offset, |_found| {{ _rows.push({item}); Ok(()) }})?; if _rows.is_empty() {{ {nomatch} }} else {{ let _captures = List::from_values(_rows.into_iter()); {result} }}").unwrap();

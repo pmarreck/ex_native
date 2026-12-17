@@ -1,6 +1,6 @@
 use super::{
     FunctionId, Mapping, Representation, Shape, Type, TypedExpr, case, expression, inspect,
-    rust_identifiers, type_name,
+    rust_identifiers,
 };
 use crate::analysis::{Filename, FilenameComponent, PathChardata};
 use crate::shapes::Shapes;
@@ -270,7 +270,7 @@ fn projector(id: usize, representation: Representation<'_>) -> String {
         }
         Some(Shape::RecursiveList(leaf)) => {
             let term = projection("_leaf", *leaf, representation);
-            let leaf = type_name(*leaf, representation);
+            let leaf = representation.rust_type(*leaf);
             writeln!(output, "fn path_recursive_{id}(value: &RecursiveItem<{leaf}>) -> PathValue<'_> {{ match value {{ RecursiveItem::Leaf(_leaf) => {term}, RecursiveItem::Branch(list) => PathValue::List(PathList::new(list.iter().map(path_recursive_{id}), None)), }} }}").unwrap();
             format!("PathValue::List(PathList::new(value.iter().map(path_recursive_{id}), None))")
         }

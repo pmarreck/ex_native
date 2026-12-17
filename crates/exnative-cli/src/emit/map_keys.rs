@@ -1,4 +1,4 @@
-use super::{Representation, type_name};
+use super::Representation;
 use crate::analysis::Type;
 use crate::shapes::Shape;
 use std::collections::BTreeSet;
@@ -32,7 +32,7 @@ pub(super) fn constructor(
 
 pub(super) fn identity(value: &str, ty: Type, representation: Representation<'_>) -> String {
     let encoder = encoder(ty, representation);
-    let ty = type_name(ty, representation);
+    let ty = representation.rust_type(ty);
     format!("KeyEncoding::of::<{ty}>({value}, {encoder})")
 }
 
@@ -107,7 +107,7 @@ fn encode_shape(ty: Type, representation: Representation<'_>) -> String {
     }
     match shapes.get(ty).expect("encoded map key is a shape") {
         Shape::Union(members) => {
-            let name = type_name(ty, representation);
+            let name = representation.rust_type(ty);
             let mut body = String::from("match value { ");
             for (index, &member) in members.iter().enumerate() {
                 let member = append("member", member, representation);

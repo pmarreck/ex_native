@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, coerce, recursive_list, references, typed_operand};
+use super::{Representation, Shape, Type, recursive_list, references};
 use crate::analysis::{UnicodeConversionCall, UnicodeEncoding};
 
 pub(super) mod deep;
@@ -58,11 +58,11 @@ fn convert(
     } else {
         "|character| character as i64"
     };
-    let success = |value: &str, ty| coerce(value, ty, result, rep.shapes);
+    let success = |value: &str, ty| rep.shapes.convert(value, ty, result);
     let failure = |rest: &str, rest_type: Type| {
-        let rest = coerce(rest, rest_type, call.remainder, rep.shapes);
+        let rest = rep.shapes.convert(rest, rest_type, call.remainder);
         let tuple = format!("crate::ExnShared::new((_kind, _converted, {rest}))");
-        coerce(&tuple, call.error, result, rep.shapes)
+        rep.shapes.convert(&tuple, call.error, result)
     };
     references::variants(
         "_unicode_input",
@@ -238,7 +238,7 @@ fn nested_conversion(
             "UnicodeFragment::Invalid".to_owned()
         }
     });
-    let binary = coerce("bytes", Type::Binary, *leaf, rep.shapes);
+    let binary = rep.shapes.convert("bytes", Type::Binary, *leaf);
     let (runtime, encodings, converted) =
         nested_runtime(latin1, call.check_nested_leaves, call.output, scalar);
     let binary_failure = failure("rest", Type::Binary);
@@ -319,7 +319,7 @@ fn improper_input(
         .iter()
         .any(|ty| ty.is_binary())
         .then(|| {
-            let tail = typed_operand(&format!("&({part})"), ty, Type::Binary, rep);
+            let tail = rep.project_operand(&format!("&({part})"), ty, Type::Binary);
             (list, tail)
         })
 }
@@ -370,15 +370,15 @@ fn improper_failure(
         .improper_remainder
         .as_ref()
         .expect("improper Unicode result layout");
-    let leaf = coerce("leaf.clone()", leaf, layout.item, rep.shapes);
-    let branch = coerce("branch.clone()", nested, layout.item, rep.shapes);
+    let leaf = rep.shapes.convert("leaf.clone()", leaf, layout.item);
+    let branch = rep.shapes.convert("branch.clone()", nested, layout.item);
     let pending_item = rep
         .shapes
         .list_element(layout.pending)
         .flatten()
         .expect("pending remainder item");
-    let pending = coerce("pending", Type::Binary, pending_item, rep.shapes);
-    let rest = coerce("_rest", layout.list, pending_item, rep.shapes);
+    let pending = rep.shapes.convert("pending", Type::Binary, pending_item);
+    let rest = rep.shapes.convert("_rest", layout.list, pending_item);
     let with_pending = failure("rest", layout.pending);
     let without_pending = failure("_rest", layout.list);
     format!(
@@ -412,13 +412,10 @@ fn latin1_integer_remainder(
     } else {
         "*_bad_point < 0"
     };
-    let first = coerce(
-        "List::from_array([_bad_point.clone()])",
-        integers,
-        element,
-        rep.shapes,
-    );
-    let item = coerce("point.clone()", Type::Integer, element, rep.shapes);
+    let first = rep
+        .shapes
+        .convert("List::from_array([_bad_point.clone()])", integers, element);
+    let item = rep.shapes.convert("point.clone()", Type::Integer, element);
     format!(
         "let _bad_point = _rest.first().expect(\"invalid codepoint remainder\");
          if {negative} {{

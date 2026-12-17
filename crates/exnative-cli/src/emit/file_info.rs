@@ -1,4 +1,4 @@
-use super::{Representation, Type, coerce, references};
+use super::{Representation, Type, references};
 use crate::analysis::FileInfoCall;
 
 pub(super) fn outcome(call: &FileInfoCall, ty: Type, rep: Representation<'_>) -> String {
@@ -15,19 +15,11 @@ pub(super) fn outcome(call: &FileInfoCall, ty: Type, rep: Representation<'_>) ->
             }
         },
     );
-    let posix = coerce(
-        "Integer::Small(seconds)",
-        Type::Integer,
-        call.timestamp,
-        rep.shapes,
-    );
-    let datetime = coerce(
-        "crate::ExnShared::new((crate::ExnShared::new((Integer::Small(y), Integer::Small(m), Integer::Small(d))), crate::ExnShared::new((Integer::Small(h), Integer::Small(n), Integer::Small(s)))))",
-        call.datetime,
-        call.timestamp,
-        rep.shapes,
-    );
-    let ok = coerce(
+    let posix = rep
+        .shapes
+        .convert("Integer::Small(seconds)", Type::Integer, call.timestamp);
+    let datetime = rep.shapes.convert("crate::ExnShared::new((crate::ExnShared::new((Integer::Small(y), Integer::Small(m), Integer::Small(d))), crate::ExnShared::new((Integer::Small(h), Integer::Small(n), Integer::Small(s)))))", call.datetime, call.timestamp);
+    let ok = rep.shapes.convert(
         r#"crate::ExnShared::new(("ok", crate::ExnShared::new((
             "file_info", Integer::normalize(IBig::from(info.size)), info.kind, info.access,
             atime, mtime, ctime, Integer::Small(i64::from(info.mode)),
@@ -37,13 +29,11 @@ pub(super) fn outcome(call: &FileInfoCall, ty: Type, rep: Representation<'_>) ->
         ))))"#,
         call.ok,
         ty,
-        rep.shapes,
     );
-    let error = coerce(
+    let error = rep.shapes.convert(
         r#"crate::ExnShared::new(("error", reason))"#,
         call.error,
         ty,
-        rep.shapes,
     );
     format!(
         r#"match read_file_info(_path.as_bytes(), {mode}, _follow == "true") {{

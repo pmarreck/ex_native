@@ -1,5 +1,5 @@
 use super::{FunctionId, Mapping, Representation, TcpCall, TcpOperation, Type};
-use super::{coerce, expression, integer_option};
+use super::{expression, integer_option};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -70,11 +70,10 @@ pub(super) fn emit<'a>(
     let error = call
         .error
         .expect("all TCP operations except close can fail");
-    let error = coerce(
+    let error = representation.shapes.convert(
         "ExnShared::new((\"error\", _error.atom()))",
         error,
         expression_type,
-        representation.shapes,
     );
     let success = match call.operation {
         Listen | Accept | Connect => "ExnShared::new((\"ok\", _value))",
@@ -86,12 +85,9 @@ pub(super) fn emit<'a>(
         Send | Shutdown => "\"ok\"",
         Close => unreachable!("close was handled above"),
     };
-    let success = coerce(
-        success,
-        call.success,
-        expression_type,
-        representation.shapes,
-    );
+    let success = representation
+        .shapes
+        .convert(success, call.success, expression_type);
     write!(rust, "match {operation} {{ Ok(_value) => {{ ").unwrap();
     if call.operation.creates_socket() {
         rust.push_str("_actor.retain_tcp(&_value); ");

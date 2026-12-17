@@ -1,4 +1,4 @@
-use super::{Representation, Type, builtin_function_clause, coerce, prepend_improper, references};
+use super::{Representation, Type, builtin_function_clause, prepend_improper, references};
 use crate::analysis::{FlatCodepointCall, ImproperCodepointCall};
 
 pub(super) fn outcome(call: &FlatCodepointCall, result: Type, rep: Representation<'_>) -> String {
@@ -18,34 +18,32 @@ pub(super) fn outcome(call: &FlatCodepointCall, result: Type, rep: Representatio
         if call.item == binary.element {
             value.to_owned()
         } else {
-            let item = coerce("item.clone()", call.item, binary.element, shapes);
+            let item = shapes.convert("item.clone()", call.item, binary.element);
             format!(
                 "List::from_values({value}.iter().map(|item| {item}).collect::<Vec<_>>().into_iter())"
             )
         }
     };
     let typed_point = typed_point(rep);
-    let proper = |value: &str| coerce(value, binary.proper, result, shapes);
+    let proper = |value: &str| shapes.convert(value, binary.proper, result);
     let empty = proper("List::from_array([])");
     let existing = proper(&into_proper("list"));
-    let found = coerce(
+    let found = shapes.convert(
         &format!("crate::ExnShared::new(({typed_point}, rest))"),
         binary.found,
         result,
-        shapes,
     );
-    let first = coerce(typed_point, Type::Integer, binary.element, shapes);
-    let remainder = coerce("rest", Type::Binary, binary.element, shapes);
+    let first = shapes.convert(typed_point, Type::Integer, binary.element);
+    let remainder = shapes.convert("rest", Type::Binary, binary.element);
     let proper_found = proper(&format!(
         "({}).prepend([{first}, {remainder}].into_iter())",
         into_proper("tail")
     ));
     let error = |value, ty| {
-        coerce(
+        shapes.convert(
             &format!(r#"crate::ExnShared::new(("error", {value}))"#),
             ty,
             result,
-            shapes,
         )
     };
     let binary_error = error("rest", binary.binary_error);
@@ -88,34 +86,27 @@ pub(super) fn improper_outcome(
         )
     });
     let classifier = classifier(call.item, rep);
-    let point = coerce(typed_point(rep), Type::Integer, call.item, shapes);
-    let rest = coerce("rest", Type::Binary, call.item, shapes);
+    let point = shapes.convert(typed_point(rep), Type::Integer, call.item);
+    let rest = shapes.convert("rest", Type::Binary, call.item);
     let list = |heads| {
         let value = format!("crate::ExnShared::new(({heads}, _terminal))");
-        coerce(&value, call.list, result, shapes)
+        shapes.convert(&value, call.list, result)
     };
     let existing = list("list");
     let found = list(&format!("tail.prepend([{point}, {rest}].into_iter())"));
-    let terminal_point = coerce(
-        &format!(
+    let terminal_point = shapes.convert(&format!(
             "crate::ExnShared::new((List::from_array([{point}]), _terminal.byte_slice(width, len - width)))"
-        ),
-        call.list,
-        result,
-        shapes,
-    );
-    let empty = coerce("List::from_array([])", call.empty, result, shapes);
-    let binary_error = coerce(
+        ), call.list, result);
+    let empty = shapes.convert("List::from_array([])", call.empty, result);
+    let binary_error = shapes.convert(
         r#"crate::ExnShared::new(("error", _terminal))"#,
         call.binary_error,
         result,
-        shapes,
     );
-    let list_error = coerce(
+    let list_error = shapes.convert(
         r#"crate::ExnShared::new(("error", crate::ExnShared::new((list, _terminal))))"#,
         call.list_error,
         result,
-        shapes,
     );
     let bad_integer = builtin_function_clause(":unicode_util.cpl/2");
     format!(

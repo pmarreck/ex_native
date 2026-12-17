@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, case, coerce, expression, signed_offset, type_name};
+use super::{Mapping, Representation, case, expression, signed_offset};
 use crate::analysis::{ExprKind, FunctionId, ResourceMode, StreamOperation, Type, TypedExpr};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
@@ -27,8 +27,8 @@ pub(super) fn consume<'a>(
     };
     let [start, next, cleanup] = callbacks.as_ref();
     let shapes = representation.shapes;
-    let state_type = type_name(*state, representation);
-    let next_type = type_name(next.ty, representation);
+    let state_type = representation.rust_type(*state);
+    let next_type = representation.rust_type(next.ty);
     let next_suspends = next.suspends(representation.suspending);
     let cleanup_suspends = cleanup.suspends(representation.suspending);
     let (async_next, await_next) = if next_suspends {
@@ -52,7 +52,7 @@ pub(super) fn consume<'a>(
     }
     rust.push_str("let _start = ");
     expression(start, indices, rust, line, mappings, representation);
-    let initial = coerce("_start", start.ty, *state, shapes);
+    let initial = shapes.convert("_start", start.ty, *state);
     write!(rust, "; let mut _state: {state_type} = {initial}; let _advance = {async_next}|_for_item: {state_type}| -> Result<{next_type}, RuntimeError> {{ Ok(").unwrap();
     expression(next, indices, rust, line, mappings, representation);
     write!(
@@ -64,7 +64,7 @@ pub(super) fn consume<'a>(
     rust.push_str("; Ok(()) }; ");
 
     if let Some(element) = element {
-        let item_type = type_name(*element, representation);
+        let item_type = representation.rust_type(*element);
         rust.push_str("let mut _items = std::collections::VecDeque::new(); ");
         if *operation == StreamOperation::Fetch {
             rust.push_str("let mut _remaining = _limit; ");
@@ -101,14 +101,9 @@ pub(super) fn consume<'a>(
             });
         }
         StreamOperation::Fetch => {
-            let missing = coerce("\"error\"", Type::ATOM, expr.ty, shapes);
+            let missing = shapes.convert("\"error\"", Type::ATOM, expr.ty);
             if let Some(hit) = hit {
-                let found = coerce(
-                    "crate::ExnShared::new((\"ok\", item))",
-                    *hit,
-                    expr.ty,
-                    shapes,
-                );
+                let found = shapes.convert("crate::ExnShared::new((\"ok\", item))", *hit, expr.ty);
                 write!(rust, "let _found = if _negative && _items.len() < _limit {{ None }} else {{ _items.pop_front() }}; match _found {{ Some(item) => {found}, None => {missing} }} }}").unwrap();
             } else {
                 write!(rust, "{missing} }}").unwrap();
@@ -147,7 +142,7 @@ fn emit_batch(
             rust.push_str("} ");
         }
         Some(Shape::Tuple(fields)) if fields.len() == 2 => {
-            let next_state = coerce("_batch.1.clone()", fields[1], state, shapes);
+            let next_state = shapes.convert("_batch.1.clone()", fields[1], state);
             write!(rust, "_state = {next_state}; ").unwrap();
             match mode {
                 ResourceMode::Resource => {
@@ -156,7 +151,7 @@ fn emit_batch(
                 }
                 ResourceMode::Unfold => {
                     let element = element.expect("the unfold step yields a value");
-                    let item = coerce("_batch.0.clone()", fields[0], element, shapes);
+                    let item = shapes.convert("_batch.0.clone()", fields[0], element);
                     write!(rust, "if _accept({item}) {{ break 'resource; }} ").unwrap();
                 }
             }
@@ -191,12 +186,7 @@ fn emit_entries(
     } else if ty.is_atom() {
         write!(rust, "if *_entries == \"halt\" {{ break 'resource; }} _cleanup(_state){await_cleanup}?; return Err(RuntimeError::EnumerableAtom(*_entries)); ").unwrap();
     } else if let Some(Some(item)) = shapes.list_element(ty) {
-        let item = coerce(
-            "entry",
-            item,
-            element.expect("resource item layout"),
-            shapes,
-        );
+        let item = shapes.convert("entry", item, element.expect("resource item layout"));
         write!(
             rust,
             "for entry in _entries.iter().cloned() {{ if _accept({item}) {{ break 'resource; }} }} "

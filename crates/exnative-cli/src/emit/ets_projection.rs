@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, map_keys, type_name};
+use super::{Representation, Shape, Type, map_keys};
 use std::fmt::Write;
 
 pub(super) fn decode(term: &str, ty: Type, rep: Representation<'_>) -> String {
@@ -104,6 +104,6 @@ pub(super) fn decode(term: &str, ty: Type, rep: Representation<'_>) -> String {
         }
         _ => unreachable!("ETS projections have a decodable type"),
     };
-    let result = type_name(ty, rep);
+    let result = rep.rust_type(ty);
     format!("((|term: &[u8]| -> Option<{result}> {{ {body} }})({term}))")
 }

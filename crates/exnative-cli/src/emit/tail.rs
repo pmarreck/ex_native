@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, coerce, expression, type_name};
+use super::{Mapping, Representation, expression};
 use crate::analysis::{ExprKind, FunctionId, Program, TailMechanism, Type, TypedExpr};
 use crate::shapes::{Shape, Shapes};
 use std::collections::BTreeMap;
@@ -22,11 +22,11 @@ pub(super) fn dispatchers<'a>(
         for member in &group.members {
             write!(rust, "    F{}(", indices[member]).unwrap();
             for (_, ty) in &program.functions[member].params {
-                write!(rust, "{}, ", type_name(*ty, representation)).unwrap();
+                write!(rust, "{}, ", representation.rust_type(*ty)).unwrap();
             }
             rust.push_str("),\n");
         }
-        let result = type_name(group.result, representation);
+        let result = representation.rust_type(group.result);
         let asynchronous = if program.suspending.contains(&group.members[0]) {
             "async "
         } else {
@@ -69,12 +69,10 @@ pub(super) fn dispatchers<'a>(
                 representation,
             );
             if widen {
-                let result = coerce(
-                    "_result",
-                    function.body.ty,
-                    group.result,
-                    representation.shapes,
-                );
+                let result =
+                    representation
+                        .shapes
+                        .convert("_result", function.body.ty, group.result);
                 write!(rust, "; {result} }}").unwrap();
             }
             rust.push_str("),\n");
@@ -94,7 +92,7 @@ pub(super) fn narrow_result(source: Type, destination: Type, shapes: &Shapes) ->
         .enumerate()
         .filter(|(_, ty)| allowed.contains(ty))
     {
-        let member = coerce("member", ty, destination, shapes);
+        let member = shapes.convert("member", ty, destination);
         write!(code, "Shape{id}::V{index}(member) => {member}, ").unwrap();
     }
     code.push_str("_ => unreachable!(\"dispatcher returned outside its entry result domain\"), }");

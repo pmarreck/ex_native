@@ -1,8 +1,8 @@
 pub(super) use super::diagnostic_text::value_text;
 use super::{
-    Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression, coerce,
+    Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression,
     comparison_expression, expression, improper_remainder, little_endian, located_error,
-    map_lookup, match_value, needs_clone, scalar_order, source_frame, sourced_error, type_name,
+    map_lookup, match_value, needs_clone, scalar_order, source_frame, sourced_error,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, BooleanOp, CaseClause, ClauseChecks, ClausePatternChecks, ExprKind,
@@ -24,7 +24,7 @@ pub(super) fn emit<'a>(
     representation: Representation<'_>,
 ) {
     if let Some((subject, clause, binding)) = super::moves::simple_assignment(expr) {
-        let name = type_name(subject.ty, representation);
+        let name = representation.rust_type(subject.ty);
         write!(rust, "{{ let v{binding}: {name} = ").unwrap();
         expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
@@ -76,7 +76,7 @@ fn emit_case<'a>(
                 ..
             }
         ) {
-            write!(rust, ": &{}", type_name(subject.ty, representation)).unwrap();
+            write!(rust, ": &{}", representation.rust_type(subject.ty)).unwrap();
         }
         rust.push_str(" = ");
         borrow_expression(subject, indices, rust, line, mappings, representation);
@@ -213,11 +213,13 @@ fn emit_case<'a>(
             write!(
                 rust,
                 "let _body: {} = ",
-                type_name(clause.body.ty, representation)
+                representation.rust_type(clause.body.ty)
             )
             .unwrap();
             expression(&clause.body, indices, rust, line, mappings, representation);
-            let result = coerce("_body", clause.body.ty, expr.ty, representation.shapes);
+            let result = representation
+                .shapes
+                .convert("_body", clause.body.ty, expr.ty);
             write!(rust, "; break 'exn_case {result}; ").unwrap();
         }
         if guarded {
@@ -280,11 +282,10 @@ fn emit_case<'a>(
                 let mut items = Vec::with_capacity(subjects.len());
                 if let Some(element) = representation.shapes.list_element(*ty).flatten() {
                     items.extend(subjects.iter().enumerate().map(|(index, subject)| {
-                        coerce(
+                        representation.shapes.convert(
                             &format!("(*_case_subject{index}).clone()"),
                             subject.ty,
                             element,
-                            representation.shapes,
                         )
                     }));
                 }
@@ -1024,7 +1025,7 @@ fn emit_bindings<'a>(
         write!(
             rust,
             "let v{version}: {} = ",
-            type_name(value.ty, representation)
+            representation.rust_type(value.ty)
         )
         .unwrap();
         expression(value, indices, rust, line, mappings, representation);
@@ -1063,7 +1064,7 @@ pub(super) fn field_lookup(
                         } else {
                             "*value"
                         };
-                        let field = coerce(field, member, output, shapes);
+                        let field = shapes.convert(field, member, output);
                         write!(branches, "Shape{id}::V{index}(value) => Some({field}), ").unwrap();
                     }
                 }
@@ -1075,7 +1076,7 @@ pub(super) fn field_lookup(
             } else {
                 "*field"
             };
-            let result = coerce(owned, *field, output, representation.shapes);
+            let result = representation.shapes.convert(owned, *field, output);
             format!("({lookup}).map(|field| {result})")
         }
         MapFieldAccess::Struct(entries) => {
@@ -1106,7 +1107,7 @@ pub(super) fn field_lookup(
                         (format!("{subject}.{index}{owned}"), *ty)
                     }
                 };
-                let result = coerce(&field, ty, output, representation.shapes);
+                let result = representation.shapes.convert(&field, ty, output);
                 write!(lookup, "Some({name:?}) => Some({result}), ").unwrap();
             }
             lookup.push_str("_ => None, }");
@@ -1407,8 +1408,8 @@ fn emit_match_check<'a>(
                 }
                 for (index, (&head, &target)) in member.heads.iter().zip(output).enumerate() {
                     if let Some(leaf) = recursive {
-                        let leaf = coerce("_leaf.clone()", leaf, target, shapes);
-                        let branch = coerce("_branch.clone()", member.layout, target, shapes);
+                        let leaf = shapes.convert("_leaf.clone()", leaf, target);
+                        let branch = shapes.convert("_branch.clone()", member.layout, target);
                         write!(
                             rust,
                             "match _items[{index}] {{ RecursiveItem::Leaf(_leaf) => {leaf}, RecursiveItem::Branch(_branch) => {branch}, }}, "
@@ -1424,7 +1425,7 @@ fn emit_match_check<'a>(
                     write!(
                         rust,
                         "{}, ",
-                        coerce(&field, head, target, representation.shapes)
+                        representation.shapes.convert(&field, head, target)
                     )
                     .unwrap();
                 }
@@ -1443,7 +1444,7 @@ fn emit_match_check<'a>(
                     } else {
                         format!("_list{}.clone()", ".1".repeat(count))
                     };
-                    coerce(&tail, member.tail, output[count], shapes)
+                    shapes.convert(&tail, member.tail, output[count])
                 };
                 write!(rust, "{result}, )), ").unwrap();
             }
@@ -1471,7 +1472,7 @@ fn emit_match_check<'a>(
             )
             .unwrap();
             for (member, list_type, source) in members {
-                let rest = coerce("_rest", *list_type, *tail, representation.shapes);
+                let rest = representation.shapes.convert("_rest", *list_type, *tail);
                 let fields = match element {
                     Some(target) => {
                         let source = source.expect("nonempty prefix has elements");
@@ -1480,8 +1481,8 @@ fn emit_match_check<'a>(
                         } else {
                             "*_items[index]"
                         };
-                        let item = coerce(owned, source, *target, representation.shapes);
-                        let target = type_name(*target, representation);
+                        let item = representation.shapes.convert(owned, source, *target);
+                        let target = representation.rust_type(*target);
                         format!("std::array::from_fn::<{target}, {len}, _>(|index| {item})")
                     }
                     None => "[] as [(); 0]".to_owned(),
@@ -1500,7 +1501,7 @@ fn emit_match_check<'a>(
             write!(
                 rust,
                 "let Some(_map_value{id}) = {{ let _key: {} = ",
-                type_name(key.ty, representation)
+                representation.rust_type(key.ty)
             )
             .unwrap();
             expression(key, indices, rust, line, mappings, representation);
@@ -1524,7 +1525,7 @@ fn emit_match_check<'a>(
             write!(
                 rust,
                 "let Some(_map_value{id}) = {{ let _key: {} = ",
-                type_name(key.ty, representation)
+                representation.rust_type(key.ty)
             )
             .unwrap();
             expression(key, indices, rust, line, mappings, representation);
@@ -1579,7 +1580,7 @@ fn emit_match_check<'a>(
                 } else {
                     "*value"
                 };
-                let narrowed = coerce(owned, *ty, *output, representation.shapes);
+                let narrowed = representation.shapes.convert(owned, *ty, *output);
                 write!(rust, "Shape{shape}::V{member}(value) => Some({narrowed}), ").unwrap();
             }
             rust.push_str("_ => None, } }");
@@ -1603,11 +1604,10 @@ fn emit_match_check<'a>(
                     } else {
                         ""
                     };
-                    let field = coerce(
+                    let field = representation.shapes.convert(
                         &format!("member.{index}{owned}"),
                         source,
                         target,
-                        representation.shapes,
                     );
                     write!(rust, "{field}, ").unwrap();
                 }

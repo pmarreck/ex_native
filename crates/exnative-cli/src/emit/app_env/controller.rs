@@ -1,6 +1,6 @@
 use super::{Mapping, Representation, expression};
 use crate::analysis::{EnvironmentCall, EnvironmentOption, ExprKind, FunctionId, Type, TypedExpr};
-use crate::emit::{actor_delay, coerce, typed_operand};
+use crate::emit::actor_delay;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -33,11 +33,10 @@ pub(in crate::emit) fn controlled<'a>(
             write!(rust, "let {selected} = ").unwrap();
             expression(value, indices, rust, line, mappings, representation);
             let parsed = actor_delay(&format!("{selected}.clone()"), value.ty, representation);
-            let integer = typed_operand(
+            let integer = representation.project_operand(
                 &format!("{selected}.clone()"),
                 value.ty,
                 Type::Integer,
-                representation,
             );
             let nonnegative = if representation.bigint {
                 "value.as_big().as_ref() >= &ibig::IBig::from(0)"
@@ -66,12 +65,7 @@ pub(in crate::emit) fn controlled<'a>(
     if let Some(value) = &call.persistence {
         rust.push_str("let _env_persistent_value = ");
         expression(value, indices, rust, line, mappings, representation);
-        let atom = typed_operand(
-            "_env_persistent_value",
-            value.ty,
-            Type::ATOM,
-            representation,
-        );
+        let atom = representation.project_operand("_env_persistent_value", value.ty, Type::ATOM);
         write!(rust, "; let _env_persistent = match {atom} {{ Some(\"true\") => true, Some(\"false\") => false, _ => return Err(RuntimeError::BifArgument(\"invalid application environment persistent option\")), }}; ").unwrap();
     }
     if !call.queued {
@@ -141,11 +135,10 @@ pub(in crate::emit) fn controlled<'a>(
         let mailbox = representation
             .actor_message
             .expect("a late reply uses the actor mailbox");
-        let packet = coerce(
+        let packet = representation.shapes.convert(
             r#"crate::ExnShared::new((crate::ExnShared::new(("alias", _env_reference)), reply))"#,
             message,
             mailbox,
-            representation.shapes,
         );
         write!(rust, "let _env_reply = if _env_oversized {{ let (_env_reference, _env_post) = _actor.controller_reply_alias()?; let response = APPLICATION_ENVIRONMENT_CONTROLLER.call_with_oversized_timeout(_env_update, move |result| {{ if let Ok(reply) = result {{ _env_post(ActorMessage({packet})); }} }}); if response.is_some() {{ _actor.demonitor(_env_reference); }} response }} else {{ {ordinary} }}; ").unwrap();
     } else {

@@ -1,5 +1,5 @@
 use super::{
-    Mapping, Representation, actor_exit_reason, application, coerce, down_message, emit_protected,
+    Mapping, Representation, actor_exit_reason, application, down_message, emit_protected,
     exit_message, expression, monitor_message_matches, tuple_exit_status,
 };
 use crate::analysis::{
@@ -49,12 +49,7 @@ pub(super) fn start<'a>(
     }
     write!(rust, "; let _settings = supervisor::Options {{ name: _name, strategy: supervisor::Strategy::{strategy}, max_restarts: {}, max_seconds: {} }}; let _signals = {signals}; ", plan.max_restarts, plan.max_seconds).unwrap();
 
-    let success = coerce(
-        "crate::ExnShared::new((\"ok\", pid))",
-        plan.success,
-        result,
-        shapes,
-    );
+    let success = shapes.convert("crate::ExnShared::new((\"ok\", pid))", plan.success, result);
     let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
         unreachable!()
     };
@@ -65,14 +60,9 @@ pub(super) fn start<'a>(
         unreachable!()
     };
     let reason = startup_error_reason("reason.0", detail[2], representation);
-    let failure = coerce(
-        &format!(
+    let failure = shapes.convert(&format!(
             "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"shutdown\", crate::ExnShared::new((\"failed_to_start_child\", id, {reason}))))))"
-        ),
-        plan.failure,
-        result,
-        shapes,
-    );
+        ), plan.failure, result);
     let taken = already_started(plan, result, representation);
     write!(rust, "match supervisor::start_link(_actor, _children, _settings, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
 }
@@ -95,16 +85,11 @@ fn already_started(
     let Some(Shape::Tuple(success)) = shapes.get(plan.success) else {
         unreachable!()
     };
-    let pid = coerce("pid", success[1], reason[1], shapes);
-    let undefined = coerce("\"undefined\"", Type::ATOM, reason[1], shapes);
-    coerce(
-        &format!(
+    let pid = shapes.convert("pid", success[1], reason[1]);
+    let undefined = shapes.convert("\"undefined\"", Type::ATOM, reason[1]);
+    shapes.convert(&format!(
             "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"already_started\", match owner {{ Some(pid) => {pid}, None => {undefined} }}))))"
-        ),
-        taken,
-        result,
-        shapes,
-    )
+        ), taken, result)
 }
 
 pub(super) fn signals(
@@ -199,11 +184,11 @@ pub(super) fn startup_error_reason(
         unreachable!("supervisor start errors are a subset of actor exit reasons");
     };
     let allowed = shapes.alternatives(&expected);
-    let fallback = coerce("\"error\"", Type::ATOM, expected, shapes);
+    let fallback = shapes.convert("\"error\"", Type::ATOM, expected);
     let mut branches = format!("match {value} {{ ");
     for (index, &ty) in members.iter().enumerate() {
         let branch = if allowed.contains(&ty) {
-            coerce("member", ty, expected, shapes)
+            shapes.convert("member", ty, expected)
         } else {
             fallback.clone()
         };
@@ -246,11 +231,10 @@ fn startup_result(
             format!("if {value}.0 == \"ok\" {{ Ok(Some({started})) }} else {{ {invalid} }}")
         }
         (_, Some(Shape::Tuple(fields))) => {
-            let reason = coerce(
+            let reason = shapes.convert(
                 &format!("{value}.1.clone()"),
                 fields[1],
                 representation.actor_exit,
-                shapes,
             );
             format!(
                 "if {value}.0 == \"error\" {{ Err(ActorExitReason({reason})) }} else {{ {invalid} }}"
@@ -265,12 +249,7 @@ fn take_exit(message: Type, exit: Type, representation: Representation<'_>) -> S
     let Some(Shape::Tuple(fields)) = shapes.get(exit) else {
         unreachable!()
     };
-    let reason = coerce(
-        "signal.2.clone()",
-        fields[2],
-        representation.actor_exit,
-        shapes,
-    );
+    let reason = shapes.convert("signal.2.clone()", fields[2], representation.actor_exit);
     let decode = format!(
         "if signal.0 == \"EXIT\" {{ Some((signal.1, ActorExitReason({reason}))) }} else {{ None }}"
     );

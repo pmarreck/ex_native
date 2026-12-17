@@ -138,8 +138,10 @@ defmodule NativeOracle.Generator do
     """
   end
 
-  # Elixir reads `module.unquote(...)`, even with a quoted name, as
-  # unquoting, so uri_string:unquote/1 is called through apply/3.
+  # get_keys has no ordering contract. Keep every element including duplicates.
+  defp call(:proplists, :get_keys, arguments), do: ":lists.sort(:proplists.get_keys(#{arguments}))"
+
+  # Elixir treats module.unquote(...) as unquoting even when the name is quoted.
   defp call(module, name, arguments) when name in [:unquote, :unquote_splicing],
     do: "apply(#{inspect(module)}, #{inspect(name)}, [#{arguments}])"
 

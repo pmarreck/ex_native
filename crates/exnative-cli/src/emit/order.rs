@@ -13,7 +13,7 @@
 //! whose values have such an order (`Shapes::is_orderable`).
 
 use super::equality::{needs_structural, type_id};
-use super::{Representation, scalar_order, type_name};
+use super::{Representation, scalar_order};
 use crate::analysis::{ExprKind, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Shape, Shapes};
@@ -94,8 +94,8 @@ impl Order {
             writeln!(
                 self.source,
                 "fn {name}(_left: &{}, _right: &{}) -> std::cmp::Ordering {{ {body} }}\n",
-                type_name(left, representation),
-                type_name(right, representation)
+                representation.rust_type(left),
+                representation.rust_type(right)
             )
             .unwrap();
         }

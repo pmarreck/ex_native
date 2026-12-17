@@ -1,7 +1,4 @@
-use super::{
-    Mapping, Representation, coerce, equality, expression, list_element, list_iteration,
-    member_pattern, type_name,
-};
+use super::{Mapping, Representation, equality, expression, list_element, list_iteration};
 use crate::analysis::list_myers::NestedDiff;
 use crate::analysis::{ExprKind, FunctionId, TypedExpr};
 use std::collections::BTreeMap;
@@ -46,13 +43,13 @@ pub(super) fn emit<'a>(
         return;
     };
     let shapes = representation.shapes;
-    let element_name = type_name(element, representation);
+    let element_name = representation.rust_type(element);
     for (index, (name, source)) in [("_left", left), ("_right", right)].iter().enumerate() {
         write!(rust, "; let _items_{index}: Vec<{element_name}> = ").unwrap();
         if let (domain, Some(item)) = &domains[index] {
             write!(rust, "{{ let _source = {name}; (").unwrap();
             list_iteration(rust, source.ty, domain, shapes);
-            let converted = coerce("item", *item, element, shapes);
+            let converted = shapes.convert("item", *item, element);
             write!(rust, ").map(|item| {converted}).collect() }}").unwrap();
         } else {
             rust.push_str("Vec::new()");
@@ -71,11 +68,10 @@ pub(super) fn emit<'a>(
     nested_callback(diff, indices, rust, line, mappings, representation);
     rust.push_str(")?; List::from_values(_script.into_iter().map(|chunk| match chunk { ");
     let script_item = list_element(expr.ty, shapes).expect("diff script has item layout");
-    let plain = coerce(
+    let plain = shapes.convert(
         "crate::ExnShared::new((kind.name(), List::from_values(items.into_iter().cloned())))",
         pair.expect("plain script has a tuple layout"),
         script_item,
-        shapes,
     );
     write!(
         rust,
@@ -83,11 +79,10 @@ pub(super) fn emit<'a>(
     )
     .unwrap();
     if let Some((_, fragment)) = diff.fragment {
-        let nested = coerce(
+        let nested = shapes.convert(
             "crate::ExnShared::new((\"diff\", script))",
             fragment,
             script_item,
-            shapes,
         );
         write!(
             rust,
@@ -114,22 +109,18 @@ fn nested_callback<'a>(
         .as_ref()
         .expect("nonempty nested comparison");
     let result = diff.fragment.map(|(layout, _)| layout);
-    let result_name = result.map_or_else(|| "()".into(), |ty| type_name(ty, representation));
+    let result_name = result.map_or_else(|| "()".into(), |ty| representation.rust_type(ty));
     write!(rust, "|_diff_left, _diff_right| -> Result<Option<{result_name}>, RuntimeError> {{ let _diff_result = ").unwrap();
     expression(computation, indices, rust, line, mappings, representation);
     rust.push_str("; Ok(match _diff_result { ");
     for &member in shapes.alternatives(&computation.ty) {
-        let pattern = member_pattern("script", computation.ty, member, shapes)
+        let pattern = shapes
+            .pattern_for("script", computation.ty, member)
             .expect("valid callback result");
         if member.is_atom() {
             write!(rust, "{pattern} if matches!(script, \"nil\" | \"false\") => None, {pattern} => return Err(RuntimeError::BifArgument(\"\")), ").unwrap();
         } else {
-            let value = coerce(
-                "script",
-                member,
-                result.expect("nested script layout"),
-                shapes,
-            );
+            let value = shapes.convert("script", member, result.expect("nested script layout"));
             write!(rust, "{pattern} => Some({value}), ").unwrap();
         }
     }

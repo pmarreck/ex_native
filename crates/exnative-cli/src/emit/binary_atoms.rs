@@ -1,4 +1,4 @@
-use super::{Representation, Type, binary_bytes_operand, builtin_function_clause, typed_operand};
+use super::{Representation, Type, binary_bytes_operand, builtin_function_clause};
 use crate::analysis::BinaryAtomCall;
 
 pub(super) fn parse(call: &BinaryAtomCall, rep: Representation<'_>) -> String {
@@ -17,7 +17,7 @@ pub(super) fn parse(call: &BinaryAtomCall, rep: Representation<'_>) -> String {
                 .iter()
                 .any(|member| member.is_atom()) =>
         {
-            let borrowed = typed_operand("&_atom_encoding", encoding.ty, Type::ATOM, rep);
+            let borrowed = rep.project_operand("&_atom_encoding", encoding.ty, Type::ATOM);
             format!("({borrowed}).copied()")
         }
         Some(_) => "None".to_owned(),

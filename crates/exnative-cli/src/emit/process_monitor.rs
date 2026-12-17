@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, coerce, down_message_value, references, typed_operand};
+use super::{Representation, Shape, Type, down_message_value, references};
 use std::fmt::Write;
 
 #[derive(Clone, Copy)]
@@ -33,21 +33,17 @@ pub(super) fn configured(
     references::variants(target, ty, "_subject", rep.shapes, |value, ty| {
         let (target, object) = if ty.is_atom() {
             let target = format!("actor_runtime::MonitorDestination::Registered({value})");
-            let object = coerce(
+            let object = rep.shapes.convert(
                 &format!("crate::ExnShared::new(({value}, \"nonode@nohost\"))"),
                 named_subject.expect("registered name layout"),
                 fields[3],
-                rep.shapes,
             );
             (target, object)
         } else {
             let target = format!("actor_runtime::MonitorDestination::Process({value})");
-            let object = coerce(
-                "pid.expect(\"PID monitor subject\")",
-                ty,
-                fields[3],
-                rep.shapes,
-            );
+            let object = rep
+                .shapes
+                .convert("pid.expect(\"PID monitor subject\")", ty, fields[3]);
             (target, object)
         };
         let notification = down_message_value("tag", &object, message, rep);
@@ -80,7 +76,7 @@ pub(super) fn options_in(
         }
         _ => match rep.shapes.list_element(ty) {
             Some(element) => {
-                let default_tag = coerce("\"DOWN\"", Type::ATOM, tag, rep.shapes);
+                let default_tag = rep.shapes.convert("\"DOWN\"", Type::ATOM, tag);
                 let default =
                     format!("(None::<actor_runtime::MonitorAliasMode>, false, {default_tag})");
                 if let Some(element) = element {
@@ -142,10 +138,10 @@ fn option(
                     .iter()
                     .any(|member| member.is_atom()) =>
         {
-            let key = typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
+            let key = rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
             let argument_value = format!("{value}.1.clone()");
-            let alias = typed_operand(&argument_value, *argument, Type::ATOM, rep);
-            let tag_value = coerce(&argument_value, *argument, tag, rep.shapes);
+            let alias = rep.project_operand(&argument_value, *argument, Type::ATOM);
+            let tag_value = rep.shapes.convert(&argument_value, *argument, tag);
             format!(
                 "match {key} {{
                     Some(\"alias\") => settings.0 = Some(match {alias} {{

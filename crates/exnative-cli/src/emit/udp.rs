@@ -1,5 +1,5 @@
 use super::{FunctionId, Mapping, Representation, Type, UdpCall, UdpOperation};
-use super::{coerce, expression, integer_option, tcp};
+use super::{expression, integer_option, tcp};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -56,12 +56,11 @@ pub(super) fn emit<'a>(
             return;
         }
     };
-    let error = coerce(
+    let error = representation.shapes.convert(
         "ExnShared::new((\"error\", _error.atom()))",
         call.error
             .expect("all UDP operations except close can fail"),
         expression_type,
-        representation.shapes,
     );
     let success = match call.operation {
         Open => "ExnShared::new((\"ok\", _value))".into(),
@@ -79,12 +78,9 @@ pub(super) fn emit<'a>(
         }
         Close => unreachable!("close was handled above"),
     };
-    let success = coerce(
-        &success,
-        call.success,
-        expression_type,
-        representation.shapes,
-    );
+    let success = representation
+        .shapes
+        .convert(&success, call.success, expression_type);
     write!(rust, "match {operation} {{ Ok(_value) => {{ ").unwrap();
     if call.operation == Open {
         rust.push_str("_actor.retain_udp(&_value); ");

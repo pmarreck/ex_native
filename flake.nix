@@ -1094,6 +1094,27 @@
         { root = ./tests/m9; programs = processApplications; }
         { root = networkFixtures; programs = networkApplications; }
       ];
+      erlangManifestSources = pkgs.lib.fileset.toSource {
+        root = ./tests/project/erlang-manifest;
+        fileset = pkgs.lib.fileset.unions [
+          ./tests/project/erlang-manifest/lib
+          ./tests/project/erlang-manifest/mix.exs
+        ];
+      };
+      erlangManifestInputs = "${erlangManifestSources} ${./tests/erlang/translation_basics.erl} ${./tests/erlang/translation_effects.erl} ${./tests/erlang/native-manifest.txt}";
+      independentErlangManifest = independentTest "erlang-manifest" ./tests/m0/erlang-manifest.sh
+        "${erlangManifestInputs} rust" "";
+      erlangManifestOracle = pkgs.runCommand "exnative-erlang-manifest-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        bash ${./tests/m0/erlang-manifest.sh} ${erlangManifestInputs} oracle ${./tests/project/erlang-manifest/verify.exs}
+      '';
+      erlangManifestComparison = pkgs.runCommand "exnative-erlang-manifest-comparison" {} ''
+        diff -ru ${erlangManifestOracle} ${independentErlangManifest}
+        touch "$out"
+      '';
       independentErlangFunctions = independentTest "erlang-functions" ./tests/m0/independent-erlang-functions.sh
         "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl}" "";
       erlangFunctionsOracle = pkgs.runCommand "exnative-erlang-functions-oracle" {
@@ -1212,7 +1233,7 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
-            independentApplications independentErlang independentErlangFunctions
+            independentApplications independentErlang independentErlangFunctions independentErlangManifest
             applications.defaults applications.sigil applications.pruned
             actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
@@ -6848,14 +6869,15 @@
         elixir ${./tests/erlang/native_oracle.exs} ${./tests/erlang} "$out" ${./tests/erlang/native-manifest.txt}
       '';
       erlangNativeApplication = builder {
-        src = generatedRust "erlang-native" {
-          nativeBuildInputs = [ compiler elixir beam.erlang ];
-          ERL_FLAGS = "+S 2:2";
+        src = independentGeneratedRust "erlang-native" {
+          nativeBuildInputs = [ independentCompiler pkgs.jq ];
           LANG = "C.UTF-8";
         } ''
           export HOME="$TMPDIR"
-          cp -r --no-preserve=mode,ownership ${erlangNativeProject} project
+          mkdir project
+          cp -r --no-preserve=mode,ownership ${erlangNativeProject}/{mix.exs,lib,src} project
           exnative emit-rust project --entry 'NativeOracle.main/0' --target native --out-dir "$out"
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' "$out/reachability.json"
         '';
         cargoVendor = bigintVendor;
         ryu = floatShort;
@@ -6871,6 +6893,7 @@
         LANG = "C.UTF-8";
       } ''
         test -f ${erlangSurveyCheck}
+        test -f ${erlangManifestComparison}
         bash ${./tests/erlang/native.sh} ${cliHelpersFor "erlang-native"}/cli-helpers.sh ${erlangNativeProject} ${erlangNativeApplication} ${./tests/erlang/native-manifest.txt}
         touch "$out"
       '';
@@ -10258,7 +10281,7 @@
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
       legacyPackages.${system} = {
-        inherit raiseProfilesCheck erlangSurveyCheck;
+        inherit raiseProfilesCheck erlangSurveyCheck erlangManifestComparison;
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
         '';

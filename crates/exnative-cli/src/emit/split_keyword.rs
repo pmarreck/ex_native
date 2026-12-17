@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, builtin_function_clause, references, typed_operand};
+use super::{Representation, Shape, Type, builtin_function_clause, references};
 
 pub(super) fn split(
     ty: Type,
@@ -61,7 +61,7 @@ pub(super) fn options(ty: Type, rep: Representation<'_>) -> String {
                             return "()".into();
                         };
                         let key =
-                            typed_operand(&format!("{value}.0.clone()"), *key, Type::ATOM, rep);
+                            rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
                         let argument_value = format!("{value}.1.clone()");
                         let parts = parts(&argument_value, *argument, rep);
                         let trim = trim(&argument_value, *argument, rep);

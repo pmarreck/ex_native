@@ -1,7 +1,7 @@
 use super::{
-    Mapping, Representation, actor_frames, coerce, emit_map_insertion, expression, list_element,
+    Mapping, Representation, actor_frames, emit_map_insertion, expression, list_element,
     located_bif_error_in, map_fields, map_keys, maps, match_term_error, missing_key_error,
-    sourced_error, type_name, typed_operand,
+    sourced_error,
 };
 use crate::analysis::map_replacement::{
     MapReplacement, Replacement, ReplacementOrigin, StructFields,
@@ -33,14 +33,14 @@ pub(super) fn replace<'a>(
         write!(
             rust,
             "let {name}: {} = ",
-            type_name(operand.ty, representation)
+            representation.rust_type(operand.ty)
         )
         .unwrap();
         expression(operand, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
     let emit = |rust: &mut String, member: Type, layout: &Replacement| {
-        let original = coerce("_map.clone()", member, map.ty, shapes);
+        let original = shapes.convert("_map.clone()", member, map.ty);
         let raise = |error| {
             located_bif_error_in(
                 expr,
@@ -50,9 +50,9 @@ pub(super) fn replace<'a>(
                 |arguments| {
                     let element =
                         list_element(arguments, shapes).expect("BIF arguments have an element");
-                    let key = coerce("_key.clone()", key.ty, element, shapes);
-                    let value = coerce("_value.clone()", value.ty, element, shapes);
-                    let map = coerce(&original, map.ty, element, shapes);
+                    let key = shapes.convert("_key.clone()", key.ty, element);
+                    let value = shapes.convert("_value.clone()", value.ty, element);
+                    let map = shapes.convert(&original, map.ty, element);
                     format!("{key}, {value}, {map}")
                 },
                 representation,
@@ -98,8 +98,8 @@ pub(super) fn replace<'a>(
         let keep_tag =
             replacement.preserve_struct_tag && matches!(shapes.get(member), Some(Shape::Map(..)));
         if keep_tag {
-            let atom = typed_operand("&_key", key.ty, Type::ATOM, representation);
-            let output = coerce("_map", member, expr.ty, shapes);
+            let atom = representation.project_operand("&_key", key.ty, Type::ATOM);
+            let output = shapes.convert("_map", member, expr.ty);
             write!(
                 rust,
                 "if matches!({atom}, Some(&\"__struct__\")) {{ {output} }} else {{ "
@@ -121,7 +121,7 @@ pub(super) fn replace<'a>(
                     representation,
                 );
                 rust.push_str(" }; ");
-                rust.push_str(&coerce("_updated", *output, expr.ty, shapes));
+                rust.push_str(&shapes.convert("_updated", *output, expr.ty));
             }
             Replacement::Struct { fields, tag } => {
                 let Some(Shape::Struct {
@@ -131,7 +131,7 @@ pub(super) fn replace<'a>(
                 else {
                     unreachable!("struct layout for replacement")
                 };
-                let atom = typed_operand("&_key", key.ty, Type::ATOM, representation);
+                let atom = representation.project_operand("&_key", key.ty, Type::ATOM);
                 write!(rust, "match {atom} {{ ").unwrap();
                 if let Some(tag) = tag {
                     let output = if *tag == member {
@@ -139,7 +139,7 @@ pub(super) fn replace<'a>(
                     } else {
                         retag(original_fields, value.ty, *tag, representation)
                     };
-                    let output = coerce(&output, *tag, expr.ty, shapes);
+                    let output = shapes.convert(&output, *tag, expr.ty);
                     write!(rust, "Some(&\"__struct__\") => {output}, ").unwrap();
                 }
                 if let Some(fields) = fields {
@@ -154,7 +154,7 @@ pub(super) fn replace<'a>(
                         .join(" | ");
                     let output =
                         replace_struct_fields(original_fields, fields, value.ty, representation);
-                    let output = coerce(&output, fields.output, expr.ty, shapes);
+                    let output = shapes.convert(&output, fields.output, expr.ty);
                     write!(rust, "Some(_name @ &({names})) => {output}, ").unwrap();
                 }
                 write!(rust, "_ => return Err({missing}), }}").unwrap();
@@ -196,14 +196,13 @@ fn replace_struct_fields(
         original.iter().zip(updated).enumerate()
     {
         let old = || {
-            coerce(
+            shapes.convert(
                 &format!("_map.{index}.clone()"),
                 *original_type,
                 *output_type,
-                shapes,
             )
         };
-        let value = || coerce("_value.clone()", value, *output_type, shapes);
+        let value = || shapes.convert("_value.clone()", value, *output_type);
         let field = match fields.literal_index {
             Some(selected) if selected == index => value(),
             Some(_) => old(),
@@ -229,11 +228,11 @@ fn retag(
     let (key, item) = map_fields(output, shapes).expect("a retagged struct is stored as a map");
     let size = (original.len() + 1).to_string();
     let constructor = map_keys::constructor(Some(key), Some(&size), representation);
-    let tag = coerce("_value", value, item, shapes);
+    let tag = shapes.convert("_value", value, item);
     let mut rust =
         format!("{{ let mut _entries = {constructor}; _entries.insert(\"__struct__\", {tag}); ");
     for (index, (name, ty)) in original.iter().enumerate() {
-        let field = coerce(&format!("_map.{index}.clone()"), *ty, item, shapes);
+        let field = shapes.convert(&format!("_map.{index}.clone()"), *ty, item);
         write!(rust, "_entries.insert({name:?}, {field}); ").unwrap();
     }
     rust.push_str("crate::ExnShared::new(_entries) }");

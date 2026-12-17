@@ -284,6 +284,7 @@ tests/project/environment-deadlines/env_runtime_options.ex
 tests/project/environment-lifecycle/env_lifecycle.ex
 tests/project/environment-lifecycle/runtime.exs
 tests/project/erlang-logger-filters/fixture.ex
+tests/project/erlang-manifest/lib/native_manifest.ex
 tests/project/erlang-string-slice/fixture.ex
 tests/project/erlangdep/lib/actor_exceptions.ex
 tests/project/erlangdep/lib/dispatch.ex

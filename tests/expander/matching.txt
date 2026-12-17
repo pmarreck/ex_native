@@ -483,6 +483,7 @@ projects/dependencies/lib/g_runtime.ex Elixir.SchedulerDependencies.Runtime
 projects/environment-lifecycle/lib/env_entrypoint.ex Elixir.EnvEntrypoint
 projects/environment-lifecycle/lib/env_lifecycle.ex Elixir.EnvLifecycle
 projects/environment-lifecycle/packages/env_helper/lib/env_helper.ex Elixir.EnvHelper
+projects/erlang-manifest/lib/native_manifest.ex Elixir.NativeManifest
 projects/erlangdep/lib/actor_exceptions.ex Elixir.ActorExceptions
 projects/erlangdep/lib/actor_exceptions.ex Elixir.ActorOverdrawn
 projects/erlangdep/lib/dispatch.ex Elixir.Dispatch

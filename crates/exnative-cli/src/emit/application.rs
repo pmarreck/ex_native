@@ -1,7 +1,4 @@
-use super::{
-    Mapping, Representation, caught_value, coerce, emit_protected, expression, supervisor,
-    type_name,
-};
+use super::{Mapping, Representation, caught_value, emit_protected, expression, supervisor};
 use crate::analysis::{
     ApplicationMode, ApplicationPlan, ApplicationStateCase, FunctionId, Type, TypedExpr,
 };
@@ -24,13 +21,13 @@ pub(super) fn process_owner<'a>(
     } else {
         rust.push_str("_actor.pid()");
     }
-    let success = coerce(
-        "crate::ExnShared::new((\"ok\", app))",
-        found,
-        result,
-        representation.shapes,
-    );
-    let missing = coerce("\"undefined\"", Type::ATOM, result, representation.shapes);
+    let success =
+        representation
+            .shapes
+            .convert("crate::ExnShared::new((\"ok\", app))", found, result);
+    let missing = representation
+        .shapes
+        .convert("\"undefined\"", Type::ATOM, result);
     write!(rust, ") {{ Some(app) => {success}, None => {missing} }}").unwrap();
 }
 
@@ -41,14 +38,13 @@ pub(super) fn stop(
     rust: &mut String,
     representation: Representation<'_>,
 ) {
-    let success = coerce("\"ok\"", Type::ATOM, result, representation.shapes);
-    let failure = coerce(
+    let success = representation.shapes.convert("\"ok\"", Type::ATOM, result);
+    let failure = representation.shapes.convert(
         &format!(
             "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"not_started\", {app:?}))))"
         ),
         not_started,
         result,
-        representation.shapes,
     );
     let controller = if representation.environment_controller {
         ", &APPLICATION_ENVIRONMENT_CONTROLLER"
@@ -106,7 +102,7 @@ pub(super) fn start<'a>(
         ApplicationMode::Permanent => "Permanent",
     };
     let (success, missing_dependency) = if let Some(status) = plan.start_status {
-        let ready = coerce("\"ok\"", Type::ATOM, result, shapes);
+        let ready = shapes.convert("\"ok\"", Type::ATOM, result);
         let success = if let Some(app) = &plan.already_started {
             let taken = startup_status(
                 "already_started",
@@ -122,11 +118,10 @@ pub(super) fn start<'a>(
         let missing = startup_status("not_started", "dependency", status, result, representation);
         (success, missing)
     } else {
-        let ready = coerce(
+        let ready = shapes.convert(
             "crate::ExnShared::new((\"ok\", List::from_values(started.into_iter())))",
             plan.success,
             result,
-            shapes,
         );
         (
             ready,
@@ -156,13 +151,12 @@ pub(super) fn start<'a>(
         .flatten()
         .expect("nonempty callback argument list");
     let raw = supervisor::startup_error_reason("error.reason.0", plan.start_reason, representation);
-    let exited = coerce(
+    let exited = shapes.convert(
         "crate::ExnShared::new((\"EXIT\", _reason))",
         plan.exited,
         failed[0],
-        shapes,
     );
-    let rejected = coerce("_reason", plan.start_reason, failed[0], shapes);
+    let rejected = shapes.convert("_reason", plan.start_reason, failed[0]);
     let reason =
         format!("{{ let _reason = {raw}; if error.exited {{ {exited} }} else {{ {rejected} }} }}");
     let callback = format!("crate::ExnShared::new(({reason}, _mfa))");
@@ -171,13 +165,12 @@ pub(super) fn start<'a>(
     } else {
         format!("crate::ExnShared::new((app, {callback}))")
     };
-    let error = coerce(
+    let error = shapes.convert(
         &format!("crate::ExnShared::new((\"error\", {failure}))"),
         plan.failure,
         result,
-        shapes,
     );
-    let normal = coerce("\"normal\"", Type::ATOM, element, shapes);
+    let normal = shapes.convert("\"normal\"", Type::ATOM, element);
     for app in &plan.applications {
         let Some(callback) = &app.callback else {
             continue;
@@ -185,7 +178,7 @@ pub(super) fn start<'a>(
         let argument = &callback.tree.arguments[1];
         write!(rust, "{:?} => {{ let _value = ", app.app).unwrap();
         expression(argument, indices, rust, line, mappings, representation);
-        let value = coerce("_value", argument.ty, element, shapes);
+        let value = shapes.convert("_value", argument.ty, element);
         let module = if callback
             .module
             .starts_with(|ch: char| ch.is_ascii_uppercase())
@@ -208,11 +201,10 @@ fn startup_status(
     result: Type,
     representation: Representation<'_>,
 ) -> String {
-    coerce(
+    representation.shapes.convert(
         &format!("crate::ExnShared::new((\"error\", crate::ExnShared::new(({tag:?}, {app}))))"),
         status,
         result,
-        representation.shapes,
     )
 }
 
@@ -226,17 +218,17 @@ pub(super) fn emit_shutdown<'a>(
 ) {
     let shapes = representation.shapes;
     for (index, state) in states.iter().enumerate() {
-        let ty = type_name(state.state, representation);
+        let ty = representation.rust_type(state.state);
         write!(rust, "let _prepare_shutdown{index} = |_state: {ty}| -> application::Prepare<ActorMessage, ActorExitReason, ActorDictionary> {{ Box::new(move |_actor| Box::pin(async move {{ ").unwrap();
         if let Some(prepare) = &state.prepare {
             rust.push_str("let _start_arg0 = _state.clone(); let _prepared = match ");
             emit_protected(prepare, indices, rust, line, mappings, representation);
-            let success = coerce("new_state", prepare.ty, state.prepared, shapes);
-            let fallback = coerce("_state", state.state, state.prepared, shapes);
+            let success = shapes.convert("new_state", prepare.ty, state.prepared);
+            let fallback = shapes.convert("_state", state.state, state.prepared);
             if let Some(thrown) = state.thrown {
                 let projection = caught_value(thrown, representation);
-                let projected = coerce("thrown", thrown, state.prepared, shapes);
-                let result = type_name(state.prepared, representation);
+                let projected = shapes.convert("thrown", thrown, state.prepared);
+                let result = representation.rust_type(state.prepared);
                 write!(rust, " {{ Ok(new_state) => {success}, Err(_try_error) => (|| -> Result<{result}, RuntimeError> {{ if let RuntimeError::Thrown(TransferReason(_reason)) = _try_error.source_error() {{ let thrown = {projection}; Ok({projected}) }} else {{ Err(_try_error) }} }})().unwrap_or_else(|_| {fallback}) }}; ").unwrap();
             } else {
                 write!(

@@ -1,4 +1,4 @@
-use super::{Representation, Type, binary_bytes_operand, builtin_function_clause, typed_operand};
+use super::{Representation, Type, binary_bytes_operand, builtin_function_clause};
 use crate::analysis::{StringUtf8Operation, TypedExpr};
 
 pub(super) fn result(
@@ -13,7 +13,7 @@ pub(super) fn result(
         StringUtf8Operation::Valid | StringUtf8Operation::ValidWithAlgorithm => {
             let error = builtin_function_clause("String.valid?/2");
             let validate_algorithm = option.map_or_else(String::new, |ty| {
-                let algorithm = typed_operand("_utf8_option", ty, Type::ATOM, representation);
+                let algorithm = representation.project_operand("_utf8_option", ty, Type::ATOM);
                 format!(
                     "if !matches!({algorithm}, Some(\"default\" | \"fast_ascii\")) {{ return Err({error}); }} "
                 )
@@ -54,14 +54,9 @@ pub(super) fn result(
         }
         StringUtf8Operation::ByteSlice => {
             let error = builtin_function_clause("String.byte_slice/3");
-            let text = typed_operand("_utf8_text", text, Type::Binary, representation);
-            let start = typed_operand(
-                "_utf8_option",
-                arguments[1].ty,
-                Type::Integer,
-                representation,
-            );
-            let count = typed_operand("_utf8_count", arguments[2].ty, Type::Integer, representation);
+            let text = representation.project_operand("_utf8_text", text, Type::Binary);
+            let start = representation.project_operand("_utf8_option", arguments[1].ty, Type::Integer);
+            let count = representation.project_operand("_utf8_count", arguments[2].ty, Type::Integer);
             let offset = bounded_coordinate("_offset", representation.bigint);
             let length = bounded_coordinate("_length", representation.bigint);
             format!(
@@ -79,8 +74,8 @@ pub(super) fn result(
             let limit = option.map_or_else(
                 || "usize::MAX".to_owned(),
                 |ty| {
-                    let integer = typed_operand("&_utf8_option", ty, Type::Integer, representation);
-                    let atom = typed_operand("_utf8_option.clone()", ty, Type::ATOM, representation);
+                    let integer = representation.project_operand("&_utf8_option", ty, Type::Integer);
+                    let atom = representation.project_operand("_utf8_option.clone()", ty, Type::ATOM);
                     let coordinate = bounded_coordinate("_number.clone()", representation.bigint);
                     format!(
                         "if let Some(_number) = {integer} {{
@@ -101,8 +96,8 @@ pub(super) fn result(
         }
         StringUtf8Operation::Chunk => {
             let error = builtin_function_clause("String.chunk/2");
-            let text = typed_operand("&_utf8_text", text, Type::Binary, representation);
-            let mode = typed_operand("_utf8_option", arguments[1].ty, Type::ATOM, representation);
+            let text = representation.project_operand("&_utf8_text", text, Type::Binary);
+            let mode = representation.project_operand("_utf8_option", arguments[1].ty, Type::ATOM);
             format!(
                 "let _text = ({text}).ok_or_else(|| {error})?;
                  let _chunks = if _text.byte_length() == 0 {{
