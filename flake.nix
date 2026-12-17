@@ -459,6 +459,8 @@
       # where the compiler is installed.
       generatedRust = name: attributes: pkgs.runCommand "exnative-generated-${name}"
         (attributes // { disallowedReferences = [ compiledFrontend ]; });
+      independentGeneratedRust = name: attributes: pkgs.runCommand "exnative-generated-${name}"
+        (attributes // { disallowedReferences = [ independentCompiler ]; });
       # labeled = false builds the same compiler without the rN-abcdef
       # revision, which changes with every commit, so that what depends on
       # it is rebuilt only when the compiler's sources change.
@@ -639,7 +641,9 @@
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
             applications.defaults applications.sigil applications.pruned
-          ] ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues independentActors
+            actorTransferSource inPlaceSource
+            etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
+          ] ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
             ++ pkgs.lib.concatMap (family: builtins.attrValues family.programs) independentFamilies)}
         bash ${./nix/derivation-closure.sh} roots > inputs
         if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
@@ -7152,10 +7156,7 @@
           frontendCompiler = if independent then independentCompiler else compiler;
           # Even a disallowedReferences entry would add compiledFrontend
           # to the build inputs of a program compiled independently.
-          generate = if independent then
-            (name: attrs: pkgs.runCommand "exnative-generated-${name}"
-              (attrs // { disallowedReferences = [ independentCompiler ]; }))
-            else generatedRust;
+          generate = if independent then independentGeneratedRust else generatedRust;
           relativeSource = dependencies.relativeSource or false;
           absoluteLocalSource = dependencies.absoluteLocalSource or false;
           # A program that calls a transcendental :math function builds the
@@ -7876,8 +7877,8 @@
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases,actor-timers,actor-ets
         touch "$out"
       '';
-      actorPanicSource = generatedRust "actor-panic-probe" {
-        nativeBuildInputs = [ compiler ];
+      actorPanicSource = independentGeneratedRust "actor-panic-probe" {
+        nativeBuildInputs = [ independentCompiler ];
         ERL_FLAGS = "+S 2:2";
       } ''
         exnative emit-rust ${./examples/actor-lifecycle.ex} --entry ExNativeActorLifecycle.main/0 --actor --out-dir "$out"
@@ -7917,7 +7918,7 @@
       independentTupleSize = applicationTargetWith "actor" ./tests/m9 "tuple-size" "NativeActorTupleSize.main/0" {
         inherit actorVendor;
       };
-      independentActors = {
+      actorApplications = {
         pid = independentPid;
         processes = independentProcesses;
         wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
@@ -7935,29 +7936,31 @@
           inherit actorVendor;
           cargoVendor = bigintVendor;
         };
+        panic = actorPanic;
+        fault = applicationTargetWith "actor" ./tests/m8 "fault" "NativeActorFault.main/0" {
+          independent = true;
+          inherit actorVendor;
+          cArchives = [ "${actorFaultProbe}/libexnative-fault.a" ];
+        };
+        lifecycle = applicationTargetWith "actor" ./examples "actor-lifecycle" "ExNativeActorLifecycle.main/0" {
+          independent = true;
+          inherit actorVendor;
+          cargoVendor = bigintVendor;
+        };
+        mandelbrot = applicationTargetWith "actor" ./examples "parallel-mandelbrot" "ExNativeParallelMandelbrot.main/0" {
+          independent = true;
+          inherit actorVendor;
+          cargoVendor = bigintVendor;
+        };
       };
       m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m8/check.sh} ${./tests/m8} ${./examples} ${applicationPaths "m8-actors" (independentActors // {
-          panic = actorPanic;
-          fault = applicationTargetWith "actor" ./tests/m8 "fault" "NativeActorFault.main/0" {
-            inherit actorVendor;
-            cArchives = [ "${actorFaultProbe}/libexnative-fault.a" ];
-          };
-          lifecycle = applicationTargetWith "actor" ./examples "actor-lifecycle" "ExNativeActorLifecycle.main/0" {
-            inherit actorVendor;
-            cargoVendor = bigintVendor;
-          };
-          mandelbrot = applicationTargetWith "actor" ./examples "parallel-mandelbrot" "ExNativeParallelMandelbrot.main/0" {
-            inherit actorVendor;
-            cargoVendor = bigintVendor;
-          };
-        })} ${actorFaultProbe}/expect-segv
+        bash ${./tests/m8/check.sh} ${./tests/m8} ${./examples} ${applicationPaths "m8-actors" actorApplications} ${actorFaultProbe}/expect-segv
         touch "$out"
       '';
-      actorTransferSource = generatedRust "actor-transfer-measurement" {
-        nativeBuildInputs = [ compiler ];
+      actorTransferSource = independentGeneratedRust "actor-transfer-measurement" {
+        nativeBuildInputs = [ independentCompiler ];
         ERL_FLAGS = "+S 2:2";
       } ''
         exnative emit-rust ${./tests/m8/mailbox-loop.ex} --entry NativeMailboxLoop.main/0 --actor --out-dir "$out"
@@ -7978,8 +7981,8 @@
       # Updates that reach a uniquely owned map change it in place: the
       # allocation count of the in-place program grows far slower than its
       # number of updates (tests/in-place/check.sh).
-      inPlaceSource = generatedRust "in-place-measurement" {
-        nativeBuildInputs = [ compiler ];
+      inPlaceSource = independentGeneratedRust "in-place-measurement" {
+        nativeBuildInputs = [ independentCompiler ];
         ERL_FLAGS = "+S 2:2";
       } ''
         exnative emit-rust ${./tests/in-place/map-updates.ex} --entry NativeInPlaceUpdates.main/0 --native --out-dir "$out"
@@ -8142,18 +8145,18 @@
         bash ${./tests/m9/check.sh} ${cliHelpersFor "local-processes"}/cli-helpers.sh ${./tests/m9} ${applicationPaths "m9-processes" processApplications}
         touch "$out"
       '';
-      etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
+      etfWorker = applicationWith ./examples "etf-worker" "ExNativeEtfWorker.main/0" { independent = true; cargoVendor = bigintVendor; };
       m10Supervision = pkgs.runCommand "exnative-m10-supervision-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m10/check.sh} ${cliHelpersFor "supervision"}/cli-helpers.sh ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" { inherit actorVendor; cargoVendor = bigintVendor; }}
         touch "$out"
       '';
-      etfBinaryWorker = applicationFor ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" null;
-      etfIntegerWorker = applicationFor ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" bigintVendor;
-      etfAtomWorker = applicationFor ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" null;
-      etfTermWorker = applicationFor ./examples "etf-term-worker" "ExNativeEtfTermWorker.main/0" bigintVendor;
-      primeJobWorker = applicationFor ./examples "prime-job" "ExNativePrimeJob.main/0" bigintVendor;
+      etfBinaryWorker = applicationWith ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" { independent = true; cargoVendor = null; };
+      etfIntegerWorker = applicationWith ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" { independent = true; cargoVendor = bigintVendor; };
+      etfAtomWorker = applicationWith ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" { independent = true; cargoVendor = null; };
+      etfTermWorker = applicationWith ./examples "etf-term-worker" "ExNativeEtfTermWorker.main/0" { independent = true; cargoVendor = bigintVendor; };
+      primeJobWorker = applicationWith ./examples "prime-job" "ExNativePrimeJob.main/0" { independent = true; cargoVendor = bigintVendor; };
       # The extractor and its selection only, so unrelated fixture edits do not
       # regenerate the upstream fixtures.
       upstreamExtractor = pkgs.lib.fileset.toSource {
