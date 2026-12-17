@@ -1,5 +1,6 @@
 use super::{Mapping, Representation, case, expression, finish_bit_writer, little_endian};
 use crate::analysis::{BitPartKind, BitWidth, ExprKind, FunctionId, Type, TypedExpr};
+use crate::shapes::Repr;
 use crate::wire::BitEncoding;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -129,7 +130,7 @@ pub(super) fn build_prefix<'a>(
         }
         match &part.kind {
             BitPartKind::Integer(_, order) => {
-                if let Type::Shape(id) = part.value.ty {
+                if let Repr::Shape(id) = representation.shapes.repr(part.value.ty) {
                     rust.push_str("let _bit_value = match _bit_value { ");
                     for (index, &ty) in representation
                         .shapes
@@ -207,7 +208,7 @@ fn emit_slice_view(
         rust.push_str("let _view = _bit_value.bit_view(); ");
         return;
     }
-    let Type::Shape(id) = ty else {
+    let Repr::Shape(id) = representation.shapes.repr(ty) else {
         unreachable!("a mixed slice value uses a union layout");
     };
     rust.push_str("let _view = match &_bit_value { ");
@@ -229,13 +230,13 @@ fn float_input(
     segment: usize,
     representation: Representation<'_>,
 ) -> String {
-    match ty {
-        Type::Float => format!("f64::from_bits(({value}).0)"),
-        Type::Integer if representation.bigint => format!(
+    match representation.shapes.repr(ty) {
+        Repr::Float => format!("f64::from_bits(({value}).0)"),
+        Repr::Integer if representation.bigint => format!(
             "integer_float({value}).map_err(|_| RuntimeError::BitConstruction({segment}, \"float\", format!(\"the value {{}} is outside the range expressible as a float\", {value})))?"
         ),
-        Type::Integer => format!("*({value}) as f64"),
-        Type::Shape(id) => {
+        Repr::Integer => format!("*({value}) as f64"),
+        Repr::Shape(id) => {
             let mut branches = format!("match {value} {{ ");
             for (index, member) in representation
                 .shapes

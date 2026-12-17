@@ -585,6 +585,7 @@
         fileset = pkgs.lib.fileset.unions [
           (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") ./tests/m0)
           ./tests/m1/cross-target.ex
+          ./tests/stdlib/native/process_hibernate.ex
           ./tests/m1/fixtures
           ./tests/m1/macos-sdk-runtime.ex
           ./tests/m1/sdk-arm64-macro.ex
@@ -1066,7 +1067,7 @@
         erlangMatchErrorApp erlangMatchErrorActor processDictionarySnapshotApp processDictionarySnapshotActor;
       runtimeApplications = {
         inherit
-          processAliasApp processMonitorApp processInfoApp
+          processAliasApp processMonitorApp processInfoApp processHibernateApp processHibernateRoot
           processInfoAliases processMonitorInformationApp processGroupLeaderApp
           directGroupLeaderApp actorMapKeysApp processSpawnApp
           uniqueIntegerNative uniqueIntegerActors systemInformationActor
@@ -1174,21 +1175,32 @@
       } ''
         bash ${./tests/m0/independent-applications.sh} ${independentProjectFixtures} oracle
       '';
-      # Keep report changes independent of the other application fixtures.
-      independentReports = independentTest "reports" ./tests/m0/independent-reports.sh
-        "${./tests/m0/independent-observe.sh} rust" "";
-      reportOracle = pkgs.runCommand "exnative-report-oracle" {
-        nativeBuildInputs = [ elixir beam.erlang ];
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        bash ${./tests/m0/independent-reports.sh} ${./tests/m0/independent-observe.sh} oracle
-      '';
-      reportComparison = pkgs.runCommand "exnative-report-comparison" {} ''
-        diff -ru ${reportOracle} ${independentReports}
-        touch "$out"
-      '';
+      # Run each fixture independently. Only the comparison may see both
+      # build products. The closure audit follows each Rust derivation.
+      applicationFixture = name: script:
+        let
+          native = independentTest name script "${./tests/m0/independent-observe.sh} rust" "";
+          oracle = pkgs.runCommand "exnative-${name}-oracle" {
+            nativeBuildInputs = [ elixir beam.erlang ];
+            ERL_FLAGS = "+S 2:2";
+          } ''
+            bash ${script} ${./tests/m0/independent-observe.sh} oracle
+          '';
+        in {
+          inherit native;
+          comparison = pkgs.runCommand "exnative-${name}-comparison" {} ''
+            diff -ru ${oracle} ${native}
+            touch "$out"
+          '';
+        };
+      applicationFixtures = {
+        reports = applicationFixture "reports" ./tests/m0/independent-reports.sh;
+        registry = applicationFixture "registry" ./tests/m0/independent-registry.sh;
+      };
+      reportComparison = applicationFixtures.reports.comparison;
+      registryComparison = applicationFixtures.registry.comparison;
       applicationComparison = pkgs.runCommand "exnative-application-comparison" {} ''
-        test -f ${reportComparison}
+        ${pkgs.lib.concatMapStringsSep "\n" (fixture: "test -f ${fixture.comparison}") (builtins.attrValues applicationFixtures)}
         diff -ru ${applicationOracle} ${independentApplications}
         diff -ru ${erlangOracle} ${independentErlang}
         touch "$out"
@@ -1202,7 +1214,6 @@
           ./tests/project/simple
           ./tests/m0/computed-project/mix.exs
           ./tests/m0/independent-routing.sh
-          ./tests/m0/independent-registry.sh
           ./tests/m0/independent-observe.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
@@ -1255,11 +1266,12 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
-            independentApplications independentReports independentErlang independentErlangFunctions independentErlangManifest
+            independentApplications independentErlang independentErlangFunctions independentErlangManifest
             applications.defaults applications.sigil applications.pruned
             actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
           ] ++ builtins.attrValues stdlibNativeApplications
+            ++ map (fixture: fixture.native) (builtins.attrValues applicationFixtures)
             ++ builtins.attrValues upstreamDirectApps
             ++ builtins.attrValues independentPrerequisites
             ++ builtins.attrValues ioStreamApps
@@ -4968,6 +4980,10 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      processHibernateApp = applicationTargetWith "actor" ./tests/stdlib/native "process_hibernate"
+        "NativeHibernateContract.main/0" { actorVendor = actorBigintVendor; };
+      processHibernateRoot = applicationTargetWith "actor" ./tests/stdlib/native "process_hibernate"
+        "NativeRootHibernate.main/0" { actorVendor = actorBigintVendor; };
       processInfoApp = applicationTargetWith "actor" ./tests/stdlib/native "process_info"
         "NativeProcessInfoContract.main/0" { actorVendor = actorBigintVendor; };
       processInfoAliases = applicationTargetWith "actor" ./tests/stdlib/native "process_info"
@@ -5020,6 +5036,17 @@
           -e 'NativeProcessGroupLeaderContract.direct()' > "$out/beam-direct-group-leader.out"
         for workers in 1 2 4; do
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoApp} > "$out/native-$workers.out"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_hibernate.ex} \
+            -e 'NativeHibernateContract.main()' > "$out/hibernate-beam-$workers.out"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processHibernateApp} \
+            > "$out/hibernate-native-$workers.out"
+          diff -u "$out/hibernate-beam-$workers.out" "$out/hibernate-native-$workers.out"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_hibernate.ex} \
+            -e 'NativeRootHibernate.observe()' > "$out/wake-beam-$workers.out"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processHibernateRoot} \
+            > "$out/wake-native-$workers.out"
+          diff -u "$out/wake-beam-$workers.out" "$out/wake-native-$workers.out"
+          grep -Fx '{NativeWakeTarget, true}' "$out/wake-native-$workers.out"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoAliases} > "$out/native-aliases-$workers.out"
           diff -u "$out/beam.out" "$out/native-$workers.out"
           diff -u "$out/beam-aliases.out" "$out/native-aliases-$workers.out"
@@ -5051,6 +5078,10 @@
               has("erlang.register/2") and has("erlang.whereis/1"))
           ' "$report"
         done
+        jq -e '(.adapters | has("erlang.hibernate/3")) and (.capabilities | has("actor-hibernate"))' ${processHibernateApp.src}/reachability.json
+        mkdir -p "$out/hibernate"
+        cp ${processHibernateApp.src}/reachability.json "$out/hibernate/reachability.json"
+        jq -e '(.adapters | has("erlang.process_flag/3")) and (.capabilities | has("actor-saved-calls"))' ${processInfoApp.src}/reachability.json
         cp ${processInfoApp.src}/reachability.json "$out/reachability.json"
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -6861,7 +6892,7 @@
           ${processSpawnEvidence}/reachability.json ${uniqueIntegerEvidence}/reachability.json \
           ${tupleUpdateEvidence}/reachability.json ${staticApplyEvidence}/reachability.json \
           ${stringSplitOptionsEvidence}/reachability.json ${processInfoEvidence}/reachability.json \
-          ${processInfoEvidence}/group-leader/reachability.json "$logger_report"
+          ${processInfoEvidence}/group-leader/reachability.json ${processInfoEvidence}/hibernate/reachability.json "$logger_report"
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stockMapPathControl.src}/reachability.json \
@@ -8124,6 +8155,33 @@
         #[cfg(test)]
         #[path = "supervisor.rs"]
         mod supervisor;
+        #[cfg(test)]
+        #[path = "${./crates/exnative-cli/src/runtime/gen_server.rs}"]
+        mod gen_server;
+        #[cfg(test)]
+        #[path = "${./tests/m8/gen_server_call.rs}"]
+        mod gen_server_call_tests;
+        include!("${./crates/exnative-cli/src/runtime/actor_wake.rs}");
+        #[cfg(test)]
+        #[path = "${./tests/m8/actor_wake.rs}"]
+        mod actor_wake_tests;
+        #[cfg(feature = "actor-saved-calls")]
+        include!("${./crates/exnative-cli/src/runtime/saved_calls.rs}");
+        #[cfg(all(test, feature = "actor-saved-calls"))]
+        #[path = "${./tests/m8/saved_calls.rs}"]
+        mod saved_calls_tests;
+        #[cfg(feature = "actor-status")]
+        include!("${./crates/exnative-cli/src/runtime/actor_status.rs}");
+        #[cfg(all(test, feature = "actor-status"))]
+        #[path = "${./tests/m8/actor_status.rs}"]
+        mod actor_status_tests;
+        #[cfg(test)]
+        mod hibernation_tests {
+            include!("${./tests/m8/hibernate.rs}");
+            mod hibernate {
+                include!("${./crates/exnative-cli/src/runtime/hibernate.rs}");
+            }
+        }
 
         #[cfg(test)]
         impl<M> Inbox<M> {
@@ -8157,6 +8215,8 @@
         ${progressLimit} 60 2m cargo test --frozen --target ${target}
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases,actor-timers,actor-ets
+        ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-saved-calls
+        ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-status
         touch "$out"
       '';
       actorPanicSource = independentGeneratedRust "actor-panic-probe" {
@@ -10307,7 +10367,7 @@
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
         '';
-        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison reportComparison erlangSourceComparison independentStandalone independentProjects independentEnumerable;
+        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison reportComparison registryComparison erlangSourceComparison independentStandalone independentProjects independentEnumerable;
       };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {

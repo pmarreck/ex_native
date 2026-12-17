@@ -1,8 +1,9 @@
 use super::{Representation, Shape, Type};
+use crate::shapes::Repr;
 use std::fmt::Write as _;
 
 pub(super) fn needles(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = representation.shapes.layout(ty) {
         let mut result = format!("match {value} {{ ");
         for (index, &member) in members.iter().enumerate() {
             let branch = needles("_pattern_alternative", member, representation);
@@ -49,8 +50,8 @@ pub(super) fn needles(value: &str, ty: Type, representation: Representation<'_>)
 }
 
 pub(super) fn split_needles(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    match (ty, representation.shapes.get(ty)) {
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+    match representation.shapes.layout(ty) {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut code = format!("match {value} {{ ");
             for (index, &member) in members.iter().enumerate() {
                 let needles = split_needles("_member", member, representation);

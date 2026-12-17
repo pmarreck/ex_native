@@ -212,7 +212,7 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn dictionary_snapshot(
+    pub(super) fn dictionary_snapshot(
         &mut self,
         op: DictOp,
         value: Option<TypedExpr>,

@@ -161,15 +161,7 @@ impl fmt::Display for FunctionId {
     }
 }
 
-/// Which atoms a value can be: any atom, or one of an interned set of names
-/// (docs/plan_context/singleton-atoms.md). Every atom has the same run-time
-/// representation, so a set changes what the analysis knows, not the code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct AtomSet(u32);
-
-impl AtomSet {
-    pub const ANY: Self = Self(0);
-}
+pub use crate::shapes::AtomSet;
 
 // Deliberately no Eq or Ord. Choose storage, canonical identity, or a
 // semantic operation such as overlap at each use.
@@ -181,7 +173,7 @@ pub enum Type {
     Atom(AtomSet),
     Integer,
     Float,
-    Shape(usize),
+    Shape(crate::shapes::ShapeId),
 }
 
 impl Type {
@@ -373,6 +365,8 @@ pub enum Adapter {
     ActorLink {
         unlink: bool,
     },
+    ActorHibernate,
+    ActorSaveCalls,
     ActorTrapExit,
     ActorExitSignal,
     ActorSend {
@@ -1122,6 +1116,8 @@ impl Adapter {
             }
             ("Process" | "erlang", "link", 1) => Some(Self::ActorLink { unlink: false }),
             ("Process" | "erlang", "unlink", 1) => Some(Self::ActorLink { unlink: true }),
+            ("Process" | "erlang", "hibernate", 3) => Some(Self::ActorHibernate),
+            ("Process", "flag", 3) | ("erlang", "process_flag", 3) => Some(Self::ActorSaveCalls),
             ("Process", "flag", 2) | ("erlang", "process_flag", 2) => Some(Self::ActorTrapExit),
             ("Process" | "erlang", "exit", 2) => Some(Self::ActorExitSignal),
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend { options: false }),
@@ -2368,6 +2364,8 @@ impl Adapter {
             },
             Self::ActorLink { unlink: false } => "erlang.link/1",
             Self::ActorLink { unlink: true } => "erlang.unlink/1",
+            Self::ActorHibernate => "erlang.hibernate/3",
+            Self::ActorSaveCalls => "erlang.process_flag/3",
             Self::ActorTrapExit => "erlang.process_flag/2",
             Self::ActorExitSignal => "erlang.exit/2",
             Self::ActorSend { options: false } => "erlang.send/2",
@@ -2752,6 +2750,8 @@ impl Adapter {
             | Self::ActorSetGroupLeader { .. }
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
+            | Self::ActorHibernate
+            | Self::ActorSaveCalls
             | Self::ActorTrapExit
             | Self::ActorExitSignal
             | Self::ActorSend { .. }
@@ -3425,7 +3425,8 @@ impl TypedExpr {
 
     pub fn suspends(&self, functions: &BTreeSet<FunctionId>) -> bool {
         match &self.kind {
-            ExprKind::ActorWait { .. }
+            ExprKind::ActorHibernate { .. }
+            | ExprKind::ActorWait { .. }
             | ExprKind::ActorReceive { .. }
             | ExprKind::ActorExitSignal { .. }
             | ExprKind::StandardInput {
@@ -3932,6 +3933,10 @@ impl TypedExpr {
                     StringSplitSettings::Keyword(value) => Some(value.as_ref()),
                 },
             ),
+            ExprKind::ActorSaveCalls(args) => (args.as_slice(), &[], None),
+            ExprKind::ActorHibernate { callback, body } => {
+                (from_ref(callback.as_ref()), from_ref(body.as_ref()), None)
+            }
             ExprKind::ActorSpawn {
                 callback,
                 body,
@@ -3945,7 +3950,7 @@ impl TypedExpr {
             ExprKind::ProcessInfo(call) => (
                 from_ref(call.pid.as_ref()),
                 from_ref(call.item.as_ref()),
-                None,
+                call.snapshot.as_deref(),
             ),
             ExprKind::ActorSetGroupLeader { first, second, .. } => {
                 (from_ref(first.as_ref()), from_ref(second.as_ref()), None)
@@ -4297,7 +4302,8 @@ impl TypedExpr {
 
     pub fn diverges(&self) -> bool {
         match &self.kind {
-            ExprKind::BadBoolean { .. }
+            ExprKind::ActorHibernate { .. }
+            | ExprKind::BadBoolean { .. }
             | ExprKind::ErlangRaise { .. }
             | ExprKind::ErlangAtomRaise { .. }
             | ExprKind::ErlangMatchRaise { .. }
@@ -4740,6 +4746,11 @@ pub enum ExprKind {
         pid: Box<TypedExpr>,
         message: Option<Type>,
     },
+    ActorHibernate {
+        callback: Box<TypedExpr>,
+        body: Box<TypedExpr>,
+    },
+    ActorSaveCalls(Box<[TypedExpr; 3]>),
     ActorTrapExit(Box<TypedExpr>),
     ActorExitSignal {
         pid: Box<TypedExpr>,
@@ -4776,6 +4787,7 @@ pub enum ExprKind {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
         signal: Option<SpawnSignal>,
+        entry: Option<Box<spawn::Entry>>,
         settings: Option<Box<ActorSpawnSettings>>,
     },
     ActorSend {
@@ -5967,7 +5979,11 @@ fn lower_functions<'a>(
     span: &Span,
     target: Target,
 ) -> Result<Analyzer<'a>, Diagnostic> {
-    let mut shapes = Shapes::default();
+    let mut shapes = Shapes::with_modules(
+        definitions
+            .values()
+            .filter_map(|f| f.module_atom.as_deref()),
+    );
     let mut env_layouts = BTreeMap::new();
     let mut env_deletions = BTreeSet::new();
     let mut env_lifecycle = BTreeSet::new();
@@ -6193,11 +6209,20 @@ fn lower_functions<'a>(
             }
             let refined =
                 (!messages.is_empty()).then(|| analyzer.shapes.union_with_tags(messages.tagged()));
+            // A receive can see messages from any sender, including senders
+            // discovered on a later pass. Preserve tuple dispatch tags while
+            // widening atom values as at other shared call boundaries.
+            let refined = refined.map(|ty| analyzer.shapes.parameter(ty));
             let bound_exit = analyzer.shapes.recursive_actor_exit_body(actor_exit);
             if bound_exit.is_some() {
                 reasons.remove(actor_exit);
             }
             let refined_exit = analyzer.shapes.union(reasons);
+            // Exit signals cross a shared actor boundary. The receiving
+            // function may already have widened the previous exit through
+            // a parameter. Use the same approximation here so a recursively
+            // wrapped exit can recover its nominal layout.
+            let refined_exit = analyzer.shapes.parameter(refined_exit);
             let previous_exit = bound_exit.unwrap_or(actor_exit);
             // Clearing the mailbox approximation can hide worker exits for one pass.
             // Keep the recursive union available to consumers until those exits return.
@@ -6351,6 +6376,7 @@ fn lower_functions<'a>(
         shapes = analyzer.shapes;
         return_layouts = analyzer.return_layouts;
     };
+    analyzer.check_registry_projections()?;
     if let Some(diagnostic) = analyzer.env.unknown_application.take() {
         return Err(diagnostic);
     }
@@ -6369,6 +6395,7 @@ struct CallFrame {
     /// The call that entered this function.
     entry: Span,
     inspection_options: BTreeMap<u32, inspection::InspectionOptions>,
+    registry_specs: BTreeMap<u32, ets_projection::RegistrySpec>,
     /// Variables known to hold a literal module, so `variable.f(...)` calls
     /// resolve statically.
     receivers: BTreeMap<u32, String>,
@@ -6590,7 +6617,10 @@ impl Analyzer<'_> {
                 .check_arguments(id, inputs, call, &self.shapes)
                 .map_err(with_call_path)?;
         }
-        let mut args: Vec<_> = inputs.iter().map(|argument| argument.ty).collect();
+        let mut args: Vec<_> = inputs
+            .iter()
+            .map(|argument| self.shapes.parameter(argument.ty))
+            .collect();
         // A recursive call that extends an improper-list argument would make a
         // new instance at every depth. Widen the argument to the improper list
         // of its items, as returns are widened; the call converts its value.
@@ -6779,6 +6809,7 @@ impl Analyzer<'_> {
             instance: instance.clone(),
             entry: call.clone(),
             inspection_options: BTreeMap::new(),
+            registry_specs: BTreeMap::new(),
             receivers,
         });
         self.active.insert(instance.clone(), Vec::new());
@@ -7933,6 +7964,7 @@ impl Analyzer<'_> {
         let message_layout = self.actor_message.or_else(|| {
             (!self.observed_messages.is_empty())
                 .then(|| self.shapes.union_with_tags(self.observed_messages.tagged()))
+                .map(|ty| self.shapes.parameter(ty))
         });
         if clauses.is_empty() || message_layout.is_none() {
             let literal = |id: &str, atom: &str| {
@@ -12117,6 +12149,19 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::ActorHibernate => {
+                self.record_capability("actor-hibernate", adapter.name());
+                self.actor_entry(args, span, None)?
+            }
+            Adapter::ActorSaveCalls => {
+                self.record_capability("actor-saved-calls", adapter.name());
+                (
+                    Type::Integer,
+                    ExprKind::ActorSaveCalls(Box::new(std::array::from_fn(|_| {
+                        args.next().expect("process flag argument")
+                    }))),
+                )
+            }
             Adapter::ActorTrapExit => {
                 let flag = args.next().expect("resolved process flag");
                 if !matches!(&flag.kind, ExprKind::Atom(name) if name == "trap_exit") {
@@ -12175,63 +12220,7 @@ impl Analyzer<'_> {
                 mode,
                 mfa: true,
                 options,
-            } => {
-                let module = args.next().expect("resolved spawn module");
-                let function = args.next().expect("resolved spawn function");
-                let inputs = args.next().expect("resolved spawn arguments");
-                let (module, function, input_id, input_span, items) =
-                    match (module, function, inputs) {
-                        (
-                            TypedExpr {
-                                kind: ExprKind::Atom(owner),
-                                ..
-                            },
-                            TypedExpr {
-                                kind: ExprKind::Atom(name),
-                                ..
-                            },
-                            TypedExpr {
-                                id,
-                                span,
-                                kind: ExprKind::List { items, tail: None },
-                                ..
-                            },
-                        ) => (owner, name, id, span, items),
-                        (module, function, inputs) => {
-                            return self.spawn_mfa_list(
-                                module,
-                                function,
-                                inputs,
-                                mode,
-                                options.then(|| (args.next().unwrap(), 4)),
-                                span,
-                            );
-                        }
-                    };
-                let module = module.strip_prefix("Elixir.").unwrap_or(&module);
-                let target = FunctionId::new(module, &function, items.len());
-                self.resolve_call(&target, true, span)?;
-                let (ty, kind) = if items.is_empty() {
-                    (self.shapes.function(target, true), ExprKind::FunctionRef)
-                } else {
-                    let captures = items.iter().map(|item| item.ty).collect();
-                    (
-                        self.shapes.closure(target, captures, BTreeMap::new()),
-                        ExprKind::Tuple(items),
-                    )
-                };
-                self.spawn_actor_callback(
-                    TypedExpr {
-                        id: input_id,
-                        span: input_span,
-                        ty,
-                        kind,
-                    },
-                    mode,
-                    options.then(|| (args.next().unwrap(), 4)),
-                    span,
-                )?
-            }
+            } => self.actor_entry(args, span, Some((mode, options)))?,
             Adapter::ActorSend { options } => {
                 let pid = args.next().expect("resolved send destination");
                 let value = args.next().expect("resolved send message");
@@ -12798,7 +12787,7 @@ impl Analyzer<'_> {
                     .flatten()
                     .filter_map(|(domain, value)| {
                         self.shapes
-                            .map_keys_overlap(domain, key.ty)
+                            .map_key_layouts_overlap(domain, key.ty)
                             .then_some(value)
                     })
                     .chain(std::iter::once(fallback))
@@ -14726,7 +14715,10 @@ impl Analyzer<'_> {
 
     fn observe_exit_message(&mut self, pid: Type) -> Type {
         let reason = self.provisional_actor_exit();
-        let message = self.shapes.tuple(vec![Type::ATOM, pid, reason]);
+        // Carry the fixed tag through both immediate and whole-program mailbox inference.
+        let message = self
+            .shapes
+            .tagged_tuple(vec![Type::ATOM, pid, reason], "EXIT");
         self.observed_messages.insert((message, None));
         message
     }
@@ -15046,6 +15038,7 @@ fn is_actor_operation(id: &FunctionId) -> bool {
                         | "spawn_link"
                         | "spawn_monitor"
                         | "spawn_opt"
+                        | "hibernate"
                         | "send"
                         | "self"
                         | "make_ref"

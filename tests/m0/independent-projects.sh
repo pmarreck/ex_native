@@ -141,23 +141,10 @@ defmodule Independent.Forward do
   defp dispatch(target, value), do: target.read(value)
 end
 EX
-cat >forwarding/lib/a_entry.ex <<'EX'
-defmodule Independent.Receivers do
-  alias Independent.{First, Second}
-
-  def main do
-    {one, atom} = forward(First, First)
-    {two, other} = forward(Second, First)
-    IO.puts(one)
-    IO.puts(two)
-    IO.puts(atom === other)
-    IO.puts(atom === :"Elixir.Independent.First")
-    IO.puts([name: First] === [name: atom])
-  end
-
-  defp forward(receiver, ordinary), do: Independent.Forward.send_to(ordinary, receiver)
-end
-EX
+# Keep the cross-project test in lockstep with the standalone source,
+# including its comparison of maps whose keys come from helper functions.
+# parser corpus: not compared, this is the entry module of the tracked fixture.
+sed -n '/^defmodule Independent.Receivers do$/,$p' "$fixtures/independent-receivers.ex" >forwarding/lib/a_entry.ex
 { cat forwarding/packages/util/lib/providers.ex; echo; cat forwarding/packages/helper/lib/forward.ex; echo; cat forwarding/lib/a_entry.ex; } | diff -u "$fixtures/independent-receivers.ex" -
 exn explain-reachability forwarding --native >forwarding.json
 jq -e '.source_aliases | map(select(.receiver_argument)) |
@@ -166,7 +153,7 @@ jq -e '.source_aliases | map(select(.receiver_argument)) |
 exn emit-rust forwarding --native --out-dir forwarded
 cargo build --manifest-path forwarded/Cargo.toml --offline --frozen
 forwarded/target/debug/exnative-application >forwarded.out
-printf 'first\nsecond\ntrue\ntrue\ntrue\n' >expected
+printf 'first\nsecond\ntrue\ntrue\ntrue\nfalse\ntrue\n' >expected
 diff -u expected forwarded.out
 
 bash "$3" "$decision"

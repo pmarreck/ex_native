@@ -201,7 +201,9 @@ impl Analyzer<'_> {
                     analyzer.configuration_scope(versions, &value, |analyzer| {
                         analyzer.inspection_scope(pattern, &value, |analyzer| {
                             analyzer.trace_binding(pattern, &value, |analyzer| {
-                                analyzer.match_sequence(remaining, context, &scope)
+                                analyzer.with_registry_spec(pattern, &value, |analyzer| {
+                                    analyzer.match_sequence(remaining, context, &scope)
+                                })
                             })
                         })
                     })

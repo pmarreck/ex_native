@@ -83,6 +83,22 @@ pub(super) fn process_info(
                 }}"
                 )
             }
+            ProcessInfoItem::Dictionary => format!(
+                "match _actor.process_dictionary(_process) {{ Some(dict) => {}, None => {missing} }}",
+                tuple("_read_dictionary(&dict)")
+            ),
+            ProcessInfoItem::InitialCall => format!(
+                "match _actor.initial_call(_process) {{ Some(value) => {}, None => {missing} }}",
+                tuple(&current_function(false, rep))
+            ),
+            ProcessInfoItem::CurrentFunction => format!(
+                "match _actor.current_function(_process) {{ Some(value) => {}, None => {missing} }}",
+                tuple(&current_function(call.elixir, rep))
+            ),
+            ProcessInfoItem::Status => format!(
+                "match _actor.process_status(_process) {{ Some(status) => {}, None => {missing} }}",
+                tuple("status")
+            ),
             ProcessInfoItem::TrapExit => format!(
                 "match _actor.process_trap_exit(_process) {{
                 Some(traps) => {},
@@ -117,6 +133,10 @@ pub(super) fn process_info(
                 None => {missing},
             }}",
                 tuple("leader"),
+            ),
+            ProcessInfoItem::LastCalls => format!(
+                "match _actor.process_last_calls(_process) {{ Some(value) => {}, None => {missing} }}",
+                tuple(&saved_calls(tuple_type, rep))
             ),
             ProcessInfoItem::MessageQueueLen => {
                 let count = if rep.bigint {
@@ -219,7 +239,11 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
                 "List::from_values(value.into_iter())".into()
             }
             ProcessInfoItem::Monitors => monitor_list("value", tuple, rep),
-            ProcessInfoItem::GroupLeader => "value".into(),
+            ProcessInfoItem::Dictionary => "_read_dictionary(value.downcast_ref::<ActorDictionary>().expect(\"program dictionary\"))".into(),
+            ProcessInfoItem::CurrentFunction => current_function(call.elixir, rep),
+            ProcessInfoItem::InitialCall => current_function(false, rep),
+            ProcessInfoItem::GroupLeader | ProcessInfoItem::Status => "value".into(),
+            ProcessInfoItem::LastCalls => saved_calls(tuple, rep),
             ProcessInfoItem::MessageQueueLen if rep.bigint => "Integer::Small(value as i64)".into(),
             ProcessInfoItem::MessageQueueLen => "value as i64".into(),
         };
@@ -285,4 +309,118 @@ fn unsupported_items() -> String {
         .map(|name| format!("{name:?}"))
         .collect::<Vec<_>>()
         .join(" | ")
+}
+
+fn saved_calls(tuple: Type, rep: Representation<'_>) -> String {
+    let shapes = rep.shapes;
+    let Some(Shape::Tuple(fields)) = shapes.get(tuple) else {
+        unreachable!("process information pair")
+    };
+    let result = fields[1];
+    let (list, item) = shapes
+        .alternatives(&result)
+        .iter()
+        .find_map(|&ty| {
+            shapes
+                .list_element(ty)
+                .flatten()
+                .map(|element| (ty, element))
+        })
+        .expect("last_calls includes a list");
+    let mfa = shapes
+        .alternatives(&item)
+        .iter()
+        .copied()
+        .find(|&ty| matches!(shapes.get(ty), Some(Shape::Tuple(_))))
+        .expect("saved call includes an MFA");
+    let atom = |name| shapes.convert(name, Type::ATOM, item);
+    let arity = if rep.bigint {
+        "Integer::Small(arity as i64)"
+    } else {
+        "arity as i64"
+    };
+    let mfa = shapes.convert(
+        &format!("crate::ExnShared::new((module, function, {arity}))"),
+        mfa,
+        item,
+    );
+    let events = format!(
+        "List::from_values(events.into_iter().map(|event| match event {{
+        actor_runtime::SavedCall::Function(module, function, arity) => {mfa},
+        actor_runtime::SavedCall::Send => {},
+        actor_runtime::SavedCall::Receive => {},
+        actor_runtime::SavedCall::Timeout => {},
+    }}))",
+        atom("\"send\""),
+        atom("\"receive\""),
+        atom("\"timeout\"")
+    );
+    let enabled = shapes.convert(&events, list, result);
+    let disabled = shapes.convert("\"false\"", Type::ATOM, result);
+    format!("match value {{Some(events) => {enabled}, None => {disabled}}}")
+}
+
+pub(super) fn snapshot_reader<'a>(
+    snapshot: &'a super::TypedExpr,
+    indices: &std::collections::BTreeMap<&super::FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<super::Mapping<'a>>,
+    rep: Representation<'_>,
+) {
+    // Read each cell under a shared lock order. A repeated field in a
+    // single query must return the same value even if the target writes.
+    let mut cells = std::collections::BTreeSet::new();
+    snapshot.walk(&mut |expr| {
+        if let super::ExprKind::Dictionary { cell, .. } = &expr.kind {
+            cells.insert(*cell);
+        }
+    });
+    rust.push_str("; let _snapshot = std::cell::OnceCell::new(); let _read_dictionary = |_dictionary: &ActorDictionary| _snapshot.get_or_init(|| { ");
+    for cell in cells {
+        write!(rust, "let _entry_{cell} = _dictionary.cell_{cell}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()); ").unwrap();
+    }
+    super::expression(
+        snapshot,
+        indices,
+        rust,
+        line,
+        mappings,
+        Representation {
+            reading_process_dictionary: true,
+            ..rep
+        },
+    );
+    rust.push_str(" }).clone()");
+}
+
+pub(super) fn enter_function(
+    rust: &mut String,
+    origin: &super::FunctionId,
+    rep: Representation<'_>,
+) {
+    if rep.track_function {
+        write!(
+            rust,
+            "let _active = _actor.enter_function(({:?}, {:?}, {})); ",
+            origin.module, origin.name, origin.arity
+        )
+        .unwrap();
+    }
+}
+
+fn current_function(elixir: bool, rep: Representation<'_>) -> String {
+    let location = if elixir {
+        r#"if _actor.pid() == _process { ("Elixir.Process", "info", 2) } else { value }"#
+    } else {
+        "value"
+    };
+    let arity = if rep.bigint {
+        "Integer::Small(arity as i64)"
+    } else {
+        "arity as i64"
+    };
+    format!(
+        "{{ let (module, name, arity) = {location}; crate::ExnShared::new((module, name, {arity})) }}"
+    )
 }

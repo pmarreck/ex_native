@@ -6,6 +6,7 @@ pub(super) use service::{reply, request};
 
 use super::{Mapping, Representation, actor_exit_reason, emit_protected, exit_message, expression};
 use crate::analysis::{FunctionId, GenServerStartPlan, Type};
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -94,8 +95,7 @@ fn start_failure(
 
 fn init_result(plan: &GenServerStartPlan, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (plan.init.ty, shapes.get(plan.init.ty))
-    {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(plan.init.ty) {
         let mut cases = String::from("match initialized { ");
         for (index, &member) in members.iter().enumerate() {
             let handled = init_alternative(member, "value", plan, representation);

@@ -1,19 +1,19 @@
 use super::{Mapping, Representation, expression, scalar_order};
 use crate::analysis::{ExprKind, FunctionId, InspectionDocumentLayout, Program, Type};
 use crate::compare::Comparison;
-use crate::shapes::{Shape, Shapes};
+use crate::shapes::{Repr, Shape, Shapes};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-pub(super) fn function(ty: Type) -> String {
+pub(super) fn function(ty: Repr) -> String {
     match ty {
-        Type::Integer => "inspect_integer".into(),
-        Type::Float => "inspect_float_value".into(),
-        Type::Atom(_) => "inspect_atom_term".into(),
-        Type::Binary => "inspect_binary_value".into(),
-        Type::Bitstring => "inspect_bitstring_value".into(),
-        Type::BinaryList => "inspect_binary_list".into(),
-        Type::Shape(id) => format!("inspect_shape_{id}"),
+        Repr::Integer => "inspect_integer".into(),
+        Repr::Float => "inspect_float_value".into(),
+        Repr::Atom => "inspect_atom_term".into(),
+        Repr::Binary => "inspect_binary_value".into(),
+        Repr::Bitstring => "inspect_bitstring_value".into(),
+        Repr::BinaryList => "inspect_binary_list".into(),
+        Repr::Shape(id) => format!("inspect_shape_{id}"),
     }
 }
 
@@ -87,7 +87,7 @@ pub(super) fn emit<'a>(
         rust.push_str(include_str!("../runtime/inspect_file_descriptor.rs"));
     }
     for (repr, ty) in layouts {
-        let name = function(ty);
+        let name = function(repr);
         let rust_type = representation.rust_type(ty);
         if let Some(dispatch) = custom_layouts.get(&repr) {
             let line = rust.lines().count() + 1;
@@ -165,8 +165,8 @@ pub(super) fn append_document(rust: &mut String, layout: &InspectionDocumentLayo
 }
 
 fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) -> String {
-    match ty {
-        Type::Integer if explicit_radix => {
+    match representation.shapes.repr(ty) {
+        Repr::Integer if explicit_radix => {
             let radix = if representation.bigint {
                 "Integer::Small(i64::from(out.modes.radix.base()))"
             } else {
@@ -182,26 +182,26 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             }});"#)
         }
 
-        Type::Integer => r#"out.paint(InspectColor::Number, |out| {
+        Repr::Integer => r#"out.paint(InspectColor::Number, |out| {
             use std::io::Write as _;
             write!(out.text, "{value}").unwrap();
         });"#.into(),
-        Type::Atom(_) => r#"let color = match *value {
+        Repr::Atom => r#"let color = match *value {
             "true" | "false" => InspectColor::Boolean,
             "nil" => InspectColor::Nil,
             _ => InspectColor::Atom,
         };
         out.colored_text(std::str::from_utf8(inspect_atom_value(value).as_bytes()).expect("atom inspection is UTF-8"), color);"#.into(),
-        Type::Float => r#"out.colored_text(std::str::from_utf8(inspect_float(f64::from_bits(value.0)).as_bytes()).expect("float inspection is ASCII"), InspectColor::Number);"#.into(),
-        Type::Binary => "out.byte_string(value.as_bytes());".into(),
-        Type::Bitstring => "let bits = value.bit_view();
+        Repr::Float => r#"out.colored_text(std::str::from_utf8(inspect_float(f64::from_bits(value.0)).as_bytes()).expect("float inspection is ASCII"), InspectColor::Number);"#.into(),
+        Repr::Binary => "out.byte_string(value.as_bytes());".into(),
+        Repr::Bitstring => "let bits = value.bit_view();
             out.segments((0..bits.bits).step_by(8).map(|start| {
                 let width = (bits.bits - start).min(8);
                 (bits.chunk(start, width), width)
             }), bits.bits.div_ceil(8));".into(),
-        Type::BinaryList => list(Type::Binary, representation),
-        Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
-            Shape::Tuple(fields) => tuple(fields),
+        Repr::BinaryList => list(Type::Binary, representation),
+        Repr::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
+            Shape::Tuple(fields) => tuple(fields, representation.shapes),
             Shape::ActorPid | Shape::ActorReference => "out.text.push_str(&value.to_string());".into(),
             Shape::RawFile { binary } => {
                 let owner = if representation.actor_context {
@@ -286,12 +286,12 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                     let (field, ty) = &fields[index];
                     (field != "__exception__").then(|| (index, inspection.labels[field].as_str(), *ty))
                 });
-                struct_fields(&inspection.name, fields, "")
+                struct_fields(&inspection.name, fields, "", representation.shapes)
             }
             Shape::Union(members) => {
                 let mut body = String::from("match value { ");
                 for (index, member) in members.iter().enumerate() {
-                    let nested = function(*member);
+                    let nested = function(representation.shapes.repr(*member));
                     write!(body, "Shape{id}::V{index}(item) => {nested}(out, item), ").unwrap();
                 }
                 body.push('}');
@@ -305,7 +305,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             Shape::Map(Some((key, item)), _) => sorted_map(*key, *item, representation),
             Shape::ImproperCons { .. } => {
                 let (heads, tail) = representation.shapes.cons_prefix(ty);
-                let tail_fn = function(tail);
+                let tail_fn = function(representation.shapes.repr(tail));
                 let tail_access = ".1".repeat(heads.len());
                 let head_count = heads.len();
                 let mut ascii_arms = String::new();
@@ -314,7 +314,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                     let access = format!("&value{}.0", ".1".repeat(index));
                     let ascii = char_code(head, &format!("({access})"), representation)
                         .unwrap_or_else(|| "None".into());
-                    let nested = function(head);
+                    let nested = function(representation.shapes.repr(head));
                     write!(ascii_arms, "{index} => {ascii}, ").unwrap();
                     write!(display_arms, "{index} => {nested}(out, {access}), ").unwrap();
                 }
@@ -329,8 +329,8 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                 body
             }
             Shape::RecursiveList(element) => {
-                let nested = function(*element);
-                let current = function(ty);
+                let nested = function(representation.shapes.repr(*element));
+                let current = function(representation.shapes.repr(ty));
                 let ascii = if let Some(code) = char_code(*element, "leaf", representation) {
                     format!("match item {{ RecursiveItem::Leaf(leaf) => {code}, RecursiveItem::Branch(_) => None }}")
                 } else {
@@ -345,8 +345,8 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             }
             Shape::ImproperList { item, terminal } => {
                 let ascii = char_code(*item, "item", representation).unwrap_or_else(|| "None".into());
-                let item = function(*item);
-                let terminal = function(*terminal);
+                let item = function(representation.shapes.repr(*item));
+                let terminal = function(representation.shapes.repr(*terminal));
                 format!(r#"let heads = value.0.len();
                     if out.printable_limit <= heads
                         && out.list_text(value.0.iter(), heads.saturating_add(1), |item| {ascii}) {{ return; }}
@@ -362,12 +362,13 @@ fn struct_fields<'a>(
     name: &str,
     fields: impl Iterator<Item = (usize, &'a str, Type)>,
     filter: &str,
+    shapes: &Shapes,
 ) -> String {
     let open = format!("%{name}{{");
     let mut arms = String::new();
     let mut field_count = 0;
     for (index, label, ty) in fields {
-        let nested = function(ty);
+        let nested = function(shapes.repr(ty));
         write!(arms, "{field_count} => {{ out.colored_text({label:?}, InspectColor::Atom); out.text.push(b' '); {nested}(out, &value.{index}); }}, ").unwrap();
         field_count += 1;
     }
@@ -412,7 +413,7 @@ fn version(
         .into_iter()
         .zip(["major:", "minor:", "patch:", "pre:", "build:"])
         .map(|(index, label)| (index, label, fields[index].1));
-    struct_fields("Version", fields, &filter)
+    struct_fields("Version", fields, &filter, representation.shapes)
 }
 
 fn iso_year_fits_sigil(year: usize, bigint: bool) -> String {
@@ -461,7 +462,7 @@ fn regex(
         }
         None => "Some(String::new())".into(),
     };
-    let inspect_options = function(options_ty);
+    let inspect_options = function(representation.shapes.repr(options_ty));
     format!(
         r#"let source = value.{source}.as_bytes();
         if let Some(modifiers) = {modifiers} {{
@@ -488,7 +489,9 @@ fn regex_option(ty: Type, value: &str, representation: Representation<'_>) -> St
     match representation.shapes.get(ty) {
         None if ty.is_atom() => format!("RegexInspectOption::Atom(*{value})"),
         Some(Shape::Union(options)) => {
-            let Type::Shape(id) = ty else { unreachable!() };
+            let Repr::Shape(id) = representation.shapes.repr(ty) else {
+                unreachable!()
+            };
             let mut output = format!("match {value} {{ ");
             for (index, &option) in options.iter().enumerate() {
                 let tag = regex_option(option, "_option", representation);
@@ -523,8 +526,8 @@ fn regex_option(ty: Type, value: &str, representation: Representation<'_>) -> St
 
 fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> String {
     let order = super::case::map_key_order(key, key, representation);
-    let key_fn = function(key);
-    let value_fn = function(item);
+    let key_fn = function(representation.shapes.repr(key));
+    let value_fn = function(representation.shapes.repr(item));
     let pair = format!(
         "{key_fn}(out, key); out.colored_text(\" => \", InspectColor::Map); {value_fn}(out, value);"
     );
@@ -551,13 +554,13 @@ fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> Stri
     )
 }
 
-fn tuple(fields: &[Type]) -> String {
+fn tuple(fields: &[Type], shapes: &Shapes) -> String {
     let mut body = format!(
         "out.sequence(\"{{\", \"}}\", SectionStyle::Flexible, 0..{}, |out, index| match index {{ ",
         fields.len()
     );
     for (index, &ty) in fields.iter().enumerate() {
-        let nested = function(ty);
+        let nested = function(shapes.repr(ty));
         write!(body, "{index} => {nested}(out, &value.{index}), ").unwrap();
     }
     body.push_str("_ => unreachable!(\"tuple field index\"), });");
@@ -580,7 +583,7 @@ fn list(element: Type, representation: Representation<'_>) -> String {
         )
         .unwrap();
     }
-    let nested = function(element);
+    let nested = function(representation.shapes.repr(element));
     write!(
         body,
         "out.sequence(\"[\", \"]\", SectionStyle::List, value.iter(), {nested});"
@@ -599,7 +602,7 @@ fn char_code(ty: Type, name: &str, representation: Representation<'_>) -> Option
             format!("u32::try_from(*{name}).ok().and_then(char::from_u32)")
         });
     }
-    let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) else {
+    let (Repr::Shape(id), Some(Shape::Union(members))) = representation.shapes.layout(ty) else {
         return None;
     };
     let integer = members.iter().position(|ty| ty.is_integer())?;
@@ -614,7 +617,7 @@ pub(super) fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<St
     match shapes.get(ty) {
         Some(Shape::Tuple(fields)) if let [Type::Atom(_), value] = fields.as_slice() => {
             Some(if render {
-                let nested = function(*value);
+                let nested = function(shapes.repr(*value));
                 format!("out.keyword(item.0); {nested}(out, &item.1);")
             } else {
                 "!item.0.starts_with(\"Elixir.\")".into()
@@ -623,12 +626,13 @@ pub(super) fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<St
         // A pair whose key may be an atom or another term, such as a
         // proplist, is a keyword item when its key is an atom.
         Some(Shape::Tuple(fields))
-            if let [key @ Type::Shape(id), value] = fields.as_slice()
+            if let [key, value] = fields.as_slice()
+                && let Repr::Shape(id) = shapes.repr(*key)
                 && let Some(Shape::Union(keys)) = shapes.get(*key)
                 && let Some(index) = keys.iter().position(|&key| key.is_atom()) =>
         {
             Some(if render {
-                let nested = function(*value);
+                let nested = function(shapes.repr(*value));
                 format!(
                     "match &item.0 {{ Shape{id}::V{index}(key) => {{ out.keyword(key); {nested}(out, &item.1); }} _ => unreachable!(\"keyword item was checked\"), }}"
                 )
@@ -639,7 +643,9 @@ pub(super) fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<St
             })
         }
         Some(Shape::Union(members)) => {
-            let Type::Shape(id) = ty else { unreachable!() };
+            let Repr::Shape(id) = shapes.repr(ty) else {
+                unreachable!()
+            };
             let mut arms = String::new();
             for (index, &member) in members.iter().enumerate() {
                 if let Some(body) = keyword_item(member, shapes, render) {

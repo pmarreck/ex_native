@@ -1,5 +1,6 @@
 use super::{Mapping, Representation, case, expression, signed_offset};
 use crate::analysis::{ExprKind, FunctionId, ResourceMode, StreamOperation, Type, TypedExpr};
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -124,7 +125,9 @@ fn emit_batch(
     let shapes = representation.shapes;
     match shapes.get(ty) {
         Some(Shape::Union(members)) => {
-            let Type::Shape(id) = ty else { unreachable!() };
+            let Repr::Shape(id) = shapes.repr(ty) else {
+                unreachable!()
+            };
             rust.push_str("match _batch { ");
             for (index, member) in members.iter().enumerate() {
                 write!(rust, "Shape{id}::V{index}(_batch) => {{ ").unwrap();
@@ -175,7 +178,7 @@ fn emit_entries(
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(ty) {
         rust.push_str("match _entries { ");
         for (index, member) in members.iter().enumerate() {
             write!(rust, "Shape{id}::V{index}(_entries) => {{ ").unwrap();

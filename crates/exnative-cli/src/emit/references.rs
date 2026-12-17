@@ -1,4 +1,5 @@
 use super::{Shape, Type};
+use crate::shapes::Repr;
 use crate::shapes::Shapes;
 use std::fmt::Write;
 
@@ -12,7 +13,7 @@ pub(super) fn variants(
     shapes: &Shapes,
     branch: impl Fn(&str, Type) -> String,
 ) -> String {
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(ty) {
         let mut code = format!("match {value} {{ ");
         for (index, &member) in members.iter().enumerate() {
             let action = branch(binding, member);

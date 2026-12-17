@@ -132,3 +132,27 @@ fn argument_error(position: usize, reason: &str) -> String {
     let details = format!("  * {argument} argument: {reason}\n");
     format!("return Err(RuntimeError::BifArgument({details:?}))")
 }
+
+// Arguments are already evaluated. Inspect their shape without moving the
+// list, which the child still needs when dispatching the entry function.
+pub(super) fn argument_count(ty: Type, rep: Representation<'_>) -> String {
+    references::variants(
+        "&_actor_callback",
+        ty,
+        "_arguments",
+        rep.shapes,
+        |list, ty| {
+            if rep.shapes.list_element(ty).is_some() {
+                format!("({list}).len()")
+            } else if matches!(
+                rep.shapes.get(ty),
+                Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+            ) {
+                r#"return Err(RuntimeError::BifArgument("  * 3rd argument: not a proper list\n"))"#
+                    .into()
+            } else {
+                r#"return Err(RuntimeError::BifArgument("  * 3rd argument: not a list\n"))"#.into()
+            }
+        },
+    )
+}

@@ -1,3 +1,6 @@
+mod atoms;
+pub use atoms::AtomSet;
+mod join;
 mod key;
 mod mailbox;
 pub(crate) use key::TypeKey;
@@ -95,7 +98,10 @@ impl ListFacts {
 
 #[derive(Default)]
 pub struct Shapes {
+    atoms: atoms::AtomSets,
+    parameters: BTreeMap<Repr, Type>,
     mailbox: mailbox::Mailbox,
+    storage: repr::Storage,
     shapes: Vec<ShapeLayout>,
     ids: BTreeMap<ShapeLayout<TypeKey>, usize>,
     recursive_maps: BTreeMap<TypeKey, Type>,
@@ -132,7 +138,18 @@ struct RecursiveMapKey {
     field: usize,
 }
 
+/// Semantic index. Only a storage index may be printed as a Rust name.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct ShapeId(usize);
+
 impl Shapes {
+    pub(crate) fn with_modules<'a>(modules: impl Iterator<Item = &'a str>) -> Self {
+        Self {
+            atoms: atoms::AtomSets::compiled(modules),
+            ..Self::default()
+        }
+    }
+
     pub fn get(&self, ty: Type) -> Option<&Shape> {
         if let Some(body) = self
             .recursive_actor_exit_body(ty)
@@ -142,7 +159,7 @@ impl Shapes {
         }
         match ty {
             Type::Shape(id) => {
-                let layout = &self.shapes[id];
+                let layout = &self.shapes[id.0];
                 if layout.recursive_map.is_some() {
                     return self
                         .recursive_maps
@@ -181,9 +198,10 @@ impl Shapes {
         let Type::Shape(index) = body else {
             unreachable!("a source stack has a list shape");
         };
-        let slot = Type::Shape(self.shapes.len());
+        let slot = Type::Shape(ShapeId(self.shapes.len()));
         // Give the recursive stack a distinct identity from the interned list.
-        self.shapes.push(self.shapes[index].clone());
+        self.storage.reserve(self.shapes.len());
+        self.shapes.push(self.shapes[index.0].clone());
         self.bind_recursive_source_stack(slot, body);
         slot
     }
@@ -284,7 +302,7 @@ impl Shapes {
 
     pub fn reaches_unbound_recursive_map(&self, ty: Type) -> bool {
         self.layout_reaches(ty, |ty| {
-            matches!(ty, Type::Shape(id) if self.shapes[id].recursive_map.is_some())
+            matches!(ty, Type::Shape(id) if self.shapes[id.0].recursive_map.is_some())
                 && !self.recursive_maps.contains_key(&ty.canonical_key())
         })
     }
@@ -492,7 +510,7 @@ impl Shapes {
         let Type::Shape(id) = ty else {
             return None;
         };
-        let layout = &self.shapes[id];
+        let layout = &self.shapes[id.0];
         let Shape::Struct { module, fields, .. } = &layout.shape else {
             return None;
         };
@@ -781,7 +799,7 @@ impl Shapes {
     }
 
     pub(crate) fn has_distinct_float_keys(&self, ty: Type) -> bool {
-        matches!(ty, Type::Shape(id) if self.shapes[id].distinct_float_keys)
+        matches!(ty, Type::Shape(id) if self.shapes[id.0].distinct_float_keys)
     }
 
     pub fn is_map_key(&self, ty: Type) -> bool {
@@ -850,22 +868,37 @@ impl Shapes {
     // Key equality is independent of a list's element layout, the
     // representation of a bit sequence, and the path through a union.
     pub fn map_keys_overlap(&self, left: Type, right: Type) -> bool {
-        if Self::alternatives_overlap(left, right) {
+        self.key_overlap(left, right, Self::alternatives_overlap)
+    }
+
+    /// A generated lookup or equality helper serves all values of a layout.
+    /// Its first caller cannot constrain later callers to the same atom set.
+    pub fn map_key_layouts_overlap(&self, left: Type, right: Type) -> bool {
+        self.key_overlap(left, right, Self::same_repr)
+    }
+
+    fn key_overlap(
+        &self,
+        left: Type,
+        right: Type,
+        compatible: fn(&Self, Type, Type) -> bool,
+    ) -> bool {
+        if compatible(self, left, right) {
             return true;
         }
         match (self.get(left), self.get(right)) {
-            (Some(Shape::Union(members)), _) => {
-                members.iter().any(|&ty| self.map_keys_overlap(ty, right))
-            }
-            (_, Some(Shape::Union(members))) => {
-                members.iter().any(|&ty| self.map_keys_overlap(left, ty))
-            }
+            (Some(Shape::Union(members)), _) => members
+                .iter()
+                .any(|&ty| self.key_overlap(ty, right, compatible)),
+            (_, Some(Shape::Union(members))) => members
+                .iter()
+                .any(|&ty| self.key_overlap(left, ty, compatible)),
             (Some(Shape::Tuple(left)), Some(Shape::Tuple(right))) => {
                 left.len() == right.len()
                     && left
                         .iter()
                         .zip(right)
-                        .all(|(&a, &b)| self.map_keys_overlap(a, b))
+                        .all(|(&a, &b)| self.key_overlap(a, b, compatible))
             }
             (
                 Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. }),
@@ -1010,13 +1043,13 @@ impl Shapes {
         }
     }
 
-    /// Intersection of individual union alternatives. An atom alternative
-    /// currently covers every atom. Shape alternatives have distinct ids,
+    /// Intersection of individual union alternatives. Atoms overlap when
+    /// their possible values intersect. Shape alternatives have distinct ids,
     /// even where two different containers can hold equal keys (handled by
     /// map_keys_overlap and may_match_exactly).
-    fn alternatives_overlap(left: Type, right: Type) -> bool {
+    fn alternatives_overlap(&self, left: Type, right: Type) -> bool {
         match left {
-            Type::Atom(_) => right.is_atom(),
+            Type::Atom(a) => matches!(right, Type::Atom(b) if self.atoms.intersects(a, b)),
             Type::Integer => right.is_integer(),
             Type::Float => right.is_float(),
             Type::Binary => right.is_binary(),
@@ -1030,7 +1063,7 @@ impl Shapes {
         let right = self.alternatives(&right);
         self.alternatives(&left)
             .iter()
-            .any(|&a| right.iter().any(|&b| Self::alternatives_overlap(a, b)))
+            .any(|&a| right.iter().any(|&b| self.alternatives_overlap(a, b)))
     }
 
     pub fn may_match_exactly(&self, left: Type, right: Type) -> bool {
@@ -1041,7 +1074,7 @@ impl Shapes {
                 .any(|right| match (left, right) {
                     (Type::Atom(_) | Type::Integer | Type::Float, _)
                     | (_, Type::Atom(_) | Type::Integer | Type::Float) => {
-                        Self::alternatives_overlap(left, right)
+                        self.alternatives_overlap(left, right)
                     }
                     _ if left.is_bit_sequence() || right.is_bit_sequence() => {
                         left.is_bit_sequence() && right.is_bit_sequence()
@@ -1051,7 +1084,7 @@ impl Shapes {
                         // pinned in a reply pattern, even if the tag is unknown.
                         (Some(Shape::ActorPid | Shape::ActorReference), _)
                         | (_, Some(Shape::ActorPid | Shape::ActorReference)) => {
-                            Self::alternatives_overlap(left, right)
+                            self.alternatives_overlap(left, right)
                         }
                         _ => true,
                     },
@@ -1075,7 +1108,10 @@ impl Shapes {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (usize, &Shape)> {
-        self.shapes.iter().map(|layout| &layout.shape).enumerate()
+        self.storage
+            .witnesses()
+            .map(|i| &self.shapes[i].shape)
+            .enumerate()
     }
 
     pub fn union(&mut self, types: impl IntoIterator<Item = Type>) -> Type {
@@ -1086,7 +1122,7 @@ impl Shapes {
         &mut self,
         types: impl IntoIterator<Item = (Type, Option<&'a str>)>,
     ) -> Type {
-        let mut members: BTreeMap<TypeKey, Option<BTreeSet<String>>> = BTreeMap::new();
+        let mut members = join::Members::default();
         let mut recursive_exit = None;
         for (ty, explicit_tag) in types {
             let tagged_type = match self.recursive_actor_exit_body(ty) {
@@ -1105,30 +1141,25 @@ impl Shapes {
                 } else {
                     self.tuple_tags(tagged_type, member).cloned()
                 };
-                members
-                    .entry(member.canonical_key())
-                    .and_modify(|previous| match (previous.as_mut(), &tags) {
-                        (Some(previous), Some(tags)) => previous.extend(tags.iter().cloned()),
-                        (_, None) => *previous = None,
-                        (None, Some(_)) => {}
-                    })
-                    .or_insert(tags);
+                members.insert(self.repr(member), member, tags);
             }
         }
+        let members = members.finish(self);
         // A monitor receive can join a recursive exit with an ordinary message
         // whose reason is already covered. Keep the recursive name when the
         // join adds no alternatives or tags.
         if let Some((slot, body)) = recursive_exit
             && members.len() == self.alternatives(&body).len()
             && self.alternatives(&body).iter().all(|&member| {
-                members
-                    .get(&member.canonical_key())
-                    .is_some_and(|tags| tags.as_ref() == self.tuple_tags(body, member))
+                members.get(&self.repr(member)).is_some_and(|(ty, tags)| {
+                    ty.canonical_key() == member.canonical_key()
+                        && tags.as_ref() == self.tuple_tags(body, member)
+                })
             })
         {
             return slot;
         }
-        let types: Vec<_> = members.keys().copied().map(TypeKey::ty).collect();
+        let types: Vec<_> = members.values().map(|(ty, _)| *ty).collect();
         match types.as_slice() {
             [ty] => *ty,
             [] => unreachable!("union needs at least one member"),
@@ -1136,8 +1167,8 @@ impl Shapes {
                 shape: Shape::Union(types),
                 first_tuple_atom: None,
                 tuple_tags: members
-                    .into_iter()
-                    .filter_map(|(ty, tags)| tags.map(|tags| (ty, tags)))
+                    .into_values()
+                    .filter_map(|(ty, tags)| tags.map(|tags| (ty.canonical_key(), tags)))
                     .collect(),
                 io_scan_callback: None,
                 recursive_map: None,
@@ -1149,7 +1180,7 @@ impl Shapes {
 
     pub fn may_have_tuple_tag(&self, union: Type, member: Type, tag: &str) -> bool {
         let literal = match member {
-            Type::Shape(id) => self.shapes[id].first_tuple_atom.as_deref(),
+            Type::Shape(id) => self.shapes[id.0].first_tuple_atom.as_deref(),
             _ => None,
         };
         literal.is_none_or(|known| known == tag)
@@ -1162,7 +1193,7 @@ impl Shapes {
         let Type::Shape(id) = member else {
             return false;
         };
-        if let Some(tag) = self.shapes[id].first_tuple_atom.as_deref() {
+        if let Some(tag) = self.shapes[id.0].first_tuple_atom.as_deref() {
             return handled.contains(&tag);
         }
         self.tuple_tags(union, member)
@@ -1180,7 +1211,7 @@ impl Shapes {
                 .iter()
                 .any(|ty| ty.canonical_key() == member.canonical_key())
         }));
-        let mut layout = self.shapes[id].clone();
+        let mut layout = self.shapes[id.0].clone();
         // The tags belong to this union, rather than to the members' layouts.
         // Filtering alternatives cannot make a tagged member lose that fact.
         layout
@@ -1194,7 +1225,7 @@ impl Shapes {
         let Type::Shape(id) = union else {
             return None;
         };
-        self.shapes[id].tuple_tags.get(&member.canonical_key())
+        self.shapes[id.0].tuple_tags.get(&member.canonical_key())
     }
 
     pub fn map(&mut self, fields: Option<(Type, Type)>) -> Type {
@@ -1267,7 +1298,7 @@ impl Shapes {
         let Type::Shape(id) = ty else {
             return None;
         };
-        self.shapes[id].io_scan_callback.as_ref()
+        self.shapes[id.0].io_scan_callback.as_ref()
     }
 
     pub fn list(&mut self, element: Option<Type>) -> Type {
@@ -1491,9 +1522,10 @@ impl Shapes {
     fn intern_layout(&mut self, layout: ShapeLayout) -> Type {
         let id = *self.ids.entry(layout.canonical_key()).or_insert_with(|| {
             let id = self.shapes.len();
+            self.storage.record(id, &layout);
             self.shapes.push(layout);
             id
         });
-        Type::Shape(id)
+        Type::Shape(ShapeId(id))
     }
 }

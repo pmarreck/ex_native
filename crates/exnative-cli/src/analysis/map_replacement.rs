@@ -111,9 +111,9 @@ impl Analyzer<'_> {
                     if preserve_struct_tag && can_match_tag {
                         results.push(member);
                     }
-                    if entries
-                        .is_some_and(|(domain, _)| self.shapes.map_keys_overlap(domain, key.ty))
-                    {
+                    if entries.is_some_and(|(domain, _)| {
+                        self.shapes.map_key_layouts_overlap(domain, key.ty)
+                    }) {
                         let result = self.replaced_map_layout(
                             vec![entries],
                             known,

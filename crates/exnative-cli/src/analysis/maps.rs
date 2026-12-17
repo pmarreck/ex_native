@@ -334,7 +334,7 @@ impl Analyzer<'_> {
                     let values: Vec<_> = entries
                         .iter()
                         .flatten()
-                        .filter(|(domain, _)| self.shapes.map_keys_overlap(*domain, key.ty))
+                        .filter(|(domain, _)| self.shapes.map_key_layouts_overlap(*domain, key.ty))
                         .map(|(_, value)| *value)
                         .collect();
                     if values.is_empty() {

@@ -93,17 +93,14 @@ pub(super) fn stable<K: Ord>(
 #[cfg(test)]
 mod tests {
     use super::{CanonicalTypes, Messages, Type, stable};
-    use crate::analysis::AtomSet;
     use crate::shapes::Shapes;
     use std::collections::BTreeMap;
 
     #[test]
     fn same_storage_does_not_end_refinement() {
-        // Synthetic interned ids exercise identity before the analysis
-        // starts constructing nontrivial atom sets from source.
-        let left = Type::Atom(AtomSet(1));
-        let right = Type::Atom(AtomSet(2));
-        let shapes = Shapes::default();
+        let mut shapes = Shapes::default();
+        let left = shapes.atom("left");
+        let right = shapes.atom("right");
         assert!(shapes.same_repr(left, right));
         assert!(!shapes.same_repr(left, Type::Integer));
         let observed = CanonicalTypes::from_iter([right, left, left]);
@@ -118,8 +115,8 @@ mod tests {
     #[test]
     fn interned_fields_and_prefixes_preserve_facts() {
         let mut shapes = Shapes::default();
-        let left = Type::Atom(AtomSet(1));
-        let right = Type::Atom(AtomSet(2));
+        let left = shapes.atom("left");
+        let right = shapes.atom("right");
         let pair = shapes.tuple(vec![left, right]);
         let reversed = shapes.tuple(vec![right, left]);
         assert_ne!(pair.canonical_key(), reversed.canonical_key());
@@ -136,6 +133,32 @@ mod tests {
             },
         );
         assert_ne!(list.canonical_key(), prefix.canonical_key());
+    }
+
+    #[test]
+    fn nested_atom_sets_share_storage_but_keep_semantic_keys() {
+        let mut shapes = Shapes::default();
+        let mut build = |set| {
+            let atom = shapes.atom(set);
+            let pair = shapes.tuple(vec![Type::Integer, atom]);
+            let list = shapes.list(Some(pair));
+            let map = shapes.map(Some((atom, list)));
+            let union = shapes.union([map, Type::Binary]);
+            [pair, list, map, union]
+        };
+        let left = build("left");
+        let right = build("right");
+        assert_eq!(
+            left.map(Type::canonical_key),
+            build("left").map(Type::canonical_key)
+        );
+        for (a, b) in left.into_iter().zip(right) {
+            assert_ne!(a.canonical_key(), b.canonical_key());
+            assert!(shapes.same_repr(a, b));
+            assert!(shapes.repr(b).shape(&shapes).is_some());
+        }
+        let unrelated = shapes.tuple(vec![Type::Integer, Type::Float]);
+        assert!(!shapes.same_repr(left[0], unrelated));
     }
 
     #[test]

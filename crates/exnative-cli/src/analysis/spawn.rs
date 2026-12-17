@@ -1,30 +1,128 @@
-//! A spawn evaluates its arguments in the parent. The callback invokes
-//! the resolved target in the child, including argument-list dispatch.
+//! Spawn and hibernate evaluate the arguments in the caller. An actor
+//! entry invokes the target in the child or on waking in the same process.
 use super::{
-    ActorSpawnMode, ActorSpawnSettings, Analyzer, Diagnostic, ExprKind, Shape, Span, SpawnSignal,
-    Type, TypedExpr, known_spawn_monitor,
+    ActorSpawnMode, ActorSpawnSettings, Analyzer, Diagnostic, ExprKind, FunctionId, Shape, Span,
+    SpawnSignal, Type, TypedExpr, known_spawn_monitor,
 };
 
+pub struct Entry {
+    pub module: String,
+    pub name: String,
+    pub arity: Option<usize>,
+}
+
 impl Analyzer<'_> {
-    pub(super) fn spawn_mfa_list(
+    pub(super) fn actor_entry(
+        &mut self,
+        mut args: impl Iterator<Item = TypedExpr>,
+        span: &Span,
+        spawn: Option<(ActorSpawnMode, bool)>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let module = args.next().expect("actor entry module");
+        let function = args.next().expect("actor entry function");
+        let inputs = args.next().expect("actor entry arguments");
+        let entry = self
+            .literal_module(&module)
+            .zip(self.literal_module(&function))
+            .map(|(module, name)| {
+                let arity = match &inputs.kind {
+                    ExprKind::List { items, tail: None } => Some(items.len()),
+                    _ => None,
+                };
+                Box::new(Entry {
+                    module,
+                    name,
+                    arity,
+                })
+            });
+        let (callback, ty, kind) =
+            self.actor_mfa(module, function, inputs, span, spawn.is_some())?;
+        if let Some((mode, options)) = spawn {
+            let (result, mut spawned) = self.spawn_body(
+                callback,
+                mode,
+                options.then(|| (args.next().expect("spawn options"), 4)),
+                span,
+                ty,
+                kind,
+            )?;
+            let ExprKind::ActorSpawn { entry: initial, .. } = &mut spawned else {
+                unreachable!()
+            };
+            *initial = Some(entry.expect("resolved actor entry"));
+            return Ok((result, spawned));
+        }
+        let body = TypedExpr {
+            id: format!("{}.woken", callback.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        Ok((
+            Type::ATOM,
+            ExprKind::ActorHibernate {
+                callback: Box::new(callback),
+                body: Box::new(body),
+            },
+        ))
+    }
+
+    fn actor_mfa(
         &mut self,
         module: TypedExpr,
         function: TypedExpr,
         arguments: TypedExpr,
-        mode: ActorSpawnMode,
-        options: Option<(TypedExpr, usize)>,
         span: &Span,
-    ) -> Result<(Type, ExprKind), Diagnostic> {
+        spawning: bool,
+    ) -> Result<(TypedExpr, Type, ExprKind), Diagnostic> {
+        if let (ExprKind::Atom(owner), ExprKind::Atom(name), ExprKind::List { tail: None, .. }) =
+            (&module.kind, &function.kind, &arguments.kind)
+        {
+            let ExprKind::List { items, .. } = arguments.kind else {
+                unreachable!()
+            };
+            let target = FunctionId::new(
+                owner.strip_prefix("Elixir.").unwrap_or(owner),
+                name,
+                items.len(),
+            );
+            self.resolve_call(&target, true, span)?;
+            let (ty, kind) = if items.is_empty() {
+                (self.shapes.function(target, true), ExprKind::FunctionRef)
+            } else {
+                let captures = items.iter().map(|item| item.ty).collect();
+                (
+                    self.shapes.closure(target, captures, Default::default()),
+                    ExprKind::Tuple(items),
+                )
+            };
+            let callback = TypedExpr {
+                ty,
+                kind,
+                ..arguments
+            };
+            if spawning {
+                self.require_sendable(&callback)?;
+            }
+            let (ty, kind) = self.actor_callback_body(&callback, span)?;
+            return Ok((callback, ty, kind));
+        }
         let (Some(owner), Some(name)) =
             (self.literal_module(&module), self.literal_module(&function))
         else {
             return Err(self.reject(
                 "EXN-CALL",
-                "native module/function spawning requires a literal module, function, and proper argument list",
+                if spawning {
+                    "native module/function spawning requires a literal module, function, and proper argument list"
+                } else {
+                    "hibernate requires a resolved module and function"
+                },
                 span,
             ));
         };
-        self.require_sendable(&arguments)?;
+        if spawning {
+            self.require_sendable(&arguments)?;
+        }
         let input = TypedExpr {
             id: arguments.id.clone(),
             span: arguments.span.clone(),
@@ -53,7 +151,7 @@ impl Analyzer<'_> {
             ty: arguments.ty,
             kind: ExprKind::Block(vec![module, function, arguments]),
         };
-        self.spawn_body(callback, mode, options, span, ty, kind)
+        Ok((callback, ty, kind))
     }
 
     pub(super) fn spawn_actor_callback(
@@ -64,14 +162,22 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.require_sendable(&callback)?;
+        let (ty, kind) = self.actor_callback_body(&callback, span)?;
+        self.spawn_body(callback, mode, options, span, ty, kind)
+    }
+
+    fn actor_callback_body(
+        &mut self,
+        callback: &TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
         let callback_value = TypedExpr {
             id: format!("{}.task", callback.id),
             span: callback.span.clone(),
             ty: callback.ty,
             kind: ExprKind::ActorCallback,
         };
-        let (ty, kind) = self.invoke_values(&callback.id, span, callback_value, Vec::new())?;
-        self.spawn_body(callback, mode, options, span, ty, kind)
+        self.invoke_values(&callback.id, span, callback_value, Vec::new())
     }
 
     fn spawn_body(
@@ -113,6 +219,7 @@ impl Analyzer<'_> {
             return Ok((
                 result,
                 ExprKind::ActorSpawn {
+                    entry: None,
                     callback: Box::new(callback),
                     body: Box::new(body),
                     signal: None,
@@ -144,6 +251,7 @@ impl Analyzer<'_> {
         Ok((
             result,
             ExprKind::ActorSpawn {
+                entry: None,
                 callback: Box::new(callback),
                 body: Box::new(body),
                 signal,

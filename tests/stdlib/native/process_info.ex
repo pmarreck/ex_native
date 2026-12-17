@@ -1,5 +1,122 @@
 defmodule NativeProcessInfoContract do
+  defp spawn_argument_error(args) do
+    {pid, ref} = spawn_monitor(__MODULE__, :wait_for_release, args)
+    send(pid, :release)
+    receive do {:DOWN, ^ref, :process, ^pid, _} -> :unexpected_child end
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp named(arguments) do
+    spawn_monitor(__MODULE__, :wait_for_release, arguments)
+  end
+
+  defp raw, do: :erlang.process_info(self(), :current_function)
+
+  def wait_for_release(parent) do
+    send(parent, :inside)
+    receive do :release -> :ok end
+  end
+
+  defp locations do
+    IO.inspect(spawn_argument_error(:bad))
+    IO.inspect(spawn_argument_error([self() | :bad]))
+    IO.inspect(raw())
+    IO.inspect(:erlang.process_info(self(), [:current_function, :status, :current_function]))
+    IO.inspect(Process.info(self(), :current_function))
+    {worker, watch} = named([self()])
+    receive do :inside -> :ok end
+    IO.inspect(Process.info(worker, :initial_call))
+    send(worker, :release)
+    receive do {:DOWN, ^watch, :process, ^worker, :normal} -> :ok end
+    IO.inspect(Process.info(self(), [:status, :current_function]))
+    parent = self()
+    {child, ref} = spawn_monitor(__MODULE__, :wait_for_release, [parent])
+    receive do :inside -> :ok end
+    IO.inspect(:erlang.process_info(child, [:initial_call, :current_function]))
+    IO.inspect(Process.info(child, :current_function))
+    IO.inspect(Process.info(child, :initial_call))
+    send(child, :release)
+    receive do {:DOWN, ^ref, :process, ^child, :normal} -> :ok end
+    IO.inspect(Process.info(child, :current_function))
+    IO.inspect(Process.info(child, :initial_call))
+  end
+
+  defp observed_calls do
+    me = self()
+    0 = Process.flag(me, :save_calls, 24)
+    true = Process.alive?(me)
+    nil = Process.whereis(:history_target)
+    true = Process.register(me, :history_target)
+    ^me = Process.whereis(:history_target)
+    true = Process.unregister(:history_target)
+    false = Process.flag(:trap_exit, false)
+    receive do :unlikely -> :unexpected after 0 -> :timeout end
+    receive do after 0 -> :timeout end
+    events = Process.info(me, :last_calls)
+    24 = Process.flag(me, :save_calls, 0)
+    IO.inspect(events)
+  end
+
+  defp saved_events do
+    parent = self()
+    {worker, monitor} = spawn_monitor(fn ->
+      send(parent, :recording_ready)
+      receive do :first -> send(parent, :seen) end
+      receive do :finish -> :ok end
+    end)
+    receive do :recording_ready -> :ok end
+    IO.inspect(Process.info(worker, :last_calls))
+    0 = Process.flag(worker, :save_calls, 3)
+    send(worker, :first)
+    receive do :seen -> :ok end
+    IO.inspect(Process.info(worker, :last_calls))
+    IO.inspect(:erlang.process_info(worker, [:last_calls, :last_calls]))
+    3 = Process.flag(worker, :save_calls, 1)
+    IO.inspect(Process.info(worker, :last_calls))
+    1 = Process.flag(worker, :save_calls, 0)
+    IO.inspect(Process.info(worker, :last_calls))
+    send(worker, :finish)
+    receive do {:DOWN, ^monitor, :process, ^worker, :normal} -> :ok end
+    IO.inspect(Process.info(worker, :last_calls))
+    0 = :erlang.process_flag(self(), :save_calls, 3)
+    calls = :erlang.process_info(self(), :last_calls)
+    3 = :erlang.process_flag(self(), :save_calls, 0)
+    IO.inspect(calls)
+  end
+
+  defp flags do
+    {worker, ref} = spawn_monitor(fn ->
+      receive do :stop -> :ok end
+    end)
+    IO.inspect(Process.flag(self(), :save_calls, 0))
+    IO.inspect(Process.flag(worker, :save_calls, 4))
+    IO.inspect(Process.flag(worker, :save_calls, 10_000))
+    flag_error(worker, :save_calls, -1)
+    flag_error(worker, :save_calls, 10_001)
+    flag_error(worker, :save_calls, :invalid)
+    flag_error(worker, :trap_exit, true)
+    flag_error(:not_a_pid, :save_calls, 1)
+    IO.inspect(:erlang.process_flag(worker, :save_calls, 0))
+    send(worker, :stop)
+    receive do {:DOWN, ^ref, :process, ^worker, :normal} -> :ok end
+    flag_error(worker, :save_calls, 1)
+    flag_error(worker, :trap_exit, true)
+  end
+
+  defp flag_error(worker, flag, limit) do
+    IO.inspect(Process.flag(worker, flag, limit))
+  rescue
+    error in ArgumentError -> IO.puts(Exception.message(error))
+  end
+
   def main do
+    flags()
+    locations()
+    IO.inspect(Process.info(self(), :status))
+    IO.inspect(:erlang.process_info(self(), [:status, :trap_exit, :status]))
+    saved_events()
+    observed_calls()
     parent = self()
     IO.inspect(:lists.member(parent, :erlang.processes()))
     IO.inspect(:lists.member(:native_process_info_fixture, :erlang.registered()))
@@ -15,10 +132,12 @@ defmodule NativeProcessInfoContract do
     IO.inspect(:erlang.process_info(child, []))
     IO.inspect(:erlang.process_info(child, [:registered_name, :trap_exit, :registered_name]))
     IO.inspect(:lists.member(child, Process.list()))
+    IO.inspect(Process.info(child, :status) == nil)
     IO.inspect(:erlang.process_info(child, :registered_name))
     IO.inspect(Process.info(child, :registered_name))
     IO.inspect(info_matches(child, :registered_name, {:registered_name, []}))
     IO.inspect(Process.info(child, :trap_exit))
+    IO.inspect(Process.info(child, :initial_call))
     IO.inspect(Process.info(child, :monitored_by) === {:monitored_by, [parent, parent]})
     IO.inspect(Process.demonitor(second))
     IO.inspect(Process.info(child, :monitored_by) === {:monitored_by, [parent]})
@@ -35,6 +154,7 @@ defmodule NativeProcessInfoContract do
     send(child, :stop)
     receive do {:DOWN, ^first, :process, ^child, :normal} -> :ok end
     IO.inspect(:lists.member(child, Process.list()))
+    IO.inspect(Process.info(child, :status) == nil)
     IO.inspect(:lists.member(:native_process_info_fixture, :erlang.registered()))
     IO.inspect(Process.info(child, :registered_name))
     IO.inspect(:erlang.process_info(child, :trap_exit))
@@ -62,15 +182,21 @@ defmodule NativeProcessInfoContract do
       receive do :stop -> :ok end
     end)
     receive do :stored -> :ok end
+    {:dictionary, pairs} = Process.info(child, :dictionary)
+    IO.inspect(:lists.member({:native_info_key, {:stored, 1}}, pairs))
+    IO.inspect(:erlang.process_info(child, [:dictionary, :dictionary]) === [dictionary: pairs, dictionary: pairs])
+    IO.inspect(:lists.member({:native_info_key, {:stored, 1}}, Process.get()))
     IO.inspect(:erlang.process_info(child, {:dictionary, :native_info_key}))
     IO.inspect(:erlang.process_info(child, {:dictionary, :native_missing_key}))
     IO.inspect(Process.get_label(child))
+    IO.inspect(Process.info(child, :dictionary) == nil)
     IO.inspect(Process.get_label(self()))
     watched = Process.monitor(child)
     send(child, :stop)
     receive do {:DOWN, ^watched, :process, ^child, :normal} -> :ok end
     IO.inspect(:erlang.process_info(child, {:dictionary, :native_info_key}))
     IO.inspect(Process.get_label(child))
+    IO.inspect(Process.info(child, :dictionary) == nil)
   end
 
   defp info_matches(pid, item, expected) do

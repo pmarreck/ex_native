@@ -85,16 +85,17 @@ impl Order {
         right: Type,
         representation: Representation<'_>,
     ) -> String {
-        let name = if exact {
-            exact_function_name(left, right)
-        } else {
-            function_name(left, right)
-        };
-        if self.emitted.insert((
+        let key = (
             exact,
             representation.shapes.repr(left),
             representation.shapes.repr(right),
-        )) {
+        );
+        let name = if exact {
+            exact_function_name(key.1, key.2)
+        } else {
+            function_name(key.1, key.2)
+        };
+        if self.emitted.insert(key) {
             let body = self.body(exact, left, right, representation);
             writeln!(
                 self.source,
@@ -115,7 +116,7 @@ impl Order {
         representation: Representation<'_>,
     ) -> String {
         let shapes = representation.shapes;
-        if let (Type::Shape(id), Some(Shape::Union(members))) = (left, shapes.get(left)) {
+        if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(left) {
             let mut body = String::from("match _left { ");
             for (index, member) in members.iter().enumerate() {
                 let name = self.require(exact, *member, right, representation);
@@ -128,7 +129,7 @@ impl Order {
             body.push('}');
             return body;
         }
-        if let (Type::Shape(id), Some(Shape::Union(members))) = (right, shapes.get(right)) {
+        if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(right) {
             let mut body = String::from("match _right { ");
             for (index, member) in members.iter().enumerate() {
                 let name = self.require(exact, left, *member, representation);
@@ -380,11 +381,11 @@ pub(super) fn sorted_subtraction(item: Type, removed: Type, shapes: &Shapes) -> 
     shapes.is_orderable(item) && shapes.is_orderable(removed)
 }
 
-pub(super) fn function_name(left: Type, right: Type) -> String {
+pub(super) fn function_name(left: Repr, right: Repr) -> String {
     format!("order_{}_{}", type_id(left), type_id(right))
 }
 
-fn exact_function_name(left: Type, right: Type) -> String {
+fn exact_function_name(left: Repr, right: Repr) -> String {
     format!("order_exact_{}_{}", type_id(left), type_id(right))
 }
 

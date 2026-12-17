@@ -1,5 +1,6 @@
 use super::{Representation, Shape, Type, builtin_function_clause};
 use crate::analysis::{HomeDirectory, SystemInfoCall, SystemInfoItem, WorkingDirectory};
+use crate::shapes::Repr;
 use std::fmt::Write;
 
 pub(super) fn information(call: &SystemInfoCall, result: Type, rep: Representation<'_>) -> String {
@@ -106,7 +107,7 @@ pub(super) fn home_directory(
 }
 
 pub(super) fn charlist_points(value: &str, ty: Type, rep: Representation<'_>) -> String {
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, rep.shapes.get(ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = rep.shapes.layout(ty) {
         let mut arms = String::new();
         for (index, &member) in members.iter().enumerate() {
             let points = charlist_points("_member", member, rep);

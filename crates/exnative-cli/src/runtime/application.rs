@@ -115,7 +115,7 @@ impl<R: ExitReason> Applications<R> {
         D: Default + Send + Sync + 'static,
     {
         let (reported, outcome) = oneshot::channel();
-        actor.spawn(move |coordinator| async move {
+        actor.spawn(#[cfg(feature = "actor-location")] None, move |coordinator| async move {
             let result = self
                 .stop_transaction(
                     &coordinator,
@@ -202,7 +202,7 @@ impl<R: ExitReason> Applications<R> {
         D: Default + Send + Sync + 'static,
     {
         let (reported, outcome) = oneshot::channel();
-        actor.spawn(move |coordinator| async move {
+        actor.spawn(#[cfg(feature = "actor-location")] None, move |coordinator| async move {
             let result = self
                 .start_transaction(
                     &coordinator,

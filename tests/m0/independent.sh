@@ -152,7 +152,7 @@ src=$fixtures/independent-receivers.ex
 exn emit-rust "$src" --native --out-dir receivers
 cargo build --manifest-path receivers/Cargo.toml --offline --frozen
 receivers/target/debug/exnative-application >receivers.out
-printf 'first\nsecond\ntrue\ntrue\ntrue\n' >expected
+printf 'first\nsecond\ntrue\ntrue\ntrue\nfalse\ntrue\n' >expected
 diff -u expected receivers.out
 exn explain-reachability "$src" --native >receivers.json
 jq -e '
@@ -499,3 +499,12 @@ if exn check unknown-insert.ex --native --diagnostics json >stdout 2>stderr; the
   exit 1
 fi
 tail -n1 stderr | jq -e '.code == "EXN-TYPE" and (.message | contains("inspect"))'
+
+# The first alias names the wakeup module. The second is ordinary data
+# delivered to it, even though both occurrences denote the same atom.
+exn explain-reachability "$sources/stdlib/native/process_hibernate.ex" --actor \
+  --entry NativeRootHibernate.main/0 >hibernate.json
+jq -e '
+  [.source_aliases[] | select(.atom == "Elixir.NativeWakeTarget" and .role == "value")] |
+  sort_by(.column) | map(.receiver_argument) == [true, false]
+' hibernate.json

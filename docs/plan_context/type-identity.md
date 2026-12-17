@@ -88,3 +88,66 @@ identities. It builds only the generated outputs and their prerequisites.
 Each pair must have the same relative Rust file names, a nonempty
 `src/main.rs` and identical file contents. The report retains inventories,
 output paths and pairings. This comparison supplements the full test suite.
+
+## Generated output verified on 2026-12-17
+
+Each row compares the inputs immediately before and after that change
+on Linux AMD64. The inventory contains 439 checks. Each comparison
+covers 811 default and 811 prefer-safe generated source trees.
+
+| Stage | Change | Byte-identical Rust trees |
+| --- | --- | ---: |
+| C1 | Scalar predicates | 1,622 of 1,622 |
+| C2 | Explicit representation at emission | 1,622 of 1,622 |
+| C3 | Semantic types without implicit comparison | 1,622 of 1,622 |
+
+The comparator also rejected a changed secondary Rust file, an extra
+Rust file and a changed main file. It accepted each matching control.
+These results establish that the three refactors preserved emitted
+source. They do not establish the behavior of new type refinements or
+of a different representation interner.
+
+## Storage interning in C4
+
+The compiler now interns semantic and storage keys separately. The
+exhaustive shape projection maps each nested field either to its full
+semantic key or to its Rust representation. The storage table records
+the first semantic index for each representation. Each later index
+resolves in one lookup. If an emitter writes a secondary index into
+source, its declaration aliases the representative.
+
+| Layout field | Role and treatment |
+| --- | --- |
+| `shape` | Representation and structural evidence. Preserve field order, union positions, list facts, static map fields, captures and callable identity. Project all nested atom sets to one atom representation. |
+| `first_tuple_atom`, `tuple_tags` | Semantic facts used to distinguish message variants. Keep these discriminators while the matcher can omit checks on proven tags. |
+| `io_scan_callback` | Callback provenance. Keep distinct request variants for separately compiled callbacks with identical wire fields. |
+| `recursive_map` | Nominal recursive storage. Reserve a fresh name independent of the current body, as for source stacks, exits and recursive mailbox fields. |
+| `iso_inspection`, `distinct_float_keys` | Optimization evidence for inspection and ordering. Keep separate specializations while generated helpers depend on this evidence. |
+
+The nested atom-set control uses two synthetic set identifiers. The
+previous identity mapping fails that test on the first tuple. The new
+mapping keeps different semantic keys while sharing storage recursively
+through a tuple, list, map and union. The test also changes one field
+from atom to float and requires different storage.
+
+The C4 comparison on December 17 covered 1,626 generated trees across
+439 Linux AMD64 checks. All Rust files and file sets matched. This
+inventory includes programs added since the C1 through C3 measurements.
+
+## Storage and atom facts in C5
+
+The emitter now assigns dense names to storage layouts. A semantic
+index no longer serves as a Rust type name. Multiple atom sets can
+share one layout, helper and function instance. The analyzer merges
+fields within each layout and generalizes parameters at shared calls.
+Shared actor exits and messages also need a stable parameter layout
+when a received value flows back into a new message.
+
+The [receiver fixture](../../tests/m0/independent-receivers.ex) exercises
+a hazard in sharing equality helpers. The first two maps have disjoint
+atom keys. Their helper must still compare a later pair with the same key
+as equal. Specializing the helper to the first pair produced two false
+results with literal tracking enabled. Comparing the key layouts inside
+the shared helper restored the pinned results of false and true. The
+fixture also checks that an alias equals its quoted atom and that a
+receiver role survives argument forwarding.

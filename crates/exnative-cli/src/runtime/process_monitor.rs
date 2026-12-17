@@ -146,6 +146,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
 impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor<M, R, D> {
     pub fn spawn_configured<F, T, N>(
         &self,
+        #[cfg(feature = "actor-location")] initial: Option<Location>,
         entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
         link: Option<ExitMessage<M, R>>,
         monitor: Option<SpawnMonitor<N>>,
@@ -167,7 +168,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
         } else {
             (None, None)
         };
-        let result = self.spawn_task(entry, SpawnMode::Configured { link, monitor }, None);
+        let result = self.spawn_task(#[cfg(feature = "actor-location")] initial, entry, SpawnMode::Configured { link, monitor }, None);
         if result.is_err()
             && let Some(alias) = alias
         {

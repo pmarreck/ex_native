@@ -11,6 +11,7 @@ use crate::analysis::{
     ExprKind, FunctionId, ListDomain, MapFieldAccess, MapPart, MapsOperation, MatchException, Type,
     TypedExpr,
 };
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -109,7 +110,7 @@ pub(super) fn get_required<'a>(
             absent
         }
     };
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (map.ty, shapes.get(map.ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(map.ty) {
         rust.push_str("match &_map { ");
         for (index, &member) in members.iter().enumerate() {
             let arm = visit(member, "_member", &layouts[index]);
@@ -155,8 +156,8 @@ fn layouts(ty: Type, representation: Representation<'_>) -> Vec<Layout> {
         Some(Shape::Struct { .. }) => None,
         _ => unreachable!("analysis admits only map layouts"),
     };
-    match (ty, shapes.get(ty)) {
-        (Type::Shape(id), Some(Shape::Union(members))) => members
+    match shapes.layout(ty) {
+        (Repr::Shape(id), Some(Shape::Union(members))) => members
             .iter()
             .enumerate()
             .map(|(index, &member)| (Some(format!("Shape{id}::V{index}")), entries(member)))
@@ -200,7 +201,7 @@ fn contains(
 ) -> String {
     let shapes = representation.shapes;
     let test = |map: &str, entries: Option<(Type, Type)>| match entries {
-        Some((domain, _)) if shapes.map_keys_overlap(key_type, domain) => {
+        Some((domain, _)) if shapes.map_key_layouts_overlap(key_type, domain) => {
             format!(
                 "({}).is_some()",
                 map_key_call(map, "get", key, key_type, domain, representation)
@@ -342,7 +343,7 @@ pub(super) fn maps<'a>(
                 |rust, _, layout| {
                     let wrap = wrapped(layout);
                     match layout.1 {
-                        Some((domain, _)) if shapes.map_keys_overlap(key, domain) => {
+                        Some((domain, _)) if shapes.map_key_layouts_overlap(key, domain) => {
                             let found = map_key_call(
                                 "_layout",
                                 "get",
@@ -389,7 +390,7 @@ pub(super) fn maps<'a>(
                 }
                 rust.push_str("crate::ExnShared::new(_fields)");
             };
-            if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+            if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(source) {
                 rust.push_str("match _map { ");
                 for (index, &member) in members.iter().enumerate() {
                     write!(rust, "Shape{id}::V{index}(_struct) => {{ ").unwrap();
@@ -420,7 +421,7 @@ pub(super) fn maps<'a>(
                         write!(rust, "let _ = _layout; {missing}").unwrap();
                         return;
                     };
-                    if !shapes.map_keys_overlap(key, domain) {
+                    if !shapes.map_key_layouts_overlap(key, domain) {
                         write!(rust, "let _ = _layout; {missing}").unwrap();
                         return;
                     }
@@ -537,7 +538,7 @@ pub(super) fn fetch(
         &layouts(map, representation),
         |rust, _, layout| {
             if let Some((domain, value)) = layout.1
-                && shapes.map_keys_overlap(domain, key)
+                && shapes.map_key_layouts_overlap(domain, key)
             {
                 let search = map_key_call("_layout", "get", "&_key", key, domain, representation);
                 let value = shapes.convert("(*_value).clone()", value, fields[1]);

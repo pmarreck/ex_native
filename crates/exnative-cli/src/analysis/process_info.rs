@@ -1,5 +1,5 @@
 use super::app_env::EnvKey;
-use super::dictionary::DictionaryKey;
+use super::dictionary::{DictOp, DictionaryKey};
 use super::{Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
@@ -13,10 +13,15 @@ pub enum ProcessInfoItem {
     Monitors,
     GroupLeader,
     MessageQueueLen,
+    LastCalls,
+    Dictionary,
+    Status,
+    CurrentFunction,
+    InitialCall,
 }
 
 impl ProcessInfoItem {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 12] = [
         Self::RegisteredName,
         Self::TrapExit,
         Self::Links,
@@ -24,6 +29,11 @@ impl ProcessInfoItem {
         Self::Monitors,
         Self::GroupLeader,
         Self::MessageQueueLen,
+        Self::LastCalls,
+        Self::Dictionary,
+        Self::Status,
+        Self::CurrentFunction,
+        Self::InitialCall,
     ];
 
     pub fn label(self) -> &'static str {
@@ -35,6 +45,11 @@ impl ProcessInfoItem {
             Self::Monitors => "monitors",
             Self::GroupLeader => "group_leader",
             Self::MessageQueueLen => "message_queue_len",
+            Self::LastCalls => "last_calls",
+            Self::Dictionary => "dictionary",
+            Self::Status => "status",
+            Self::CurrentFunction => "current_function",
+            Self::InitialCall => "initial_call",
         }
     }
 
@@ -43,18 +58,14 @@ impl ProcessInfoItem {
         "backtrace",
         "binary",
         "catchlevel",
-        "current_function",
         "current_location",
         "current_stacktrace",
-        "dictionary",
         "error_handler",
         "fullsweep_after",
         "garbage_collection",
         "garbage_collection_info",
         "heap_size",
-        "initial_call",
         "label",
-        "last_calls",
         "magic_ref",
         "max_heap_size",
         "memory",
@@ -68,7 +79,6 @@ impl ProcessInfoItem {
         "reductions",
         "sequential_trace_token",
         "stack_size",
-        "status",
         "suspending",
         "total_heap_size",
         "trace",
@@ -86,6 +96,8 @@ pub struct ProcessInfoCall {
     /// process's dictionary, `{{dictionary, Key}, Value}`, with `undefined`
     /// for a key the process has not stored.
     pub dictionary: Option<DictionaryItem>,
+    /// The same typed cell reads as get/0, evaluated on the requested actor.
+    pub snapshot: Option<Box<TypedExpr>>,
 }
 
 pub struct DictionaryItem {
@@ -137,6 +149,8 @@ impl Analyzer<'_> {
         let mut results = vec![Type::ATOM];
         let mut fields = Vec::new();
         let mut unregistered = None;
+        let mut snapshot = None;
+        let span = &item.span;
         for item in items {
             let value = match item {
                 ProcessInfoItem::RegisteredName => {
@@ -166,6 +180,30 @@ impl Analyzer<'_> {
                     pid_type
                 }
                 ProcessInfoItem::MessageQueueLen => Type::Integer,
+                ProcessInfoItem::CurrentFunction | ProcessInfoItem::InitialCall => {
+                    self.record_capability("actor-location", "erlang.process_info/2");
+                    self.shapes
+                        .tuple(vec![Type::ATOM, Type::ATOM, Type::Integer])
+                }
+                ProcessInfoItem::Dictionary => {
+                    let read = self.dictionary_snapshot(DictOp::ErlangGetAll, None, span);
+                    let ty = read.ty;
+                    snapshot = Some(Box::new(read));
+                    ty
+                }
+                ProcessInfoItem::Status => {
+                    self.record_capability("actor-status", "erlang.process_info/2");
+                    Type::ATOM
+                }
+                ProcessInfoItem::LastCalls => {
+                    self.record_capability("actor-saved-calls", "erlang.process_info/2");
+                    let mfa = self
+                        .shapes
+                        .tuple(vec![Type::ATOM, Type::ATOM, Type::Integer]);
+                    let event = self.shapes.union([Type::ATOM, mfa]);
+                    let entries = self.shapes.list(Some(event));
+                    self.shapes.union([Type::ATOM, entries])
+                }
             };
             let tuple = self.shapes.tuple(vec![Type::ATOM, value]);
             fields.push((item, tuple));
@@ -190,6 +228,7 @@ impl Analyzer<'_> {
                 list,
                 elixir,
                 dictionary: None,
+                snapshot,
             }),
         ))
     }
@@ -229,6 +268,7 @@ impl Analyzer<'_> {
                 unregistered: None,
                 list: None,
                 elixir,
+                snapshot: None,
                 dictionary: Some(DictionaryItem {
                     cell,
                     layout,

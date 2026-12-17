@@ -1,5 +1,6 @@
 use super::{Representation, Shape, Type};
 use crate::emit::actor_delay;
+use crate::shapes::Repr;
 use std::fmt::Write;
 
 pub(super) fn next(
@@ -9,12 +10,12 @@ pub(super) fn next(
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
-    match (layout, shapes.get(layout)) {
-        (Type::Integer, _) => {
+    match shapes.layout(layout) {
+        (Repr::Integer, _) => {
             let timeout = actor_delay(value, layout, representation);
             format!("({timeout}).ok().map(gen_server::Next::Receive)")
         }
-        (Type::Atom(_), _) => format!(
+        (Repr::Atom, _) => format!(
             "matches!({value}, \"hibernate\" | \"infinity\").then_some(gen_server::Next::Receive(None))"
         ),
         (_, Some(Shape::Tuple(fields))) if matches!(fields.as_slice(), [Type::Atom(_), _]) => {
@@ -29,7 +30,7 @@ pub(super) fn next(
                 "if ({value}).0 == \"continue\" {{ Some(gen_server::Next::Continue({payload})) }} else {{ None }}"
             )
         }
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut arms = format!("match {value} {{ ");
             for (index, &member) in members.iter().enumerate() {
                 let branch = next("member", member, continuation, representation);

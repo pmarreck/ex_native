@@ -22,7 +22,16 @@ defmodule Independent.Receivers do
     IO.puts(atom === other)
     IO.puts(atom === :"Elixir.Independent.First")
     IO.puts([name: First] === [name: atom])
+
+    # Both comparisons share one Rust helper. The first pair has disjoint
+    # keys, but the second pair may still compare equal.
+    left = %{first_key() => 1}
+    right = %{second_key() => 1}
+    IO.puts(left === right)
+    IO.puts(right === %{second_key() => 1})
   end
 
+  defp first_key, do: :first
+  defp second_key, do: :second
   defp forward(receiver, ordinary), do: Independent.Forward.send_to(ordinary, receiver)
 end

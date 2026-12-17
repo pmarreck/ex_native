@@ -1,5 +1,6 @@
 use super::{Mapping, Representation, expression};
 use crate::analysis::{ExprKind, FunctionId, Program, TailMechanism, Type, TypedExpr};
+use crate::shapes::Repr;
 use crate::shapes::{Shape, Shapes};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -56,6 +57,10 @@ pub(super) fn dispatchers<'a>(
                 write!(rust, "v{version}, ").unwrap();
             }
             rust.push_str(") => return Ok(");
+            if representation.track_function {
+                rust.push_str("{ ");
+                super::process_info::enter_function(rust, &function.origin, representation);
+            }
             let widen = !representation
                 .shapes
                 .same_repr(function.body.ty, group.result)
@@ -78,6 +83,9 @@ pub(super) fn dispatchers<'a>(
                         .convert("_result", function.body.ty, group.result);
                 write!(rust, "; {result} }}").unwrap();
             }
+            if representation.track_function {
+                rust.push_str(" }");
+            }
             rust.push_str("),\n");
         }
         rust.push_str("        }\n    }\n}\n\n");
@@ -85,7 +93,7 @@ pub(super) fn dispatchers<'a>(
 }
 
 pub(super) fn narrow_result(source: Type, destination: Type, shapes: &Shapes) -> String {
-    let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) else {
+    let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(source) else {
         unreachable!("widened dispatcher result has a union layout");
     };
     let allowed = shapes.alternatives(&destination);

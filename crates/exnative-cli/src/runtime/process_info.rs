@@ -8,6 +8,15 @@ pub enum ProcessInfoField {
     #[cfg(feature = "actor-group-leader")]
     GroupLeader,
     MessageQueueLen,
+    #[cfg(feature = "actor-location")]
+    CurrentFunction,
+    #[cfg(feature = "actor-location")]
+    InitialCall,
+    Dictionary,
+    #[cfg(feature = "actor-status")]
+    Status,
+    #[cfg(feature = "actor-saved-calls")]
+    LastCalls,
 }
 
 pub enum ProcessInfoValue {
@@ -19,6 +28,15 @@ pub enum ProcessInfoValue {
     #[cfg(feature = "actor-group-leader")]
     GroupLeader(ActorId),
     MessageQueueLen(usize),
+    #[cfg(feature = "actor-location")]
+    CurrentFunction(Location),
+    #[cfg(feature = "actor-location")]
+    InitialCall(Location),
+    Dictionary(Arc<dyn std::any::Any + Send + Sync>),
+    #[cfg(feature = "actor-status")]
+    Status(&'static str),
+    #[cfg(feature = "actor-saved-calls")]
+    LastCalls(Option<Vec<SavedCall>>),
 }
 
 pub enum MonitoredProcess {
@@ -29,6 +47,11 @@ pub enum MonitoredProcess {
 impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     pub fn process_registered_name(&self, pid: ActorId) -> Option<Option<&'static str>> {
         self.read_process(pid, |_, process| process.name)
+    }
+
+    #[cfg(feature = "actor-status")]
+    pub fn process_status(&self, pid: ActorId) -> Option<&'static str> {
+        self.read_process(pid, |_, process| process.signals.status.read())
     }
 
     pub fn process_trap_exit(&self, pid: ActorId) -> Option<bool> {
@@ -75,6 +98,12 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             None
         };
         let record = tasks.endpoints.get(&pid.process)?;
+        #[cfg(feature = "actor-status")]
+        let mut status = None;
+        #[cfg(feature = "actor-saved-calls")]
+        let mut calls = None;
+        #[cfg(feature = "actor-location")]
+        let mut location = None;
         let values = fields
             .iter()
             .map(|field| match field {
@@ -86,6 +115,15 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 #[cfg(feature = "actor-group-leader")]
                 ProcessInfoField::GroupLeader => ProcessInfoValue::GroupLeader(record.group_leader),
                 ProcessInfoField::MessageQueueLen => ProcessInfoValue::MessageQueueLen(message_count.expect("requested queue length")),
+                #[cfg(feature = "actor-location")]
+                ProcessInfoField::CurrentFunction => ProcessInfoValue::CurrentFunction(*location.get_or_insert_with(|| record.signals.current_function())),
+                #[cfg(feature = "actor-location")]
+                ProcessInfoField::InitialCall => ProcessInfoValue::InitialCall(record.signals.initial_call()),
+                ProcessInfoField::Dictionary => ProcessInfoValue::Dictionary(record.dictionary.clone()),
+                #[cfg(feature = "actor-status")]
+                ProcessInfoField::Status => ProcessInfoValue::Status(*status.get_or_insert_with(|| record.signals.status.read())),
+                #[cfg(feature = "actor-saved-calls")]
+                ProcessInfoField::LastCalls => ProcessInfoValue::LastCalls(calls.get_or_insert_with(|| record.signals.history.lock().unwrap().snapshot()).clone()),
             })
             .collect();
         drop(tasks);

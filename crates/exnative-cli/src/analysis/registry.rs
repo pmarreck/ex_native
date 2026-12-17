@@ -6,15 +6,95 @@ use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shapes;
 
 impl Analyzer<'_> {
+    // The first lowering pass can see a select before the registrations
+    // that determine its result. Check only reached calls after convergence.
+    pub(super) fn check_registry_projections(&self) -> Result<(), Diagnostic> {
+        if !self
+            .reachability
+            .capabilities
+            .contains_key("ets-select-projection")
+        {
+            return Ok(());
+        }
+        for function in self.lowered.values() {
+            let mut missing = None;
+            function.body.walk(&mut |expr| {
+                if let ExprKind::Ets(call) = &expr.kind
+                    && call.operation == EtsOperation::SelectMany
+                    && call.projection.is_none()
+                    && !self.shapes.is_empty_list(call.args[1].ty)
+                {
+                    missing.get_or_insert_with(|| call.args[1].span.clone());
+                }
+            });
+            if let Some(span) = missing {
+                return Err(self.reject(
+                    "EXN-REGISTRY-UNSUPPORTED",
+                    "native Registry.select cannot determine the match result type",
+                    &span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn registry_projection(
+        &mut self,
+        specification: &TypedExpr,
+        source: super::ets_projection::ProjectionSource,
+    ) -> Option<Type> {
+        let rows = self.ets_row?;
+        let registration_rows: Vec<_> = self
+            .shapes
+            .alternatives(&rows)
+            .iter()
+            .copied()
+            .filter(|&row| registry_key_row(&self.shapes, row))
+            .collect();
+        if registration_rows.is_empty() {
+            return None;
+        }
+        let rows = self.shapes.union(registration_rows);
+        self.ets_projection_for(specification, rows, source)
+    }
+
     pub(super) fn registry_select(
         &mut self,
         registry: TypedExpr,
         specification: TypedExpr,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let specification = self.group_registry_spec(specification)?;
+        use super::ets_projection::ProjectionSource;
+        let (specification, source) = if matches!(specification.kind, ExprKind::List { .. }) {
+            (
+                self.group_registry_spec(specification)?,
+                ProjectionSource::RegistryGrouped,
+            )
+        } else if self.registry_spec_visible(&specification) {
+            (specification, ProjectionSource::RegistryTriples)
+        } else {
+            return Err(self.reject(
+                "EXN-REGISTRY-UNSUPPORTED",
+                "native Registry.select requires a statically visible match specification",
+                &specification.span,
+            ));
+        };
         let registry_value = case_subject(&registry, 0);
         let spec_value = case_subject(&specification, 1);
+        // The case subject evaluates the caller expression exactly once.
+        // Group its returned clauses only after selecting a runtime branch.
+        let spec_value = if matches!(source, ProjectionSource::RegistryTriples) {
+            let helper = FunctionId::new("ExNative.Native.Registry", "projection_spec", 1);
+            let (ty, kind) = self.lower_call(helper, None, vec![spec_value], span)?;
+            TypedExpr {
+                id: format!("{}.registry-spec", specification.id),
+                span: span.clone(),
+                ty,
+                kind,
+            }
+        } else {
+            spec_value
+        };
         let helper = FunctionId::new("ExNative.Native.Registry", "projection_tables", 1);
         let (tables_type, tables_kind) =
             self.lower_call(helper, None, vec![registry_value], span)?;
@@ -24,20 +104,7 @@ impl Analyzer<'_> {
             ty: tables_type,
             kind: tables_kind,
         };
-        let projection = self.ets_row.and_then(|rows| {
-            let registration_rows: Vec<_> = self
-                .shapes
-                .alternatives(&rows)
-                .iter()
-                .copied()
-                .filter(|&row| registry_key_row(&self.shapes, row))
-                .collect();
-            if registration_rows.is_empty() {
-                return None;
-            }
-            let rows = self.shapes.union(registration_rows);
-            self.ets_projection_for(&specification, rows, true)
-        });
+        let projection = self.registry_projection(&specification, source);
         self.record_adapter(Adapter::Ets(EtsOperation::Select));
         for capability in [
             "ets",

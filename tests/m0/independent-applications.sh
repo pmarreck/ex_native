@@ -501,4 +501,3 @@ if [[ $mode == rust ]]; then
   fi
   grep -F 'error[EXN-CONFIG-MODULE]' stderr
 fi
-source "$sources/m0/independent-registry.sh"

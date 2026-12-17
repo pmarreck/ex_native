@@ -6,6 +6,7 @@ use crate::analysis::{
     ApplicationStateCase, ChildRestart, ChildShutdown, FunctionId, SupervisorChild, SupervisorPlan,
     SupervisorStrategy, Type,
 };
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -180,7 +181,7 @@ pub(super) fn startup_error_reason(
     if shapes.same_repr(actual, expected) {
         return value.into();
     }
-    let (Type::Shape(id), Some(Shape::Union(members))) = (actual, shapes.get(actual)) else {
+    let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(actual) else {
         unreachable!("supervisor start errors are a subset of actor exit reasons");
     };
     let allowed = shapes.alternatives(&expected);
@@ -206,11 +207,11 @@ fn startup_result(
 ) -> String {
     let invalid = "Err(<ActorExitReason as actor_runtime::ExitReason>::atom(\"bad_child_start\"))";
     let shapes = representation.shapes;
-    match (ty, shapes.get(ty)) {
-        (Type::Atom(_), _) => {
+    match shapes.layout(ty) {
+        (Repr::Atom, _) => {
             format!("if {value} == \"ignore\" {{ Ok(None) }} else {{ {invalid} }}")
         }
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut branches = format!("match {value} {{ ");
             for (index, &ty) in members.iter().enumerate() {
                 let member = startup_result("member", ty, factory, representation);
@@ -253,7 +254,7 @@ fn take_exit(message: Type, exit: Type, representation: Representation<'_>) -> S
     let decode = format!(
         "if signal.0 == \"EXIT\" {{ Some((signal.1, ActorExitReason({reason}))) }} else {{ None }}"
     );
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (message, shapes.get(message)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(message) {
         let index = members
             .iter()
             .position(|ty| shapes.same_repr(*ty, exit))
@@ -267,9 +268,9 @@ fn take_exit(message: Type, exit: Type, representation: Representation<'_>) -> S
 }
 
 fn is_shutdown(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    match (ty, representation.shapes.get(ty)) {
-        (Type::Atom(_), _) => format!("matches!(*({value}), \"normal\" | \"shutdown\")"),
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+    match representation.shapes.layout(ty) {
+        (Repr::Atom, _) => format!("matches!(*({value}), \"normal\" | \"shutdown\")"),
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut branches = format!("match {value} {{ ");
             for (index, &ty) in members.iter().enumerate() {
                 let member = is_shutdown("member", ty, representation);

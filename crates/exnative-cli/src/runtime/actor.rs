@@ -443,6 +443,14 @@ struct ProcessRecord<M, R: ExitReason> {
 }
 
 struct ProcessSignals<R> {
+    #[cfg(feature = "actor-location")]
+    initial: OnceLock<Location>,
+    #[cfg(feature = "actor-location")]
+    location: Mutex<Option<Location>>,
+    #[cfg(feature = "actor-status")]
+    status: Arc<process_status::Status>,
+    #[cfg(feature = "actor-saved-calls")]
+    history: Mutex<CallHistory>,
     received_exit: OnceLock<R>,
     source_exit: OnceLock<R>,
     ready: Notify,
@@ -640,6 +648,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             }
         };
         let mut signal = pin!(self.signals.ready.notified());
+        #[cfg(feature = "actor-status")]
+        let future = process_status::track(&self.signals.status, future);
         let mut future = pin!(Some(future));
         let result = poll_fn(|context| {
             if signal.as_mut().poll(context).is_ready() {
@@ -738,6 +748,14 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             endpoint,
             inbox: AsyncMutex::new(inbox),
             signals: Arc::new(ProcessSignals {
+                #[cfg(feature = "actor-location")]
+                initial: OnceLock::new(),
+                #[cfg(feature = "actor-location")]
+                location: Mutex::default(),
+                #[cfg(feature = "actor-status")]
+                status: Arc::default(),
+                #[cfg(feature = "actor-saved-calls")]
+                history: Mutex::default(),
                 received_exit: OnceLock::new(),
                 source_exit: OnceLock::new(),
                 ready: Notify::new(),
@@ -982,24 +1000,29 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     pub fn monitor(&self, pid: ActorId, message: DownMessage<M, R>) -> io::Result<ActorReference> {
-        self.monitor_with_kind(pid, message, MonitorKind::Process)
+        self.monitor_and_send(pid, message, |_| None)
     }
 
     pub(super) fn monitor_call(
         &self,
         pid: ActorId,
         message: DownMessage<M, R>,
+        request: impl FnOnce(ActorId, ActorReference) -> M,
     ) -> io::Result<ActorReference> {
-        self.monitor_with_kind(pid, message, MonitorKind::Call)
+        self.monitor_and_send(pid, message, |reference| Some(request(self.pid(), reference)))
     }
 
-    fn monitor_with_kind(
+    fn monitor_and_send(
         &self,
         pid: ActorId,
         message: DownMessage<M, R>,
-        kind: MonitorKind,
+        request: impl FnOnce(ActorReference) -> Option<M>,
     ) -> io::Result<ActorReference> {
         let reference = self.make_ref()?;
+        // Construct outside the lock. Once a call monitor is observable
+        // through process_info, the corresponding request must already be
+        // in the server mailbox or have been consumed by the server.
+        let request = request(reference);
         let mut tasks = self.system.tasks.lock().unwrap();
         if pid.runtime == self.system.identity && tasks.endpoints.contains_key(&pid.process) {
             tasks.add_monitor(Monitor {
@@ -1007,8 +1030,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 observer: self.pid(),
                 subject: pid,
                 notification: MonitorNotification::Standard(message),
-                kind,
+                kind: if request.is_some() { MonitorKind::Call } else { MonitorKind::Process },
             });
+            if let Some(request) = request {
+                tasks.endpoints[&pid.process].endpoint.post(request);
+            }
         } else {
             self.endpoint
                 .post(message(reference, pid, R::atom("noproc")));
@@ -1267,16 +1293,18 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
 impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor<M, R, D> {
     pub fn spawn<F, T>(
         &self,
+        #[cfg(feature = "actor-location")] initial: Option<Location>,
         entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
     ) -> io::Result<ActorId>
     where
         F: Future<Output = T> + Send,
     {
-        self.spawn_task(entry, SpawnMode::Unlinked, None)
+        self.spawn_task(#[cfg(feature = "actor-location")] initial, entry, SpawnMode::Unlinked, None)
     }
 
     pub fn spawn_monitor<F, T>(
         &self,
+        #[cfg(feature = "actor-location")] initial: Option<Location>,
         entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
         message: DownMessage<M, R>,
     ) -> io::Result<(ActorId, ActorReference)>
@@ -1284,19 +1312,20 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
         F: Future<Output = T> + Send,
     {
         let reference = self.make_ref()?;
-        let pid = self.spawn_task(entry, SpawnMode::Monitored(reference, message), None)?;
+        let pid = self.spawn_task(#[cfg(feature = "actor-location")] initial, entry, SpawnMode::Monitored(reference, message), None)?;
         Ok((pid, reference))
     }
 
     pub fn spawn_link<F, T>(
         &self,
+        #[cfg(feature = "actor-location")] initial: Option<Location>,
         entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
         message: ExitMessage<M, R>,
     ) -> io::Result<ActorId>
     where
         F: Future<Output = T> + Send,
     {
-        self.spawn_task(entry, SpawnMode::Linked(message), None)
+        self.spawn_task(#[cfg(feature = "actor-location")] initial, entry, SpawnMode::Linked(message), None)
     }
 
     pub(super) fn spawn_confirmed<F, T>(
@@ -1309,12 +1338,13 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
     {
         let (confirm_exit, finished) = oneshot::channel();
         let mode = link.map_or(SpawnMode::Unlinked, SpawnMode::Linked);
-        let pid = self.spawn_task(entry, mode, Some(confirm_exit))?;
+        let pid = self.spawn_task(#[cfg(feature = "actor-location")] None, entry, mode, Some(confirm_exit))?;
         Ok((pid, finished))
     }
 
     fn spawn_task<F, T>(
         &self,
+        #[cfg(feature = "actor-location")] initial: Option<Location>,
         entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
         mode: SpawnMode<M, R>,
         confirm_exit: Option<oneshot::Sender<R>>,
@@ -1323,6 +1353,10 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
         F: Future<Output = T> + Send,
     {
         let child = Self::new(self.system.clone())?;
+        #[cfg(feature = "actor-location")]
+        if let Some(entry) = initial {
+            child.signals.initial.set(entry).unwrap();
+        }
         let pid = child.pid();
         let (start, ready) = oneshot::channel();
         let mut tasks = self.system.tasks.lock().unwrap();

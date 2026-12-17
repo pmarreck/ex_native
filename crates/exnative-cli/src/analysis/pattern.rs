@@ -1673,7 +1673,7 @@ impl Analyzer<'_> {
             Some(Shape::Map(Some((domain, value_type)), None)) => {
                 for (key, expected) in entries {
                     let key = self.map_pattern_key(key, scope)?;
-                    if !self.shapes.map_keys_overlap(domain, key.ty) {
+                    if !self.shapes.map_key_layouts_overlap(domain, key.ty) {
                         return Ok(false);
                     }
                     let id = plan.slot();
@@ -1794,7 +1794,7 @@ impl Analyzer<'_> {
         };
         match self.shapes.get(map) {
             Some(Shape::Map(Some((domain, storage)), literals))
-                if self.shapes.map_keys_overlap(*domain, key.ty) =>
+                if self.shapes.map_key_layouts_overlap(*domain, key.ty) =>
             {
                 let field = match (literals, literal) {
                     (Some(literals), Some(atom)) => *literals.get(atom)?,

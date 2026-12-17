@@ -993,3 +993,44 @@ pinned OTP for `:timer.apply_after/4`, `:timer.apply_interval/4` and
 function and arguments through a helper. The compiler specializes the
 function name but keeps its atom role separate from the module receiver.
 The parent evaluates the list and the spawned child dispatches the call.
+
+### Actor hibernation
+
+The actor backend resolves the wakeup function and evaluates arguments
+before suspending. It drops the old future and waits for a deliverable
+message. The new function runs on the same actor with the original
+dictionary and mailbox. The implementation covers root entries and
+ordinary spawned processes with a resolved module and function. A
+runtime-loaded module or an entry outside this actor driver remains
+unsupported.
+
+The mailbox tests require stack release before wakeup and ten thousand
+consecutive suspensions with a queued message. They check alias admission
+and revocation separately. The process information comparison checks
+argument evaluation, two wakeups, PID and dictionary identity, normal
+monitor completion and absence of a return or cleanup in the old frame.
+The Elixir oracle runs separately on one, two and four schedulers.
+
+### Actor information
+
+The process information comparison runs the native actor program at
+one, two and four workers against a separate pinned Elixir reference.
+The call history tests distinguish disabled recording from an empty
+history, bound the retained events, reset the history even when the
+limit stays the same and preserve the previous limit on invalid input.
+Duplicate fields in a single query share the captured value. The
+dictionary reader locks cells in index order and reads the requested
+actor's cells using the layouts inferred for the program.
+
+The status tests poll the actor future explicitly. They exercise a wake
+during a poll, a wake after suspension, a change of scheduler waker and
+a wake after completion. The caller's current function differs between
+a raw self query and a query through the Elixir wrapper. A named spawn
+retains its module, name and argument count before its PID becomes
+visible. A function capture starts at `{:erlang, :apply, 2}`.
+
+Default process information still needs a documented native interpretation
+of VM-specific fields such as heap size, garbage collection and reductions.
+The reference comparison for `Process.info/1` checks the ordered field
+names for a living process, the result for a dead PID and the error for
+invalid input. It omits the registered name on an unnamed process.

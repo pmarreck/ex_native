@@ -4,6 +4,7 @@
 
 use super::{Representation, case};
 use crate::analysis::{ChardataMode, FunctionId, Type};
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::fmt::Write;
 
@@ -82,9 +83,9 @@ pub(super) fn raised(
 
 /// `Option<&'static str>`: the value's name when it is an atom.
 fn atom_of(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    match (ty, representation.shapes.get(ty)) {
-        (Type::Atom(_), _) => format!("Some(*({value}))"),
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+    match representation.shapes.layout(ty) {
+        (Repr::Atom, _) => format!("Some(*({value}))"),
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             union_match(value, id, members, |member, ty| {
                 atom_of(member, ty, representation)
             })
@@ -95,12 +96,12 @@ fn atom_of(value: &str, ty: Type, representation: Representation<'_>) -> String 
 
 /// `Option<Vec<u8>>`: the value's bytes when it is a binary.
 pub(super) fn binary_of(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    match (ty, representation.shapes.get(ty)) {
-        (Type::Binary, _) if representation.owned_binary => {
+    match representation.shapes.layout(ty) {
+        (Repr::Binary, _) if representation.owned_binary => {
             format!("Some(({value}).as_bytes().to_vec())")
         }
-        (Type::Binary, _) => format!("Some(({value}).to_vec())"),
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+        (Repr::Binary, _) => format!("Some(({value}).to_vec())"),
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             union_match(value, id, members, |member, ty| {
                 binary_of(member, ty, representation)
             })
@@ -116,7 +117,7 @@ pub(super) fn binary_of(value: &str, ty: Type, representation: Representation<'_
 pub(super) fn atom_keys(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match representation.shapes.get(ty) {
         Some(Shape::Union(members)) => {
-            let Type::Shape(id) = ty else {
+            let Repr::Shape(id) = representation.shapes.repr(ty) else {
                 unreachable!("unions are shapes")
             };
             union_match(value, id, members, |member, ty| {
@@ -153,7 +154,7 @@ fn keyword_atom(value: &str, ty: Type, representation: Representation<'_>) -> St
             atom_of(&format!("&({value}).0"), fields[0], representation)
         }
         Some(Shape::Union(members)) => {
-            let Type::Shape(id) = ty else {
+            let Repr::Shape(id) = representation.shapes.repr(ty) else {
                 unreachable!("unions are shapes")
             };
             union_match(value, id, members, |member, ty| {
@@ -188,8 +189,8 @@ fn union_match(
 pub(super) fn rescued(ty: Type, representation: Representation<'_>) -> String {
     let raised = "match _try_error.source_error() { RuntimeError::Exception(_raised) => _raised.value.as_ref(), RuntimeError::KeyStruct(_raised) => _raised.value.as_ref(), _ => unreachable!(\"a raised exception struct\") }";
     let take = |ty: Type| format!("_raised.downcast_ref::<{}>()", representation.rust_type(ty));
-    match (ty, representation.shapes.get(ty)) {
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+    match representation.shapes.layout(ty) {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut text = format!("{{ let _raised: &dyn std::any::Any = {raised}; ");
             for (index, &member) in members.iter().enumerate() {
                 write!(

@@ -11,6 +11,8 @@ path = "mailbox.rs"
 actor-aliases = []
 actor-ets = []
 actor-timers = []
+actor-saved-calls = []
+actor-status = []
 tcp = []
 udp = []
 

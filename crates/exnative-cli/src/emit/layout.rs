@@ -96,7 +96,7 @@ fn widened_argument(value: &str, source: Repr, target: Repr, shapes: &Shapes) ->
         let Repr::Shape(id) = source else {
             unreachable!()
         };
-        let (heads, tail) = shapes.cons_prefix(Type::Shape(id));
+        let (heads, tail) = shapes.cons_prefix(shapes.witness(id));
         assert_eq!(
             shapes.repr(tail),
             shapes.repr(*terminal),

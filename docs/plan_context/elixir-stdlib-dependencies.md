@@ -872,3 +872,49 @@ The report differential also checks the term carried by a rescued
 configuration value must be present before the report runs. A separate
 control introduces a conditional startup write to the translator setting
 and verifies that dispatch cannot silently use the stale callback.
+
+### Registry selection from helper results
+
+The actor comparison chooses a match specification in a helper with a
+runtime threshold. Both an immediate call and a local binding can feed
+`Registry.select/2`. Rebinding the local leaves a saved copy unchanged.
+The fixture checks the printed calls as well as the rows, so duplicating
+a call during grouping would change the output. The selected result can
+be a key or value. Guards also control counting and removal at runtime.
+Arbitrary specifications whose projection type cannot be inferred from
+visible branches remain outside that proof. Run the isolated comparison
+with `nix build .#legacyPackages.x86_64-linux.registryComparison`.
+
+### Waiting Registry callers
+
+The isolated Registry comparison starts three callers behind a lock
+owner. Each caller enters the queue before the next is started. On
+pinned Elixir the observer reads the partition queue with `:sys.get_state/1`.
+On the native runtime it observes the caller monitoring the lock server.
+The mailbox test verifies that a GenServer call publishes the monitor
+and its request together. A preliminary partition lookup monitors a
+different PID and cannot satisfy this check.
+
+Both programs receive the first grant without filtering for the expected
+PID. They check the order after normal release, then terminate the middle
+waiter and the owner and require the other two callers to acquire the
+lock in order. Both scenarios finish with a fresh acquisition. They
+matched at one, two and four schedulers without delays or retries.
+
+### Mailbox tags and Registry projections
+
+The synthesized link notification carries its fixed `:EXIT` tag through
+the first mailbox pass and every subsequent pass. This keeps unrelated
+three-field messages from inheriting the exit reason in their final
+field. The comparison reads unguarded lock grants. A second program
+selects a trapped exit before an earlier ordinary message with the same
+map layout. The two maps carry distinct values so a swapped result fails.
+
+The same isolated check binds an inline choice between a literal
+specification and a helper call. It checks the call count and both
+projection types. A computed result atom can stand for itself, a numbered
+match variable, the ordered bindings (`$$`) or the stored row (`$_`).
+The actor comparison checks all four and a computed integer against
+pinned Elixir. A computed tuple whose operator cannot be determined
+remains unsupported. A separate negative control requires the compiler
+to diagnose that case once the ETS row types have stabilized.

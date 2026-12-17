@@ -557,6 +557,9 @@ The [type identity audit](type-identity.md) classifies C3 decisions
 by consumer and documents the script for comparing the Rust output of
 two flake snapshots. The full comparison is required for C1, C2 and C3
 before moving to separate interners.
+All three comparisons passed on 2026-12-17. Each preserved all 1,622
+generated Rust trees across 439 checks. See the audit for the comparison
+procedure and mutation controls.
 
 ### Configured callback pairs
 

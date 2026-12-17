@@ -61,12 +61,13 @@ impl Equality {
         right: Type,
         representation: Representation<'_>,
     ) -> String {
-        let name = function_name(exact, left, right);
-        if self.emitted.insert((
+        let key = (
             exact,
             representation.shapes.repr(left),
             representation.shapes.repr(right),
-        )) {
+        );
+        let name = function_name(exact, key.1, key.2);
+        if self.emitted.insert(key) {
             let test = self.test(exact, left, right, representation);
             writeln!(
                 self.source,
@@ -87,7 +88,7 @@ impl Equality {
         representation: Representation<'_>,
     ) -> String {
         let shapes = representation.shapes;
-        if let (Type::Shape(id), Some(Shape::Union(members))) = (left, shapes.get(left)) {
+        if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(left) {
             let mut test = String::from("match _left { ");
             for (index, member) in members.iter().enumerate() {
                 let name = self.require(exact, *member, right, representation);
@@ -100,7 +101,7 @@ impl Equality {
             test.push('}');
             return test;
         }
-        if let (Type::Shape(id), Some(Shape::Union(members))) = (right, shapes.get(right)) {
+        if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(right) {
             let mut test = String::from("match _right { ");
             for (index, member) in members.iter().enumerate() {
                 let name = self.require(exact, left, *member, representation);
@@ -276,7 +277,7 @@ impl Equality {
                 else {
                     return "_left.len() == _right.len()".into();
                 };
-                if !shapes.map_keys_overlap(*left_key, *right_key) {
+                if !shapes.map_key_layouts_overlap(*left_key, *right_key) {
                     return "_left.is_empty() && _right.is_empty()".into();
                 }
                 let lookup = map_lookup("_right", "key", *left_key, *right_key, representation);
@@ -347,7 +348,7 @@ impl Equality {
         representation: Representation<'_>,
     ) -> String {
         let shapes = representation.shapes;
-        if let (Type::Shape(id), Some(Shape::Union(members))) = (other, shapes.get(other)) {
+        if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(other) {
             let mut result = format!("match {right} {{ ");
             for (index, &member) in members.iter().enumerate() {
                 let compare =
@@ -434,20 +435,20 @@ pub(super) fn needs_structural(
     !shapes.is_scalar(left) || !shapes.is_scalar(right)
 }
 
-pub(super) fn function_name(exact: bool, left: Type, right: Type) -> String {
+pub(super) fn function_name(exact: bool, left: Repr, right: Repr) -> String {
     let mode = if exact { "exact" } else { "loose" };
     format!("equal_{mode}_{}_{}", type_id(left), type_id(right))
 }
 
-pub(super) fn type_id(ty: Type) -> String {
+pub(super) fn type_id(ty: Repr) -> String {
     match ty {
-        Type::Atom(_) => "atom".into(),
-        Type::Binary => "binary".into(),
-        Type::Bitstring => "bitstring".into(),
-        Type::BinaryList => "binary_list".into(),
-        Type::Float => "float".into(),
-        Type::Integer => "int".into(),
-        Type::Shape(id) => format!("shape{id}"),
+        Repr::Atom => "atom".into(),
+        Repr::Binary => "binary".into(),
+        Repr::Bitstring => "bitstring".into(),
+        Repr::BinaryList => "binary_list".into(),
+        Repr::Float => "float".into(),
+        Repr::Integer => "int".into(),
+        Repr::Shape(id) => format!("shape{id}"),
     }
 }
 
@@ -473,7 +474,7 @@ pub(super) fn map_key_call(
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
-    if !shapes.map_keys_overlap(source, domain) {
+    if !shapes.map_key_layouts_overlap(source, domain) {
         return "None".into();
     }
     if shapes.uses_encoded_keys(domain) {
@@ -483,7 +484,7 @@ pub(super) fn map_key_call(
     if shapes.same_repr(source, domain) {
         return format!("{map}.{method}({key})");
     }
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(source) {
         let mut lookup = format!("match {key} {{ ");
         for (index, member) in members.iter().enumerate() {
             let found = map_key_call(map, method, "_key_member", *member, domain, representation);

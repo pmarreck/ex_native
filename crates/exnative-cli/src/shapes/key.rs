@@ -12,7 +12,7 @@ pub(crate) enum TypeKey {
     Atom(AtomSet),
     Integer,
     Float,
-    Shape(usize),
+    Shape(super::ShapeId),
 }
 
 impl Type {
@@ -55,7 +55,7 @@ impl ShapeLayout {
             distinct_float_keys,
         } = self;
         ShapeLayout {
-            shape: shape.canonical_key(),
+            shape: shape.project(Type::canonical_key),
             first_tuple_atom: first_tuple_atom.clone(),
             tuple_tags: tuple_tags.clone(),
             io_scan_callback: io_scan_callback.clone(),
@@ -67,37 +67,39 @@ impl ShapeLayout {
 }
 
 impl Shape {
-    fn canonical_key(&self) -> Shape<TypeKey> {
-        let keys = |types: &[Type]| types.iter().map(|ty| ty.canonical_key()).collect();
+    pub(super) fn project<K>(&self, mut field: impl FnMut(Type) -> K) -> Shape<K> {
+        fn keys<K>(types: &[Type], field: &mut impl FnMut(Type) -> K) -> Vec<K> {
+            types.iter().copied().map(field).collect()
+        }
         match self {
-            Self::Union(types) => Shape::Union(keys(types)),
-            Self::Tuple(types) => Shape::Tuple(keys(types)),
-            Self::List(item) => Shape::List(item.map(Type::canonical_key)),
-            Self::RecursiveList(item) => Shape::RecursiveList(item.canonical_key()),
+            Self::Union(types) => Shape::Union(keys(types, &mut field)),
+            Self::Tuple(types) => Shape::Tuple(keys(types, &mut field)),
+            Self::List(item) => Shape::List(item.map(field)),
+            Self::RecursiveList(item) => Shape::RecursiveList(field(*item)),
             Self::ImproperCons { head, tail } => Shape::ImproperCons {
-                head: head.canonical_key(),
-                tail: tail.canonical_key(),
+                head: field(*head),
+                tail: field(*tail),
             },
             Self::ImproperList { item, terminal } => Shape::ImproperList {
-                item: item.canonical_key(),
-                terminal: terminal.canonical_key(),
+                item: field(*item),
+                terminal: field(*terminal),
             },
             Self::ListPrefix {
                 element,
                 facts: ListFacts { head, rest },
             } => Shape::ListPrefix {
-                element: element.canonical_key(),
+                element: field(*element),
                 facts: ListFacts {
-                    head: keys(head),
-                    rest: rest.map(Type::canonical_key),
+                    head: keys(head, &mut field),
+                    rest: rest.map(field),
                 },
             },
             Self::Map(fields, known) => Shape::Map(
-                fields.map(|(k, v)| (k.canonical_key(), v.canonical_key())),
+                fields.map(|(k, v)| (field(k), field(v))),
                 known.as_ref().map(|entries| {
                     entries
                         .iter()
-                        .map(|(k, v)| (k.clone(), v.canonical_key()))
+                        .map(|(k, v)| (k.clone(), field(*v)))
                         .collect()
                 }),
             ),
@@ -112,7 +114,7 @@ impl Shape {
                 literal_captures,
             } => Shape::Closure {
                 id: id.clone(),
-                captures: keys(captures),
+                captures: keys(captures, &mut field),
                 captures_after_arguments: *captures_after_arguments,
                 literal_captures: literal_captures.clone(),
             },
@@ -125,17 +127,17 @@ impl Shape {
             Self::UdpSocket => Shape::UdpSocket,
             Self::ForeignHandle(name) => Shape::ForeignHandle(name.clone()),
             Self::StreamIterate { initial, next } => Shape::StreamIterate {
-                initial: initial.canonical_key(),
-                next: next.canonical_key(),
+                initial: field(*initial),
+                next: field(*next),
             },
             Self::StreamUnfold { initial, next } => Shape::StreamUnfold {
-                initial: initial.canonical_key(),
-                next: next.canonical_key(),
+                initial: field(*initial),
+                next: field(*next),
             },
             Self::StreamResource { start, next, after } => Shape::StreamResource {
-                start: start.canonical_key(),
-                next: next.canonical_key(),
-                after: after.canonical_key(),
+                start: field(*start),
+                next: field(*next),
+                after: field(*after),
             },
             Self::Struct {
                 module,
@@ -145,7 +147,7 @@ impl Shape {
                 module: module.clone(),
                 fields: fields
                     .iter()
-                    .map(|(name, ty)| (name.clone(), ty.canonical_key()))
+                    .map(|(name, ty)| (name.clone(), field(*ty)))
                     .collect(),
                 declaration_order: declaration_order.clone(),
             },

@@ -20,7 +20,7 @@ impl Analyzer<'_> {
         let values: Vec<_> = entries
             .into_iter()
             .flatten()
-            .filter(|(domain, _)| self.shapes.map_keys_overlap(*domain, key.ty))
+            .filter(|(domain, _)| self.shapes.map_key_layouts_overlap(*domain, key.ty))
             .map(|(_, value)| value)
             .collect();
         let hit = (!values.is_empty()).then(|| {

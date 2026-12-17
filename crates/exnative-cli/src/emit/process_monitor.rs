@@ -1,4 +1,5 @@
 use super::{Representation, Shape, Type, down_message_value, references};
+use crate::shapes::Repr;
 use std::fmt::Write;
 
 #[derive(Clone, Copy)]
@@ -64,8 +65,8 @@ pub(super) fn options_in(
     context: OptionContext,
     rep: Representation<'_>,
 ) -> String {
-    match (ty, rep.shapes.get(ty)) {
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+    match rep.shapes.layout(ty) {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut code = format!("match {source} {{ ");
             for (index, &member) in members.iter().enumerate() {
                 let settings = options_in("_member", member, tag, context, rep);
@@ -114,14 +115,14 @@ fn option(
     rep: Representation<'_>,
 ) -> String {
     let invalid_option = context.error("invalid option in list");
-    match (ty, rep.shapes.get(ty)) {
-        (Type::Atom(_), _) => format!(
+    match rep.shapes.layout(ty) {
+        (Repr::Atom, _) => format!(
             "match *{value} {{
                 \"priority\" => settings.1 = true,
                 _ => {invalid_option},
             }}"
         ),
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut code = format!("match {value} {{ ");
             for (index, &member) in members.iter().enumerate() {
                 let update = option("_member", member, tag, context, rep);

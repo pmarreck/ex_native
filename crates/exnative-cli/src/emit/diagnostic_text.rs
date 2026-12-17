@@ -1,5 +1,6 @@
 use super::{Representation, case::map_key_order};
 use crate::analysis::Type;
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::fmt::Write as _;
 
@@ -21,7 +22,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
     {
         return format!("inspect_recursive_exit({value})");
     }
-    if let Type::Shape(id) = ty {
+    if let Repr::Shape(id) = representation.shapes.repr(ty) {
         representation.diagnostic_shapes.borrow_mut().insert(id);
         return format!("inspect_diagnostic_{id}({value})");
     }
@@ -29,19 +30,19 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
 }
 
 pub(super) fn declaration(id: usize, representation: Representation<'_>) -> String {
-    let ty = Type::Shape(id);
+    let ty = representation.shapes.witness(id);
     let body = representation.shapes.recursive_map_body(ty).unwrap_or(ty);
     let text = render("_value", body, representation);
     format!("fn inspect_diagnostic_{id}(_value: &Shape{id}) -> String {{ {text} }}\n")
 }
 
 fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    match ty {
-        Type::Atom(_) => format!("inspect_atom(*({value}))"),
-        Type::Integer => format!("({value}).to_string()"),
-        Type::Float => format!("format!(\"{{:?}}\", f64::from_bits(({value}).0))"),
-        Type::Bitstring => format!("({value}).bit_view().inspect_segments()"),
-        Type::Binary => {
+    match representation.shapes.repr(ty) {
+        Repr::Atom => format!("inspect_atom(*({value}))"),
+        Repr::Integer => format!("({value}).to_string()"),
+        Repr::Float => format!("format!(\"{{:?}}\", f64::from_bits(({value}).0))"),
+        Repr::Bitstring => format!("({value}).bit_view().inspect_segments()"),
+        Repr::Binary => {
             let bytes = if representation.owned_binary {
                 format!("({value}).as_bytes()")
             } else {
@@ -49,7 +50,7 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
             };
             format!("inspect_binary({bytes})")
         }
-        Type::Shape(id) => match representation.shapes.get(ty).expect("interned case type") {
+        Repr::Shape(id) => match representation.shapes.get(ty).expect("interned case type") {
             Shape::Union(members) => {
                 let mut text = format!("match {value} {{ ");
                 for (index, ty) in members.iter().enumerate() {
@@ -133,7 +134,7 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
             Shape::ForeignHandle(_) => "\"<scoped C handle>\".to_owned()".into(),
             Shape::ActorReference => "\"<local reference>\".to_owned()".into(),
         },
-        Type::BinaryList => list_text(value, Type::Binary, representation),
+        Repr::BinaryList => list_text(value, Type::Binary, representation),
     }
 }
 
@@ -163,9 +164,9 @@ fn list_text(value: &str, element: Type, representation: Representation<'_>) -> 
 fn keyword_item_text(value: &str, ty: Type, representation: Representation<'_>) -> Option<String> {
     match representation.shapes.get(ty)? {
         Shape::Tuple(fields) if fields.len() == 2 => {
-            let key = match (fields[0], representation.shapes.get(fields[0])) {
-                (Type::Atom(_), _) => format!("Some(*(&({value}).0))"),
-                (Type::Shape(id), Some(Shape::Union(members)))
+            let key = match representation.shapes.layout(fields[0]) {
+                (Repr::Atom, _) => format!("Some(*(&({value}).0))"),
+                (Repr::Shape(id), Some(Shape::Union(members)))
                     if members.iter().any(|member| member.is_atom()) =>
                 {
                     let index = members.iter().position(|&member| member.is_atom())?;
@@ -181,7 +182,9 @@ fn keyword_item_text(value: &str, ty: Type, representation: Representation<'_>) 
             ))
         }
         Shape::Union(members) => {
-            let Type::Shape(id) = ty else { return None };
+            let Repr::Shape(id) = representation.shapes.repr(ty) else {
+                return None;
+            };
             let arms: Vec<_> = members
                 .iter()
                 .enumerate()
@@ -201,9 +204,9 @@ fn keyword_item_text(value: &str, ty: Type, representation: Representation<'_>) 
 
 fn map_text(value: &str, key: Type, item: Type, representation: Representation<'_>) -> String {
     let order = map_key_order(key, key, representation);
-    let label = match (key, representation.shapes.get(key)) {
-        (Type::Atom(_), _) => "keyword_label(*_key)".into(),
-        (Type::Shape(id), Some(Shape::Union(members))) => members
+    let label = match representation.shapes.layout(key) {
+        (Repr::Atom, _) => "keyword_label(*_key)".into(),
+        (Repr::Shape(id), Some(Shape::Union(members))) => members
             .iter().position(|ty| ty.is_atom())
             .map_or_else(|| "None".into(), |member| {
                 format!("match _key {{ Shape{id}::V{member}(atom) => keyword_label(*atom), _ => None }}")

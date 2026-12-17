@@ -7,6 +7,7 @@ use crate::analysis::map_replacement::{
     MapReplacement, Replacement, ReplacementOrigin, StructFields,
 };
 use crate::analysis::{FunctionId, MatchException, Type, TypedExpr};
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -164,7 +165,7 @@ pub(super) fn replace<'a>(
             rust.push_str(" }");
         }
     };
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (map.ty, shapes.get(map.ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(map.ty) {
         rust.push_str("match _map { ");
         for (index, (&member, layout)) in members.iter().zip(&replacement.layouts).enumerate() {
             write!(rust, "Shape{id}::V{index}(_map) => {{ ").unwrap();

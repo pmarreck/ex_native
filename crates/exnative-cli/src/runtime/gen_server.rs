@@ -124,8 +124,7 @@ where
     if server == caller.pid() {
         return Ok(Call::CallingSelf);
     }
-    let reference = caller.monitor_call(server, protocol.down)?;
-    caller.post(server, request(caller.pid(), reference));
+    let reference = caller.monitor_call(server, protocol.down, request)?;
     let outcome = caller
         .receive(Deadline::after(milliseconds), |message| (protocol.select)(message, reference))
         .await;

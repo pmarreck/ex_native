@@ -3,6 +3,7 @@ use crate::analysis::struct_construction::{
     ConstructorField, ConstructorLayout, ConstructorResult,
 };
 use crate::analysis::{FunctionId, Type, TypedExpr};
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -73,7 +74,7 @@ pub(super) fn validate<'a>(
                     wrong_tag("*actual"), invalid(member, representation)).unwrap();
         }
     };
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (entry.ty, shapes.get(entry.ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(entry.ty) {
         rust.push_str("match _entry { ");
         for (index, (&member, layout)) in members.iter().zip(&result.layouts).enumerate() {
             write!(rust, "Shape{id}::V{index}(_entry) => {{ ").unwrap();

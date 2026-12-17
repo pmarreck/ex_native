@@ -324,6 +324,12 @@ defmodule ExNative.Native.Registry do
     count_selected(registry, partitions, 0, grouped, 0)
   end
 
+  def projection_spec(specification) do
+    for {{key, owner, value}, guards, body} <- specification do
+      {{key, {owner, value}}, guards, body}
+    end
+  end
+
   def projection_tables(registry) when is_atom(registry) do
     collect_projection_tables(registry, partition_count(registry), 0)
   end

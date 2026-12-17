@@ -13,7 +13,9 @@ impl Analyzer<'_> {
         let mut pending = Vec::new();
         for function in self.lowered.values() {
             function.body.walk(&mut |expr| match &expr.kind {
-                ExprKind::ActorSpawn { body, .. } => pending.push(body.as_ref()),
+                ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
+                    pending.push(body.as_ref())
+                }
                 ExprKind::TryHandle {
                     body,
                     caught,

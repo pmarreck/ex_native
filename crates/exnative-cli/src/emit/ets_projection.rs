@@ -1,12 +1,13 @@
 use super::{Representation, Shape, Type, map_keys};
+use crate::shapes::Repr;
 use std::fmt::Write;
 
 pub(super) fn decode(term: &str, ty: Type, rep: Representation<'_>) -> String {
-    let body = match (ty, rep.shapes.get(ty)) {
-        (Type::Atom(_), _) => "let name = std::str::from_utf8(ets_atom_name(term)?).ok()?;
+    let body = match rep.shapes.layout(ty) {
+        (Repr::Atom, _) => "let name = std::str::from_utf8(ets_atom_name(term)?).ok()?;
              parse_charlist_atom(Some(name.chars().collect()), true).ok()"
             .into(),
-        (Type::Integer, _) if rep.bigint => "let mut bytes = &term[1..];
+        (Repr::Integer, _) if rep.bigint => "let mut bytes = &term[1..];
              match term[0] {
                  KEY_INTEGER => Some(Integer::Small(ets_small_int(&mut bytes))),
                  KEY_BIG_INTEGER => {
@@ -20,14 +21,14 @@ pub(super) fn decode(term: &str, ty: Type, rep: Representation<'_>) -> String {
                  _ => None,
              }"
         .into(),
-        (Type::Integer, _) => {
+        (Repr::Integer, _) => {
             "(term[0] == KEY_INTEGER).then(|| ets_small_int(&mut &term[1..]))".into()
         }
-        (Type::Float, _) => {
+        (Repr::Float, _) => {
             "(term[0] == KEY_FLOAT).then(|| Float(u64::from_le_bytes(key_word(&mut &term[1..]))))"
                 .into()
         }
-        (Type::Binary, _) => "if term[0] != KEY_BITS { return None; }
+        (Repr::Binary, _) => "if term[0] != KEY_BITS { return None; }
              let mut bytes = &term[1..];
              let width = key_length(&mut bytes);
              (width % 8 == 0).then(|| Binary::from_buffer(bytes.to_vec()))"
@@ -41,7 +42,7 @@ pub(super) fn decode(term: &str, ty: Type, rep: Representation<'_>) -> String {
                  actor_runtime::ActorReference::from_identity(ets_identity(&mut &term[1..]))
              })"
         .into(),
-        (Type::Shape(id), Some(Shape::Union(members))) => {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut options = String::new();
             for (index, &member) in members.iter().enumerate() {
                 let value = decode("term", member, rep);

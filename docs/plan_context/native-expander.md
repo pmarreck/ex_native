@@ -1391,3 +1391,8 @@ modules across the same 557 standalone programs, the library and
 21 project inputs. All 160 expected rejections match, including
 diagnostic wording. The manifest uses the pinned compiler only in
 the reference check.
+
+The hibernation contract adds three verified modules. The comparison
+now covers 921 modules across 558 standalone programs, the library and
+21 projects. All 62 project modules match. The rejection checks still
+compare 160 programs, including their diagnostic wording.

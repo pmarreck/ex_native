@@ -12,6 +12,7 @@ pub(super) use lifecycle::transition;
 
 use super::{Mapping, Representation, expression};
 use crate::analysis::{DictAction, EnvKey, FunctionId, Program, Type, TypedExpr};
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -353,7 +354,10 @@ pub(super) fn dictionary<'a>(
     } else {
         None
     };
-    if representation.actor_context {
+    if representation.reading_process_dictionary {
+        assert!(matches!(action, DictAction::Read));
+        write!(rust, "; let _env_old = _entry_{cell}.clone();").unwrap();
+    } else if representation.actor_context {
         let operation = match (action, stored) {
             (DictAction::Store(_), Some(stored)) => format!("replace({stored})"),
             (DictAction::Erase, _) => "take()".into(),
@@ -371,9 +375,9 @@ pub(super) fn dictionary<'a>(
     }
     rust.push_str(" match _env_old { ");
     if undefined_is_absent {
-        match (layout, shapes.get(layout)) {
-            (Type::Atom(_), _) => write!(rust, "Some(\"undefined\") => {missing}, ").unwrap(),
-            (Type::Shape(id), Some(Shape::Union(members))) => {
+        match shapes.layout(layout) {
+            (Repr::Atom, _) => write!(rust, "Some(\"undefined\") => {missing}, ").unwrap(),
+            (Repr::Shape(id), Some(Shape::Union(members))) => {
                 if let Some(index) = members.iter().position(|&ty| ty.is_atom()) {
                     write!(
                         rust,

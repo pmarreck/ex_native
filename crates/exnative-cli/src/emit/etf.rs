@@ -1,5 +1,6 @@
 use super::Representation;
 use crate::analysis::{EtfSchema, Type};
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::fmt::Write;
 
@@ -47,26 +48,26 @@ pub(super) fn encode(rust: &mut String, value: &str, ty: Type, representation: R
             rust.push_str("_etf_reply.push(106); ");
         }
     } else {
-        match (ty, shapes.get(ty)) {
-            (Type::Integer, _) if representation.bigint => {
+        match shapes.layout(ty) {
+            (Repr::Integer, _) if representation.bigint => {
                 write!(rust, "match {value} {{ Integer::Small(value) => etf_runtime::append_integer(_etf_reply, *value), Integer::Big(value) => {{ let negative = value.as_ref() < &IBig::from(0); etf_runtime::append_big_integer(_etf_reply, &value.as_ref().unsigned_abs().to_le_bytes(), negative)?; }} }} ").unwrap();
             }
-            (Type::Integer, _) => write!(
+            (Repr::Integer, _) => write!(
                 rust,
                 "etf_runtime::append_integer(_etf_reply, *({value})); "
             )
             .unwrap(),
-            (Type::Binary, _) if representation.owned_binary => {
+            (Repr::Binary, _) if representation.owned_binary => {
                 write!(
                     rust,
                     "etf_runtime::append_binary(_etf_reply, ({value}).as_bytes())?; "
                 )
                 .unwrap();
             }
-            (Type::Binary, _) => {
+            (Repr::Binary, _) => {
                 write!(rust, "etf_runtime::append_binary(_etf_reply, {value})?; ").unwrap()
             }
-            (Type::Atom(_), _) => {
+            (Repr::Atom, _) => {
                 write!(rust, "etf_runtime::append_atom(_etf_reply, {value})?; ").unwrap()
             }
             (_, Some(Shape::Tuple(fields))) => {
@@ -89,7 +90,7 @@ pub(super) fn encode(rust: &mut String, value: &str, ty: Type, representation: R
             (_, Some(Shape::Map(None, _))) => {
                 rust.push_str("etf_runtime::append_arity(_etf_reply, 116, 0)?; ")
             }
-            (Type::Shape(id), Some(Shape::Union(members))) => {
+            (Repr::Shape(id), Some(Shape::Union(members))) => {
                 write!(rust, "match {value} {{ ").unwrap();
                 for (index, &member) in members.iter().enumerate() {
                     write!(rust, "Shape{id}::V{index}(member) => {{ ").unwrap();

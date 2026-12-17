@@ -55,7 +55,7 @@ pub(super) fn emit<'a>(
             rust.push_str("Vec::new()");
         }
     }
-    let compare = equality::function_name(true, element, element);
+    let compare = equality::function_name(true, shapes.repr(element), shapes.repr(element));
     let Some(diff) = nested.as_deref().filter(|diff| diff.computation.is_some()) else {
         write!(rust, "; List::from_values(list_myers(&_items_0, &_items_1, {compare}).into_iter().map(|(tag, items)| crate::ExnShared::new((tag, List::from_values(items.into_iter()))))) }}").unwrap();
         return;

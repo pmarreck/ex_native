@@ -217,6 +217,17 @@ impl Proof<'_> {
                     Ok(sent)
                 }
             }
+            ExprKind::ActorSaveCalls(args) => {
+                for arg in args.iter() {
+                    self.expression(arg, bindings)?;
+                }
+                Ok(None)
+            }
+            ExprKind::ActorHibernate { callback, body } => {
+                self.expression(callback, bindings)?;
+                self.expression(body, bindings)?;
+                Ok(None)
+            }
             ExprKind::ActorSpawn {
                 callback,
                 body,

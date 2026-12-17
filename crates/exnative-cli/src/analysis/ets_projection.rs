@@ -4,18 +4,34 @@ use std::collections::{BTreeMap, BTreeSet};
 
 include!("../runtime/ets_variable.rs");
 
+#[derive(Clone, Copy)]
+pub(super) enum ProjectionSource {
+    Ets,
+    RegistryGrouped,
+    RegistryTriples,
+}
+
 impl Analyzer<'_> {
     pub(super) fn ets_projection_type(&mut self, spec: &TypedExpr) -> Option<Type> {
-        self.ets_projection_for(spec, self.ets_row?, false)
+        self.ets_projection_for(spec, self.ets_row?, ProjectionSource::Ets)
     }
 
     pub(super) fn ets_projection_for(
         &mut self,
         spec: &TypedExpr,
         row: Type,
-        allow_complete_objects: bool,
+        source: ProjectionSource,
     ) -> Option<Type> {
         let mut specifications = Vec::new();
+        let spec = match source {
+            ProjectionSource::RegistryTriples => {
+                match Self::registry_source(spec, self.stack.last(), &self.lowered) {
+                    SpecSource::Expression(spec) => spec,
+                    SpecSource::Inline(projection) => return projection,
+                }
+            }
+            ProjectionSource::Ets | ProjectionSource::RegistryGrouped => spec,
+        };
         collect_specs(
             spec,
             &self.lowered,
@@ -35,14 +51,26 @@ impl Analyzer<'_> {
                 return None;
             };
             let result = items.last()?;
-            let subject = ets_tuple_subject(&mut self.shapes, row, head);
+            let subject = match source {
+                ProjectionSource::Ets | ProjectionSource::RegistryGrouped => {
+                    ets_tuple_subject(&mut self.shapes, row, head)
+                }
+                ProjectionSource::RegistryTriples => row,
+            };
             if matches!(&result.kind, ExprKind::Atom(name) if name == "$_") {
                 inferred.push(subject);
                 continue;
             }
             projects = true;
             let mut bindings = BTreeMap::new();
-            ets_bind_types(&self.shapes, head, subject, &mut bindings);
+            match source {
+                ProjectionSource::Ets | ProjectionSource::RegistryGrouped => {
+                    ets_bind_types(&self.shapes, head, subject, &mut bindings)
+                }
+                ProjectionSource::RegistryTriples => {
+                    registry_bindings(&self.shapes, head, subject, &mut bindings)?
+                }
+            }
             inferred.push(ets_result_type(
                 &mut self.shapes,
                 result,
@@ -50,7 +78,7 @@ impl Analyzer<'_> {
                 &bindings,
             )?);
         }
-        if inferred.is_empty() || (!projects && !allow_complete_objects) {
+        if inferred.is_empty() || (!projects && matches!(source, ProjectionSource::Ets)) {
             return None;
         }
         let result = self.shapes.union(inferred);
@@ -229,6 +257,31 @@ fn ets_result_type(
         | ExprKind::LargeInteger(_)
         | ExprKind::Float(_)
         | ExprKind::Binary(_) => result.ty,
+        // A computed scalar normally represents itself. An atom can also
+        // name a bound field, all bindings ($$), or the stored object ($_).
+        // Let the runtime interpret the atom, and type every possible result.
+        _ if shapes.alternatives(&result.ty).iter().all(|&member| {
+            matches!(
+                member,
+                Type::Atom(_) | Type::Integer | Type::Float | Type::Binary
+            ) || matches!(
+                shapes.get(member),
+                Some(Shape::ActorPid | Shape::ActorReference)
+            )
+        }) =>
+        {
+            if !shapes
+                .alternatives(&result.ty)
+                .iter()
+                .any(|ty| ty.is_atom())
+            {
+                return Some(result.ty);
+            }
+            let fields: Vec<_> = bindings.values().flatten().copied().collect();
+            let element = (!fields.is_empty()).then(|| shapes.union(fields));
+            let all = shapes.list(element);
+            shapes.union([result.ty, row, all].into_iter().chain(element))
+        }
         _ => return None,
     })
 }
@@ -271,4 +324,159 @@ fn ets_boolean_expression(name: &str) -> bool {
             | ">="
             | "=<"
     ) || name.starts_with("is_")
+}
+
+// Registry patterns expose three fields. ETS stores {key, {pid, value}}
+// and the whole-object match variable still denotes that stored row.
+fn registry_bindings(
+    shapes: &Shapes,
+    head: &TypedExpr,
+    row: Type,
+    bindings: &mut BTreeMap<u32, Vec<Type>>,
+) -> Option<()> {
+    let ExprKind::Tuple(pattern) = &head.kind else {
+        return None;
+    };
+    let [key, owner, value] = pattern.as_slice() else {
+        return None;
+    };
+    for &member in shapes.alternatives(&row) {
+        let Shape::Tuple(fields) = shapes.get(member)? else {
+            return None;
+        };
+        let [key_ty, pair] = fields.as_slice() else {
+            return None;
+        };
+        let Shape::Tuple(pair) = shapes.get(*pair)? else {
+            return None;
+        };
+        let [pid, data] = pair.as_slice() else {
+            return None;
+        };
+        ets_bind_types(shapes, key, *key_ty, bindings);
+        ets_bind_types(shapes, owner, *pid, bindings);
+        ets_bind_types(shapes, value, *data, bindings);
+    }
+    Some(())
+}
+
+impl Analyzer<'_> {
+    pub(super) fn registry_spec_visible(&self, spec: &TypedExpr) -> bool {
+        let mut leaves = Vec::new();
+        let SpecSource::Expression(source) =
+            Self::registry_source(spec, self.stack.last(), &self.lowered)
+        else {
+            return true;
+        };
+        if collect_specs(source, &self.lowered, &mut BTreeSet::new(), &mut leaves).is_none()
+            || leaves.is_empty()
+        {
+            return false;
+        }
+        leaves.into_iter().flatten().all(|clause| {
+            let ExprKind::Tuple(parts) = &clause.kind else {
+                return false;
+            };
+            let [head, _, body] = parts.as_slice() else {
+                return false;
+            };
+            matches!(&head.kind, ExprKind::Tuple(pattern) if pattern.len() == 3)
+                && matches!(&body.kind, ExprKind::List { items, tail: None } if !items.is_empty())
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum RegistrySpec {
+    Builder(FunctionId),
+    Inline(Option<Type>),
+}
+
+impl Analyzer<'_> {
+    // Bind only the projection information. Execution always reads the
+    // original variable, even when the builder has observable effects.
+    pub(super) fn with_registry_spec<T>(
+        &mut self,
+        pattern: &crate::wire::Pattern,
+        value: &TypedExpr,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let crate::wire::PatternNode::Variable {
+            version: Some(version),
+        } = pattern.node
+        else {
+            return body(self);
+        };
+        let Some(frame) = self.stack.last() else {
+            return body(self);
+        };
+        if !self
+            .shapes
+            .alternatives(&value.ty)
+            .iter()
+            .any(|&ty| self.shapes.list_element(ty).is_some())
+        {
+            return body(self);
+        }
+        let binding = match &value.kind {
+            // Defer inspecting helper bodies until a Registry consumer actually
+            // selects on the result. Most bindings never reach such a call.
+            ExprKind::Call(id, _) => Some(RegistrySpec::Builder(id.clone())),
+            ExprKind::Variable(source) => frame.registry_specs.get(source).cloned(),
+            ExprKind::Case { .. } | ExprKind::List { .. } | ExprKind::Block(_)
+                if self.registry_spec_visible(value) =>
+            {
+                // The ETS approximation is fixed within one lowering pass.
+                // Recompute the projection when that approximation changes.
+                Some(RegistrySpec::Inline(self.registry_projection(
+                    value,
+                    ProjectionSource::RegistryTriples,
+                )))
+            }
+            _ => None,
+        };
+        let Some(binding) = binding else {
+            return body(self);
+        };
+        let previous = self
+            .stack
+            .last_mut()
+            .expect("binding frame")
+            .registry_specs
+            .insert(version, binding);
+        let result = body(self);
+        let bindings = &mut self.stack.last_mut().expect("binding frame").registry_specs;
+        if let Some(previous) = previous {
+            bindings.insert(version, previous);
+        } else {
+            bindings.remove(&version);
+        }
+        result
+    }
+
+    fn registry_source<'a>(
+        value: &'a TypedExpr,
+        frame: Option<&super::CallFrame>,
+        lowered: &'a BTreeMap<FunctionId, LoweredFunction>,
+    ) -> SpecSource<'a> {
+        if let ExprKind::Variable(version) = &value.kind
+            && let Some(frame) = frame
+            && let Some(binding) = frame.registry_specs.get(version)
+        {
+            return match binding {
+                RegistrySpec::Builder(id) => {
+                    lowered.get(id).map_or(SpecSource::Expression(value), |f| {
+                        SpecSource::Expression(&f.body)
+                    })
+                }
+                RegistrySpec::Inline(projection) => SpecSource::Inline(*projection),
+            };
+        }
+        SpecSource::Expression(value)
+    }
+}
+
+enum SpecSource<'a> {
+    Expression(&'a TypedExpr),
+    Inline(Option<Type>),
 }

@@ -1,5 +1,6 @@
 use super::Representation;
 use crate::analysis::Type;
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -37,7 +38,7 @@ pub(super) fn identity(value: &str, ty: Type, representation: Representation<'_>
 }
 
 fn encoder(ty: Type, representation: Representation<'_>) -> String {
-    if let Type::Shape(id) = ty {
+    if let Repr::Shape(id) = representation.shapes.repr(ty) {
         return format!("encode_map_key_{id}");
     }
     format!(
@@ -60,7 +61,7 @@ pub(super) fn emit_encoders(
         if !emitted.insert(id) {
             continue;
         }
-        let ty = Type::Shape(id);
+        let ty = representation.shapes.witness(id);
         let body = encode_shape(ty, representation);
         pending.extend(super::rust_identifiers(&body).filter_map(encoder_id));
         writeln!(
@@ -72,14 +73,14 @@ pub(super) fn emit_encoders(
 }
 
 fn append(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    match ty {
-        Type::Atom(_) => format!("encoding.atom({value});"),
-        Type::Integer if representation.bigint => format!(
+    match representation.shapes.repr(ty) {
+        Repr::Atom => format!("encoding.atom({value});"),
+        Repr::Integer if representation.bigint => format!(
             "match {value} {{ Integer::Small(number) => encoding.integer(*number), Integer::Big(number) => {{ let number = number.as_ref(); if let Ok(small) = i64::try_from(number) {{ encoding.integer(small); }} else {{ let negative = number < &IBig::from(0); encoding.big_integer(negative, &number.unsigned_abs().to_le_bytes()); }} }} }}"
         ),
-        Type::Integer => format!("encoding.integer(*({value}));"),
-        Type::Float => format!("encoding.float(({value}).0);"),
-        Type::Binary => {
+        Repr::Integer => format!("encoding.integer(*({value}));"),
+        Repr::Float => format!("encoding.float(({value}).0);"),
+        Repr::Binary => {
             let bytes = if representation.owned_binary {
                 format!("({value}).as_bytes()")
             } else {
@@ -89,14 +90,14 @@ fn append(value: &str, ty: Type, representation: Representation<'_>) -> String {
                 "{{ let bytes = {bytes}; encoding.bits(bytes.len() * 8, bytes.iter().copied()); }}"
             )
         }
-        Type::Bitstring => format!(
+        Repr::Bitstring => format!(
             "{{ let bits = ({value}).bit_view(); let length = bits.bit_length(); encoding.bits(length, (0..length).step_by(8).map(|offset| {{ let width = (length - offset).min(8); (bits.chunk(offset, width) as u8) << (8 - width) }})); }}"
         ),
-        Type::BinaryList => {
+        Repr::BinaryList => {
             let item = append("item", Type::Binary, representation);
             format!("for item in ({value}).iter() {{ encoding.cons(); {item} }} encoding.nil();")
         }
-        Type::Shape(id) => format!("encode_map_key_{id}({value}, encoding);"),
+        Repr::Shape(id) => format!("encode_map_key_{id}({value}, encoding);"),
     }
 }
 

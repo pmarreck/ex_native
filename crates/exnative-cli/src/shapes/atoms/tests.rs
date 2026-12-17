@@ -1,0 +1,202 @@
+use super::{AtomSet, AtomSets, LIMIT, Names};
+use crate::analysis::Type;
+use crate::shapes::Shapes;
+
+#[test]
+fn exact_joins_obey_set_laws() {
+    let mut sets = AtomSets::default();
+    let values = (1..16)
+        .map(|bits| {
+            let names = ["true", "nil", "Elixir.Worker", "worker"]
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| bits & (1 << i) != 0)
+                .map(|(_, name)| name.to_owned())
+                .collect();
+            sets.intern(names)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(sets.ids.len(), 15);
+    for &a in &values {
+        assert_eq!(sets.join(a, a), a);
+        assert_eq!(sets.join(a, AtomSet::ANY), AtomSet::ANY);
+        for &b in &values {
+            let ab = sets.join(a, b);
+            assert_eq!(sets.join(b, a), ab);
+            assert_eq!(*sets.names(ab), sets.names(a) | sets.names(b));
+            for &c in &values {
+                let bc = sets.join(b, c);
+                let abc = sets.join(ab, c);
+                assert_eq!(abc, sets.join(a, bc));
+                if sets.names(a).is_subset(sets.names(b)) {
+                    let ac = sets.join(a, c);
+                    assert!(sets.names(ac).is_subset(sets.names(bc)));
+                }
+            }
+        }
+    }
+    assert_eq!(sets.ids.len(), 15);
+}
+
+#[test]
+fn widening_only_admits_known_modules_and_remains_conservative() {
+    let modules: Vec<_> = (0..LIMIT + 2).map(|i| format!("Elixir.M{i}")).collect();
+    let mut sets = AtomSets::compiled(modules.iter().map(String::as_str));
+    let mut previous = None;
+    for i in 0..=LIMIT {
+        let next = sets.intern(Names::from([format!("Elixir.M{i}")]));
+        let union = previous.map_or(next, |a| sets.join(a, next));
+        if i < LIMIT {
+            assert_ne!(union, AtomSet::MODULES);
+            assert_eq!(sets.names(union).len(), i + 1);
+        } else {
+            assert_eq!(union, AtomSet::MODULES);
+        }
+        assert!(sets.names(next).is_subset(sets.names(union)));
+        if let Some(old) = previous {
+            assert!(sets.names(old).is_subset(sets.names(union)));
+        }
+        previous = Some(union);
+    }
+    let other = sets.intern(Names::from(["Elixir.Absent".to_owned()]));
+    let compiled = sets.intern(Names::from(["Elixir.M0".to_owned()]));
+    let modules = previous.unwrap();
+    assert_eq!(sets.join(modules, compiled), modules);
+    assert_eq!(sets.join(modules, other), AtomSet::ANY);
+    assert_eq!(sets.join(other, modules), AtomSet::ANY);
+    let wide = (0..=LIMIT).map(|i| format!("tag{i}")).collect();
+    assert_eq!(sets.intern(wide), AtomSet::ANY);
+}
+
+#[test]
+fn nested_unions_have_one_atom_variant_and_no_extra_runtime_tag() {
+    let mut shapes = Shapes::default();
+    let a = shapes.atom("a");
+    let b = shapes.atom("b");
+    let both = shapes.union([a, b]);
+    assert!(both.is_atom());
+    assert_ne!(both.canonical_key(), a.canonical_key());
+    assert_ne!(both.canonical_key(), b.canonical_key());
+    assert_ne!(both.canonical_key(), Type::ATOM.canonical_key());
+    let first = shapes.union([a, Type::Integer]);
+    let second = shapes.union([b, first]);
+    let expected = shapes.union([both, Type::Integer]);
+    assert_eq!(second.canonical_key(), expected.canonical_key());
+    assert_eq!(shapes.alternatives(&second).len(), 2);
+    assert!(shapes.same_repr(first, second));
+    let any = shapes.union([Type::ATOM, b, a]);
+    assert_eq!(any.canonical_key(), Type::ATOM.canonical_key());
+}
+
+#[test]
+fn disjoint_names_share_storage_but_cannot_compare_equal() {
+    let mut shapes = Shapes::default();
+    let a = shapes.atom("Elixir.Example");
+    let b = shapes.atom("Example");
+    let either = shapes.union([a, b]);
+    let mixed = shapes.union([Type::Integer, a]);
+    assert!(shapes.same_repr(a, b));
+    for compare in [
+        Shapes::overlaps,
+        Shapes::may_match_exactly,
+        Shapes::map_keys_overlap,
+    ] {
+        assert!(!compare(&shapes, a, b));
+        assert!(!compare(&shapes, b, a));
+        assert!(compare(&shapes, a, either));
+        assert!(compare(&shapes, Type::ATOM, b));
+        assert!(!compare(&shapes, mixed, b));
+        assert!(compare(&shapes, mixed, either));
+    }
+    let pair = shapes.tuple(vec![a, Type::Integer]);
+    let other = shapes.tuple(vec![b, Type::Integer]);
+    assert!(shapes.same_repr(pair, other));
+    assert!(!shapes.map_keys_overlap(pair, other));
+    assert!(shapes.map_key_layouts_overlap(pair, other));
+    assert!(shapes.map_key_layouts_overlap(mixed, b));
+    assert!(!shapes.map_key_layouts_overlap(pair, b));
+}
+
+#[test]
+fn joins_keep_one_variant_per_layout_and_merge_nested_atom_values() {
+    let mut shapes = Shapes::default();
+    let a = shapes.atom("a");
+    let b = shapes.atom("b");
+    let both = shapes.union([a, b]);
+    let mut build = |first, second| {
+        let pair = shapes.tuple(vec![first, second]);
+        let list = shapes.list(Some(pair));
+        let map = shapes.map(Some((second, list)));
+        let tagged = shapes.union_with_tags([(pair, Some("a")), (map, None)]);
+        let outer = shapes.tuple(vec![map, tagged]);
+        [pair, list, map, tagged, outer]
+    };
+    let left = build(a, b);
+    let right = build(b, a);
+    let expected = build(both, both);
+    for ((x, y), joined) in left.into_iter().zip(right).zip(expected) {
+        let result = shapes.union([x, y]);
+        assert_eq!(result.canonical_key(), joined.canonical_key());
+        assert_eq!(shapes.union([y, x]).canonical_key(), result.canonical_key());
+        assert!(shapes.same_repr(result, x));
+        assert!(shapes.same_repr(result, y));
+    }
+    assert!(shapes.tuple_tags_covered(expected[3], expected[0], &["a"]));
+    let mixed = shapes.union_with_tags([
+        (left[0], Some("a")),
+        (right[0], Some("b")),
+        (Type::Integer, None),
+    ]);
+    assert_eq!(shapes.alternatives(&mixed).len(), 2);
+    assert!(!shapes.tuple_tags_covered(mixed, expected[0], &["a"]));
+    assert!(shapes.tuple_tags_covered(mixed, expected[0], &["a", "b"]));
+}
+
+#[test]
+fn alternative_order_depends_on_storage_even_if_new_facts_arrive_later() {
+    let mut shapes = Shapes::default();
+    let a = shapes.atom("a");
+    let b = shapes.atom("b");
+    let left = shapes.tuple(vec![a]);
+    let middle = shapes.tuple(vec![Type::Integer]);
+    let right = shapes.tuple(vec![b]);
+    let first = shapes.union([left, middle]);
+    let second = shapes.union([middle, right]);
+    assert!(shapes.same_repr(first, second));
+    let all = shapes.union([first, second]);
+    let alternatives = shapes.alternatives(&all);
+    assert_eq!(alternatives.len(), 2);
+    assert!(shapes.same_repr(left, alternatives[0]));
+    assert!(shapes.same_repr(middle, alternatives[1]));
+}
+
+#[test]
+fn shared_parameters_cannot_inherit_the_first_calls_atom_facts() {
+    for names in [["a", "b"], ["b", "a"]] {
+        let mut shapes = Shapes::default();
+        let [a, b] = names.map(|name| shapes.atom(name));
+        let mut build = |value| {
+            let tuple = shapes.tuple(vec![Type::ATOM, value]);
+            let union = shapes.union_with_tags([(tuple, Some("ok")), (Type::Integer, None)]);
+            let list = shapes.list(Some(union));
+            (tuple, union, list)
+        };
+        let (_, _, left) = build(a);
+        let (_, _, right) = build(b);
+        let (tuple, union, list) = build(Type::ATOM);
+        for arg in [left, right, list] {
+            assert_eq!(shapes.parameter(arg).canonical_key(), list.canonical_key());
+        }
+        assert!(shapes.tuple_tags_covered(union, tuple, &["ok"]));
+        assert_eq!(
+            shapes.parameter(a).canonical_key(),
+            Type::ATOM.canonical_key()
+        );
+        assert!(!shapes.overlaps(a, b));
+        let exit = shapes.reserve_recursive_actor_exit(a);
+        let stack = shapes.reserve_recursive_source_stack(left);
+        for slot in [exit, stack] {
+            assert_eq!(shapes.parameter(slot).canonical_key(), slot.canonical_key());
+        }
+    }
+}

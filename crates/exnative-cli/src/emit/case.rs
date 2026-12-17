@@ -10,6 +10,7 @@ use crate::analysis::{
     StructFieldAccess, TailMechanism, Type, TypedExpr,
 };
 use crate::compare::Comparison;
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use crate::wire::{BitEncoding, GuardHead, GuardOperator};
 use std::collections::BTreeMap;
@@ -1056,9 +1057,7 @@ pub(super) fn field_lookup(
             let lookup = map_lookup(subject, "&_key", key, *domain, representation);
             let shapes = representation.shapes;
             if !shapes.same_repr(*storage, *field) {
-                let (Type::Shape(id), Some(Shape::Union(members))) =
-                    (*storage, shapes.get(*storage))
-                else {
+                let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(*storage) else {
                     unreachable!("literal map field has a subset of the storage layout");
                 };
                 let allowed = shapes.alternatives(field);
@@ -1089,8 +1088,8 @@ pub(super) fn field_lookup(
             let name = if key.is_atom() {
                 "Some(_key)".into()
             } else {
-                let (Type::Shape(id), Some(Shape::Union(members))) =
-                    (key, representation.shapes.get(key))
+                let (Repr::Shape(id), Some(Shape::Union(members))) =
+                    representation.shapes.layout(key)
                 else {
                     unreachable!("struct lookup requires an atom key");
                 };
@@ -1128,7 +1127,7 @@ pub(super) fn integer_size(ty: Type, representation: Representation<'_>) -> Stri
     } else {
         "usize::try_from(_size).ok()"
     };
-    if let Type::Shape(id) = ty {
+    if let Repr::Shape(id) = representation.shapes.repr(ty) {
         let member = representation
             .shapes
             .alternatives(&ty)
@@ -1162,7 +1161,7 @@ fn guard_test(ty: Type, representation: Representation<'_>) -> String {
     if ty.is_atom() {
         return "matches!(_guard, Ok(\"true\"))".into();
     }
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty))
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = representation.shapes.layout(ty)
         && let Some(index) = members.iter().position(|ty| ty.is_atom())
     {
         return format!("matches!(_guard, Ok(Shape{id}::V{index}(\"true\")))");
@@ -1178,8 +1177,7 @@ pub(super) fn map_key_order(left: Type, right: Type, representation: Representat
         return format!("({left}).term_cmp(&({right}))");
     }
     for (side, ty) in [("_left", left), ("_right", right)] {
-        if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty))
-        {
+        if let (Repr::Shape(id), Some(Shape::Union(members))) = representation.shapes.layout(ty) {
             let mut order = format!("match {side} {{ ");
             for (member, &ty) in members.iter().enumerate() {
                 let comparison = if side == "_left" {
@@ -1374,8 +1372,8 @@ fn emit_match_check<'a>(
             id,
         } => {
             let expression = match_subject(value, line, mappings, representation);
-            let union = match (value.ty, representation.shapes.get(value.ty)) {
-                (Type::Shape(shape), Some(Shape::Union(_))) => Some(shape),
+            let union = match representation.shapes.layout(value.ty) {
+                (Repr::Shape(shape), Some(Shape::Union(_))) => Some(shape),
                 _ => None,
             };
             write!(rust, "let Some(_tuple{id}) = {{ match &({expression}) {{ ").unwrap();
@@ -1468,7 +1466,7 @@ fn emit_match_check<'a>(
             len,
             exact,
         } => {
-            let Type::Shape(shape) = value.ty else {
+            let Repr::Shape(shape) = representation.shapes.repr(value.ty) else {
                 unreachable!("list projection requires a union");
             };
             let value = match_subject(value, line, mappings, representation);
@@ -1535,8 +1533,8 @@ fn emit_match_check<'a>(
             )
             .unwrap();
             expression(key, indices, rust, line, mappings, representation);
-            if let (Type::Shape(shape), Some(Shape::Union(_))) =
-                (value.ty, representation.shapes.get(value.ty))
+            if let (Repr::Shape(shape), Some(Shape::Union(_))) =
+                representation.shapes.layout(value.ty)
             {
                 write!(rust, "; match &({subject}) {{ ").unwrap();
                 for (member, access) in members {
@@ -1559,7 +1557,7 @@ fn emit_match_check<'a>(
             }
         }
         MatchCheck::Variant { value, member, id } => {
-            let Type::Shape(shape) = value.ty else {
+            let Repr::Shape(shape) = representation.shapes.repr(value.ty) else {
                 unreachable!("variant match requires a union");
             };
             let value = match_subject(value, line, mappings, representation);
@@ -1575,7 +1573,7 @@ fn emit_match_check<'a>(
             output,
             id,
         } => {
-            let Type::Shape(shape) = value.ty else {
+            let Repr::Shape(shape) = representation.shapes.repr(value.ty) else {
                 unreachable!("variant match requires a union");
             };
             let value = match_subject(value, line, mappings, representation);
@@ -1597,7 +1595,7 @@ fn emit_match_check<'a>(
             output,
             id,
         } => {
-            let Type::Shape(shape) = value.ty else {
+            let Repr::Shape(shape) = representation.shapes.repr(value.ty) else {
                 unreachable!("tuple projection requires a union");
             };
             let value = match_subject(value, line, mappings, representation);

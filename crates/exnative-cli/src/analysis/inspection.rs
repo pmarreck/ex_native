@@ -7,6 +7,7 @@ use crate::inspect_modes::{
     DEFAULT_INSPECT_LIMIT, DEFAULT_INSPECT_PRINTABLE_LIMIT, InspectBinaries, InspectCharlists,
     InspectColor, InspectModes, InspectRadix,
 };
+use crate::shapes::Repr;
 use crate::shapes::{Shape, Shapes};
 use crate::wire::{Pattern, PatternNode};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,9 +27,9 @@ pub enum InspectionDocumentLayout {
 
 impl InspectionDocumentLayout {
     fn from_type(ty: Type, shapes: &Shapes) -> Option<Self> {
-        match (ty, shapes.get(ty)) {
-            (Type::Binary, _) => Some(Self::Binary),
-            (Type::BinaryList, _) => Some(Self::List(Box::new(Self::Binary))),
+        match shapes.layout(ty) {
+            (Repr::Binary, _) => Some(Self::Binary),
+            (Repr::BinaryList, _) => Some(Self::List(Box::new(Self::Binary))),
             (_, Some(Shape::List(None))) => Some(Self::Empty),
             (_, Some(Shape::List(Some(item)) | Shape::ListPrefix { element: item, .. })) => {
                 Some(Self::List(Box::new(Self::from_type(*item, shapes)?)))
@@ -41,7 +42,7 @@ impl InspectionDocumentLayout {
                 Box::new(Self::List(Box::new(Self::from_type(*item, shapes)?))),
                 Box::new(Self::from_type(*terminal, shapes)?),
             )),
-            (Type::Shape(id), Some(Shape::Union(types))) => Some(Self::Union {
+            (Repr::Shape(id), Some(Shape::Union(types))) => Some(Self::Union {
                 id,
                 members: types
                     .iter()

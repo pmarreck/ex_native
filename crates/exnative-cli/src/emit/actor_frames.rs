@@ -149,7 +149,9 @@ fn collect_calls<'a>(
     for child in expression.children() {
         let child_is_tail = match &expression.kind {
             // Invocation starts a fresh actor stack.
-            ExprKind::ActorSpawn { body, .. } => ptr::eq(child, body.as_ref()),
+            ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
+                ptr::eq(child, body.as_ref())
+            }
             kind => tail && is_tail_child(kind, child),
         };
         collect_calls(child, origin, child_is_tail, native, callers, frames);

@@ -29,7 +29,9 @@ impl Shapes {
         let observed = body.canonical_key();
         debug_assert!(projection.observed.is_none_or(|key| key == observed));
         projection.observed = Some(observed);
-        projection.slot.map_or(body, Type::Shape)
+        projection
+            .slot
+            .map_or(body, |slot| Type::Shape(super::ShapeId(slot)))
     }
 
     // Change slots only between passes. No consumer can make a decision
@@ -48,7 +50,7 @@ impl Shapes {
             let Type::Shape(body) = key.ty() else {
                 unreachable!()
             };
-            let layout = &self.shapes[body];
+            let layout = &self.shapes[body.0];
             let Shape::Union(members) = &layout.shape else {
                 unreachable!()
             };
@@ -60,7 +62,7 @@ impl Shapes {
                     let Type::Shape(id) = member else {
                         return false;
                     };
-                    matches!(&self.shapes[*id].shape, Shape::Tuple(fields)
+                    matches!(&self.shapes[id.0].shape, Shape::Tuple(fields)
                         if fields.iter().any(|field| field.canonical_key() == prior))
                 })
             {
@@ -69,6 +71,7 @@ impl Shapes {
                 let slot = self.shapes.len();
                 self.mailbox.slots.insert(slot);
                 projection.slot = Some(slot);
+                self.storage.reserve(slot);
                 self.shapes.push(layout.clone());
                 changed = true;
             }
@@ -77,7 +80,7 @@ impl Shapes {
     }
 
     pub(super) fn is_mailbox_slot(&self, ty: Type) -> bool {
-        matches!(ty, Type::Shape(id) if self.mailbox.slots.contains(&id))
+        matches!(ty, Type::Shape(id) if self.mailbox.slots.contains(&id.0))
     }
 
     pub(super) fn has_mailbox_slots(&self) -> bool {
@@ -102,6 +105,7 @@ mod tests {
 
         let slot = shapes.message_field(2, 1, expanded);
         assert!(shapes.is_mailbox_slot(slot));
+        assert!(!shapes.same_repr(slot, expanded));
         let independent = shapes.message_field(3, 1, expanded);
         assert!(!shapes.is_mailbox_slot(independent));
         assert!(!shapes.finish_message_fields());

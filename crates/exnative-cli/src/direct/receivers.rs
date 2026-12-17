@@ -211,6 +211,7 @@ impl Flow {
                     ) | ("erlang", "make_fun" | "function_exported", 3)
                         | ("Elixir.Kernel", "function_exported?", 3)
                         | ("erlang", "spawn_opt", 4)
+                        | ("erlang" | "Elixir.Process", "hibernate", 3)
                         | ("Elixir.Process", "spawn", 4)
                 );
                 for (index, arg) in args.iter().enumerate() {

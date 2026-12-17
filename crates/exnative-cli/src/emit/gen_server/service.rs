@@ -3,6 +3,7 @@ use crate::analysis::{
     ExprKind, GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest,
 };
 use crate::emit::{actor_delay, comparison_expression, down_message};
+use crate::shapes::Repr;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -162,7 +163,7 @@ fn find_recipient(value: &str, ty: Type, representation: Representation<'_>) -> 
     if ty.is_atom() {
         return format!("_actor.whereis({value})");
     }
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = representation.shapes.layout(ty) {
         let mut branches = String::from("match ");
         write!(branches, "{value} {{ ").unwrap();
         for (index, &member) in members.iter().enumerate() {
@@ -177,9 +178,7 @@ fn find_recipient(value: &str, ty: Type, representation: Representation<'_>) -> 
 
 fn variant_pattern(layout: Type, binding: &str, representation: Representation<'_>) -> String {
     let mailbox = representation.actor_message.expect("GenServer mailbox");
-    if let (Type::Shape(id), Some(Shape::Union(members))) =
-        (mailbox, representation.shapes.get(mailbox))
-    {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = representation.shapes.layout(mailbox) {
         let index = members
             .iter()
             .position(|candidate| representation.shapes.same_repr(*candidate, layout))
@@ -398,7 +397,7 @@ fn callback_result(
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (returned, shapes.get(returned)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(returned) {
         // The complete result retains the possible callback tags for each variant.
         let mut cases = format!("match {value} {{ ");
         for (index, &member) in members.iter().enumerate() {

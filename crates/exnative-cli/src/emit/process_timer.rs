@@ -1,6 +1,7 @@
 use super::references;
 use super::{Representation, Shape, Type};
 use crate::analysis::{TimerCall, TimerOperation};
+use crate::shapes::Repr;
 use std::fmt::Write;
 
 pub(super) fn operation(call: &TimerCall, rep: Representation<'_>) -> String {
@@ -244,7 +245,7 @@ fn dispatch(
     rep: Representation<'_>,
     branch: impl Fn(&str, Type) -> String,
 ) -> String {
-    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, rep.shapes.get(ty)) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = rep.shapes.layout(ty) {
         let mut code = format!("match {value} {{ ");
         for (index, &member) in members.iter().enumerate() {
             let action = branch("_member", member);

@@ -122,16 +122,16 @@ fn emit_operands<'a>(
 }
 
 pub(super) fn projection(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    match ty {
-        Type::Binary => format!("PathValue::Binary({value})"),
-        Type::BinaryList => format!(
+    match representation.shapes.repr(ty) {
+        Repr::Binary => format!("PathValue::Binary({value})"),
+        Repr::BinaryList => format!(
             "PathValue::List(PathList::new(({value}).as_slice().iter().map(PathValue::Binary), None))"
         ),
-        Type::Integer if representation.bigint => format!(
+        Repr::Integer if representation.bigint => format!(
             "match {value} {{ Integer::Small(point) => PathValue::Codepoint(*point), Integer::Big(point) => PathValue::WideInteger(point.as_ref()) }}"
         ),
-        Type::Integer => format!("PathValue::Codepoint(*({value}))"),
-        Type::Shape(id) if can_project_shape(representation.shapes.get(ty)) => {
+        Repr::Integer => format!("PathValue::Codepoint(*({value}))"),
+        Repr::Shape(id) if can_project_shape(representation.shapes.get(ty)) => {
             format!("path_value_{id}({value})")
         }
         _ => opaque(value, ty, representation),
@@ -141,7 +141,7 @@ pub(super) fn projection(value: &str, ty: Type, representation: Representation<'
 fn opaque(value: &str, ty: Type, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     let (keyword, render) = if opaque_inspection(ty, shapes).is_some() {
-        let ordinary = format!("{}(out, item);", inspect::function(ty));
+        let ordinary = format!("{}(out, item);", inspect::function(shapes.repr(ty)));
         if let Some(test) = inspect::keyword_item(ty, shapes, false) {
             let keyword = inspect::keyword_item(ty, shapes, true).expect("same keyword layout");
             (
@@ -225,7 +225,7 @@ pub(super) fn declarations(source: &str, representation: Representation<'_>) -> 
     let mut emitted = BTreeSet::new();
     let mut declarations = String::new();
     while let Some(id) = pending.pop() {
-        if !emitted.insert(id) || !can_project_shape(representation.shapes.get(Type::Shape(id))) {
+        if !emitted.insert(id) || !can_project_shape(Repr::Shape(id).shape(representation.shapes)) {
             continue;
         }
         let body = projector(id, representation);
@@ -236,7 +236,7 @@ pub(super) fn declarations(source: &str, representation: Representation<'_>) -> 
 }
 
 fn projector(id: usize, representation: Representation<'_>) -> String {
-    let shape = representation.shapes.get(Type::Shape(id));
+    let shape = Repr::Shape(id).shape(representation.shapes);
     let mut output = String::new();
     let body = match shape {
         Some(Shape::Union(members)) => {

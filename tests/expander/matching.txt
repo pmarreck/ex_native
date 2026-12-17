@@ -616,6 +616,9 @@ stdlib/native/process.ex Elixir.NativeStdlibProcess
 stdlib/native/process_actor.ex Elixir.NativeStdlibProcessActor
 stdlib/native/process_alias.ex Elixir.NativeProcessAliasContract
 stdlib/native/process_group_leader.ex Elixir.NativeProcessGroupLeaderContract
+stdlib/native/process_hibernate.ex Elixir.NativeHibernateContract
+stdlib/native/process_hibernate.ex Elixir.NativeRootHibernate
+stdlib/native/process_hibernate.ex Elixir.NativeWakeTarget
 stdlib/native/process_info.ex Elixir.NativeProcessInfoContract
 stdlib/native/process_io_input.ex Elixir.NativeProcessIOInputContract
 stdlib/native/process_monitor.ex Elixir.NativeProcessMonitorContract

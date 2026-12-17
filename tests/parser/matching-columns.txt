@@ -3111,6 +3111,7 @@ tests/stdlib/native/process.ex
 tests/stdlib/native/process_actor.ex
 tests/stdlib/native/process_alias.ex
 tests/stdlib/native/process_group_leader.ex
+tests/stdlib/native/process_hibernate.ex
 tests/stdlib/native/process_info.ex
 tests/stdlib/native/process_io_input.ex
 tests/stdlib/native/process_monitor.ex
