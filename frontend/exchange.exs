@@ -747,8 +747,7 @@ defmodule ExNative.Frontend.Exchange do
       {Map, [{"Map", "update!", 3}], [{:update!, 3}], false},
       {Map, [{"Map", "fetch!", 2}, {"Map", "update!", 3}], [{:fetch!, 2}], false},
       {Map, [{"Map", "new", 1}], [{:new, 1}], false},
-      {Map, [{"Map", "get", 2}, {"Map", "get", 3}], [{:get, 3}], true},
-      {BadArityError, [{"Exception", "message", 1}], [{:message, 1}, {:count, 2}], false}
+      {Map, [{"Map", "get", 2}, {"Map", "get", 3}], [{:get, 3}], true}
     ]
 
     # A module that ExNative's own standard library provides is never

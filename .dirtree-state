@@ -786,6 +786,7 @@ annotate=[
 	frontend/native_helper_selection.exs = Picks which native helper files a program needs from its remote calls
 	frontend/native_helpers = Elixir replacements of stock functions, included only when a program calls them
 	frontend/native_helpers/access.ex = Access.get and get_and_update behavior
+	frontend/native_helpers/bad_arity_error.ex = Formats wrong-arity calls for Exception.message
 	frontend/native_helpers/binary_device.ex = Binary-mode IO and File device reads, writes and streams
 	frontend/native_helpers/calendar_date_range.ex = Date.Range construction, counting, membership and inspection
 	frontend/native_helpers/calendar_duration.ex = Duration struct, ISO 8601 parsing and normalization

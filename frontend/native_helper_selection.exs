@@ -256,6 +256,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"string_unicode.ex", "String", [{"slice", 2}]},
     {"string_unicode.ex", "String", [{"bag_distance", 2}]},
     {"string_case.ex", "String", [{"upcase", 2}, {"downcase", 2}, {"capitalize", 2}]},
+    {"bad_arity_error.ex", "Exception", [{"message", 1}]},
     {"unicode_error.ex", "List", [{"to_string", 1}, {"to_charlist", 1}]},
     {"unicode_error.ex", "String", [{"to_charlist", 1}]},
     {"unicode_error.ex", "UnicodeConversionError", [{"exception", 1}]},

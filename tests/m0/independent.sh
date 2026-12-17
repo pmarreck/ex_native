@@ -489,3 +489,20 @@ tag|tag_only
 nonatom|ordinary_map
 plain|ordinary_map
 CASES
+
+exn emit-rust "$sources/m3/direct-arity.ex" --native --entry NativeDirectArity.rescue_error/0 --out-dir bad-arity
+cargo build --manifest-path bad-arity/Cargo.toml --offline --frozen
+bad-arity/target/debug/exnative-application apply café >actual
+cat >expected <<'OUTPUT'
+%BadArityError{function: &NativeDirectArity.one/1, args: []}
+&NativeDirectArity.one/1 with arity 1 called with no arguments
+OUTPUT
+diff -u expected actual
+bad-arity/target/debug/exnative-application invalid café >actual
+cat >expected <<'OUTPUT'
+receiver
+argument
+%BadArityError{function: &NativeDirectArity.zero/0, args: ["café"]}
+&NativeDirectArity.zero/0 with arity 0 called with 1 argument ("café")
+OUTPUT
+diff -u expected actual

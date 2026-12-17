@@ -250,6 +250,9 @@ pub(super) fn expression(
                                 return Ok(Expr { id, span, node });
                             }
                             let args = children(args, refs)?;
+                            refs.report.exception_message |= module == "Elixir.Exception"
+                                && name == "message"
+                                && args.len() == 1;
                             refs.report.unicode_conversion |=
                                 super::helpers::unicode(module, name, args.len());
                             refs.report.calls.insert((
@@ -305,6 +308,8 @@ pub(super) fn expression(
     } = &node
     {
         refs.report.captures.insert(module.clone());
+        refs.report.exception_message |=
+            module == "Elixir.Exception" && name == "message" && *arity == 1;
         refs.report.unicode_conversion |= super::helpers::unicode(module, name, *arity);
     }
     Ok(Expr { id, span, node })

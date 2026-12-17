@@ -295,6 +295,7 @@
           ./crates/exnative-eval ./crates/exnative-expander
         ] ++ (if independent then [
           ./frontend/kernel_conditionals.exs
+          ./frontend/native_helpers/bad_arity_error.ex
           ./frontend/native_helpers/binary_device.ex ./frontend/native_helpers/standard_input.ex
           ./frontend/native_helpers/standard_output.ex ./frontend/native_helpers/unicode_error.ex
         ] else []));
@@ -581,6 +582,7 @@
           ./tests/m2/values/maps.ex
           ./tests/m2/values/structs.ex
           ./tests/m3/bindings.ex
+          ./tests/m3/direct-arity.ex
           ./tests/m3/lists.ex
           ./tests/m3/nil-arithmetic.ex
           ./tests/m3/with.ex

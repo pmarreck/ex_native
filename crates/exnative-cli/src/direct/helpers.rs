@@ -29,6 +29,17 @@ pub(super) fn link(out: &mut Compilation, actor: bool) -> Result<(), String> {
             ),
         ]);
     }
+    if out.references.iter().any(|file| file.exception_message)
+        && !out
+            .references
+            .iter()
+            .any(|file| file.definitions.contains("Elixir.BadArityError"))
+    {
+        helpers.push((
+            "bad_arity_error",
+            include_str!("../../../../frontend/native_helpers/bad_arity_error.ex"),
+        ));
+    }
     if out.references.iter().any(|file| file.unicode_conversion) {
         helpers.push((
             "unicode_error",

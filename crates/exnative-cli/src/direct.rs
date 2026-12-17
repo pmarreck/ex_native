@@ -39,6 +39,7 @@ pub(crate) struct References {
     source: Table,
     captures: BTreeSet<String>,
     unicode_conversion: bool,
+    exception_message: bool,
     definitions: BTreeSet<String>,
     // Keep the raw module atom. Removing the Elixir prefix here would
     // conflate distinct atoms. A macro may generate calls at the same site.
@@ -265,6 +266,9 @@ fn translate(
     let delegates = delegates::Plan::build(&modules);
     refs.source_reducers |= modules.iter().any(|m| enumerable::implementation(&m.name));
     for mut module in modules {
+        if helper && module.name == "Elixir.ExNative.Std.BadArityError" {
+            module.name = "Elixir.BadArityError".into();
+        }
         if helper && module.name == "Elixir.ExNative.Std.UnicodeConversionError" {
             module.name = "Elixir.UnicodeConversionError".into();
         }
@@ -278,6 +282,7 @@ fn translate(
                     | "Elixir.ExNative.Native.StringCharlist"
                     | "Elixir.ExNative.Native.UnicodeError"
                     | "Elixir.UnicodeConversionError"
+                    | "Elixir.BadArityError"
             )
         {
             continue;
