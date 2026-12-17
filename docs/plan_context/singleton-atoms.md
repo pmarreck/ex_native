@@ -402,3 +402,23 @@ name, and the quoted atom all retain their ordinary semantics.
 This is a statement about how a parameter is used in the expanded
 program. It does not prove that a branch executes or resolve a value
 read from application configuration. Those require additional analysis.
+
+### Configuration cells and dynamic calls
+
+A reached `apply/3` whose module comes from `Application.fetch_env!/2`
+or `Application.get_env/2` identifies an application environment cell.
+The analyzer also follows the last expression of a block and the result
+of each case alternative. It checks the initial atom against compiled
+modules, keeping the distinction between an absent module and a missing
+function on a present module.
+
+In the independent compiler, `config_path` preserves the lexical keys of
+a configuration alias. For a two-part path the application, key and
+resolved atom must all match the receiver cell for `config_receiver` to
+be true. The test uses the same module in two cells and another absent
+alias as ordinary data. Renaming the selected module must fail with the
+complete text of decision 0011.
+
+This covers direct reads of static configuration. Variables, function
+boundaries, values nested in containers, and the choices made by
+`runtime.exs` require separate checks.

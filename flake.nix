@@ -565,6 +565,34 @@
         name = "exnative-independent-vendor";
         paths = [ actorBigintVendor mathVendor ];
       };
+      independentFixtures = pkgs.lib.fileset.toSource {
+        root = ./tests;
+        fileset = pkgs.lib.fileset.unions [
+          ./tests/m0
+          ./tests/m1/cross-target.ex
+          ./tests/m1/fixtures
+          ./tests/m1/macos-sdk-runtime.ex
+          ./tests/m1/sdk-arm64-macro.ex
+          ./tests/m1/sdk-macro.ex
+          ./tests/m2/values/contracts.ex
+          ./tests/m2/values/deep-maps.ex
+          ./tests/m2/values/equality.ex
+          ./tests/m2/values/map-aliasing.ex
+          ./tests/m2/values/maps.ex
+          ./tests/m2/values/structs.ex
+          ./tests/m3/bindings.ex
+          ./tests/m3/lists.ex
+          ./tests/m3/nil-arithmetic.ex
+          ./tests/m5/bit-bindings.ex
+          ./tests/m5/regex.ex
+          ./tests/m6/filters.ex
+          ./tests/m8/pid.ex
+          ./tests/m8/selective.ex
+          ./tests/m8/wait.ex
+          ./tests/m9/tuple-size.ex
+          ./tests/project/simple
+        ];
+      };
       independentFrontend = pkgs.runCommand "exnative-independent-frontend" {
         nativeBuildInputs = [ independentCompiler rust pkgs.jq ];
       } ''
@@ -585,15 +613,15 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
-            applications.defaults applications.sigil independentPid
-            independentProcesses independentTupleSize
-          ] ++ builtins.attrValues independentValues)}
+            applications.defaults applications.sigil applications.pruned independentTupleSize
+          ] ++ builtins.attrValues independentValues ++ builtins.attrValues independentActors)}
         bash ${./nix/derivation-closure.sh} roots > inputs
         if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
-        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures} ${./tests/m2/values/equality.ex} ${./tests/m8/pid.ex} ${./tests/m1/sdk-macro.ex} ${./tests/m1/cross-target.ex} ${./tests/m9/tuple-size.ex} ${./tests/m2/values/structs.ex} ${./tests/m2/values/contracts.ex} ${./tests/m1/sdk-arm64-macro.ex} ${./tests/m2/values/maps.ex} ${./tests/project/simple} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m2/values/map-aliasing.ex} ${./tests/m2/values/deep-maps.ex} ${./tests/m3/nil-arithmetic.ex} ${./tests/m3/bindings.ex} ${./tests/m3/lists.ex} ${./tests/m5/bit-bindings.ex} ${./tests/m6/filters.ex} ${./tests/m8/selective.ex} ${./tests/m8/wait.ex} ${./tests/m1/macos-sdk-runtime.ex} ${./tests/m5/regex.ex} ${dynamicRegexPcre2.out}/lib ${dynamicFloatShort}/lib
+        bash ${./tests/m0/independent.sh} ${independentFixtures} \
+          ${./docs/decisions/0011-closed-world-modules.md} ${dynamicRegexPcre2.out}/lib ${dynamicFloatShort}/lib
         touch "$out"
       '';
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
@@ -7152,7 +7180,7 @@
         applicationWith fixtures fixture entry { independent = true; };
       applications = {
         hello = independentApplication "hello" "Hello.main/0";
-        pruned = application "pruned" "Hello.main/0";
+        pruned = independentApplication "pruned" "Hello.main/0";
         puts = independentApplication "puts" "PutCases.main/0";
         calls = independentApplication "calls" "Calls.main/0";
         defaults = independentApplication "defaults" "Defaults.main/0";
@@ -7299,22 +7327,20 @@
         map-sizes = independentValue "map-sizes" "NativeMapSizes.main/0" bigintVendor;
         sequence = independentValue "sequence" "NativeListSequence.main/0" bigintVendor;
         structs = independentValue "structs" "NativeStructs.main/0" null;
-      };
-      valueApplications = independentValues // {
-        map-aliasing = applicationFor valueFixtures "map-aliasing" "NativeMapAliasing.main/0" bigintVendor;
-        map-determinism-small = applicationFor valueFixtures "map-determinism" "NativeMapDeterminism.small/0" bigintVendor;
-        map-determinism-large = applicationFor valueFixtures "map-determinism" "NativeMapDeterminism.large/0" bigintVendor;
-        map-determinism-control = applicationFor valueFixtures "map-determinism" "NativeMapDeterminism.control/0" bigintVendor;
-        list-ops = applicationFor valueFixtures "list-ops" "NativeListOps.main/0" bigintVendor;
-        deep-maps = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.main/0" bigintVendor;
-        deep-maps-inner = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.missing_inner/0" bigintVendor;
-        deep-maps-update = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.missing_update/0" bigintVendor;
-        deep-maps-fetch = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.missing_fetch/0" bigintVendor;
+        map-aliasing = independentValue "map-aliasing" "NativeMapAliasing.main/0" bigintVendor;
+        map-determinism-small = independentValue "map-determinism" "NativeMapDeterminism.small/0" bigintVendor;
+        map-determinism-large = independentValue "map-determinism" "NativeMapDeterminism.large/0" bigintVendor;
+        map-determinism-control = independentValue "map-determinism" "NativeMapDeterminism.control/0" bigintVendor;
+        list-ops = independentValue "list-ops" "NativeListOps.main/0" bigintVendor;
+        deep-maps = independentValue "deep-maps" "NativeDeepMaps.main/0" bigintVendor;
+        deep-maps-inner = independentValue "deep-maps" "NativeDeepMaps.missing_inner/0" bigintVendor;
+        deep-maps-update = independentValue "deep-maps" "NativeDeepMaps.missing_update/0" bigintVendor;
+        deep-maps-fetch = independentValue "deep-maps" "NativeDeepMaps.missing_fetch/0" bigintVendor;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m2/values.sh} ${cliHelpersFor "values"}/cli-helpers.sh ${valueFixtures} ${applicationPaths "m2-values" valueApplications}
+        bash ${./tests/m2/values.sh} ${cliHelpersFor "values"}/cli-helpers.sh ${valueFixtures} ${applicationPaths "m2-values" independentValues}
         touch "$out"
       '';
       mathFixtures = ./tests/m2/math;
@@ -7852,28 +7878,33 @@
         independent = true;
         inherit actorVendor;
       };
+      independentActors = {
+        pid = independentPid;
+        processes = independentProcesses;
+        wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
+          independent = true;
+          inherit actorVendor;
+          cargoVendor = bigintVendor;
+        };
+        selective = applicationTargetWith "actor" ./tests/m8 "selective" "NativeSelective.main/0" {
+          independent = true;
+          inherit actorVendor;
+          cargoVendor = bigintVendor;
+        };
+        list-transfer = applicationTargetWith "actor" ./tests/m8 "list-transfer" "NativeListTransfer.main/0" {
+          independent = true;
+          inherit actorVendor;
+          cargoVendor = bigintVendor;
+        };
+      };
       m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m8/check.sh} ${./tests/m8} ${./examples} ${applicationPaths "m8-actors" {
+        bash ${./tests/m8/check.sh} ${./tests/m8} ${./examples} ${applicationPaths "m8-actors" (independentActors // {
           panic = actorPanic;
           fault = applicationTargetWith "actor" ./tests/m8 "fault" "NativeActorFault.main/0" {
             inherit actorVendor;
             cArchives = [ "${actorFaultProbe}/libexnative-fault.a" ];
-          };
-          wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
-            inherit actorVendor;
-            cargoVendor = bigintVendor;
-          };
-          pid = independentPid;
-          processes = independentProcesses;
-          selective = applicationTargetWith "actor" ./tests/m8 "selective" "NativeSelective.main/0" {
-            inherit actorVendor;
-            cargoVendor = bigintVendor;
-          };
-          list-transfer = applicationTargetWith "actor" ./tests/m8 "list-transfer" "NativeListTransfer.main/0" {
-            inherit actorVendor;
-            cargoVendor = bigintVendor;
           };
           lifecycle = applicationTargetWith "actor" ./examples "actor-lifecycle" "ExNativeActorLifecycle.main/0" {
             inherit actorVendor;
@@ -7883,7 +7914,7 @@
             inherit actorVendor;
             cargoVendor = bigintVendor;
           };
-        }} ${actorFaultProbe}/expect-segv
+        })} ${actorFaultProbe}/expect-segv
         touch "$out"
       '';
       actorTransferSource = generatedRust "actor-transfer-measurement" {

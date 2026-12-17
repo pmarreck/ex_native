@@ -7,6 +7,7 @@ mod closures;
 mod expressions;
 mod handlers;
 mod library;
+mod map_paths;
 use expressions::expression;
 mod patterns;
 mod project;

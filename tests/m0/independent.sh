@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-fixtures=$1
-sdk=$2
+sources=$1
+decision=$2
+pcre=$3
+ryu=$4
+fixtures=$sources/m0
+sdk=$sources/m1/fixtures
 export EXN_ELIXIR=/no/elixir EXN_FRONTEND=/no/frontend EXN_PARSER=/no/parser
 for tool in erl elixir mix; do
   if command -v "$tool"; then exit 1; fi
@@ -71,7 +75,7 @@ if exn check unused.ex --native --warnings-as-errors >stdout 2>stderr; then
   exit 1
 fi
 grep -F EXN-WARNINGS stderr
-exn check "$3" --native
+exn check "$sources/m2/values/equality.ex" --native
 
 exn emit-rust "$fixtures/independent-handlers.ex" --native --out-dir handlers
 cargo build --manifest-path handlers/Cargo.toml --offline --frozen
@@ -84,7 +88,7 @@ diff -u expected handlers.out
 for app in independent-actor pid; do
   case "$app" in
     independent-actor) src=$fixtures/independent-actor.ex ;;
-    pid) src=$4 ;;
+    pid) src=$sources/m8/pid.ex ;;
   esac
   exn emit-rust "$src" --actor --out-dir "$app"
   cargo build --manifest-path "$app/Cargo.toml" --offline --frozen
@@ -97,8 +101,8 @@ diff -u expected pid.out
 
 for app in sdk-macro cross-target; do
   case "$app" in
-    sdk-macro) src=$5 ;;
-    cross-target) src=$6 ;;
+    sdk-macro) src=$sources/m1/sdk-macro.ex ;;
+    cross-target) src=$sources/m1/cross-target.ex ;;
   esac
   exn emit-rust "$src" --native --out-dir "$app"
   cargo build --manifest-path "$app/Cargo.toml" --offline --frozen
@@ -123,7 +127,7 @@ done >raises.out
 printf 'runtime error\nnamed message\nliteral message\ndynamic\n' >expected
 diff -u expected raises.out
 
-EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$7" --actor --out-dir tuple-size
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$sources/m9/tuple-size.ex" --actor --out-dir tuple-size
 cargo build --manifest-path tuple-size/Cargo.toml --offline --frozen
 for selection in direct wrapped; do
   timeout 60s tuple-size/target/debug/exnative-application "$selection" pair café
@@ -147,28 +151,28 @@ jq -e '
     (map(select(.role=="value" and .atom=="Elixir.Independent.First" and (.receiver_argument|not)))|length)==2)
 ' receivers.json
 
-exn emit-rust "$8" --native --out-dir structs
+exn emit-rust "$sources/m2/values/structs.ex" --native --out-dir structs
 cargo build --manifest-path structs/Cargo.toml --offline --frozen
 structs/target/debug/exnative-application >structs.out
 printf '0\ndefault\nElixir.NativeRecord\n7\ntrue\nfalse\nfalse\ntrue\ntrue\nfalse\nfalse\n9\n10\nfirst\nsecond\n11\n' >expected
 diff -u expected structs.out
-exn explain-reachability "$8" --native >structs.json
+exn explain-reachability "$sources/m2/values/structs.ex" --native >structs.json
 jq -e '.source_aliases |
   any(.confirmed_struct and .atom=="Elixir.NativeRecord") and
   any(.role=="value" and .atom=="Elixir.NativeRecord" and (.confirmed_struct|not))' structs.json
-if exn check "$8" --native --entry NativeStructs.updated/0 >stdout 2>stderr; then
+if exn check "$sources/m2/values/structs.ex" --native --entry NativeStructs.updated/0 >stdout 2>stderr; then
   echo "independent compiler accepted unsupported struct update" >&2
   exit 1
 fi
 grep -F 'struct update' stderr
 
-EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$9" --native --out-dir contracts
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$sources/m2/values/contracts.ex" --native --out-dir contracts
 cargo build --manifest-path contracts/Cargo.toml --offline --frozen
 contracts/target/debug/exnative-application >contracts.out
 printf 'contract\n1\n0\n' >expected
 diff -u expected contracts.out
 while IFS='|' read -r entry code line related; do
-  if EXN_ALLOW_MISSING_ELSE=1 exn check "$9" --native --entry "ContractValues.$entry/0" --diagnostics json >stdout 2>stderr; then
+  if EXN_ALLOW_MISSING_ELSE=1 exn check "$sources/m2/values/contracts.ex" --native --entry "ContractValues.$entry/0" --diagnostics json >stdout 2>stderr; then
     echo "independent compiler accepted bad contract for $entry" >&2
     exit 1
   fi
@@ -185,13 +189,13 @@ bad_map|EXN-TYPE-CONTRACT|38|32
 unresolved|EXN-TYPE-UNRESOLVED|43|null
 CONTRACTS
 
-exn emit-rust "${10}" --native --out-dir greeting
+exn emit-rust "$sources/m1/sdk-arm64-macro.ex" --native --out-dir greeting
 cargo build --manifest-path greeting/Cargo.toml --offline --frozen
 greeting/target/debug/exnative-application >greeting.out
 printf 'café🍊|f5d41c656499b4c459bf1e3f6c13e2bc4425ca9c7058a720ca7ba45483c4a136\n' >expected
 diff -u expected greeting.out
 
-EXN_ALLOW_MISSING_ELSE=1 exn check "${11}" --native
+EXN_ALLOW_MISSING_ELSE=1 exn check "$sources/m2/values/maps.ex" --native
 exn emit-rust "$fixtures/independent-keys.ex" --native --out-dir keys
 cargo build --manifest-path keys/Cargo.toml --offline --frozen
 keys/target/debug/exnative-application >keys.out
@@ -216,7 +220,7 @@ exn explain-reachability independent-script.exs --native --entry StandaloneScrip
 
 # This is the same source tree and sequence of edits as the Mix oracle
 # check. This derivation never reads the oracle's output or its _build.
-cp -r --no-preserve=mode,ownership "${12}" project
+cp -r --no-preserve=mode,ownership "$sources/project/simple" project
 project_output() {
   MIX_ENV=$1 exn emit-rust project --native --out-dir "$2"
   cargo build --manifest-path "$2/Cargo.toml" --offline --frozen
@@ -271,7 +275,7 @@ project_error 'duplicate project module'
 # Split the receiver example across three applications.
 # The entry file has no dynamic call itself. Its arguments travel through
 # a local function and two dependency functions before reaching read/1.
-cp -r --no-preserve=mode,ownership "${12}" forwarding
+cp -r --no-preserve=mode,ownership "$sources/project/simple" forwarding
 cat >forwarding/packages/util/lib/providers.ex <<'EX'
 defmodule Independent.First do
   def read(value), do: {"first", value}
@@ -354,15 +358,16 @@ if exn check configured-handler --native --diagnostics json >stdout 2>stderr; th
   echo 'accepted a missing module selected by configuration' >&2
   exit 1
 fi
-sed -n '/^error\[EXN-CONFIG-MODULE\]/,/^  See docs/p' "${13}" >expected
+sed -n '/^error\[EXN-CONFIG-MODULE\]/,/^  See docs/p' "$decision" >expected
 test -s expected
 tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
 diff -u expected actual
 
 # Runtime definitions from the same library the evaluator used.
-exn check "${15}" --native
-exn check "${16}" --native
-exn emit-rust "${14}" --native --out-dir aliasing
+exn emit-rust "$sources/m2/values/deep-maps.ex" --native --out-dir deep-maps
+jq -e '.capabilities | has("fused-map-path-update")' deep-maps/reachability.json
+EXN_ALLOW_MISSING_ELSE=1 exn check "$sources/m3/nil-arithmetic.ex" --native
+exn emit-rust "$sources/m2/values/map-aliasing.ex" --native --out-dir aliasing
 cargo build --manifest-path aliasing/Cargo.toml --offline --frozen
 aliasing/target/debug/exnative-application >aliasing.out
 printf '1 100 2 2\n5 10 15 1055\n5 7 15 7028\n1 11 1 11\n8 8 99 8\n2 2 4\n7 8 1\n20\n1 2\n' >expected
@@ -383,32 +388,32 @@ fi
 grep -F "redefining module Map (current version defined in memory)" stderr || { cat stderr >&2; exit 1; }
 grep -F 'no native definition or adapter for Map.update!/3' stderr || { cat stderr >&2; exit 1; }
 
-exn emit-rust "${17}" --native --out-dir bindings
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$sources/m3/bindings.ex" --native --out-dir bindings
 cargo build --manifest-path bindings/Cargo.toml --offline --frozen
 bindings/target/debug/exnative-application >bindings.out
 printf 'evaluated\npayload\nrebound\ntrue\nevaluated\npayload\nnew\nnew\nold\nnew\nfirst\nsecond\nfirst\nsecond\nsecond\nsecond\nsubject\npinned\nsubject\n' >expected
 diff -u expected bindings.out
-exn check "${18}" --native
-exn emit-rust "${19}" --native --out-dir bit-bindings
+exn check "$sources/m3/lists.ex" --native
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$sources/m5/bit-bindings.ex" --native --out-dir bit-bindings
 cargo build --manifest-path bit-bindings/Cargo.toml --offline --frozen
 bit-bindings/target/debug/exnative-application abc >bit-bindings.out
 printf 'new byte\nold byte\nBA\n66\npayload\nwidth\nsuffix\nabc!\n1\n' >expected
 diff -u expected bit-bindings.out
-exn check "${20}" --native
-exn check "${21}" --actor
-exn check "${22}" --actor
+exn check "$sources/m6/filters.ex" --native
+exn check "$sources/m8/selective.ex" --actor
+exn check "$sources/m8/wait.ex" --actor
 
-exn emit-rust "${23}" --native --out-dir text-regex
-RUSTFLAGS="-L native=${25} -L native=${26}" cargo build --manifest-path text-regex/Cargo.toml --offline --frozen
+exn emit-rust "$sources/m1/macos-sdk-runtime.ex" --native --out-dir text-regex
+RUSTFLAGS="-L native=$pcre -L native=$ryu" cargo build --manifest-path text-regex/Cargo.toml --offline --frozen
 text-regex/target/debug/exnative-application café >match.out
 printf 'true\n1.25\n' >expected
 diff -u expected match.out
 text-regex/target/debug/exnative-application cafe >miss.out
 printf 'false\n1.25\n' >expected
 diff -u expected miss.out
-exn check "${24}" --native
-exn emit-rust "${24}" --native --out-dir regex
-RUSTFLAGS="-L native=${25}" cargo build --manifest-path regex/Cargo.toml --offline --frozen
+EXN_ALLOW_MISSING_ELSE=1 exn check "$sources/m5/regex.ex" --native
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$sources/m5/regex.ex" --native --out-dir regex
+RUSTFLAGS="-L native=$pcre" cargo build --manifest-path regex/Cargo.toml --offline --frozen
 for word in É-É word-other; do
   regex/target/debug/exnative-application "$word" >regex.out
   selected=true

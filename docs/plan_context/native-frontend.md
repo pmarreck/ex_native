@@ -633,3 +633,25 @@ module dispatch. See [module arguments](singleton-atoms.md#receiver-arguments-in
 for the scope of the evidence. The independent check also exercises
 struct tags, field evaluation order, literal bitstrings in map keys and
 contract errors with related source locations.
+
+### Scripts and literal projects
+
+The independent compiler builds both script forms. A final remote call
+can select the entry. A sequence of expressions runs inside a generated
+function whose module name depends on the relative file name. The
+expansion oracle now records both fixtures.
+
+For a project, the compiler reads the literal definition of `project/0`,
+follows local path dependencies and parses the selected source directories
+in deterministic order. Project preparation resolves forward references
+before lowering. A dependency's `main/0` cannot take the root application's
+entry. A project with a computed manifest or a runtime configuration
+script stops with a diagnostic.
+
+The independent check rebuilds `tests/project/simple` for two environments,
+edits the transitive dependency and moves the root source directory. Its
+four runs print 41, 49, 61 and 61, the outputs checked separately by
+`tests/project/simple.sh` against Mix. Another test distributes the
+definitions from `independent-receivers.ex` across all three applications.
+The compiler resolves the two receiver arguments in the root application
+and preserves the identical atom passed as ordinary data.

@@ -207,6 +207,12 @@ pub(super) fn expression(
                     }
                     match list(receiver) {
                         Some([Term::Atom(module), Term::Atom(name)]) => {
+                            if module == "Elixir.Map"
+                                && name == "update!"
+                                && let Some(fused) = super::map_paths::fuse(term)
+                            {
+                                return expression(&fused, id, &span, refs);
+                            }
                             if module == "erlang"
                                 && name == "error"
                                 && let Some(message) = super::handlers::raised(args)

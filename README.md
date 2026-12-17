@@ -169,7 +169,23 @@ closures, captures, bitstrings, comprehensions and exception handlers.
 Try `./result/bin/exn run tests/m0/independent-actor.ex --actor` for a
 worker process, selective receive and timeout. The compiler generates its
 Unicode tables from pinned data without starting Elixir. Unsupported
-forms stop compilation. Mix projects still need the default compiler.
+forms stop compilation.
+
+The same compiler can run a script or a project with a literal
+`Mix.Project` definition, local path dependencies and static configuration.
+For example, the project below loads a macro from one dependency and a
+function from a second dependency.
+
+```sh
+./result/bin/exn run tests/m0/independent-script.exs --native
+MIX_ENV=dev ./result/bin/exn run tests/project/simple --native
+MIX_ENV=test ./result/bin/exn run tests/project/simple --native
+```
+
+The script prints two lines. The project prints `41` in development and
+`49` in test. Rust evaluates `config/config.exs` in the selected environment.
+It rejects computed manifests, unknown options and `config/runtime.exs`.
+The default compiler still handles more general Mix projects.
 
 ### Trying ExNative's own parser
 

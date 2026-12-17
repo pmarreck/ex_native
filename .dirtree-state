@@ -156,6 +156,7 @@ annotate=[
 	crates/exnative-cli/src/direct/expressions.rs = Translates expanded calls, containers, control flow and literal values
 	crates/exnative-cli/src/direct/handlers.rs = Translates try bodies, rescue and catch clauses, and cleanup
 	crates/exnative-cli/src/direct/library.rs = Links runtime definitions from the compile-time library
+	crates/exnative-cli/src/direct/map_paths.rs = Recognizes pure nested updates with a checked fallback
 	crates/exnative-cli/src/direct/patterns.rs = Translates assignment and case patterns from expanded definitions
 	crates/exnative-cli/src/direct/project.rs = Loads path dependencies, compile settings and project source definitions in Rust
 	crates/exnative-cli/src/direct/project/manifest.rs = Reads literal Mix project definitions and rejects unknown options

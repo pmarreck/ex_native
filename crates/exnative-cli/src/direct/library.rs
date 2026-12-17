@@ -59,6 +59,9 @@ pub(super) fn link(mut modules: Modules, out: &mut Compilation) -> Result<(), St
             // Preserve the native adapters for primitive operations.
             f.adapter_fallback = true;
             f.native_helper = true;
+            if !f.lifted {
+                f.native_frame_file = Some(file.clone());
+            }
         }
         out.functions.extend(result.functions);
     }
