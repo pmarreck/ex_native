@@ -3,7 +3,10 @@
 //! stops here, before a partially read module can enter the project.
 mod bindings;
 mod branches;
+mod data;
+mod exceptions;
 mod expression;
+mod functions;
 mod lex;
 mod records;
 
@@ -25,6 +28,8 @@ struct Parser<'a> {
     calls: BTreeMap<Signature, Token<'a>>,
     bound: BTreeSet<String>,
     pending: BTreeSet<String>,
+    recursive: Option<(String, String, usize)>,
+    helpers: Vec<Term>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +59,8 @@ pub fn module(source: &str) -> Result<Module> {
         calls: BTreeMap::new(),
         bound: BTreeSet::new(),
         pending: BTreeSet::new(),
+        recursive: None,
+        helpers: Vec::new(),
     };
     parser.module()
 }
@@ -123,6 +130,7 @@ impl<'a> Parser<'a> {
         if let Some((name, arity)) = self.exports.difference(&self.definitions).next() {
             return Err(location.error(format!("missing exported function {name}/{arity}")));
         }
+        body.extend(self.helpers);
         for ((name, arity), token) in self.calls {
             if !self.definitions.contains(&(name.clone(), arity)) {
                 return Err(token.error(format!("undefined Erlang function {name}/{arity}")));

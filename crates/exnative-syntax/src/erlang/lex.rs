@@ -10,6 +10,9 @@ pub(super) struct Token<'a> {
 }
 
 impl Token<'_> {
+    pub fn adjacent(&self, other: Token<'_>, distance: usize) -> bool {
+        self.line == other.line && self.column + self.text.len() + distance == other.column
+    }
     pub fn error(&self, problem: impl std::fmt::Display) -> String {
         let found = if self.text.is_empty() {
             "end of file"
@@ -129,7 +132,7 @@ pub(super) fn tokens(mut input: &str) -> Result<Vec<Token<'_>>> {
             }
             _ if first.is_ascii_punctuation() => [
                 "=:=", "=/=", "->", "=<", ">=", "==", "/=", "++", "--", "||", "<-", "<<", ">>",
-                ":=", "=>",
+                ":=", "=>", "<=",
             ]
             .into_iter()
             .find(|op| input.starts_with(op))

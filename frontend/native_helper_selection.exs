@@ -446,6 +446,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"stream_chunks.ex", "Stream", @chunk_methods},
     {"stream_zip_pair.ex", "Enum", [{"zip", 2}, {"zip_with", 3}, {"zip_reduce", 4}]},
     {"stream_zip_pair.ex", "Stream", [{"zip", 2}, {"zip_with", 3}]},
+    {"stream_zip_group.ex", "List", [{"zip", 1}]},
     {"stream_zip_group.ex", "Enum", [{"zip", 1}, {"zip_with", 2}, {"zip_reduce", 3}]},
     {"stream_zip_group.ex", "Stream", [{"zip", 1}, {"zip_with", 2}]}
   ] ++ @duration_shift_helpers

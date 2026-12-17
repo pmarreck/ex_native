@@ -171,7 +171,13 @@ impl Flow {
                 };
                 let indirect = matches!(
                     (target, function, args.len()),
-                    ("Elixir.Kernel" | "erlang", "apply", 3) | ("erlang", "make_fun", 3)
+                    (
+                        "Elixir.Kernel" | "erlang",
+                        "apply" | "spawn" | "spawn_monitor" | "spawn_link",
+                        3
+                    ) | ("erlang", "make_fun", 3)
+                        | ("erlang", "spawn_opt", 4)
+                        | ("Elixir.Process", "spawn", 4)
                 );
                 for (index, arg) in args.iter().enumerate() {
                     let callee = Parameter {
@@ -186,6 +192,16 @@ impl Flow {
                     // constant keys for map specialized, without treating
                     // those keys as module references.
                     match (target, function, index) {
+                        ("timer", "apply_after" | "apply_interval" | "apply_repeatedly", 1)
+                            if args.len() == 4 =>
+                        {
+                            self.receivers.insert(callee.clone());
+                        }
+                        ("timer", "apply_after" | "apply_interval" | "apply_repeatedly", 2)
+                            if args.len() == 4 =>
+                        {
+                            self.specialized.insert(callee.clone());
+                        }
                         ("Elixir.Kernel", "struct!", 0) => {
                             self.receivers.insert(callee.clone());
                         }
@@ -299,4 +315,47 @@ fn constant_map_keys_do_not_create_receiver_roles() {
         compiled.references[0].receivers,
         BTreeSet::from([(2, 39, "Elixir.Example".into())])
     );
+}
+
+#[test]
+fn spawn_specializes_the_function_but_only_the_receiver_is_a_module() {
+    let text = r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(owner, operation, data), do: spawn_monitor(owner, operation, [data])
+        end"#;
+    let compiled = super::lower("roles.ex", text, Some(Default::default())).unwrap();
+    let pass = compiled
+        .functions
+        .iter()
+        .find(|f| f.name == "pass")
+        .unwrap();
+    assert_eq!(pass.module_params, [0, 1]);
+    assert_eq!(
+        compiled.references[0].receivers,
+        BTreeSet::from([(2, 30, "Elixir.Example".into())])
+    );
+}
+
+#[test]
+fn timer_module_roles_survive_forwarding_without_changing_atoms() {
+    for api in ["apply_after", "apply_interval", "apply_repeatedly"] {
+        let text = format!(
+            r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(owner, operation, data), do: :timer.{api}(1, owner, operation, [data])
+        end"#
+        );
+        let compiled = super::lower("roles.ex", &text, Some(Default::default())).unwrap();
+        let pass = compiled
+            .functions
+            .iter()
+            .find(|f| f.name == "pass")
+            .unwrap();
+        assert_eq!(pass.module_params, [0, 1], "{api}");
+        assert_eq!(
+            compiled.references[0].receivers,
+            BTreeSet::from([(2, 30, "Elixir.Example".into())]),
+            "{api}"
+        );
+    }
 }

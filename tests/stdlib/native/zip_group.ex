@@ -1,5 +1,9 @@
 defmodule NativeZipGroupContract do
   def main do
+    IO.inspect(List.zip([[1, 2], [:a, :b]]))
+    IO.inspect(List.zip([tuple_source(), [1, 2], {4, 5, 6}]))
+    IO.inspect(List.zip([]))
+    IO.inspect(List.zip([[1], {}]))
     IO.inspect(Enum.zip([[1, 2], [3, 4], [5, 6, 7]]))
     IO.inspect(Enum.zip([[:a, :b], [:c, :d]]))
     IO.inspect(Enum.zip([]))
@@ -22,6 +26,11 @@ defmodule NativeZipGroupContract do
     IO.puts("zip:halted")
     fail_mapper()
     :ok
+  end
+
+  defp tuple_source do
+    IO.puts("one tuple")
+    {10, 20, 30}
   end
 
   defp row_sum(items, acc), do: Enum.sum(items) + acc

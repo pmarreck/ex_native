@@ -1086,6 +1086,18 @@
         { root = ./tests/m9; programs = processApplications; }
         { root = networkFixtures; programs = networkApplications; }
       ];
+      independentErlangFunctions = independentTest "erlang-functions" ./tests/m0/independent-erlang-functions.sh
+        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl}" "";
+      erlangFunctionsOracle = pkgs.runCommand "exnative-erlang-functions-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl}
+      '';
+      erlangSourceComparison = pkgs.runCommand "exnative-erlang-source-comparison" {} ''
+        diff -ru ${erlangFunctionsOracle} ${independentErlangFunctions}
+        touch "$out"
+      '';
       # Compare failures separately from the application lifecycle programs.
       independentErlang = independentTest "erlang" ./tests/m0/independent-erlang.sh
         "${./tests/project/erlangdep} rust" "";
@@ -1172,6 +1184,7 @@
       independentFrontend = pkgs.runCommand "exnative-independent-frontend" { } ''
         diff -u ${independentStandalone} ${independentProjects}
         test -f ${applicationComparison}
+        test -f ${erlangSourceComparison}
         test -f ${independentEnumerable}
         # The installed compiler's closure cannot reveal a VM used to
         # generate its tables. Check both builds, including the labeled CLI.
@@ -1183,7 +1196,7 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
-            independentApplications independentErlang
+            independentApplications independentErlang independentErlangFunctions
             applications.defaults applications.sigil applications.pruned
             actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
@@ -10218,7 +10231,7 @@
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
       legacyPackages.${system} = {
-        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison independentStandalone independentProjects independentEnumerable;
+        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison erlangSourceComparison independentStandalone independentProjects independentEnumerable;
       };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {

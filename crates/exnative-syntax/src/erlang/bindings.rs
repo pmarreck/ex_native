@@ -31,7 +31,9 @@ impl Parser<'_> {
                     }
                     nesting -= 1;
                 }
-                "case" | "try" | "if" | "end" | "of" | "catch" | ";" | "." => return false,
+                "case" | "try" | "if" | "receive" | "fun" | "end" | "of" | "catch" | ";" | "." => {
+                    return false;
+                }
                 "," if nesting == 0 => return false,
                 "=" if nesting == 0 => return true,
                 _ => {}

@@ -185,8 +185,11 @@ inputs with no matches. At r476, the independent nested
 `myers_difference/3` compares 23 native output lines, including
 nested scripts, strict numeric equality, callback traces and
 exceptions. The Rust edit search separately matches 4,800 pinned
-scripts and callback traces. The undocumented `List.zip/1` waits for
-`Enum.zip/1`.
+scripts and callback traces. On 2026-12-16 the independent compiler built
+`List.zip/1` with a known number of lists and tuples. A tuple-producing
+function ran once. The output matched pinned Elixir for mixed elements,
+unequal lengths, no inputs and an empty tuple. Runtime-selected row
+widths still require a variable-arity tuple representation.
 
 The standalone `Enum.sum/1` fixtures link integer arithmetic for
 bounded sums and select arbitrary-precision arithmetic when the sum
@@ -981,3 +984,12 @@ prints for `from_struct/1` with a module and for `drop/2`, `split/2`, and
   Map tests and doctests, and the native dot-path update fixture. The
   equivalent fixture with stock `Kernel` dot-path macros supplies the
   control for original macro expansions.
+
+### Timer callbacks by module and function
+
+On 2026-12-16 the independent `processTimerEvidence` program matched
+pinned OTP for `:timer.apply_after/4`, `:timer.apply_interval/4` and
+`:timer.apply_repeatedly/4`. The forwarding case passes the module,
+function and arguments through a helper. The compiler specializes the
+function name but keeps its atom role separate from the module receiver.
+The parent evaluates the list and the spawned child dispatches the call.

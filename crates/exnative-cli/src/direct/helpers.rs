@@ -274,10 +274,10 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
         Adapter::StreamFromSource(_) => Sources,
         Adapter::StreamCycleTimers(_) => Timers,
         Adapter::CollectionChunk(_) => Chunks,
-        Adapter::CollectionZip("Enum.zip/1" | "Stream.zip/1") => return,
-        Adapter::CollectionZip("Enum.zip_with/2" | "Enum.zip_reduce/3" | "Stream.zip_with/2") => {
-            ZipGroup
-        }
+        Adapter::CollectionZip(
+            "List.zip/1" | "Enum.zip/1" | "Stream.zip/1" | "Enum.zip_with/2" | "Enum.zip_reduce/3"
+            | "Stream.zip_with/2",
+        ) => ZipGroup,
         Adapter::CollectionZip(_) => ZipPair,
         _ => return,
     };

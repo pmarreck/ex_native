@@ -24,6 +24,7 @@ pub(super) fn builtin(name: &str, arity: usize) -> bool {
                     | "map_size"
                     | "hd"
                     | "tl"
+                    | "spawn"
                     | "abs"
                     | "get"
                     | "erase"
@@ -33,12 +34,14 @@ pub(super) fn builtin(name: &str, arity: usize) -> bool {
                 1
             )
             | ("put" | "element" | "map_get" | "is_map_key" | "error", 2)
+            | ("apply", 3)
     )
 }
 
 fn infix(text: &str) -> Option<(u8, u8, &str)> {
     Some(match text {
         "=" => (1, 1, "="),
+        "!" => (1, 1, "!"),
         "orelse" => (2, 2, "or"),
         "andalso" => (3, 3, "and"),
         "==" | ">" | ">=" | "<" => (4, 5, text),
@@ -47,6 +50,7 @@ fn infix(text: &str) -> Option<(u8, u8, &str)> {
         "/=" => (4, 5, "!="),
         "=<" => (4, 5, "<="),
         "++" | "--" => (5, 5, text),
+        "bxor" => (6, 7, "bxor"),
         "+" | "-" => (6, 7, text),
         "*" | "/" | "rem" | "div" => (7, 8, text),
         _ => return None,
@@ -69,7 +73,11 @@ impl<'a> Parser<'a> {
             }
             if op.text == "#" && mode == Mode::Value {
                 self.take()?;
-                left = self.record_update(op, left)?;
+                left = if self.eat("{") {
+                    self.update_map(op, left)?
+                } else {
+                    self.record_update(op, left)?
+                };
                 continue;
             }
             let Some((precedence, next, name)) = infix(op.text) else {
@@ -83,7 +91,15 @@ impl<'a> Parser<'a> {
             }
             self.take()?;
             let right = self.expression(next, mode)?;
-            left = op.call(name, vec![left, right]);
+            if name == "bxor" {
+                left = op.remote(Term::atom("erlang"), name, vec![left, right]);
+                continue;
+            }
+            left = if name == "!" {
+                op.remote(Term::atom("erlang"), "send", vec![left, right])
+            } else {
+                op.call(name, vec![left, right])
+            };
         }
         self.depth -= 1;
         Ok(left)
@@ -102,7 +118,9 @@ impl<'a> Parser<'a> {
             "<<" => self.binary(t, mode),
             "#" if self.eat("{") => self.map(t, mode),
             "#" => self.record_literal(t, mode),
-            "case" | "if" | "try" if mode == Mode::Value => self.branch(t),
+            "catch" if mode == Mode::Value => self.caught(t),
+            "fun" if mode == Mode::Value => self.anonymous(t),
+            "case" | "if" | "try" | "receive" if mode == Mode::Value => self.branch(t),
             "not" | "+" | "-" => Ok(t.call(t.text, vec![self.expression(8, mode)?])),
             s if s.starts_with('"') => Ok(Term::list(
                 s[1..s.len() - 1]
@@ -110,10 +128,7 @@ impl<'a> Parser<'a> {
                     .map(|c| Term::int(c as i64))
                     .collect(),
             )),
-            s if s.as_bytes()[0].is_ascii_digit() => s
-                .parse()
-                .map(Term::int)
-                .map_err(|_| t.error("integer outside supported Erlang range")),
+            s if s.as_bytes()[0].is_ascii_digit() => self.number(t),
             _ if t.variable() => {
                 if t.text.starts_with("__") {
                     return Err(t.error("reserved quoted variable name"));
@@ -121,6 +136,22 @@ impl<'a> Parser<'a> {
                 let var = Term::call(Term::atom(t.text), t.meta(), Term::atom("nil"));
                 if mode == Mode::Pattern {
                     return Ok(self.pattern_variable(t, var));
+                }
+                if self.eat("(") {
+                    let args = self.arguments(")", Mode::Value)?;
+                    if let Some((name, helper, arity)) = &self.recursive
+                        && t.text == name
+                    {
+                        if *arity != args.len() || self.bound.contains(name) {
+                            return Err(t.error("invalid or shadowed recursive call"));
+                        }
+                        return Ok(t.call(helper, args));
+                    }
+                    return Ok(Term::call(
+                        t.call(".", vec![var]),
+                        t.meta(),
+                        Term::list(args),
+                    ));
                 }
                 if mode == Mode::Value && self.peek().text == ":" && self.is_remote() {
                     self.remote_call(t, var)
@@ -234,8 +265,20 @@ impl<'a> Parser<'a> {
     }
 
     fn binary(&mut self, t: Token<'_>, mode: Mode) -> Result<Term> {
+        let mut fields = self.segments(mode)?;
+        if self.eat("||") {
+            if mode != Mode::Value || fields.len() != 1 {
+                return Err(t.error("invalid Erlang binary comprehension"));
+            }
+            return self.binary_generator(t, fields.remove(0));
+        }
+        self.require(">>")?;
+        Ok(t.call("<<>>", fields))
+    }
+
+    pub(super) fn segments(&mut self, mode: Mode) -> Result<Vec<Term>> {
         let mut fields = Vec::new();
-        if !self.eat(">>") {
+        if self.peek().text != ">>" {
             loop {
                 let value = self.expression(8, mode)?;
                 let token = self.peek();
@@ -246,11 +289,18 @@ impl<'a> Parser<'a> {
                 };
                 let kind = if self.eat("/") {
                     let name = self.take()?;
-                    if !matches!(name.text, "integer" | "binary" | "bitstring" | "utf8") {
+                    if !matches!(
+                        name.text,
+                        "integer" | "binary" | "bitstring" | "utf8" | "bits" | "little" | "big"
+                    ) {
                         return Err(name.error("unsupported Erlang bit syntax"));
                     }
                     Some(Term::call(
-                        Term::atom(name.text),
+                        Term::atom(if name.text == "bits" {
+                            "bitstring"
+                        } else {
+                            name.text
+                        }),
                         name.meta(),
                         Term::atom("nil"),
                     ))
@@ -265,12 +315,12 @@ impl<'a> Parser<'a> {
                     Some(spec) => token.call("::", vec![value, spec]),
                     None => value,
                 });
-                if self.eat(">>") {
+                if matches!(self.peek().text, ">>" | "||") {
                     break;
                 }
                 self.require(",")?;
             }
         }
-        Ok(t.call("<<>>", fields))
+        Ok(fields)
     }
 }

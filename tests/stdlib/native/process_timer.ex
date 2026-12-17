@@ -1,6 +1,9 @@
 defmodule NativeProcessTimerContract do
   defp pending_delay, do: 900_000
 
+  def deliver(parent, tag), do: send(parent, tag)
+  defp schedule(owner, operation, inputs), do: :timer.apply_after(5, owner, operation, inputs)
+
   def main do
     immediate()
     pending_and_canceled()
@@ -48,6 +51,14 @@ defmodule NativeProcessTimerContract do
     {:ok, sequential} = :timer.apply_repeatedly(5, fn -> send(parent, :repeated) end)
     receive do :repeated -> IO.inspect(:repeated) end
     IO.inspect(:timer.cancel(sequential))
+    {:ok, _} = schedule(__MODULE__, :deliver, [parent, :delayed_mfa])
+    receive do :delayed_mfa -> IO.inspect(:delayed_mfa) end
+    {:ok, periodic} = :timer.apply_interval(5, __MODULE__, :deliver, [parent, :interval_mfa])
+    receive do :interval_mfa -> IO.inspect(:interval_mfa) end
+    IO.inspect(:timer.cancel(periodic))
+    {:ok, serial} = :timer.apply_repeatedly(5, __MODULE__, :deliver, [parent, :serial_mfa])
+    receive do :serial_mfa -> IO.inspect(:serial_mfa) end
+    IO.inspect(:timer.cancel(serial))
     IO.inspect(ended_by(fn pid -> :timer.exit_after(5, pid, :bye) end))
     IO.inspect(ended_by(fn pid -> :timer.kill_after(5, pid) end))
     IO.inspect(ended_by_itself(fn -> :timer.exit_after(5, :own_reason) end))

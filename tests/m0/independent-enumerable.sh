@@ -68,3 +68,41 @@ exn emit-rust "$sources/m6/source-enumerable-range-shadow.ex" --native --out-dir
 cargo build --manifest-path shadow/Cargo.toml --offline --frozen
 check_output shadow '[1, 2]\n2\n{:done, ["shadowed"]}\n'
 jq -e '.capabilities | has("for-range") and has("enum-reduce") and (has("source-enumerable-for") | not)' shadow/reachability.json
+
+# No other grouped operation in either module can request a helper on
+# behalf of zip/1. A separate file per case also checks helper discovery.
+cat >zip-Enum.ex <<'EX'
+defmodule ZipOnly do
+  def main, do: IO.inspect(Enum.to_list(Enum.zip([[1, 2], [:a, :b]])))
+end
+EX
+cat >zip-Stream.ex <<'EX'
+defmodule ZipOnly do
+  def main, do: IO.inspect(Enum.to_list(Stream.zip([[1, 2], [:a, :b]])))
+end
+EX
+for module in Enum Stream; do
+  exn emit-rust "zip-$module.ex" --native --out-dir "zip-$module"
+  cargo build --manifest-path "zip-$module/Cargo.toml" --offline --frozen
+  env -i PATH=/unavailable "zip-$module/target/debug/exnative-application" >"zip-$module.out"
+  printf '%s\n' '[{1, :a}, {2, :b}]' | diff -u - "zip-$module.out"
+done
+
+cat >zip-list.ex <<'EX'
+defmodule ZipList do
+  def source do
+    IO.puts("one tuple")
+    {10, 20, 30}
+  end
+  def main do
+    IO.inspect(List.zip([[1, 2], [:a, :b]]))
+    IO.inspect(List.zip([source(), [1, 2], {4, 5, 6}]))
+    IO.inspect(List.zip([]))
+    IO.inspect(List.zip([[1], {}]))
+  end
+end
+EX
+exn emit-rust zip-list.ex --native --out-dir zip-list
+cargo build --manifest-path zip-list/Cargo.toml --offline --frozen
+env -i PATH=/unavailable zip-list/target/debug/exnative-application >zip-list.out
+printf '%s\n' '[{1, :a}, {2, :b}]' 'one tuple' '[{10, 1, 4}, {20, 2, 5}]' '[]' '[]' | diff -u - zip-list.out

@@ -52,14 +52,17 @@ grep -Fx 'actor complete' "$out/actor-env"
 # All three paths through this handler must retain the failing source
 # function, arity, file and line, including when the payload is a tuple.
 fixture=$sources/project/actor-caught-stacktrace/fixture.ex
-if [[ $mode == oracle ]]; then
-  elixir -r "$fixture" -e 'NativeCaughtStacktrace.main()' >"$out/frames"
-else
-  exn emit-rust "$fixture" --actor --out-dir frames
-  cargo build --manifest-path frames/Cargo.toml --offline --frozen
-  env -i PATH=/unavailable frames/target/debug/exnative-application >"$out/frames"
-fi
-grep -Fx completed "$out/frames"
+for target in native actor; do
+  name=frames-$target
+  if [[ $mode == oracle ]]; then
+    elixir -r "$fixture" -e 'NativeCaughtStacktrace.main()' >"$out/$name"
+  else
+    exn emit-rust "$fixture" "--$target" --out-dir "$name"
+    cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+    env -i PATH=/unavailable "$name/target/debug/exnative-application" >"$out/$name"
+  fi
+  grep -Fx completed "$out/$name"
+done
 
 observe application-concurrent actor NativeConcurrentStartupProbe.main concurrent
 observe logger-application-resource actor NativeLoggerResource.main resource

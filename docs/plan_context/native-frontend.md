@@ -758,11 +758,11 @@ nix build .#legacyPackages.x86_64-linux.applicationComparison
 
 Two derivations run `tests/m0/independent-applications.sh`. The Rust
 build has no Mix, Elixir or Erlang on its search path. The other build
-uses pinned Mix and Elixir. The comparison checks all 24 outputs.
+uses pinned Mix and Elixir. The comparison checks all 25 outputs.
 
 - Dependency startup and application metadata
 - Native and actor configuration after unload and reload
-- Source frames for caught errors, throws and exits
+- Native and actor source frames for caught errors, throws and exits
 - Concurrent startup and rollback
 - Logger metadata and project overrides
 - Two Logger start and stop cycles with the default handler disabled
@@ -829,3 +829,32 @@ This reader covers a subset. It rejects includes and other unsupported
 attributes, unsupported calls and names that would resolve to Elixir
 imports. A full OTP or third-party project may require preprocessing,
 other language features or additional runtime support.
+
+### Erlang function and process fixtures
+
+Run the independent source comparison with
+
+```sh
+nix build .#legacyPackages.x86_64-linux.erlangSourceComparison
+```
+
+Both builds consume `translation_basics.erl` and `translation_effects.erl`
+from `tests/erlang`. The Rust build uses no translated Core Erlang,
+compiled modules or recorded results. The other build runs pinned Mix.
+The comparison includes all five exports from the first file and 16
+of 18 from the second.
+
+- Both targets execute the record fold, captured guards, pins, multiple
+  bindings shared by case branches and a noncapturing recursive fun.
+- The fixtures compare complete maps by equality and exercise bitstring
+  patterns, binary generators, nested list generators and dynamic apply.
+- A caught throw returns the value. A caught exit returns an exit tuple.
+  A caught error retains the stack in its reason. Native programs and
+  actors build these source frames. The application comparison also
+  checks the module, function, arity, file type and line of the top frame.
+- Actor examples exercise sends, selective receive, an after-only wait
+  and a mailbox drain.
+
+The echo example needs a finite layout for a reply that wraps a received
+value. Rethrowing a modified reason needs `erlang:raise/3`. Inspecting the
+heterogeneous map from `map_ops/2` directly remains unsupported.
