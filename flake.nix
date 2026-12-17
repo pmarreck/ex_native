@@ -614,6 +614,7 @@
         { root = numericFixtures; programs = numericApplications; }
         { root = patternFixtures; programs = patternApplications // { inherit conditionLoop; }; }
         { root = tailFixtures; programs = tailApplications; }
+        { root = comprehensionFixtures; programs = comprehensionApplications; }
       ];
       independentFrontend = pkgs.runCommand "exnative-independent-frontend" {
         nativeBuildInputs = [ independentCompiler rust pkgs.jq ];
@@ -636,7 +637,7 @@
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
             applications.defaults applications.sigil applications.pruned independentTupleSize
-          ] ++ builtins.attrValues independentValues ++ builtins.attrValues independentActors
+          ] ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues independentActors
             ++ pkgs.lib.concatMap (family: builtins.attrValues family.programs) independentFamilies)}
         bash ${./nix/derivation-closure.sh} roots > inputs
         if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
@@ -7667,7 +7668,10 @@
       '';
       comprehensionFixtures = ./tests/m6;
       comprehensionApplications = {
-        event-index = applicationFor ./examples "event-index" "ExNativeEventIndex.main/0" bigintVendor;
+        event-index = applicationWith ./examples "event-index" "ExNativeEventIndex.main/0" {
+          independent = true;
+          cargoVendor = bigintVendor;
+        };
         comprehensions = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.main/0" null;
         binary-generators = applicationFor comprehensionFixtures "binary-generators" "NativeBinaryGenerators.main/0" null;
         dynamic-generators = applicationFor comprehensionFixtures "dynamic-generators" "NativeDynamicGenerators.main/0" null;
@@ -7747,17 +7751,18 @@
         cat ${comprehensionFixtures}/collectable.ex ${./tests/m7/unreached.ex} > "$out/collectable.ex"
         cat ${./tests/m7/actors.ex} ${./tests/m7/unreached-actors.ex} > "$out/actors.ex"
       '';
+      pruningApplications = {
+        # Both compilations use the same logical source name for the byte comparison.
+        original = applicationWith comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" { independent = true; relativeSource = true; };
+        expanded = applicationWith pruningFixtures "collectable" "NativeCustomCollection.filtering/0" { independent = true; relativeSource = true; };
+        specialization = applicationWith ./tests/m7 "specialization" "NativePrunedLayouts.main/0" { independent = true; cargoVendor = bigintVendor; };
+        actor-original = applicationTargetWith "actor" ./tests/m7 "actors" "NativePrunedActor.main/0" { independent = true; inherit actorVendor; relativeSource = true; };
+        actor-expanded = applicationTargetWith "actor" pruningFixtures "actors" "NativePrunedActor.main/0" { independent = true; inherit actorVendor; relativeSource = true; };
+      };
       m7Pruning = pkgs.runCommand "exnative-m7-pruning-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m7/check.sh} ${cliHelpersFor "pruning"}/cli-helpers.sh ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
-          # Both compilations use the same logical source name for the byte comparison.
-          original = applicationWith comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" { relativeSource = true; };
-          expanded = applicationWith pruningFixtures "collectable" "NativeCustomCollection.filtering/0" { relativeSource = true; };
-          specialization = applicationFor ./tests/m7 "specialization" "NativePrunedLayouts.main/0" bigintVendor;
-          actor-original = applicationTargetWith "actor" ./tests/m7 "actors" "NativePrunedActor.main/0" { inherit actorVendor; relativeSource = true; };
-          actor-expanded = applicationTargetWith "actor" pruningFixtures "actors" "NativePrunedActor.main/0" { inherit actorVendor; relativeSource = true; };
-        }}
+        bash ${./tests/m7/check.sh} ${cliHelpersFor "pruning"}/cli-helpers.sh ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" pruningApplications}
         touch "$out"
       '';
       actorVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./tests/m8/Cargo.lock; };
