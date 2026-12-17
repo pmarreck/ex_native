@@ -1,6 +1,9 @@
 //! Trace the configuration cells that can supply the value of a module
 //! receiver. A variable version belongs to its current call and clause.
 //! Neither an equal atom nor an unrelated read creates a dependency.
+mod flow;
+mod paths;
+
 use super::super::{Analyzer, ExprKind, FunctionId, TypedExpr};
 use crate::diagnostic::Diagnostic;
 use std::collections::BTreeSet;
@@ -74,6 +77,12 @@ impl Analyzer<'_> {
         expr: &TypedExpr,
         candidates: &[(String, FunctionId)],
     ) -> Result<(), Diagnostic> {
+        // Startup can replace the initial setting. Defer validation until
+        // the whole-program pass sees the selected runtime configuration.
+        #[cfg(feature = "independent")]
+        if self.project.runtime_loader.is_some() {
+            return Ok(());
+        }
         let mut cells = BTreeSet::new();
         self.module_cells(expr, &mut cells);
         for cell in cells {
@@ -88,7 +97,11 @@ impl Analyzer<'_> {
             else {
                 continue;
             };
-            entry.module_receiver = true;
+            entry
+                .module_receivers
+                .entry(Vec::new())
+                .or_default()
+                .insert(atom.clone());
             // A compiled module may lack this particular export. Keep
             // ordinary UndefinedFunctionError semantics in that case.
             if candidates.iter().any(|(name, _)| name == atom)
@@ -99,12 +112,45 @@ impl Analyzer<'_> {
             {
                 continue;
             }
-            let name = atom
-                .strip_prefix("Elixir.")
-                .map_or_else(|| format!(":{atom}"), str::to_owned);
-            let message = format!(
-                r"configuration names module {name}
-(config :{app}, :{key}), which is not compiled into this executable
+            let message = missing_module(app, key, &[], atom);
+            return Err(self.reject("EXN-CONFIG-MODULE", message, &expr.span));
+        }
+        Ok(())
+    }
+}
+
+fn setting(app: &str, key: &str, keys: &[String]) -> String {
+    let mut label = format!("config :{app}, :{key}");
+    if !keys.is_empty() {
+        label.push_str(&format!(", key path [:{}]", keys.join(", :")));
+    }
+    label
+}
+
+fn unbounded(app: &str, key: &str, keys: &[String]) -> String {
+    let label = setting(app, key, keys);
+    format!(
+        r"config/runtime.exs computes a module for
+({label}) whose possible names are unknown at build time
+
+  A module chosen at run time must come from a set compiled into the
+  executable. ExNative cannot load additional modules after startup.
+
+  Limit the choice to modules compiled into the executable and name
+  them in build-time configuration.
+
+  See docs/decisions/0011-closed-world-modules.md."
+    )
+}
+
+fn missing_module(app: &str, key: &str, keys: &[String], atom: &str) -> String {
+    let label = setting(app, key, keys);
+    let name = atom
+        .strip_prefix("Elixir.")
+        .map_or_else(|| format!(":{atom}"), str::to_owned);
+    format!(
+        r"configuration names module {name}
+({label}), which is not compiled into this executable
 
   ExNative compiles a closed world: every module a program can call is built
   into the executable when you compile it. A native executable has no code
@@ -119,9 +165,5 @@ impl Analyzer<'_> {
     executable, and name them in build-time configuration.
 
   See docs/decisions/0011-closed-world-modules.md."
-            );
-            return Err(self.reject("EXN-CONFIG-MODULE", message, &expr.span));
-        }
-        Ok(())
-    }
+    )
 }

@@ -261,6 +261,18 @@ fn form(name: &str, meta: &Term, args: &[Term], scope: &mut Scope, out: &mut Vec
             aliased(&pair[0], Role::Name, None, scope, out);
             walk(&pair[1], scope, out);
         }
+        // A conditional selects a value at the current configuration
+        // path. Its condition and branch labels are not configuration keys.
+        ("if" | "unless", [condition, branches]) if scope.config.is_some() => {
+            let mut test = scope.clone();
+            test.config = None;
+            walk(condition, &mut test, out);
+            for label in ["do", "else"] {
+                if let Some(value) = keyword(branches, label) {
+                    walk(value, &mut scope.clone(), out);
+                }
+            }
+        }
         ("config", [Term::Atom(app), rest @ ..]) if scope.config_file && scope.config.is_none() => {
             config(app, rest, scope, out)
         }

@@ -14,6 +14,11 @@ defmodule NativeStaticApplyContract do
       "Elixir.NativeStaticApplyContract",
       "Elixir.Enum",
       "erlang",
+      "maps",
+      "lists",
+      "exnative_bif",
+      "native_missing_atom",
+      "Elixir.erlang",
       "Elixir.NoSuchNativeApplyModule",
       "Elixir.ExNative.Frontend.Stdlib",
       "Elixir.ExNative.Std.Integer"

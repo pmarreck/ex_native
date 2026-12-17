@@ -1,6 +1,75 @@
 //! Native adapters can call helper functions written in Elixir. Compile
-//! the helper sources with the same Rust expander as the application.
-use super::{Compilation, lower};
+//! the selected sources and their dependencies once per program.
+use super::{Compilation, References, lower};
+use crate::analysis::{Adapter, FunctionId, ListOperation};
+
+macro_rules! sources {
+    ($($kind:ident => $stem:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        pub(super) enum Helper { $($kind),+ }
+        impl Helper {
+            fn source(self) -> (&'static str, &'static str) {
+                match self {
+                    $(Self::$kind => (
+                        concat!("frontend/native_helpers/", $stem, ".ex"),
+                        include_str!(concat!("../../../../frontend/native_helpers/", $stem, ".ex")),
+                    )),+
+                }
+            }
+        }
+    };
+}
+
+sources! {
+    BinaryDevice => "binary_device",
+    Output => "standard_output",
+    Input => "standard_input",
+    BadArity => "bad_arity_error",
+    Calendar => "datetime",
+    Date => "date",
+    Time => "time",
+    Naive => "naive_datetime",
+    Iso => "calendar_iso_days",
+    IsoShift => "calendar_iso_shift",
+    IsoText => "calendar_iso_text",
+    IsoIodata => "calendar_iso_iodata",
+    Unix => "calendar_unix",
+    Strftime => "calendar_strftime",
+    Duration => "calendar_duration",
+    Range => "calendar_date_range",
+    Zoned => "calendar_zoned_construction",
+    File => "file",
+    FileError => "file_error",
+    Chardata => "io_chardata",
+    FileWrite => "file_write",
+    ErlangBinary => "erlang_binary",
+    StringUnicode => "string_unicode",
+    SystemTime => "system_time",
+    OptionArgv => "option_parser_argv",
+    OptionErrors => "option_parser_errors",
+    OptionSimilarity => "option_parser_similarity",
+    OptionProtocol => "option_parser_protocol_error",
+    Unicode => "unicode_error",
+    Consumers => "enum_consumers",
+    Finite => "enum_finite",
+    Ordering => "enum_ordering",
+    Extrema => "enum_extrema",
+    Indexing => "enum_indexing",
+    Random => "enum_random",
+    Slide => "enum_slide",
+    Take => "enum_take",
+    StreamTake => "stream_take",
+    Sources => "stream_sources",
+    Timers => "stream_cycle_timers",
+    Transform => "stream_transform",
+    Chunks => "stream_chunks",
+    ZipPair => "stream_zip_pair",
+    ZipGroup => "stream_zip_group",
+    Access => "access",
+    Paths => "kernel_paths",
+    MapSet => "map_set",
+    Into => "collection_into",
+}
 
 pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
     matches!(
@@ -11,48 +80,149 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
     )
 }
 
-pub(super) fn link(out: &mut Compilation, actor: bool) -> Result<(), String> {
-    let mut helpers = Vec::new();
-    if actor {
-        helpers.extend([
-            (
-                "binary_device",
-                include_str!("../../../../frontend/native_helpers/binary_device.ex"),
-            ),
-            (
-                "standard_output",
-                include_str!("../../../../frontend/native_helpers/standard_output.ex"),
-            ),
-            (
-                "standard_input",
-                include_str!("../../../../frontend/native_helpers/standard_input.ex"),
-            ),
-        ]);
-    }
-    if out.references.iter().any(|file| file.exception_message)
-        && !out
-            .references
-            .iter()
-            .any(|file| file.definitions.contains("Elixir.BadArityError"))
-    {
-        helpers.push((
-            "bad_arity_error",
-            include_str!("../../../../frontend/native_helpers/bad_arity_error.ex"),
-        ));
-    }
-    if out.references.iter().any(|file| file.unicode_conversion) {
-        helpers.push((
-            "unicode_error",
-            include_str!("../../../../frontend/native_helpers/unicode_error.ex"),
-        ));
-    }
-    for (name, text) in helpers {
-        let file = format!("frontend/native_helpers/{name}.ex");
-        let mut helper = lower(&file, text, None)?;
-        for f in &mut helper.functions {
-            f.native_helper = true;
+// Query the same adapter registry as the analyzer. A helper can in turn
+// call a public API or another helper directly.
+pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: usize) {
+    use Helper::*;
+    match (module, name) {
+        ("Elixir.ExNative.Native.FileWrite", _) => {
+            refs.helpers.insert(FileWrite);
+            return;
         }
-        out.functions.extend(helper.functions);
+        ("Elixir.File.Error", "message") | ("file", "format_error") => {
+            refs.helpers.insert(FileError);
+            return;
+        }
+        ("Elixir.OptionParser", "to_argv") => {
+            refs.helpers.insert(OptionProtocol);
+            return;
+        }
+        ("Elixir.ExNative.Native.OptionParserErrors", _) => {
+            refs.helpers.insert(OptionErrors);
+            return;
+        }
+        ("Elixir.ExNative.Native.OptionParserArgv", _) => {
+            refs.helpers.insert(OptionArgv);
+            return;
+        }
+        ("Elixir.ExNative.Native.OptionParserSimilarity", _) => {
+            refs.helpers.insert(OptionSimilarity);
+            return;
+        }
+        _ => {}
     }
-    Ok(())
+    if module == "Elixir.ExNative.Native.EnumConsumers" {
+        refs.helpers.insert(Consumers);
+        return;
+    }
+    let id = FunctionId::new(super::module_name(module), name, arity);
+    let Some(adapter) = id.adapter() else { return };
+    let selected = match adapter {
+        Adapter::IoChardataToString => Chardata,
+        Adapter::FileErrorFunction(_)
+        | Adapter::ListDirectory { public: true, .. }
+        | Adapter::ReadFile { public: true, .. } => {
+            refs.helpers.insert(FileError);
+            File
+        }
+        Adapter::WriteFile(_) => FileWrite,
+        Adapter::BinaryFunction(_) => ErlangBinary,
+        Adapter::StringUnicodeFunction(_) => StringUnicode,
+        Adapter::SystemTime(_) => SystemTime,
+        Adapter::CalendarUnixFunction(_) => Unix,
+        Adapter::EnumFromSource(_) | Adapter::ListSequence(ListOperation::Count) => Consumers,
+        Adapter::ListSequence(ListOperation::Take) => Take,
+        Adapter::ListSequence(ListOperation::Sort) => Ordering,
+        Adapter::ListSequence(ListOperation::ToList) => Finite,
+        Adapter::EnumFinite("Enum.random/1" | "Enum.take_random/2") => Random,
+        Adapter::EnumFinite(_) => Finite,
+        Adapter::EnumOrdering(_) => Ordering,
+        Adapter::EnumIndexing("Enum.slide/3") => Slide,
+        Adapter::EnumIndexing(_) => Indexing,
+        Adapter::EnumExtrema(_) => Extrema,
+        Adapter::AccessFunction(_) | Adapter::AccessGet { .. } => Access,
+        Adapter::KernelPathFunction(_) => Paths,
+        Adapter::MapSetFromSource(_) => MapSet,
+        Adapter::CollectionInto(_) => {
+            refs.helpers.insert(MapSet);
+            Into
+        }
+        Adapter::StreamTake => StreamTake,
+        Adapter::StreamComposition(_) => Transform,
+        Adapter::StreamFromSource(_) => Sources,
+        Adapter::StreamCycleTimers(_) => Timers,
+        Adapter::CollectionChunk(_) => Chunks,
+        Adapter::CollectionZip("Enum.zip/1" | "Stream.zip/1") => return,
+        Adapter::CollectionZip("Enum.zip_with/2" | "Enum.zip_reduce/3" | "Stream.zip_with/2") => {
+            ZipGroup
+        }
+        Adapter::CollectionZip(_) => ZipPair,
+        _ => return,
+    };
+    refs.helpers.insert(selected);
+}
+
+impl Helper {
+    pub(super) fn compile(self) -> Result<Compilation, String> {
+        let (file, text) = self.source();
+        let mut helper = lower(file, text, None)?;
+        for function in &mut helper.functions {
+            function.native_helper = true;
+        }
+        Ok(helper)
+    }
+}
+
+/// Keep the runtime implementation modules and replace the names of the
+/// public modules supplied by helper sources before lowering their bodies.
+pub(super) fn public_name(module: &str) -> Option<&str> {
+    Some(match module {
+        name if name.starts_with("Elixir.ExNative.Native.") => name,
+        "Elixir.ExNative.Std.Protocol.UndefinedError" => "Elixir.Protocol.UndefinedError",
+        "Elixir.ExNative.Std.Calendar" => "Elixir.Calendar",
+        "Elixir.ExNative.Std.Calendar.ISO" => "Elixir.Calendar.ISO",
+        "Elixir.ExNative.Std.Calendar.UTCOnlyTimeZoneDatabase" => {
+            "Elixir.Calendar.UTCOnlyTimeZoneDatabase"
+        }
+        "Elixir.ExNative.Std.Date" => "Elixir.Date",
+        "Elixir.ExNative.Std.Time" => "Elixir.Time",
+        "Elixir.ExNative.Std.NaiveDateTime" => "Elixir.NaiveDateTime",
+        "Elixir.ExNative.Std.DateTime" => "Elixir.DateTime",
+        "Elixir.ExNative.Std.Duration" => "Elixir.Duration",
+        "Elixir.ExNative.Std.Enumerable.Date.Range" => "Elixir.Enumerable.Date.Range",
+        "Elixir.ExNative.Std.Inspect.Date.Range" => "Elixir.Inspect.Date.Range",
+        "Elixir.ExNative.Std.BadArityError" => "Elixir.BadArityError",
+        "Elixir.ExNative.Std.UnicodeConversionError" => "Elixir.UnicodeConversionError",
+        "Elixir.ExNative.Std.Enum.OutOfBoundsError" => "Elixir.Enum.OutOfBoundsError",
+        "Elixir.ExNative.Std.File.Error" => "Elixir.File.Error",
+        _ => return None,
+    })
+}
+
+pub(super) fn provider(module: &str) -> Option<Helper> {
+    use Helper::*;
+    Some(match module {
+        "Elixir.Calendar"
+        | "Elixir.DateTime"
+        | "Elixir.Calendar.UTCOnlyTimeZoneDatabase"
+        | "Elixir.ExNative.Native.CalendarConversion" => Calendar,
+        "Elixir.Date" | "Elixir.ExNative.Native.CalendarDateInspect" => Date,
+        "Elixir.Time" => Time,
+        "Elixir.NaiveDateTime" | "Elixir.ExNative.Native.CalendarNaiveInspect" => Naive,
+        "Elixir.Calendar.ISO" | "Elixir.ExNative.Native.CalendarISOFormat" => Iso,
+        "Elixir.ExNative.Native.CalendarISOText" => IsoText,
+        "Elixir.ExNative.Native.CalendarISOShift" => IsoShift,
+        "Elixir.ExNative.Native.CalendarISOIodata" => IsoIodata,
+        "Elixir.ExNative.Native.CalendarUnix" => Unix,
+        "Elixir.ExNative.Native.CalendarStrftime"
+        | "Elixir.ExNative.Native.CalendarStrftimeOptions" => Strftime,
+        "Elixir.Duration"
+        | "Elixir.ExNative.Native.CalendarDuration"
+        | "Elixir.ExNative.Native.CalendarDurationInput" => Duration,
+        "Elixir.ExNative.Native.CalendarDateRange"
+        | "Elixir.Enumerable.Date.Range"
+        | "Elixir.Inspect.Date.Range" => Range,
+        "Elixir.ExNative.Native.CalendarZonedConstruction" => Zoned,
+        _ => return None,
+    })
 }

@@ -252,6 +252,13 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
             (status, error.source_excerpt(&options.source, json))
         })?;
+    program
+        .verify_configuration_receivers(
+            &definitions,
+            #[cfg(feature = "independent")]
+            &references,
+        )
+        .map_err(|error| (1, error.source_excerpt(&options.source, json)))?;
     // Warnings about the program's own source, after the frontend's; captured
     // library code is compiled without them, as Elixir's precompiled library is.
     let mut warnings = frontend_warnings;

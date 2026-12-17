@@ -410,7 +410,7 @@ impl Analyzer<'_> {
         let layout = self.env_layouts.get(&key).copied().unwrap_or(Type::ATOM);
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
-            module_receiver: false,
+            module_receivers: Default::default(),
             name: key.clone(),
             layout,
             initial: None,

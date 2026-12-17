@@ -1,5 +1,6 @@
 //! Load a local project without starting Mix or reading its build products.
 mod manifest;
+pub(super) mod runtime;
 
 use super::{
     Compilation, Diagnostic, Expansion, Lowering, References, Span, Term, expression, parse,
@@ -65,6 +66,7 @@ struct Graph {
     active: BTreeSet<PathBuf>,
     units: Vec<Unit>,
     specs: Vec<ApplicationSpec>,
+    defaults: Vec<ApplicationEnv>,
     warnings: Vec<Diagnostic>,
 }
 
@@ -130,6 +132,33 @@ impl Graph {
                 forms,
             });
         }
+        let span = Span {
+            file: utf8(&root.join("mix.exs"))?.to_owned(),
+            line: 1,
+            column: 1,
+            end_line: None,
+            end_column: None,
+        };
+        let mut defaults = BTreeMap::new();
+        for (key, value) in manifest.defaults {
+            let expr = expression(
+                &value,
+                format!("application_defaults.{app}.{key}"),
+                &span,
+                &mut Lowering::default(),
+            )?;
+            self.defaults.push(ApplicationEnv {
+                app: app.clone(),
+                key: key.clone(),
+                value: expression(
+                    &value,
+                    format!("application_env.{app}.{key}"),
+                    &span,
+                    &mut Lowering::default(),
+                )?,
+            });
+            defaults.insert(key, expr);
+        }
         self.specs.push(ApplicationSpec {
             app: app.clone(),
             dependencies,
@@ -137,7 +166,7 @@ impl Graph {
             start: None,
             modules: vec![],
             metadata: BTreeMap::new(),
-            defaults: BTreeMap::new(),
+            defaults,
             persisted: BTreeMap::new(),
         });
         self.active.remove(&root);
@@ -149,15 +178,9 @@ fn configuration(
     root: &Path,
     lib: &exnative_expander::library::Library,
     out: &mut Compilation,
+    specs: &mut [ApplicationSpec],
 ) -> Result<Settings, String> {
     let config = root.join("config");
-    if config
-        .join("runtime.exs")
-        .try_exists()
-        .map_err(|e| e.to_string())?
-    {
-        return Err("unsupported config/runtime.exs".into());
-    }
     let source = config.join("config.exs");
     if !source.try_exists().map_err(|e| e.to_string())? {
         return Ok(Settings::default());
@@ -186,6 +209,17 @@ fn configuration(
             &span,
             &mut Lowering::default(),
         )?;
+        if let Some(spec) = specs.iter_mut().find(|spec| spec.app == app) {
+            spec.persisted.insert(
+                key.clone(),
+                expression(
+                    &term,
+                    format!("persistent_application_env.{app}.{key}"),
+                    &span,
+                    &mut Lowering::default(),
+                )?,
+            );
+        }
         out.project
             .application_env
             .push(ApplicationEnv { app, key, value });
@@ -196,15 +230,29 @@ fn configuration(
 pub(super) fn compile(
     path: &Path,
     lib: &exnative_expander::library::Library,
+    mut exports: super::exports::Exports,
 ) -> Result<Compilation, String> {
     let source_path = utf8(path)?;
     let mut graph = Graph::default();
     let root = graph.load(path, None)?;
     let mut out = Compilation {
-        warnings: graph.warnings,
+        warnings: std::mem::take(&mut graph.warnings),
         ..Default::default()
     };
-    let settings = configuration(&graph.paths[&root], lib, &mut out)?;
+    let settings = configuration(&graph.paths[&root], lib, &mut out, &mut graph.specs)?;
+    // Loading configuration persists those keys across reloads and
+    // replaces any .app default under the same application and key.
+    for default in graph.defaults.drain(..) {
+        if !out
+            .project
+            .application_env
+            .iter()
+            .any(|e| e.app == default.app && e.key == default.key)
+        {
+            out.project.application_env.push(default);
+        }
+    }
+    runtime::prepare(&mut graph, &root, &mut out)?;
     let loader = Loader(Rc::new(|_| None));
     let sources: Vec<_> = graph.units.iter().map(Unit::source).collect();
     let project = Project::prepare(lib, &sources, loader.clone(), settings)
@@ -227,6 +275,7 @@ pub(super) fn compile(
                 .find(|s| s.app == unit.app)
                 .ok_or("missing application")?;
             for module in definitions {
+                exports.record(module);
                 if !modules.insert(module.name.clone()) {
                     return Err(format!("duplicate project module {}", module.name));
                 }
@@ -244,6 +293,7 @@ pub(super) fn compile(
     for (unit, result) in graph.units.iter().zip(expanded) {
         flow.enter(out.references.len(), &unit.forms);
         let mut refs = Lowering {
+            exports: exports.clone(),
             declared: declared.clone(),
             source_reducers: modules.iter().any(|m| super::enumerable::implementation(m)),
             ..Default::default()
@@ -256,6 +306,7 @@ pub(super) fn compile(
                 f.entry_source = Some(source_path.to_owned());
             }
         }
+        out.project.static_atoms.extend(file.project.static_atoms);
         out.functions.extend(file.functions);
         out.warnings.extend(file.warnings);
         out.references.extend(file.references);
@@ -264,4 +315,57 @@ pub(super) fn compile(
     out.project.applications = graph.paths.into_keys().collect();
     out.project.application_specs = graph.specs;
     Ok(out)
+}
+
+/// Runtime defaults for an independent program. The VM frontend initializes
+/// the same keys in Stdlib.bootstrap_application_env/0. Persisted project
+/// configuration always wins, and the runtime script runs afterwards.
+pub(super) fn bootstrap(out: &mut Compilation, file: &str) -> Result<(), String> {
+    const DEFAULTS: &str = r#"
+      import Config
+      config :elixir,
+        ansi_enabled: false,
+        ansi_syntax_colors: [
+          atom: :cyan, binary: :default_color, boolean: :magenta,
+          charlist: :yellow, list: :default_color, map: :default_color,
+          nil: :magenta, number: :yellow, string: :green, tuple: :default_color,
+          variable: :light_cyan, call: :default_color, operator: :default_color
+        ],
+        check_endianness: true,
+        dbg_callback: {Macro, :dbg, []},
+        time_zone_database: Calendar.UTCOnlyTimeZoneDatabase
+    "#;
+    let settings = Settings::read(DEFAULTS, "prod", &Default::default())
+        .and_then(|settings| settings.entries())
+        .map_err(|error| stopped("application defaults", error))?;
+    let span = Span {
+        file: file.into(),
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    let project = &mut out.project;
+    for (app, key, term) in settings {
+        if !project.applications.contains(&app) {
+            project.applications.push(app.clone());
+        }
+        if project
+            .application_env
+            .iter()
+            .any(|entry| entry.app == app && entry.key == key)
+        {
+            continue;
+        }
+        let value = expression(
+            &term,
+            format!("application_env.{app}.{key}"),
+            &span,
+            &mut Lowering::default(),
+        )?;
+        project
+            .application_env
+            .push(ApplicationEnv { app, key, value });
+    }
+    Ok(())
 }

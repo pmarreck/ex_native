@@ -120,7 +120,7 @@ impl EnvOp {
 
 pub struct EnvCell {
     /// An application configuration value used as the module in apply/3.
-    pub module_receiver: bool,
+    pub module_receivers: BTreeMap<Vec<String>, BTreeSet<String>>,
     pub name: EnvKey,
     /// Storage layout: the configured value and every stored value.
     pub layout: Type,
@@ -486,7 +486,7 @@ impl Analyzer<'_> {
             .unwrap_or(Type::ATOM);
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
-            module_receiver: false,
+            module_receivers: Default::default(),
             name: env_key.clone(),
             layout,
             initial,

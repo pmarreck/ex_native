@@ -9,7 +9,7 @@ attempted until the language and OTP behavior below it are verified.
 
 ## Why it matters beyond independence
 
-The current frontend runs Elixir's compiler and receives definitions after
+The original frontend runs Elixir's compiler and receives definitions after
 Elixir has expanded them. By then an alias such as `Logger.Formatter` has
 become a plain atom, so the analysis no longer knows that the source wrote it
 as a module name. Our parser keeps that information, and later stages can use
@@ -599,9 +599,12 @@ both versions of the independent compiler and checks its runtime closure.
 
 ### Application builds using direct expansion
 
-The regular Nix builds of the hello, puts, calls, defaults and sigil
-examples and the actor PID example use the independent compiler.
-Their existing checks compare output with pinned Elixir separately.
+The regular Nix builds use the independent compiler for the six basic
+programs, values and arithmetic, patterns, tail calls, binary and Unicode
+operations, comprehensions, pruning, actors, local processes, supervision
+and ETF workers. The checks run pinned Elixir separately to compare
+results. The fixture families and individual application roots in
+`flake.nix` specify the programs covered by this test.
 The compiler dependency check includes the application derivations so
 that adding a VM to their build inputs fails even if the resulting
 executable is self-contained.
@@ -616,10 +619,22 @@ frontend outside the independent package.
 
 ### Expanding the standalone compiler
 
-The independent check now runs 22 executables, three of them actors.
-The expansion comparison covers 910 modules from 553 standalone
-programs, the standard library and 20 projects. It also checks 157
-expected rejections. The two checks measure different stages.
+The independent check compiles and runs the programs in
+`tests/m0/independent.sh`, `tests/m0/independent-projects.sh`, and
+`tests/m0/independent-enumerable.sh`. To build one group while iterating,
+use one of the following commands on Linux AMD64. The full check requires
+all three and compares the standalone and cross-project outputs.
+
+```sh
+nix build .#legacyPackages.x86_64-linux.independentStandalone
+nix build .#legacyPackages.x86_64-linux.independentProjects
+nix build .#legacyPackages.x86_64-linux.independentEnumerable
+```
+
+The separate expansion comparison covers 913 modules from 555 standalone
+programs, the standard library and 20 project inputs. It also checks 157
+expected rejections. A matching expansion alone does not establish that
+a program compiles to a working executable.
 
 The Rust compiler expands its bundled standard-library sources and
 makes their functions available to macros. In the SDK greeting example,
@@ -645,8 +660,15 @@ For a project, the compiler reads the literal definition of `project/0`,
 follows local path dependencies and parses the selected source directories
 in deterministic order. Project preparation resolves forward references
 before lowering. A dependency's `main/0` cannot take the root application's
-entry. A project with a computed manifest or a runtime configuration
-script stops with a diagnostic.
+entry. A computed manifest stops with a diagnostic.
+
+For `config/runtime.exs` the compiler builds a native initializer. It
+evaluates configuration values in source order before writing settings.
+The check runs a single binary twice with different environments. Its
+greeting and port must follow the launch environment. Its choice of
+development and host settings must follow the build environment. A
+nonliteral application name must stop compilation. General runtime
+control flow and computed configuration keys remain outside this subset.
 
 The independent check rebuilds `tests/project/simple` for two environments,
 edits the transitive dependency and moves the root source directory. Its
@@ -655,3 +677,34 @@ four runs print 41, 49, 61 and 61, the outputs checked separately by
 definitions from `independent-receivers.ex` across all three applications.
 The compiler resolves the two receiver arguments in the root application
 and preserves the identical atom passed as ordinary data.
+
+### Linking and atoms
+
+The independent compiler expands the application's sources before
+selecting runtime definitions. A project declaration shadows the library
+module, including when the project declaration exports nothing. An
+adapter may need a helper written in Elixir. A helper may itself call
+the library or request another adapter. The linker follows both kinds of
+requests until no work remains, compiling each selected helper once.
+The application alias report excludes the private implementation calls.
+
+Two different questions come up when lowering atoms.
+
+* Could this name resolve to a module? Source definitions and library
+  declarations answer that question for undefined-function diagnostics.
+  A literal atom or an unconfirmed alias occurrence does not declare a
+  module. The direct compiler does not enumerate an installed VM's code
+  path. In particular, names supplied only by an external OTP installation
+  may still produce different missing-function diagnostics.
+* Does the atom already exist? Definition names and literal atoms in
+  patterns and bodies count even if the function is never called.
+  Collect these before pruning. Do not intern the contents of strings
+  or the spelling of local variables.
+
+The distinction is observable. In the `stdlibNative` check,
+`ListAtomStaticSeeds.main/0` looks up a module name, an unused export,
+an atom in that export's body, a pattern atom and an atom in a nested
+pair. The same source also checks creating an atom at runtime and
+looking it up from another actor. The reference and native executables
+run separately. An `exn check` success alone does not exercise these
+lookups.

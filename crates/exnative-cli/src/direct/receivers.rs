@@ -24,7 +24,7 @@ struct Argument {
     index: usize,
 }
 
-fn position(meta: &Term) -> Option<Position> {
+pub(super) fn position(meta: &Term) -> Option<Position> {
     Some((
         number(get(meta, "line")?)? as usize,
         number(get(meta, "column")?)? as usize,

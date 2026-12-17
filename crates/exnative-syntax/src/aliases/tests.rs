@@ -294,3 +294,21 @@ Selected
         ]
     );
 }
+
+#[test]
+fn conditional_settings_keep_their_path_only_on_results() {
+    let settings = "config :app, handler: if(Flag, do: Left, else: Right)";
+    let found: Vec<_> = roles(settings, true)
+        .into_iter()
+        .map(|(_, _, role, name)| (role, name))
+        .collect();
+    let handler = Role::Config(vec!["app".to_owned(), "handler".to_owned()]);
+    assert_eq!(
+        found,
+        vec![
+            (Role::Value, "Elixir.Flag".into()),
+            (handler.clone(), "Elixir.Left".into()),
+            (handler, "Elixir.Right".into()),
+        ]
+    );
+}

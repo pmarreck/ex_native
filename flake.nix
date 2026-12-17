@@ -296,6 +296,20 @@
         ] ++ (if independent then [
           ./frontend/kernel_conditionals.exs
           ./frontend/native_helpers/bad_arity_error.ex
+          ./frontend/native_helpers/access.ex ./frontend/native_helpers/kernel_paths.ex
+          ./frontend/native_helpers/map_set.ex ./frontend/native_helpers/collection_into.ex
+          (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" &&
+            pkgs.lib.any (prefix: pkgs.lib.hasPrefix prefix file.name) [ "enum_" "stream_" ])
+            ./frontend/native_helpers)
+          ./frontend/native_helpers/datetime.ex
+          ./frontend/native_helpers/date.ex ./frontend/native_helpers/time.ex ./frontend/native_helpers/naive_datetime.ex
+          (pkgs.lib.fileset.fileFilter (file: pkgs.lib.hasPrefix "calendar_" file.name && file.hasExt "ex") ./frontend/native_helpers)
+          ./frontend/native_helpers/file.ex ./frontend/native_helpers/file_error.ex
+          ./frontend/native_helpers/io_chardata.ex
+          ./frontend/native_helpers/file_write.ex ./frontend/native_helpers/erlang_binary.ex
+          ./frontend/native_helpers/string_unicode.ex ./frontend/native_helpers/system_time.ex
+          ./frontend/native_helpers/option_parser_argv.ex ./frontend/native_helpers/option_parser_errors.ex
+          ./frontend/native_helpers/option_parser_similarity.ex ./frontend/native_helpers/option_parser_protocol_error.ex
           ./frontend/native_helpers/binary_device.ex ./frontend/native_helpers/standard_input.ex
           ./frontend/native_helpers/standard_output.ex ./frontend/native_helpers/unicode_error.ex
         ] else []));
@@ -571,7 +585,7 @@
       independentFixtures = pkgs.lib.fileset.toSource {
         root = ./tests;
         fileset = pkgs.lib.fileset.unions [
-          ./tests/m0
+          (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") ./tests/m0)
           ./tests/m1/cross-target.ex
           ./tests/m1/fixtures
           ./tests/m1/macos-sdk-runtime.ex
@@ -588,31 +602,113 @@
           ./tests/m3/lists.ex
           ./tests/m3/nil-arithmetic.ex
           ./tests/m3/with.ex
+          ./tests/m3/float-multiply-blame.ex
           ./tests/m5/bit-bindings.ex
           ./tests/m5/chardata.ex
           ./tests/m5/regex.ex
-          ./tests/m6/enumerable-branches.ex
-          ./tests/m6/enumerable-mixed-cleanup.ex
-          ./tests/m6/enumerable-result.ex
-          ./tests/m6/enumerable-take.ex
-          ./tests/m6/enumerable-transform.ex
           ./tests/m6/filters.ex
-          ./tests/m6/mixed-enumerable.ex
-          ./tests/m6/nested-cleanup.ex
-          ./tests/m6/protocol-delegate.ex
-          ./tests/m6/scoped-enumerable.ex
-          ./tests/m6/source-enumerable-range-shadow.ex
-          ./tests/m6/source-enumerable-reduce.ex
           ./tests/m8/pid.ex
           ./tests/m8/selective.ex
           ./tests/m8/wait.ex
           ./tests/m9/tuple-size.ex
           ./tests/m10/strategies.ex
-          ./tests/project/simple
         ];
       };
       # Register a whole fixture family once. Its source root selects
       # the Rust compiler and its applications become closure test roots.
+      independentPrerequisites = let
+        withOptions = mode: fixture: entry: options:
+          applicationTargetWith mode ./tests/stdlib/prerequisites fixture entry
+            (options // { independent = true; });
+        native = fixture: entry: cargoVendor:
+          withOptions "native" fixture entry { inherit cargoVendor; };
+      in {
+        pureActorExceptionApp = withOptions "actor" "pure_actor_exception"
+          "NativePureActorExceptionContract.main/0" { actorVendor = actorBigintVendor; };
+        functionMfaApp = native "function_mfa"
+          "NativeFunMfaContract.main/0" null;
+        erlangAtomErrorApp = native "erlang_atom_error"
+          "NativeErlangAtomErrorContract.main/0" bigintVendor;
+        erlangAtomErrorActor = withOptions "actor" "erlang_atom_error"
+          "NativeErlangAtomErrorContract.actor/0" { actorVendor = actorBigintVendor; };
+        erlangMatchErrorApp = native "erlang_match_error"
+          "NativeErlangMatchErrorContract.main/0" bigintVendor;
+        erlangMatchErrorActor = withOptions "actor" "erlang_match_error"
+          "NativeErlangMatchErrorContract.actor/0" { actorVendor = actorBigintVendor; };
+        processDictionarySnapshotApp = withOptions "native" "process_dictionary_snapshot"
+          "NativeProcessDictionarySnapshotContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        processDictionarySnapshotActor = withOptions "actor" "process_dictionary_snapshot"
+          "NativeProcessDictionarySnapshotContract.actor/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
+        calendarUnixApp = native "calendar_unix"
+          "NativeCalendarUnixContract.main/0" bigintVendor;
+        systemTimeNormalizationApp = native "system_time_normalization"
+          "NativeSystemTimeNormalizationContract.main/0" bigintVendor;
+        calendarConfigurationApp = native "calendar_configuration"
+          "NativeCalendarConfigurationContract.main/0" null;
+        configuredDateTimeApp = native "datetime_configured_provider"
+          "NativeConfiguredDateTimeContract.main/0" bigintVendor;
+        calendarISODaysApp = native "calendar_iso_days"
+          "NativeCalendarISODaysContract.main/0" bigintVendor;
+        dateTimeUnixApp = native "datetime_unix"
+          "NativeDateTimeUnixContract.main/0" bigintVendor;
+        dateTimeShiftZoneApp = native "datetime_shift_zone"
+          "NativeDateTimeShiftZoneContract.main/0" bigintVendor;
+        dateGregorianOperationsApp = native "date_gregorian_operations"
+          "NativeDateGregorianContract.main/0" bigintVendor;
+        calendarISOTextApp = native "calendar_iso_text"
+          "NativeCalendarISOTextContract.main/0" bigintVendor;
+        dateTimeISOTextApp = native "datetime_iso_text"
+          "NativeDateTimeISOTextContract.main/0" bigintVendor;
+        dateTimeISOOutputApp = native "datetime_iso_output"
+          "NativeDateTimeISOOutputContract.main/0" bigintVendor;
+        calendarISOIodataApp = native "calendar_iso_iodata"
+          "NativeCalendarISOIodataContract.main/0" bigintVendor;
+        gregorianEpochApp = native "gregorian_epoch_conversions"
+          "NativeGregorianEpochContract.main/0" bigintVendor;
+        calendarErlangTuplesApp = native "calendar_erlang_tuples"
+          "NativeCalendarErlangTuplesContract.main/0" bigintVendor;
+        naiveErlangTuplesApp = native "naive_erlang_tuples"
+          "NativeNaiveErlangTuplesContract.main/0" bigintVendor;
+        calendarUTCProjectionsApp = native "calendar_utc_projections"
+          "NativeCalendarUTCProjectionsContract.main/0" bigintVendor;
+        calendarISOShiftsApp = native "calendar_iso_shifts"
+          "NativeCalendarISOShiftsContract.main/0" bigintVendor;
+        calendarDurationParsingApp = native "calendar_duration_parsing"
+          "NativeCalendarDurationParsingContract.main/0" bigintVendor;
+        calendarDatePartsApp = native "calendar_date_parts"
+          "NativeCalendarDatePartsContract.main/0" bigintVendor;
+        calendarDayBoundariesApp = native "calendar_day_boundaries"
+          "NativeCalendarDayBoundariesContract.main/0" bigintVendor;
+        naiveTimeComparisonApp = native "naive_time_comparison"
+          "NativeNaiveTimeComparisonContract.main/0" bigintVendor;
+        timeFractionOperationsApp = native "time_fraction_operations"
+          "NativeTimeFractionOperationsContract.main/0" bigintVendor;
+        dateTimeAddFormatApp = native "datetime_add_format"
+          "NativeDateTimeAddFormatContract.main/0" bigintVendor;
+        naiveTimeAddApp = native "naive_time_add"
+          "NativeNaiveTimeAddContract.main/0" bigintVendor;
+        calendarFixedUnitsApp = native "calendar_fixed_units"
+          "NativeCalendarFixedUnitsContract.main/0" bigintVendor;
+        dateTimeComparisonApp = native "datetime_comparison"
+          "NativeDateTimeComparisonContract.main/0" bigintVendor;
+        dateTimeNowApp = native "datetime_now"
+          "NativeDateTimeNowContract.main/0" bigintVendor;
+        dateTimeUtcNowApp = native "datetime_utc_now"
+          "NativeDateTimeUtcNowContract.main/0" bigintVendor;
+      };
+      inherit (independentPrerequisites)
+        calendarUnixApp systemTimeNormalizationApp calendarConfigurationApp
+        configuredDateTimeApp calendarISODaysApp dateTimeUnixApp
+        dateTimeShiftZoneApp dateGregorianOperationsApp calendarISOTextApp
+        dateTimeISOTextApp dateTimeISOOutputApp calendarISOIodataApp
+        gregorianEpochApp calendarErlangTuplesApp naiveErlangTuplesApp
+        calendarUTCProjectionsApp calendarISOShiftsApp calendarDurationParsingApp
+        calendarDatePartsApp calendarDayBoundariesApp naiveTimeComparisonApp
+        timeFractionOperationsApp dateTimeAddFormatApp naiveTimeAddApp
+        calendarFixedUnitsApp dateTimeComparisonApp dateTimeNowApp
+        dateTimeUtcNowApp
+        pureActorExceptionApp functionMfaApp erlangAtomErrorApp erlangAtomErrorActor
+        erlangMatchErrorApp erlangMatchErrorActor processDictionarySnapshotApp processDictionarySnapshotActor;
       independentFamilies = [
         { root = numericFixtures; programs = numericApplications; }
         { root = patternFixtures; programs = patternApplications // { inherit conditionLoop; }; }
@@ -620,8 +716,12 @@
         { root = bitFixtures; programs = bitApplications; }
         { root = comprehensionFixtures; programs = comprehensionApplications; }
         { root = ./tests/m9; programs = processApplications; }
+        { root = networkFixtures; programs = networkApplications; }
       ];
-      independentFrontend = pkgs.runCommand "exnative-independent-frontend" {
+      # Isolate independent source checks so a project test does not
+      # rebuild the standalone programs or exercise the VM oracle.
+      independentTest = name: script: arguments: result:
+        pkgs.runCommand "exnative-independent-${name}" {
         nativeBuildInputs = [ independentCompiler rust pkgs.jq ];
       } ''
         export CARGO_HOME="$TMPDIR/cargo"
@@ -632,6 +732,48 @@
         [source.vendored]
         directory = "${independentVendor}"
         VENDOR
+        export EXN_ELIXIR=/no/elixir EXN_FRONTEND=/no/frontend EXN_PARSER=/no/parser
+        for tool in erl elixir mix; do
+          if command -v "$tool"; then exit 1; fi
+        done
+        bash ${script} ${arguments}
+        ${result}
+      '';
+      independentStandalone = independentTest "standalone" ./tests/m0/independent.sh
+        "${independentFixtures} ${dynamicRegexPcre2.out}/lib ${dynamicFloatShort}/lib"
+        ''cp receivers.out "$out"'';
+      independentProjects = independentTest "projects" ./tests/m0/independent-projects.sh
+        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md}"
+        ''cp forwarded.out "$out"'';
+      independentProjectFixtures = pkgs.lib.fileset.toSource {
+        root = ./tests;
+        fileset = pkgs.lib.fileset.unions [
+          ./tests/project/simple
+          ./tests/project/appenv
+          ./tests/m0/independent-receivers.ex
+        ];
+      };
+      independentEnumerable = independentTest "enumerable" ./tests/m0/independent-enumerable.sh
+        "${independentEnumerableFixtures}" ''touch "$out"'';
+      independentEnumerableFixtures = pkgs.lib.fileset.toSource {
+        root = ./tests;
+        fileset = pkgs.lib.fileset.unions [
+          ./tests/m6/enumerable-branches.ex
+          ./tests/m6/enumerable-mixed-cleanup.ex
+          ./tests/m6/enumerable-result.ex
+          ./tests/m6/enumerable-take.ex
+          ./tests/m6/enumerable-transform.ex
+          ./tests/m6/mixed-enumerable.ex
+          ./tests/m6/nested-cleanup.ex
+          ./tests/m6/protocol-delegate.ex
+          ./tests/m6/scoped-enumerable.ex
+          ./tests/m6/source-enumerable-range-shadow.ex
+          ./tests/m6/source-enumerable-reduce.ex
+        ];
+      };
+      independentFrontend = pkgs.runCommand "exnative-independent-frontend" { } ''
+        diff -u ${independentStandalone} ${independentProjects}
+        test -f ${independentEnumerable}
         # The installed compiler's closure cannot reveal a VM used to
         # generate its tables. Check both builds, including the labeled CLI.
         printf '%s\n' ${builtins.unsafeDiscardOutputDependency independentCompiler.drvPath} \
@@ -642,17 +784,17 @@
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
             applications.defaults applications.sigil applications.pruned
-            actorTransferSource inPlaceSource supervisorApplication
+            actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp staticApplyApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
-          ] ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
+          ] ++ builtins.attrValues stdlibNativeApplications
+            ++ builtins.attrValues independentPrerequisites
+            ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
             ++ pkgs.lib.concatMap (family: builtins.attrValues family.programs) independentFamilies)}
         bash ${./nix/derivation-closure.sh} roots > inputs
         if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
-        bash ${./tests/m0/independent.sh} ${independentFixtures} \
-          ${./docs/decisions/0011-closed-world-modules.md} ${dynamicRegexPcre2.out}/lib ${dynamicFloatShort}/lib
         touch "$out"
       '';
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
@@ -1438,8 +1580,6 @@
         "NativeMapIteratorContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
       mapLookupActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "map_iterator"
         "NativeMapIteratorContract.actor_required/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
-      pureActorExceptionApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "pure_actor_exception"
-        "NativePureActorExceptionContract.main/0" { actorVendor = actorBigintVendor; };
       pureActorExceptionEvidence = pkgs.runCommand "exnative-pure-actor-exception-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1461,8 +1601,6 @@
             has("rescue-exception-struct") and (has("actor-context") | not))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      functionMfaApp = applicationFor ./tests/stdlib/prerequisites "function_mfa"
-        "NativeFunMfaContract.main/0" null;
       functionMfaEvidence = pkgs.runCommand "exnative-function-mfa-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1513,8 +1651,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      calendarUnixApp = applicationFor ./tests/stdlib/prerequisites "calendar_unix"
-        "NativeCalendarUnixContract.main/0" bigintVendor;
       calendarUnixEvidence = pkgs.runCommand "exnative-calendar-unix-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1638,8 +1774,6 @@
             has("erlang.universaltime_to_posixtime/1") and has("erlang.convert_time_unit/3"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      systemTimeNormalizationApp = applicationFor ./tests/stdlib/prerequisites "system_time_normalization"
-        "NativeSystemTimeNormalizationContract.main/0" bigintVendor;
       actorTimeNormalizationApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "system_time_normalization"
         "NativeSystemTimeNormalizationContract.actors/0" { actorVendor = actorBigintVendor; };
       systemTimeNormalizationEvidence = pkgs.runCommand "exnative-system-time-normalization-evidence" {
@@ -1748,8 +1882,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarConfigurationApp = applicationFor ./tests/stdlib/prerequisites "calendar_configuration"
-        "NativeCalendarConfigurationContract.main/0" null;
       calendarConfigurationEvidence = pkgs.runCommand "exnative-calendar-configuration-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1772,8 +1904,6 @@
             has("Application.put_env/3") and has("Application.delete_env/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      configuredDateTimeApp = applicationFor ./tests/stdlib/prerequisites "datetime_configured_provider"
-        "NativeConfiguredDateTimeContract.main/0" bigintVendor;
       configuredDateTimeEvidence = pkgs.runCommand "exnative-datetime-configured-provider-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1797,8 +1927,6 @@
           (.adapters | has("exnative_bif.calendar_wall_period/3") and has("Application.fetch_env!/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      calendarISODaysApp = applicationFor ./tests/stdlib/prerequisites "calendar_iso_days"
-        "NativeCalendarISODaysContract.main/0" bigintVendor;
       calendarISODaysEvidence = pkgs.runCommand "exnative-calendar-iso-days-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1904,8 +2032,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeUnixApp = applicationFor ./tests/stdlib/prerequisites "datetime_unix"
-        "NativeDateTimeUnixContract.main/0" bigintVendor;
       dateTimeUnixEvidence = pkgs.runCommand "exnative-datetime-unix-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1934,8 +2060,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeShiftZoneApp = applicationFor ./tests/stdlib/prerequisites "datetime_shift_zone"
-        "NativeDateTimeShiftZoneContract.main/0" bigintVendor;
       dateTimeShiftZoneEvidence = pkgs.runCommand "exnative-datetime-shift-zone-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1964,8 +2088,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateGregorianOperationsApp = applicationFor ./tests/stdlib/prerequisites "date_gregorian_operations"
-        "NativeDateGregorianContract.main/0" bigintVendor;
       dateGregorianOperationsEvidence = pkgs.runCommand "exnative-date-gregorian-operations-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1996,8 +2118,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOTextApp = applicationFor ./tests/stdlib/prerequisites "calendar_iso_text"
-        "NativeCalendarISOTextContract.main/0" bigintVendor;
       calendarISOTextEvidence = pkgs.runCommand "exnative-calendar-iso-text-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2034,8 +2154,6 @@
             }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeISOTextApp = applicationFor ./tests/stdlib/prerequisites "datetime_iso_text"
-        "NativeDateTimeISOTextContract.main/0" bigintVendor;
       dateTimeISOTextEvidence = pkgs.runCommand "exnative-datetime-iso-text-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2067,8 +2185,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeISOOutputApp = applicationFor ./tests/stdlib/prerequisites "datetime_iso_output"
-        "NativeDateTimeISOOutputContract.main/0" bigintVendor;
       dateTimeISOOutputEvidence = pkgs.runCommand "exnative-datetime-iso-output-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2098,8 +2214,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOIodataApp = applicationFor ./tests/stdlib/prerequisites "calendar_iso_iodata"
-        "NativeCalendarISOIodataContract.main/0" bigintVendor;
       calendarISOIodataEvidence = pkgs.runCommand "exnative-calendar-iso-iodata-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2128,8 +2242,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      gregorianEpochApp = applicationFor ./tests/stdlib/prerequisites "gregorian_epoch_conversions"
-        "NativeGregorianEpochContract.main/0" bigintVendor;
       gregorianEpochEvidence = pkgs.runCommand "exnative-gregorian-epoch-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2163,8 +2275,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarErlangTuplesApp = applicationFor ./tests/stdlib/prerequisites "calendar_erlang_tuples"
-        "NativeCalendarErlangTuplesContract.main/0" bigintVendor;
       calendarErlangTuplesEvidence = pkgs.runCommand "exnative-calendar-erlang-tuples-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2197,8 +2307,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      naiveErlangTuplesApp = applicationFor ./tests/stdlib/prerequisites "naive_erlang_tuples"
-        "NativeNaiveErlangTuplesContract.main/0" bigintVendor;
       naiveErlangTuplesEvidence = pkgs.runCommand "exnative-naive-erlang-tuples-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2231,8 +2339,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarUTCProjectionsApp = applicationFor ./tests/stdlib/prerequisites "calendar_utc_projections"
-        "NativeCalendarUTCProjectionsContract.main/0" bigintVendor;
       calendarUTCProjectionsEvidence = pkgs.runCommand "exnative-calendar-utc-projections-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2265,8 +2371,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarDurationParsingApp = applicationFor ./tests/stdlib/prerequisites "calendar_duration_parsing"
-        "NativeCalendarDurationParsingContract.main/0" bigintVendor;
       calendarDurationInputsApp = applicationWith ./tests/stdlib/prerequisites "calendar_duration_inputs"
         "NativeCalendarDurationInputsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
       calendarPublicShiftsApp = applicationWith ./tests/stdlib/prerequisites "calendar_public_shifts"
@@ -2692,8 +2796,6 @@
         }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOShiftsApp = applicationFor ./tests/stdlib/prerequisites "calendar_iso_shifts"
-        "NativeCalendarISOShiftsContract.main/0" bigintVendor;
       calendarISOShiftsEvidence = pkgs.runCommand "exnative-calendar-iso-shifts-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2748,8 +2850,6 @@
             has("Bitwise.bor/2") and has("Bitwise.bsl/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      calendarDatePartsApp = applicationFor ./tests/stdlib/prerequisites "calendar_date_parts"
-        "NativeCalendarDatePartsContract.main/0" bigintVendor;
       calendarDatePartsEvidence = pkgs.runCommand "exnative-calendar-date-parts-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2790,8 +2890,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarDayBoundariesApp = applicationFor ./tests/stdlib/prerequisites "calendar_day_boundaries"
-        "NativeCalendarDayBoundariesContract.main/0" bigintVendor;
       actorUndefinedRescueApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "actor_undefined_rescue"
         "NativeActorUndefinedRescueContract.main/0" { actorVendor = actorBigintVendor; };
       calendarDayBoundariesEvidence = pkgs.runCommand "exnative-calendar-day-boundaries-evidence" {
@@ -2845,8 +2943,6 @@
           }
         cp "$actor_report" "$out/actor-reachability.json"
       '';
-      naiveTimeComparisonApp = applicationFor ./tests/stdlib/prerequisites "naive_time_comparison"
-        "NativeNaiveTimeComparisonContract.main/0" bigintVendor;
       naiveTimeComparisonEvidence = pkgs.runCommand "exnative-naive-time-comparison-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2877,8 +2973,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      timeFractionOperationsApp = applicationFor ./tests/stdlib/prerequisites "time_fraction_operations"
-        "NativeTimeFractionOperationsContract.main/0" bigintVendor;
       timeFractionOperationsEvidence = pkgs.runCommand "exnative-time-fraction-operations-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2908,8 +3002,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeAddFormatApp = applicationFor ./tests/stdlib/prerequisites "datetime_add_format"
-        "NativeDateTimeAddFormatContract.main/0" bigintVendor;
       dateTimeAddFormatEvidence = pkgs.runCommand "exnative-datetime-add-format-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2938,8 +3030,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      naiveTimeAddApp = applicationFor ./tests/stdlib/prerequisites "naive_time_add"
-        "NativeNaiveTimeAddContract.main/0" bigintVendor;
       naiveTimeAddEvidence = pkgs.runCommand "exnative-naive-time-add-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2969,8 +3059,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarFixedUnitsApp = applicationFor ./tests/stdlib/prerequisites "calendar_fixed_units"
-        "NativeCalendarFixedUnitsContract.main/0" bigintVendor;
       calendarFixedUnitsEvidence = pkgs.runCommand "exnative-calendar-fixed-units-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2997,8 +3085,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeComparisonApp = applicationFor ./tests/stdlib/prerequisites "datetime_comparison"
-        "NativeDateTimeComparisonContract.main/0" bigintVendor;
       dateTimeComparisonEvidence = pkgs.runCommand "exnative-datetime-comparison-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3025,8 +3111,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeNowApp = applicationFor ./tests/stdlib/prerequisites "datetime_now"
-        "NativeDateTimeNowContract.main/0" bigintVendor;
       dateTimeNowEvidence = pkgs.runCommand "exnative-datetime-now-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3058,8 +3142,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeUtcNowApp = applicationFor ./tests/stdlib/prerequisites "datetime_utc_now"
-        "NativeDateTimeUtcNowContract.main/0" bigintVendor;
       dateTimeUtcNowEvidence = pkgs.runCommand "exnative-datetime-utc-now-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3525,18 +3607,6 @@
         "NativeBinaryDeviceContract.bare/0" null;
       processBinaryOutputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_binary_output"
         "NativeProcessBinaryOutputContract.main/0" { actorVendor = actorBigintVendor; };
-      erlangAtomErrorApp = applicationFor ./tests/stdlib/prerequisites "erlang_atom_error"
-        "NativeErlangAtomErrorContract.main/0" bigintVendor;
-      erlangAtomErrorActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "erlang_atom_error"
-        "NativeErlangAtomErrorContract.actor/0" { actorVendor = actorBigintVendor; };
-      erlangMatchErrorApp = applicationFor ./tests/stdlib/prerequisites "erlang_match_error"
-        "NativeErlangMatchErrorContract.main/0" bigintVendor;
-      erlangMatchErrorActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "erlang_match_error"
-        "NativeErlangMatchErrorContract.actor/0" { actorVendor = actorBigintVendor; };
-      processDictionarySnapshotApp = applicationWith ./tests/stdlib/prerequisites "process_dictionary_snapshot"
-        "NativeProcessDictionarySnapshotContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-      processDictionarySnapshotActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_dictionary_snapshot"
-        "NativeProcessDictionarySnapshotContract.actor/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
       processDictionarySnapshotEvidence = pkgs.runCommand "exnative-process-dictionary-snapshot-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4541,10 +4611,10 @@
       '';
       processMonitorApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor"
         "NativeProcessMonitorContract.main/0" { actorVendor = actorBigintVendor; };
-      staticApplyApp = applicationFor ./tests/stdlib/native "static_apply"
-        "NativeStaticApplyContract.main/0" bigintVendor;
+      staticApplyApp = applicationWith ./tests/stdlib/native "static_apply"
+        "NativeStaticApplyContract.main/0" { cargoVendor = bigintVendor; independent = true; };
       staticApplyEvidence = pkgs.runCommand "exnative-static-apply-evidence" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
         ERL_FLAGS = "+S 2:2";
       } ''
@@ -6039,6 +6109,8 @@
       # reads.
       independentMapPathFixture = pkgs.runCommand "exnative-independent-map-path-source" { } ''
         mkdir "$out"
+        # Supply the test macros as source, in the same compilation unit.
+        cat ${./frontend/static_map_paths.exs} > "$out/map_path.ex"
         awk '
           NR == 1 {
             print
@@ -6047,92 +6119,101 @@
             next
           }
           { print }
-        ' ${./tests/stdlib/native/map_path.ex} > "$out/map_path.ex"
+        ' ${./tests/stdlib/native/map_path.ex} >> "$out/map_path.ex"
       '';
-      stdlibNativeApplications = {
-        base = applicationFor ./tests/stdlib/native "base" "NativeBaseContract.main/0" bigintVendor;
-        map_set = applicationFor ./tests/stdlib/native "map_set" "NativeMapSetContract.main/0" bigintVendor;
-        option_parser = applicationWith ./tests/stdlib/native "option_parser" "NativeOptionParserContract.main/0" {
+      stdlibNativeApplications = let
+        withOptions = mode: fixture: entry: options:
+          applicationTargetWith mode ./tests/stdlib/native fixture entry
+            (options // { independent = true; });
+        native = fixture: entry: cargoVendor:
+          withOptions "native" fixture entry { inherit cargoVendor; };
+      in {
+        base = native "base" "NativeBaseContract.main/0" bigintVendor;
+        range = native "range" "NativeRangeContract.main/0" bigintVendor;
+        base64 = withOptions "native" "base64" "ErlangBase64Contract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        arithmetic_reason = withOptions "actor"
+          "erlang_arithmetic_reason" "ErlangArithmeticReasonContract.main/0" {
+            actorVendor = actorBigintVendor;
+          };
+        queue = withOptions "native" "queue" "ErlangQueueContract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        proplists = withOptions "native" "proplists" "ErlangProplistsContract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        orddict = withOptions "native" "orddict" "ErlangOrddictContract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        ordsets = withOptions "native" "ordsets" "ErlangOrdsetsContract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        enum = native "enum" "NativeStdlibEnum.main/0" bigintVendor;
+        enum_sum_bounded = native "enum_sum" "EnumSumContract.bounded/0" bigintVendor;
+        enum_sum_wide = native "enum_sum" "EnumSumContract.wide/0" bigintVendor;
+        enumerable = native "enumerable" "NativeStdlibEnumerable.main/0" bigintVendor;
+        stream = native "stream" "NativeStdlibStream.main/0" bigintVendor;
+        list = withOptions "native" "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        list_atoms = native "list_atoms" "ListAtomContract.main/0" bigintVendor;
+        list_atom_actors = withOptions "actor" "list_atoms" "ListAtomActors.main/0" { actorVendor = actorBigintVendor; };
+        list_myers = withOptions "native" "list_myers" "ListMyersContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        list_nested_myers = withOptions "native" "list_nested_myers" "NestedMyersContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        list_tuple_sorter = native "list_tuple_sorter" "ListTupleSorterContract.main/0" bigintVendor;
+        lists = native "lists" "NativeStdlibLists.main/0" bigintVendor;
+        time = native "time" "NativeStdlibTime.main/0" bigintVendor;
+        float_scientific = native "float_scientific" "NativeFloatScientific.main/0" bigintVendor;
+        timer = withOptions "native" "timer" "NativeStdlibTimer.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        list_subtract = withOptions "native" "list_subtract" "NativeListSubtract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        map_path = native "map_path" "MapPathContract.main/0" bigintVendor;
+        time_actor = withOptions "actor" "time_actor" "NativeStdlibTimeActor.main/0" { actorVendor = actorBigintVendor; };
+        keyword = native "keyword" "NativeStdlibKeyword.main/0" bigintVendor;
+        integer = native "integer" "NativeStdlibInteger.main/0" bigintVendor;
+        enum_consumers = withOptions "native" "enum_consumers" "EnumConsumerContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        enum_finite = withOptions "native" "enum_finite" "EnumFiniteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        enum_indexing = native "enum_indexing" "EnumIndexingContract.main/0" bigintVendor;
+        enum_ordering = withOptions "native" "enum_ordering" "EnumOrderingContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        enum_reductions = native "enum_reductions" "EnumReductionsContract.main/0" bigintVendor;
+        enum_extrema = native "enum_extrema" "EnumExtremaContract.main/0" bigintVendor;
+        enum_random = withOptions "native" "enum_random" "NativeEnumRandomContract.main/0" { cargoVendor = bigintVendor; inherit mathVendor; ryu = floatShort; coreMath = true; };
+        enum_slide = native "enum_slide" "NativeEnumSlideContract.main/0" bigintVendor;
+        stream_actor = withOptions "actor" "stream" "StreamResourceTransfers.main/0" { actorVendor = actorBigintVendor; };
+        stream_transforms = native "stream_transforms" "StreamTransformsContract.main/0" bigintVendor;
+        stream_sources = native "stream_sources" "StreamSourcesContract.main/0" bigintVendor;
+        stream_cycle_timers = native "stream_cycle_timers" "CycleTimersContract.main/0" bigintVendor;
+        stream_stateful = withOptions "native" "stream_stateful" "StreamStatefulContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        stream_chunks = withOptions "native" "stream_chunks" "StreamChunkContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        stream_composition = native "stream_composition" "StreamCompositionContract.main/0" bigintVendor;
+        stream_distinct = withOptions "native" "stream_distinct" "StreamDistinctContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        stream_transform = native "stream_transform" "StreamTransformOracle.main/0" bigintVendor;
+        zip_pair = native "zip_pair" "ZipPairContract.main/0" bigintVendor;
+        zip_group = native "zip_group" "NativeZipGroupContract.main/0" bigintVendor;
+        map = withOptions "native" "map" "NativeStdlibMap.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        map_set = native "map_set" "NativeMapSetContract.main/0" bigintVendor;
+        enum_module_order = withOptions "native" "enum_module_order" "NativeModuleOrderContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        mapset_enumerable = native "mapset_enumerable" "MapSetEnumerableContract.main/0" bigintVendor;
+        collection_into = native "collection_into" "NativeIntoContract.main/0" bigintVendor;
+        process = native "process" "NativeStdlibProcess.main/0" bigintVendor;
+        term_order = withOptions "native" "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        access_paths = native "access_paths" "NativeAccessPaths.main/0" bigintVendor;
+        process_actor = withOptions "actor" "process_actor" "NativeStdlibProcessActor.main/0" { actorVendor = actorBigintVendor; };
+        version = native "version" "NativeVersionContract.main/0" bigintVendor;
+        option_parser = withOptions "native" "option_parser" "NativeOptionParserContract.main/0" {
           cargoVendor = bigintGraphemeVendor;
           pcre2 = regexPcre2.out;
           ryu = floatShort;
         };
-        range = applicationFor ./tests/stdlib/native "range" "NativeRangeContract.main/0" bigintVendor;
-        version = applicationFor ./tests/stdlib/native "version" "NativeVersionContract.main/0" bigintVendor;
-        base64 = applicationWith ./tests/stdlib/native "base64" "ErlangBase64Contract.main/0" {
+        module_info = native "module_info" "NativeModuleInfo.main/0" bigintVendor;
+        map_path_independent = applicationWith independentMapPathFixture "map_path" "MapPathContract.main/0" {
+          independent = true;
           cargoVendor = bigintVendor;
-          ryu = floatShort;
         };
-        arithmetic_reason = applicationTargetWith "actor" ./tests/stdlib/native
-          "erlang_arithmetic_reason" "ErlangArithmeticReasonContract.main/0" {
-            actorVendor = actorBigintVendor;
-          };
-        queue = applicationWith ./tests/stdlib/native "queue" "ErlangQueueContract.main/0" {
-          cargoVendor = bigintVendor;
-          ryu = floatShort;
-        };
-        proplists = applicationWith ./tests/stdlib/native "proplists" "ErlangProplistsContract.main/0" {
-          cargoVendor = bigintVendor;
-          ryu = floatShort;
-        };
-        orddict = applicationWith ./tests/stdlib/native "orddict" "ErlangOrddictContract.main/0" {
-          cargoVendor = bigintVendor;
-          ryu = floatShort;
-        };
-        ordsets = applicationWith ./tests/stdlib/native "ordsets" "ErlangOrdsetsContract.main/0" {
-          cargoVendor = bigintVendor;
-          ryu = floatShort;
-        };
-        enum = applicationFor ./tests/stdlib/native "enum" "NativeStdlibEnum.main/0" bigintVendor;
-        enum_consumers = applicationWith ./tests/stdlib/native "enum_consumers" "EnumConsumerContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        enum_finite = applicationWith ./tests/stdlib/native "enum_finite" "EnumFiniteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        enum_indexing = applicationFor ./tests/stdlib/native "enum_indexing" "EnumIndexingContract.main/0" bigintVendor;
-        enum_ordering = applicationWith ./tests/stdlib/native "enum_ordering" "EnumOrderingContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        enum_reductions = applicationFor ./tests/stdlib/native "enum_reductions" "EnumReductionsContract.main/0" bigintVendor;
-        enum_extrema = applicationFor ./tests/stdlib/native "enum_extrema" "EnumExtremaContract.main/0" bigintVendor;
-        enum_module_order = applicationWith ./tests/stdlib/native "enum_module_order" "NativeModuleOrderContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        enum_random = applicationWith ./tests/stdlib/native "enum_random" "NativeEnumRandomContract.main/0" { cargoVendor = bigintVendor; inherit mathVendor; ryu = floatShort; coreMath = true; };
-        enum_slide = applicationFor ./tests/stdlib/native "enum_slide" "NativeEnumSlideContract.main/0" bigintVendor;
-        enum_sum_bounded = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.bounded/0" bigintVendor;
-        enum_sum_wide = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.wide/0" bigintVendor;
-        enumerable = applicationFor ./tests/stdlib/native "enumerable" "NativeStdlibEnumerable.main/0" bigintVendor;
-        mapset_enumerable = applicationFor ./tests/stdlib/native "mapset_enumerable" "MapSetEnumerableContract.main/0" bigintVendor;
-        stream = applicationFor ./tests/stdlib/native "stream" "NativeStdlibStream.main/0" bigintVendor;
-        stream_actor = applicationTargetWith "actor" ./tests/stdlib/native "stream" "StreamResourceTransfers.main/0" { actorVendor = actorBigintVendor; };
-        stream_transforms = applicationFor ./tests/stdlib/native "stream_transforms" "StreamTransformsContract.main/0" bigintVendor;
-        stream_sources = applicationFor ./tests/stdlib/native "stream_sources" "StreamSourcesContract.main/0" bigintVendor;
-        stream_cycle_timers = applicationFor ./tests/stdlib/native "stream_cycle_timers" "CycleTimersContract.main/0" bigintVendor;
-        stream_stateful = applicationWith ./tests/stdlib/native "stream_stateful" "StreamStatefulContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        stream_chunks = applicationWith ./tests/stdlib/native "stream_chunks" "StreamChunkContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        stream_composition = applicationFor ./tests/stdlib/native "stream_composition" "StreamCompositionContract.main/0" bigintVendor;
-        stream_distinct = applicationWith ./tests/stdlib/native "stream_distinct" "StreamDistinctContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        stream_transform = applicationFor ./tests/stdlib/native "stream_transform" "StreamTransformOracle.main/0" bigintVendor;
-        zip_pair = applicationFor ./tests/stdlib/native "zip_pair" "ZipPairContract.main/0" bigintVendor;
-        zip_group = applicationFor ./tests/stdlib/native "zip_group" "NativeZipGroupContract.main/0" bigintVendor;
-        collection_into = applicationFor ./tests/stdlib/native "collection_into" "NativeIntoContract.main/0" bigintVendor;
-        list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        list_atoms = applicationFor ./tests/stdlib/native "list_atoms" "ListAtomContract.main/0" bigintVendor;
-        list_atom_actors = applicationTargetWith "actor" ./tests/stdlib/native "list_atoms" "ListAtomActors.main/0" { actorVendor = actorBigintVendor; };
-        list_myers = applicationWith ./tests/stdlib/native "list_myers" "ListMyersContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        list_nested_myers = applicationWith ./tests/stdlib/native "list_nested_myers" "NestedMyersContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        list_tuple_sorter = applicationFor ./tests/stdlib/native "list_tuple_sorter" "ListTupleSorterContract.main/0" bigintVendor;
-        lists = applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor;
-        process = applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor;
-        time = applicationFor ./tests/stdlib/native "time" "NativeStdlibTime.main/0" bigintVendor;
-        module_info = applicationFor ./tests/stdlib/native "module_info" "NativeModuleInfo.main/0" bigintVendor;
-        float_scientific = applicationFor ./tests/stdlib/native "float_scientific" "NativeFloatScientific.main/0" bigintVendor;
-        timer = applicationWith ./tests/stdlib/native "timer" "NativeStdlibTimer.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        list_subtract = applicationWith ./tests/stdlib/native "list_subtract" "NativeListSubtract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        term_order = applicationWith ./tests/stdlib/native "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        access_paths = applicationFor ./tests/stdlib/native "access_paths" "NativeAccessPaths.main/0" bigintVendor;
-        map = applicationWith ./tests/stdlib/native "map" "NativeStdlibMap.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        map_path = applicationFor ./tests/stdlib/native "map_path" "MapPathContract.main/0" bigintVendor;
-        map_path_independent = applicationFor independentMapPathFixture "map_path" "MapPathContract.main/0" bigintVendor;
-        time_actor = applicationTargetWith "actor" ./tests/stdlib/native "time_actor" "NativeStdlibTimeActor.main/0" { actorVendor = actorBigintVendor; };
-        keyword = applicationFor ./tests/stdlib/native "keyword" "NativeStdlibKeyword.main/0" bigintVendor;
-        integer = applicationFor ./tests/stdlib/native "integer" "NativeStdlibInteger.main/0" bigintVendor;
-        process_actor = applicationTargetWith "actor" ./tests/stdlib/native "process_actor" "NativeStdlibProcessActor.main/0" { actorVendor = actorBigintVendor; };
-        config = applicationFor ./tests/stdlib/native "config" "NativeStdlibConfig.main/0" bigintVendor;
+        config = native "config" "NativeStdlibConfig.main/0" bigintVendor;
       };
       independentElixirCheck = name: module: fixture: native: pkgs.runCommand "exnative-independent-${name}-check" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -6176,9 +6257,8 @@
       stdlibVersion = independentElixirCheck "version" "Version" "NativeVersionContract" stdlibNativeApplications.version;
       stdlibVersionMixApp = builder {
         cargoVendor = bigintVendor;
-        src = generatedRust "version-project" {
-          nativeBuildInputs = [ compiler ];
-          ERL_FLAGS = "+S 2:2";
+        src = independentGeneratedRust "version-project" {
+          nativeBuildInputs = [ independentCompiler ];
           LANG = "C.UTF-8";
         } ''
           cp -R ${./tests/stdlib/mix-version} project
@@ -6560,7 +6640,7 @@
         "enum_indexing" "enum_module_order" "enum_ordering" "enum_random"
         "enum_reductions" "enum_slide" "enum_sum_bounded" "enum_sum_wide"
         "enumerable" "list" "list_atom_actors" "list_atoms" "list_myers"
-        "list_nested_myers" "list_tuple_sorter" "map" "map_path_independent"
+        "list_nested_myers" "list_tuple_sorter" "map" "map_path" "map_path_independent"
         "mapset_enumerable" "stream" "stream_actor" "stream_chunks"
         "stream_composition" "stream_cycle_timers" "stream_distinct"
         "stream_sources" "stream_stateful" "stream_transform" "stream_transforms"
@@ -6571,6 +6651,12 @@
       };
       reachabilityReports = applications:
         pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues applications);
+      # A real stock expansion must fail the provenance check. Keep this
+      # reference compiler input out of both native map path programs.
+      stockMapPathControl = applicationWith ./tests/stdlib/native "map_path" "MapPathContract.main/0" {
+        cargoVendor = bigintVendor;
+        independent = false;
+      };
       stdlibNativeCoverage = pkgs.runCommand "exnative-stdlib-native-coverage-check" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -6597,7 +6683,7 @@
           ${processInfoEvidence}/group-leader/reachability.json "$logger_report"
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
-          ${stdlibNativeApplications.map_path.src}/reachability.json \
+          ${stockMapPathControl.src}/reachability.json \
           ${stdlibNativeApplications.map.src}/reachability.json \
           ${reachabilityReports collectionApplications}
         touch "$out"
@@ -7796,6 +7882,7 @@
         shared-listener = applicationTargetWith "actor" networkFixtures "shared-listener" "NativeSharedTcpListener.main/0" { actorVendor = networkVendor; };
         shutdown-tcp = applicationTargetWith "actor" networkFixtures "shutdown-tcp" "NativeTcpShutdown.main/0" { actorVendor = networkVendor; };
         http-loopback = applicationTargetWith "actor" ./examples "http-loopback" "ExNativeHttpLoopback.main/0" {
+          independent = true;
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;
         };
@@ -9688,6 +9775,7 @@
         ar rcs "$out/libexnative_byte_ranks.a" "$TMPDIR/byte-ranks.o"
       '';
       rustCrateExample = applicationWith ./examples "ffi-rust" "ExNativeRustRanks.main/0" {
+        independent = true;
         cargoVendor = bigintVendor;
         cArchives = [ "${rustCrateArchive}/libexnative_byte_ranks.a" ];
       };
@@ -9955,7 +10043,9 @@
       devShells.${system}.default = pkgs.mkShell { packages = tools; };
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
-      legacyPackages.${system}.caPilot = caPilot;
+      legacyPackages.${system} = {
+        inherit caPilot independentStandalone independentProjects independentEnumerable;
+      };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {
         math-libc-example = mathLibcExample;

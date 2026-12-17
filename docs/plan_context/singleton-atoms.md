@@ -424,5 +424,17 @@ call depth and variable version while analyzing the successful branch.
 The receiver can be rebound or forwarded through a case result. An
 application setting read only in the condition stays ordinary data.
 
-Function boundaries, values nested in containers, and the choices made by
-`runtime.exs` require separate checks.
+For reached calls the compiler summarizes which parameters flow into
+the return value and which reach a receiver. It applies the summary to
+each call separately. Passing a label through a helper used elsewhere
+for dispatch leaves the label unmarked. The analysis stops when another
+pass adds no parameter or configuration origins.
+
+A lookup with a static atom key extends a configuration path. The
+compiler bounds the possible projections by contiguous key sequences
+present in the initial settings. The test reads the same atom from
+`options.handler` and `options.label`, then passes only the handler to
+`apply/3`. The compiler diagnoses a missing handler and accepts the
+unresolved label after the handler is corrected. Values written during
+startup, dynamic keys and arbitrary container transformations still
+need separate evidence.

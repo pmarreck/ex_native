@@ -761,3 +761,27 @@ configuration. Direct compilation gave 49,786 to 49,820 and 49,785 to
 49,820 respectively. Each run checked both stdout lines and empty stderr.
 The first reading in each configuration sets the new row. The comparison
 against Elixir and both budget bounds remain in force.
+
+### Compiling the fallback validator's VM wrapper
+
+The first row of `stdlib-differential` runs `stdlib/struct_rename.exs`.
+It compiles the stdlib loader and the loader's sibling modules, including
+`parser.exs`. Its result after the fallback check was 19.46% above the
+historical 3,024,906,528 instruction baseline.
+
+To separate the cost of the wrapper from the earlier changes above,
+run the checked `struct_rename.exs` fixture with the pinned VM and the
+instruction counter. Use an empty environment with the test's scheduler
+settings and a separate working directory per run. Require the URI
+struct preservation message every time. The Linux AMD64 counts were
+
+| Frontend sources | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Before the policy | 3,335,726,300 | 3,333,015,733 |
+| Replace only parser.exs | 3,620,548,517 | 3,625,446,428 |
+| Complete policy | 3,592,817,112 | 3,587,767,038 |
+
+The new wrapper includes Mix project discovery and checks for cached
+sources. Compiling it accounts for the increase even though this test
+does not run Mix. The independent compiler has no such wrapper in its
+build. Keep the existing instruction limit on the differential check.

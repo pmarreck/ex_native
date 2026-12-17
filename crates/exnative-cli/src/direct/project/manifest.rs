@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) struct Manifest {
     pub app: String,
+    pub defaults: Vec<(String, Term)>,
     pub paths: Vec<PathBuf>,
     pub deps: Vec<(String, PathBuf)>,
 }
@@ -43,6 +44,50 @@ fn path(term: &Term) -> Option<PathBuf> {
     path.is_relative().then_some(path)
 }
 
+fn definition<'a>(def: &'a Term, expected: &str) -> Option<&'a Term> {
+    let [head, opts] = call(def, "def")? else {
+        return None;
+    };
+    let (method, _, args) = triple(head)?;
+    if atom(method)? != expected || !(atom(args) == Some("nil") || list(args) == Some(&[])) {
+        return None;
+    }
+    keywords(opts, &["do"])?;
+    get(opts, "do")
+}
+
+// Accept data that already has the same representation in quoted and
+// expanded expressions. Calls and variable reads need evaluation first.
+fn data(value: &Term) -> bool {
+    match value {
+        Term::Atom(_)
+        | Term::Integer(_)
+        | Term::Float(_)
+        | Term::Binary(_)
+        | Term::BitBinary { .. } => true,
+        Term::List { items, tail: None } => items.iter().all(data),
+        Term::Tuple(items) => items.len() == 2 && items.iter().all(data),
+        Term::List { .. } | Term::Map(_) => false,
+    }
+}
+
+fn defaults(options: &Term) -> Option<Vec<(String, Term)>> {
+    keywords(options, &["env"])?;
+    let Some(values) = get(options, "env") else {
+        return Some(Vec::new());
+    };
+    let mut keys = BTreeSet::new();
+    list(values)?
+        .iter()
+        .map(|item| {
+            let [Term::Atom(key), value] = tuple(item) else {
+                return None;
+            };
+            (keys.insert(key) && data(value)).then(|| (key.clone(), value.clone()))
+        })
+        .collect()
+}
+
 fn literal(forms: &Term) -> Option<Manifest> {
     let [name, body] = call(forms, "defmodule")? else {
         return None;
@@ -54,7 +99,7 @@ fn literal(forms: &Term) -> Option<Manifest> {
         return None;
     }
     keywords(body, &["do"])?;
-    let [using, def] = call(get(body, "do")?, "__block__")? else {
+    let [using, defs @ ..] = call(get(body, "do")?, "__block__")? else {
         return None;
     };
     let [module] = call(using, "use")? else {
@@ -66,15 +111,21 @@ fn literal(forms: &Term) -> Option<Manifest> {
     if atom(mix)? != "Mix" || atom(project)? != "Project" {
         return None;
     }
-    let [head, opts] = call(def, "def")? else {
-        return None;
+    let (project, defaults) = match defs {
+        [project] => (definition(project, "project")?, vec![]),
+        [first, second] => {
+            let (project, application) = if let Some(project) = definition(first, "project") {
+                (project, definition(second, "application")?)
+            } else {
+                (
+                    definition(second, "project")?,
+                    definition(first, "application")?,
+                )
+            };
+            (project, defaults(application)?)
+        }
+        _ => return None,
     };
-    let (method, _, args) = triple(head)?;
-    if atom(method)? != "project" || !(atom(args) == Some("nil") || list(args) == Some(&[])) {
-        return None;
-    }
-    keywords(opts, &["do"])?;
-    let project = get(opts, "do")?;
     keywords(project, &["app", "version", "deps", "elixirc_paths"])?;
     let app = atom(get(project, "app")?)?.to_owned();
     string(get(project, "version")?)?;
@@ -92,7 +143,12 @@ fn literal(forms: &Term) -> Option<Manifest> {
             deps.push((atom(dep)?.to_owned(), path(get(opts, "path")?)?));
         }
     }
-    Some(Manifest { app, paths, deps })
+    Some(Manifest {
+        app,
+        paths,
+        deps,
+        defaults,
+    })
 }
 
 pub(super) fn read(root: &Path, warnings: &mut Vec<Diagnostic>) -> Result<Manifest, String> {

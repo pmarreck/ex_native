@@ -6,6 +6,9 @@ mod branches;
 mod closures;
 mod delegates;
 mod enumerable;
+mod explain;
+mod exports;
+pub(crate) use explain::explain;
 mod expressions;
 mod float_frames;
 mod handlers;
@@ -15,21 +18,21 @@ mod map_paths;
 use expressions::expression;
 mod patterns;
 mod project;
+pub(crate) use project::runtime::{BootValue, BootWrite};
 mod receivers;
 mod regex;
 mod specs;
 mod structs;
-use crate::analysis::{EnvKey, ExprKind, Program};
+mod updates;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Function, Implementation};
 use exnative_expander::meta::{atom, get, list, triple};
 use exnative_expander::{
     Diagnostic as ExpansionError, Expansion, Stop, definitions::expand_file_from,
 };
-use exnative_syntax::aliases::{Role, references, table::Table};
+use exnative_syntax::aliases::{references, table::Table};
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted_with_warnings};
 use exnative_syntax::term::{Integer, Term};
-use serde_json::json;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
@@ -38,7 +41,9 @@ use std::path::Path;
 #[derive(Default)]
 pub(crate) struct References {
     source: Table,
+    pub(crate) boot: Vec<BootWrite>,
     captures: BTreeSet<String>,
+    helpers: BTreeSet<helpers::Helper>,
     unicode_conversion: bool,
     exception_message: bool,
     definitions: BTreeSet<String>,
@@ -47,64 +52,6 @@ pub(crate) struct References {
     calls: BTreeSet<(usize, usize, String)>,
     receivers: BTreeSet<(usize, usize, String)>,
     structs: BTreeSet<(usize, usize, String)>,
-}
-
-pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Result<String> {
-    let mut report = serde_json::to_value(&program.reachability)?;
-    let mut occurrences = Vec::new();
-    for refs in files {
-        for (module, facts) in &refs.source.modules {
-            for fact in facts {
-                let role = match fact.role {
-                    Role::Definition => "definition",
-                    Role::Call => "call",
-                    Role::Struct => "struct",
-                    Role::Behaviour => "behaviour",
-                    Role::Use => "use",
-                    Role::Directive => "directive",
-                    Role::Name => "name",
-                    Role::Config(_) => "config",
-                    Role::Value => "value",
-                };
-                let confirmed = fact.role == Role::Call
-                    && !fact.assumed
-                    && fact.site.is_some_and(|(line, column)| {
-                        refs.calls.contains(&(line, column, module.clone()))
-                    });
-                let forwarded = fact.role == Role::Value
-                    && !fact.assumed
-                    && !fact.typespec
-                    && refs
-                        .receivers
-                        .contains(&(fact.line, fact.column, module.clone()));
-                let structure = fact.role == Role::Struct
-                    && !fact.assumed
-                    && fact.site.is_some_and(|(line, column)| {
-                        refs.structs.contains(&(line, column, module.clone()))
-                    });
-                let path = match &fact.role {
-                    Role::Config(path) => Some(path.as_slice()),
-                    _ => None,
-                };
-                let configured = !fact.assumed && path.is_some_and(|path|{
-                    let [app,key]=path else{return false};
-                    program.application_env.iter().any(|cell|{
-                        cell.module_receiver &&
-                        matches!(&cell.name,EnvKey::Application(a,k) if a==app && k==key) &&
-                        matches!(cell.initial.as_ref().map(|v|&v.kind),Some(ExprKind::Atom(name)) if name==module)
-                    })
-                });
-                occurrences.push(json!({
-                    "file":refs.source.files[fact.file], "line":fact.line, "column":fact.column,
-                    "atom":module, "role":role, "confirmed_call":confirmed,
-                    "receiver_argument":forwarded, "confirmed_struct":structure,
-                    "config_path":path, "config_receiver":configured, "assumed":fact.assumed
-                }));
-            }
-        }
-    }
-    report["source_aliases"] = occurrences.into();
-    serde_json::to_string_pretty(&report)
 }
 
 fn expansion_error(file: &str, diagnostic: ExpansionError) -> String {
@@ -149,15 +96,19 @@ pub(crate) struct Compilation {
 pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
     let file = path.to_str().ok_or("source path must be UTF-8")?;
     let (lib, modules) = library::compile()?;
+    let mut exports = exports::Exports::default();
+    for (_, module) in modules.values() {
+        exports.record(module);
+    }
     let mut result = if path.is_dir() {
-        project::compile(path, &lib)?
+        project::compile(path, &lib, exports)?
     } else {
         let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
-        lower(file, &text, Some(lib))?
+        lower(file, &text, Some((lib, exports)))?
     };
+    project::bootstrap(&mut result, file)?;
     result.project.available_modules = library::available(&modules, &result.references);
-    helpers::link(&mut result, actor)?;
-    library::link(modules, &mut result)?;
+    library::link(modules, &mut result, actor)?;
     enumerable::add(&mut result.functions);
     Ok(result)
 }
@@ -182,7 +133,7 @@ fn parse(file: &str, text: &str) -> Result<(Term, Vec<Diagnostic>), String> {
 fn lower(
     file: &str,
     text: &str,
-    library: Option<exnative_expander::library::Library>,
+    library: Option<(exnative_expander::library::Library, exports::Exports)>,
 ) -> Result<Compilation, String> {
     let helper = library.is_none();
     let (forms, diagnostics) = parse(file, text)?;
@@ -216,7 +167,8 @@ fn lower(
         .ok()
         .and_then(Path::to_str)
         .map(str::to_owned);
-    let result = if let Some(lib) = library {
+    let result = if let Some((lib, exports)) = library {
+        refs.exports = exports;
         expand_file_from(&forms, file, &cwd, lib)
     } else {
         exnative_expander::definitions::expand_file_with(&forms, file, bundled())
@@ -270,29 +222,17 @@ fn translate(
             w.message,
         ));
     }
+    for module in &modules {
+        refs.exports.record(module);
+    }
     let delegates = delegates::Plan::build(&modules);
     refs.source_reducers |= modules.iter().any(|m| enumerable::implementation(&m.name));
     for mut module in modules {
-        if helper && module.name == "Elixir.ExNative.Std.BadArityError" {
-            module.name = "Elixir.BadArityError".into();
-        }
-        if helper && module.name == "Elixir.ExNative.Std.UnicodeConversionError" {
-            module.name = "Elixir.UnicodeConversionError".into();
-        }
-        if helper
-            && !matches!(
-                module.name.as_str(),
-                "Elixir.ExNative.Native.BinaryDevice"
-                    | "Elixir.ExNative.Native.IoRequest"
-                    | "Elixir.ExNative.Native.IoOutput"
-                    | "Elixir.ExNative.Native.ListUnicode"
-                    | "Elixir.ExNative.Native.StringCharlist"
-                    | "Elixir.ExNative.Native.UnicodeError"
-                    | "Elixir.UnicodeConversionError"
-                    | "Elixir.BadArityError"
-            )
-        {
-            continue;
+        if helper {
+            let Some(public) = helpers::public_name(&module.name) else {
+                continue;
+            };
+            module.name = public.to_owned();
         }
         refs.report.definitions.insert(module.name.clone());
         let payload = module.payload.map_err(|e| stopped(file, e))?;
@@ -388,7 +328,18 @@ fn translate(
         bindings::normalize(&mut functions[first_function..], refs.binding_limit);
         refs.next = 0;
     }
+    // Atom creation is observable even for functions pruned from the
+    // executable. Collect names and literals before selecting an entry.
+    for function in &functions {
+        refs.literal_atoms
+            .extend(function.module_atom.iter().cloned());
+        refs.literal_atoms.insert(function.name.clone());
+    }
     Ok(Compilation {
+        project: crate::wire::Project {
+            static_atoms: refs.literal_atoms.into_iter().collect(),
+            ..Default::default()
+        },
         functions,
         references: vec![refs.report],
         warnings: diagnostics,
@@ -398,6 +349,8 @@ fn translate(
 
 #[derive(Default)]
 struct Lowering {
+    exports: exports::Exports,
+    literal_atoms: BTreeSet<String>,
     declared: std::collections::BTreeMap<String, structs::Declaration>,
     report: References,
     module: String,
@@ -407,6 +360,7 @@ struct Lowering {
     frame_file: Option<String>,
     reserved: BTreeSet<String>,
     next: usize,
+    literals: std::collections::BTreeMap<u32, exnative_eval::value::Value>,
     binding_limit: u32,
     source_reducers: bool,
     lifted: Vec<Function>,

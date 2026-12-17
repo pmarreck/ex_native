@@ -184,8 +184,12 @@ MIX_ENV=test ./result/bin/exn run tests/project/simple --native
 
 The script prints two lines. The project prints `41` in development and
 `49` in test. Rust evaluates `config/config.exs` in the selected environment.
-It rejects computed manifests, unknown options and `config/runtime.exs`.
-The default compiler still handles more general Mix projects.
+For a project with `config/runtime.exs`, the independent compiler handles
+literal application names and keys, assignments and branches selected by
+the build environment or target. The generated program reads runtime
+environment variables at startup. Computed manifests, unknown project
+options and other script statements get a diagnostic. The default
+compiler still handles more general Mix projects.
 
 ### Trying ExNative's own parser
 

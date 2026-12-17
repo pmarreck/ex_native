@@ -5,6 +5,12 @@ use super::{
 };
 use crate::diagnostic::{Diagnostic, Span};
 
+impl FunctionId {
+    pub(crate) fn adapter(&self) -> Option<Adapter> {
+        Adapter::from_call(self)
+    }
+}
+
 impl Analyzer<'_> {
     pub(super) fn apply_mfa(
         &mut self,
@@ -63,7 +69,7 @@ impl Analyzer<'_> {
                 self.definitions
                     .get(&id)
                     .is_some_and(|function| function.public)
-                    || Adapter::from_call(&id).is_some()
+                    || id.adapter().is_some()
             })
             .collect();
         if arities.is_empty() {
@@ -242,9 +248,7 @@ impl Analyzer<'_> {
             })
             .collect();
         let bif = FunctionId::new("erlang", name, arity);
-        if !candidates.iter().any(|(atom, _)| atom == "erlang")
-            && Adapter::from_call(&bif).is_some()
-        {
+        if !candidates.iter().any(|(atom, _)| atom == "erlang") && bif.adapter().is_some() {
             candidates.push(("erlang".into(), bif));
         }
         self.configured_receiver(&module, &candidates)?;

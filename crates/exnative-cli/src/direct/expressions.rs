@@ -38,8 +38,12 @@ fn map(entries: &[Term], id: &str, span: &Span, refs: &mut Lowering) -> Result<N
         let Some([base, changes]) = list(args) else {
             return Err(format!("{id}: invalid map update"));
         };
-        let Some([one]) = list(changes) else {
-            return Err(format!("{id}: unsupported multiple map updates"));
+        let changes = list(changes).ok_or_else(|| format!("{id}: invalid map changes"))?;
+        let [one] = changes else {
+            if changes.is_empty() {
+                return Err(format!("{id}: empty map update"));
+            }
+            return super::updates::batch(base, changes, id, span, refs);
         };
         let [key, value] = tuple(one) else {
             return Err(format!("{id}: invalid map update entry"));
@@ -114,7 +118,7 @@ pub(super) fn expression(
         Term::Atom(value) => Node::Atom {
             value: value.clone(),
             inspected: None,
-            ansi: None,
+            ansi: ansi_fragment(value),
         },
         Term::Tuple(parts) if matches!(parts.as_slice(),[tag,_,_,_] if atom(tag)==Some("enumerable_delegate")) =>
         {
@@ -159,6 +163,7 @@ pub(super) fn expression(
                     let [left, right] = args else {
                         return Err("invalid assignment".into());
                     };
+                    super::updates::bind(left, right, refs);
                     Node::Assignment {
                         pattern: Box::new(patterns::pattern(
                             left,
@@ -217,6 +222,16 @@ pub(super) fn expression(
                     }
                     match list(receiver) {
                         Some([Term::Atom(module), Term::Atom(name)]) => {
+                            if name == "__info__"
+                                && let Some(value) = refs.exports.info(module, args)
+                            {
+                                refs.report.calls.insert((
+                                    span.line as usize,
+                                    span.column as usize,
+                                    module.clone(),
+                                ));
+                                return expression(&value, id, &span, refs);
+                            }
                             if module == "Elixir.Kernel"
                                 && name == "struct"
                                 && let [Term::Atom(tag)] = args
@@ -251,6 +266,7 @@ pub(super) fn expression(
                                 && args.len() == 1;
                             refs.report.unicode_conversion |=
                                 super::helpers::unicode(module, name, args.len());
+                            super::helpers::request(&mut refs.report, module, name, args.len());
                             refs.report.calls.insert((
                                 span.line as usize,
                                 span.column as usize,
@@ -304,9 +320,109 @@ pub(super) fn expression(
     } = &node
     {
         refs.report.captures.insert(module.clone());
+        super::helpers::request(&mut refs.report, module, name, *arity);
         refs.report.exception_message |=
             module == "Elixir.Exception" && name == "message" && *arity == 1;
         refs.report.unicode_conversion |= super::helpers::unicode(module, name, *arity);
     }
+    if let Node::Atom { value, .. } = &node {
+        refs.literal_atoms.insert(value.clone());
+    }
     Ok(Expr { id, span, node })
+}
+
+/// IO.ANSI.format_fragment/2 accepts these terminal controls as atoms.
+/// Keep the atom value intact and supply its bytes to inspection separately.
+fn ansi_fragment(name: &str) -> Option<String> {
+    let code = match name {
+        "clear" => return Some("\x1b[2J".into()),
+        "clear_line" => return Some("\x1b[2K".into()),
+        "home" => return Some("\x1b[H".into()),
+        "reset" => 0,
+        "bright" => 1,
+        "faint" => 2,
+        "italic" => 3,
+        "underline" => 4,
+        "blink_slow" => 5,
+        "blink_rapid" => 6,
+        "inverse" | "reverse" => 7,
+        "conceal" => 8,
+        "crossed_out" => 9,
+        "primary_font" => 10,
+        "normal" => 22,
+        "not_italic" => 23,
+        "no_underline" => 24,
+        "blink_off" => 25,
+        "inverse_off" | "reverse_off" => 27,
+        "reveal" => 28,
+        "not_crossed_out" => 29,
+        "default_color" => 39,
+        "default_background" => 49,
+        "framed" => 51,
+        "encircled" => 52,
+        "overlined" => 53,
+        "not_framed_encircled" => 54,
+        "not_overlined" => 55,
+        _ => {
+            if let Some([digit @ b'1'..=b'9']) = name.as_bytes().strip_prefix(b"font_") {
+                10 + (digit - b'0')
+            } else {
+                let light = name.strip_prefix("light_");
+                let color = light.unwrap_or(name);
+                let background = color.strip_suffix("_background");
+                let index = match background.unwrap_or(color) {
+                    "black" => 0,
+                    "red" => 1,
+                    "green" => 2,
+                    "yellow" => 3,
+                    "blue" => 4,
+                    "magenta" => 5,
+                    "cyan" => 6,
+                    "white" => 7,
+                    _ => return None,
+                };
+                30 + 60 * u8::from(light.is_some()) + 10 * u8::from(background.is_some()) + index
+            }
+        }
+    };
+    Some(format!("\x1b[{code}m"))
+}
+
+#[test]
+fn ansi_names_and_non_fragments() {
+    let (_, functions, _) = exnative_expander::modules_table::MODULES
+        .iter()
+        .find(|(module, _, _)| *module == "Elixir.IO.ANSI")
+        .unwrap();
+    for &(name, arity) in *functions {
+        if arity == 0 {
+            let fragment = !matches!(
+                name,
+                "enabled?"
+                    | "syntax_colors"
+                    | "cursor_up"
+                    | "cursor_down"
+                    | "cursor_left"
+                    | "cursor_right"
+            );
+            assert_eq!(ansi_fragment(name).is_some(), fragment, "{name}");
+        }
+    }
+    for (name, value) in [
+        ("font_1", "11m"),
+        ("green", "32m"),
+        ("light_blue_background", "104m"),
+        ("home", "H"),
+    ] {
+        assert_eq!(ansi_fragment(name), Some(format!("\x1b[{value}")));
+    }
+    for name in [
+        "font_0",
+        "font_10",
+        "light_home",
+        "bright_background",
+        "unknown",
+    ] {
+        assert!(ansi_fragment(name).is_none());
+    }
 }

@@ -286,6 +286,36 @@ impl Lowering {
 }
 
 #[test]
+fn closure_names_follow_operand_groups_without_reordering_bindings() {
+    // Pinned Elixir reports these names via :erlang.fun_info(f, :name)
+    // for the functions returning 0 through 3, respectively.
+    let source = r#"
+defmodule Operands do
+  def entry do
+    saved = fn -> 0 end
+    {saved, pass(fn -> 1 end), [fn -> 2 end, fn -> 3 end]}
+  end
+  defp pass(value), do: value
+end
+"#;
+    let program = super::lower("operands.ex", source, Some(Default::default())).unwrap();
+    let names: Vec<_> = program
+        .functions
+        .iter()
+        .filter_map(|f| f.stack_origin.as_ref().map(|origin| origin.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "-entry/0-fun-0-",
+            "-entry/0-fun-3-",
+            "-entry/0-fun-2-",
+            "-entry/0-fun-1-"
+        ]
+    );
+}
+
+#[test]
 fn delegate_cleanup_closures_belong_to_their_defining_module() {
     // Projecting a delegated try/after introduces a pair of callbacks.
     // A later module must never inherit their indexes or stack names.
