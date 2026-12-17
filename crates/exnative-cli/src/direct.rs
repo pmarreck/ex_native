@@ -1,5 +1,6 @@
 //! Lower the Rust expander's module payloads directly to the analyzer's
 //! input. This build has no fallback to the Elixir frontend.
+mod bindings;
 mod bits;
 mod branches;
 mod closures;
@@ -300,6 +301,7 @@ fn translate(
         if atom(kind) != Some("elixir_v1") {
             return Err("unknown module format".into());
         }
+        let first_function = functions.len();
         let mut signatures = specs::collect(specs, file)?;
         let definitions = info
             .iter()
@@ -358,6 +360,7 @@ fn translate(
             functions.push(function);
         }
         functions.append(&mut refs.lifted);
+        bindings::normalize(&mut functions[first_function..], refs.binding_limit);
         refs.next = 0;
     }
     Ok(Compilation {
@@ -375,6 +378,7 @@ struct Lowering {
     module: String,
     reserved: BTreeSet<String>,
     next: usize,
+    binding_limit: u32,
     lifted: Vec<Function>,
     scope: Option<closures::Scope>,
 }

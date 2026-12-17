@@ -149,6 +149,7 @@ annotate=[
 	crates/exnative-cli/src/diagnostic.rs = Span and boxed Diagnostic types for compile errors
 	crates/exnative-cli/src/direct = Rust translation of expanded modules into the native analyzer
 	crates/exnative-cli/src/direct.rs = Translates independently expanded definitions to analyzer input and tracks source aliases
+	crates/exnative-cli/src/direct/bindings.rs = Orders nested assignments and keeps them in the correct evaluation scope
 	crates/exnative-cli/src/direct/bits.rs = Builds bitstrings and translates segment patterns
 	crates/exnative-cli/src/direct/branches.rs = Translates cond, with and comprehensions
 	crates/exnative-cli/src/direct/closures.rs = Lifts anonymous functions and collects the versions they capture

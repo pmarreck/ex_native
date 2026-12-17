@@ -382,3 +382,18 @@ if exn check shadow.ex --native >stdout 2>stderr; then
 fi
 grep -F "redefining module Map (current version defined in memory)" stderr || { cat stderr >&2; exit 1; }
 grep -F 'no native definition or adapter for Map.update!/3' stderr || { cat stderr >&2; exit 1; }
+
+exn emit-rust "${17}" --native --out-dir bindings
+cargo build --manifest-path bindings/Cargo.toml --offline --frozen
+bindings/target/debug/exnative-application >bindings.out
+printf 'evaluated\npayload\nrebound\ntrue\nevaluated\npayload\nnew\nnew\nold\nnew\nfirst\nsecond\nfirst\nsecond\nsecond\nsecond\nsubject\npinned\nsubject\n' >expected
+diff -u expected bindings.out
+exn check "${18}" --native
+exn emit-rust "${19}" --native --out-dir bit-bindings
+cargo build --manifest-path bit-bindings/Cargo.toml --offline --frozen
+bit-bindings/target/debug/exnative-application abc >bit-bindings.out
+printf 'new byte\nold byte\nBA\n66\npayload\nwidth\nsuffix\nabc!\n1\n' >expected
+diff -u expected bit-bindings.out
+exn check "${20}" --native
+exn check "${21}" --actor
+exn check "${22}" --actor

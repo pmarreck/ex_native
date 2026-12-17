@@ -15,11 +15,13 @@ pub(super) struct Scope {
 
 impl Lowering {
     pub(super) fn read(&mut self, version: u32) {
+        self.binding_limit = self.binding_limit.max(version + 1);
         if let Some(scope) = &mut self.scope {
             scope.used.insert(version);
         }
     }
     pub(super) fn bind(&mut self, version: u32) {
+        self.binding_limit = self.binding_limit.max(version + 1);
         if let Some(scope) = &mut self.scope {
             scope.bound.insert(version);
         }
