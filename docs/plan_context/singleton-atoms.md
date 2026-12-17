@@ -419,6 +419,10 @@ be true. The test uses the same module in two cells and another absent
 alias as ordinary data. Renaming the selected module must fail with the
 complete text of decision 0011.
 
-This covers direct reads of static configuration. Variables, function
-boundaries, values nested in containers, and the choices made by
+For a local binding, the analyzer records the possible source cells by
+call depth and variable version while analyzing the successful branch.
+The receiver can be rebound or forwarded through a case result. An
+application setting read only in the condition stays ordinary data.
+
+Function boundaries, values nested in containers, and the choices made by
 `runtime.exs` require separate checks.

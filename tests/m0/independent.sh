@@ -360,6 +360,7 @@ if exn check configured-handler --native --diagnostics json >stdout 2>stderr; th
 fi
 sed -n '/^error\[EXN-CONFIG-MODULE\]/,/^  See docs/p' "$decision" >expected
 test -s expected
+cp expected expected-config-error
 tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
 diff -u expected actual
 
@@ -421,3 +422,41 @@ for word in É-É word-other; do
   printf '%s\n' "$selected" true true true true true true true false true >expected
   diff -u expected regex.out
 done
+
+# Read two different cells through branches and aliases, with a third
+# cell as the condition only. The other branch remains possible at build
+# time even though this process has no arguments.
+cat >configured-handler/lib/main.ex <<'EX'
+defmodule MyApp.Other do
+  def run, do: "other"
+end
+
+defmodule MyApp do
+  def main do
+    gate = Application.get_env(:my_app, :other)
+    selected = if gate == Missing.Name and System.argv() == [] do
+      Application.fetch_env!(:my_app, :alternate)
+    else
+      Application.get_env(:my_app, :handler)
+    end
+    target = selected
+    IO.puts(apply(target, :run, []))
+  end
+end
+EX
+cat >configured-handler/config/config.exs <<'EX'
+import Config
+config :my_app, :handler, MyApp.Handler
+config :my_app, label: MyApp.Handler, other: Missing.Name
+config :my_app, alternate: MyApp.Other
+EX
+if exn check configured-handler --native --diagnostics json >stdout 2>stderr; then
+  echo 'accepted a missing module forwarded through a branch and a local variable' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+diff -u expected-config-error actual
+sed -i 's/:handler, MyApp.Handler/:handler, MyApp.Other/' configured-handler/config/config.exs
+exn explain-reachability configured-handler --native | jq -e '
+  .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
+  [["my_app","alternate"],["my_app","handler"]]'

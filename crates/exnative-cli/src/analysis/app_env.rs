@@ -132,6 +132,8 @@ pub struct EnvCell {
 
 #[derive(Default)]
 pub struct EnvState {
+    /// (call depth, variable version) -> possible configuration cell indices.
+    pub origins: BTreeMap<(usize, u32), BTreeSet<usize>>,
     pub cells: Vec<EnvCell>,
     pub index: BTreeMap<EnvKey, usize>,
     pub writes: BTreeMap<EnvKey, BTreeSet<Type>>,

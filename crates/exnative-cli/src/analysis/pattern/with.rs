@@ -190,8 +190,13 @@ impl Analyzer<'_> {
             let next = if final_step {
                 subject.expression(&format!("{}.matched", rhs.id), &rhs.span)
             } else {
-                self.inspection_scope(pattern, &value, |analyzer| {
-                    analyzer.match_sequence(remaining, context, &scope)
+                let versions = plan.bindings.iter().filter_map(|(version, (subject, _))| {
+                    subject.steps.is_empty().then_some(*version)
+                });
+                self.configuration_scope(versions, &value, |analyzer| {
+                    analyzer.inspection_scope(pattern, &value, |analyzer| {
+                        analyzer.match_sequence(remaining, context, &scope)
+                    })
                 })?
             };
             clauses.push(plan.clause(guards, next));

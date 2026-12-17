@@ -110,6 +110,7 @@ annotate=[
 	crates/exnative-cli/src/analysis/maps.rs = maps module functions: to_list, keys, merge, intersect, take
 	crates/exnative-cli/src/analysis/math.rs = :math functions and constants mapped to native adapters
 	crates/exnative-cli/src/analysis/mfa_apply.rs = apply/3 with module, function and arguments
+	crates/exnative-cli/src/analysis/mfa_apply/config_receiver.rs = Follows module receivers back to application environment reads
 	crates/exnative-cli/src/analysis/optional_string_chars.rs = Optional String.Chars conversion for interpolation
 	crates/exnative-cli/src/analysis/partial_arithmetic.rs = Arithmetic on an operand that may not be a number: compiled with a warning, raising ArithmeticError
 	crates/exnative-cli/src/analysis/pattern = Pattern analysis extensions: comprehensions and with

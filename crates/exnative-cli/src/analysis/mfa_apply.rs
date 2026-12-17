@@ -1,3 +1,4 @@
+mod config_receiver;
 use super::{
     Adapter, Analyzer, CaseClause, Comparison, ExprKind, FunctionId, MatchCheck, MatchFailure,
     MatchStep, Shape, Type, TypedExpr,
@@ -5,77 +6,6 @@ use super::{
 use crate::diagnostic::{Diagnostic, Span};
 
 impl Analyzer<'_> {
-    // Follow only expressions whose result becomes the module. Walking
-    // all descendants would also mark conditions and discarded values.
-    fn configured_receiver(
-        &mut self,
-        expr: &TypedExpr,
-        candidates: &[(String, FunctionId)],
-    ) -> Result<(), Diagnostic> {
-        match &expr.kind {
-            ExprKind::Block(items) => {
-                if let Some(result) = items.last() {
-                    self.configured_receiver(result, candidates)?
-                }
-            }
-            ExprKind::Case { clauses, .. } => {
-                for clause in clauses {
-                    self.configured_receiver(&clause.body, candidates)?
-                }
-            }
-            ExprKind::EnvRead { cell, present, .. }
-                if matches!(present.kind, ExprKind::EnvValue) =>
-            {
-                let entry = &mut self.env.cells[*cell];
-                let super::EnvKey::Application(app, key) = &entry.name else {
-                    return Ok(());
-                };
-                let Some(TypedExpr {
-                    kind: ExprKind::Atom(atom),
-                    ..
-                }) = &entry.initial
-                else {
-                    return Ok(());
-                };
-                entry.module_receiver = true;
-                // A compiled module may lack this particular export. Keep
-                // ordinary UndefinedFunctionError semantics in that case.
-                if candidates.iter().any(|(name, _)| name == atom)
-                    || self
-                        .definitions
-                        .iter()
-                        .any(|(id, f)| f.module_atom.as_ref().unwrap_or(&id.module) == atom)
-                {
-                    return Ok(());
-                }
-                let name = atom
-                    .strip_prefix("Elixir.")
-                    .map_or_else(|| format!(":{atom}"), str::to_owned);
-                let message = format!(
-                    r"configuration names module {name}
-(config :{app}, :{key}), which is not compiled into this executable
-
-  ExNative compiles a closed world: every module a program can call is built
-  into the executable when you compile it. A native executable has no code
-  loader, so it cannot load a module at run time the way a BEAM node can.
-  This is a deliberate difference from standard Elixir.
-
-  To fix it, do one of these:
-  * add {name} to the project or to a dependency the build includes;
-  * correct the module name in the configuration;
-  * if the module is chosen at run time (config/runtime.exs or an
-    environment variable), limit the choice to modules compiled into the
-    executable, and name them in build-time configuration.
-
-  See docs/decisions/0011-closed-world-modules.md."
-                );
-                return Err(self.reject("EXN-CONFIG-MODULE", message, &expr.span));
-            }
-            _ => (),
-        }
-        Ok(())
-    }
-
     pub(super) fn apply_mfa(
         &mut self,
         module: TypedExpr,
