@@ -7,6 +7,7 @@ mod expressions;
 mod handlers;
 use expressions::expression;
 mod patterns;
+mod project;
 mod receivers;
 mod specs;
 mod structs;
@@ -36,42 +37,44 @@ pub(crate) struct References {
     structs: BTreeSet<(usize, usize, String)>,
 }
 
-pub(crate) fn explain(program: &Reachability, refs: &References) -> serde_json::Result<String> {
+pub(crate) fn explain(program: &Reachability, files: &[References]) -> serde_json::Result<String> {
     let mut report = serde_json::to_value(program)?;
     let mut occurrences = Vec::new();
-    for (module, facts) in &refs.source.modules {
-        for fact in facts {
-            let role = match fact.role {
-                Role::Definition => "definition",
-                Role::Call => "call",
-                Role::Struct => "struct",
-                Role::Behaviour => "behaviour",
-                Role::Use => "use",
-                Role::Directive => "directive",
-                Role::Name => "name",
-                Role::Config(_) => "config",
-                Role::Value => "value",
-            };
-            let confirmed = fact.role == Role::Call
-                && !fact.assumed
-                && fact.site.is_some_and(|(line, column)| {
-                    refs.calls.contains(&(line, column, module.clone()))
-                });
-            let forwarded = fact.role == Role::Value
-                && !fact.assumed
-                && !fact.typespec
-                && refs
-                    .receivers
-                    .contains(&(fact.line, fact.column, module.clone()));
-            let structure = fact.role == Role::Struct
-                && !fact.assumed
-                && fact.site.is_some_and(|(line, column)| {
-                    refs.structs.contains(&(line, column, module.clone()))
-                });
-            occurrences.push(json!({
+    for refs in files {
+        for (module, facts) in &refs.source.modules {
+            for fact in facts {
+                let role = match fact.role {
+                    Role::Definition => "definition",
+                    Role::Call => "call",
+                    Role::Struct => "struct",
+                    Role::Behaviour => "behaviour",
+                    Role::Use => "use",
+                    Role::Directive => "directive",
+                    Role::Name => "name",
+                    Role::Config(_) => "config",
+                    Role::Value => "value",
+                };
+                let confirmed = fact.role == Role::Call
+                    && !fact.assumed
+                    && fact.site.is_some_and(|(line, column)| {
+                        refs.calls.contains(&(line, column, module.clone()))
+                    });
+                let forwarded = fact.role == Role::Value
+                    && !fact.assumed
+                    && !fact.typespec
+                    && refs
+                        .receivers
+                        .contains(&(fact.line, fact.column, module.clone()));
+                let structure = fact.role == Role::Struct
+                    && !fact.assumed
+                    && fact.site.is_some_and(|(line, column)| {
+                        refs.structs.contains(&(line, column, module.clone()))
+                    });
+                occurrences.push(json!({
                 "file":refs.source.files[fact.file], "line":fact.line, "column":fact.column,
                 "atom":module, "role":role, "confirmed_call":confirmed, "receiver_argument":forwarded, "confirmed_struct":structure, "assumed":fact.assumed
             }));
+            }
         }
     }
     report["source_aliases"] = occurrences.into();
@@ -108,20 +111,23 @@ fn warning(file: &str, line: u32, column: Option<u32>, message: String) -> Diagn
     diagnostic
 }
 
+#[derive(Default)]
 pub(crate) struct Compilation {
+    pub project: crate::wire::Project,
     pub functions: Vec<Function>,
     pub script_entry: Option<crate::wire::ScriptEntry>,
-    pub references: References,
+    pub references: Vec<References>,
     pub warnings: Vec<Diagnostic>,
 }
 
 pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
     let file = path.to_str().ok_or("source path must be UTF-8")?;
-    if !path.is_file() {
-        return Err("the independent frontend requires a single file".into());
-    }
-    let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
-    let mut result = lower(file, &text, false)?;
+    let mut result = if path.is_dir() {
+        project::compile(path)?
+    } else {
+        let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
+        lower(file, &text, false)?
+    };
     if actor {
         for (name, text) in [
             (
@@ -148,7 +154,7 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
     Ok(result)
 }
 
-fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
+fn parse(file: &str, text: &str) -> Result<(Term, Vec<Diagnostic>), String> {
     let options = Options {
         columns: true,
         token_metadata: true,
@@ -158,18 +164,31 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
         ParseError::Unsupported(reason) => format!("{file}: unsupported syntax: {reason}"),
         ParseError::Syntax(reason) => format!("{file}: syntax error: {reason}"),
     })?;
-    if !helper {
-        crate::explicit_else::check_source(file, &forms)?;
-    }
-    let mut diagnostics: Vec<_> = warnings
+    let diagnostics: Vec<_> = warnings
         .into_iter()
         .map(|w| warning(file, w.line as u32, w.column.map(|c| c as u32), w.message))
         .collect();
+    Ok((forms, diagnostics))
+}
+
+fn library() -> Result<exnative_expander::library::Library, String> {
+    let files = LIBRARY
+        .iter()
+        .map(|(file, _)| (*file).to_owned())
+        .collect::<Vec<_>>();
+    exnative_expander::library::Library::compile(&files, bundled())
+        .map_err(|failure| stopped("frontend/stdlib", failure))
+}
+
+fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
+    let (forms, diagnostics) = parse(file, text)?;
+    if !helper {
+        crate::explicit_else::check_source(file, &forms)?;
+    }
     let mut refs = Lowering::default();
     refs.report.source.files.push(file.to_owned());
     refs.report.source.add(0, references(&forms));
-    let mut functions = Vec::new();
-    let mut flow = receivers::Flow::new(&forms);
+    let flow = receivers::Flow::new(&forms);
     let (forms, entry) = if helper {
         (forms, None)
     } else {
@@ -190,15 +209,23 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
     let result = if helper {
         exnative_expander::definitions::expand_file_with(&forms, file, bundled())
     } else {
-        let files = LIBRARY
-            .iter()
-            .map(|(file, _)| (*file).to_owned())
-            .collect::<Vec<_>>();
-        let library = exnative_expander::library::Library::compile(&files, bundled())
-            .map_err(|failure| stopped("frontend/stdlib", failure))?;
-        expand_file_from(&forms, file, &cwd, library)
+        expand_file_from(&forms, file, &cwd, library()?)
     }
     .map_err(|e| stopped(file, e))?;
+    let mut compilation = translate(file, result, diagnostics, refs, flow, helper)?;
+    compilation.script_entry = script_entry;
+    Ok(compilation)
+}
+
+fn translate(
+    file: &str,
+    result: Expansion,
+    mut diagnostics: Vec<Diagnostic>,
+    mut refs: Lowering,
+    mut flow: receivers::Flow,
+    helper: bool,
+) -> Result<Compilation, String> {
+    let mut functions = Vec::new();
     let (modules, warnings) = match result {
         Expansion::Modules { modules, warnings } => (modules, warnings),
         Expansion::Rejected(reason) => {
@@ -318,10 +345,10 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
     }
     flow.apply(&mut functions, &mut refs.report);
     Ok(Compilation {
-        script_entry,
         functions,
-        references: refs.report,
+        references: vec![refs.report],
         warnings: diagnostics,
+        ..Compilation::default()
     })
 }
 

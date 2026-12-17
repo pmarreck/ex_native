@@ -92,6 +92,19 @@ impl Settings {
         Ok(settings)
     }
 
+    /// Project settings in key order, escaped for use as literal expressions.
+    pub fn entries(&self) -> Expanded<Vec<(String, String, Term)>> {
+        self.0
+            .iter()
+            .map(|((app, key), value)| {
+                let Some(term) = value.to_term() else {
+                    return unsupported("application value is not a literal");
+                };
+                Ok((app.clone(), key.clone(), crate::attributes::quote(&term)?))
+            })
+            .collect()
+    }
+
     pub(crate) fn lookup(&self, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         let (app, key, default) = match (function, args) {
             ("compile_env", [_, Value::Atom(app), Value::Atom(key), default]) => {

@@ -213,3 +213,57 @@ jq -e --arg entry "ExNative.Script.S$hash.__exnative_script__/0" '.entry == $ent
 jq -e '.entry == "StandaloneEntry.run/0"' independent-script-entry/reachability.json
 exn explain-reachability independent-script.exs --native --entry StandaloneScript.main/0 |
   jq -e '.entry == "StandaloneScript.main/0"'
+
+# This is the same source tree and sequence of edits as the Mix oracle
+# check. This derivation never reads the oracle's output or its _build.
+cp -r --no-preserve=mode,ownership "${12}" project
+project_output() {
+  MIX_ENV=$1 exn emit-rust project --native --out-dir "$2"
+  cargo build --manifest-path "$2/Cargo.toml" --offline --frozen
+  "$2/target/debug/exnative-application" >"$2.out"
+  printf '%s\n' "$3" >expected
+  diff -u expected "$2.out"
+  jq -e '.entry=="ProjectEntrypoint.main/0"' "$2/reachability.json"
+}
+project_output dev development 41
+project_output test testing 49
+sed -i 's/value \* 2/value * 3/' project/packages/util/lib/util.ex
+project_output dev updated 61
+mv project/lib project/source
+sed -i 's/app: :native_project,/app: :native_project, elixirc_paths: ["source"],/' project/mix.exs
+project_output dev configured 61
+exn explain-reachability project --native | jq -e '.source_aliases |
+  any(.atom=="Elixir.ProjectUtility" and .confirmed_call and (.file|endswith("/helper/lib/helper.ex")))'
+project_error() {
+  if exn check project --native >stdout 2>stderr; then
+    echo "accepted invalid project: $1" >&2
+    exit 1
+  fi
+  grep -F "$1" stderr
+}
+cp project/mix.exs manifest
+sed -i 's/project_helper/unknown/' project/mix.exs
+project_error 'expected dependency unknown, found project_helper'
+cat >project/mix.exs <<'EX'
+defmodule NativeProject.MixProject do
+  use Mix.Project
+  def project do
+    [app: :native_project, elixirc_paths: ["source"], version: "0.1.0",
+     deps: [{:project_helper, path: "."}]]
+  end
+end
+EX
+project_error 'cyclic dependency'
+cat >project/mix.exs <<'EX'
+defmodule NativeProject.MixProject do
+  use Mix.Project
+  def project do
+    [app: :native_project, elixirc_paths: ["source"], custom: true, version: "0.1.0",
+     deps: [{:project_helper, path: "packages/helper"}]]
+  end
+end
+EX
+project_error 'unsupported Mix project definition'
+cp manifest project/mix.exs
+cp project/source/z_model.ex project/source/duplicate.ex
+project_error 'duplicate project module'

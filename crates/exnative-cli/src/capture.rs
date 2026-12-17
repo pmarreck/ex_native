@@ -75,7 +75,7 @@ pub(crate) struct Captured {
     pub project: wire::Project,
     pub frontend_warnings: usize,
     #[cfg(feature = "independent")]
-    pub references: direct::References,
+    pub references: Vec<direct::References>,
 }
 
 pub(crate) fn capture(
@@ -100,6 +100,7 @@ pub(crate) fn capture(
     #[cfg(feature = "independent")]
     if supplied_frame.is_none() {
         let direct::Compilation {
+            project,
             script_entry,
             functions,
             references,
@@ -113,7 +114,7 @@ pub(crate) fn capture(
         return Ok(Captured {
             definitions: functions,
             script_entry,
-            project: wire::Project::default(),
+            project,
             frontend_warnings,
             references,
         });
@@ -278,7 +279,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 project,
                 frontend_warnings: warnings,
                 #[cfg(feature = "independent")]
-                references: direct::References::default(),
+                references: Vec::new(),
             })
         }
         wire::Packet::SourceError { mut diagnostics } => {
