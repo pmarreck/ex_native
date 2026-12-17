@@ -119,3 +119,55 @@ pub(super) fn lift(
         captures,
     })
 }
+
+/// A named capture retains the module atom and its printed form. Local
+/// captures can refer to private functions and have no remote target.
+pub(super) fn capture(args: &[Term]) -> Result<Node, String> {
+    let [signature] = args else {
+        return Err("invalid function capture".into());
+    };
+    let Some((op, _, parts)) = triple(signature) else {
+        return Err("missing capture signature".into());
+    };
+    let Some([target, arity]) = list(parts) else {
+        return Err("invalid capture signature".into());
+    };
+    if atom(op) != Some("/") {
+        return Err("invalid capture operator".into());
+    }
+    let arity = super::number(arity).ok_or("missing capture arity")? as usize;
+    let Some((head, _, context)) = triple(target) else {
+        return Err("invalid capture target".into());
+    };
+    if let Some(name) = atom(head)
+        && atom(context).is_some()
+    {
+        return Ok(Node::FunctionRef {
+            module: None,
+            module_atom: None,
+            name: name.to_owned(),
+            arity,
+            inspected: None,
+        });
+    }
+    let Some((dot, _, pair)) = triple(head) else {
+        return Err("invalid remote capture".into());
+    };
+    let Some([Term::Atom(module), Term::Atom(name)]) = list(pair) else {
+        return Err("unsupported dynamic function capture".into());
+    };
+    if atom(dot) != Some(".") || list(context) != Some(&[]) {
+        return Err("invalid remote capture signature".into());
+    }
+    let printed =
+        exnative_expander::quoted::inspect_atom(module).ok_or("unsupported module spelling")?;
+    let function =
+        exnative_expander::quoted::remote_name(name).ok_or("unsupported function spelling")?;
+    Ok(Node::FunctionRef {
+        module: Some(super::module_name(module).to_owned()),
+        module_atom: Some(module.clone()),
+        name: name.clone(),
+        arity,
+        inspected: Some(format!("&{printed}.{function}/{arity}")),
+    })
+}

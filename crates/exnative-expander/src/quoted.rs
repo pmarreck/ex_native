@@ -23,8 +23,8 @@ use crate::meta::{atom, is_true, list, triple};
 
 mod atoms;
 
-pub use atoms::inspect_atom;
-use atoms::{binary, identifier, inspect_key, remote_name, unary};
+use atoms::{binary, identifier, inspect_key, unary};
+pub use atoms::{inspect_atom, remote_name};
 
 /// `Macro.to_string/1` of `ast`, for the forms this prints. Elixir lays
 /// it out 98 columns wide; a line longer than this prints, which Elixir

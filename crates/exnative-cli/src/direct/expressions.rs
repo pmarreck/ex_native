@@ -184,7 +184,11 @@ pub(super) fn expression(
                 Some("receive") => patterns::receive(args, &id, &span, refs)?,
                 Some("<<>>") => super::bits::build(args, &id, &span, refs)?,
                 Some("try") => super::handlers::lower(args, &id, &span, refs)?,
-                Some("%" | "&" | "for" | "with") => {
+                Some("for") => super::branches::comprehension(args, &id, &span, refs)?,
+                Some("with") => super::branches::with(args, &id, &span, refs)?,
+                Some("cond") => super::branches::cond(args, &id, &span, refs)?,
+                Some("&") => closures::capture(args)?,
+                Some("%") => {
                     return Err(format!("{id}: unsupported special form {head:?}"));
                 }
                 Some(name) => Node::Call {

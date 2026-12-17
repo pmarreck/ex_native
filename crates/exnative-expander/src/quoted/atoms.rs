@@ -158,7 +158,7 @@ pub(super) fn inspect_key(name: &str) -> Option<String> {
 }
 
 /// `Macro.inspect_atom(:remote_call, atom)`.
-pub(super) fn remote_name(name: &str) -> Option<String> {
+pub fn remote_name(name: &str) -> Option<String> {
     match classify(name)? {
         Class::Identifier | Class::Operator => Some(name.to_owned()),
         Class::NotCallable | Class::Alias => Some(format!("\"{name}\"")),

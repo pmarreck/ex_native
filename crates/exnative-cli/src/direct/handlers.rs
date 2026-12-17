@@ -6,7 +6,10 @@ use crate::wire::{Clause, Node, RescueClause};
 use exnative_expander::meta::{atom, get, list, triple};
 use exnative_syntax::term::Term;
 
-fn arrow<'a>(form: &'a Term, span: &Span) -> Result<(&'a [Term], &'a Term, Span), String> {
+pub(super) fn arrow<'a>(
+    form: &'a Term,
+    span: &Span,
+) -> Result<(&'a [Term], &'a Term, Span), String> {
     let Some((op, meta, args)) = triple(form) else {
         return Err("invalid handler".into());
     };

@@ -2,7 +2,7 @@
 use super::{Lowering, expression, expressions::list_parts, location, tuple, variable};
 use crate::diagnostic::Span;
 use crate::wire::{
-    Clause, ClauseHead, GuardHead, GuardOperator, Implementation, Node, Pattern, PatternNode,
+    Clause, ClauseHead, Expr, GuardHead, GuardOperator, Implementation, Node, Pattern, PatternNode,
 };
 use exnative_expander::meta::{atom, get, list, triple};
 use exnative_expander::quoted;
@@ -119,18 +119,7 @@ pub(super) fn cases(
         }
         let id = format!("{id}.clause.{index}");
         let origin = location(meta, span);
-        let (subject, guards) = match triple(head) {
-            Some((Term::Atom(name), _, arguments)) if name == "when" => {
-                let Some([p, guard]) = list(arguments) else {
-                    return Err("invalid case guard".into());
-                };
-                (
-                    p,
-                    vec![expression(guard, format!("{id}.guard.0"), &origin, refs)?],
-                )
-            }
-            _ => (head, vec![]),
-        };
+        let (subject, guards) = guarded(head, &id, &origin, refs)?;
         clauses.push(Clause {
             patterns: vec![pattern(subject, format!("{id}.pattern.0"), &origin, refs)?],
             guards,
@@ -296,4 +285,37 @@ pub(super) fn receive(
         timeout,
         beam_timeout_span: None,
     })
+}
+
+pub(super) fn guarded<'a>(
+    head: &'a Term,
+    id: &str,
+    span: &Span,
+    refs: &mut Lowering,
+) -> Result<(&'a Term, Vec<Expr>), String> {
+    fn parts(t: &Term) -> Option<(&Term, &Term)> {
+        let (op, _, args) = triple(t)?;
+        let [left, right] = list(args)? else {
+            return None;
+        };
+        (atom(op) == Some("when")).then_some((left, right))
+    }
+    let Some((subject, guard)) = parts(head) else {
+        return Ok((head, vec![]));
+    };
+    let mut guards = Vec::new();
+    let mut pending = vec![guard];
+    while let Some(term) = pending.pop() {
+        if let Some((l, r)) = parts(term) {
+            pending.extend([r, l]);
+        } else {
+            guards.push(expression(
+                term,
+                format!("{id}.guard.{}", guards.len()),
+                span,
+                refs,
+            )?);
+        }
+    }
+    Ok((subject, guards))
 }

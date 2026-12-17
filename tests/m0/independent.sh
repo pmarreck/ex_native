@@ -101,3 +101,9 @@ printf 'world!\n' >expected
 diff -u expected sdk-macro.out
 printf 'world says café\n239\nabc\n' >expected
 diff -u expected cross-target.out
+
+exn emit-rust "$fixtures/independent-branches.ex" --native --out-dir branches
+cargo build --manifest-path branches/Cargo.toml --offline --frozen
+branches/target/debug/exnative-application >branches.out
+printf 'positive\nnegative\n12\n4\n0\ntrue\n6\n' >expected
+diff -u expected branches.out
