@@ -65,3 +65,25 @@ if exn check unused.ex --native --warnings-as-errors >stdout 2>stderr; then
 fi
 grep -F EXN-WARNINGS stderr
 exn check "$3" --native
+
+exn emit-rust "$fixtures/independent-handlers.ex" --native --out-dir handlers
+cargo build --manifest-path handlers/Cargo.toml --offline --frozen
+for mode in ok error throw exit; do
+  handlers/target/debug/exnative-application "$mode"
+done >handlers.out
+printf 'returned\ncleanup\nrescued\ncleanup\nthrown\ncleanup\nstopped\ncleanup\n' >expected
+diff -u expected handlers.out
+
+for app in independent-actor pid; do
+  case "$app" in
+    independent-actor) src=$fixtures/independent-actor.ex ;;
+    pid) src=$4 ;;
+  esac
+  exn emit-rust "$src" --actor --out-dir "$app"
+  cargo build --manifest-path "$app/Cargo.toml" --offline --frozen
+  timeout 60s "$app/target/debug/exnative-application" >"$app.out"
+done
+printf 'from a worker\nsaved message\nempty mailbox\n' >expected
+diff -u expected independent-actor.out
+printf 'true\ntrue\ntrue\ntrue\nsame actor after suspension\n' >expected
+diff -u expected pid.out

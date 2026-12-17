@@ -276,13 +276,17 @@
       # cargo fmt --all follows optional path dependencies even with their
       # features disabled. Keep every referenced Rust module available.
       compilerSources = sourcesFor false;
-      sourcesFor = _: pkgs.lib.fileset.toSource {
+      sourcesFor = independent: pkgs.lib.fileset.toSource {
         root = ./.;
         fileset = pkgs.lib.fileset.unions ([
           ./Cargo.toml ./Cargo.lock ./frontend/native_helpers/list_to_string_argument.txt
           ./crates/exnative-cli ./crates/exnative-syntax
           ./crates/exnative-eval ./crates/exnative-expander
-        ]);
+        ] ++ (if independent then [
+          ./frontend/kernel_conditionals.exs
+          ./frontend/native_helpers/binary_device.ex ./frontend/native_helpers/standard_input.ex
+          ./frontend/native_helpers/standard_output.ex
+        ] else []));
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
       # The license notices of every Cargo package the compiler is built
@@ -542,7 +546,7 @@
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
-        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures} ${./tests/m2/values/equality.ex}
+        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures} ${./tests/m2/values/equality.ex} ${./tests/m8/pid.ex}
         touch "$out"
       '';
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };

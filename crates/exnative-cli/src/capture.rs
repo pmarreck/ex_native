@@ -103,7 +103,7 @@ pub(crate) fn capture(
             functions,
             references,
             warnings,
-        } = direct::compile(source)
+        } = direct::compile(source, target == Target::Actor)
             .map_err(|message| (1, Diagnostic::error("EXN-FRONTEND", message)))?;
         let frontend_warnings = warnings.len();
         for diagnostic in warnings {

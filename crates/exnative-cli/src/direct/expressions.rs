@@ -182,7 +182,9 @@ pub(super) fn expression(
                 },
                 Some("%{}") => map(args, &id, &span, refs)?,
                 Some("fn") => closures::lift(args, &id, &span, refs)?,
-                Some("%" | "&" | "try" | "receive" | "for" | "with" | "<<>>") => {
+                Some("receive") => patterns::receive(args, &id, &span, refs)?,
+                Some("try") => super::handlers::lower(args, &id, &span, refs)?,
+                Some("%" | "&" | "for" | "with" | "<<>>") => {
                     return Err(format!("{id}: unsupported special form {head:?}"));
                 }
                 Some(name) => Node::Call {

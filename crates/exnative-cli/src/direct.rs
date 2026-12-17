@@ -2,6 +2,7 @@
 //! input. This build has no fallback to the Elixir frontend.
 mod closures;
 mod expressions;
+mod handlers;
 use expressions::expression;
 mod patterns;
 use crate::analysis::Reachability;
@@ -95,17 +96,45 @@ pub(crate) struct Compilation {
     pub warnings: Vec<Diagnostic>,
 }
 
-pub(crate) fn compile(path: &Path) -> Result<Compilation, String> {
+pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
     let file = path.to_str().ok_or("source path must be UTF-8")?;
     if !path.is_file() {
         return Err("the independent frontend requires a single file".into());
     }
     let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
+    let mut result = lower(file, &text, false)?;
+    if actor {
+        for (name, text) in [
+            (
+                "binary_device",
+                include_str!("../../../frontend/native_helpers/binary_device.ex"),
+            ),
+            (
+                "standard_output",
+                include_str!("../../../frontend/native_helpers/standard_output.ex"),
+            ),
+            (
+                "standard_input",
+                include_str!("../../../frontend/native_helpers/standard_input.ex"),
+            ),
+        ] {
+            let file = format!("frontend/native_helpers/{name}.ex");
+            let mut helper = lower(&file, text, true)?;
+            for function in &mut helper.functions {
+                function.native_helper = true;
+            }
+            result.functions.extend(helper.functions);
+        }
+    }
+    Ok(result)
+}
+
+fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
     let options = Options {
         columns: true,
         token_metadata: true,
     };
-    let (parsed, warnings) = string_to_quoted_with_warnings(&text, file, options);
+    let (parsed, warnings) = string_to_quoted_with_warnings(text, file, options);
     let forms = parsed.map_err(|error| match error {
         ParseError::Unsupported(reason) => format!("{file}: unsupported syntax: {reason}"),
         ParseError::Syntax(reason) => format!("{file}: syntax error: {reason}"),
@@ -119,7 +148,16 @@ pub(crate) fn compile(path: &Path) -> Result<Compilation, String> {
     refs.report.source.add(0, references(&forms));
     let mut functions = Vec::new();
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
-    let result = expand_file_from(&forms, file, &cwd).map_err(|e| stopped(file, e))?;
+    let result = if helper {
+        let loader = exnative_expander::state::Loader(std::rc::Rc::new(|path| {
+            (path == "frontend/kernel_conditionals.exs")
+                .then(|| include_str!("../../../frontend/kernel_conditionals.exs").to_owned())
+        }));
+        exnative_expander::definitions::expand_file_with(&forms, file, loader)
+    } else {
+        expand_file_from(&forms, file, &cwd)
+    }
+    .map_err(|e| stopped(file, e))?;
     let (modules, warnings) = match result {
         Expansion::Modules { modules, warnings } => (modules, warnings),
         Expansion::Rejected(reason) => {
@@ -154,6 +192,16 @@ pub(crate) fn compile(path: &Path) -> Result<Compilation, String> {
         ));
     }
     for module in modules {
+        if helper
+            && !matches!(
+                module.name.as_str(),
+                "Elixir.ExNative.Native.BinaryDevice"
+                    | "Elixir.ExNative.Native.IoRequest"
+                    | "Elixir.ExNative.Native.IoOutput"
+            )
+        {
+            continue;
+        }
         let payload = module.payload.map_err(|e| stopped(file, e))?;
         let Some((kind, Term::Map(info), specs)) = triple(&payload) else {
             return Err("invalid expansion".into());

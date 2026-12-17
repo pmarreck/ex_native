@@ -2,9 +2,9 @@
 use super::{Lowering, expression, expressions::list_parts, location, tuple, variable};
 use crate::diagnostic::Span;
 use crate::wire::{
-    Clause, ClauseHead, GuardHead, GuardOperator, Implementation, Pattern, PatternNode,
+    Clause, ClauseHead, GuardHead, GuardOperator, Implementation, Node, Pattern, PatternNode,
 };
-use exnative_expander::meta::{atom, list, triple};
+use exnative_expander::meta::{atom, get, list, triple};
 use exnative_expander::quoted;
 use exnative_syntax::term::Term;
 
@@ -234,5 +234,63 @@ fn guard_head(term: &Term, parent: u8) -> Option<GuardHead> {
     }
     Some(GuardHead::Check {
         text: quoted::to_string(term)?,
+    })
+}
+
+pub(super) fn receive(
+    args: &[Term],
+    id: &str,
+    span: &Span,
+    refs: &mut Lowering,
+) -> Result<Node, String> {
+    let [options] = args else {
+        return Err("invalid receive options".into());
+    };
+    let clauses = match get(options, "do") {
+        None => Vec::new(),
+        Some(empty) if matches!(triple(empty),Some((Term::Atom(name),_,body)) if name=="__block__" && list(body)==Some(&[])) => {
+            Vec::new()
+        }
+        Some(clauses) => cases(
+            list(clauses).ok_or("invalid receive clauses")?,
+            id,
+            span,
+            refs,
+        )?,
+    };
+    let timeout = match get(options, "after") {
+        None => None,
+        Some(after) => {
+            let Some([clause]) = list(after) else {
+                return Err("invalid receive timeout".into());
+            };
+            let Some((arrow, meta, parts)) = triple(clause) else {
+                return Err("invalid timeout clause".into());
+            };
+            let Some([head, body]) = list(parts) else {
+                return Err("invalid timeout body".into());
+            };
+            let Some([duration]) = list(head) else {
+                return Err("missing timeout expression".into());
+            };
+            if atom(arrow) != Some("->") {
+                return Err("invalid timeout arrow".into());
+            }
+            let origin = location(meta, span);
+            Some((
+                Box::new(expression(
+                    duration,
+                    format!("{id}.timeout"),
+                    &origin,
+                    refs,
+                )?),
+                Box::new(expression(body, format!("{id}.after"), &origin, refs)?),
+            ))
+        }
+    };
+    Ok(Node::Receive {
+        clauses,
+        timeout,
+        beam_timeout_span: None,
     })
 }
