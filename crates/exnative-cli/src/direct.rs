@@ -4,6 +4,7 @@ mod bindings;
 mod bits;
 mod branches;
 mod closures;
+mod delegates;
 mod enumerable;
 mod expressions;
 mod handlers;
@@ -261,6 +262,7 @@ fn translate(
             w.message,
         ));
     }
+    let delegates = delegates::Plan::build(&modules);
     refs.source_reducers |= modules.iter().any(|m| enumerable::implementation(&m.name));
     for mut module in modules {
         if helper && module.name == "Elixir.ExNative.Std.UnicodeConversionError" {
@@ -349,6 +351,9 @@ fn translate(
                 Some(Implementation::Clauses { .. })
             ) {
                 function.function_mfa = Some(id);
+            }
+            if let Some(companion) = delegates.lower(&function, &mut refs)? {
+                functions.push(companion);
             }
             functions.push(function);
         }

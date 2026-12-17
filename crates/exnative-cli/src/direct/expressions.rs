@@ -120,6 +120,20 @@ pub(super) fn expression(
             inspected: None,
             ansi: None,
         },
+        Term::Tuple(parts) if matches!(parts.as_slice(),[tag,_,_,_] if atom(tag)==Some("enumerable_delegate")) =>
+        {
+            use crate::wire::EnumerableSource;
+            let domain = match atom(&parts[2]) {
+                Some("Elixir.Enumerable.List") => EnumerableSource::List,
+                Some("Elixir.Enumerable.Range") => EnumerableSource::Range,
+                Some("Elixir.Enumerable") => EnumerableSource::ListOrRange,
+                _ => return Err("invalid delegated source".into()),
+            };
+            Node::EnumerableDelegate {
+                source: Box::new(expression(&parts[3], format!("{id}.source"), &span, refs)?),
+                domain,
+            }
+        }
         Term::Tuple(pair) if pair.len() == 2 => Node::Tuple {
             items: children(pair)?,
         },

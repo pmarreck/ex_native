@@ -491,3 +491,17 @@ diff -u expected chardata.out
 chardata/target/debug/exnative-application $'e\xcc\x81' >combining.out
 printf '2\né\n%sé\ntrue\n' "$body" >expected
 diff -u expected combining.out
+
+exn check "$sources/m6/mixed-enumerable.ex" --native
+exn emit-rust "$sources/m6/protocol-delegate.ex" --native --out-dir delegate
+cargo build --manifest-path delegate/Cargo.toml --offline --frozen
+while IFS='|' read -r mode result; do
+  delegate/target/debug/exnative-application "$mode" >delegate.out
+  printf '%b\n' "protocol\nforward\n$result" >expected
+  diff -u expected delegate.out
+done <<'CASES'
+list|2\n4\ncleanup\n6
+range|3\n2\n1\ncleanup\n6
+empty|cleanup\n0
+error|2\ncleanup\nreducer failed
+CASES

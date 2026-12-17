@@ -154,6 +154,7 @@ annotate=[
 	crates/exnative-cli/src/direct/bits.rs = Builds bitstrings and translates segment patterns
 	crates/exnative-cli/src/direct/branches.rs = Translates cond, with and comprehensions
 	crates/exnative-cli/src/direct/closures.rs = Lifts anonymous functions and collects the versions they capture
+	crates/exnative-cli/src/direct/delegates.rs = Recognizes protocol reductions that forward the caller controls unchanged
 	crates/exnative-cli/src/direct/enumerable.rs = Adapts source Enumerable reducers for Enum and list comprehensions
 	crates/exnative-cli/src/direct/expressions.rs = Translates expanded calls, containers, control flow and literal values
 	crates/exnative-cli/src/direct/handlers.rs = Translates try bodies, rescue and catch clauses, and cleanup

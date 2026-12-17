@@ -11,7 +11,7 @@ pub(super) fn implementation(name: &str) -> bool {
     name.starts_with("Elixir.Enumerable.")
 }
 
-fn helper_name(used: &mut BTreeSet<String>, stem: &str) -> String {
+pub(super) fn helper_name(used: &mut BTreeSet<String>, stem: &str) -> String {
     for i in 0.. {
         let name = format!("__exnative_{stem}_{i}");
         if used.insert(name.clone()) {
@@ -32,6 +32,12 @@ pub(super) fn add(functions: &mut Vec<Function>) {
             || f.arity != 3
             || !f.public
             || f.native_helper
+        {
+            continue;
+        }
+        if functions
+            .iter()
+            .any(|other| other.module_atom == f.module_atom && other.enumerable_source.is_some())
         {
             continue;
         }
