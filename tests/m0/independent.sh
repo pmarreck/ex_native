@@ -358,3 +358,27 @@ sed -n '/^error\[EXN-CONFIG-MODULE\]/,/^  See docs/p' "${13}" >expected
 test -s expected
 tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
 diff -u expected actual
+
+# Runtime definitions from the same library the evaluator used.
+exn check "${15}" --native
+exn check "${16}" --native
+exn emit-rust "${14}" --native --out-dir aliasing
+cargo build --manifest-path aliasing/Cargo.toml --offline --frozen
+aliasing/target/debug/exnative-application >aliasing.out
+printf '1 100 2 2\n5 10 15 1055\n5 7 15 7028\n1 11 1 11\n8 8 99 8\n2 2 4\n7 8 1\n20\n1 2\n' >expected
+diff -u expected aliasing.out
+jq -e '.functions | keys | any(startswith("Map.update!/3"))' aliasing/reachability.json
+cat >shadow.ex <<'EX'
+defmodule Map do
+  def local, do: :mine
+end
+defmodule Shadow do
+  def main, do: Map.update!(%{a: 2}, :a, &(&1 + 1))
+end
+EX
+if exn check shadow.ex --native >stdout 2>stderr; then
+  echo 'linked a library definition into a source-defined module' >&2
+  exit 1
+fi
+grep -F "redefining module Map (current version defined in memory)" stderr || { cat stderr >&2; exit 1; }
+grep -F 'no native definition or adapter for Map.update!/3' stderr || { cat stderr >&2; exit 1; }

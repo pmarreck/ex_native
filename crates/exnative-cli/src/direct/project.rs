@@ -2,8 +2,8 @@
 mod manifest;
 
 use super::{
-    Compilation, Diagnostic, Expansion, Lowering, References, Span, Term, expression, library,
-    parse, receivers, references, stopped, translate,
+    Compilation, Diagnostic, Expansion, Lowering, References, Span, Term, expression, parse,
+    receivers, references, stopped, translate,
 };
 use crate::wire::{ApplicationEnv, ApplicationSpec};
 use exnative_expander::{
@@ -193,7 +193,10 @@ fn configuration(
     Ok(settings)
 }
 
-pub(super) fn compile(path: &Path) -> Result<Compilation, String> {
+pub(super) fn compile(
+    path: &Path,
+    lib: &exnative_expander::library::Library,
+) -> Result<Compilation, String> {
     let source_path = utf8(path)?;
     let mut graph = Graph::default();
     let root = graph.load(path, None)?;
@@ -201,18 +204,17 @@ pub(super) fn compile(path: &Path) -> Result<Compilation, String> {
         warnings: graph.warnings,
         ..Default::default()
     };
-    let lib = library()?;
-    let settings = configuration(&graph.paths[&root], &lib, &mut out)?;
+    let settings = configuration(&graph.paths[&root], lib, &mut out)?;
     let loader = Loader(Rc::new(|_| None));
     let sources: Vec<_> = graph.units.iter().map(Unit::source).collect();
-    let project = Project::prepare(&lib, &sources, loader.clone(), settings)
+    let project = Project::prepare(lib, &sources, loader.clone(), settings)
         .map_err(|e| stopped(source_path, e))?;
     let mut declared = BTreeMap::new();
     let mut expanded = vec![];
     let mut modules = BTreeSet::new();
     for unit in &graph.units {
         let result = project
-            .expand(&lib, &unit.source(), loader.clone())
+            .expand(lib, &unit.source(), loader.clone())
             .map_err(|e| stopped(&unit.file, e))?;
         if let Expansion::Modules {
             modules: definitions,

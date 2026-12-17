@@ -22,6 +22,16 @@ impl Library {
     /// supplied loader can answer requests for files. During bootstrap
     /// the evaluator uses its built-in functions for macro dependencies.
     pub fn compile(files: &[String], loader: Loader) -> Expanded<Self> {
+        Self::compile_with(files, loader, |_, _| {})
+    }
+
+    /// Hand the backend the same expanded definitions used by the
+    /// compile-time evaluator. The caller decides which modules to link.
+    pub fn compile_with(
+        files: &[String],
+        loader: Loader,
+        mut collect: impl FnMut(&str, crate::ExpandedModule),
+    ) -> Expanded<Self> {
         let mut env = Env::new("frontend/stdlib");
         env.loader = Some(loader);
         let mut program = Program::new();
@@ -30,7 +40,7 @@ impl Library {
             if modules.is_empty() {
                 return unsupported(format!("no library module defined in {file}"));
             }
-            for module in modules {
+            for mut module in modules {
                 let Some(name) = public_name(&module.name) else {
                     return unsupported(format!("unexpected library module {}", module.name));
                 };
@@ -42,12 +52,22 @@ impl Library {
                 program.load(&name, &payload).map_err(|stop| {
                     Stop::Unsupported(format!("loading library module {name}: {stop:?}"))
                 })?;
+                module.name = name;
+                module.payload = Ok(payload);
+                collect(file, module);
             }
         }
         Ok(Self {
             program: Rc::new(program),
             ..Self::default()
         })
+    }
+
+    /// In an independent compilation these definitions were loaded in
+    /// memory from source. An oracle comparison instead reports the file
+    /// the pinned VM loaded, even for names our library also provides.
+    pub(crate) fn defined_in_memory(&self, module: &str) -> bool {
+        self.elixir_ebin.is_none() && self.program.has(module)
     }
 
     /// Set the location displayed in warnings for an existing Elixir

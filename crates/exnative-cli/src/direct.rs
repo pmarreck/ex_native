@@ -5,6 +5,7 @@ mod branches;
 mod closures;
 mod expressions;
 mod handlers;
+mod library;
 use expressions::expression;
 mod patterns;
 mod project;
@@ -30,6 +31,7 @@ use std::path::Path;
 #[derive(Default)]
 pub(crate) struct References {
     source: Table,
+    definitions: BTreeSet<String>,
     // Keep the raw module atom. Removing the Elixir prefix here would
     // conflate distinct atoms. A macro may generate calls at the same site.
     calls: BTreeSet<(usize, usize, String)>,
@@ -136,11 +138,12 @@ pub(crate) struct Compilation {
 
 pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
     let file = path.to_str().ok_or("source path must be UTF-8")?;
+    let (lib, modules) = library::compile()?;
     let mut result = if path.is_dir() {
-        project::compile(path)?
+        project::compile(path, &lib)?
     } else {
         let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
-        lower(file, &text, false)?
+        lower(file, &text, Some(lib))?
     };
     if actor {
         for (name, text) in [
@@ -158,13 +161,14 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
             ),
         ] {
             let file = format!("frontend/native_helpers/{name}.ex");
-            let mut helper = lower(&file, text, true)?;
+            let mut helper = lower(&file, text, None)?;
             for function in &mut helper.functions {
                 function.native_helper = true;
             }
             result.functions.extend(helper.functions);
         }
     }
+    library::link(modules, &mut result)?;
     Ok(result)
 }
 
@@ -185,16 +189,12 @@ fn parse(file: &str, text: &str) -> Result<(Term, Vec<Diagnostic>), String> {
     Ok((forms, diagnostics))
 }
 
-fn library() -> Result<exnative_expander::library::Library, String> {
-    let files = LIBRARY
-        .iter()
-        .map(|(file, _)| (*file).to_owned())
-        .collect::<Vec<_>>();
-    exnative_expander::library::Library::compile(&files, bundled())
-        .map_err(|failure| stopped("frontend/stdlib", failure))
-}
-
-fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
+fn lower(
+    file: &str,
+    text: &str,
+    library: Option<exnative_expander::library::Library>,
+) -> Result<Compilation, String> {
+    let helper = library.is_none();
     let (forms, diagnostics) = parse(file, text)?;
     if !helper {
         crate::explicit_else::check_source(file, &forms)?;
@@ -221,10 +221,10 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
         None
     };
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
-    let result = if helper {
-        exnative_expander::definitions::expand_file_with(&forms, file, bundled())
+    let result = if let Some(lib) = library {
+        expand_file_from(&forms, file, &cwd, lib)
     } else {
-        expand_file_from(&forms, file, &cwd, library()?)
+        exnative_expander::definitions::expand_file_with(&forms, file, bundled())
     }
     .map_err(|e| stopped(file, e))?;
     let mut compilation = translate(file, result, diagnostics, refs, &mut flow, helper)?;
@@ -286,6 +286,7 @@ fn translate(
         {
             continue;
         }
+        refs.report.definitions.insert(module.name.clone());
         let payload = module.payload.map_err(|e| stopped(file, e))?;
         if let Some(fields) = exnative_expander::structs::payload_fields(&payload) {
             refs.declared.insert(

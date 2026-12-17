@@ -67,7 +67,7 @@ pub(super) fn compile(
     // A module the file defined before is loaded, defined in memory. One
     // of Elixir's is loaded from its file, whose path the expander cannot
     // name.
-    if e.loaded.contains_key(module) {
+    if e.loaded.contains_key(module) || e.library.defined_in_memory(module) {
         let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
         let message = quoted::to_string(&Term::atom(module)).map(|module| {
             format!("redefining module {module} (current version defined in memory)")
