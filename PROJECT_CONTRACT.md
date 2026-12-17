@@ -1,11 +1,15 @@
 # ExNative's project contract
 
-This file adds to the shared agent contract (`AGENTS.md`, a link to the
-fleet's shared contract, and the guidance it loads); it replaces none of
-it. Every rule of the shared contract applies here unchanged, except the
-one narrow exception below, which the owner approved for this project
-alone. Where this file and the shared contract disagree on anything else,
-the shared contract wins.
+This file records project-specific decisions in addition to the shared
+agent contract. The owner clarified the testing cadence on 2026-12-16.
+
+## Development checks
+
+Run focused checks on individual changes. Run the complete local `./test`
+once on the combined tree before each push. Preserve the check results
+for each revision and the suite result for the push. The push gate and
+CI continue to verify the exact pushed commit. See
+[decision 0012](docs/decisions/0012-changed-check-verification.md).
 
 ## Exception: the parser-only push tier
 

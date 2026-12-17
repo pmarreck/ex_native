@@ -4,7 +4,7 @@ members = ["crates/exnative-cli"]
 # the compiler links it as a path dependency, with which the frontend parses
 # (docs/plan_context/native-frontend.md). The programs that check it are a
 # crate of their own, which the compiler is not built from.
-exclude = ["crates/exnative-syntax", "crates/exnative-syntax-tools"]
+exclude = ["crates/exnative-syntax", "crates/exnative-syntax-tools", "crates/exnative-eval", "crates/exnative-expander"]
 resolver = "3"
 
 [profile.release]

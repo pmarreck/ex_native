@@ -206,7 +206,7 @@ comparison, a bounded proposal and a recommendation before any
 migration. The owner's argument: a compiler enforcing the distinction
 is substantially preferable to an agent remembering it at 740
 locations. Measured at 27dbafd5; C (staged) is recommended, which
-reverses the recommendation of B above, and stage 2 waits for the
+reverses the recommendation of B above, and at that time stage 2 awaited the
 owner's decision on C1 to C3.
 
 ### Evidence
@@ -327,7 +327,8 @@ checks itself.
 
 ### Bounded proposal
 
-Each stage verifies the full suite. C1 to C3 must emit byte-identical
+Each stage has focused checks and the full suite runs before pushing.
+C1 to C3 must emit byte-identical
 Rust for every program the flake builds; each is reversible by reverting
 its commits.
 
@@ -372,3 +373,12 @@ time.
 Estimates (agent-hours, before verification time): C1 4 to 6, C2 4 to 6,
 C3 12 to 20, C4 8 to 12, C5 15 to 25, C6 4 to 10 per consumer. Each
 stage adds one full-suite verification (about 2.5 hours of machine time).
+
+## Verification and source roles, 2026-12-16
+
+The owner wants working replacements to proceed as they prove themselves.
+The compiler can report the role of an alias at its source location
+without waiting for a change to type identity. The independent compiler
+checks a source call against the expanded receiver at the same location.
+The acceptance criterion for C1 through C3 remains byte-identical generated
+Rust at each step. Later semantic changes require separate evidence.

@@ -1,4 +1,14 @@
-# Changed-check verification for parser-only commits
+# Focused checks during development and the full suite before pushing
+
+## Development workflow as of 2026-12-16
+
+Use focused unit and integration checks on each change. Keep evidence
+for each tested tree. Run the complete local `./test` once on the combined
+tree before pushing a batch of commits. A change to that tree invalidates
+the result. The push gate and CI still verify the exact pushed commit.
+This supersedes the parser-only limit on focused development checks.
+
+## Original parser-only decision, 2026-12-06
 
 A commit that changes only ExNative's own parser (`crates/exnative-syntax`)
 and its test inputs (`tests/parser`) is verified by the checks its change can

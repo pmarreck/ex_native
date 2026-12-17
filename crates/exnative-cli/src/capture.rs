@@ -1,8 +1,9 @@
-//! Capturing a program: running the Elixir frontend on its source and
-//! reading the frame it writes, and choosing the program's entry.
+//! Capture analyzer input from source or a frontend frame and select the entry.
 
 use crate::analysis::{FunctionId, Target};
 use crate::diagnostic::Diagnostic;
+#[cfg(feature = "independent")]
+use crate::direct;
 use crate::{
     Failure, build_error, bundled_path, frontend_vm, internal, invocation, toolchain, wire,
     work_report,
@@ -66,15 +67,16 @@ pub(crate) fn select_entry(
     }
 }
 
-/// Definitions, an inferred script entry, and Mix project data.
 /// The program's functions, script entry and project, and how many warnings
 /// the frontend reported, which --warnings-as-errors counts.
-type Captured = (
-    Vec<wire::Function>,
-    Option<wire::ScriptEntry>,
-    wire::Project,
-    usize,
-);
+pub(crate) struct Captured {
+    pub definitions: Vec<wire::Function>,
+    pub script_entry: Option<wire::ScriptEntry>,
+    pub project: wire::Project,
+    pub frontend_warnings: usize,
+    #[cfg(feature = "independent")]
+    pub references: direct::References,
+}
 
 pub(crate) fn capture(
     source: &Path,
@@ -95,6 +97,26 @@ pub(crate) fn capture(
             }
         })
         .map_err(|error| build_error(format!("cannot read {}: {error}", source.display())))?;
+    #[cfg(feature = "independent")]
+    if supplied_frame.is_none() {
+        let direct::Compilation {
+            functions,
+            references,
+            warnings,
+        } = direct::compile(source)
+            .map_err(|message| (1, Diagnostic::error("EXN-FRONTEND", message)))?;
+        let frontend_warnings = warnings.len();
+        for diagnostic in warnings {
+            diagnostic.source_excerpt(source, json).print(json);
+        }
+        return Ok(Captured {
+            definitions: functions,
+            script_entry: None,
+            project: wire::Project::default(),
+            frontend_warnings,
+            references,
+        });
+    }
     if let Some(frame) = supplied_frame {
         return read_frame(frame, source, json);
     }
@@ -249,12 +271,14 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 available_modules,
                 frontend_directory,
             };
-            Ok((
-                functions,
-                script_entry.map(|entry| *entry),
+            Ok(Captured {
+                definitions: functions,
+                script_entry: script_entry.map(|entry| *entry),
                 project,
-                warnings,
-            ))
+                frontend_warnings: warnings,
+                #[cfg(feature = "independent")]
+                references: direct::References::default(),
+            })
         }
         wire::Packet::SourceError { mut diagnostics } => {
             let last = diagnostics

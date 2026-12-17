@@ -6,6 +6,8 @@ mod compiler_stack;
 mod config;
 mod contracts;
 mod diagnostic;
+#[cfg(feature = "independent")]
+mod direct;
 mod emit;
 mod ffi;
 mod frontend_vm;
@@ -225,7 +227,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         toolchain::Toolchain::discover()
             .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?
     };
-    let (definitions, script_entry, project, frontend_warnings) = capture(
+    let captured = capture(
         &options.source,
         options.frontend_frame.as_deref(),
         sdk.as_ref(),
@@ -234,6 +236,15 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         json,
     )
     .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
+    #[cfg(feature = "independent")]
+    let references = captured.references;
+    let capture::Captured {
+        definitions,
+        script_entry,
+        project,
+        frontend_warnings,
+        ..
+    } = captured;
     let entry = select_entry(options.entry, script_entry, &definitions, &options.source)?;
     let mut program =
         analysis::analyze(&definitions, &project, entry, options.target).map_err(|error| {
@@ -325,6 +336,9 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     match options.action {
         Action::Check => {}
         Action::Explain => {
+            #[cfg(feature = "independent")]
+            let report = direct::explain(&program.reachability, &references).map_err(internal)?;
+            #[cfg(not(feature = "independent"))]
             let report = serde_json::to_string_pretty(&program.reachability).map_err(internal)?;
             println!("{report}");
         }

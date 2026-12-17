@@ -30,11 +30,6 @@ pub(super) fn payload(
     mut specs: super::specs::Specs,
 ) -> Expanded<Term> {
     let file = e.file.as_str();
-    if file.starts_with('/') {
-        return unsupported(
-            "an absolute file path, which relative_file makes relative to the working directory",
-        );
-    }
     // `elixir_def:fetch_definitions/2` sorts the definitions and collects
     // them in reverse. The map orders names by their bytes, as Erlang
     // orders atoms.

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+fixtures=$1
+sdk=$2
+export EXN_ELIXIR=/no/elixir EXN_FRONTEND=/no/frontend EXN_PARSER=/no/parser
+for tool in erl elixir mix; do
+  if command -v "$tool"; then exit 1; fi
+done
+for source in hello independent calls defaults puts sigil; do
+  case "$source" in
+    hello|independent) directory=$fixtures ;;
+    *) directory=$sdk ;;
+  esac
+  cp "$directory/$source.ex" .
+  exn check "$PWD/$source.ex" --native
+  exn check "$directory/$source.ex" --native
+  exn emit-rust "$source.ex" --native --out-dir "$source"
+  cargo build --manifest-path "$source/Cargo.toml" --offline --frozen
+  "$source/target/debug/exnative-application" > "$source.out"
+done
+printf 'hello world\n' > expected
+diff -u expected hello.out
+printf 'from a macro\nIndependent.Target\nUnregistered.Name\n' > expected
+diff -u expected independent.out
+printf 'from a cross-module call\n' > expected
+diff -u expected calls.out
+printf 'from a default argument\nfrom an explicit argument\n' > expected
+diff -u expected defaults.out
+printf 'café\nready\n-47\n\nend\n\nleft\0right\n\ninner\nok\n' >expected
+diff -u expected puts.out
+printf 'CAFÉ\n' >expected
+diff -u expected sigil.out
+exn explain-reachability independent.ex --native > reach.json
+jq -e '.source_aliases |
+  any(.atom == "Elixir.Independent.Target" and .role == "call" and .confirmed_call) and
+  any(.atom == "Elixir.Independent.Target" and .role == "value" and (.confirmed_call | not)) and
+  any(.atom == "Elixir.Unregistered.Name" and .role == "value" and (.confirmed_call | not))' reach.json
+if exn check "$fixtures/invalid.ex" --native >stdout 2>stderr; then
+  echo "independent compiler accepted undefined function" >&2
+  exit 1
+fi
+grep -F 'missing_function' stderr
+
+exn explain-reachability "$fixtures/lexical.ex" --native --entry M0.Lexical.sample/0 >lexical.json
+jq -e '.source_aliases |
+  any(.atom == "Elixir.M0.Outer" and .confirmed_call) and
+  any(.atom == "Elixir.M0.Inner" and .confirmed_call)' lexical.json
+cat >unused.ex <<'EX'
+defmodule Hello do
+  alias Unused.Module
+  def main(), do: IO.puts("hello world")
+end
+EX
+exn check unused.ex --native >stdout 2>stderr
+grep -F 'unused alias' stderr
+if exn check unused.ex --native --warnings-as-errors >stdout 2>stderr; then
+  echo "independent compiler ignored --warnings-as-errors" >&2
+  exit 1
+fi
+grep -F EXN-WARNINGS stderr

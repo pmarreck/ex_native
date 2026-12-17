@@ -11,7 +11,7 @@ The compatibility claims below apply to the named fixtures and inferred data
 layouts. Passing those fixtures does not establish general Elixir compliance
 or production readiness.
 
-The compiler uses pinned Elixir 1.20.5 and Erlang/OTP 28.5.0.8 to expand source
+The default compiler uses pinned Elixir 1.20.5 and Erlang/OTP 28.5.0.8 to expand source
 and macros. It analyzes the expanded program, emits typed Rust, and builds the
 application with the locked toolchain. The linker inputs include the runtime
 features and libraries reached from the entry point. Regular Elixir code can
@@ -125,6 +125,30 @@ OS process.
 
 ExNative currently omits the stack trace that Elixir prints. A child
 failure also lacks Elixir's timestamped Logger error report.
+
+### Building without Elixir
+
+On Linux AMD64, try the independent compiler on a standalone module.
+
+```sh
+nix build .#independent
+./result/bin/exn run tests/m0/independent.ex --native
+./result/bin/exn explain-reachability tests/m0/independent.ex --native
+```
+
+Rust parses the file, runs macros and translates expanded functions
+directly to the analyzer. The example calls a generated function and
+prints its module as a value. Look for both occurrences in
+`source_aliases`. A confirmed call has the same module and call site in
+the source and in the expanded function. A value can be a registered
+name or ordinary data. The report makes no claim that the function
+containing a source reference runs.
+
+This first subset accepts unguarded single-clause functions with
+variable parameters, literals, tuples, blocks, assignments, simple case
+patterns and static calls.
+Unsupported forms stop compilation. There is no
+fallback to Elixir. Mix projects still need the default compiler.
 
 ### Trying ExNative's own parser
 
@@ -311,7 +335,7 @@ also requires the complete release matrix, which still has an open G11 row.
 `./test CHECK...` builds only the named checks of `.push-checks`, each in
 both configurations where it runs in both, or one with `--one`, to iterate
 on a change, and `./test --unit` runs only the Rust tests, the compiler's
-and the parser crates'; a commit still needs the whole suite.
+and the parser crates'. Run the whole suite before pushing.
 [Release checklist](docs/release-checklist.md)
 
 ## License

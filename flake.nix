@@ -273,21 +273,16 @@
             else null;
         }
       '';
-      # The compiler is built from its workspace (crates/exnative-cli) and
-      # the parser it links (crates/exnative-syntax), with which the
-      # frontend parses (`exn parsed`), and nothing else under crates/. The
-      # other crates are workspaces of their own that the compiler is not
-      # built from: the generator of the parser's tables, the programs that
-      # check the parser, and the macro expander with its tools. So a change
-      # to them does not rebuild the compiler and every check built on it.
-      # A crate the compiler comes to need must be added here, or its build
-      # fails.
-      compilerSources = pkgs.lib.fileset.toSource {
+      # cargo fmt --all follows optional path dependencies even with their
+      # features disabled. Keep every referenced Rust module available.
+      compilerSources = sourcesFor false;
+      sourcesFor = _: pkgs.lib.fileset.toSource {
         root = ./.;
-        fileset = pkgs.lib.fileset.unions [
+        fileset = pkgs.lib.fileset.unions ([
           ./Cargo.toml ./Cargo.lock ./frontend/native_helpers/list_to_string_argument.txt
           ./crates/exnative-cli ./crates/exnative-syntax
-        ];
+          ./crates/exnative-eval ./crates/exnative-expander
+        ]);
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
       # The license notices of every Cargo package the compiler is built
@@ -436,7 +431,7 @@
       compilerFor = {
         triple, platform, toolchain, portable ? false, runner ? null,
         buildPkgs ? pkgs, rustflags ? muslRustFlags, variant ? "musl",
-        labeled ? true,
+        labeled ? true, independent ? false,
       }:
       let
         targetEnv = buildPkgs.lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] triple);
@@ -444,11 +439,11 @@
       in buildPkgs.stdenv.mkDerivation ({
         pname = "exnative";
         version = "0.1.0";
-        src = compilerSources;
+        src = sourcesFor independent;
         strictDeps = true;
         nativeBuildInputs = [ toolchain ] ++ buildPkgs.lib.optional buildPkgs.stdenv.hostPlatform.isDarwin buildPkgs.cctools;
-        EXN_FRONTEND = if portable then null else compiledFrontend;
-        EXN_ELIXIR = if portable then null else "${elixir}/bin/elixir";
+        EXN_FRONTEND = if portable || independent then null else compiledFrontend;
+        EXN_ELIXIR = if portable || independent then null else "${elixir}/bin/elixir";
         EXN_UNICODE_CASE_DATA = unicodeCaseData;
         # Only the packaged compiler names the core_math_rs sources: it
         # changes with every commit anyway. The compiler the checks use
@@ -456,7 +451,7 @@
         # build programs calling a transcendental function, which name them
         # themselves.
         EXN_CORE_MATH_SOURCE = if labeled && !portable then coreMathSource else null;
-        EXN_ERLANG_BIN = if portable then null else "${beam.erlang}/bin";
+        EXN_ERLANG_BIN = if portable || independent then null else "${beam.erlang}/bin";
         EXN_OTP_RELEASE = otpRelease;
         EXN_APP_BUILDER = if portable then null else appBuilder;
         EXN_OTP_RYU = if portable then null else "${floatShort}/lib/libexnative_float_short.a";
@@ -483,7 +478,7 @@
           export CARGO_TARGET_${targetEnv}_RUSTFLAGS="${buildPkgs.lib.concatStringsSep " " rustflags}${buildPkgs.lib.optionalString portable " --remap-path-prefix=${compilerVendor}=/exnative-compiler-vendor"}"
         '';
         buildPhase = ''
-          cargo build --frozen --release --target ${triple}
+          cargo build --frozen --release --target ${triple} ${pkgs.lib.optionalString independent "--features independent"}
         '';
         doCheck = true;
         checkPhase = ''
@@ -496,11 +491,11 @@
           fi
           cargo fmt --all --check
           # Clippy warnings fail the build (docs/plan_context/rust-linting.md).
-          cargo clippy --frozen --all-targets --target ${triple} -- -D warnings
+          cargo clippy --frozen --all-targets --target ${triple} ${pkgs.lib.optionalString independent "--features independent"} -- -D warnings
           ${pkgs.lib.optionalString (runner != null) ''
             export CARGO_TARGET_${targetEnv}_RUNNER="${runner}${pkgs.lib.optionalString (triple == "wasm32-wasip1") " --dir=$TMPDIR::/tmp --env EXN_TEST_TMPDIR=/tmp"}"
           ''}
-          cargo test --frozen --target ${triple}
+          cargo test --frozen --target ${triple} ${pkgs.lib.optionalString independent "--features independent"}
         '';
         installPhase = ''
           install -Dm755 target/${triple}/release/exnative${suffix} "$out/bin/exn${suffix}"
@@ -521,6 +516,28 @@
       # each commit and kept CI from reusing a local run's builds. No check
       # asserts the revision's value.
       compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; labeled = false; };
+      independentCompilerFor = labeled: compilerFor {
+        inherit labeled;
+        triple = "x86_64-unknown-linux-gnu";
+        platform = "linux-amd64";
+        variant = "gnu";
+        toolchain = rust;
+        independent = true;
+        rustflags = [ "-Lnative=${frontendPcre2.out}/lib" "-Lnative=${regexExporter}/lib" ];
+      };
+      independentCompiler = independentCompilerFor false;
+      independentClosure = pkgs.closureInfo { rootPaths = [ independentCompiler ]; };
+      independentFrontend = pkgs.runCommand "exnative-independent-frontend" {
+        nativeBuildInputs = [ independentCompiler rust pkgs.jq ];
+      } ''
+        export CARGO_HOME="$TMPDIR/cargo"
+        if grep -E "/[a-z0-9]+-(elixir|erlang|exnative-frontend)(-|$)" ${independentClosure}/store-paths; then
+          echo "Elixir or Erlang in the independent compiler closure" >&2
+          exit 1
+        fi
+        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures}
+        touch "$out"
+      '';
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
       # Every Rust test alone, for ./test --unit: the compiler's, with the
       # unlabeled compiler's sources, environment and toolchain, in the test
@@ -8122,10 +8139,8 @@
       };
       # ExNative's own macro expander and its compile-time evaluator, each
       # its own workspace, with their tests and lints, and the programs their
-      # checks run, from crates/exnative-expander-tools. Nothing the compiler
-      # is built from uses them yet: until they expand each module as Elixir
-      # does, the frontend keeps Elixir's expansion
-      # (docs/plan_context/native-expander.md, native-evaluator.md).
+      # checks run, from crates/exnative-expander-tools. The independent
+      # compiler links the same libraries without the oracle tools.
       expanderTools = pkgs.stdenv.mkDerivation {
         pname = "exnative-expander";
         version = "0.1.0";
@@ -9763,6 +9778,7 @@
       packages.${system} = macosPackages // {
         math-libc-example = mathLibcExample;
         default = labeledCompiler;
+        independent = independentCompilerFor true;
         unit-tests = unitTests;
         frontend-pcre2 = frontendPcre2;
         prime-job-worker = primeJobWorker;
@@ -9900,7 +9916,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations storedStdlib erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison upstreamNotices;
+        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison independentFrontend upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

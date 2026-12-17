@@ -28,10 +28,26 @@ dependencies = [
 name = "exnative"
 version = "0.1.0"
 dependencies = [
+ "exnative-expander",
  "exnative-syntax",
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "exnative-eval"
+version = "0.1.0"
+dependencies = [
+ "exnative-syntax",
+]
+
+[[package]]
+name = "exnative-expander"
+version = "0.1.0"
+dependencies = [
+ "exnative-eval",
+ "exnative-syntax",
 ]
 
 [[package]]

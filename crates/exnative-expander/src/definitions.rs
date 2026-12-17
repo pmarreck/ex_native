@@ -25,6 +25,7 @@ use protocol::Implementation;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use exnative_syntax::term::Term;
@@ -82,6 +83,19 @@ pub struct Rejection {
 /// error that stops it.
 pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
     expand_in(forms, Env::new(file))
+}
+
+/// Preserve the caller's exact path for __ENV__.file. The relative_file
+/// metadata shortens absolute paths only inside the compilation directory.
+pub fn expand_file_from(forms: &Term, file: &str, cwd: &Path) -> Expanded<Expansion> {
+    let mut env = Env::new(file);
+    if Path::new(file).is_absolute()
+        && let Ok(relative) = Path::new(file).strip_prefix(cwd)
+        && let Some(path) = relative.to_str()
+    {
+        path.clone_into(&mut env.relative_file);
+    }
+    expand_in(forms, env)
 }
 
 /// `expand_file/2` with `loader` reading the files a `Code.require_file/2`

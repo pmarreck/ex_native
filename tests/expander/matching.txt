@@ -148,6 +148,9 @@ frontend/stdlib/version.ex Elixir.ExNative.Std.Version
 frontend/stdlib/version.invalid_requirement_error.ex Elixir.ExNative.Std.Version.InvalidRequirementError
 frontend/stdlib/version.invalid_version_error.ex Elixir.ExNative.Std.Version.InvalidVersionError
 m0/hello.ex Elixir.Hello
+m0/independent.ex Elixir.Independent.Generator
+m0/independent.ex Elixir.Independent.Main
+m0/independent.ex Elixir.Independent.Target
 m0/lexical.ex Elixir.M0.Inner
 m0/lexical.ex Elixir.M0.Lexical
 m0/lexical.ex Elixir.M0.Macros
