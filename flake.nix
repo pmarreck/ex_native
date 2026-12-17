@@ -350,7 +350,16 @@
           exit 1
         fi
       '';
-      unicodeCaseData = pkgs.runCommand "exnative-unicode-case-data" {
+      unicodeCaseData = pkgs.runCommand "exnative-unicode-tables" {
+        nativeBuildInputs = [ rust ];
+      } ''
+        rustfmt --edition 2024 --check ${./nix/unicode-tables.rs}
+        rustc --edition=2024 --crate-name unicode_tables -O -D warnings ${./nix/unicode-tables.rs} -o tables
+        ./tables ${elixir.src}/lib/elixir/unicode ${beam.erlang.src}/lib/stdlib/uc_spec \
+          ${elixirDerivedUnicodeProperties} "$out"
+      '';
+      # The VM-based generator belongs only to the differential check.
+      unicodeCaseOracle = pkgs.runCommand "exnative-unicode-case-data" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
       } ''
@@ -358,6 +367,15 @@
         elixir ${./nix/unicode-normalization.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/normalization.rs"
         elixir ${./nix/grapheme-break-data.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/grapheme_break.rs"
         elixir ${./nix/atom-identifiers.exs} ${elixir.src}/lib/elixir/unicode "$out/atom_identifiers.rs"
+      '';
+      unicodeTables = pkgs.runCommand "exnative-unicode-tables-check" { } ''
+        diff -ru ${unicodeCaseOracle} ${unicodeCaseData}
+        # Positive control for the compiler's build dependency check.
+        echo ${builtins.unsafeDiscardOutputDependency unicodeCaseOracle.drvPath} > roots
+        bash ${./nix/derivation-closure.sh} roots > inputs
+        grep -E '/[a-z0-9]{32}-elixir-[0-9].*\.drv$' inputs
+        grep -E '/[a-z0-9]{32}-erlang-[0-9].*\.drv$' inputs
+        touch "$out"
       '';
       # The sources of core_math_rs, the Rust translation of CORE-MATH, which
       # the compiler copies into the generated project of each program that
@@ -542,7 +560,12 @@
         [source.vendored]
         directory = "${actorBigintVendor}"
         VENDOR
-        if grep -E "/[a-z0-9]+-(elixir|erlang|exnative-frontend)(-|$)" ${independentClosure}/store-paths; then
+        # The installed compiler's closure cannot reveal a VM used to
+        # generate its tables. Check both builds, including the labeled CLI.
+        printf '%s\n' ${builtins.unsafeDiscardOutputDependency independentCompiler.drvPath} \
+          ${builtins.unsafeDiscardOutputDependency (independentCompilerFor true).drvPath} > roots
+        bash ${./nix/derivation-closure.sh} roots > inputs
+        if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
@@ -9927,7 +9950,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations storedStdlib erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison independentFrontend upstreamNotices;
+        inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison independentFrontend unicodeTables upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
@@ -9988,14 +10011,7 @@
             echo "declared checks: .push-checks names $name, which is not a check" >&2
             status=1
           done
-          # Each .drv names its input derivations; walk them level by level.
-          LC_ALL=C sort -u "$roots" > closure
-          cp closure frontier
-          while test -s frontier; do
-            xargs grep -ohE '/nix/store/[0-9a-z]{32}-[^"]+\.drv' < frontier | LC_ALL=C sort -u > found
-            LC_ALL=C comm -13 closure found > frontier
-            LC_ALL=C sort -u -o closure closure frontier
-          done
+          bash ${./nix/derivation-closure.sh} "$roots" > closure
           covered=0
           while read -r name path; do
             if grep -qxF "$path" closure; then

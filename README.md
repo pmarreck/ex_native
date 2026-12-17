@@ -144,11 +144,12 @@ the source and in the expanded function. A value can be a registered
 name or ordinary data. The report makes no claim that the function
 containing a source reference runs.
 
-This first subset accepts unguarded single-clause functions with
-variable parameters, literals, tuples, blocks, assignments, simple case
-patterns and static calls.
-Unsupported forms stop compilation. There is no
-fallback to Elixir. Mix projects still need the default compiler.
+The standalone compiler handles guarded clauses, recursive calls,
+closures, captures, bitstrings, comprehensions and exception handlers.
+Try `./result/bin/exn run tests/m0/independent-actor.ex --actor` for a
+worker process, selective receive and timeout. The compiler generates its
+Unicode tables from pinned data without starting Elixir. Unsupported
+forms stop compilation. Mix projects still need the default compiler.
 
 ### Trying ExNative's own parser
 

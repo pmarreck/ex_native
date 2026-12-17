@@ -578,3 +578,21 @@ module. It preserves the old map across an update, binds a head and tail,
 and compares proper and improper lists and numerically equal values of
 different types. Large integer literals use the compile-time evaluator's
 decimal conversion. The analyzer receives every float's exact bits.
+
+### Standalone programs and the compiler build
+
+The independent check now builds and runs 15 programs, two of them
+actors. The actor cases verify message selection, a timeout with an empty
+mailbox, and PID identity across suspension. The Rust frontend expands
+the project's device and IO request helper sources for actor output.
+The native cases cover guarded recursion, captures, rebinding, nested
+closures, handlers, conditionals, comprehensions and bitstrings. The
+handler program takes four paths through the same cleanup block.
+
+A runtime dependency check alone missed a build-time use of Elixir to
+produce Unicode tables. The compiler now builds seven tables directly
+from the Unicode data pinned for the two language releases. The
+`unicodeTables` check compares the files byte for byte with the separate
+VM-based generator and checks that its dependency graph includes Elixir
+and Erlang. The `independentFrontend` check walks the build inputs of
+both versions of the independent compiler and checks its runtime closure.

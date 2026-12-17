@@ -53,6 +53,7 @@ checks.x86_64-linux.expanderOracle
 checks.x86_64-linux.expanderComparison
 checks.x86_64-linux.evaluatorComparison
 checks.x86_64-linux.independentFrontend
+checks.x86_64-linux.unicodeTables
 checks.x86_64-linux.upstreamNotices
 checks.x86_64-linux.projectLoading
 checks.x86_64-linux.erlangTranslation
@@ -265,6 +266,7 @@ checks.x86_64-linux.preferSafe-expanderOracle
 checks.x86_64-linux.preferSafe-expanderComparison
 checks.x86_64-linux.preferSafe-evaluatorComparison
 checks.x86_64-linux.preferSafe-independentFrontend
+checks.x86_64-linux.preferSafe-unicodeTables
 checks.x86_64-linux.preferSafe-upstreamNotices
 checks.x86_64-linux.preferSafe-projectLoading
 checks.x86_64-linux.preferSafe-erlangTranslation
