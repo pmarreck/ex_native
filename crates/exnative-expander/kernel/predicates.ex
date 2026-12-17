@@ -72,3 +72,32 @@ defp named_struct(nil, term, name, exception) do
   error = {:->, meta, [[wild], {:raise, raise_meta, [ArgumentError]}]}
   {:case, meta, [name, [do: [ok, error]]]}
 end
+
+# A variable belongs to its lexical context. A binding read observes
+# the caller's latest version and never brings a macro temporary into scope.
+defmacro binding(), do: bindings(__CALLER__, nil)
+defmacro binding(context), do: bindings(__CALLER__, context)
+
+defp bindings(env, requested) do
+  keys = :maps.get(:exnative_visible_variables, env)
+  read_bindings(keys, requested, context(env))
+end
+
+defp read_bindings([], _requested, _position), do: []
+defp read_bindings([{name, requested} | rest], requested, position) do
+  variable = {name, [generated: true], requested}
+  reference = case position do
+    :match -> {:^, [], [variable]}
+    _ -> variable
+  end
+  [{name, reference} | read_bindings(rest, requested, position)]
+end
+defp read_bindings([_ | rest], requested, position), do: read_bindings(rest, requested, position)
+
+defmacro var!(variable), do: variable_in(variable, nil)
+defmacro var!(variable, context), do: variable_in(variable, Macro.expand(context, __CALLER__))
+
+defp variable_in({name, metadata, old}, context)
+     when :erlang.andalso(:erlang.is_atom(name), :erlang.andalso(:erlang.is_atom(old), :erlang.is_atom(context))) do
+  {name, :lists.append(:lists.keydelete(:counter, 1, metadata), [if_undefined: :raise]), context}
+end

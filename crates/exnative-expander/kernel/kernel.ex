@@ -52,7 +52,7 @@ defp comparison?(op), do: :lists.member(op, [:==, :!=, :===, :!==, :<, :>, :<=, 
 
 # Calls that may return a boolean, whose negation no case has compared.
 defp boolean_call?(op) when :erlang.is_atom(op) do
-  case :lists.member(op, [:and, :or, :not, :in, :=~, :&&, :||]) do
+  case :lists.member(op, [:and, :or, :not, :in, :&&, :||]) do
     true -> true
     false -> type_check?(:erlang.atom_to_binary(op))
   end
@@ -172,6 +172,12 @@ defp pipeable?(_), do: false
 # `left |> right`: the call `right` with `left` as its first argument.
 defmacro left |> right do
   case right do
+    {name, meta, context} when :erlang.is_atom(name) and :erlang.is_atom(context) ->
+      case pipeable?(name) do
+        true -> {name, meta, [left]}
+        false -> unverified({:|>, name})
+      end
+
     {call, meta, args} when :erlang.is_list(args) ->
       case pipeable?(call) do
         true -> {call, meta, [left | args]}

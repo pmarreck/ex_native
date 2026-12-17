@@ -7,6 +7,7 @@ defmodule ExpanderCase.Generated do
 
   for {op, n} <- [twice: 2, triple: 3] do
     def unquote(op)(x), do: x * unquote(n)
+    def unquote(op)(x, y), do: x * unquote(n) + y
   end
 
   for i <- 1..4, rem(i, 2) == 1 do
@@ -20,4 +21,12 @@ defmodule ExpanderCase.Generated do
     Module.put_attribute(__MODULE__, :seen, item)
   end
   def items, do: @seen
+
+  [:one, :two, :unused]
+  |> Enum.zip(1..2)
+  |> Enum.each(fn {label, limit} ->
+    def bucket(n) when n <= unquote(limit), do: unquote(label)
+  end)
+
+  def bucket(_), do: :other
 end

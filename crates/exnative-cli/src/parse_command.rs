@@ -1,6 +1,6 @@
 //! `exn parse`: prints the tree ExNative's parser (crates/exnative-syntax)
 //! returns for a file, in Elixir's notation, or the error it reports, and
-//! its warnings on stderr; with `--compare`, compares them with what pinned
+//! its warnings on stderr; with `--compare`, compares them with what
 //! Elixir's parser returns instead. A tool for trying the parser on any
 //! file.
 //!
@@ -11,8 +11,8 @@
 //! Elixir's `Code.string_to_quoted/2` on the file with the options the
 //! parser oracle uses (tests/parser/oracle.exs) and reports whether the
 //! parser returns the same tree, or rejects the source with the same error,
-//! and the same warnings, and otherwise the first difference. It runs the
-//! compiler's pinned Elixir, as the frontend does, or `--elixir`.
+//! and the same warnings, and otherwise the first difference. Use
+//! `--elixir` to select a specific reference compiler.
 //!
 //! Exit status: 0 for a tree printed or a match, 1 for a syntax error,
 //! source the parser does not support yet, or a difference from Elixir, and
@@ -32,11 +32,11 @@ const HELP: &str = "Prints the tree ExNative's own parser returns for FILE, in E
 notation, or the syntax error it reports, and its warnings on stderr.
 
   --tokens       parse with columns and token metadata, as the compiler does
-  --compare      compare the tree or error and the warnings with pinned
-                 Elixir's Code.string_to_quoted/2 instead, and report the
-                 first difference
-  --elixir PATH  the Elixir to compare with (default: the compiler's pinned
-                 Elixir, which its frontend runs)
+  --compare      compare the tree, error and warnings with Elixir’s
+                 Code.string_to_quoted/2 and report the first difference
+  --elixir PATH  select the reference Elixir executable. The standalone
+                 compiler uses EXN_ELIXIR or elixir on PATH by default.
+                 The Mix compiler uses its bundled Elixir.
 
 Exit status: 0 for a tree or a match, 1 for a syntax error, unsupported
 source or a difference, 2 for a usage or input error.";
@@ -110,10 +110,8 @@ fn arguments(args: &[String]) -> Result<Option<Arguments>, String> {
     }))
 }
 
-/// Runs `exn parse` with the arguments after `parse`. `pinned` gives the
-/// command that starts the compiler's pinned Elixir, for `--compare`
-/// without `--elixir`.
-pub(crate) fn run(args: &[String], pinned: impl FnOnce() -> Result<Command, Failure>) -> ExitCode {
+/// Resolve the comparison command lazily when --compare has no --elixir.
+pub(crate) fn run(args: &[String], oracle: impl FnOnce() -> Result<Command, Failure>) -> ExitCode {
     let args = match arguments(args) {
         Ok(Some(args)) => args,
         Ok(None) => {
@@ -165,7 +163,7 @@ pub(crate) fn run(args: &[String], pinned: impl FnOnce() -> Result<Command, Fail
     let set = if args.tokens { "tokens" } else { "plain" };
     let elixir = match &args.elixir {
         Some(path) => Ok(Command::new(path)),
-        None => pinned().map_err(|(_, diagnostic)| diagnostic.message.clone()),
+        None => oracle().map_err(|(_, diagnostic)| diagnostic.message.clone()),
     };
     let result = elixir.and_then(|elixir| elixir_result(elixir, &args.file, set));
     let (version, status, payload, warnings_payload) = match result {

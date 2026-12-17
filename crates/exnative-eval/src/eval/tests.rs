@@ -76,3 +76,27 @@ fn a_short_circuit_operator_raises_badarg_for_a_left_side_not_boolean() {
     let expected = Value::tuple(vec![Value::atom("badarg"), Value::Int(1)]);
     assert!(exactly_equal(&reason, &expected), "{reason:?}");
 }
+
+#[test]
+fn codepoints_preserve_invalid_bytes_and_split_combining_marks() {
+    let program = Program::new();
+    let frame = Frame::new(&program, "Elixir.Test", Bindings::new());
+    let bytes = vec![255, 195, 169, b'a', 204, 129, 226, 129];
+    let result = frame
+        .call(
+            "Elixir.String",
+            "codepoints",
+            vec![Value::Binary(bytes)],
+            false,
+        )
+        .unwrap();
+    let expected = Value::list(vec![
+        Value::Binary(vec![255]),
+        Value::Binary(vec![195, 169]),
+        Value::Binary(vec![b'a']),
+        Value::Binary(vec![204, 129]),
+        Value::Binary(vec![226]),
+        Value::Binary(vec![129]),
+    ]);
+    assert!(exactly_equal(&result, &expected));
+}

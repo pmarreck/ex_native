@@ -41,5 +41,9 @@ path = "src/bin/token-text-check.rs"
 name = "parser-reductions"
 path = "src/bin/parser-reductions.rs"
 
+[[bin]]
+name = "upstream-extract"
+path = "src/bin/upstream-extract.rs"
+
 # A workspace of its own, like the parser's (see the root Cargo.toml).
 [workspace]

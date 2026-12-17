@@ -6,11 +6,35 @@
 # variables, with and without a step. Each result's hygiene counters
 # follow the expansions before it.
 defmodule ExpanderCase.KernelMacros do
+  require Integer
+  def snapshot(z) do
+    binding() = [z: z]
+    binding(__MODULE__)
+  end
+
+  def append(xs) do
+    [x] ++ [2, 3] ++ rest = xs
+    [] ++ tail = rest
+    {x, tail}
+  end
+
+  def scope(z) do
+    x = z
+    earlier = binding()
+    x = :new
+    var!(x, :other) = :alternate
+    _hidden = :value
+    {earlier, binding(), binding(:other), var!(x)}
+  end
+  def parity(n), do: {Integer.is_even(n), Integer.is_odd(n + 1)}
+  def odd(n) when Integer.is_odd(n), do: true
+  def odd(_), do: false
   def conditions(x) do
     {if(x, do: 1), if(x, do: 1, else: 2), unless(x, do: 3), unless(x, do: 3, else: 4)}
   end
 
   def negations(x, y), do: {!x, !!x, !(x == y), !(x < y)}
+  def unmatched(text, pattern), do: !(text =~ pattern)
 
   def short_circuits(x, y), do: {x && y, x || y, x && y || x}
 

@@ -39,10 +39,10 @@ pub(super) fn template(form: &Term) -> Expanded<Term> {
     }
 }
 
-/// A module-level comprehension whose body defines a function. Replace
-/// only its final expression, leaving iteration, matching, filters and
+/// A module-level comprehension with a suffix of definitions. Replace
+/// the suffix with one list of templates, leaving iteration, matching, filters and
 /// variable scoping to the ordinary expander and evaluator.
-pub(super) fn comprehension(form: &Term, e: &Env) -> Expanded<Option<(Term, Box<Env>)>> {
+pub(super) fn comprehension(form: &Term, e: &Env) -> Expanded<Option<(Term, Vec<Env>)>> {
     let Some((head, meta, args)) = triple(form) else {
         return Ok(None);
     };
@@ -55,26 +55,34 @@ pub(super) fn comprehension(form: &Term, e: &Env) -> Expanded<Option<(Term, Box<
     let [key, body] = pair.as_slice() else {
         return Ok(None);
     };
-    // Leave assignments and effects before the definition inside the
-    // loop. Each unquote then sees the bindings for just that iteration.
-    let (prefix, definition) = match triple(body) {
-        Some((op, _, items)) if atom(op) == Some("__block__") => {
-            let Some((last, earlier)) = list(items).and_then(|items| items.split_last()) else {
-                return Ok(None);
-            };
-            (earlier, last)
-        }
-        _ => (&[][..], body),
-    };
-    let Some((Term::Atom(name), _, def_args)) = triple(definition) else {
-        return Ok(None);
-    };
-    if atom(key) != Some("do") || !kernel_macros::defines_function(name) {
+    if atom(key) != Some("do") {
         return Ok(None);
     }
-    let env = kernel_macros::capture_definition(name, def_args, e);
+    let forms = match triple(body) {
+        Some((op, _, items)) if atom(op) == Some("__block__") => list(items).unwrap_or_default(),
+        _ => std::slice::from_ref(body),
+    };
+    let is_definition = |form: &Term| matches!(triple(form), Some((Term::Atom(name), _, _)) if kernel_macros::defines_function(name));
+    let Some(first) = forms.iter().position(is_definition) else {
+        return Ok(None);
+    };
+    let (prefix, declarations) = forms.split_at(first);
+    if !declarations.iter().all(is_definition) {
+        return unsupported("a comprehension with effects between generated definitions");
+    }
+    // Evaluate generators and assignments once per iteration. Collect all
+    // sibling definitions before advancing to the next set of bindings.
+    let mut envs = Vec::with_capacity(declarations.len());
+    let mut templates = Vec::with_capacity(declarations.len());
+    for definition in declarations {
+        let (Term::Atom(name), _, def_args) = triple(definition).expect("definition") else {
+            unreachable!()
+        };
+        envs.push(kernel_macros::capture_definition(name, def_args, e));
+        templates.push(template(definition)?);
+    }
     let mut args = generators.to_vec();
-    let mut result = template(definition)?;
+    let mut result = Term::list(templates);
     if !prefix.is_empty() {
         let mut steps = prefix.to_vec();
         steps.push(result);
@@ -86,15 +94,78 @@ pub(super) fn comprehension(form: &Term, e: &Env) -> Expanded<Option<(Term, Box<
     }
     args.push(Term::keywords(vec![("do", result)]));
     let value = Term::call(head.clone(), meta.clone(), Term::list(args));
-    Ok(Some((value, Box::new(env))))
+    Ok(Some((value, envs)))
 }
 
 pub(super) fn evaluate(module: &str, e: &Env, expression: &Term) -> Expanded<Vec<Term>> {
-    let Ok(value) = attributes::run(module, e, expression) else {
-        return unsupported("an unquoted definition fragment the evaluator cannot run");
-    };
+    let value = attributes::run(module, e, expression).map_err(|reason| {
+        crate::Stop::Unsupported(format!(
+            "an unquoted definition fragment the evaluator cannot run: {reason:?}"
+        ))
+    })?;
     match value.to_term() {
         Some(Term::List { items, tail: None }) => Ok(items),
         _ => unsupported("a generated definition containing an unescapable value"),
     }
+}
+
+/// Enum.each can install one definition per element. Build the same
+/// closure over the same enumerable, returning its quoted definition
+/// instead. The evaluator matches the clause and binds the unquotes,
+/// then the module stores the resulting forms in traversal order.
+pub(super) fn each(form: &Term, e: &Env) -> Expanded<Option<(Term, Box<Env>)>> {
+    let Some((head, meta, args)) = triple(form) else {
+        return Ok(None);
+    };
+    let Some((dot, dot_meta, parts)) = triple(head) else {
+        return Ok(None);
+    };
+    let Some([receiver, operation]) = list(parts) else {
+        return Ok(None);
+    };
+    if atom(dot) != Some(".") || atom(operation) != Some("each") {
+        return Ok(None);
+    }
+    let Some([items, callback]) = list(args) else {
+        return Ok(None);
+    };
+    let Some((fun, fun_meta, clauses)) = triple(callback) else {
+        return Ok(None);
+    };
+    let Some([clause]) = list(clauses) else {
+        return Ok(None);
+    };
+    let Some((arrow, line, args)) = triple(clause) else {
+        return Ok(None);
+    };
+    let Some([patterns, definition]) = list(args) else {
+        return Ok(None);
+    };
+    let Some((Term::Atom(name), _, def_args)) = triple(definition) else {
+        return Ok(None);
+    };
+    if atom(fun) != Some("fn")
+        || atom(arrow) != Some("->")
+        || !kernel_macros::defines_function(name)
+        || super::module_name(receiver, e)? != "Elixir.Enum"
+        || e.compiled.contains_key("Elixir.Enum")
+        || e.library.defined_in_memory("Elixir.Enum")
+    {
+        return Ok(None);
+    }
+    let captured = kernel_macros::capture_definition(name, def_args, e);
+    let clause = Term::call(
+        arrow.clone(),
+        line.clone(),
+        Term::list(vec![patterns.clone(), template(definition)?]),
+    );
+    let callback = Term::call(fun.clone(), fun_meta.clone(), Term::list(vec![clause]));
+    let call = crate::rewrite::remote(
+        dot_meta,
+        receiver.clone(),
+        "map",
+        meta,
+        vec![items.clone(), callback],
+    );
+    Ok(Some((call, Box::new(captured))))
 }

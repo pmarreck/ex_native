@@ -239,6 +239,22 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
         ("map_size", [other]) => error(Value::tuple(vec![Value::atom("badmap"), other.clone()])),
         ("tuple_size", [Value::Tuple(items)]) => Ok(Value::Int(items.len() as i64)),
         ("byte_size", [Value::Binary(bytes)]) => Ok(Value::Int(bytes.len() as i64)),
+        ("binary_part", [Value::Binary(bytes), Value::Int(start), Value::Int(length)]) => {
+            let Some(end) = start.checked_add(*length) else {
+                return badarg();
+            };
+            let (Ok(lo), Ok(hi)) = (
+                usize::try_from((*start).min(end)),
+                usize::try_from((*start).max(end)),
+            ) else {
+                return badarg();
+            };
+            match bytes.get(lo..hi) {
+                Some(part) => Ok(Value::Binary(part.to_vec())),
+                None => badarg(),
+            }
+        }
+        ("binary_part", [_, _, _]) => badarg(),
         ("bit_size", [Value::Binary(bytes)]) => Ok(Value::Int(bytes.len() as i64 * 8)),
         ("byte_size", [Value::Bits(bits)]) => Ok(Value::Int(bits.len().div_ceil(8) as i64)),
         ("bit_size", [Value::Bits(bits)]) => Ok(Value::Int(bits.len() as i64)),

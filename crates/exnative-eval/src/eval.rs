@@ -1,5 +1,7 @@
 //! Expressions: what each form of expanded code computes.
 
+mod builtins;
+
 use std::rc::Rc;
 
 use exnative_syntax::term::Term;
@@ -418,6 +420,34 @@ impl<'p> Frame<'p> {
         // macros call.
         if module == "Elixir.Kernel" && !self.program.defines(module, function, args.len()) {
             return kernel::call(function, args);
+        }
+        if !self.program.has(module)
+            && let Some(result) = self.builtin(module, function, &args)
+        {
+            return result;
+        }
+        // A malformed byte is a single codepoint for String.codepoints/1.
+        // Preserve it exactly, including each byte of an incomplete suffix.
+        if module == "Elixir.String"
+            && function == "codepoints"
+            && let [Value::Binary(bytes)] = args.as_slice()
+            && !self.program.has(module)
+        {
+            let mut points = Vec::new();
+            for chunk in bytes.utf8_chunks() {
+                for ch in chunk.valid().chars() {
+                    points.push(Value::Binary(
+                        ch.encode_utf8(&mut [0; 4]).as_bytes().to_vec(),
+                    ));
+                }
+                points.extend(
+                    chunk
+                        .invalid()
+                        .iter()
+                        .map(|&byte| Value::Binary(vec![byte])),
+                );
+            }
+            return Ok(Value::list(points));
         }
         if module == "Elixir.Enum"
             && function == "to_list"

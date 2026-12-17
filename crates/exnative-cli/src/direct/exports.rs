@@ -45,6 +45,10 @@ impl Public {
 }
 
 impl Exports {
+    pub(super) fn defines_module(&self, module: &str) -> bool {
+        self.0.contains_key(module)
+    }
+
     pub(super) fn record(&mut self, module: &ExpandedModule) {
         // An incomplete expansion still shadows the library. Leave queries
         // unresolved in that case. A known empty export list is different.

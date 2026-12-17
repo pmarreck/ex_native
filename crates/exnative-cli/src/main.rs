@@ -70,7 +70,7 @@ mod wire;
 mod work_report;
 
 use analysis::Target;
-use capture::{capture, pinned_elixir, select_entry};
+use capture::{capture, comparison_elixir, select_entry};
 use command_line::{
     Action, ApplicationProfile, CrossTarget, HELP, LinkTarget, WASI_HELP, command_usage, parse,
 };
@@ -201,7 +201,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             return Ok(ExitCode::SUCCESS);
         }
         [command, ..] if *command == "parse" => {
-            return Ok(parse_command::run(&args[1..], pinned_elixir));
+            return Ok(parse_command::run(&args[1..], comparison_elixir));
         }
         ["version"] | ["version", "--verbose"] => {
             println!("exnative {} ({})", env!("CARGO_PKG_VERSION"), revision());

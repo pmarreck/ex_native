@@ -11,7 +11,7 @@ values, and `CaseClauseError` use `EXN_ALLOW_MISSING_ELSE=1`. The
 
 | ID | Status | Acceptance evidence |
 | --- | --- | --- |
-| R01 | verified | The pinned Elixir frontend captures expanded definitions for Rust lowering. G01 covers lexical resolution, macro hygiene, source locations, and the tagged exchange. |
+| R01 | verified | On Linux AMD64 the Rust parser, expander and evaluator supply definitions directly to the analyzer. The separate Mix compiler captures expanded definitions through pinned Elixir. G01 covers lexical resolution, macro hygiene, source locations, and the tagged exchange. |
 | R02 | verified | Checked small arithmetic, overflow promotion, demotion, and separate Cargo graphs pass the M2 integer fixtures. G03 includes further numeric operations. |
 | R03 | verified | The native target passes G07. The Tokio target runs typed actor applications and passes the G08 mailbox and source fixtures. |
 | R04 | verified | G08–G10 cover selective receive, lifecycle signals, fault isolation, race outcomes, and supervisor startup, restart, and shutdown. |

@@ -102,6 +102,16 @@ pub(super) fn link(mut modules: Modules, out: &mut Compilation, actor: bool) -> 
             .helpers
             .extend([Helper::BinaryDevice, Helper::Output, Helper::Input]);
     }
+    // Application.start/2 is called by the controller, even when no
+    // source expression names the callback module as a receiver.
+    for start in out
+        .project
+        .application_specs
+        .iter()
+        .filter_map(|s| s.start.as_ref())
+    {
+        pending.modules.insert(format!("Elixir.{}", start.module));
+    }
     pending.request(&out.references);
     let mut linked = BTreeSet::new();
     loop {

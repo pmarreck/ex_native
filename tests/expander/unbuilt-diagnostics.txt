@@ -75,4 +75,3 @@ elixir_module parse_transform needs @compile {:parse_transform, ...}, which the 
 elixir_module undefined_function needs @compile {:inline, ...} or @on_load naming a function the module does not define, which the expander declines.
 elixir_overridable bad_kind needs defoverridable, a macro the expander stops on.
 elixir_overridable no_super needs defoverridable, a macro the expander stops on.
-elixir_rewrite invalid_match_append needs ++ in a match, which the expander stops on.

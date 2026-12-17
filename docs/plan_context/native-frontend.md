@@ -528,8 +528,8 @@ control, a parser that ignores `alias` directives gets 3,882 conflicts.
 
 The compiler links the parser. Commit `5131709b` switched single files
 and runtime configuration to it, `ea18cb0a` switched Mix compilation and
-`1766d902` arranged to parse each file once. In the default build the
-frontend passes that AST to Elixir for compilation. Independent builds
+`1766d902` arranged to parse each file once. The optional Mix
+compiler passes that AST to Elixir for compilation. Independent builds
 need a separate test from parser and expander comparisons. They must
 produce an executable from source without access to Elixir or a saved
 frontend frame.
@@ -550,8 +550,8 @@ metadata, message and token. The list changes with the corpus.
 
 ## From Rust expansion to a native program, 2026-12-16
 
-The Linux AMD64 package `independent` compiles without an Elixir
-frontend. In this build `capture` calls `direct::compile`. It parses
+The default Linux AMD64 compiler and the GNU package `independent`
+compile without an Elixir frontend. In this build `capture` calls `direct::compile`. It parses
 once and collects alias facts from that tree before expansion can
 turn aliases into atoms. It then translates the Rust expander's
 definitions into the analyzer's ordinary function and expression
@@ -595,7 +595,7 @@ from the Unicode data pinned for the two language releases. The
 `unicodeTables` check compares the files byte for byte with the separate
 VM-based generator and checks that its dependency graph includes Elixir
 and Erlang. The `independentFrontend` check walks the build inputs of
-both versions of the independent compiler and checks its runtime closure.
+the GNU and musl compiler builds and checks the GNU runtime closure.
 
 ### Application builds using direct expansion
 
@@ -614,8 +614,9 @@ report has no injected stock definition and no stock attribute macros.
 The M1 check requires these fields to be empty and checks the Elixir
 frontend's exact provenance for the same wrapper. It compares the rest
 of the two graphs for equality. There is no automatic second attempt
-on either path. General CLI compilation still uses the previous
-frontend outside the independent package.
+on either path. The Linux AMD64 package selected by `nix build` and
+`./build` uses the Rust frontend. The earlier frontend remains available
+through `nix build .#mix-compiler` and the portable SDKs.
 
 ### Expanding the standalone compiler
 
@@ -632,7 +633,7 @@ nix build .#legacyPackages.x86_64-linux.independentEnumerable
 ```
 
 The separate expansion comparison covers 913 modules from 555 standalone
-programs, the standard library and 20 project inputs. It also checks 157
+programs, the standard library and 20 project inputs. It also checks 160
 expected rejections. A matching expansion alone does not establish that
 a program compiles to a working executable.
 
@@ -729,3 +730,75 @@ reads its timestamp just before running each program. The test verifies
 the time in the API's units and time zone, then compares all remaining
 fields between the reference and native programs. It checks UTC and a
 zone with daylight saving time.
+
+### Linux AMD64 compiler and project resources
+
+The default package and the archive installed by `./build` use the musl
+compiler with direct expansion. Its regular expression validator links
+PCRE2 10.50. An isolated exporter retains the runtime's PCRE2 10.47
+serialization. The build input audit covers the labeled musl compiler,
+the two GNU compiler builds and 63 checked-in entry points under
+`tests/upstream`. The separate `upstream` check runs the behavioral
+comparisons.
+
+The Rust project loader reads literal `application/0` options, including
+`env`, `mod`, `extra_applications` and `included_applications`. It builds
+the module list from expanded definitions. Dependencies may declare a
+resource without providing source files. Applications included in a
+parent are loaded with it. Starting the parent starts its required
+dependencies first. Project configuration persists across reloads.
+The Logger resource describes the public modules in the pinned version.
+Only supported operations have native implementations.
+
+Run the focused comparison with
+
+```sh
+nix build .#legacyPackages.x86_64-linux.applicationComparison
+```
+
+Two derivations run `tests/m0/independent-applications.sh`. The Rust
+build has no Mix, Elixir or Erlang on its search path. The other build
+uses pinned Mix and Elixir. A third derivation compares eight outputs.
+
+- Dependency startup and application metadata
+- Native and actor configuration after unload and reload
+- Source frames for caught errors, throws and exits
+- Concurrent startup and rollback
+- Logger metadata and project overrides
+- Two Logger start and stop cycles with the default handler disabled
+
+The application tests use `EXN_ALLOW_MISSING_ELSE=1` for existing
+Elixir projects with implicit fallbacks. Ordinary compilation retains the
+explicit fallback requirement.
+
+### Test programs from upstream source
+
+The Rust extractor builds 13 more programs from pinned upstream tests.
+It parses the selection, original test modules and documentation with
+the Rust parser. The input also includes the assertion macros in
+`tests/upstream/assertions.ex`. It never runs ExUnit or reads the
+reference extractor, its generated programs or its case lists. The
+independent build uses the original test expressions, including process
+dictionary reads and the module attributes used by Map tests.
+
+Run the focused comparison with
+
+```sh
+nix build .#legacyPackages.x86_64-linux.upstreamDirectComparison
+```
+
+The separate reference derivation runs the pinned ExUnit suites. The
+comparison checks the entire set of suite names and the sequence of
+case names printed by each native program. Any failed assertion stops
+the program. The 479 selected cases include 101 for Keyword, 74 for
+Integer, 67 for Map, 57 for Inspect and 41 for comprehensions. The
+remaining 139 cover Bitwise, Range, Regex, List, String, Kernel, sigils
+and with. The parser comparison also covers both sets of generated
+sources. The ordinary `upstream` check requires the comparison.
+
+### Additional parser checks
+
+On 2026-12-16 character seeds 1561 through 1580 and line seeds 741
+through 750 each produced 4,122 mutated files. The three parser modes
+matched pinned Elixir on 370,980 inputs, including the complete terms
+for all 105,588 errors. Warning lists agreed in all three modes.

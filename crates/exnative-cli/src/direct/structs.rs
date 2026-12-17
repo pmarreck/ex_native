@@ -279,3 +279,66 @@ pub(super) fn constructor(
         },
     )))
 }
+
+/// The built-in KeyError.exception/1 uses the default list constructor.
+/// Fill missing defaults first, then evaluate supplied fields exactly once
+/// in source order. Leave other calls to ordinary dispatch.
+pub(super) fn key_error(args: &[Term]) -> Option<[Term; 2]> {
+    let [options] = args else { return None };
+    let supplied = list(options)?;
+    let module = "Elixir.KeyError";
+    let fields = exnative_expander::structs::fields(module)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for pair in supplied {
+        let [Term::Atom(key), _] = tuple(pair) else {
+            return None;
+        };
+        if !fields.iter().any(|(name, ..)| *name == key.as_str()) || !seen.insert(key.as_str()) {
+            return None;
+        }
+    }
+    let mut entries = Vec::new();
+    for (key, required, default) in fields {
+        if !seen.contains(*key) {
+            if *required {
+                return None;
+            }
+            entries.push(Term::tuple(vec![Term::atom(key), default.escape()]));
+        }
+    }
+    entries.extend_from_slice(supplied);
+    Some([
+        Term::atom(module),
+        Term::call(Term::atom("%{}"), Term::list(vec![]), Term::list(entries)),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_error_preserves_evaluation_order_and_checks_keys() {
+        let args = Term::keywords(vec![("term", Term::int(1)), ("key", Term::int(2))]);
+        let result = key_error(std::slice::from_ref(&args)).unwrap();
+        let (_, fields) = parts(&result).unwrap();
+        assert_eq!(&fields[2..], list(&args).unwrap());
+        assert_eq!(
+            fields[0],
+            Term::tuple(vec![Term::atom("__exception__"), Term::atom("true")])
+        );
+        assert_eq!(
+            fields[1],
+            Term::tuple(vec![Term::atom("message"), Term::atom("nil")])
+        );
+        assert!(
+            key_error(&[Term::keywords(vec![
+                ("key", Term::int(1)),
+                ("key", Term::int(2))
+            ])])
+            .is_none()
+        );
+        assert!(key_error(&[Term::keywords(vec![("bad", Term::int(1))])]).is_none());
+        assert!(key_error(&[Term::atom("options")]).is_none());
+    }
+}

@@ -31,6 +31,56 @@ use crate::meta::{self, atom, list, triple};
 use crate::state::{Context, Env, ExState};
 use crate::{Expanded, unsupported};
 
+/// Integer's parity guards use the same defguard path as user modules.
+/// Evaluate the operand once in expressions, inline it in guards, and
+/// let project definitions take precedence over built-in macros.
+pub(crate) fn external_payload(receiver: &str, e: &Env) -> Option<Rc<Term>> {
+    if let Some(payload) = e.compiled.get(receiver) {
+        return Some(payload.clone());
+    }
+    if receiver != "Elixir.Integer"
+        || e.loaded.contains_key(receiver)
+        || e.module.as_deref() == Some(receiver)
+    {
+        return None;
+    }
+    thread_local! {
+        static INTEGER: Option<Rc<Term>> = integer_guards();
+    }
+    INTEGER.with(Clone::clone)
+}
+
+fn integer_guards() -> Option<Rc<Term>> {
+    use crate::definitions::{self, Expansion};
+    use exnative_syntax::parse::{Options, string_to_quoted};
+    let source = r#"
+      defmodule Integer do
+        defguard is_odd(n) when is_integer(n) and :erlang.band(n, 1) == 1
+        defguard is_even(n) when is_integer(n) and :erlang.band(n, 1) == 0
+      end
+    "#;
+    let file = "integer_guards.ex";
+    let forms = string_to_quoted(
+        source,
+        file,
+        Options {
+            columns: true,
+            token_metadata: false,
+        },
+    )
+    .ok()?;
+    let Expansion::Modules { modules, .. } = definitions::expand_in(&forms, Env::new(file)).ok()?
+    else {
+        return None;
+    };
+    modules
+        .into_iter()
+        .find(|m| m.name == "Elixir.Integer")?
+        .payload
+        .ok()
+        .map(Rc::new)
+}
+
 /// The kind of the definition `name/arity` among a payload's or a
 /// module's definition entries, `{{name, arity}, kind, meta, clauses}`.
 fn kind_of<'a>(entries: &'a [Term], name: &str, arity: usize) -> Option<&'a str> {
@@ -121,19 +171,19 @@ pub(crate) fn required_macro(
             .remote_dispatch(receiver, crate::lexical::Mode::Compile);
         return Some(kernel.payload.clone());
     }
-    let payload = e.compiled.get(receiver)?;
+    let payload = external_payload(receiver, e)?;
     let required = meta::is_true(call_meta, "required")
         || e.requires
             .binary_search_by(|module| module.as_str().cmp(receiver))
             .is_ok();
-    if !required || !defines_macro(payload, name, arity) {
+    if !required || !defines_macro(&payload, name, arity) {
         return None;
     }
     // `{remote_macro, ...}`.
     e.tracker
         .borrow_mut()
         .remote_dispatch(receiver, crate::lexical::Mode::Compile);
-    Some(payload.clone())
+    Some(payload)
 }
 
 /// `local_for/5` for a macro: whether the module stored the macro
@@ -182,6 +232,7 @@ pub(crate) fn local_quoted(call_meta: &Term, name: &str, args: &[Term], e: &Env)
         args,
         true,
         e,
+        None,
     )
 }
 
@@ -201,12 +252,16 @@ pub(crate) fn expand_macro(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
-    let quoted = run_quoted(call_meta, receiver, payload, name, args, imported, &e)?;
+    let state = (receiver == KERNEL && name == "binding").then_some(&s);
+    let quoted = run_quoted(
+        call_meta, receiver, payload, name, args, imported, &e, state,
+    )?;
     expand(&quoted, s, e)
 }
 
 /// Stop before expanding the result's children. Macro.expand/2 only
 /// expands the root of this quoted expression again.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_quoted(
     call_meta: &Term,
     receiver: &str,
@@ -215,6 +270,7 @@ pub(crate) fn run_quoted(
     args: &[Term],
     imported: bool,
     e: &Env,
+    state: Option<&ExState>,
 ) -> Expanded<Term> {
     let args: Vec<Term> = if imported {
         args.iter().map(stop_generated).collect()
@@ -242,7 +298,7 @@ pub(crate) fn run_quoted(
     let Ok(values) = values else {
         return unsupported("a macro's argument the evaluator cannot hold");
     };
-    let caller = caller(call_meta, e);
+    let caller = caller(call_meta, e, state);
     let host = crate::macro_expand::host(e, &caller);
     let result = match program.run_macro(receiver, name, values, caller, Some(host)) {
         Ok(result) => result,
@@ -312,7 +368,7 @@ fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
 /// `__CALLER__`, the environment of the call a macro runs for: as much of
 /// `Macro.Env` as the macros here read, its context, file, function, line
 /// and module.
-fn caller(call_meta: &Term, e: &Env) -> Value {
+fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Value {
     let context = match e.context {
         Context::None => Value::nil(),
         Context::Match => Value::atom("match"),
@@ -325,7 +381,7 @@ fn caller(call_meta: &Term, e: &Env) -> Value {
             Value::tuple(vec![Value::atom(name), Value::Int(*arity as i64)])
         });
     let module = e.module.as_deref().map_or_else(Value::nil, Value::atom);
-    Value::map(vec![
+    let mut fields = vec![
         (Value::atom("__struct__"), Value::atom("Elixir.Macro.Env")),
         (Value::atom("context"), context),
         (
@@ -335,7 +391,26 @@ fn caller(call_meta: &Term, e: &Env) -> Value {
         (Value::atom("function"), function),
         (Value::atom("line"), Value::Int(meta::line(call_meta))),
         (Value::atom("module"), module),
-    ])
+    ];
+    // Only the built-in binding macro requests these keys. ExState.read
+    // is ordered by name, then context. Selecting one literal context
+    // leaves the keys in the order binding/1 returns. Hygiene counters
+    // have no atom context and cannot appear in this public list.
+    if let Some(state) = state {
+        let entries = state
+            .read
+            .keys()
+            .filter_map(|(name, context)| {
+                let context = context.strip_prefix(':')?;
+                Some(Value::tuple(vec![Value::atom(name), Value::atom(context)]))
+            })
+            .collect();
+        fields.push((
+            Value::atom("exnative_visible_variables"),
+            Value::list(entries),
+        ));
+    }
+    Value::map(fields)
 }
 
 fn why(stop: Stopped) -> String {

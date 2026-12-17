@@ -1,12 +1,13 @@
 //! Load a local project without starting Mix or reading its build products.
 mod manifest;
+mod resources;
 pub(super) mod runtime;
 
 use super::{
     Compilation, Diagnostic, Expansion, Lowering, References, Span, Term, expression, parse,
     receivers, references, stopped, translate,
 };
-use crate::wire::{ApplicationEnv, ApplicationSpec};
+use crate::wire::{ApplicationEnv, ApplicationSpec, ApplicationStart};
 use exnative_expander::{
     project::{Project, Source},
     settings::Settings,
@@ -37,7 +38,7 @@ impl Unit {
     }
 }
 
-fn files(dir: &Path, result: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+fn files(dir: &Path, extension: &str, result: &mut BTreeSet<PathBuf>) -> Result<(), String> {
     let children = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for child in children {
         let child = child.map_err(|e| e.to_string())?;
@@ -47,8 +48,8 @@ fn files(dir: &Path, result: &mut BTreeSet<PathBuf>) -> Result<(), String> {
             return Err(format!("unsupported source link {}", path.display()));
         }
         if kind.is_dir() {
-            files(&path, result)?
-        } else if kind.is_file() && path.extension().is_some_and(|e| e == "ex") {
+            files(&path, extension, result)?
+        } else if kind.is_file() && path.extension().is_some_and(|e| e == extension) {
             result.insert(path);
         }
     }
@@ -105,15 +106,37 @@ impl Graph {
         let mut sources = BTreeSet::new();
         for path in manifest.paths {
             let dir = root.join(path);
+            // Mix can emit an application resource with no modules. Only
+            // permit the absent default directory for local dependencies.
+            if expected.is_some()
+                && dir == root.join("lib")
+                && !dir.try_exists().map_err(|e| e.to_string())?
+            {
+                continue;
+            }
             let dir = dir
                 .canonicalize()
                 .map_err(|e| format!("{}: {e}", dir.display()))?;
             if !dir.starts_with(&root) {
                 return Err("source path outside application".into());
             }
-            files(&dir, &mut sources)?;
+            files(&dir, "ex", &mut sources)?;
         }
-        if sources.is_empty() {
+        let src = root.join("src");
+        if src.try_exists().map_err(|e| e.to_string())? {
+            if src.is_symlink() {
+                return Err(format!("unsupported source link {}", src.display()));
+            }
+            let mut erlang = BTreeSet::new();
+            files(&src, "erl", &mut erlang)?;
+            if let Some(source) = erlang.first() {
+                return Err(format!(
+                    "{}: Erlang project sources are unsupported",
+                    source.display()
+                ));
+            }
+        }
+        if sources.is_empty() && expected.is_none() {
             return Err(format!("no Elixir sources for {app}"));
         }
         for path in sources {
@@ -140,7 +163,7 @@ impl Graph {
             end_column: None,
         };
         let mut defaults = BTreeMap::new();
-        for (key, value) in manifest.defaults {
+        for (key, value) in manifest.application.defaults {
             let expr = expression(
                 &value,
                 format!("application_defaults.{app}.{key}"),
@@ -159,13 +182,47 @@ impl Graph {
             });
             defaults.insert(key, expr);
         }
+        let start = if let Some((module, argument)) = &manifest.application.start {
+            Some(ApplicationStart {
+                module: super::module_name(module).to_owned(),
+                argument: expression(
+                    argument,
+                    format!("application_specs.{app}.argument"),
+                    &span,
+                    &mut Lowering::default(),
+                )?,
+            })
+        } else {
+            None
+        };
+        // Included applications are loaded by their parent, not started
+        // as independent prerequisites by ensure_all_started.
+        let included = manifest.application.included;
+        let mut required = vec![
+            "kernel".to_owned(),
+            "stdlib".to_owned(),
+            "elixir".to_owned(),
+        ];
+        for name in manifest.application.extra.into_iter().chain(dependencies) {
+            if !included.contains(&name) && !required.contains(&name) {
+                required.push(name);
+            }
+        }
+        let metadata = resources::metadata(
+            &app,
+            &manifest.version,
+            &required,
+            &included,
+            &manifest.application.start,
+            &span,
+        )?;
         self.specs.push(ApplicationSpec {
             app: app.clone(),
-            dependencies,
-            included: vec![],
-            start: None,
+            dependencies: required,
+            included,
+            start,
             modules: vec![],
-            metadata: BTreeMap::new(),
+            metadata,
             defaults,
             persisted: BTreeMap::new(),
         });
@@ -239,6 +296,17 @@ pub(super) fn compile(
         warnings: std::mem::take(&mut graph.warnings),
         ..Default::default()
     };
+    if !graph.paths.contains_key("logger")
+        && graph
+            .specs
+            .iter()
+            .any(|spec| spec.dependencies.iter().any(|app| app == "logger"))
+    {
+        graph.specs.push(resources::logger(
+            &mut graph.defaults,
+            utf8(&path.join("mix.exs"))?.into(),
+        )?);
+    }
     let settings = configuration(&graph.paths[&root], lib, &mut out, &mut graph.specs)?;
     // Loading configuration persists those keys across reloads and
     // replaces any .app default under the same application and key.
@@ -312,7 +380,13 @@ pub(super) fn compile(
         out.references.extend(file.references);
     }
     flow.apply(&mut out.functions, &mut out.references);
-    out.project.applications = graph.paths.into_keys().collect();
+    for spec in &mut graph.specs {
+        if let Some(root) = graph.paths.get(&spec.app) {
+            resources::modules(spec, utf8(&root.join("mix.exs"))?.to_owned())?;
+        }
+    }
+    out.project.applications = graph.specs.iter().map(|spec| spec.app.clone()).collect();
+    out.project.applications.sort();
     out.project.application_specs = graph.specs;
     Ok(out)
 }

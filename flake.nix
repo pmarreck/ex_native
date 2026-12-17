@@ -204,7 +204,8 @@
       dynamicRegexPcre2 = cRuntime.buildRegexPcre2 pkgs;
       # Keep the frontend's validation pin independent of OTP and of the
       # libraries linked into generated programs. Reuse the static, no-JIT build.
-      frontendPcre2 = dynamicRegexPcre2.overrideAttrs (_: previous: {
+      frontendPcre2 = validatorFor dynamicRegexPcre2;
+      validatorFor = runtime: runtime.overrideAttrs (_: previous: {
         version = "10.50";
         meta = previous.meta // { outputsToInstall = [ "out" "dev" ]; };
         src = pkgs.fetchFromGitHub {
@@ -216,10 +217,11 @@
       });
       # The bytes of /E are directly observable. Isolate the runtime
       # serializer so its PCRE2 can never resolve the validator's calls.
-      regexExporter = pkgs.runCommandCC "exnative-regex-exporter" {} ''
+      regexExporter = exporterFor pkgs dynamicRegexPcre2;
+      exporterFor = libc: runtime: libc.runCommandCC "exnative-regex-exporter" {} ''
         "$CC" -O2 -std=c11 -Wall -Wextra -Werror -c ${./crates/exnative-expander/regex-export.c} \
-          -I${pkgs.lib.getDev dynamicRegexPcre2}/include -o export.o
-        "$LD" -r export.o ${dynamicRegexPcre2.out}/lib/libpcre2-8.a -o runtime.o
+          -I${pkgs.lib.getDev runtime}/include -o export.o
+        "$LD" -r export.o ${runtime.out}/lib/libpcre2-8.a -o runtime.o
         "$OBJCOPY" --keep-global-symbol=exnative_regex_export \
           --keep-global-symbol=exnative_regex_export_free runtime.o isolated.o
         mkdir -p "$out/lib"
@@ -295,31 +297,9 @@
           ./crates/exnative-eval ./crates/exnative-expander
         ] ++ (if independent then [
           ./frontend/kernel_conditionals.exs
-          ./frontend/native_helpers/bad_arity_error.ex
-          ./frontend/native_helpers/access.ex ./frontend/native_helpers/kernel_paths.ex
-          ./frontend/native_helpers/map_set.ex ./frontend/native_helpers/collection_into.ex
-          (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" &&
-            pkgs.lib.any (prefix: pkgs.lib.hasPrefix prefix file.name) [ "enum_" "stream_" ])
-            ./frontend/native_helpers)
-          ./frontend/native_helpers/datetime.ex
-          ./frontend/native_helpers/function_clause_error.ex ./frontend/native_helpers/logger_formatter.ex
-          ./frontend/native_helpers/date.ex ./frontend/native_helpers/time.ex ./frontend/native_helpers/naive_datetime.ex
-          (pkgs.lib.fileset.fileFilter (file: pkgs.lib.hasPrefix "calendar_" file.name && file.hasExt "ex") ./frontend/native_helpers)
-          ./frontend/native_helpers/file.ex ./frontend/native_helpers/file_error.ex
-          ./frontend/native_helpers/io_chardata.ex
-          ./frontend/native_helpers/standard_binary_input.ex ./frontend/native_helpers/io_stream.ex
-          ./frontend/native_helpers/file_open.ex ./frontend/native_helpers/file_stream.ex
-          ./frontend/native_helpers/cooked_file.ex ./frontend/native_helpers/regex_import.ex
-          ./frontend/native_helpers/file_write.ex ./frontend/native_helpers/erlang_binary.ex
-          ./frontend/native_helpers/string_unicode.ex ./frontend/native_helpers/system_time.ex
-          ./frontend/native_helpers/system.ex ./frontend/native_helpers/path.ex ./frontend/native_helpers/filename_absolute.ex
-          ./frontend/native_helpers/file_info.ex ./frontend/native_helpers/string_case.ex ./frontend/native_helpers/string_edges.ex
-          ./frontend/native_helpers/string_replace.ex ./frontend/native_helpers/string_splitter.ex ./frontend/native_helpers/erlang_string.ex
-          ./frontend/native_helpers/erlang_map_iterator.ex ./frontend/native_helpers/kernel_struct.ex
-          ./frontend/native_helpers/option_parser_argv.ex ./frontend/native_helpers/option_parser_errors.ex
-          ./frontend/native_helpers/option_parser_similarity.ex ./frontend/native_helpers/option_parser_protocol_error.ex
-          ./frontend/native_helpers/binary_device.ex ./frontend/native_helpers/standard_input.ex
-          ./frontend/native_helpers/standard_output.ex ./frontend/native_helpers/unicode_error.ex
+          # The Rust helper registry selects the sources to embed. Keep every
+          # implementation available without duplicating that registry in Nix.
+          (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex") ./frontend/native_helpers)
         ] else []));
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
@@ -568,12 +548,9 @@
           /usr/bin/codesign --verify --strict "$out/bin/exn"
         '';
       });
-      # The public package carries the build revision. Checks, and the
-      # programs they generate, use the same compiler built without it: the
-      # revision differs between a commit, a working tree and CI's checkout,
-      # and in every generated program's inputs it forced a full rebuild for
-      # each commit and kept CI from reusing a local run's builds. No check
-      # asserts the revision's value.
+      # Keep the earlier Mix compiler for the compatibility checks and
+      # portable SDKs. Check inputs omit the revision so a new commit
+      # alone does not rebuild every program.
       compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; labeled = false; };
       independentCompilerFor = labeled: compilerFor {
         inherit labeled;
@@ -1074,8 +1051,34 @@
         dateTimeUtcNowApp
         pureActorExceptionApp functionMfaApp erlangAtomErrorApp erlangAtomErrorActor
         erlangMatchErrorApp erlangMatchErrorActor processDictionarySnapshotApp processDictionarySnapshotActor;
+      runtimeApplications = {
+        inherit
+          processAliasApp processMonitorApp processInfoApp
+          processInfoAliases processMonitorInformationApp processGroupLeaderApp
+          directGroupLeaderApp actorMapKeysApp processSpawnApp
+          uniqueIntegerNative uniqueIntegerActors systemInformationActor
+          operatingSystemProcessIdActor registryUniqueApp registryDuplicateApp
+          registryKeyPartitionApp registryCleanupApp registryLockApp
+          registryTypedLockApp taskLifecycleApp taskStartContextApp
+          recursiveActorExitApp recursiveExitInspectionApp recursiveExitJoinApp
+          taskAwaitApp taskAwaitManyApp taskShutdownApp
+          pinnedMessagePayloadApp taskYieldIgnoreApp taskYieldManyApp
+          registryListenersApp etsTablesApp etsLookupDefaultApp
+          processTimerApp unicodeConversionApp unicodeConversionErrors
+          staticApplyApp tupleUpdateApp systemInformationApp
+          operatingSystemProcessIdApp localNodeApp iodataApp
+          operatingSystemClockApp portableTermHashApp binaryBasicsApp;
+      } // registryStartupApps;
       independentFamilies = [
+        { root = ./tests/upstream; programs = upstreamSourceApps; }
+        { root = ./tests/ffi; programs = { inherit cScalars cCallbacks sharedLibraryApplication; }; }
+        { root = ./tests/stdlib/unicode_grapheme; programs = { inherit emojiGraphemeApp graphemeRuleApp; }; }
+        { root = ./tests/stdlib/unicode_casing; programs = { inherit unicodeCaseContextApp; }; }
+        { root = ./tests/stdlib/unicode_normalization; programs = { inherit stringNormalizationConformanceApp; }; }
+        { root = ./tests/stdlib/native; programs = runtimeApplications; }
         { root = numericFixtures; programs = numericApplications; }
+        { root = mathFixtures; programs = mathApplications; }
+        { root = snippetFixtures; programs = snippetApplications; }
         { root = patternFixtures; programs = patternApplications // { inherit conditionLoop; }; }
         { root = tailFixtures; programs = tailApplications; }
         { root = bitFixtures; programs = bitApplications; }
@@ -1107,6 +1110,18 @@
       independentStandalone = independentTest "standalone" ./tests/m0/independent.sh
         "${independentFixtures} ${dynamicRegexPcre2.out}/lib ${dynamicFloatShort}/lib"
         ''cp receivers.out "$out"'';
+      independentApplications = independentTest "applications" ./tests/m0/independent-applications.sh
+        "${independentProjectFixtures} rust" "";
+      applicationOracle = pkgs.runCommand "exnative-application-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        bash ${./tests/m0/independent-applications.sh} ${independentProjectFixtures} oracle
+      '';
+      applicationComparison = pkgs.runCommand "exnative-application-comparison" {} ''
+        diff -ru ${applicationOracle} ${independentApplications}
+        touch "$out"
+      '';
       independentProjects = independentTest "projects" ./tests/m0/independent-projects.sh
         "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md}"
         ''cp forwarded.out "$out"'';
@@ -1115,6 +1130,13 @@
         fileset = pkgs.lib.fileset.unions [
           ./tests/project/simple
           ./tests/project/appenv
+          ./tests/project/file-helper-overlay
+          ./tests/project/application-startup
+          ./tests/project/environment-lifecycle
+          ./tests/project/actor-caught-stacktrace
+          ./tests/project/application-concurrent
+          ./tests/project/logger-app-disabled-default
+          ./tests/project/logger-application-resource
           ./tests/m0/independent-receivers.ex
         ];
       };
@@ -1138,20 +1160,24 @@
       };
       independentFrontend = pkgs.runCommand "exnative-independent-frontend" { } ''
         diff -u ${independentStandalone} ${independentProjects}
+        test -f ${applicationComparison}
         test -f ${independentEnumerable}
         # The installed compiler's closure cannot reveal a VM used to
         # generate its tables. Check both builds, including the labeled CLI.
         printf '%s\n' ${builtins.unsafeDiscardOutputDependency independentCompiler.drvPath} \
-          ${builtins.unsafeDiscardOutputDependency (independentCompilerFor true).drvPath} > roots
+          ${builtins.unsafeDiscardOutputDependency (independentCompilerFor true).drvPath} \
+          ${builtins.unsafeDiscardOutputDependency labeledCompiler.drvPath} > roots
         # Follow the normal application builds too. Their differential
         # tests use Elixir separately and are deliberately outside roots.
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
+            independentApplications
             applications.defaults applications.sigil applications.pruned
-            actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp staticApplyApp
+            actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
           ] ++ builtins.attrValues stdlibNativeApplications
+            ++ builtins.attrValues upstreamDirectApps
             ++ builtins.attrValues independentPrerequisites
             ++ builtins.attrValues ioStreamApps
             ++ builtins.attrValues binaryInputApps ++ stringUtf8Bare
@@ -1165,7 +1191,16 @@
         fi
         touch "$out"
       '';
-      labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
+      labeledCompiler = compilerFor {
+        triple = target;
+        platform = "linux-amd64";
+        toolchain = rust;
+        independent = true;
+        rustflags = muslRustFlags ++ [
+          "-Lnative=${(validatorFor regexPcre2).out}/lib"
+          "-Lnative=${exporterFor pkgs.pkgsMusl regexPcre2}/lib"
+        ];
+      };
       # Every Rust test alone, for ./test --unit: the compiler's, with the
       # unlabeled compiler's sources, environment and toolchain, in the test
       # profile only, without the release build, Clippy or any check (the
@@ -8315,9 +8350,15 @@
       primeJobWorker = applicationWith ./examples "prime-job" "ExNativePrimeJob.main/0" { independent = true; cargoVendor = bigintVendor; };
       # The extractor and its selection only, so unrelated fixture edits do not
       # regenerate the upstream fixtures.
+      # Native extraction sees only the literal selection and assertion
+      # macros. The pinned reference runner lives in a separate input.
+      upstreamSources = pkgs.lib.fileset.toSource {
+        root = ./tests/upstream;
+        fileset = pkgs.lib.fileset.unions [ ./tests/upstream/selection.exs ./tests/upstream/assertions.ex ];
+      };
       upstreamExtractor = pkgs.lib.fileset.toSource {
         root = ./tests/upstream;
-        fileset = pkgs.lib.fileset.unions [ ./tests/upstream/extract.exs ./tests/upstream/selection.exs ];
+        fileset = pkgs.lib.fileset.unions [ ./tests/upstream/extract.exs ./tests/upstream/selection.exs ./tests/upstream/assertions.ex ];
       };
       # Pinned Elixir's parser output for every .ex and .exs file of the parser
       # corpus, the oracle that ExNative's own parser is compared with
@@ -8344,6 +8385,7 @@
         phoenix-app = phoenixAcceptance.source;
         pruning = pruningFixtures;
         upstream = upstreamFixtures;
+        upstream-direct = upstreamDirect;
       };
       # The roots, NAME=DIR each, of every comparison of the whole corpus.
       parserCorpusRoots = assert pkgs.lib.assertMsg (parserCorpusUncovered == [ ])
@@ -8464,7 +8506,7 @@
           done
         '';
         installPhase = ''
-          for tool in parser-compare parser-reductions alias-compare alias-join nfc-check token-text-check; do
+          for tool in upstream-extract parser-compare parser-reductions alias-compare alias-join nfc-check token-text-check; do
             install -Dm755 "exnative-syntax-tools/target/release/$tool" "$out/bin/$tool"
           done
         '';
@@ -9231,6 +9273,13 @@
           --evaluated ${./tests/evaluator/evaluated.txt} | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
+      upstreamDirect = pkgs.runCommand "exnative-upstream-direct" {
+        nativeBuildInputs = [ parserSyntax ];
+      } ''
+        upstream-extract ${elixir.src}/lib/elixir/test/elixir ${upstreamSources} "$out" \
+          bitwise range regex list string kernel/sigils kernel/comprehension kernel/with kernel inspect integer keyword map
+      '';
+
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -9238,82 +9287,146 @@
       } ''
         elixir ${upstreamExtractor}/extract.exs ${elixir.src}/lib/elixir/test/elixir "$out"
       '';
-      upstreamCodepoints = applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.codepoints/0" null;
-      upstreamAsciiCase = applicationFor ./tests/upstream "string-case" "NativeStringCase.ascii/0" null;
-      dynamicAtomInspection = applicationFor ./tests/upstream "atom-binary" "NativeAtomBinary.inspect_dynamic/0" null;
-      nestedInspectOptions = applicationFor ./tests/upstream "inspect-nested-protocol" "NativeNestedInspection.option_sensitive/0" null;
+      # Checked-in programs and oracle-generated fixtures have separate inputs.
+      # Keep all checked-in programs visible to the derivation audit.
+      upstreamSourceApps = let
+        source = fixture: dependencies: entry:
+          applicationWith ./tests/upstream fixture entry dependencies;
+      in builtins.mapAttrs (entry: build: build entry) {
+        "NativeAtomBinary.inspect_dynamic/0" = source "atom-binary" {};
+        "NativeAtomBinary.main/0" = source "atom-binary" {};
+        "NativeAtomBinary.raw_catch/0" = source "atom-binary" {};
+        "NativeBuiltinSigils.atom_words/0" = source "sigils" {};
+        "NativeBuiltinSigils.main/0" = source "sigils" { pcre2 = regexPcre2.out; };
+        "NativeCaptureInspection.main/0" = source "inspect-captures" {};
+        "NativeDefaultFlatMaps.main/0" = source "inspect-default-flat-maps" {};
+        "NativeFlatInspection.main/0" = source "inspect-algebra-flat" {};
+        "NativeGraphemeRange.main/0" = source "grapheme-range" { cargoVendor = bigintGraphemeVendor; };
+        "NativeGroupedInspect.main/0" = source "inspect-algebra-group" {};
+        "NativeInspectColors.main/0" = source "inspect-colors" { pcre2 = regexPcre2.out; };
+        "NativeInspectIsoDate.main/0" = source "inspect-iso-date" { cargoVendor = bigintVendor; };
+        "NativeInspectIsoDate.small/0" = source "inspect-iso-date" {};
+        "NativeInspectIsoNaiveDateTime.main/0" = source "inspect-iso-naive-datetime" { cargoVendor = bigintVendor; };
+        "NativeInspectIsoNaiveDateTime.small/0" = source "inspect-iso-naive-datetime" {};
+        "NativeInspectIsoOffsetDateTime.main/0" = source "inspect-iso-offset-datetime" { cargoVendor = bigintVendor; };
+        "NativeInspectIsoOffsetDateTime.small/0" = source "inspect-iso-offset-datetime" {};
+        "NativeInspectIsoTime.big/0" = source "inspect-iso-time" { cargoVendor = bigintVendor; };
+        "NativeInspectIsoTime.main/0" = source "inspect-iso-time" {};
+        "NativeInspectIsoUtcDateTime.main/0" = source "inspect-iso-utc-datetime" { cargoVendor = bigintVendor; };
+        "NativeInspectIsoUtcDateTime.small/0" = source "inspect-iso-utc-datetime" {};
+        "NativeInspectOptions.main/0" = source "inspect-options" {};
+        "NativeInspectRange.main/0" = source "inspect-styles" { cargoVendor = bigintVendor; };
+        "NativeInspectSortedFloatMaps.main/0" = source "inspect-sorted-float-maps" { ryu = floatShort; };
+        "NativeInspectStyles.main/0" = source "inspect-styles" { cargoVendor = bigintVendor; };
+        "NativeInspectVersion.main/0" = source "inspect-version" { cargoVendor = bigintVendor; };
+        "NativeInspectWidth.main/0" = source "inspect-width" {};
+        "NativeIntegerPrefix.default_small/0" = source "floor-div" {};
+        "NativeIntegerPrefix.main/0" = source "floor-div" { cargoVendor = bigintVendor; ryu = floatShort; };
+        "NativeListEffects.improper/0" = source "list-effects" {};
+        "NativeListEffects.main/0" = source "list-effects" {};
+        "NativeListEffects.variable_improper/0" = source "list-effects" { cargoVendor = bigintVendor; ryu = floatShort; };
+        "NativeListEffects.wrap/0" = source "list-effects" {};
+        "NativeMapGet.main/0" = source "map-get" {};
+        "NativeMapInspect.main/0" = source "inspect-scalars" { cargoVendor = bigintVendor; };
+        "NativeMapKeyGuard.main/0" = source "map-key-guard" {};
+        "NativeMapKeyGuard.new_map/0" = source "map-key-guard" {};
+        "NativeMapLibrary.main/0" = source "map-library" {};
+        "NativeMapUpdateError.main/0" = source "map-error" {};
+        "NativeNestInspect.main/0" = source "inspect-algebra-nest" {};
+        "NativeNestedInspection.main/0" = source "inspect-nested-protocol" {};
+        "NativeNestedInspection.option_sensitive/0" = source "inspect-nested-protocol" {};
+        "NativeOptionInspection.main/0" = source "inspect-protocol-options" {};
+        "NativeOptionalIntegerText.main/0" = source "stdio" { cargoVendor = bigintVendor; };
+        "NativeRegexEffects.escape_only/0" = source "regex-effects" {};
+        "NativeRegexEffects.inspection/0" = source "regex-effects" { pcre2 = regexPcre2.out; };
+        "NativeRegexEffects.inspection_metadata/0" = source "regex-effects" {};
+        "NativeRegexEffects.main/0" = source "regex-effects" { pcre2 = regexPcre2.out; };
+        "NativeRegexEffects.names_only/0" = source "regex-effects" { pcre2 = regexPcre2.out; };
+        "NativeScalarInspect.main/0" = source "inspect-scalars" { cargoVendor = bigintVendor; ryu = floatShort; };
+        "NativeSortedMapKeys.main/0" = source "inspect-sorted-keys" { cargoVendor = bigintVendor; };
+        "NativeStdioPuts.invalid/0" = source "stdio" {};
+        "NativeStdioPuts.main/0" = source "stdio" { cargoVendor = bigintVendor; ryu = floatShort; };
+        "NativeStringCase.ascii/0" = source "string-case" {};
+        "NativeStringCase.main/0" = source "string-case" {};
+        "NativeStringMatch.borrowed/0" = source "grapheme-range" {};
+        "NativeStringMatch.main/0" = source "grapheme-range" {};
+        "NativeStructInspect.custom/0" = source "inspect-scalars" {};
+        "NativeStructInspect.main/0" = source "inspect-scalars" {};
+        "NativeStructuredInspect.main/0" = source "inspect-scalars" { cargoVendor = bigintVendor; ryu = floatShort; };
+        "NativeUpstreamFloorDiv.main/0" = source "floor-div" { cargoVendor = bigintVendor; };
+        "NativeUtf8Traversal.codepoints/0" = source "grapheme-range" {};
+        "NativeUtf8Traversal.reverse/0" = source "grapheme-range" { cargoVendor = graphemeVendor; };
+      };
+      upstreamCodepoints = upstreamSourceApps."NativeUtf8Traversal.codepoints/0";
+      upstreamAsciiCase = upstreamSourceApps."NativeStringCase.ascii/0";
+      dynamicAtomInspection = upstreamSourceApps."NativeAtomBinary.inspect_dynamic/0";
+      nestedInspectOptions = upstreamSourceApps."NativeNestedInspection.option_sensitive/0";
       # The programs built from Elixir's own tests (upstream), whose
       # reachability stdlibNativeCoverage also reads.
-      upstreamApplications = {
-        bitwise = applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null;
-        range = applicationFor upstreamFixtures "range" "NativeUpstreamRange.main/0" null;
-        map = applicationFor upstreamFixtures "map" "NativeUpstreamMap.main/0" bigintVendor;
-        kernel = applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null;
-        list = applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null;
-        string = applicationWith upstreamFixtures "string" "NativeUpstreamString.main/0" {
+      upstreamDirectApps = let
+        build = name: entry: deps:
+          applicationWith upstreamDirect name entry (deps // { independent = true; });
+      in {
+        bitwise = build "bitwise" "NativeUpstreamBitwise.main/0" {};
+        range = build "range" "NativeUpstreamRange.main/0" {};
+        list = build "list" "NativeUpstreamList.main/0" {};
+        string = build "string" "NativeUpstreamString.main/0" {
           cargoVendor = bigintGraphemeVendor;
           pcre2 = regexPcre2.out;
         };
-        sigils = applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null;
-        keyword = applicationFor upstreamFixtures "keyword" "NativeUpstreamKeyword.main/0" bigintVendor;
-        "with" = applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor;
-        comprehension = applicationFor upstreamFixtures "comprehension" "NativeUpstreamComprehension.main/0" bigintVendor;
-        integer = applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-        regex = applicationWith upstreamFixtures "regex" "NativeUpstreamRegex.main/0" { pcre2 = regexPcre2.out; };
-        inspect = applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { pcre2 = regexPcre2.out; ryu = floatShort; };
+        sigils = build "sigils" "NativeUpstreamSigils.main/0" {};
+        regex = build "regex" "NativeUpstreamRegex.main/0" { pcre2 = regexPcre2.out; };
+        integer = build "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        keyword = build "keyword" "NativeUpstreamKeyword.main/0" { cargoVendor = bigintVendor; };
+        map = build "map" "NativeUpstreamMap.main/0" { cargoVendor = bigintVendor; };
+        inspect = build "inspect" "NativeUpstreamInspect.main/0" { pcre2 = regexPcre2.out; ryu = floatShort; };
+        kernel = build "kernel" "NativeUpstreamKernel.main/0" {};
+        comprehension = build "comprehension" "NativeUpstreamComprehension.main/0" { cargoVendor = bigintVendor; };
+        "with" = build "with" "NativeUpstreamWith.main/0" { cargoVendor = bigintVendor; };
       };
+      upstreamDirectComparison = pkgs.runCommand "exnative-upstream-direct-comparison" {} ''
+        set -euo pipefail
+        for file in ${upstreamFixtures}/*.cases; do basename "$file" .cases; done | LC_ALL=C sort > selected
+        printf "%s\n" ${pkgs.lib.escapeShellArgs (builtins.attrNames upstreamDirectApps)} > compiled
+        diff -u selected compiled
+        ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (name: program: ''
+          ${program} > ${name}.out
+          diff -u ${upstreamFixtures}/${name}.cases ${name}.out
+        '') upstreamDirectApps)}
+        touch "$out"
+      '';
+      upstreamApplications = upstreamDirectApps;
       upstream = pkgs.runCommand "exnative-upstream-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
         set -eu
-        ${upstreamApplications.bitwise} > bitwise.out
-        ${upstreamApplications.range} > range.out
-        ${upstreamApplications.map} > map.out
-        ${upstreamApplications.kernel} > kernel.out
-        ${upstreamApplications.integer} > integer.out
-        ${upstreamApplications.regex} > regex.out
-        ${upstreamApplications.list} > list.out
-        ${upstreamApplications.string} > string.out
-        ${upstreamApplications.sigils} > sigils.out
-        ${upstreamApplications.keyword} > keyword.out
-        ${upstreamApplications."with"} > with.out
-        ${upstreamApplications.comprehension} > comprehension.out
-        ${upstreamApplications.inspect} > inspect.out
-        diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
-        diff -u ${upstreamFixtures}/range.cases range.out
-        diff -u ${upstreamFixtures}/map.cases map.out
+        test -f ${upstreamDirectComparison}
         for range in "1 9 1" "5 1 1" "7 3 -2" "-5 -5 1" "147573952589676412928 -147573952589676412928 -7"; do
           read -r first last step <<< "$range"
           elixir -r ${./tests/upstream/inspect-styles.ex} -e "NativeInspectRange.main()" -- "$first" "$last" "$step" > range-inspect-beam.out
-          ${applicationFor ./tests/upstream "inspect-styles" "NativeInspectRange.main/0" bigintVendor} "$first" "$last" "$step" > range-inspect-native.out
+          ${upstreamSourceApps."NativeInspectRange.main/0"} "$first" "$last" "$step" > range-inspect-native.out
           diff -u range-inspect-beam.out range-inspect-native.out
         done
-        diff -u ${upstreamFixtures}/kernel.cases kernel.out
-        diff -u ${upstreamFixtures}/integer.cases integer.out
-        diff -u ${upstreamFixtures}/regex.cases regex.out
         for pattern in "abc" "*abc"; do
           for modifiers in "" "show"; do
             args=("$pattern")
             if [[ -n "$modifiers" ]]; then args+=("$modifiers"); fi
             elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.main()" -- "''${args[@]}" > regex-beam.out
-            ${applicationWith ./tests/upstream "regex-effects" "NativeRegexEffects.main/0" { pcre2 = regexPcre2.out; }} "''${args[@]}" > regex-native.out
+            ${upstreamSourceApps."NativeRegexEffects.main/0"} "''${args[@]}" > regex-native.out
             diff -u regex-beam.out regex-native.out
           done
         done
         elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.escape_only()" > escape-beam.out
-        ${applicationFor ./tests/upstream "regex-effects" "NativeRegexEffects.escape_only/0" null} > escape-native.out
+        ${upstreamSourceApps."NativeRegexEffects.escape_only/0"} > escape-native.out
         diff -u escape-beam.out escape-native.out
         elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.names_only()" > names-beam.out
-        ${applicationWith ./tests/upstream "regex-effects" "NativeRegexEffects.names_only/0" { pcre2 = regexPcre2.out; }} > names-native.out
+        ${upstreamSourceApps."NativeRegexEffects.names_only/0"} > names-native.out
         diff -u names-beam.out names-native.out
-        diff -u ${upstreamFixtures}/list.cases list.out
-        diff -u ${upstreamFixtures}/keyword.cases keyword.out
-        diff -u ${upstreamFixtures}/string.cases string.out
         args=("" "olá Straße" "İIİıi" "Σ ΣΣ AΣ́ Σ’Α' AΣ'" "ⅠΣ ⅠΣⅠ" "ὈΔΥΣΣΕΎΣ" "ﬄ ﬃ ᲊ Ᲊ")
         elixir -r ${./tests/upstream/string-case.ex} -e "NativeStringCase.main()" -- "''${args[@]}" > string-case-beam.out
-        ${applicationFor ./tests/upstream "string-case" "NativeStringCase.main/0" null} "''${args[@]}" > string-case-native.out
+        ${upstreamSourceApps."NativeStringCase.main/0"} "''${args[@]}" > string-case-native.out
         diff -u string-case-beam.out string-case-native.out
         ${upstreamAsciiCase} "aZßé" > ascii-case.out
         printf '%s\n' "AZßé" "azßé" > ascii-case-expected.out
@@ -9323,24 +9436,21 @@
           exit 1
         fi
         elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeStringMatch.borrowed()" > affix-beam.out
-        ${applicationFor ./tests/upstream "grapheme-range" "NativeStringMatch.borrowed/0" null} > affix-native.out
+        ${upstreamSourceApps."NativeStringMatch.borrowed/0"} > affix-native.out
         diff -u affix-beam.out affix-native.out
         for mode in one list; do
           for text in alphabet phantom goodbye "" café; do
             elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeStringMatch.main()" -- "$mode" "$text" > affix-beam.out
-            ${applicationFor ./tests/upstream "grapheme-range" "NativeStringMatch.main/0" null} "$mode" "$text" > affix-native.out
+            ${upstreamSourceApps."NativeStringMatch.main/0"} "$mode" "$text" > affix-native.out
             diff -u affix-beam.out affix-native.out
           done
         done
-        diff -u ${upstreamFixtures}/sigils.cases sigils.out
-        diff -u ${upstreamFixtures}/with.cases with.out
-        diff -u ${upstreamFixtures}/comprehension.cases comprehension.out
         for atom in nil false module unicode nonatom; do
           elixir -r ${./tests/upstream/atom-binary.ex} -e "NativeAtomBinary.main()" -- "$atom" > atom-binary-beam.out
-          ${applicationFor ./tests/upstream "atom-binary" "NativeAtomBinary.main/0" null} "$atom" > atom-binary-native.out
+          ${upstreamSourceApps."NativeAtomBinary.main/0"} "$atom" > atom-binary-native.out
           diff -u atom-binary-beam.out atom-binary-native.out
           elixir -r ${./tests/upstream/atom-binary.ex} -e "NativeAtomBinary.raw_catch()" -- "$atom" > atom-catch-beam.out
-          ${applicationFor ./tests/upstream "atom-binary" "NativeAtomBinary.raw_catch/0" null} "$atom" > atom-catch-native.out
+          ${upstreamSourceApps."NativeAtomBinary.raw_catch/0"} "$atom" > atom-catch-native.out
           diff -u atom-catch-beam.out atom-catch-native.out
         done
         names=("" nil false true foo_bar@node do '++' '::' '~~~' '=>' '@' '\\' '\' '%{}'
@@ -9355,48 +9465,47 @@
         for mode in map struct invalid; do
           for key in text status tag missing binary; do
             elixir -r ${./tests/upstream/map-get.ex} -e "NativeMapGet.main()" -- "$mode" "$key" café > map-get-beam.out
-            ${applicationFor ./tests/upstream "map-get" "NativeMapGet.main/0" null} "$mode" "$key" café > map-get-native.out
+            ${upstreamSourceApps."NativeMapGet.main/0"} "$mode" "$key" café > map-get-native.out
             diff -u map-get-beam.out map-get-native.out
           done
         done
         for map in present nil absent; do
           elixir -r ${./tests/upstream/map-library.ex} -e "NativeMapLibrary.main()" -- "$map" > map-library-beam.out
-          ${applicationFor ./tests/upstream "map-library" "NativeMapLibrary.main/0" null} "$map" > map-library-native.out
+          ${upstreamSourceApps."NativeMapLibrary.main/0"} "$map" > map-library-native.out
           diff -u map-library-beam.out map-library-native.out
         done
         for mode in map invalid; do
           elixir -r ${./tests/upstream/map-error.ex} -e "NativeMapUpdateError.main()" -- "$mode" > map-error-beam.out
-          ${applicationFor ./tests/upstream "map-error" "NativeMapUpdateError.main/0" null} "$mode" > map-error-native.out
+          ${upstreamSourceApps."NativeMapUpdateError.main/0"} "$mode" > map-error-native.out
           diff -u map-error-beam.out map-error-native.out
         done
         for mode in map empty struct nonmap; do
           elixir -r ${./tests/upstream/map-key-guard.ex} -e "NativeMapKeyGuard.main()" -- "$mode" > map-guard-beam.out
-          ${applicationFor ./tests/upstream "map-key-guard" "NativeMapKeyGuard.main/0" null} "$mode" > map-guard-native.out
+          ${upstreamSourceApps."NativeMapKeyGuard.main/0"} "$mode" > map-guard-native.out
           diff -u map-guard-beam.out map-guard-native.out
         done
         elixir -r ${./tests/upstream/map-key-guard.ex} -e "NativeMapKeyGuard.new_map()" -- "last" > map-new-beam.out
-        ${applicationFor ./tests/upstream "map-key-guard" "NativeMapKeyGuard.new_map/0" null} "last" > map-new-native.out
+        ${upstreamSourceApps."NativeMapKeyGuard.new_map/0"} "last" > map-new-native.out
         diff -u map-new-beam.out map-new-native.out
-        diff -u ${upstreamFixtures}/inspect.cases inspect.out
         for capture in elixir erlang quoted; do
           elixir -r ${./tests/upstream/inspect-captures.ex} -e "NativeCaptureInspection.main()" -- "$capture" > inspect-capture-beam.out
-          ${applicationFor ./tests/upstream "inspect-captures" "NativeCaptureInspection.main/0" null} "$capture" > inspect-capture-native.out
+          ${upstreamSourceApps."NativeCaptureInspection.main/0"} "$capture" > inspect-capture-native.out
           diff -u inspect-capture-beam.out inspect-capture-native.out
         done
         for pattern in abc "a\\/b" "é🍊long pattern"; do
           elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.inspection()" -- "$pattern" > inspect-regex-beam.out
-          ${applicationWith ./tests/upstream "regex-effects" "NativeRegexEffects.inspection/0" { pcre2 = regexPcre2.out; }} "$pattern" > inspect-regex-native.out
+          ${upstreamSourceApps."NativeRegexEffects.inspection/0"} "$pattern" > inspect-regex-native.out
           diff -u inspect-regex-beam.out inspect-regex-native.out
         done
         elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.inspection_metadata()" > inspect-regex-metadata-beam.out
-        ${applicationFor ./tests/upstream "regex-effects" "NativeRegexEffects.inspection_metadata/0" null} > inspect-regex-metadata-native.out
+        ${upstreamSourceApps."NativeRegexEffects.inspection_metadata/0"} > inspect-regex-metadata-native.out
         diff -u inspect-regex-metadata-beam.out inspect-regex-metadata-native.out
         elixir -r ${./tests/upstream/inspect-options.ex} -e "NativeInspectOptions.main()" -- "é🍊more" > inspect-options-beam.out
-        ${applicationFor ./tests/upstream "inspect-options" "NativeInspectOptions.main/0" null} "é🍊more" > inspect-options-native.out
+        ${upstreamSourceApps."NativeInspectOptions.main/0"} "é🍊more" > inspect-options-native.out
         diff -u inspect-options-beam.out inspect-options-native.out
         for word in ab café "café🍊"; do
           elixir -r ${./tests/upstream/inspect-nested-protocol.ex} -e "NativeNestedInspection.main()" -- "$word" > nested-inspect-beam.out
-          ${applicationFor ./tests/upstream "inspect-nested-protocol" "NativeNestedInspection.main/0" null} "$word" > nested-inspect-native.out
+          ${upstreamSourceApps."NativeNestedInspection.main/0"} "$word" > nested-inspect-native.out
           diff -u nested-inspect-beam.out nested-inspect-native.out
         done
         elixir -r ${./tests/upstream/inspect-nested-protocol.ex} -e "NativeNestedInspection.option_sensitive()" > nested-options-beam.out
@@ -9408,12 +9517,12 @@
           ${nestedInspectOptions.evidence}/reachability.json >/dev/null
         for word in A café "café🍊"; do
           elixir -r ${./tests/upstream/inspect-colors.ex} -e "NativeInspectColors.main()" -- "$word" > inspect-colors-beam.out
-          ${applicationWith ./tests/upstream "inspect-colors" "NativeInspectColors.main/0" { pcre2 = regexPcre2.out; }} "$word" > inspect-colors-native.out
+          ${upstreamSourceApps."NativeInspectColors.main/0"} "$word" > inspect-colors-native.out
           diff -u inspect-colors-beam.out inspect-colors-native.out
         done
         for number in -9223372036854775808 123456789012345678901234567890 0; do
           elixir -r ${./tests/upstream/inspect-styles.ex} -e "NativeInspectStyles.main()" -- "$number" > inspect-styles-beam.out
-          ${applicationFor ./tests/upstream "inspect-styles" "NativeInspectStyles.main/0" bigintVendor} "$number" > inspect-styles-native.out
+          ${upstreamSourceApps."NativeInspectStyles.main/0"} "$number" > inspect-styles-native.out
           diff -u inspect-styles-beam.out inspect-styles-native.out
         done
         if exn check ${./tests/upstream/inspect-options.ex} --native --entry NativeInspectOptions.hashed_map/0 > hash-map.out 2> hash-map.err; then
@@ -9423,19 +9532,16 @@
         grep -F 'requires a supported value layout' hash-map.err
         for word in "a deliberately long word" "é漢🍊"; do
           elixir -r ${./tests/upstream/inspect-width.ex} -e "NativeInspectWidth.main()" -- "$word" > width-beam.out
-          ${applicationFor ./tests/upstream "inspect-width" "NativeInspectWidth.main/0" null} "$word" > width-native.out
+          ${upstreamSourceApps."NativeInspectWidth.main/0"} "$word" > width-native.out
           diff -u width-beam.out width-native.out
         done
         elixir -r ${./tests/upstream/stdio.ex} -e "NativeStdioPuts.main()" -- "café🍊" > stdio-beam.out 2> stdio-beam.err
-        ${applicationWith ./tests/upstream "stdio" "NativeStdioPuts.main/0" {
-          cargoVendor = bigintVendor;
-          ryu = floatShort;
-        }} "café🍊" > stdio-native.out 2> stdio-native.err
+        ${upstreamSourceApps."NativeStdioPuts.main/0"} "café🍊" > stdio-native.out 2> stdio-native.err
         diff -u stdio-beam.out stdio-native.out
         diff -u stdio-beam.err stdio-native.err
         elixir -r ${./tests/upstream/stdio.ex} -e 'NativeStdioPuts.invalid()' \
           > invalid-device-beam.out 2> invalid-device-beam.err
-        ${applicationFor ./tests/upstream "stdio" "NativeStdioPuts.invalid/0" null} \
+        ${upstreamSourceApps."NativeStdioPuts.invalid/0"} \
           > invalid-device-native.out 2> invalid-device-native.err
         printf '%s\n' ':badarg' | cmp - invalid-device-beam.out
         cmp invalid-device-beam.out invalid-device-native.out
@@ -9443,29 +9549,26 @@
         for mode in binary absent; do
           for radix in 16 1; do
             elixir -r ${./tests/upstream/stdio.ex} -e "NativeOptionalIntegerText.main()" -- "$mode" café "$radix" > parse-beam.out
-            ${applicationFor ./tests/upstream "stdio" "NativeOptionalIntegerText.main/0" bigintVendor} "$mode" café "$radix" > parse-native.out
+            ${upstreamSourceApps."NativeOptionalIntegerText.main/0"} "$mode" café "$radix" > parse-native.out
             diff -u parse-beam.out parse-native.out
           done
         done
         elixir -r ${./tests/upstream/stdio.ex} -e "NativeOptionalIntegerText.main()" -- binary BEEF 16 > parse-beam.out
-        ${applicationFor ./tests/upstream "stdio" "NativeOptionalIntegerText.main/0" bigintVendor} binary BEEF 16 > parse-native.out
+        ${upstreamSourceApps."NativeOptionalIntegerText.main/0"} binary BEEF 16 > parse-native.out
         diff -u parse-beam.out parse-native.out
         for argument in unicode decomposed number float decimal-limit exponent-limit negative-zero bits binary nil; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeScalarInspect.main()" -- "$argument" > inspect-beam.out
-          ${applicationWith ./tests/upstream "inspect-scalars" "NativeScalarInspect.main/0" {
-            cargoVendor = bigintVendor;
-            ryu = floatShort;
-          }} "$argument" > inspect-native.out
+          ${upstreamSourceApps."NativeScalarInspect.main/0"} "$argument" > inspect-native.out
           diff -u inspect-beam.out inspect-native.out
         done
         for date in "2024 2 29" "-9999 1 1" "9999 12 31" "-10000 4 7" "10000 2 3" "5 -3 1000" "9999 1 -9223372036854775808" "5 123456789012345678901 0" "-123456789012345678901 10 1"; do
           read -r year month day <<< "$date"
           elixir -r ${./tests/upstream/inspect-iso-date.ex} -e "NativeInspectIsoDate.main()" -- "$year" "$month" "$day" > iso-date-beam.out
-          ${applicationFor ./tests/upstream "inspect-iso-date" "NativeInspectIsoDate.main/0" bigintVendor} "$year" "$month" "$day" > iso-date-native.out
+          ${upstreamSourceApps."NativeInspectIsoDate.main/0"} "$year" "$month" "$day" > iso-date-native.out
           diff -u iso-date-beam.out iso-date-native.out
         done
         elixir -r ${./tests/upstream/inspect-iso-date.ex} -e "NativeInspectIsoDate.small()" > iso-date-small-beam.out
-        ${applicationFor ./tests/upstream "inspect-iso-date" "NativeInspectIsoDate.small/0" null} > iso-date-small-native.out
+        ${upstreamSourceApps."NativeInspectIsoDate.small/0"} > iso-date-small-native.out
         diff -u iso-date-small-beam.out iso-date-small-native.out
         elixir -r ${./tests/upstream/inspect-iso-date.ex} -e "NativeInspectIsoDate.custom()" > custom-date-beam.out
         grep -Fx '~D[2024/2/29 NativeDateCustomCalendar]' custom-date-beam.out
@@ -9480,11 +9583,11 @@
           time_args=()
           if [[ $choice == fractional ]]; then time_args+=("$choice"); fi
           elixir -r ${./tests/upstream/inspect-iso-time.ex} -e "NativeInspectIsoTime.main()" -- "''${time_args[@]}" > iso-time-beam.out
-          ${applicationFor ./tests/upstream "inspect-iso-time" "NativeInspectIsoTime.main/0" null} "''${time_args[@]}" > iso-time-native.out
+          ${upstreamSourceApps."NativeInspectIsoTime.main/0"} "''${time_args[@]}" > iso-time-native.out
           diff -u iso-time-beam.out iso-time-native.out
         done
         elixir -r ${./tests/upstream/inspect-iso-time.ex} -e "NativeInspectIsoTime.big()" > iso-time-big-beam.out
-        ${applicationFor ./tests/upstream "inspect-iso-time" "NativeInspectIsoTime.big/0" bigintVendor} > iso-time-big-native.out
+        ${upstreamSourceApps."NativeInspectIsoTime.big/0"} > iso-time-big-native.out
         diff -u iso-time-big-beam.out iso-time-big-native.out
         elixir -r ${./tests/upstream/inspect-iso-time.ex} -e "NativeInspectIsoTime.custom()" > custom-time-beam.out
         grep -Fx '~T[4.5.6.82/3 NativeTimeCustomCalendar]' custom-time-beam.out
@@ -9498,11 +9601,11 @@
         for fields in "2024 2 29" "-9999 -4 1" "9999 12 31" "-10000 -4 1" "10000 4 1" "5 1 -9223372036854775808" "5 123456789012345678901 1" "-123456789012345678901 4 1"; do
           read -r year month day <<< "$fields"
           elixir -r ${./tests/upstream/inspect-iso-naive-datetime.ex} -e "NativeInspectIsoNaiveDateTime.main()" -- "$year" "$month" "$day" > iso-naive-beam.out
-          ${applicationFor ./tests/upstream "inspect-iso-naive-datetime" "NativeInspectIsoNaiveDateTime.main/0" bigintVendor} "$year" "$month" "$day" > iso-naive-native.out
+          ${upstreamSourceApps."NativeInspectIsoNaiveDateTime.main/0"} "$year" "$month" "$day" > iso-naive-native.out
           diff -u iso-naive-beam.out iso-naive-native.out
         done
         elixir -r ${./tests/upstream/inspect-iso-naive-datetime.ex} -e "NativeInspectIsoNaiveDateTime.small()" > iso-naive-small-beam.out
-        ${applicationFor ./tests/upstream "inspect-iso-naive-datetime" "NativeInspectIsoNaiveDateTime.small/0" null} > iso-naive-small-native.out
+        ${upstreamSourceApps."NativeInspectIsoNaiveDateTime.small/0"} > iso-naive-small-native.out
         diff -u iso-naive-small-beam.out iso-naive-small-native.out
         elixir -r ${./tests/upstream/inspect-iso-naive-datetime.ex} -e "NativeInspectIsoNaiveDateTime.custom()" > custom-naive-beam.out
         grep -Fx '~N[2024/2/29 3.4.5.123999/2 NativeNaiveCustomCalendar]' custom-naive-beam.out
@@ -9516,11 +9619,11 @@
         for fields in "2024 2 29 UTC" "-9999 -4 1 alias" "9999 12 31 UTC" "-10000 -4 1 alias" "10000 4 1 UTC" "5 1 -9223372036854775808 UTC" "5 123456789012345678901 1 UTC" "-123456789012345678901 4 1 alias"; do
           read -r year month day abbr <<< "$fields"
           elixir -r ${./tests/upstream/inspect-iso-utc-datetime.ex} -e "NativeInspectIsoUtcDateTime.main()" -- "$year" "$month" "$day" "$abbr" > iso-utc-beam.out
-          ${applicationFor ./tests/upstream "inspect-iso-utc-datetime" "NativeInspectIsoUtcDateTime.main/0" bigintVendor} "$year" "$month" "$day" "$abbr" > iso-utc-native.out
+          ${upstreamSourceApps."NativeInspectIsoUtcDateTime.main/0"} "$year" "$month" "$day" "$abbr" > iso-utc-native.out
           diff -u iso-utc-beam.out iso-utc-native.out
         done
         elixir -r ${./tests/upstream/inspect-iso-utc-datetime.ex} -e "NativeInspectIsoUtcDateTime.small()" > iso-utc-small-beam.out
-        ${applicationFor ./tests/upstream "inspect-iso-utc-datetime" "NativeInspectIsoUtcDateTime.small/0" null} > iso-utc-small-native.out
+        ${upstreamSourceApps."NativeInspectIsoUtcDateTime.small/0"} > iso-utc-small-native.out
         diff -u iso-utc-small-beam.out iso-utc-small-native.out
         elixir -r ${./tests/upstream/inspect-iso-utc-datetime.ex} -e "NativeInspectIsoUtcDateTime.cancelled_offsets()" > offset-utc-beam.out
         grep -Fx '#DateTime<2024-02-29 03:04:05+00:00>' offset-utc-beam.out
@@ -9534,11 +9637,11 @@
         for fields in "west 2024 EDT" "west -1 EDT" "east 2024 +0545" "zero -10000 WET" "alias 10000 UTC" "west 123456789012345678901 é demo" "utc -1 UTC" "utc 10000 UTC"; do
           read -r mode year abbreviation <<< "$fields"
           elixir -r ${./tests/upstream/inspect-iso-offset-datetime.ex} -e "NativeInspectIsoOffsetDateTime.main()" -- "$mode" "$year" "$abbreviation" > iso-offset-beam.out
-          ${applicationFor ./tests/upstream "inspect-iso-offset-datetime" "NativeInspectIsoOffsetDateTime.main/0" bigintVendor} "$mode" "$year" "$abbreviation" > iso-offset-native.out
+          ${upstreamSourceApps."NativeInspectIsoOffsetDateTime.main/0"} "$mode" "$year" "$abbreviation" > iso-offset-native.out
           diff -u iso-offset-beam.out iso-offset-native.out
         done
         elixir -r ${./tests/upstream/inspect-iso-offset-datetime.ex} -e "NativeInspectIsoOffsetDateTime.small()" > iso-offset-small-beam.out
-        ${applicationFor ./tests/upstream "inspect-iso-offset-datetime" "NativeInspectIsoOffsetDateTime.small/0" null} > iso-offset-small-native.out
+        ${upstreamSourceApps."NativeInspectIsoOffsetDateTime.small/0"} > iso-offset-small-native.out
         diff -u iso-offset-small-beam.out iso-offset-small-native.out
         for entry in unaligned overflow dynamic mixed_unproven malformed; do
           if exn check ${./tests/upstream/inspect-iso-offset-datetime.ex} --native --entry "NativeInspectIsoOffsetDateTime.$entry/0" > iso-offset-check.out 2> iso-offset-check.err; then
@@ -9552,7 +9655,7 @@
           if [[ $mode != empty ]]; then version_args+=("$mode"); fi
           if [[ $mode == build ]]; then version_args+=(dev.7); fi
           elixir -r ${./tests/upstream/inspect-version.ex} -e "NativeInspectVersion.main()" -- "''${version_args[@]}" > inspect-version-beam.out
-          ${applicationFor ./tests/upstream "inspect-version" "NativeInspectVersion.main/0" bigintVendor} "''${version_args[@]}" > inspect-version-native.out
+          ${upstreamSourceApps."NativeInspectVersion.main/0"} "''${version_args[@]}" > inspect-version-native.out
           diff -u inspect-version-beam.out inspect-version-native.out
         done
         for entry in bad_build bad_pre bad_version; do
@@ -9563,14 +9666,14 @@
           grep -F 'requires a supported value layout' inspect-version-check.err
         done
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.main()" > struct-beam.out
-        ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.main/0" null} > struct-native.out
+        ${upstreamSourceApps."NativeStructInspect.main/0"} > struct-native.out
         diff -u struct-beam.out struct-native.out
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.custom()" > custom-inspect-beam.out
-        ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.custom/0" null} > custom-inspect-native.out
+        ${upstreamSourceApps."NativeStructInspect.custom/0"} > custom-inspect-native.out
         diff -u custom-inspect-beam.out custom-inspect-native.out
         for word in café "é🍊" ""; do
           elixir -r ${./tests/upstream/inspect-protocol-options.ex} -e "NativeOptionInspection.main()" -- "$word" > protocol-options-beam.out
-          ${applicationFor ./tests/upstream "inspect-protocol-options" "NativeOptionInspection.main/0" null} "$word" > protocol-options-native.out
+          ${upstreamSourceApps."NativeOptionInspection.main/0"} "$word" > protocol-options-native.out
           diff -u protocol-options-beam.out protocol-options-native.out
         done
         if exn check ${./tests/upstream/inspect-scalars.ex} --native --entry NativeStructInspect.custom_raising/0 > custom-inspect.out 2> custom-inspect.err; then
@@ -9580,7 +9683,7 @@
         grep -F 'must return a binary, a list of binary fragments, or a supported group without raising' custom-inspect.err
         for word in "" café "é🍊"; do
           elixir -r ${./tests/upstream/inspect-algebra-flat.ex} -e "NativeFlatInspection.main()" -- "$word" > algebra-flat-beam.out
-          ${applicationFor ./tests/upstream "inspect-algebra-flat" "NativeFlatInspection.main/0" null} "$word" > algebra-flat-native.out
+          ${upstreamSourceApps."NativeFlatInspection.main/0"} "$word" > algebra-flat-native.out
           diff -u algebra-flat-beam.out algebra-flat-native.out
         done
         elixir -r ${./tests/upstream/inspect-algebra-flat.ex} -e "NativeFlatInspection.nested_empty()" > algebra-controls.out
@@ -9598,7 +9701,7 @@
         for word in "" café "é🍊"; do
           for separator in "" "~" "é!"; do
             elixir -r ${./tests/upstream/inspect-algebra-group.ex} -e "NativeGroupedInspect.main()" -- "$word" "$separator" > algebra-group-beam.out
-            ${applicationFor ./tests/upstream "inspect-algebra-group" "NativeGroupedInspect.main/0" null} "$word" "$separator" > algebra-group-native.out
+            ${upstreamSourceApps."NativeGroupedInspect.main/0"} "$word" "$separator" > algebra-group-native.out
             diff -u algebra-group-beam.out algebra-group-native.out
           done
         done
@@ -9615,7 +9718,7 @@
         for word in "" left "é🍊"; do
           for separator in "" "é!"; do
             elixir -r ${./tests/upstream/inspect-algebra-nest.ex} -e "NativeNestInspect.main()" -- "$word" "$separator" > algebra-nest-beam.out
-            ${applicationFor ./tests/upstream "inspect-algebra-nest" "NativeNestInspect.main/0" null} "$word" "$separator" > algebra-nest-native.out
+            ${upstreamSourceApps."NativeNestInspect.main/0"} "$word" "$separator" > algebra-nest-native.out
             diff -u algebra-nest-beam.out algebra-nest-native.out
           done
         done
@@ -9636,7 +9739,7 @@
         done
         for text in "" café; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeMapInspect.main()" -- "$text" > map-beam.out
-          ${applicationFor ./tests/upstream "inspect-scalars" "NativeMapInspect.main/0" bigintVendor} "$text" > map-native.out
+          ${upstreamSourceApps."NativeMapInspect.main/0"} "$text" > map-native.out
           diff -u map-beam.out map-native.out
         done
         if exn check ${./tests/upstream/inspect-scalars.ex} --native --entry NativeMapInspect.unsorted/0 > map-check.out 2> map-check.err; then
@@ -9651,7 +9754,7 @@
         grep -F 'requires a supported value layout' map-tag.err
         for mode in quoted alias prefix tuple; do
           elixir -r ${./tests/upstream/inspect-sorted-keys.ex} -e "NativeSortedMapKeys.main()" -- "$mode" café > sorted-keys-beam.out
-          ${applicationFor ./tests/upstream "inspect-sorted-keys" "NativeSortedMapKeys.main/0" bigintVendor} "$mode" café > sorted-keys-native.out
+          ${upstreamSourceApps."NativeSortedMapKeys.main/0"} "$mode" café > sorted-keys-native.out
           diff -u sorted-keys-beam.out sorted-keys-native.out
         done
         elixir -r ${./tests/upstream/inspect-sorted-keys.ex} -e "NativeSortedMapKeys.struct_tag(); NativeSortedMapKeys.float_key()" -- record > sorted-key-controls.out
@@ -9665,7 +9768,7 @@
           grep -F 'requires a supported value layout' sorted-key-check.err
         done
         elixir -r ${./tests/upstream/inspect-sorted-float-maps.ex} -e "NativeInspectSortedFloatMaps.main()" > sorted-float-map-beam.out
-        ${applicationWith ./tests/upstream "inspect-sorted-float-maps" "NativeInspectSortedFloatMaps.main/0" { ryu = floatShort; }} > sorted-float-map-native.out
+        ${upstreamSourceApps."NativeInspectSortedFloatMaps.main/0"} > sorted-float-map-native.out
         diff -u sorted-float-map-beam.out sorted-float-map-native.out
         elixir -r ${./tests/upstream/inspect-sorted-float-maps.ex} -e "NativeInspectSortedFloatMaps.signed_zero()" > tied-float-map-beam.out
         grep -Fx '%{0.0 => :a, -0.0 => :z}' tied-float-map-beam.out
@@ -9696,7 +9799,7 @@
               NativeDefaultFlatMaps.render(mode, word)
               NativeDefaultFlatMaps.atom_order()
             ' -- ${./tests/upstream/inspect-default-flat-maps.ex} "$first" "$second" "$mode" café > flat-maps-beam.out
-            ${applicationFor ./tests/upstream "inspect-default-flat-maps" "NativeDefaultFlatMaps.main/0" null} "$mode" café > flat-maps-native.out
+            ${upstreamSourceApps."NativeDefaultFlatMaps.main/0"} "$mode" café > flat-maps-native.out
             diff -u <(sed '$d' flat-maps-beam.out) flat-maps-native.out
             diff -u <(printf '%s\n' "$expected") <(tail -1 flat-maps-beam.out)
           done
@@ -9710,18 +9813,15 @@
         done
         for size in 0 1 198 199 200 201 4096 4097 5000; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructuredInspect.main()" -- "$size" > collection-beam.out
-          ${applicationWith ./tests/upstream "inspect-scalars" "NativeStructuredInspect.main/0" {
-            cargoVendor = bigintVendor;
-            ryu = floatShort;
-          }} "$size" > collection-native.out
+          ${upstreamSourceApps."NativeStructuredInspect.main/0"} "$size" > collection-native.out
           diff -u collection-beam.out collection-native.out
         done
         elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.main()" -- café > builtin-beam.out
-        ${applicationWith ./tests/upstream "sigils" "NativeBuiltinSigils.main/0" { pcre2 = regexPcre2.out; }} café > builtin-native.out
+        ${upstreamSourceApps."NativeBuiltinSigils.main/0"} café > builtin-native.out
         diff -u builtin-beam.out builtin-native.out
         for argument in empty latin with_nbsp alias integer duplicate invalid long; do
           elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.atom_words()" -- "$argument" > atom-beam.out
-          ${applicationFor ./tests/upstream "sigils" "NativeBuiltinSigils.atom_words/0" null} "$argument" > atom-native.out
+          ${upstreamSourceApps."NativeBuiltinSigils.atom_words/0"} "$argument" > atom-native.out
           diff -u atom-beam.out atom-native.out
         done
         if exn check ${./tests/upstream/sigils.ex} --native --entry NativeBuiltinSigils.unrestricted_atom_word/0 > atom-check.out 2> atom-check.err; then
@@ -9731,49 +9831,49 @@
         grep -F 'statically bounded set of text values' atom-check.err
         for argument in integer float; do
           elixir -r ${./tests/upstream/floor-div.ex} -e "NativeUpstreamFloorDiv.main()" -- "$argument" > floor-beam.out
-          ${applicationFor ./tests/upstream "floor-div" "NativeUpstreamFloorDiv.main/0" bigintVendor} "$argument" > floor-native.out
+          ${upstreamSourceApps."NativeUpstreamFloorDiv.main/0"} "$argument" > floor-native.out
           diff -u floor-beam.out floor-native.out
         done
         for argument in valid bad-input bad-base bad-both float-base huge-base wide byte-rest bad-text; do
           elixir -r ${./tests/upstream/floor-div.ex} -e "NativeIntegerPrefix.main()" -- "$argument" > prefix-beam.out
-          ${applicationWith ./tests/upstream "floor-div" "NativeIntegerPrefix.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} "$argument" > prefix-native.out
+          ${upstreamSourceApps."NativeIntegerPrefix.main/0"} "$argument" > prefix-native.out
           diff -u prefix-beam.out prefix-native.out
         done
         elixir -r ${./tests/upstream/floor-div.ex} -e "NativeIntegerPrefix.default_small()" > small-prefix-beam.out
-        ${applicationFor ./tests/upstream "floor-div" "NativeIntegerPrefix.default_small/0" null} > small-prefix-native.out
+        ${upstreamSourceApps."NativeIntegerPrefix.default_small/0"} > small-prefix-native.out
         diff -u small-prefix-beam.out small-prefix-native.out
         for argument in "" "missing" "value"; do
           args=()
           if [[ -n "$argument" ]]; then args+=("$argument" final); fi
           elixir -r ${./tests/upstream/list-effects.ex} -e "NativeListEffects.main()" -- "''${args[@]}" > list-beam.out
-          ${applicationFor ./tests/upstream "list-effects" "NativeListEffects.main/0" null} "''${args[@]}" > list-native.out
+          ${upstreamSourceApps."NativeListEffects.main/0"} "''${args[@]}" > list-native.out
           diff -u list-beam.out list-native.out
         done
         for argument in "" scalar atom list argv; do
           args=()
           if [[ -n "$argument" ]]; then args+=("$argument" final); fi
           elixir -r ${./tests/upstream/list-effects.ex} -e "NativeListEffects.wrap()" -- "''${args[@]}" > wrap-beam.out
-          ${applicationFor ./tests/upstream "list-effects" "NativeListEffects.wrap/0" null} "''${args[@]}" > wrap-native.out
+          ${upstreamSourceApps."NativeListEffects.wrap/0"} "''${args[@]}" > wrap-native.out
           diff -u wrap-beam.out wrap-native.out
         done
         for argument in proper cons tail; do
           elixir -r ${./tests/upstream/list-effects.ex} -e "NativeListEffects.improper()" -- "$argument" > cons-beam.out
-          ${applicationFor ./tests/upstream "list-effects" "NativeListEffects.improper/0" null} "$argument" > cons-native.out
+          ${upstreamSourceApps."NativeListEffects.improper/0"} "$argument" > cons-native.out
           diff -u cons-beam.out cons-native.out
         done
         for count in 0 1 2 3 16 256; do
           elixir -r ${./tests/upstream/list-effects.ex} -e "NativeListEffects.variable_improper()" -- "$count" > variable-beam.out
-          ${applicationWith ./tests/upstream "list-effects" "NativeListEffects.variable_improper/0" { cargoVendor = bigintVendor; ryu = floatShort; }} "$count" > variable-native.out
+          ${upstreamSourceApps."NativeListEffects.variable_improper/0"} "$count" > variable-native.out
           diff -u variable-beam.out variable-native.out
         done
         for pair in "0 0" "-2 2" "-4 1" "-7000000000000000000000 2" "8000000000000000000000 2" "1 9000000000000000000000" "-2 -1"; do
           read -r index width <<< "$pair"
           elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeGraphemeRange.main()" -- "$index" "$width" > text-beam.out
-          ${applicationFor ./tests/upstream "grapheme-range" "NativeGraphemeRange.main/0" bigintGraphemeVendor} "$index" "$width" > text-native.out
+          ${upstreamSourceApps."NativeGraphemeRange.main/0"} "$index" "$width" > text-native.out
           diff -u text-beam.out text-native.out
         done
         elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeUtf8Traversal.reverse()" > reverse-beam.out
-        ${applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.reverse/0" graphemeVendor} > reverse-native.out
+        ${upstreamSourceApps."NativeUtf8Traversal.reverse/0"} > reverse-native.out
         diff -u reverse-beam.out reverse-native.out
         elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeUtf8Traversal.codepoints()" > codepoints-beam.out
         ${upstreamCodepoints} > codepoints-native.out
@@ -10107,12 +10207,13 @@
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
       legacyPackages.${system} = {
-        inherit caPilot independentStandalone independentProjects independentEnumerable;
+        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison independentStandalone independentProjects independentEnumerable;
       };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {
         math-libc-example = mathLibcExample;
         default = labeledCompiler;
+        mix-compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
         independent = independentCompilerFor true;
         unit-tests = unitTests;
         frontend-pcre2 = frontendPcre2;

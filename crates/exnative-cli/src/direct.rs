@@ -5,6 +5,7 @@ mod bits;
 mod branches;
 mod closures;
 mod delegates;
+mod entry;
 mod enumerable;
 mod explain;
 mod exports;
@@ -136,10 +137,11 @@ fn lower(
     library: Option<(exnative_expander::library::Library, exports::Exports)>,
 ) -> Result<Compilation, String> {
     let helper = library.is_none();
-    let (forms, diagnostics) = parse(file, text)?;
+    let (mut forms, diagnostics) = parse(file, text)?;
     if !helper {
         crate::explicit_else::check_source(file, &forms)?;
     }
+    let tag = entry::extract(file, &mut forms)?;
     let mut refs = Lowering::default();
     refs.report.source.files.push(file.to_owned());
     refs.report.source.add(0, references(&forms));
@@ -176,7 +178,7 @@ fn lower(
     .map_err(|e| stopped(file, e))?;
     let mut compilation = translate(file, result, diagnostics, refs, &mut flow, helper)?;
     flow.apply(&mut compilation.functions, &mut compilation.references);
-    compilation.script_entry = script_entry;
+    compilation.script_entry = entry::resolve(file, tag, script_entry, &compilation.functions)?;
     Ok(compilation)
 }
 

@@ -128,8 +128,14 @@ fn type_form(form: &Term, e: &Env) -> Expanded<Term> {
         return unsupported("a type outside the supported built-in types");
     };
     let pos = annotation(meta)?;
-    let Some(args) = list(terms) else {
-        return unsupported("a type without an argument list");
+    // A bare name such as integer has a variable context in quoted
+    // syntax. Only the zero-argument built-ins below can accept it.
+    let args = match (callee, terms) {
+        (Term::Atom(_), Term::Atom(_)) => &[][..],
+        _ => match list(terms) {
+            Some(items) => items,
+            None => return unsupported("a type without an argument list"),
+        },
     };
     if let Some((Term::Atom(dot), dot_meta, parts)) = triple(callee)
         && dot == "."
@@ -224,4 +230,19 @@ fn union_members(form: &Term, members: &mut Vec<Term>, e: &Env) -> Expanded<()> 
         members.push(type_form(form, e)?);
     }
     Ok(())
+}
+
+#[test]
+fn bare_builtin_types_keep_their_annotation() {
+    let env = Env::new("test.ex");
+    let meta = Term::keywords(vec![("line", Term::int(3)), ("column", Term::int(12))]);
+    let bare = |name: &str| Term::call(Term::atom(name), meta.clone(), Term::atom("nil"));
+    let pos = Term::tuple(vec![Term::int(3), Term::int(12)]);
+    for name in ["integer", "pos_integer", "non_neg_integer"] {
+        assert_eq!(
+            type_form(&bare(name), &env).unwrap(),
+            ty(pos.clone(), name, vec![])
+        );
+    }
+    assert!(type_form(&bare("not_a_builtin"), &env).is_err());
 }

@@ -247,8 +247,10 @@ fn expand_remote(
             }
             let (args, sa, ea) = mapfold_expand(args, sl, e)?;
             match context {
-                Context::Match if atom(receiver) == Some("erlang") && right == "++" => {
-                    unsupported("++ in a match")
+                Context::Match
+                    if atom(receiver) == Some("erlang") && right == "++" && args.len() == 2 =>
+                {
+                    Ok((append_pattern(meta, &args[0], &args[1])?, sa, ea))
                 }
                 Context::Match => {
                     let message = rewrite::invalid_match(receiver, right, args.len(), &ea);
@@ -271,4 +273,28 @@ fn expand_remote(
 /// The message of `{invalid_call, Call}`.
 pub(crate) fn invalid_call(call: &Term) -> Option<String> {
     quoted::to_string(call).map(|call| format!("invalid call {call}"))
+}
+
+/// A proper list prefix in a pattern becomes a list with its last
+/// element joined to the suffix. Preserve the operator's location on
+/// the cons, including when the right side is itself another list.
+fn append_pattern(meta: &Term, prefix: &Term, suffix: &Term) -> Expanded<Term> {
+    if let Some(items) = list(prefix) {
+        let Some((last, before)) = items.split_last() else {
+            return Ok(suffix.clone());
+        };
+        if !matches!(triple(last), Some((op, _, _)) if atom(op) == Some("|")) {
+            let mut result = before.to_vec();
+            result.push(Term::call(
+                Term::atom("|"),
+                meta.clone(),
+                Term::list(vec![last.clone(), suffix.clone()]),
+            ));
+            return Ok(Term::list(result));
+        }
+    }
+    let message = quoted::to_string(prefix).map(|prefix| format!(
+        "invalid argument for ++ operator inside a match, expected a literal proper list, got: {prefix}"
+    ));
+    file_error(meta, worded("invalid_match_append", message))
 }

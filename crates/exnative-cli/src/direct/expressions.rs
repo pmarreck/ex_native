@@ -134,6 +134,9 @@ pub(super) fn expression(
                 domain,
             }
         }
+        Term::Tuple(parts) if matches!(parts.as_slice(), [tag, _, context] if atom(tag) == Some("__STACKTRACE__") && atom(context).is_some()) => {
+            Node::Stacktrace
+        }
         Term::Tuple(pair) if pair.len() == 2 => Node::Tuple {
             items: refs.operands(pair, &id, &span)?,
         },
@@ -222,6 +225,22 @@ pub(super) fn expression(
                     }
                     match list(receiver) {
                         Some([Term::Atom(module), Term::Atom(name)]) => {
+                            // The quote type-check marker is an identity operation.
+                            // Its argument may contain effects, so lower it once.
+                            if module == "elixir_quote"
+                                && name == "validate_quote"
+                                && let [quoted] = args
+                            {
+                                return expression(quoted, id, &span, refs);
+                            }
+                            if module == "Elixir.KeyError"
+                                && name == "exception"
+                                && !refs.exports.defines_module(module)
+                                && let Some(fields) = super::structs::key_error(args)
+                            {
+                                let node = super::structs::literal(&fields, &id, &span, refs)?;
+                                return Ok(Expr { id, span, node });
+                            }
                             if name == "__info__"
                                 && let Some(value) = refs.exports.info(module, args)
                             {

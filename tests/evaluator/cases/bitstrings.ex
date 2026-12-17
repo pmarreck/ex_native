@@ -8,6 +8,9 @@ defmodule EvalCase.BitsBuild do
     s = id("ab")
 
     [
+      binary_part(s, 0, 1),
+      binary_part(s, 2, -2),
+      binary_part(s, 2, 0),
       <<x>>,
       <<x::16>>,
       <<x::16-little>>,
@@ -121,6 +124,8 @@ defmodule EvalCase.BitsRaise do
       caught(fn -> <<id("")::binary-size(id(2305843009213693952))>> end),
       caught(fn -> for(<<x <- id(:error)>>, do: x) end),
       caught(fn -> <<id(1.5)::integer>> end),
+      caught(fn -> binary_part(id("ab"), 1, -2) end),
+      caught(fn -> binary_part(id("ab"), 1, 2) end),
       caught(fn -> <<id(<<1::4>>)::binary>> end),
       caught(fn -> <<id("ab")::binary-size(5)>> end),
       caught(fn -> <<id(0xD800)::utf8>> end),

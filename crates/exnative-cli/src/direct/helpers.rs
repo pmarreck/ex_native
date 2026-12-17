@@ -32,8 +32,19 @@ sources! {
     Input => "standard_input",
     BadArity => "bad_arity_error",
     Calendar => "datetime",
+    Task => "task",
+    Registry => "registry",
+    RegistryStartup => "registry_startup",
+    RegistryLock => "registry_lock",
     FunctionClause => "function_clause_error",
     Formatter => "logger_formatter",
+    Logger => "logger_metadata",
+    LoggerEvents => "logger_events",
+    LoggerUtils => "logger_utils",
+    LoggerReports => "logger_reports",
+    LoggerFilters => "logger_filters",
+    LoggerStandard => "logger_standard_handler",
+    LoggerDevice => "logger_standard_device",
     Date => "date",
     Time => "time",
     Naive => "naive_datetime",
@@ -104,6 +115,10 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
 pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: usize) {
     use Helper::*;
     match (module, name) {
+        ("Elixir.Registry", "lock") if arity == 3 => {
+            refs.helpers.extend([Registry, RegistryLock]);
+            return;
+        }
         (
             "Elixir.IO",
             "binread" | "binwrite" | "gets" | "getn" | "get_password" | "read" | "stream"
@@ -181,7 +196,14 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.helpers.insert(FileWrite);
             return;
         }
-        ("Elixir.File.Error", "message") | ("file", "format_error") => {
+        (
+            "Elixir.File.Error"
+            | "Elixir.File.CopyError"
+            | "Elixir.File.LinkError"
+            | "Elixir.File.RenameError",
+            "message",
+        )
+        | ("file", "format_error") => {
             refs.helpers.insert(FileError);
             return;
         }
@@ -280,7 +302,14 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         name if name.starts_with("Elixir.ExNative.Native.") => name,
         "Elixir.ExNative.Std.Protocol.UndefinedError" => "Elixir.Protocol.UndefinedError",
         "Elixir.ExNative.Std.Calendar" => "Elixir.Calendar",
+        "Elixir.ExNative.Std.Registry" => "Elixir.Registry",
+        "Elixir.ExNative.Std.Task" => "Elixir.Task",
         "Elixir.ExNative.Std.FunctionClauseError" => "Elixir.FunctionClauseError",
+        "Elixir.ExNative.Std.Erlang.Logger" => "logger",
+        "Elixir.ExNative.Std.Erlang.LoggerStdH" => "logger_std_h",
+        "Elixir.ExNative.Std.Erlang.LoggerFilters" => "logger_filters",
+        "Elixir.ExNative.Std.Logger" => "Elixir.Logger",
+        "Elixir.ExNative.Std.Logger.Utils" => "Elixir.Logger.Utils",
         "Elixir.ExNative.Std.Logger.Formatter" => "Elixir.Logger.Formatter",
         "Elixir.ExNative.Std.Calendar.ISO" => "Elixir.Calendar.ISO",
         "Elixir.ExNative.Std.Calendar.UTCOnlyTimeZoneDatabase" => {
@@ -325,6 +354,22 @@ pub(super) fn provider(module: &str) -> Option<Helper> {
     use Helper::*;
     Some(match module {
         "Elixir.ExNative.Native.StructConstructor" => Struct,
+        "Elixir.Task" => Task,
+        "Elixir.Registry"
+        | "Elixir.ExNative.Native.Registry"
+        | "Elixir.ExNative.Native.RegistryOwner" => Registry,
+        "Elixir.ExNative.Native.RegistryStartup" => RegistryStartup,
+        "Elixir.ExNative.Native.RegistryLockServer" => RegistryLock,
+        "logger"
+        | "Elixir.Logger"
+        | "Elixir.ExNative.Native.LoggerHandlerController"
+        | "Elixir.ExNative.Native.LoggerFilters" => Logger,
+        "Elixir.ExNative.Native.LoggerEvents" => LoggerEvents,
+        "Elixir.ExNative.Native.LoggerReports" => LoggerReports,
+        "Elixir.ExNative.Native.LoggerStandardDevice" => LoggerDevice,
+        "Elixir.Logger.Utils" => LoggerUtils,
+        "logger_filters" => LoggerFilters,
+        "logger_std_h" => LoggerStandard,
         "Elixir.Logger.Formatter" => Formatter,
         "Elixir.FunctionClauseError" => FunctionClause,
         "Elixir.Calendar"

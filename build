@@ -40,7 +40,7 @@ if [[ "$about" != *'PF=linux-amd64 VARIANT=musl' ]]; then
     exit 1
 fi
 
-# The copied compiler still uses the pinned frontend and toolchain in the store.
+# The copied compiler still uses the pinned Rust toolchain and runtime libraries in the store.
 nix-store --add-root "$retention/release" --realise "$package" >/dev/null
 mv -fT -- "$staging/exn" bin/exn
 # exn parse replaced the exn-parse program that earlier builds installed.

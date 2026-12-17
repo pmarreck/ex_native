@@ -102,6 +102,12 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
     {
         return Ok(At::Spec(value));
     }
+    if !function
+        && name == "doc"
+        && let Some([value]) = list(rest)
+    {
+        return Ok(At::Set { name, value });
+    }
     if DECLINED.contains(&name.as_str()) {
         return unsupported(format!("the module attribute @{name}"));
     }
@@ -212,7 +218,9 @@ mod tests {
     fn reserved_attributes_a_set_in_a_function_and_a_use_outside_a_module_stop() {
         let e = module_env();
         let doc = [call("doc", Term::list(vec![Term::binary("hi")]))];
-        assert!(at(&doc, &e).is_err());
+        assert!(matches!(at(&doc, &e), Ok(At::Set { name: "doc", .. })));
+        assert!(at(&[call("doc", Term::atom("nil"))], &e).is_err());
+        assert!(at(&[call("typedoc", Term::list(vec![Term::binary("hi")]))], &e).is_err());
         let mut in_function = module_env();
         in_function.function = Some(("f".into(), 0));
         let set = [call("x", Term::list(vec![Term::int(1)]))];

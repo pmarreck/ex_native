@@ -92,7 +92,8 @@ fn expand_segments(
         match typed {
             Some((meta, left, right)) => {
                 let before = (pair.0.read.clone(), pair.0.write.clone());
-                let (left, (sl, original), el) = expand_expr(left, pair, e)?;
+                let (left, (sl, original), el) =
+                    expand_expr(left, pair, e, require_size || rest_nonempty)?;
                 validate_expr(meta, &left, &el)?;
                 let after = (sl.read.clone(), sl.write.clone());
                 let match_or_require_size =
@@ -112,7 +113,14 @@ fn expand_segments(
                 };
                 let (spec, spec_alignment, ss, es) =
                     expand_specs(expr_type, meta, right, sl, &original, el, &expect_size)?;
-                concat_or_prepend(meta, left, spec, &mut acc, &es, match_or_require_size)?;
+                concat_or_prepend(
+                    meta,
+                    left,
+                    spec,
+                    &mut acc,
+                    &es,
+                    match_or_require_size && !explicit_nested(arg),
+                )?;
                 pair = (
                     ExState {
                         read: after.0,
@@ -129,13 +137,20 @@ fn expand_segments(
                     Some((_, meta, _)) => meta.clone(),
                     None => bitstring_meta.clone(),
                 };
-                let (left, next, es) = expand_expr(arg, pair, e)?;
+                let (left, next, es) = expand_expr(arg, pair, e, require_size || rest_nonempty)?;
                 validate_expr(&meta, &left, &es)?;
                 let match_or_require_size =
                     require_size || (rest_nonempty && es.context == Context::Match);
                 let spec = infer_spec(expr_type(&left), &meta);
                 let inferred = meta::prepend(&meta, "inferred_bitstring_spec", Term::atom("true"));
-                concat_or_prepend(&inferred, left, spec, &mut acc, &es, match_or_require_size)?;
+                concat_or_prepend(
+                    &inferred,
+                    left,
+                    spec,
+                    &mut acc,
+                    &es,
+                    match_or_require_size && !explicit_nested(arg),
+                )?;
                 pair = next;
                 e = es;
             }
@@ -147,7 +162,20 @@ fn expand_segments(
 /// `expand_expr/4`: a segment's value, an argument outside a match and a
 /// pattern in one; in a match or guard, an interpolated literal string
 /// is the string itself.
-fn expand_expr(expr: &Term, pair: Pair, e: Env) -> Expanded<(Term, Pair, Env)> {
+fn expand_expr(expr: &Term, pair: Pair, e: Env, require_size: bool) -> Expanded<(Term, Pair, Env)> {
+    // A nested binary pattern has the same size requirement as the
+    // enclosing segment. Apply it before flattening, so an unsized
+    // trailing field cannot consume the rest of a generator.
+    if require_size
+        && e.context == Context::Match
+        && let Some((op, meta, parts)) = triple(expr)
+        && atom(op) == Some("<<>>")
+        && let Some(parts) = list(parts)
+    {
+        let (s, original) = pair;
+        let (expr, s, e) = expand_bitstring(meta, parts, true, s, e)?;
+        return Ok((expr, (s, original), e));
+    }
     if e.context != Context::None
         && let Some((dot, _, args)) = triple(expr)
         && let Some((Term::Atom(name), _, dot_args)) = triple(dot)
@@ -306,4 +334,14 @@ fn concat_or_prepend(
         Term::list(vec![left, spec]),
     ));
     Ok(())
+}
+
+fn explicit_nested(expr: &Term) -> bool {
+    let segment = match triple(expr) {
+        Some((op, _, args)) if atom(op) == Some("::") => {
+            list(args).and_then(|items| items.first()).unwrap_or(expr)
+        }
+        _ => expr,
+    };
+    matches!(triple(segment), Some((op, _, _)) if atom(op) == Some("<<>>"))
 }

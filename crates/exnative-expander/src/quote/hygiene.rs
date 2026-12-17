@@ -23,12 +23,10 @@ use crate::{Expanded, unsupported};
 /// `elixir_aliases:expand/4`, for the `alias` annotation of a quoted
 /// alias: the module the environment's aliases expand it to, or `false`.
 pub(super) fn alias_annotation(alias_meta: &Term, parts: &[Term], e: &Env) -> Expanded<Term> {
-    if meta::get(alias_meta, "counter").is_some() {
-        return unsupported("an alias of a macro's context in quote");
-    }
+    // An enclosing macro adds a counter to every alias. Quoting it
+    // again preserves the original resolution, including alias: false.
+    // The quote emitter drops the counter after copying the annotation.
     match meta::get(alias_meta, "alias") {
-        // The aliases a macro defined, which no supported code defines.
-        Some(Term::Atom(name)) if name == "false" => Ok(Term::atom("false")),
         Some(Term::Atom(name)) => Ok(Term::atom(name)),
         Some(_) => unsupported("an alias whose alias metadata is not an atom"),
         None => {

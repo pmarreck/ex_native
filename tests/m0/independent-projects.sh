@@ -443,3 +443,11 @@ if exn check appenv --native >stdout 2>stderr; then
   exit 1
 fi
 grep -F 'unsupported Mix project definition' stderr
+
+# A direct exception call must select the formatter even when the project
+# never calls File.copy/2. The separate Mix probe uses the same source.
+exn emit-rust "$sources/project/file-helper-overlay" --native --out-dir copy-error
+cargo build --manifest-path copy-error/Cargo.toml --offline --frozen
+copy-error/target/debug/exnative-application >copy-error.out
+printf '%s\n' 'could not copy from "from" to "to": no such file or directory' >copy-error.expected
+diff -u copy-error.expected copy-error.out

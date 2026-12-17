@@ -99,7 +99,7 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
         // A macro of a module the file defined before, run where the call
         // is.
         ([], [receiver]) => {
-            let Some(payload) = e.compiled.get(receiver) else {
+            let Some(payload) = macros::external_payload(receiver, e) else {
                 return unsupported(format!(
                     "a call to the macro {}.{name}/{arity}",
                     inspect_module(receiver)
@@ -115,7 +115,7 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
             }
             return Ok(Import::Defined {
                 receiver: receiver.clone(),
-                payload: Rc::clone(payload),
+                payload,
             });
         }
         ([receiver], []) => receiver.clone(),
@@ -192,7 +192,8 @@ fn quoted_import(receiver: &Term, name: &str, arity: usize, e: &Env) -> Expanded
     if e.module.as_deref() == Some(receiver) {
         return unsupported("a call quoted with an import of the module being defined");
     }
-    let defined = e.compiled.get(receiver);
+    let available = macros::external_payload(receiver, e);
+    let defined = available.as_ref();
     let is_macro = match defined {
         Some(payload) => macros::defines_macro(payload, name, arity),
         None if e.loaded.contains_key(receiver) => {

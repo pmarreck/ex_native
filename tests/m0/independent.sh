@@ -349,3 +349,34 @@ supervisor_error empty --native EXN-TARGET 'Supervisor.start_link/2 requires the
   grep -Fq 'function: "-main/0-fun-0-", arity: 3, file: "src/failure.ex"' generated/src/main.rs
   jq -e --arg file "$PWD/src/failure.ex" 'any(.[]; .source.file == $file)' generated/source-map.json
 )
+
+# .exn selects an annotation before main/0, and main/0 before statements.
+cat > tagged.exn <<'ELIXIR'
+defmodule Container do
+  def main, do: :main
+  defmodule Inner do
+    @entry
+    def start(value \\ "nested") when is_binary(value), do: value
+  end
+end
+IO.puts("script")
+ELIXIR
+check_entry() {
+  local expected=$1
+  shift
+  exn explain-reachability "$@" --native | jq -e --arg expected "$expected" '.entry == $expected'
+}
+check_entry Container.Inner.start/0 tagged.exn
+check_entry Container.main/0 tagged.exn --entry Container.main/0
+sed '/@entry/d' tagged.exn > main.exn
+check_entry Container.main/0 main.exn
+cp main.exn main.exs
+exn explain-reachability main.exs --native | jq -e '.entry | endswith(".__exnative_script__/0")'
+cat > invalid.exn <<'ELIXIR'
+defmodule Invalid do
+  @entry
+  def start(required), do: required
+end
+ELIXIR
+if exn check invalid.exn --native >stdout 2>stderr; then exit 1; fi
+grep -F '@entry must immediately precede a public zero-arity function' stderr

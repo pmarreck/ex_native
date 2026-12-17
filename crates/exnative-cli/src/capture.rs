@@ -225,11 +225,15 @@ fn elixir_command(elixir: &Path, erlang: Option<PathBuf>) -> Result<Command, Fai
     Ok(command)
 }
 
-/// The command that starts the compiler's pinned Elixir, for `exn parse
-/// --compare`: the one its frontend runs.
-pub(crate) fn pinned_elixir() -> Result<Command, Failure> {
+/// Resolve an external oracle only when the user requests a comparison.
+pub(crate) fn comparison_elixir() -> Result<Command, Failure> {
     if cfg!(target_os = "wasi") {
         return Err(invocation("the WASI compiler cannot run Elixir"));
+    }
+    if cfg!(feature = "independent") {
+        // Only an explicit parser comparison runs an external oracle.
+        let path = std::env::var_os("EXN_ELIXIR").unwrap_or_else(|| "elixir".into());
+        return elixir_command(Path::new(&path), None);
     }
     let sdk = toolchain::Toolchain::discover()
         .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?;

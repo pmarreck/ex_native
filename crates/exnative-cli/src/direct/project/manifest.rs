@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 pub(super) struct Manifest {
     pub app: String,
-    pub defaults: Vec<(String, Term)>,
+    pub version: String,
+    pub application: Application,
     pub paths: Vec<PathBuf>,
     pub deps: Vec<(String, PathBuf)>,
 }
@@ -72,7 +73,6 @@ fn data(value: &Term) -> bool {
 }
 
 fn defaults(options: &Term) -> Option<Vec<(String, Term)>> {
-    keywords(options, &["env"])?;
     let Some(values) = get(options, "env") else {
         return Some(Vec::new());
     };
@@ -86,6 +86,53 @@ fn defaults(options: &Term) -> Option<Vec<(String, Term)>> {
             (keys.insert(key) && data(value)).then(|| (key.clone(), value.clone()))
         })
         .collect()
+}
+
+#[derive(Default)]
+pub(super) struct Application {
+    pub defaults: Vec<(String, Term)>,
+    pub start: Option<(String, Term)>,
+    pub extra: Vec<String>,
+    pub included: Vec<String>,
+}
+
+fn names(options: &Term, key: &str) -> Option<Vec<String>> {
+    let Some(items) = get(options, key) else {
+        return Some(vec![]);
+    };
+    list(items)?
+        .iter()
+        .map(|item| atom(item).map(str::to_owned))
+        .collect()
+}
+
+fn application(options: &Term) -> Option<Application> {
+    keywords(
+        options,
+        &["env", "mod", "extra_applications", "included_applications"],
+    )?;
+    let start = match get(options, "mod") {
+        None => None,
+        Some(pair) => {
+            let [module, argument] = tuple(pair) else {
+                return None;
+            };
+            if !data(argument) {
+                return None;
+            }
+            let module = match atom(module) {
+                Some(name) => name.to_owned(),
+                None => exnative_expander::dispatch::concat(call(module, "__aliases__")?).ok()?,
+            };
+            Some((module, argument.clone()))
+        }
+    };
+    Some(Application {
+        defaults: defaults(options)?,
+        start,
+        extra: names(options, "extra_applications")?,
+        included: names(options, "included_applications")?,
+    })
 }
 
 fn literal(forms: &Term) -> Option<Manifest> {
@@ -111,10 +158,10 @@ fn literal(forms: &Term) -> Option<Manifest> {
     if atom(mix)? != "Mix" || atom(project)? != "Project" {
         return None;
     }
-    let (project, defaults) = match defs {
-        [project] => (definition(project, "project")?, vec![]),
+    let (project, app_options) = match defs {
+        [project] => (definition(project, "project")?, Application::default()),
         [first, second] => {
-            let (project, application) = if let Some(project) = definition(first, "project") {
+            let (project, options) = if let Some(project) = definition(first, "project") {
                 (project, definition(second, "application")?)
             } else {
                 (
@@ -122,13 +169,13 @@ fn literal(forms: &Term) -> Option<Manifest> {
                     definition(first, "application")?,
                 )
             };
-            (project, defaults(application)?)
+            (project, application(options)?)
         }
         _ => return None,
     };
     keywords(project, &["app", "version", "deps", "elixirc_paths"])?;
     let app = atom(get(project, "app")?)?.to_owned();
-    string(get(project, "version")?)?;
+    let version = string(get(project, "version")?)?.to_owned();
     let paths = match get(project, "elixirc_paths") {
         None => vec![PathBuf::from("lib")],
         Some(paths) => list(paths)?.iter().map(path).collect::<Option<Vec<_>>>()?,
@@ -144,10 +191,11 @@ fn literal(forms: &Term) -> Option<Manifest> {
         }
     }
     Some(Manifest {
+        version,
         app,
         paths,
         deps,
-        defaults,
+        application: app_options,
     })
 }
 

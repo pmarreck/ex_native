@@ -7,6 +7,7 @@ booleans.ex Elixir.EvalCase.BadBool
 booleans.ex Elixir.EvalCase.BadBoolOr
 booleans.ex Elixir.EvalCase.Booleans
 booleans.ex Elixir.EvalCase.GuardFails
+calls-out.ex Elixir.EvalCase.Generation
 calls-out.ex Elixir.EvalCase.Lists
 calls-out.ex Elixir.EvalCase.ListsWithFunctions
 calls-out.ex Elixir.EvalCase.Maps

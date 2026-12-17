@@ -1,4 +1,4 @@
-# The Elixir test files whose tests tests/upstream/extract.exs extracts,
+# The pinned test files selected for both the Rust extractor and the Elixir oracle,
 # each with its fixture module and the tests it selects: :all, or a list of
 # test names, {suite, name} pairs, :doctests, and {:doctests, except: names}.
 [

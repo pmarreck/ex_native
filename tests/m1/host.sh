@@ -138,8 +138,12 @@ ln -s -- "$fixture" hello.ex || fail 'could not link hello fixture'
 run 0 exn --about
 [[ $(<"$stdout") == *'PF=linux-amd64 VARIANT=musl' ]] || fail 'unexpected build identity'
 
-# exn parse, for trying the parser on any file, compares with the pinned
-# Elixir the compiler's package names; no exn-parse program ships now.
+# The packaged compiler must compile source without an oracle. An explicit
+# comparison can use the pinned Elixir supplied by this test.
+run 0 env EXN_ELIXIR=/unavailable EXN_FRONTEND=/unavailable EXN_PARSER=/unavailable exn check hello.ex --native
+run 2 env EXN_ELIXIR=/unavailable exn parse hello.ex --compare
+contains "$stderr" "could not run /unavailable"
+run 0 env EXN_ELIXIR=/unavailable exn parse hello.ex --compare --elixir "$(command -v elixir)"
 [[ ! -e $distribution/exn-parse ]] || fail 'the package still ships exn-parse'
 run 0 exn parse hello.ex --compare --tokens
 contains "$stdout" 'hello.ex: the parser matches Elixir '

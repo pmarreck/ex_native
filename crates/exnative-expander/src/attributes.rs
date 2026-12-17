@@ -40,8 +40,8 @@ use crate::{Expanded, unsupported};
 const ACCUMULATED: &[&str] = &["compile", "behaviour", "external_resource"];
 
 /// The attributes whose value `Module` keeps as `{line, doc}`, of those
-/// the expander sets: `@moduledoc`, which never warns unused.
-const DOCS: &[&str] = &["moduledoc"];
+/// the expander sets: module and function documentation. Neither warns when unused.
+const DOCS: &[&str] = &["moduledoc", "doc"];
 
 #[derive(Debug, Default)]
 pub struct Attributes {
@@ -81,6 +81,11 @@ impl Attributes {
             Term::binary(&e.file),
             value,
         ]));
+    }
+
+    /// Function documentation attaches to the next definition only.
+    pub(crate) fn consume_doc(&mut self) {
+        self.set.remove("doc");
     }
 
     /// An attribute supplied by the macro that created this module.
@@ -289,7 +294,10 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
         settings: e.settings.clone(),
         library: e.library.clone(),
     };
-    let program = e.library.program().with_host(Rc::new(host));
+    let mut program = e.library.program().with_host(Rc::new(host));
+    for (name, payload) in e.compiled.iter() {
+        program.load(name, payload)?;
+    }
     evaluate_in(&program, module, value, &mut e.body_bindings.borrow_mut())
 }
 

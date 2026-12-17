@@ -676,6 +676,7 @@ tests/stdlib/unicode_grapheme/rule_corpus.exs
 tests/stdlib/unicode_normalization/ordering_corpus.exs
 tests/stdlib/unicode_normalization/public_cases.exs
 tests/stdlib/unicode_normalization/string_conformance.ex
+tests/upstream/assertions.ex
 tests/upstream/atom-binary.ex
 tests/upstream/extract.exs
 tests/upstream/floor-div.ex

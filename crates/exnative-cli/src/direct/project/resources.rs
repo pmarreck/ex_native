@@ -1,0 +1,172 @@
+//! Application resource fields for the literal subset accepted by manifest.rs.
+//! Module names become available only after expanding the project sources.
+use super::{ApplicationSpec, Lowering, Span, Term, expression};
+use crate::wire::Expr;
+use std::collections::BTreeMap;
+
+fn charlist(text: &str) -> Term {
+    Term::list(text.chars().map(|ch| Term::int(ch as i64)).collect())
+}
+
+fn atoms(names: &[String]) -> Term {
+    Term::list(names.iter().map(|name| Term::atom(name)).collect())
+}
+
+fn field(app: &str, key: &str, term: &Term, span: &Span) -> Result<Expr, String> {
+    expression(
+        term,
+        format!("application_specs.{app}.{key}"),
+        span,
+        &mut Lowering::default(),
+    )
+}
+
+pub(super) fn metadata(
+    app: &str,
+    version: &str,
+    dependencies: &[String],
+    included: &[String],
+    callback: &Option<(String, Term)>,
+    span: &Span,
+) -> Result<BTreeMap<String, Expr>, String> {
+    let start = match callback {
+        Some((name, argument)) => Term::Tuple(vec![Term::atom(name), argument.clone()]),
+        None => Term::list(vec![]),
+    };
+    [
+        ("description", charlist(app)),
+        ("id", Term::list(vec![])),
+        ("vsn", charlist(version)),
+        ("maxP", Term::atom("infinity")),
+        ("maxT", Term::atom("infinity")),
+        ("registered", Term::list(vec![])),
+        ("included_applications", atoms(included)),
+        ("optional_applications", Term::list(vec![])),
+        ("applications", atoms(dependencies)),
+        ("mod", start),
+        ("start_phases", Term::atom("undefined")),
+    ]
+    .into_iter()
+    .map(|(key, value)| Ok((key.to_owned(), field(app, key, &value, span)?)))
+    .collect()
+}
+
+pub(super) fn modules(spec: &mut ApplicationSpec, file: String) -> Result<(), String> {
+    spec.modules.sort();
+    let span = Span {
+        file,
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    let value = field(&spec.app, "modules", &atoms(&spec.modules), &span)?;
+    spec.metadata.insert("modules".to_owned(), value);
+    Ok(())
+}
+
+// The public Logger resource describes module ownership. The linked code
+// comes from ExNative’s own library and the native helper registry.
+pub(super) fn logger(
+    env: &mut Vec<super::ApplicationEnv>,
+    file: String,
+) -> Result<ApplicationSpec, String> {
+    use crate::wire::ApplicationStart;
+    let span = Span {
+        file,
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    let dependencies = ["kernel", "stdlib", "elixir"].map(str::to_owned).to_vec();
+    let modules = [
+        "Logger",
+        "Logger.App",
+        "Logger.Backends.Config",
+        "Logger.Backends.Console",
+        "Logger.Backends.Handler",
+        "Logger.Backends.Internal",
+        "Logger.Backends.Supervisor",
+        "Logger.Backends.Watcher",
+        "Logger.Formatter",
+        "Logger.Translator",
+        "Logger.Utils",
+    ]
+    .map(|module| format!("Elixir.{module}"))
+    .to_vec();
+    let start = ApplicationStart {
+        module: "Logger.App".to_owned(),
+        argument: field("logger", "argument", &Term::list(vec![]), &span)?,
+    };
+    let mut properties = metadata(
+        "logger",
+        "1.20.5",
+        &dependencies,
+        &[],
+        &Some(("Elixir.Logger.App".to_owned(), Term::list(vec![]))),
+        &span,
+    )?;
+    for (key, term) in [
+        (
+            "registered",
+            Term::list(vec![
+                Term::atom("Elixir.Logger"),
+                Term::atom("Elixir.Logger.Supervisor"),
+            ]),
+        ),
+        ("modules", atoms(&modules)),
+    ] {
+        properties.insert(key.into(), field("logger", key, &term, &span)?);
+    }
+    // Defaults from Logger's public application resource in Elixir 1.20.5.
+    // Keep them distinct from the project's persistent configuration.
+    let mut defaults = BTreeMap::new();
+    for (key, value) in [
+        ("utc_log", Term::atom("false")),
+        ("truncate", Term::int(8096)),
+        (
+            "translators",
+            Term::list(vec![Term::Tuple(vec![
+                Term::atom("Elixir.Logger.Translator"),
+                Term::atom("translate"),
+            ])]),
+        ),
+        ("handle_otp_reports", Term::atom("true")),
+        ("handle_sasl_reports", Term::atom("false")),
+        ("always_evaluate_messages", Term::atom("false")),
+        ("compile_time_purge_matching", Term::list(vec![])),
+        ("compile_time_application", Term::atom("nil")),
+        ("translator_inspect_opts", Term::list(vec![])),
+        ("start_options", Term::list(vec![])),
+        ("sync_threshold", Term::int(20)),
+        ("discard_threshold", Term::int(500)),
+        ("discard_threshold_periodic_check", Term::int(30000)),
+        ("metadata", Term::list(vec![])),
+    ] {
+        defaults.insert(
+            key.to_owned(),
+            field("logger", &format!("defaults.{key}"), &value, &span)?,
+        );
+        env.push(super::ApplicationEnv {
+            app: "logger".into(),
+            key: key.into(),
+            value: expression(
+                &value,
+                format!("application_env.logger.{key}"),
+                &span,
+                &mut Lowering::default(),
+            )?,
+        });
+    }
+    Ok(ApplicationSpec {
+        app: "logger".to_owned(),
+        dependencies,
+        modules,
+        included: vec![],
+        start: Some(start),
+        metadata: properties,
+        defaults,
+        persisted: BTreeMap::new(),
+    })
+}

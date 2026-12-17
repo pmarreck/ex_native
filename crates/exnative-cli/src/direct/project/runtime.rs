@@ -85,6 +85,12 @@ impl Script {
                     self.statement(item)?
                 }
             }
+            ("import", [name, opts])
+                if literal(name).as_deref() == Some("Elixir.Config")
+                    && matches!(list(opts), Some([pair]) if matches!(tuple(pair), [key, flag] if atom(key) == Some("warn") && matches!(atom(flag),Some("true" | "false")))) =>
+            {
+                self.imported = true
+            }
             ("import", [name]) if literal(name).as_deref() == Some("Elixir.Config") => {
                 self.imported = true
             }

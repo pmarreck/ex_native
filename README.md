@@ -11,11 +11,13 @@ The compatibility claims below apply to the named fixtures and inferred data
 layouts. Passing those fixtures does not establish general Elixir compliance
 or production readiness.
 
-The default compiler uses pinned Elixir 1.20.5 and Erlang/OTP 28.5.0.8 to expand source
-and macros. It analyzes the expanded program, emits typed Rust, and builds the
-application with the locked toolchain. The linker inputs include the runtime
-features and libraries reached from the entry point. Regular Elixir code can
-call reached library definitions and native operation adapters.
+On Linux AMD64, the default compiler parses source, expands macros and
+evaluates compile-time expressions in Rust. It analyzes the expanded
+program, emits typed Rust and builds the application with the locked
+toolchain. These steps run without Elixir, Erlang or saved compiler
+output. The test suite uses Elixir 1.20.5 and Erlang/OTP 28.5.0.8
+separately to check the behavior of the generated programs.
+
 [Specification](docs/ExNative-SPEC.md) · [Compatibility matrix](docs/compatibility.md)
 
 ## Build and run
@@ -73,26 +75,25 @@ The check runs on source before macro expansion. It covers standalone
 files, Mix application sources (including cached builds), and the project's
 `config/runtime.exs`. Dependencies and compiler libraries are exempt.
 
-You can also pass a Mix project directory. The frontend runs pinned Mix
-compilation, including the project's configured source paths and available
-dependencies, then analyzes their expanded Elixir definitions. A unique public
-`main/0` in the root project is the default entry; dependency entry functions
-are excluded from inference. Use `--entry` to select another function.
-For example, `exn build path/to/project --native --out ./program` builds the
-selected entry. Mix uses its normal build cache and `MIX_ENV`; dependencies must already be
-available, and Hex dependencies need Hex installed for Mix, as `mix` itself
-does. Only dependency functions reachable from the root project, application
-callback modules, or an explicit `--entry` are converted for analysis. The
-walk follows direct calls, captures, protocol implementations, and the
-functions a module can receive through dispatch where its name appears as a
-value. Application environment reads and writes with literal application
-and key atoms start from the project's configuration over each
-application's `.app` defaults. Supported `config/runtime.exs` scripts run
-before the entry. Actor programs can start declared applications and their
-dependencies with `Application.ensure_all_started/1,2`. The qualified project
-fixtures use local path dependencies on Linux AMD64.
+You can also pass a project directory. ExNative reads literal
+`Mix.Project` definitions and local path dependencies directly from
+source. It selects a unique public `main/0` in the root application.
+Use `--entry` to choose another function. For example, try
+`exn build tests/project/simple --native --out ./program`.
 
-Macros and Mix compilation run at build time. A reached attempt to load
+Application settings come from the declared defaults, project
+configuration and supported `config/runtime.exs` statements, in that
+order. Actor programs can start declared applications and their
+dependencies with `Application.ensure_all_started/1,2`.
+
+For projects that need Mix to evaluate the build, use
+`nix build .#mix-compiler` and invoke `./result/bin/exn` explicitly.
+That package runs pinned Mix with its normal build cache and
+`MIX_ENV`. It requires dependencies to be available and Hex installed
+for Hex dependencies. The default compiler reports unsupported
+source without starting Mix.
+
+A reached attempt to load
 BEAM modules or evaluate Elixir source at runtime produces a compilation
 diagnostic. Calls through module-valued parameters work when the compiler
 can resolve the module from the caller. Runtime loading of C libraries uses
@@ -148,10 +149,10 @@ failure also lacks Elixir's timestamped Logger error report.
 
 ### Building without Elixir
 
-On Linux AMD64, try the independent compiler on a standalone module.
+On Linux AMD64, try the default compiler on a standalone module.
 
 ```sh
-nix build .#independent
+nix build
 ./result/bin/exn run tests/m0/independent.ex --native
 ./result/bin/exn explain-reachability tests/m0/independent.ex --native
 ```
@@ -188,27 +189,26 @@ For a project with `config/runtime.exs`, the independent compiler handles
 literal application names and keys, assignments and branches selected by
 the build environment or target. The generated program reads runtime
 environment variables at startup. Computed manifests, unknown project
-options and other script statements get a diagnostic. The default
-compiler still handles more general Mix projects.
+options and other script statements get a diagnostic.
 
 ### Trying ExNative's own parser
 
 `exn parse FILE` runs ExNative's own Elixir parser on one file. It prints the
 tree the parser returns, in Elixir's notation, or the syntax error it
 reports, and the warnings Elixir's parser would give on stderr. With
-`--compare` it runs the compiler's pinned Elixir's
-`Code.string_to_quoted/2` on the file too and reports whether the parser
+`--compare`, it also runs Elixir's `Code.string_to_quoted/2` on the file. It checks whether the parser
 returns the same tree, or rejects the source with the same error, with the
-same warnings, and otherwise the first difference. `--tokens` adds columns
+same warnings. It reports the first difference. `--tokens` adds columns
 and token metadata, as the compiler parses. The compiler parses a single
 file, a project's `config/runtime.exs` and a Mix project's files, its
 dependencies' included, with this parser. The explicit fallback rule applies
 when compiling application code. `exn parse` and `exn parse --compare`
 remain syntax tools and accept Elixir's implicit fallbacks.
-Mix compiles a project with a scheduler of
-ExNative's own in place of Elixir's `Kernel.ParallelCompiler`, which
-parses each file with this parser
-([own frontend](docs/plan_context/native-frontend.md)).
+For this optional comparison, the Linux AMD64 compiler looks for
+`--elixir PATH`, then `EXN_ELIXIR`, then `elixir` on your `PATH`.
+The test suite supplies the pinned executable.
+See [the frontend notes](docs/plan_context/native-frontend.md) for
+how compilation and comparison use the parser.
 
 ```sh
 ./bin/exn parse examples/binary-codec.ex
@@ -249,8 +249,8 @@ corpus, and it does not measure a percentage of total Elixir compatibility.
 | Startup | The measured examples reach first output sooner than fresh Elixir VM launches, including precompiled BEAM launches. These measurements include stdout delivery and ordinary filesystem caching. |
 | Computation | Some measured numeric and string workloads are faster. Other workloads favor BEAM. The table below reports both outcomes and does not predict the speed of an arbitrary application. |
 | Executable size | Reachability pruning and `--small` reduce the measured executables. Static linking includes library code, and actor applications add runtime dependencies. Size varies with the reached program and profile. |
-| Compilation cost | Building invokes the Elixir frontend, Rust compiler, and linker. `./bm` reports build wall times separately, with existing caches left intact. Current optimized profiles use one Rust code-generation unit and fat LTO; parallel build scaling remains to be measured. |
-| Compatibility | Macros expand using pinned Elixir. Runtime behavior is reimplemented or lowered for the documented static subset and checked against pinned Elixir. Full Mix application compatibility, dynamic code evaluation, hot code loading, distributed Erlang, ETS, process dictionaries, and transparent NIF loading are outside the current scope. |
+| Compilation cost | The default Linux AMD64 build uses the Rust frontend, compiler and linker. `./bm` reports build wall times separately, with existing caches left intact. Current optimized profiles use one Rust code-generation unit and fat LTO; parallel build scaling remains to be measured. |
+| Compatibility | The Linux AMD64 compiler expands supported macros in Rust. Runtime behavior is reimplemented or lowered for the documented static subset and checked against pinned Elixir. Full Mix application compatibility, dynamic code evaluation, hot code loading, distributed Erlang, ETS, process dictionaries, and transparent NIF loading are outside the current scope. |
 | Actor scheduling | Actors share a cooperative scheduler. CPU-heavy code can occupy a worker until it yields. BEAM-style preemptive reductions are not implemented. |
 | Fault isolation | Supported source failures and unwinding Rust panics can be isolated in the qualified actor profiles. Native faults and C FFI crashes can terminate every actor in the OS process. `--small` aborts on a Rust panic. |
 | Networking | The qualified adapters cover passive IPv4 TCP and UDP operations. This does not establish compatibility with the complete OTP socket APIs, TLS, or a Phoenix application. |
@@ -385,8 +385,8 @@ and the parser crates'. Run the whole suite before pushing.
 
 ExNative is an independent project built on the work of the
 [Elixir](https://elixir-lang.org/) and [Erlang/OTP](https://www.erlang.org/)
-communities. The pinned Elixir compiler provides parsing and macro expansion,
-and Elixir on BEAM supplies the behavioral reference for differential tests.
+communities. Pinned Elixir on BEAM supplies the behavioral reference
+for differential tests and powers the optional Mix compiler.
 Selected upstream test cases are attributed in the compatibility documentation.
 OTP's [binary handling documentation](https://www.erlang.org/doc/system/binaryhandling.html)
 and compiler implementation also inform the optimization work. The generated

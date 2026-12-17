@@ -212,7 +212,7 @@ pub(crate) fn once(form: &Term, e: &Env) -> Expanded<Option<Term>> {
             let Some(payload) = macros::required_macro(meta, &receiver, name, args.len(), e) else {
                 return Ok(None);
             };
-            macros::run_quoted(meta, &receiver, &payload, name, args, false, e).map(Some)
+            macros::run_quoted(meta, &receiver, &payload, name, args, false, e, None).map(Some)
         }
     }
 }
@@ -246,7 +246,7 @@ fn local(name: &str, meta: &Term, args: &[Term], e: &Env) -> Expanded<Option<Ter
             at_macro::read_quoted(name, line(meta), e).map(Some)
         }
         Import::Defined { receiver, payload } => {
-            macros::run_quoted(meta, &receiver, &payload, name, args, true, e).map(Some)
+            macros::run_quoted(meta, &receiver, &payload, name, args, true, e, None).map(Some)
         }
         Import::Local if own => macros::local_quoted(meta, name, args, e).map(Some),
         Import::Local | Import::Function { .. } => Ok(None),

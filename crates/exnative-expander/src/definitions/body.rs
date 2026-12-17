@@ -127,6 +127,18 @@ pub(super) fn compile(
         {
             *form = result;
         }
+        if let Some((op, _, _)) = triple(form)
+            && atom(op) == Some("|>")
+            && let Some(call) = macro_expand::once(form, &e)?
+        {
+            *form = call;
+        }
+        if let Some((template, def_env)) = fragments::each(form, &e)? {
+            let (value, next_s, next_e) = expand(&template, s, e)?;
+            (s, e) = (next_s, next_e);
+            steps.push(Step::Generated(value, def_env));
+            continue;
+        }
         match triple(form) {
             Some((Term::Atom(name), form_meta, args))
                 if matches!(name.as_str(), "alias" | "require" | "import")
@@ -195,7 +207,7 @@ pub(super) fn compile(
                 if let Some((template, def_env)) = fragments::comprehension(form, &e)? {
                     let (value, next_s, next_e) = expand(&template, s, e)?;
                     (s, e) = (next_s, next_e);
-                    steps.push(Step::Generated(value, def_env));
+                    steps.push(Step::Comprehension(value, def_env));
                 } else {
                     let (value, next_s, next_e) = expand(form, s, e)?;
                     (s, e) = (next_s, next_e);
@@ -296,6 +308,12 @@ pub(super) fn compile(
                 env.loaded = e.loaded.clone();
                 env.compiled = e.compiled.clone();
             }
+            Step::Comprehension(_, envs) => {
+                for env in envs {
+                    env.loaded = e.loaded.clone();
+                    env.compiled = e.compiled.clone();
+                }
+            }
             Step::Eval(_) | Step::Set { .. } | Step::Struct { .. } => {}
         }
         match step {
@@ -336,10 +354,24 @@ pub(super) fn compile(
             }
             Step::Guard(form, env) => {
                 guards::store(form, &env, &mut definitions)?;
+                env.attributes.borrow_mut().consume_doc();
                 *env.defined.borrow_mut() = entries(&definitions.stored);
             }
             Step::Define(form, def_env) => {
                 store(form, &def_env, &mut definitions)?;
+            }
+            Step::Comprehension(value, envs) => {
+                for group in fragments::evaluate(module, &e, &value)? {
+                    let Some(forms) = list(&group) else {
+                        return unsupported("invalid generated definitions");
+                    };
+                    if forms.len() != envs.len() {
+                        return unsupported("missing generated definitions");
+                    }
+                    for (form, env) in forms.iter().zip(&envs) {
+                        store(form, env, &mut definitions)?;
+                    }
+                }
             }
             Step::Generated(value, def_env) => {
                 for form in fragments::evaluate(module, &e, &value)? {
@@ -388,6 +420,7 @@ enum Step<'a> {
     Define(&'a Term, Box<Env>),
     Guard(&'a Term, Box<Env>),
     Generated(Term, Box<Env>),
+    Comprehension(Term, Vec<Env>),
     /// Expanded fields and, for defexception, the macro invocation counter.
     Struct {
         counter: Option<Term>,
@@ -405,6 +438,7 @@ fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Expanded<()> 
         &clause.env,
         definitions,
     )?;
+    env.attributes.borrow_mut().consume_doc();
     *env.defined.borrow_mut() = entries(&definitions.stored);
     Ok(())
 }

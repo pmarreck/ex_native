@@ -1368,3 +1368,15 @@ The comparison includes the original undefined call in m0/invalid.ex
 and checks the error even though the entry point never calls that
 function. With m0 through m10 included, the comparison covers 895
 modules and 157 rejections.
+
+### Variables and list patterns in upstream tests
+
+On 2026-12-16 all 913 modules and 160 expected rejections matched
+the pinned expander. The comparison covers reading the latest binding
+in a lexical context, pinning those variables in matches, and keeping
+`var!` references separate across contexts. It also covers the position
+of the cons in a list prefix match, empty and chained prefixes, the
+errors for variable and improper prefixes, and the size requirement
+inside a nested generator. Integer parity uses the same guard expansion
+as a project definition. These tests also exercise quoted aliases
+inside a second quote where the caller has a conflicting alias.

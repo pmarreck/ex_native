@@ -143,3 +143,22 @@ defmodule EvalCase.MapsRaise do
 
   defp id(x), do: x
 end
+
+defmodule EvalCase.Generation do
+  def run do
+    [
+      String.ends_with?("truncated...", "..."),
+      String.ends_with?("not truncated", "..."),
+      String.ends_with?(<<255>>, <<>>),
+      String.ends_with?("é", <<169>>),
+      Enum.zip([:ab, :cd, :extra], 2..1//-1),
+      Enum.map(1..3, fn n -> n * n end),
+      :math.log(10),
+      :crypto.mod_pow(0, 2, 5),
+      :crypto.mod_pow(2, 0, 1),
+      :crypto.mod_pow(2, 8, 257),
+      :crypto.mod_pow(2, 64, 1_000_003),
+      :crypto.bytes_to_integer(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9>>)
+    ]
+  end
+end
