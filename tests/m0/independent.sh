@@ -161,3 +161,26 @@ if exn check "$8" --native --entry NativeStructs.updated/0 >stdout 2>stderr; the
   exit 1
 fi
 grep -F 'struct update' stderr
+
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$9" --native --out-dir contracts
+cargo build --manifest-path contracts/Cargo.toml --offline --frozen
+contracts/target/debug/exnative-application >contracts.out
+printf 'contract\n1\n0\n' >expected
+diff -u expected contracts.out
+while IFS='|' read -r entry code line related; do
+  if EXN_ALLOW_MISSING_ELSE=1 exn check "$9" --native --entry "ContractValues.$entry/0" --diagnostics json >stdout 2>stderr; then
+    echo "independent compiler accepted bad contract for $entry" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -e --arg code "$code" --argjson line "$line" --argjson related "$related" '
+    .code==$code and .span.line==$line and
+    ($related==null or .related[0].span.line==$related)' || { cat stderr >&2; exit 1; }
+done <<'CONTRACTS'
+bad_argument|EXN-TYPE-CONTRACT|12|18
+bad_result|EXN-TYPE-CONTRACT|22|21
+bad_nested|EXN-TYPE-CONTRACT|24|9
+unsupported|EXN-TYPESPEC|15|null
+overload_entry|EXN-TYPESPEC|26|null
+bad_map|EXN-TYPE-CONTRACT|38|32
+unresolved|EXN-TYPE-UNRESOLVED|43|null
+CONTRACTS

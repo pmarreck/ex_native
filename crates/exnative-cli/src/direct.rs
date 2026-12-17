@@ -8,6 +8,7 @@ mod handlers;
 use expressions::expression;
 mod patterns;
 mod receivers;
+mod specs;
 mod structs;
 use crate::analysis::Reachability;
 use crate::diagnostic::{Diagnostic, Span};
@@ -236,9 +237,7 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
         if atom(kind) != Some("elixir_v1") {
             return Err("unknown module format".into());
         }
-        if list(specs) != Some(&[]) {
-            return Err(format!("unsupported specifications: {specs:?}"));
-        }
+        let mut signatures = specs::collect(specs, file)?;
         let definitions = info
             .iter()
             .find(|(key, _)| atom(key) == Some("definitions"))
@@ -284,6 +283,9 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
             let implementation = patterns::implementation(clauses, arity, &id, &span, &mut refs)?;
             let mut function = function(module_atom, name, arity, span, implementation);
             function.public = public;
+            function.specs = signatures
+                .remove(&(name.to_owned(), arity))
+                .unwrap_or_default();
             if matches!(
                 function.implementation,
                 Some(Implementation::Clauses { .. })
