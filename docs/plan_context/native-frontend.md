@@ -708,3 +708,24 @@ pair. The same source also checks creating an atom at runtime and
 looking it up from another actor. The reference and native executables
 run separately. An `exn check` success alone does not exercise these
 lookups.
+
+### Standard library and prerequisite programs
+
+The 61 entries in the standard-library comparison now build with the
+Rust frontend. The reference programs still run separately under pinned
+Elixir. The stock MapPath build is a negative control for the provenance
+check. It must fail that check even when its output matches.
+
+The named prerequisite applications cover 162 native and 25 actor entry
+points. All 187 passed an independent source check. This measures whether
+the compiler accepts the source. It cannot verify a program's output,
+errors or side effects. Separate executable checks exercise the calendar,
+filesystem, string, binary and device implementations. The input audit in
+`independentFrontend` checks the derivations for the application builds.
+
+For example, checking permissions can change a symbolic link's access
+time. The file metadata comparison gives each call a separate link and
+reads its timestamp just before running each program. The test verifies
+the time in the API's units and time zone, then compares all remaining
+fields between the reference and native programs. It checks UTC and a
+zone with daylight saving time.

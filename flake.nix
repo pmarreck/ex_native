@@ -302,12 +302,20 @@
             pkgs.lib.any (prefix: pkgs.lib.hasPrefix prefix file.name) [ "enum_" "stream_" ])
             ./frontend/native_helpers)
           ./frontend/native_helpers/datetime.ex
+          ./frontend/native_helpers/function_clause_error.ex ./frontend/native_helpers/logger_formatter.ex
           ./frontend/native_helpers/date.ex ./frontend/native_helpers/time.ex ./frontend/native_helpers/naive_datetime.ex
           (pkgs.lib.fileset.fileFilter (file: pkgs.lib.hasPrefix "calendar_" file.name && file.hasExt "ex") ./frontend/native_helpers)
           ./frontend/native_helpers/file.ex ./frontend/native_helpers/file_error.ex
           ./frontend/native_helpers/io_chardata.ex
+          ./frontend/native_helpers/standard_binary_input.ex ./frontend/native_helpers/io_stream.ex
+          ./frontend/native_helpers/file_open.ex ./frontend/native_helpers/file_stream.ex
+          ./frontend/native_helpers/cooked_file.ex ./frontend/native_helpers/regex_import.ex
           ./frontend/native_helpers/file_write.ex ./frontend/native_helpers/erlang_binary.ex
           ./frontend/native_helpers/string_unicode.ex ./frontend/native_helpers/system_time.ex
+          ./frontend/native_helpers/system.ex ./frontend/native_helpers/path.ex ./frontend/native_helpers/filename_absolute.ex
+          ./frontend/native_helpers/file_info.ex ./frontend/native_helpers/string_case.ex ./frontend/native_helpers/string_edges.ex
+          ./frontend/native_helpers/string_replace.ex ./frontend/native_helpers/string_splitter.ex ./frontend/native_helpers/erlang_string.ex
+          ./frontend/native_helpers/erlang_map_iterator.ex ./frontend/native_helpers/kernel_struct.ex
           ./frontend/native_helpers/option_parser_argv.ex ./frontend/native_helpers/option_parser_errors.ex
           ./frontend/native_helpers/option_parser_similarity.ex ./frontend/native_helpers/option_parser_protocol_error.ex
           ./frontend/native_helpers/binary_device.ex ./frontend/native_helpers/standard_input.ex
@@ -695,8 +703,365 @@
           "NativeDateTimeNowContract.main/0" bigintVendor;
         dateTimeUtcNowApp = native "datetime_utc_now"
           "NativeDateTimeUtcNowContract.main/0" bigintVendor;
+        fileInfoApp = native "file_info"
+          "NativeFileInfoContract.main/0" bigintVendor;
+        localCalendarApp = withOptions "native" "local_calendar"
+          "NativeLocalCalendarContract.main/0" { cargoVendor = bigintVendor; inherit libcVendor; };
+        calendarStrftimeApp = native "calendar_strftime"
+          "NativeCalendarStrftimeContract.main/0" bigintGraphemeVendor;
+        processIOStreamApp = withOptions "actor" "process_io_stream"
+          "NativeProcessIOStreamContract.main/0" { actorVendor = actorBigintVendor; };
+        filenameApp = native "filename"
+          "NativeFilenameContract.main/0" bigintVendor;
+        filenameJoinOnlyApp = native "filename"
+          "NativeFilenameContract.join_only/0" bigintVendor;
+        fileErrorsApp = native "file_errors"
+          "NativeFileErrorsContract.main/0" bigintVendor;
+        cwdErrorApp = native "file_errors"
+          "NativeFileErrorsContract.cwd_error/0" bigintVendor;
+        listDirectoryApp = native "list_directory"
+          "NativeListDirectoryContract.main/0" bigintVendor;
+        filesystemMutationApp = native "filesystem_mutation"
+          "NativeFilesystemMutationContract.main/0" bigintVendor;
+        bareFileMutationApp = native "filesystem_mutation"
+          "NativeFilesystemMutationContract.bare/0" bigintVendor;
+        fileLinksApp = native "file_links"
+          "NativeFileLinksContract.main/0" bigintVendor;
+        bareCreateLinkApp = native "file_links"
+          "NativeFileLinksContract.bare/0" bigintVendor;
+        changeDirectoryApp = native "change_directory"
+          "NativeChangeDirectoryContract.main/0" bigintVendor;
+        pathWildcardApp = native "path_wildcard"
+          "NativePathWildcardContract.main/0" bigintVendor;
+        actorPathWildcardApp = withOptions "actor" "path_wildcard"
+          "NativePathWildcardContract.main/0" { actorVendor = actorBigintVendor; };
+        barePathWildcardApp = native "path_wildcard"
+          "NativePathWildcardContract.bare/0" bigintVendor;
+        nulPathWildcardApp = native "path_wildcard"
+          "NativePathWildcardContract.nul/0" bigintVendor;
+        fileTypeApp = native "file_type"
+          "NativeFileTypeContract.main/0" bigintVendor;
+        copyFileApp = native "copy_file"
+          "NativeCopyFileContract.main/0" bigintVendor;
+        bareCopyFileApp = native "copy_file"
+          "NativeCopyFileContract.bare/0" bigintVendor;
+        renameFileApp = native "rename_file"
+          "NativeRenameFileContract.main/0" bigintVendor;
+        bareRenameFileApp = native "rename_file"
+          "NativeRenameFileContract.bare/0" bigintVendor;
+        safeRelativePathApp = native "safe_relative_path"
+          "NativeSafeRelativePathContract.main/0" bigintVendor;
+        actorSafeRelativePathApp = withOptions "actor" "safe_relative_path"
+          "NativeSafeRelativePathContract.main/0" { actorVendor = actorBigintVendor; };
+        bareSafeRelativePathApp = native "safe_relative_path"
+          "NativeSafeRelativePathContract.bare/0" null;
+        bareFileInfoApp = native "file_info"
+          "NativeFileInfoContract.bare/0" bigintVendor;
+        systemHomeApp = native "system_home"
+          "NativeSystemHomeContract.main/0" bigintVendor;
+        requiredHomeApp = native "system_home"
+          "NativeSystemHomeContract.required/0" bigintVendor;
+        readFileApp = native "read_file"
+          "NativeReadFileContract.main/0" bigintVendor;
+        writeFileApp = native "write_file"
+          "NativeWriteFileContract.main/0" bigintVendor;
+        bareWriteFileApp = native "write_file"
+          "NativeWriteFileContract.bare/0" bigintVendor;
+        osEnvironmentApp = native "os_environment"
+          "NativeOsEnvironmentContract.main/0" bigintVendor;
+        workingDirectoryApp = native "working_directory"
+          "NativeWorkingDirectoryContract.main/0" bigintVendor;
+        workingDirectoryOnlyApp = native "working_directory"
+          "NativeWorkingDirectoryContract.cwd_only/0" bigintVendor;
+        findExecutableApp = native "find_executable"
+          "NativeFindExecutableContract.main/0" bigintVendor;
+        pathAbsnameApp = native "path_absname"
+          "NativePathAbsnameContract.main/0" bigintVendor;
+        barePathAbsnameApp = native "path_absname_only"
+          "NativePathAbsnameOnly.main/0" null;
+        pathLexicalApp = native "path_lexical"
+          "NativePathLexicalContract.main/0" bigintVendor;
+        pathLexicalHomeApp = native "path_lexical"
+          "NativePathLexicalContract.home/0" bigintVendor;
+        barePathExpandApp = native "path_expand_only"
+          "NativePathExpandOnly.main/0" bigintVendor;
+        pathMissingCwdApp = native "path_missing_cwd"
+          "NativePathMissingCwd.main/0" bigintVendor;
+        pathChardataApp = native "path_chardata"
+          "NativePathChardataContract.main/0" bigintVendor;
+        barePathChardataApp = native "path_chardata"
+          "NativePathChardataContract.bare/0" null;
+        pathArgumentApp = native "path_argument_reasons"
+          "NativePathArgumentReasons.main/0" bigintVendor;
+        barePathArgumentApp = native "path_argument_reasons"
+          "NativePathArgumentReasons.bare/0" null;
+        unicodeNormalizationApp = native "unicode_binary"
+          "ErlangUnicodeNormalizationContract.main/0" bigintVendor;
+        stringUnicodeApp = withOptions "native" "string_unicode"
+          "NativeStringUnicodeContract.main/0" {
+            cargoVendor = bigintGraphemeVendor;
+            pcre2 = regexPcre2.out;
+          };
+        malformedGraphemeApp = native "malformed_grapheme"
+          "NativeMalformedGraphemeContract.main/0" bigintGraphemeVendor;
+        bareMalformedGraphemeApp = native "malformed_grapheme"
+          "NativeMalformedGraphemeContract.bare/0" bigintGraphemeVendor;
+        jaroSimilarityApp = withOptions "native" "jaro_similarity"
+          "NativeJaroSimilarityContract.main/0" { cargoVendor = bigintGraphemeVendor; ryu = floatShort; };
+        bareJaroSimilarityApp = native "jaro_similarity"
+          "NativeJaroSimilarityContract.bare/0" bigintGraphemeVendor;
+        unicodeCodepointApp = native "unicode_codepoint"
+          "NativeUnicodeCodepointContract.main/0" bigintVendor;
+        bareUnicodeCodepointApp = native "unicode_codepoint"
+          "NativeUnicodeCodepointContract.bare/0" bigintVendor;
+        unicodeFlatCodepointApp = native "unicode_flat_codepoint"
+          "NativeUnicodeFlatCodepointContract.main/0" bigintVendor;
+        bareUnicodeFlatCodepointApp = native "unicode_flat_codepoint"
+          "NativeUnicodeFlatCodepointContract.bare/0" bigintVendor;
+        unicodeImproperCodepointApp = native "unicode_improper_codepoint"
+          "NativeUnicodeImproperCodepointContract.main/0" bigintVendor;
+        unicodeGraphemeApp = native "unicode_grapheme"
+          "NativeUnicodeGraphemeContract.main/0" bigintVendor;
+        bareUnicodeGraphemeApp = native "unicode_grapheme"
+          "NativeUnicodeGraphemeContract.bare/0" bigintVendor;
+        unicodeCharlistGraphemeApp = native "unicode_charlist_grapheme"
+          "NativeUnicodeCharlistGraphemeContract.main/0" bigintVendor;
+        unicodeTitlecaseApp = native "unicode_titlecase"
+          "NativeUnicodeTitlecaseContract.main/0" bigintVendor;
+        bareUnicodeTitlecaseApp = native "unicode_titlecase"
+          "NativeUnicodeTitlecaseContract.bare/0" bigintVendor;
+        stringRegexIntegerApp = withOptions "native" "string_regex_integer"
+          "NativeStringRegexIntegerContract.main/0" { cargoVendor = bigintVendor; pcre2 = regexPcre2.out; };
+        stringCaseModesApp = native "string_case_modes"
+          "NativeStringCaseModesContract.main/0" bigintGraphemeVendor;
+        regexPatternInspectionApp = withOptions "native" "regex_pattern_inspection"
+          "NativeRegexPatternInspectionContract.main/0" { pcre2 = regexPcre2.out; };
+        stringWhitespaceApp = native "string_whitespace"
+          "NativeStringWhitespaceContract.main/0" bigintVendor;
+        stringCapitalizeApp = native "string_capitalize"
+          "NativeStringCapitalizeContract.main/0" bigintVendor;
+        bareStringCapitalizeApp = native "string_capitalize"
+          "NativeStringCapitalizeContract.bare/0" bigintVendor;
+        stringEdgesApp = native "string_edges"
+          "NativeStringEdgesContract.main/0" bigintVendor;
+        stringEdgesBare = native "string_edges"
+          "NativeStringEdgesContract.bare/0" bigintVendor;
+        stringPaddingApp = native "string_padding"
+          "NativeStringPaddingContract.main/0" bigintGraphemeVendor;
+        nestedCodepointApp = native "unicode_nested_codepoint"
+          "NativeNestedCodepointContract.main/0" bigintVendor;
+        nestedGraphemeApp = native "unicode_nested_grapheme"
+          "NativeNestedGraphemeContract.main/0" bigintVendor;
+        nestedGraphemeBare = native "unicode_nested_grapheme"
+          "NativeNestedGraphemeContract.bare/0" null;
+        erlangStringLengthApp = native "erlang_string_length"
+          "NativeErlangStringLengthContract.main/0" bigintVendor;
+        erlangStringLengthBare = native "erlang_string_length"
+          "NativeErlangStringLengthContract.bare/0" null;
+        improperGraphemeApp = native "unicode_improper_grapheme"
+          "NativeImproperGraphemeContract.main/0" bigintVendor;
+        bareImproperLength = native "unicode_improper_grapheme"
+          "NativeImproperGraphemeContract.bare_length/0" null;
+        bareImproperGrapheme = native "unicode_improper_grapheme"
+          "NativeImproperGraphemeContract.bare_grapheme/0" null;
+        bareImproperCodepoint = native "unicode_improper_grapheme"
+          "NativeImproperGraphemeContract.bare_codepoint/0" null;
+        stringCharacterTraitsApp = native "string_character_traits"
+          "NativeStringCharacterTraitsContract.main/0" bigintVendor;
+        stringBagDistanceApp = native "string_bag_distance"
+          "NativeStringBagDistanceContract.main/0" bigintGraphemeVendor;
+        unicodeRescueApp = native "unicode_rescue"
+          "NativeUnicodeRescueContract.main/0" bigintVendor;
+        bareUnicodeRescueApp = native "unicode_rescue"
+          "NativeUnicodeRescueContract.bare/0" null;
+        stringNormalizeOnly = native "string_unicode"
+          "NativeStringUnicodeContract.normalize_only/0" null;
+        stringRangeSliceApp = native "string_range_slice"
+          "NativeStringRangeSliceContract.main/0" bigintGraphemeVendor;
+        stringLegacySliceApp = native "string_range_slice"
+          "NativeStringRangeSliceContract.legacy/0" bigintGraphemeVendor;
+        stringSplitOptionsApp = native "string_split_options"
+          "NativeStringSplitOptionsContract.main/0" bigintGraphemeVendor;
+        stringSplitterApp = native "string_splitter"
+          "NativeStringSplitterContract.main/0" bigintGraphemeVendor;
+        stringSplitterSelected = native "string_splitter"
+          "NativeStringSplitterContract.selected_pattern/0" bigintGraphemeVendor;
+        unicodeImproperApp = native "unicode_improper"
+          "UnicodeImproperContract.main/0" bigintVendor;
+        unicodeStringBare = native "unicode_improper"
+          "UnicodeImproperContract.string_bare/0" null;
+        mapIteratorApp = withOptions "native" "map_iterator"
+          "NativeMapIteratorContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        mapLookupActor = withOptions "actor" "map_iterator"
+          "NativeMapIteratorContract.actor_required/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
+        posixTimeApp = native "posix_time"
+          "NativePosixTimeContract.main/0" bigintVendor;
+        barePosixTimeApp = native "posix_time"
+          "NativePosixTimeContract.bare/0" bigintVendor;
+        actorTimeNormalizationApp = withOptions "actor" "system_time_normalization"
+          "NativeSystemTimeNormalizationContract.actors/0" { actorVendor = actorBigintVendor; };
+        erlangTimeOffsetApp = native "time_offset"
+          "NativeTimeOffsetContract.main/0" bigintVendor;
+        erlangClockArgumentsApp = withOptions "native" "clock_arguments"
+          "NativeClockArgumentContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        calendarCompatibilityApp = native "calendar_compatibility"
+          "NativeCalendarCompatibilityContract.main/0" null;
+        missingCalendarRolloverApp = native "calendar_compatibility"
+          "NativeCalendarCompatibilityContract.missing_rollover/0" null;
+        actorExceptionMessageApp = withOptions "actor" "actor_exception_message_failure" "NativeActorExceptionMessageFailure.main/0"
+          { actorVendor = actorBigintVendor; };
+        actorUndefinedRescueApp = withOptions "actor" "actor_undefined_rescue"
+          "NativeActorUndefinedRescueContract.main/0" { actorVendor = actorBigintVendor; };
+        ioWriteApp = withOptions "native" "io_write"
+          "NativeIoWriteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        bareIoWriteApp = native "io_write"
+          "NativeIoWriteContract.bare/0" bigintVendor;
+        actorIoWriteApp = withOptions "actor" "process_io_output"
+          "NativeProcessIOOutputContract.main/0" { actorVendor = actorBigintVendor; };
+        binaryDeviceApp = native "binary_device"
+          "NativeBinaryDeviceContract.main/0" bigintVendor;
+        binaryDeviceBare = native "binary_device"
+          "NativeBinaryDeviceContract.bare/0" null;
+        processBinaryOutputApp = withOptions "actor" "process_binary_output"
+          "NativeProcessBinaryOutputContract.main/0" { actorVendor = actorBigintVendor; };
+        runtimeCodeApp = native "runtime_code"
+          "RuntimeCodeFixture.build_time/0" null;
+        binaryReplaceApp = withOptions "native" "binary_replace"
+          "BinaryReplaceContract.main/0" { pcre2 = regexPcre2.out; cargoVendor = bigintGraphemeVendor; };
+        binaryReplaceDeprecatedApp = native "binary_replace"
+          "BinaryReplaceContract.deprecated_option/0" bigintGraphemeVendor;
+        binaryAtomApp = native "binary_atoms"
+          "BinaryAtomContract.main/0" bigintVendor;
+        binaryAtomBare = native "binary_atoms"
+          "BinaryAtomContract.bare/0" null;
+        binaryAtomActor = withOptions "actor" "binary_atoms"
+          "BinaryAtomContract.actor/0" { actorVendor = actorBigintVendor; };
+        strictFloatApp = native "float_conversions"
+          "FloatConversionContract.main/0" bigintVendor;
+        strictFloatBare = native "float_conversions"
+          "FloatConversionContract.bare/0" null;
+        strictFloatListBare = native "float_conversions"
+          "FloatConversionContract.list_bare/0" null;
+        erlangBinaryToListApp = native "erlang_binary_to_list"
+          "NativeErlangBinaryToListContract.main/0" bigintVendor;
+        compiledBinaryPatternApp = native "compiled_binary_pattern"
+          "ErlangCompiledBinaryPatternContract.main/0" bigintVendor;
+        binaryStringApp = native "binary_string" "ErlangBinaryStringPrerequisite.native/0" bigintVendor;
+        rawFileApp = native "raw_file_handle"
+          "NativeRawFileHandleContract.main/0" null;
+        rawFileActor = withOptions "actor" "raw_file_handle"
+          "NativeRawFileHandleContract.actor/0" { inherit actorVendor; };
+        cookedFileActor = withOptions "actor" "cooked_file_device"
+          "NativeCookedFileProtocolOracle.main/0" { actorVendor = actorBigintVendor; };
+        dynamicFileModesApp = withOptions "actor" "dynamic_file_modes"
+          "NativeDynamicFileModes.main/0" { actorVendor = actorBigintVendor; };
+        rawFileAliasApp = withOptions "actor" "raw_file_alias"
+          "RawFileAliasControl.main/0" { actorVendor = actorBigintVendor; };
+        fileDescriptorNative = withOptions "native" "file_descriptor_inspection"
+          "FileDescriptorInspection.main/0" { };
+        fileDescriptorActor = withOptions "actor" "file_descriptor_inspection"
+          "FileDescriptorInspection.main/0" { actorVendor = actorBigintVendor; };
+        publicFileOpenApp = withOptions "actor" "public_file_open"
+          "PublicFileOpenContract.main/0" { actorVendor = actorBigintVendor; };
+        stringUtf8App = native "string_utf8"
+          "NativeStringUtf8Contract.main/0" bigintVendor;
+        stringUtf8CorpusApp = native "string_utf8_corpus"
+          "NativeStringUtf8Corpus.main/0" bigintVendor;
+        stringByteSliceApp = native "string_byte_slice"
+          "NativeStringByteSliceContract.main/0" bigintVendor;
+        stringByteSliceBare = native "string_byte_slice"
+          "NativeStringByteSliceContract.bare/0" null;
+        standardInputApp = native "standard_input"
+          "NativeStandardInputContract.main/0" bigintVendor;
+        malformedInputApp = native "standard_input"
+          "NativeStandardInputContract.malformed/0" bigintVendor;
+        inputBufferBoundaryApp = native "standard_input"
+          "NativeStandardInputContract.buffer_boundary/0" bigintVendor;
+        publicReadsApp = native "standard_input"
+          "NativeStandardInputContract.public_reads/0" bigintVendor;
+        actorInputApp = withOptions "actor" "standard_input"
+          "NativeStandardInputContract.actors/0" { actorVendor = actorBigintVendor; };
+        processIOInputApp = withOptions "actor" "process_io_input"
+          "NativeProcessIOInputContract.main/0" { actorVendor = actorBigintVendor; };
+        processIOReadEofApp = withOptions "actor" "process_io_read_eof"
+          "NativeProcessIOReadEofContract.main/0" { actorVendor = actorBigintVendor; };
+        ioOptionsApp = native "io_options"
+          "NativeIOOptionsContract.standard/0" bigintVendor;
+        actorIOOptionsApp = withOptions "actor" "io_options"
+          "NativeIOOptionsContract.actors/0" { actorVendor = actorBigintVendor; };
+        processBinaryInputApp = withOptions "actor" "process_binary_input"
+          "NativeProcessBinaryInputContract.main/0" { actorVendor = actorBigintVendor; };
+        dynamicStructApp = native "dynamic_struct"
+          "NativeDynamicStructContract.main/0" null;
+        dateTimeConstructionApp = native "datetime_from_naive"
+          "NativeDateTimeConstructionContract.main/0" bigintVendor;
+        dateTimeFromNaiveApp = native "datetime_from_naive"
+          "NativeDateTimeFromNaiveContract.main/0" bigintVendor;
+        nonISODateTimeApp = native "datetime_non_iso"
+          "NativeNonISODateTimeContract.main/0" bigintVendor;
+        calendarDurationInputsApp = withOptions "native" "calendar_duration_inputs"
+          "NativeCalendarDurationInputsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        calendarPublicShiftsApp = withOptions "native" "calendar_public_shifts"
+          "NativeCalendarPublicShiftsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        calendarDateRangeApp = native "calendar_date_range"
+          "NativeCalendarDateRangeContract.main/0" bigintVendor;
+        calendarDateRangeWarningApp = native "calendar_date_range"
+          "NativeCalendarDateRangeContract.descending_warning/0" bigintVendor;
       };
       inherit (independentPrerequisites)
+        dynamicStructApp dateTimeConstructionApp dateTimeFromNaiveApp
+        nonISODateTimeApp calendarDurationInputsApp calendarPublicShiftsApp
+        calendarDateRangeApp calendarDateRangeWarningApp
+        rawFileApp rawFileActor cookedFileActor
+        dynamicFileModesApp rawFileAliasApp fileDescriptorNative
+        fileDescriptorActor publicFileOpenApp stringUtf8App
+        stringUtf8CorpusApp stringByteSliceApp stringByteSliceBare
+        standardInputApp malformedInputApp inputBufferBoundaryApp
+        publicReadsApp actorInputApp processIOInputApp
+        processIOReadEofApp ioOptionsApp actorIOOptionsApp
+        processBinaryInputApp
+        mapIteratorApp mapLookupActor posixTimeApp
+        barePosixTimeApp actorTimeNormalizationApp erlangTimeOffsetApp
+        erlangClockArgumentsApp calendarCompatibilityApp missingCalendarRolloverApp
+        actorExceptionMessageApp actorUndefinedRescueApp ioWriteApp
+        bareIoWriteApp actorIoWriteApp binaryDeviceApp
+        binaryDeviceBare processBinaryOutputApp runtimeCodeApp
+        binaryReplaceApp binaryReplaceDeprecatedApp binaryAtomApp
+        binaryAtomBare binaryAtomActor strictFloatApp
+        strictFloatBare strictFloatListBare erlangBinaryToListApp
+        compiledBinaryPatternApp binaryStringApp
+        unicodeNormalizationApp stringUnicodeApp malformedGraphemeApp
+        bareMalformedGraphemeApp jaroSimilarityApp bareJaroSimilarityApp
+        unicodeCodepointApp bareUnicodeCodepointApp unicodeFlatCodepointApp
+        bareUnicodeFlatCodepointApp unicodeImproperCodepointApp unicodeGraphemeApp
+        bareUnicodeGraphemeApp unicodeCharlistGraphemeApp unicodeTitlecaseApp
+        bareUnicodeTitlecaseApp stringRegexIntegerApp stringCaseModesApp
+        regexPatternInspectionApp stringWhitespaceApp stringCapitalizeApp
+        bareStringCapitalizeApp stringEdgesApp stringEdgesBare
+        stringPaddingApp nestedCodepointApp nestedGraphemeApp
+        nestedGraphemeBare erlangStringLengthApp erlangStringLengthBare
+        improperGraphemeApp bareImproperLength bareImproperGrapheme
+        bareImproperCodepoint stringCharacterTraitsApp stringBagDistanceApp
+        unicodeRescueApp bareUnicodeRescueApp stringNormalizeOnly
+        stringRangeSliceApp stringLegacySliceApp stringSplitOptionsApp
+        stringSplitterApp stringSplitterSelected unicodeImproperApp
+        unicodeStringBare
+        filenameApp filenameJoinOnlyApp fileErrorsApp
+        cwdErrorApp listDirectoryApp filesystemMutationApp
+        bareFileMutationApp fileLinksApp bareCreateLinkApp
+        changeDirectoryApp pathWildcardApp actorPathWildcardApp
+        barePathWildcardApp nulPathWildcardApp fileTypeApp
+        copyFileApp bareCopyFileApp renameFileApp
+        bareRenameFileApp safeRelativePathApp actorSafeRelativePathApp
+        bareSafeRelativePathApp bareFileInfoApp systemHomeApp
+        requiredHomeApp readFileApp writeFileApp
+        bareWriteFileApp osEnvironmentApp workingDirectoryApp
+        workingDirectoryOnlyApp findExecutableApp pathAbsnameApp
+        barePathAbsnameApp pathLexicalApp pathLexicalHomeApp
+        barePathExpandApp pathMissingCwdApp pathChardataApp
+        barePathChardataApp pathArgumentApp barePathArgumentApp
+        fileInfoApp localCalendarApp calendarStrftimeApp
+        processIOStreamApp
         calendarUnixApp systemTimeNormalizationApp calendarConfigurationApp
         configuredDateTimeApp calendarISODaysApp dateTimeUnixApp
         dateTimeShiftZoneApp dateGregorianOperationsApp calendarISOTextApp
@@ -788,6 +1153,9 @@
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
           ] ++ builtins.attrValues stdlibNativeApplications
             ++ builtins.attrValues independentPrerequisites
+            ++ builtins.attrValues ioStreamApps
+            ++ builtins.attrValues binaryInputApps ++ stringUtf8Bare
+            ++ [ fileStreamEvidence.app fileStreamCountEvidence.app ]
             ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
             ++ pkgs.lib.concatMap (family: builtins.attrValues family.programs) independentFamilies)}
         bash ${./nix/derivation-closure.sh} roots > inputs
@@ -814,23 +1182,8 @@
           printf '%s\n' ${parserSyntax} > "$out/parser-syntax"
         '';
       });
-      unicodeNormalizationApp = applicationFor ./tests/stdlib/prerequisites "unicode_binary"
-        "ErlangUnicodeNormalizationContract.main/0" bigintVendor;
       stringNormalizationConformanceApp = applicationFor ./tests/stdlib/unicode_normalization
         "string_conformance" "NativeStringNormalizationConformance.main/0" bigintGraphemeVendor;
-      stringUnicodeApp = applicationWith ./tests/stdlib/prerequisites "string_unicode"
-        "NativeStringUnicodeContract.main/0" {
-          cargoVendor = bigintGraphemeVendor;
-          pcre2 = regexPcre2.out;
-        };
-      filenameApp = applicationFor ./tests/stdlib/prerequisites "filename"
-        "NativeFilenameContract.main/0" bigintVendor;
-      filenameJoinOnlyApp = applicationFor ./tests/stdlib/prerequisites "filename"
-        "NativeFilenameContract.join_only/0" bigintVendor;
-      fileErrorsApp = applicationFor ./tests/stdlib/prerequisites "file_errors"
-        "NativeFileErrorsContract.main/0" bigintVendor;
-      cwdErrorApp = applicationFor ./tests/stdlib/prerequisites "file_errors"
-        "NativeFileErrorsContract.cwd_error/0" bigintVendor;
       fileErrorsEvidence = pkgs.runCommand "exnative-file-errors-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -872,8 +1225,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      listDirectoryApp = applicationFor ./tests/stdlib/prerequisites "list_directory"
-        "NativeListDirectoryContract.main/0" bigintVendor;
       listDirectoryEvidence = pkgs.runCommand "exnative-list-directory-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -900,10 +1251,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      filesystemMutationApp = applicationFor ./tests/stdlib/prerequisites "filesystem_mutation"
-        "NativeFilesystemMutationContract.main/0" bigintVendor;
-      bareFileMutationApp = applicationFor ./tests/stdlib/prerequisites "filesystem_mutation"
-        "NativeFilesystemMutationContract.bare/0" bigintVendor;
       filesystemMutationEvidence = pkgs.runCommand "exnative-filesystem-mutation-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -942,10 +1289,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      fileLinksApp = applicationFor ./tests/stdlib/prerequisites "file_links"
-        "NativeFileLinksContract.main/0" bigintVendor;
-      bareCreateLinkApp = applicationFor ./tests/stdlib/prerequisites "file_links"
-        "NativeFileLinksContract.bare/0" bigintVendor;
       fileLinksEvidence = pkgs.runCommand "exnative-file-links-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -985,8 +1328,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      changeDirectoryApp = applicationFor ./tests/stdlib/prerequisites "change_directory"
-        "NativeChangeDirectoryContract.main/0" bigintVendor;
       changeDirectoryEvidence = pkgs.runCommand "exnative-change-directory-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1013,14 +1354,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      pathWildcardApp = applicationFor ./tests/stdlib/prerequisites "path_wildcard"
-        "NativePathWildcardContract.main/0" bigintVendor;
-      actorPathWildcardApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "path_wildcard"
-        "NativePathWildcardContract.main/0" { actorVendor = actorBigintVendor; };
-      barePathWildcardApp = applicationFor ./tests/stdlib/prerequisites "path_wildcard"
-        "NativePathWildcardContract.bare/0" bigintVendor;
-      nulPathWildcardApp = applicationFor ./tests/stdlib/prerequisites "path_wildcard"
-        "NativePathWildcardContract.nul/0" bigintVendor;
       pathWildcardEvidence = pkgs.runCommand "exnative-path-wildcard-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1068,8 +1401,6 @@
         mkdir "$out/actor"
         cp ${actorPathWildcardApp.src}/reachability.json "$out/actor/reachability.json"
       '';
-      fileTypeApp = applicationFor ./tests/stdlib/prerequisites "file_type"
-        "NativeFileTypeContract.main/0" bigintVendor;
       fileTypeEvidence = pkgs.runCommand "exnative-file-type-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1101,10 +1432,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      copyFileApp = applicationFor ./tests/stdlib/prerequisites "copy_file"
-        "NativeCopyFileContract.main/0" bigintVendor;
-      bareCopyFileApp = applicationFor ./tests/stdlib/prerequisites "copy_file"
-        "NativeCopyFileContract.bare/0" bigintVendor;
       copyFileEvidence = pkgs.runCommand "exnative-copy-file-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1138,10 +1465,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      renameFileApp = applicationFor ./tests/stdlib/prerequisites "rename_file"
-        "NativeRenameFileContract.main/0" bigintVendor;
-      bareRenameFileApp = applicationFor ./tests/stdlib/prerequisites "rename_file"
-        "NativeRenameFileContract.bare/0" bigintVendor;
       renameFileEvidence = pkgs.runCommand "exnative-rename-file-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1178,10 +1501,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      malformedGraphemeApp = applicationFor ./tests/stdlib/prerequisites "malformed_grapheme"
-        "NativeMalformedGraphemeContract.main/0" bigintGraphemeVendor;
-      bareMalformedGraphemeApp = applicationFor ./tests/stdlib/prerequisites "malformed_grapheme"
-        "NativeMalformedGraphemeContract.bare/0" bigintGraphemeVendor;
       malformedGraphemeEvidence = pkgs.runCommand "exnative-malformed-grapheme-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1211,10 +1530,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      jaroSimilarityApp = applicationWith ./tests/stdlib/prerequisites "jaro_similarity"
-        "NativeJaroSimilarityContract.main/0" { cargoVendor = bigintGraphemeVendor; ryu = floatShort; };
-      bareJaroSimilarityApp = applicationFor ./tests/stdlib/prerequisites "jaro_similarity"
-        "NativeJaroSimilarityContract.bare/0" bigintGraphemeVendor;
       jaroSimilarityEvidence = pkgs.runCommand "exnative-jaro-similarity-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1257,10 +1572,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      unicodeCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_codepoint"
-        "NativeUnicodeCodepointContract.main/0" bigintVendor;
-      bareUnicodeCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_codepoint"
-        "NativeUnicodeCodepointContract.bare/0" bigintVendor;
       unicodeCodepointEvidence = pkgs.runCommand "exnative-unicode-codepoint-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1284,12 +1595,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      unicodeFlatCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_flat_codepoint"
-        "NativeUnicodeFlatCodepointContract.main/0" bigintVendor;
-      bareUnicodeFlatCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_flat_codepoint"
-        "NativeUnicodeFlatCodepointContract.bare/0" bigintVendor;
-      unicodeImproperCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_improper_codepoint"
-        "NativeUnicodeImproperCodepointContract.main/0" bigintVendor;
       unicodeFlatCodepointEvidence = pkgs.runCommand "exnative-unicode-flat-codepoint-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1329,12 +1634,6 @@
         mkdir "$out/improper"
         cp ${unicodeImproperCodepointApp.src}/reachability.json "$out/improper/reachability.json"
       '';
-      unicodeGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_grapheme"
-        "NativeUnicodeGraphemeContract.main/0" bigintVendor;
-      bareUnicodeGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_grapheme"
-        "NativeUnicodeGraphemeContract.bare/0" bigintVendor;
-      unicodeCharlistGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_charlist_grapheme"
-        "NativeUnicodeCharlistGraphemeContract.main/0" bigintVendor;
       unicodeGraphemeEvidence = pkgs.runCommand "exnative-unicode-grapheme-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1379,12 +1678,6 @@
         mkdir "$out/charlist"
         cp "$charlist_report" "$out/charlist/reachability.json"
       '';
-      safeRelativePathApp = applicationFor ./tests/stdlib/prerequisites "safe_relative_path"
-        "NativeSafeRelativePathContract.main/0" bigintVendor;
-      actorSafeRelativePathApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "safe_relative_path"
-        "NativeSafeRelativePathContract.main/0" { actorVendor = actorBigintVendor; };
-      bareSafeRelativePathApp = applicationFor ./tests/stdlib/prerequisites "safe_relative_path"
-        "NativeSafeRelativePathContract.bare/0" null;
       safeRelativePathEvidence = pkgs.runCommand "exnative-safe-relative-path-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1519,10 +1812,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      unicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
-        "NativeUnicodeTitlecaseContract.main/0" bigintVendor;
-      bareUnicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
-        "NativeUnicodeTitlecaseContract.bare/0" bigintVendor;
       unicodeTitlecaseEvidence = pkgs.runCommand "exnative-unicode-titlecase-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1549,8 +1838,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringRegexIntegerApp = applicationWith ./tests/stdlib/prerequisites "string_regex_integer"
-        "NativeStringRegexIntegerContract.main/0" { cargoVendor = bigintVendor; pcre2 = regexPcre2.out; };
       stringRegexIntegerEvidence = pkgs.runCommand "exnative-string-regex-integer-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1572,14 +1859,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringCaseModesApp = applicationFor ./tests/stdlib/prerequisites "string_case_modes"
-        "NativeStringCaseModesContract.main/0" bigintGraphemeVendor;
-      regexPatternInspectionApp = applicationWith ./tests/stdlib/prerequisites "regex_pattern_inspection"
-        "NativeRegexPatternInspectionContract.main/0" { pcre2 = regexPcre2.out; };
-      mapIteratorApp = applicationWith ./tests/stdlib/prerequisites "map_iterator"
-        "NativeMapIteratorContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-      mapLookupActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "map_iterator"
-        "NativeMapIteratorContract.actor_required/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
       pureActorExceptionEvidence = pkgs.runCommand "exnative-pure-actor-exception-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1621,10 +1900,6 @@
             has("Function.info/2") and has("erlang.make_fun/3") and has("Function.capture/3"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      posixTimeApp = applicationFor ./tests/stdlib/prerequisites "posix_time"
-        "NativePosixTimeContract.main/0" bigintVendor;
-      barePosixTimeApp = applicationFor ./tests/stdlib/prerequisites "posix_time"
-        "NativePosixTimeContract.bare/0" bigintVendor;
       posixTimeEvidence = pkgs.runCommand "exnative-posix-time-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1673,8 +1948,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      localCalendarApp = applicationWith ./tests/stdlib/prerequisites "local_calendar"
-        "NativeLocalCalendarContract.main/0" { cargoVendor = bigintVendor; inherit libcVendor; };
       localCalendarEvidence = pkgs.runCommand "exnative-local-calendar-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1722,8 +1995,6 @@
             "$out/$target.stderr"
         done
       '';
-      dateTimeConstructionApp = applicationFor ./tests/stdlib/prerequisites "datetime_from_naive"
-        "NativeDateTimeConstructionContract.main/0" bigintVendor;
       dateTimeConstructionEvidence = pkgs.runCommand "exnative-datetime-construction-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1750,8 +2021,6 @@
           (.adapters | has("exnative_bif.calendar_wall_period/3"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeFromNaiveApp = applicationFor ./tests/stdlib/prerequisites "datetime_from_naive"
-        "NativeDateTimeFromNaiveContract.main/0" bigintVendor;
       dateTimeFromNaiveEvidence = pkgs.runCommand "exnative-datetime-from-naive-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1774,8 +2043,6 @@
             has("erlang.universaltime_to_posixtime/1") and has("erlang.convert_time_unit/3"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      actorTimeNormalizationApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "system_time_normalization"
-        "NativeSystemTimeNormalizationContract.actors/0" { actorVendor = actorBigintVendor; };
       systemTimeNormalizationEvidence = pkgs.runCommand "exnative-system-time-normalization-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1820,8 +2087,6 @@
           (.adapters | has("System.convert_time_unit/3") and has("exnative_bif.deprecated_time_unit/2"))' "$actor_report"
         cp "$actor_report" "$out/actor-reachability.json"
       '';
-      erlangTimeOffsetApp = applicationFor ./tests/stdlib/prerequisites "time_offset"
-        "NativeTimeOffsetContract.main/0" bigintVendor;
       erlangTimeOffsetEvidence = pkgs.runCommand "exnative-erlang-time-offset-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq rust ];
         EXN_VM_CLOCK_SOURCE = ./crates/exnative-cli/src/runtime/vm_clock.rs;
@@ -1855,8 +2120,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      erlangClockArgumentsApp = applicationWith ./tests/stdlib/prerequisites "clock_arguments"
-        "NativeClockArgumentContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
       erlangClockArgumentsEvidence = pkgs.runCommand "exnative-erlang-clock-arguments-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1955,10 +2218,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarCompatibilityApp = applicationFor ./tests/stdlib/prerequisites "calendar_compatibility"
-        "NativeCalendarCompatibilityContract.main/0" null;
-      missingCalendarRolloverApp = applicationFor ./tests/stdlib/prerequisites "calendar_compatibility"
-        "NativeCalendarCompatibilityContract.missing_rollover/0" null;
       calendarCompatibilityEvidence = pkgs.runCommand "exnative-calendar-compatibility-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2003,8 +2262,6 @@
           (.adapters | has("exnative_bif.calendar_day_rollover/1"))' "$missing_report"
         cp "$missing_report" "$out/missing-reachability.json"
       '';
-      nonISODateTimeApp = applicationFor ./tests/stdlib/prerequisites "datetime_non_iso"
-        "NativeNonISODateTimeContract.main/0" bigintVendor;
       nonISODateTimeEvidence = pkgs.runCommand "exnative-datetime-non-iso-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2371,12 +2628,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarDurationInputsApp = applicationWith ./tests/stdlib/prerequisites "calendar_duration_inputs"
-        "NativeCalendarDurationInputsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-      calendarPublicShiftsApp = applicationWith ./tests/stdlib/prerequisites "calendar_public_shifts"
-        "NativeCalendarPublicShiftsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-      calendarStrftimeApp = applicationFor ./tests/stdlib/prerequisites "calendar_strftime"
-        "NativeCalendarStrftimeContract.main/0" bigintGraphemeVendor;
       calendarStrftimeEvidence = pkgs.runCommand "exnative-calendar-strftime-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2409,10 +2660,6 @@
         }
         cp "$report" "$out/reachability.json"
       '';
-      rawFileApp = applicationFor ./tests/stdlib/prerequisites "raw_file_handle"
-        "NativeRawFileHandleContract.main/0" null;
-      rawFileActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "raw_file_handle"
-        "NativeRawFileHandleContract.actor/0" { inherit actorVendor; };
       rawFileEvidence = pkgs.runCommand "exnative-raw-file-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2451,10 +2698,6 @@
           ' "$report"
         done
       '';
-      cookedFileActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "cooked_file_device"
-        "NativeCookedFileProtocolOracle.main/0" { actorVendor = actorBigintVendor; };
-      dynamicFileModesApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "dynamic_file_modes"
-        "NativeDynamicFileModes.main/0" { actorVendor = actorBigintVendor; };
       dynamicFileModesEvidence = pkgs.runCommand "exnative-dynamic-file-modes-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2485,9 +2728,6 @@
             has("file.read/2") and has("file.read_line/1") and has("file.write/2"))
         ' "$out/reachability.json"
       '';
-      actorExceptionMessageApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites
-        "actor_exception_message_failure" "NativeActorExceptionMessageFailure.main/0"
-        { actorVendor = actorBigintVendor; };
       actorExceptionMessageEvidence = pkgs.runCommand "exnative-actor-exception-message-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2539,8 +2779,6 @@
             has("file.open/2") and has("file.close/1") and has("file.position/2") and has("file.pread/3"))
         ' "$out/reachability.json"
       '';
-      rawFileAliasApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "raw_file_alias"
-        "RawFileAliasControl.main/0" { actorVendor = actorBigintVendor; };
       rawFileAliasEvidence = pkgs.runCommand "exnative-raw-file-alias-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         ERL_FLAGS = "+S 2:2 -no_dot_erlang";
@@ -2565,10 +2803,6 @@
           (.adapters | has("file.open/2") and has("file.close/1"))
         ' "$out/reachability.json"
       '';
-      fileDescriptorNative = applicationTargetWith "native" ./tests/stdlib/prerequisites "file_descriptor_inspection"
-        "FileDescriptorInspection.main/0" { };
-      fileDescriptorActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "file_descriptor_inspection"
-        "FileDescriptorInspection.main/0" { actorVendor = actorBigintVendor; };
       fileDescriptorInspectionEvidence = pkgs.runCommand "exnative-file-descriptor-inspection-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         ERL_FLAGS = "+S 2:2 -no_dot_erlang";
@@ -2604,8 +2838,6 @@
         jq -e -s 'all(.[]; .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [])' \
           "$out/native.reachability.json" "$out/actor.reachability.json"
       '';
-      publicFileOpenApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "public_file_open"
-        "PublicFileOpenContract.main/0" { actorVendor = actorBigintVendor; };
       publicFileOpenEvidence = pkgs.runCommand "exnative-public-file-open-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2644,9 +2876,10 @@
       fileStreamEvidenceFor = name: fixture: entry: expectedFunctions:
       let
         app = applicationTargetWith "actor" ./tests/stdlib/prerequisites fixture
-          entry { actorVendor = actorBigintVendor; };
+          entry { actorVendor = actorBigintVendor; independent = true; };
         reference = ./tests/stdlib/prerequisites + "/${fixture}.ex";
       in pkgs.runCommand "exnative-${name}-evidence" {
+        passthru = { inherit app; };
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
         ERL_CRASH_DUMP_SECONDS = 0;
@@ -2723,10 +2956,6 @@
         }
         cp "$report" "$out/reachability.json"
       '';
-      calendarDateRangeApp = applicationFor ./tests/stdlib/prerequisites "calendar_date_range"
-        "NativeCalendarDateRangeContract.main/0" bigintVendor;
-      calendarDateRangeWarningApp = applicationFor ./tests/stdlib/prerequisites "calendar_date_range"
-        "NativeCalendarDateRangeContract.descending_warning/0" bigintVendor;
       calendarDateRangeEvidence = pkgs.runCommand "exnative-calendar-date-range-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2890,8 +3119,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      actorUndefinedRescueApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "actor_undefined_rescue"
-        "NativeActorUndefinedRescueContract.main/0" { actorVendor = actorBigintVendor; };
       calendarDayBoundariesEvidence = pkgs.runCommand "exnative-calendar-day-boundaries-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3172,8 +3399,6 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dynamicStructApp = applicationFor ./tests/stdlib/prerequisites "dynamic_struct"
-        "NativeDynamicStructContract.main/0" null;
       dynamicStructEvidence = pkgs.runCommand "exnative-dynamic-struct-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3294,8 +3519,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringWhitespaceApp = applicationFor ./tests/stdlib/prerequisites "string_whitespace"
-        "NativeStringWhitespaceContract.main/0" bigintVendor;
       stringWhitespaceEvidence = pkgs.runCommand "exnative-string-whitespace-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3320,10 +3543,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringCapitalizeApp = applicationFor ./tests/stdlib/prerequisites "string_capitalize"
-        "NativeStringCapitalizeContract.main/0" bigintVendor;
-      bareStringCapitalizeApp = applicationFor ./tests/stdlib/prerequisites "string_capitalize"
-        "NativeStringCapitalizeContract.bare/0" bigintVendor;
       stringCapitalizeEvidence = pkgs.runCommand "exnative-string-capitalize-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3350,12 +3569,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringEdgesApp = applicationFor ./tests/stdlib/prerequisites "string_edges"
-        "NativeStringEdgesContract.main/0" bigintVendor;
-      stringEdgesBare = applicationFor ./tests/stdlib/prerequisites "string_edges"
-        "NativeStringEdgesContract.bare/0" bigintVendor;
-      stringPaddingApp = applicationFor ./tests/stdlib/prerequisites "string_padding"
-        "NativeStringPaddingContract.main/0" bigintGraphemeVendor;
       stringPaddingEvidence = pkgs.runCommand "exnative-string-padding-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3409,8 +3622,6 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.functions | has("String.replace_trailing/3"))' ${stringEdgesBare.src}/reachability.json
       '';
-      nestedCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_nested_codepoint"
-        "NativeNestedCodepointContract.main/0" bigintVendor;
       nestedCodepointEvidence = pkgs.runCommand "exnative-nested-codepoint-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3432,10 +3643,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      nestedGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_nested_grapheme"
-        "NativeNestedGraphemeContract.main/0" bigintVendor;
-      nestedGraphemeBare = applicationFor ./tests/stdlib/prerequisites "unicode_nested_grapheme"
-        "NativeNestedGraphemeContract.bare/0" null;
       nestedGraphemeEvidence = pkgs.runCommand "exnative-nested-grapheme-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3468,10 +3675,6 @@
           ${nestedGraphemeApp.src}/reachability.json
         cp ${nestedGraphemeApp.src}/reachability.json "$out/reachability.json"
       '';
-      erlangStringLengthApp = applicationFor ./tests/stdlib/prerequisites "erlang_string_length"
-        "NativeErlangStringLengthContract.main/0" bigintVendor;
-      erlangStringLengthBare = applicationFor ./tests/stdlib/prerequisites "erlang_string_length"
-        "NativeErlangStringLengthContract.bare/0" null;
       erlangStringLengthEvidence = pkgs.runCommand "exnative-erlang-string-length-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3502,14 +3705,6 @@
         done
         cp ${erlangStringLengthApp.src}/reachability.json "$out/reachability.json"
       '';
-      improperGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_improper_grapheme"
-        "NativeImproperGraphemeContract.main/0" bigintVendor;
-      bareImproperLength = applicationFor ./tests/stdlib/prerequisites "unicode_improper_grapheme"
-        "NativeImproperGraphemeContract.bare_length/0" null;
-      bareImproperGrapheme = applicationFor ./tests/stdlib/prerequisites "unicode_improper_grapheme"
-        "NativeImproperGraphemeContract.bare_grapheme/0" null;
-      bareImproperCodepoint = applicationFor ./tests/stdlib/prerequisites "unicode_improper_grapheme"
-        "NativeImproperGraphemeContract.bare_codepoint/0" null;
       improperGraphemeEvidence = pkgs.runCommand "exnative-improper-grapheme-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3549,10 +3744,6 @@
           has("string.next_codepoint/1"))' ${improperGraphemeApp.src}/reachability.json
         cp ${improperGraphemeApp.src}/reachability.json "$out/reachability.json"
       '';
-      stringCharacterTraitsApp = applicationFor ./tests/stdlib/prerequisites "string_character_traits"
-        "NativeStringCharacterTraitsContract.main/0" bigintVendor;
-      stringBagDistanceApp = applicationFor ./tests/stdlib/prerequisites "string_bag_distance"
-        "NativeStringBagDistanceContract.main/0" bigintGraphemeVendor;
       stringBagDistanceEvidence = pkgs.runCommand "exnative-string-bag-distance-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3595,18 +3786,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      ioWriteApp = applicationWith ./tests/stdlib/prerequisites "io_write"
-        "NativeIoWriteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
-      bareIoWriteApp = applicationFor ./tests/stdlib/prerequisites "io_write"
-        "NativeIoWriteContract.bare/0" bigintVendor;
-      actorIoWriteApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_output"
-        "NativeProcessIOOutputContract.main/0" { actorVendor = actorBigintVendor; };
-      binaryDeviceApp = applicationFor ./tests/stdlib/prerequisites "binary_device"
-        "NativeBinaryDeviceContract.main/0" bigintVendor;
-      binaryDeviceBare = applicationFor ./tests/stdlib/prerequisites "binary_device"
-        "NativeBinaryDeviceContract.bare/0" null;
-      processBinaryOutputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_binary_output"
-        "NativeProcessBinaryOutputContract.main/0" { actorVendor = actorBigintVendor; };
       processDictionarySnapshotEvidence = pkgs.runCommand "exnative-process-dictionary-snapshot-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3800,10 +3979,6 @@
         ' "$report"
         cp "$report" "$out/actor/reachability.json"
       '';
-      fileInfoApp = applicationFor ./tests/stdlib/prerequisites "file_info"
-        "NativeFileInfoContract.main/0" bigintVendor;
-      bareFileInfoApp = applicationFor ./tests/stdlib/prerequisites "file_info"
-        "NativeFileInfoContract.bare/0" bigintVendor;
       fileInfoEvidence = pkgs.runCommand "exnative-file-info-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3863,10 +4038,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      systemHomeApp = applicationFor ./tests/stdlib/prerequisites "system_home"
-        "NativeSystemHomeContract.main/0" bigintVendor;
-      requiredHomeApp = applicationFor ./tests/stdlib/prerequisites "system_home"
-        "NativeSystemHomeContract.required/0" bigintVendor;
       systemHomeEvidence = pkgs.runCommand "exnative-system-home-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
       } ''
@@ -3899,8 +4070,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      readFileApp = applicationFor ./tests/stdlib/prerequisites "read_file"
-        "NativeReadFileContract.main/0" bigintVendor;
       readFileEvidence = pkgs.runCommand "exnative-read-file-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3928,10 +4097,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      writeFileApp = applicationFor ./tests/stdlib/prerequisites "write_file"
-        "NativeWriteFileContract.main/0" bigintVendor;
-      bareWriteFileApp = applicationFor ./tests/stdlib/prerequisites "write_file"
-        "NativeWriteFileContract.bare/0" bigintVendor;
       writeFileEvidence = pkgs.runCommand "exnative-write-file-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -3961,8 +4126,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      osEnvironmentApp = applicationFor ./tests/stdlib/prerequisites "os_environment"
-        "NativeOsEnvironmentContract.main/0" bigintVendor;
       osEnvironmentEvidence = pkgs.runCommand "exnative-os-environment-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
       } ''
@@ -3995,10 +4158,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      workingDirectoryApp = applicationFor ./tests/stdlib/prerequisites "working_directory"
-        "NativeWorkingDirectoryContract.main/0" bigintVendor;
-      workingDirectoryOnlyApp = applicationFor ./tests/stdlib/prerequisites "working_directory"
-        "NativeWorkingDirectoryContract.cwd_only/0" bigintVendor;
       workingDirectoryEvidence = pkgs.runCommand "exnative-working-directory-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4042,8 +4201,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      findExecutableApp = applicationFor ./tests/stdlib/prerequisites "find_executable"
-        "NativeFindExecutableContract.main/0" bigintVendor;
       findExecutableEvidence = pkgs.runCommand "exnative-find-executable-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4119,10 +4276,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      pathAbsnameApp = applicationFor ./tests/stdlib/prerequisites "path_absname"
-        "NativePathAbsnameContract.main/0" bigintVendor;
-      barePathAbsnameApp = applicationFor ./tests/stdlib/prerequisites "path_absname_only"
-        "NativePathAbsnameOnly.main/0" null;
       pathAbsnameEvidence = pkgs.runCommand "exnative-path-absname-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4158,14 +4311,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      pathLexicalApp = applicationFor ./tests/stdlib/prerequisites "path_lexical"
-        "NativePathLexicalContract.main/0" bigintVendor;
-      pathLexicalHomeApp = applicationFor ./tests/stdlib/prerequisites "path_lexical"
-        "NativePathLexicalContract.home/0" bigintVendor;
-      barePathExpandApp = applicationFor ./tests/stdlib/prerequisites "path_expand_only"
-        "NativePathExpandOnly.main/0" bigintVendor;
-      pathMissingCwdApp = applicationFor ./tests/stdlib/prerequisites "path_missing_cwd"
-        "NativePathMissingCwd.main/0" bigintVendor;
       pathLexicalEvidence = pkgs.runCommand "exnative-path-lexical-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4231,10 +4376,6 @@
           jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' "$report"
         done
       '';
-      pathChardataApp = applicationFor ./tests/stdlib/prerequisites "path_chardata"
-        "NativePathChardataContract.main/0" bigintVendor;
-      barePathChardataApp = applicationFor ./tests/stdlib/prerequisites "path_chardata"
-        "NativePathChardataContract.bare/0" null;
       pathChardataEvidence = pkgs.runCommand "exnative-path-chardata-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4268,10 +4409,6 @@
         done
         cp ${pathChardataApp.src}/reachability.json "$out/reachability.json"
       '';
-      pathArgumentApp = applicationFor ./tests/stdlib/prerequisites "path_argument_reasons"
-        "NativePathArgumentReasons.main/0" bigintVendor;
-      barePathArgumentApp = applicationFor ./tests/stdlib/prerequisites "path_argument_reasons"
-        "NativePathArgumentReasons.bare/0" null;
       pathArgumentEvidence = pkgs.runCommand "exnative-path-argument-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4300,10 +4437,6 @@
         done
         cp ${pathArgumentApp.src}/reachability.json "$out/reachability.json"
       '';
-      unicodeRescueApp = applicationFor ./tests/stdlib/prerequisites "unicode_rescue"
-        "NativeUnicodeRescueContract.main/0" bigintVendor;
-      bareUnicodeRescueApp = applicationFor ./tests/stdlib/prerequisites "unicode_rescue"
-        "NativeUnicodeRescueContract.bare/0" null;
       unicodeRescueEvidence = pkgs.runCommand "exnative-unicode-rescue-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4398,8 +4531,6 @@
         ' ${unicodeConversionErrors.src}/reachability.json
         cp "$report" "$out/reachability.json"
       '';
-      stringNormalizeOnly = applicationFor ./tests/stdlib/prerequisites "string_unicode"
-        "NativeStringUnicodeContract.normalize_only/0" null;
       stringUnicodeEvidence = pkgs.runCommand "exnative-string-unicode-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4425,16 +4556,8 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringUtf8App = applicationFor ./tests/stdlib/prerequisites "string_utf8"
-        "NativeStringUtf8Contract.main/0" bigintVendor;
-      stringUtf8CorpusApp = applicationFor ./tests/stdlib/prerequisites "string_utf8_corpus"
-        "NativeStringUtf8Corpus.main/0" bigintVendor;
-      stringByteSliceApp = applicationFor ./tests/stdlib/prerequisites "string_byte_slice"
-        "NativeStringByteSliceContract.main/0" bigintVendor;
-      stringByteSliceBare = applicationFor ./tests/stdlib/prerequisites "string_byte_slice"
-        "NativeStringByteSliceContract.bare/0" null;
       stringUtf8Bare = builtins.map (entry:
-        applicationFor ./tests/stdlib/prerequisites "string_utf8" "NativeStringUtf8Contract.${entry}/0" null
+        applicationWith ./tests/stdlib/prerequisites "string_utf8" "NativeStringUtf8Contract.${entry}/0" { independent = true; }
       ) [ "bare_valid" "bare_repair" "bare_character" ];
       stringUtf8Evidence = pkgs.runCommand "exnative-string-utf8-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -4473,10 +4596,6 @@
         mkdir "$out/byte-slice"
         cp ${stringByteSliceApp.src}/reachability.json "$out/byte-slice/reachability.json"
       '';
-      stringRangeSliceApp = applicationFor ./tests/stdlib/prerequisites "string_range_slice"
-        "NativeStringRangeSliceContract.main/0" bigintGraphemeVendor;
-      stringLegacySliceApp = applicationFor ./tests/stdlib/prerequisites "string_range_slice"
-        "NativeStringRangeSliceContract.legacy/0" bigintGraphemeVendor;
       stringRangeSliceEvidence = pkgs.runCommand "exnative-string-range-slice-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4635,8 +4754,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      runtimeCodeApp = applicationFor ./tests/stdlib/prerequisites "runtime_code"
-        "RuntimeCodeFixture.build_time/0" null;
       runtimeCodeEvidence = pkgs.runCommand "exnative-runtime-code-evidence" {
         nativeBuildInputs = [ compiler pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4662,12 +4779,6 @@
           done
         done
       '';
-      stringSplitOptionsApp = applicationFor ./tests/stdlib/prerequisites "string_split_options"
-        "NativeStringSplitOptionsContract.main/0" bigintGraphemeVendor;
-      binaryReplaceApp = applicationWith ./tests/stdlib/prerequisites "binary_replace"
-        "BinaryReplaceContract.main/0" { pcre2 = regexPcre2.out; cargoVendor = bigintGraphemeVendor; };
-      binaryReplaceDeprecatedApp = applicationFor ./tests/stdlib/prerequisites "binary_replace"
-        "BinaryReplaceContract.deprecated_option/0" bigintGraphemeVendor;
       binaryReplaceEvidence = pkgs.runCommand "exnative-binary-replace-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4697,10 +4808,6 @@
             has("Regex.replace/3") and has("Regex.replace/4"))
         ' "$out/reachability.json"
       '';
-      stringSplitterApp = applicationFor ./tests/stdlib/prerequisites "string_splitter"
-        "NativeStringSplitterContract.main/0" bigintGraphemeVendor;
-      stringSplitterSelected = applicationFor ./tests/stdlib/prerequisites "string_splitter"
-        "NativeStringSplitterContract.selected_pattern/0" bigintGraphemeVendor;
       stringSplitterEvidence = pkgs.runCommand "exnative-string-splitter-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4893,12 +5000,6 @@
       '';
       tupleUpdateApp = applicationFor ./tests/stdlib/native "dynamic_setelement"
         "NativeTupleUpdateContract.main/0" bigintVendor;
-      binaryAtomApp = applicationFor ./tests/stdlib/prerequisites "binary_atoms"
-        "BinaryAtomContract.main/0" bigintVendor;
-      unicodeImproperApp = applicationFor ./tests/stdlib/prerequisites "unicode_improper"
-        "UnicodeImproperContract.main/0" bigintVendor;
-      unicodeStringBare = applicationFor ./tests/stdlib/prerequisites "unicode_improper"
-        "UnicodeImproperContract.string_bare/0" null;
       unicodeImproperEvidence = pkgs.runCommand "exnative-unicode-improper-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4921,10 +5022,6 @@
             has("List.to_string/1") and has("List.to_charlist/1") and
             has("String.to_charlist/1"))' "$out/reachability.json"
       '';
-      binaryAtomBare = applicationFor ./tests/stdlib/prerequisites "binary_atoms"
-        "BinaryAtomContract.bare/0" null;
-      binaryAtomActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "binary_atoms"
-        "BinaryAtomContract.actor/0" { actorVendor = actorBigintVendor; };
       binaryAtomEvidence = pkgs.runCommand "exnative-binary-atom-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4947,12 +5044,6 @@
           has("erlang.binary_to_existing_atom/1") and has("erlang.binary_to_existing_atom/2") and
           has("String.to_atom/1") and has("String.to_existing_atom/1")' "$out/reachability.json"
       '';
-      strictFloatApp = applicationFor ./tests/stdlib/prerequisites "float_conversions"
-        "FloatConversionContract.main/0" bigintVendor;
-      strictFloatBare = applicationFor ./tests/stdlib/prerequisites "float_conversions"
-        "FloatConversionContract.bare/0" null;
-      strictFloatListBare = applicationFor ./tests/stdlib/prerequisites "float_conversions"
-        "FloatConversionContract.list_bare/0" null;
       strictFloatEvidence = pkgs.runCommand "exnative-strict-float-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -5413,20 +5504,6 @@
         mkdir "$out/many"
         cp "$report" "$out/many/reachability.json"
       '';
-      standardInputApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
-        "NativeStandardInputContract.main/0" bigintVendor;
-      malformedInputApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
-        "NativeStandardInputContract.malformed/0" bigintVendor;
-      inputBufferBoundaryApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
-        "NativeStandardInputContract.buffer_boundary/0" bigintVendor;
-      publicReadsApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
-        "NativeStandardInputContract.public_reads/0" bigintVendor;
-      actorInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "standard_input"
-        "NativeStandardInputContract.actors/0" { actorVendor = actorBigintVendor; };
-      processIOInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_input"
-        "NativeProcessIOInputContract.main/0" { actorVendor = actorBigintVendor; };
-      processIOReadEofApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_read_eof"
-        "NativeProcessIOReadEofContract.main/0" { actorVendor = actorBigintVendor; };
       standardInputEvidence = pkgs.runCommand "exnative-standard-input-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -5548,11 +5625,9 @@
       '';
       ioStreamApps = builtins.listToAttrs (map (entry: {
         name = entry;
-        value = applicationFor ./tests/stdlib/prerequisites "io_stream"
-          "NativeIOStreamContract.${entry}/0" bigintVendor;
+        value = applicationWith ./tests/stdlib/prerequisites "io_stream"
+          "NativeIOStreamContract.${entry}/0" { cargoVendor = bigintVendor; independent = true; };
       }) [ "constructors" "text" "binary" "suspended" "collect" "error" ]);
-      processIOStreamApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_stream"
-        "NativeProcessIOStreamContract.main/0" { actorVendor = actorBigintVendor; };
       ioStreamEvidence = pkgs.runCommand "exnative-io-stream-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -5617,10 +5692,6 @@
         mkdir "$out/process"
         cp "$report" "$out/process/reachability.json"
       '';
-      ioOptionsApp = applicationFor ./tests/stdlib/prerequisites "io_options"
-        "NativeIOOptionsContract.standard/0" bigintVendor;
-      actorIOOptionsApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "io_options"
-        "NativeIOOptionsContract.actors/0" { actorVendor = actorBigintVendor; };
       ioOptionsEvidence = pkgs.runCommand "exnative-io-options-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -5663,11 +5734,9 @@
       '';
       binaryInputApps = builtins.listToAttrs (map (entry: {
         name = entry;
-        value = applicationFor ./tests/stdlib/prerequisites "binary_input"
-          "NativeBinaryInputContract.${entry}/0" bigintVendor;
+        value = applicationWith ./tests/stdlib/prerequisites "binary_input"
+          "NativeBinaryInputContract.${entry}/0" { cargoVendor = bigintVendor; independent = true; };
       }) [ "main" "untranslatable_chunk" "untranslatable_line" ]);
-      processBinaryInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_binary_input"
-        "NativeProcessBinaryInputContract.main/0" { actorVendor = actorBigintVendor; };
       binaryInputEvidence = pkgs.runCommand "exnative-binary-input-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -6267,10 +6336,6 @@
         '';
       };
       binaryBasicsApp = applicationFor ./tests/stdlib/native "binary_basics" "ErlangBinaryBasics.main/0" bigintVendor;
-      erlangBinaryToListApp = applicationFor ./tests/stdlib/prerequisites "erlang_binary_to_list"
-        "NativeErlangBinaryToListContract.main/0" bigintVendor;
-      compiledBinaryPatternApp = applicationFor ./tests/stdlib/prerequisites "compiled_binary_pattern"
-        "ErlangCompiledBinaryPatternContract.main/0" bigintVendor;
       compiledBinaryPatternEvidence = pkgs.runCommand "exnative-compiled-binary-pattern-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -6291,8 +6356,6 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      binaryStringApp = applicationFor ./tests/stdlib/prerequisites
-        "binary_string" "ErlangBinaryStringPrerequisite.native/0" bigintVendor;
       binaryStringEvidence = pkgs.runCommand "exnative-binary-string-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";

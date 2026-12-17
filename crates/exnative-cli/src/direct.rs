@@ -289,6 +289,14 @@ fn translate(
             };
             let span = location(meta, &origin);
             let clauses = list(clauses).ok_or("invalid clause list")?;
+            let constructor = if name == "__struct__" && arity == 1 {
+                structs::constructor(meta, clauses, &refs)?
+            } else {
+                None
+            };
+            let clauses = constructor
+                .as_ref()
+                .map_or(clauses, |(clause, _)| std::slice::from_ref(clause));
             flow.definition(module_atom, name, clauses);
             refs.parent = (name.into(), arity);
             refs.next_anonymous = 0;
@@ -300,6 +308,7 @@ fn translate(
             {
                 function.native_frame_file = Some(relative.clone());
             }
+            function.struct_constructor = constructor.map(|(_, layout)| layout);
             function.direct_float_frame = float_calls.frame(&function);
             function.specs = signatures
                 .remove(&(name.to_owned(), arity))

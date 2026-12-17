@@ -2,8 +2,8 @@
 //! A pattern tests its tag without evaluating or adding default fields.
 use super::{Lowering, expression, patterns::pattern, tuple};
 use crate::diagnostic::Span;
-use crate::wire::{Node, Pattern, PatternNode, StructInspection};
-use exnative_expander::meta::{atom, list, triple};
+use crate::wire::{Node, Pattern, PatternNode, StructConstructor, StructInspection};
+use exnative_expander::meta::{atom, get, list, triple};
 use exnative_expander::quoted::{inspect_atom, inspect_key};
 use exnative_syntax::term::Term;
 
@@ -52,27 +52,29 @@ pub(super) fn literal(
             expression(value, format!("{id}.{i}"), span, refs)?,
         ));
     }
-    let (declared, inspection) = if let Some(fields) = refs.declared.get(module) {
-        let keys: Vec<_> = fields.iter().map(|(name, _, _)| name.clone()).collect();
-        let labels = keys
-            .iter()
-            .map(|k| {
-                Ok((
-                    k.clone(),
-                    inspect_key(k).ok_or("unsupported field spelling")?,
-                ))
-            })
-            .collect::<Result<_, String>>()?;
-        let name = inspect_atom(module).ok_or("unsupported struct spelling")?;
-        (keys, Some(StructInspection { name, labels }))
+    let (declared, default_inspect) = if let Some(fields) = refs.declared.get(module) {
+        (
+            fields
+                .iter()
+                .map(|(name, _, _)| name.clone())
+                .collect::<Vec<_>>(),
+            true,
+        )
     } else {
         let known = exnative_expander::structs::fields(module)
             .ok_or_else(|| format!("{id}: missing field declaration for {module}"))?;
+        // Only Inspect.Any uses the declaration's labels. Preserve the
+        // specialized printers for dates, ranges, exceptions and so on.
+        let implementation = format!("Elixir.Inspect.{}", super::module_name(module));
+        let default_inspect = exnative_expander::kernel::exports(&implementation).is_none();
         (
             known.iter().map(|(key, _, _)| (*key).into()).collect(),
-            None,
+            default_inspect,
         )
     };
+    let inspection = default_inspect
+        .then(|| inspection(module, &declared))
+        .transpose()?;
     Ok(Node::Struct {
         module: module.into(),
         fields,
@@ -188,4 +190,92 @@ pub(super) fn defaults(module: &str, refs: &Lowering) -> Result<Option<[Term; 2]
         Term::atom(module),
         Term::call(Term::atom("%{}"), Term::list(vec![]), Term::list(entries)),
     ]))
+}
+fn inspection(module: &str, declared: &[String]) -> Result<StructInspection, String> {
+    let labels = declared
+        .iter()
+        .map(|k| {
+            Ok((
+                k.clone(),
+                inspect_key(k).ok_or("unsupported field spelling")?,
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    let name = inspect_atom(module).ok_or("unsupported struct spelling")?;
+    Ok(StructInspection { name, labels })
+}
+
+/// The generated constructor's initializer preserves @enforce_keys order.
+/// The declaration has only membership flags, in field order. Leave every
+/// handwritten __struct__/1 untouched.
+pub(super) fn constructor(
+    meta: &Term,
+    clauses: &[Term],
+    refs: &Lowering,
+) -> Result<Option<(Term, StructConstructor)>, String> {
+    if get(meta, "context").and_then(atom) != Some("Elixir.Kernel") {
+        return Ok(None);
+    }
+    let module = &refs.module;
+    let Some(fields) = refs.declared.get(module) else {
+        return Ok(None);
+    };
+    let invalid = "invalid generated struct constructor";
+    let [clause] = clauses else {
+        return Err(invalid.into());
+    };
+    let [location, params, guards, body] = tuple(clause) else {
+        return Err(invalid.into());
+    };
+    let Some([input]) = list(params) else {
+        return Err(invalid.into());
+    };
+    let reduce = if let Some((op, _, args)) = triple(body)
+        && atom(op) == Some("__block__")
+    {
+        let Some([binding, _]) = list(args) else {
+            return Err(invalid.into());
+        };
+        let (op, _, args) = triple(binding).ok_or(invalid)?;
+        let Some([_, reduce]) = list(args) else {
+            return Err(invalid.into());
+        };
+        if atom(op) != Some("=") {
+            return Err(invalid.into());
+        }
+        reduce
+    } else {
+        body
+    };
+    let (_, _, args) = triple(reduce).ok_or(invalid)?;
+    let Some([_, initial, _]) = list(args) else {
+        return Err(invalid.into());
+    };
+    let (defaults, required) = match tuple(initial) {
+        [map, keys] => (map, keys.clone()),
+        _ => (initial, Term::list(vec![])),
+    };
+    let declared: Vec<_> = fields.iter().map(|(name, ..)| name.clone()).collect();
+    let inspection = Some(inspection(module, &declared)?);
+    let empty = Term::list(vec![]);
+    let call = exnative_expander::rewrite::remote(
+        &empty,
+        Term::atom("Elixir.ExNative.Native.StructConstructor"),
+        "construct",
+        &empty,
+        vec![
+            input.clone(),
+            defaults.clone(),
+            Term::atom(module),
+            required,
+        ],
+    );
+    let clause = Term::tuple(vec![location.clone(), params.clone(), guards.clone(), call]);
+    Ok(Some((
+        clause,
+        StructConstructor {
+            fields: declared,
+            inspection,
+        },
+    )))
 }

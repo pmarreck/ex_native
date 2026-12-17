@@ -23,9 +23,17 @@ macro_rules! sources {
 sources! {
     BinaryDevice => "binary_device",
     Output => "standard_output",
+    BinaryInput => "standard_binary_input",
+    IoStream => "io_stream",
+    PublicFile => "file_open",
+    FileStream => "file_stream",
+    Cooked => "cooked_file",
+    RegexImport => "regex_import",
     Input => "standard_input",
     BadArity => "bad_arity_error",
     Calendar => "datetime",
+    FunctionClause => "function_clause_error",
+    Formatter => "logger_formatter",
     Date => "date",
     Time => "time",
     Naive => "naive_datetime",
@@ -45,6 +53,17 @@ sources! {
     ErlangBinary => "erlang_binary",
     StringUnicode => "string_unicode",
     SystemTime => "system_time",
+    SystemLookup => "system",
+    Path => "path",
+    Filename => "filename_absolute",
+    FileInfo => "file_info",
+    StringCase => "string_case",
+    StringEdges => "string_edges",
+    StringReplace => "string_replace",
+    StringSplitter => "string_splitter",
+    ErlangString => "erlang_string",
+    MapIterator => "erlang_map_iterator",
+    Struct => "kernel_struct",
     OptionArgv => "option_parser_argv",
     OptionErrors => "option_parser_errors",
     OptionSimilarity => "option_parser_similarity",
@@ -85,6 +104,79 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
 pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: usize) {
     use Helper::*;
     match (module, name) {
+        (
+            "Elixir.IO",
+            "binread" | "binwrite" | "gets" | "getn" | "get_password" | "read" | "stream"
+            | "binstream",
+        )
+        | ("io", "get_chars" | "get_line" | "getopts" | "setopts" | "get_password")
+        | ("file", "read" | "read_line" | "write") => {
+            refs.helpers
+                .extend([BinaryDevice, BinaryInput, Input, Output]);
+            if matches!(name, "stream" | "binstream") {
+                refs.helpers.insert(IoStream);
+            }
+            return;
+        }
+        ("Elixir.File", "open" | "open!" | "close" | "stream!") => {
+            refs.helpers.extend([
+                PublicFile,
+                Cooked,
+                FileError,
+                Chardata,
+                BinaryDevice,
+                Input,
+                Output,
+            ]);
+            if name == "stream!" {
+                refs.helpers.extend([FileStream, IoStream]);
+            }
+            return;
+        }
+        ("file", "open" | "close") | ("Elixir.ExNative.Native.CookedFile", _) => {
+            refs.helpers.insert(Cooked);
+            return;
+        }
+        ("Elixir.Regex", "import") => {
+            refs.helpers.insert(RegexImport);
+            return;
+        }
+        (
+            "Elixir.Path",
+            "absname" | "expand" | "relative_to" | "relative_to_cwd" | "wildcard" | "safe_relative",
+        )
+        | ("filelib", "wildcard" | "safe_relative_path") => {
+            refs.helpers
+                .extend([Path, Filename, FileError, File, Unicode]);
+            return;
+        }
+        ("filename", "absname") => {
+            refs.helpers.insert(Filename);
+            return;
+        }
+        ("maps", "iterator" | "next" | "foreach" | "filtermap" | "filter" | "fold" | "map") => {
+            refs.helpers.insert(MapIterator);
+            return;
+        }
+        ("string", "next_codepoint" | "next_grapheme" | "slice") => {
+            refs.helpers.insert(ErlangString);
+            return;
+        }
+        (
+            "Elixir.String",
+            "replace_leading" | "replace_trailing" | "pad_leading" | "pad_trailing",
+        ) => {
+            refs.helpers.insert(StringEdges);
+            return;
+        }
+        ("Elixir.Kernel", "struct!" | "struct") => {
+            refs.helpers.insert(Struct);
+            return;
+        }
+        ("Elixir.IO", "puts" | "write") if arity == 2 => {
+            refs.helpers.extend([BinaryDevice, Output]);
+            return;
+        }
         ("Elixir.ExNative.Native.FileWrite", _) => {
             refs.helpers.insert(FileWrite);
             return;
@@ -130,6 +222,14 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
         Adapter::StringUnicodeFunction(_) => StringUnicode,
         Adapter::SystemTime(_) => SystemTime,
         Adapter::CalendarUnixFunction(_) => Unix,
+        Adapter::FileInfoFunction(_) => {
+            refs.helpers.insert(FileError);
+            FileInfo
+        }
+        Adapter::SystemFindExecutable | Adapter::SystemEnvironmentList => SystemLookup,
+        Adapter::StringCase { .. } => StringCase,
+        Adapter::StringReplace { .. } => StringReplace,
+        Adapter::StringSplitter { .. } => StringSplitter,
         Adapter::EnumFromSource(_) | Adapter::ListSequence(ListOperation::Count) => Consumers,
         Adapter::ListSequence(ListOperation::Take) => Take,
         Adapter::ListSequence(ListOperation::Sort) => Ordering,
@@ -180,6 +280,8 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         name if name.starts_with("Elixir.ExNative.Native.") => name,
         "Elixir.ExNative.Std.Protocol.UndefinedError" => "Elixir.Protocol.UndefinedError",
         "Elixir.ExNative.Std.Calendar" => "Elixir.Calendar",
+        "Elixir.ExNative.Std.FunctionClauseError" => "Elixir.FunctionClauseError",
+        "Elixir.ExNative.Std.Logger.Formatter" => "Elixir.Logger.Formatter",
         "Elixir.ExNative.Std.Calendar.ISO" => "Elixir.Calendar.ISO",
         "Elixir.ExNative.Std.Calendar.UTCOnlyTimeZoneDatabase" => {
             "Elixir.Calendar.UTCOnlyTimeZoneDatabase"
@@ -195,6 +297,26 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.UnicodeConversionError" => "Elixir.UnicodeConversionError",
         "Elixir.ExNative.Std.Enum.OutOfBoundsError" => "Elixir.Enum.OutOfBoundsError",
         "Elixir.ExNative.Std.File.Error" => "Elixir.File.Error",
+        "Elixir.ExNative.Std.IO" => "Elixir.IO",
+        "Elixir.ExNative.Std.File" => "Elixir.File",
+        "Elixir.ExNative.Std.IO.StreamError" => "Elixir.IO.StreamError",
+        "Elixir.ExNative.Std.Enumerable.IO.Stream" => "Elixir.Enumerable.IO.Stream",
+        "Elixir.ExNative.Std.Collectable.IO.Stream" => "Elixir.Collectable.IO.Stream",
+        "Elixir.ExNative.Std.Enumerable.File.Stream" => "Elixir.Enumerable.File.Stream",
+        "Elixir.ExNative.Std.Collectable.File.Stream" => "Elixir.Collectable.File.Stream",
+        "Elixir.ExNative.Std.Erlang.Io" => "io",
+        "Elixir.ExNative.Std.Erlang.File" => "file",
+        "Elixir.ExNative.Std.Regex" => "Elixir.Regex",
+        "Elixir.ExNative.Std.File.CopyError" => "Elixir.File.CopyError",
+        "Elixir.ExNative.Std.File.LinkError" => "Elixir.File.LinkError",
+        "Elixir.ExNative.Std.File.RenameError" => "Elixir.File.RenameError",
+        "Elixir.ExNative.Std.Erlang.Filelib" => "filelib",
+        "Elixir.ExNative.Std.Erlang.Filename" => "filename",
+        "Elixir.ExNative.Std.Path" => "Elixir.Path",
+        "Elixir.ExNative.Std.String" => "Elixir.String",
+        "Elixir.ExNative.Std.Kernel" => "Elixir.Kernel",
+        "Elixir.ExNative.Std.Erlang.String" => "string",
+        "Elixir.ExNative.Std.Erlang.Maps" => "maps",
         _ => return None,
     })
 }
@@ -202,6 +324,9 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
 pub(super) fn provider(module: &str) -> Option<Helper> {
     use Helper::*;
     Some(match module {
+        "Elixir.ExNative.Native.StructConstructor" => Struct,
+        "Elixir.Logger.Formatter" => Formatter,
+        "Elixir.FunctionClauseError" => FunctionClause,
         "Elixir.Calendar"
         | "Elixir.DateTime"
         | "Elixir.Calendar.UTCOnlyTimeZoneDatabase"

@@ -2,6 +2,7 @@
 //! arguments back to the caller, preserving argument positions even when
 //! the same atom is passed to two parameters with different uses.
 use super::{References, number, tuple, variable};
+use crate::analysis::{Adapter, FunctionId};
 use crate::wire::Function;
 use exnative_expander::meta::{atom, get, is_true, list, triple};
 use exnative_syntax::term::Term;
@@ -88,9 +89,9 @@ fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
 #[derive(Default)]
 pub(super) struct Flow {
     receivers: BTreeSet<Parameter>,
-    // The backend also specializes a function name supplied to apply/3.
-    // That name is not itself a module.
-    operations: BTreeSet<Parameter>,
+    // The backend also specializes function names and map keys.
+    // Keep those positions out of the source module report.
+    specialized: BTreeSet<Parameter>,
     forwarded: BTreeMap<Parameter, BTreeSet<Parameter>>,
     arguments: Vec<(Parameter, usize, Position, String)>,
     file: usize,
@@ -179,13 +180,35 @@ impl Flow {
                         arity: args.len(),
                         index,
                     };
+                    // Helpers are compiled separately. Mark their dispatch
+                    // arguments here so the role reaches callers across
+                    // the compilation boundary. The backend also needs
+                    // constant keys for map specialized, without treating
+                    // those keys as module references.
+                    match (target, function, index) {
+                        ("Elixir.Kernel", "struct!", 0) => {
+                            self.receivers.insert(callee.clone());
+                        }
+                        ("exnative_bif", name, 0)
+                            if matches!(
+                                FunctionId::new(target, name, args.len()).adapter(),
+                                Some(Adapter::CalendarCallback(_))
+                            ) =>
+                        {
+                            self.receivers.insert(callee.clone());
+                        }
+                        ("maps", "remove" | "update", 0) | ("Elixir.Map", "replace!", 1) => {
+                            self.specialized.insert(callee.clone());
+                        }
+                        _ => {}
+                    }
                     if indirect {
                         match index {
                             0 => {
                                 self.receivers.insert(callee.clone());
                             }
                             1 => {
-                                self.operations.insert(callee.clone());
+                                self.specialized.insert(callee.clone());
                             }
                             _ => (),
                         }
@@ -224,7 +247,7 @@ impl Flow {
             reached
         };
         let receivers = propagate(self.receivers);
-        let operations = propagate(self.operations);
+        let specialized = propagate(self.specialized);
         for f in functions {
             if f.lifted {
                 continue;
@@ -239,7 +262,7 @@ impl Flow {
                     arity: f.arity,
                     index,
                 };
-                if receivers.contains(&key) || operations.contains(&key) {
+                if receivers.contains(&key) || specialized.contains(&key) {
                     f.module_params.push(index);
                 }
             }
@@ -250,4 +273,30 @@ impl Flow {
             }
         }
     }
+}
+
+#[test]
+fn constant_map_keys_do_not_create_receiver_roles() {
+    let compiled = super::lower(
+        "roles.ex",
+        r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(key, target, data), do: forward(target, key, data)
+          defp forward(target, key, data) do
+            {Kernel.struct!(target, []), :maps.remove(key, %{}), data}
+          end
+        end"#,
+        Some(Default::default()),
+    )
+    .unwrap();
+    let pass = compiled
+        .functions
+        .iter()
+        .find(|f| f.name == "pass")
+        .unwrap();
+    assert_eq!(pass.module_params, [0, 1]);
+    assert_eq!(
+        compiled.references[0].receivers,
+        BTreeSet::from([(2, 39, "Elixir.Example".into())])
+    );
 }
