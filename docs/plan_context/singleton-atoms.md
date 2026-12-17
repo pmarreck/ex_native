@@ -382,3 +382,23 @@ without waiting for a change to type identity. The independent compiler
 checks a source call against the expanded receiver at the same location.
 The acceptance criterion for C1 through C3 remains byte-identical generated
 Rust at each step. Later semantic changes require separate evidence.
+
+### Receiver arguments in the independent compiler
+
+An expanded call of `module.read(value)` identifies the parameter used as
+its receiver. The compiler records a reverse edge for each parameter
+passed to another function. Walking those edges back from receiver
+positions yields the argument positions the analyzer can specialize.
+Function names passed to `apply/3` are tracked separately.
+
+The `receiver_argument` field in `explain-reachability` joins this
+information to alias syntax by call position, function name, arity,
+argument index and resolved atom. The test in
+`tests/m0/independent-receivers.ex` passes `First` twice to one call.
+Only the first argument reaches the receiver, even though forwarding
+swaps the argument order. The other occurrence, the atom used for a
+name, and the quoted atom all retain their ordinary semantics.
+
+This is a statement about how a parameter is used in the expanded
+program. It does not prove that a branch executes or resolve a value
+read from application configuration. Those require additional analysis.

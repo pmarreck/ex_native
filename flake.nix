@@ -579,16 +579,17 @@
         # Follow the normal application builds too. Their differential
         # tests use Elixir separately and are deliberately outside roots.
         ${pkgs.lib.concatMapStringsSep "\n" (app:
-          "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") [
+          "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
             applications.defaults applications.sigil independentPid
-          ]}
+            independentProcesses independentTupleSize
+          ] ++ builtins.attrValues independentValues)}
         bash ${./nix/derivation-closure.sh} roots > inputs
         if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
-        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures} ${./tests/m2/values/equality.ex} ${./tests/m8/pid.ex} ${./tests/m1/sdk-macro.ex} ${./tests/m1/cross-target.ex} ${./tests/m9/tuple-size.ex} ${./tests/m2/values/structs.ex} ${./tests/m2/values/contracts.ex} ${./tests/m1/sdk-arm64-macro.ex}
+        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures} ${./tests/m2/values/equality.ex} ${./tests/m8/pid.ex} ${./tests/m1/sdk-macro.ex} ${./tests/m1/cross-target.ex} ${./tests/m9/tuple-size.ex} ${./tests/m2/values/structs.ex} ${./tests/m2/values/contracts.ex} ${./tests/m1/sdk-arm64-macro.ex} ${./tests/m2/values/maps.ex}
         touch "$out"
       '';
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
@@ -7280,27 +7281,31 @@
         touch "$out"
       '';
       valueFixtures = ./tests/m2/values;
-      valueApplications = {
-        collections = applicationFor valueFixtures "collections" "TypedCollections.main/0" null;
-        contracts = applicationFor valueFixtures "contracts" "ContractValues.main/0" null;
-        sign-contracts = applicationFor valueFixtures "contracts" "ContractValues.signed_main/0" bigintVendor;
-        unchecked-sign = applicationFor valueFixtures "contracts" "ContractValues.unchecked_sign/0" bigintVendor;
-        equality = applicationFor valueFixtures "equality" "StructuralEquality.main/0" null;
-        maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
-        map-update = applicationFor valueFixtures "maps" "TypedMaps.missing/0" null;
-        empty-map-update = applicationFor valueFixtures "maps" "TypedMaps.empty_update/0" null;
+      independentValue = fixture: entry: cargoVendor:
+        applicationWith valueFixtures fixture entry { inherit cargoVendor; independent = true; };
+      independentValues = {
+        collections = independentValue "collections" "TypedCollections.main/0" null;
+        contracts = independentValue "contracts" "ContractValues.main/0" null;
+        sign-contracts = independentValue "contracts" "ContractValues.signed_main/0" bigintVendor;
+        unchecked-sign = independentValue "contracts" "ContractValues.unchecked_sign/0" bigintVendor;
+        equality = independentValue "equality" "StructuralEquality.main/0" null;
+        maps = independentValue "maps" "TypedMaps.main/0" null;
+        map-update = independentValue "maps" "TypedMaps.missing/0" null;
+        empty-map-update = independentValue "maps" "TypedMaps.empty_update/0" null;
+        map-sizes = independentValue "map-sizes" "NativeMapSizes.main/0" bigintVendor;
+        sequence = independentValue "sequence" "NativeListSequence.main/0" bigintVendor;
+        structs = independentValue "structs" "NativeStructs.main/0" null;
+      };
+      valueApplications = independentValues // {
         map-aliasing = applicationFor valueFixtures "map-aliasing" "NativeMapAliasing.main/0" bigintVendor;
         map-determinism-small = applicationFor valueFixtures "map-determinism" "NativeMapDeterminism.small/0" bigintVendor;
         map-determinism-large = applicationFor valueFixtures "map-determinism" "NativeMapDeterminism.large/0" bigintVendor;
         map-determinism-control = applicationFor valueFixtures "map-determinism" "NativeMapDeterminism.control/0" bigintVendor;
-        map-sizes = applicationFor valueFixtures "map-sizes" "NativeMapSizes.main/0" bigintVendor;
         list-ops = applicationFor valueFixtures "list-ops" "NativeListOps.main/0" bigintVendor;
         deep-maps = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.main/0" bigintVendor;
         deep-maps-inner = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.missing_inner/0" bigintVendor;
         deep-maps-update = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.missing_update/0" bigintVendor;
         deep-maps-fetch = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.missing_fetch/0" bigintVendor;
-        sequence = applicationFor valueFixtures "sequence" "NativeListSequence.main/0" bigintVendor;
-        structs = applicationFor valueFixtures "structs" "NativeStructs.main/0" null;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
@@ -7834,6 +7839,15 @@
         inherit actorVendor;
         cargoVendor = bigintVendor;
       };
+      independentProcesses = applicationTargetWith "actor" ./tests/m8 "processes" "NativeActorProcesses.main/0" {
+        independent = true;
+        inherit actorVendor;
+        cargoVendor = bigintVendor;
+      };
+      independentTupleSize = applicationTargetWith "actor" ./tests/m9 "tuple-size" "NativeActorTupleSize.main/0" {
+        independent = true;
+        inherit actorVendor;
+      };
       m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
@@ -7848,10 +7862,7 @@
             cargoVendor = bigintVendor;
           };
           pid = independentPid;
-          processes = applicationTargetWith "actor" ./tests/m8 "processes" "NativeActorProcesses.main/0" {
-            inherit actorVendor;
-            cargoVendor = bigintVendor;
-          };
+          processes = independentProcesses;
           selective = applicationTargetWith "actor" ./tests/m8 "selective" "NativeSelective.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
@@ -7994,9 +8005,7 @@
           monitor-list-length = applicationTargetWith "actor" ./tests/m9 "list-length" "NativeActorListLength.main/0" {
             inherit actorVendor;
           };
-          monitor-tuple-size = applicationTargetWith "actor" ./tests/m9 "tuple-size" "NativeActorTupleSize.main/0" {
-            inherit actorVendor;
-          };
+          monitor-tuple-size = independentTupleSize;
           monitor-tuple-element = applicationTargetWith "actor" ./tests/m9 "tuple-element" "NativeActorTupleElement.main/0" {
             inherit actorVendor;
           };

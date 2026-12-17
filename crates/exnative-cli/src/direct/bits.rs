@@ -235,3 +235,14 @@ pub(super) fn matches(
     }
     Ok(segments)
 }
+
+/// A map key is matched as one value, including the number of significant
+/// bits in its last byte. Leave variable segments to normal pattern handling.
+pub(super) fn key(terms: &[Term]) -> Option<Node> {
+    let mut bits = Bits::default();
+    for term in terms {
+        let (value, spec) = segment(term).ok()?;
+        bits.push_bits(&constant(value, &spec)?);
+    }
+    Some(literal(bits))
+}

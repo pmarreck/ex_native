@@ -190,3 +190,10 @@ cargo build --manifest-path greeting/Cargo.toml --offline --frozen
 greeting/target/debug/exnative-application >greeting.out
 printf 'café🍊|f5d41c656499b4c459bf1e3f6c13e2bc4425ca9c7058a720ca7ba45483c4a136\n' >expected
 diff -u expected greeting.out
+
+EXN_ALLOW_MISSING_ELSE=1 exn check "${11}" --native
+exn emit-rust "$fixtures/independent-keys.ex" --native --out-dir keys
+cargo build --manifest-path keys/Cargo.toml --offline --frozen
+keys/target/debug/exnative-application >keys.out
+printf 'three\nfour\nnested\n' >expected
+diff -u expected keys.out

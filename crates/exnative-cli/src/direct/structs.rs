@@ -108,7 +108,7 @@ pub(super) fn fields(
             return Err(format!("{id}: invalid map pattern"));
         };
         entries.push((
-            pattern(key, format!("{id}.{i}.key"), span, refs)?,
+            map_key(key, format!("{id}.{i}.key"), span, refs)?,
             pattern(value, format!("{id}.{i}.value"), span, refs)?,
         ));
     }
@@ -123,4 +123,39 @@ pub(super) fn match_struct(
 ) -> Result<PatternNode, String> {
     let (module, items) = parts(args)?;
     fields(Some(module), items, id, span, refs)
+}
+
+fn map_key(term: &Term, id: String, origin: &Span, refs: &mut Lowering) -> Result<Pattern, String> {
+    let (items, span) = match triple(term) {
+        Some((op, meta, parts)) if atom(op) == Some("<<>>") => {
+            if let Some(node) = list(parts).and_then(super::bits::key) {
+                let span = super::location(meta, origin);
+                let value = crate::wire::Expr {
+                    id: format!("{id}.literal"),
+                    span: span.clone(),
+                    node,
+                };
+                return Ok(Pattern {
+                    span,
+                    node: PatternNode::Literal { value },
+                });
+            }
+            return pattern(term, id, origin, refs);
+        }
+        Some((op, meta, parts)) if atom(op) == Some("{}") => (
+            list(parts).ok_or("invalid map key tuple")?,
+            super::location(meta, origin),
+        ),
+        _ if tuple(term).len() == 2 => (tuple(term), origin.clone()),
+        _ => return pattern(term, id, origin, refs),
+    };
+    let items = items
+        .iter()
+        .enumerate()
+        .map(|(i, key)| map_key(key, format!("{id}.{i}"), &span, refs))
+        .collect::<Result<_, _>>()?;
+    Ok(Pattern {
+        span,
+        node: PatternNode::Tuple { items },
+    })
 }

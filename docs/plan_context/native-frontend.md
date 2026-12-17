@@ -613,3 +613,23 @@ frontend's exact provenance for the same wrapper. It compares the rest
 of the two graphs for equality. There is no automatic second attempt
 on either path. General CLI compilation still uses the previous
 frontend outside the independent package.
+
+### Expanding the standalone compiler
+
+The independent check now runs 22 executables, three of them actors.
+The expansion comparison covers 910 modules from 553 standalone
+programs, the standard library and 20 projects. It also checks 157
+expected rejections. The two checks measure different stages.
+
+The Rust compiler expands its bundled standard-library sources and
+makes their functions available to macros. In the SDK greeting example,
+a macro normalizes a string, calculates its SHA-256 digest, and calls
+the project's own Base.encode16/2. The executable prints the normalized
+string and the digest. Runtime library coverage is a separate task.
+
+Run `exn explain-reachability tests/m0/independent-receivers.ex --native`
+with the independent package to see the argument positions used for
+module dispatch. See [module arguments](singleton-atoms.md#receiver-arguments-in-the-independent-compiler)
+for the scope of the evidence. The independent check also exercises
+struct tags, field evaluation order, literal bitstrings in map keys and
+contract errors with related source locations.
