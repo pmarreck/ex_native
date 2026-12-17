@@ -44,6 +44,16 @@ pub(super) fn lift(
     ctx: &mut Lowering,
 ) -> Result<Node, String> {
     let name = ctx.fresh_name();
+    lift_named(name, forms, id, span, ctx)
+}
+
+pub(super) fn lift_named(
+    name: String,
+    forms: &[Term],
+    id: &str,
+    span: &Span,
+    ctx: &mut Lowering,
+) -> Result<Node, String> {
     let parent = ctx.scope.replace(Scope::default());
     let mut clauses = Vec::new();
     for (index, form) in forms.iter().enumerate() {

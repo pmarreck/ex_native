@@ -251,6 +251,7 @@ pub(super) fn compile(
         flow.enter(out.references.len(), &unit.forms);
         let mut refs = Lowering {
             declared: declared.clone(),
+            source_reducers: modules.iter().any(|m| super::enumerable::implementation(m)),
             ..Default::default()
         };
         refs.report.source.files.push(unit.file.clone());

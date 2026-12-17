@@ -460,3 +460,24 @@ sed -i 's/:handler, MyApp.Handler/:handler, MyApp.Other/' configured-handler/con
 exn explain-reachability configured-handler --native | jq -e '
   .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
   [["my_app","alternate"],["my_app","handler"]]'
+
+# The source reducer decides when traversal stops. The Rust frontend
+# passes the user's reducer a plain accumulator and restores :cont.
+file=$sources/m6/source-enumerable-reduce.ex
+for entry in main comprehension; do
+  dir=protocol-$entry
+  exn emit-rust "$file" --native --entry "NativeOwnReductionProbe.$entry/0" --out-dir "$dir"
+  cargo build --manifest-path "$dir/Cargo.toml" --offline --frozen
+  jq -e '.capabilities | has("source-enumerable-reduce")' "$dir/reachability.json"
+  "$dir/target/debug/exnative-application" normal aa stop later >"$dir.out"
+  "$dir/target/debug/exnative-application" error aa fail later >"$dir.err.out"
+done
+printf 'source\nseed\ncallback prepared\nprotocol\naa\ncallback\n2\n' >expected
+diff -u expected protocol-main.out
+printf 'source\nseed\ncallback prepared\nprotocol\naa\ncallback\nfail\ncallback\nreducer failed\n' >expected
+diff -u expected protocol-main.err.out
+printf 'prefix\nsource\nprotocol\naa\nbody:aa\n["a:aa"]\n' >expected
+diff -u expected protocol-comprehension.out
+printf 'prefix\nsource\nprotocol\naa\nbody:aa\nfail\nbody:fail\nbody failed\n' >expected
+diff -u expected protocol-comprehension.err.out
+jq -e '.capabilities|has("source-enumerable-for")' protocol-comprehension/reachability.json

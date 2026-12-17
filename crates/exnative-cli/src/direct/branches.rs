@@ -169,9 +169,23 @@ pub(super) fn comprehension(
             unique,
         }
     };
+    let source_reducer = if let (
+        [step],
+        ForResult::Collect {
+            into: None,
+            unique: false,
+            ..
+        },
+    ) = (forms, &result)
+        && let Some([pattern, _]) = operands(step, "<-")
+    {
+        super::enumerable::collect(pattern, body, id, span, refs)?
+    } else {
+        None
+    };
     Ok(Node::For {
         steps,
         result: Box::new(result),
-        source_reducer: None,
+        source_reducer,
     })
 }

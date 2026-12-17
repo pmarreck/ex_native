@@ -586,6 +586,7 @@
           ./tests/m5/bit-bindings.ex
           ./tests/m5/regex.ex
           ./tests/m6/filters.ex
+          ./tests/m6/source-enumerable-reduce.ex
           ./tests/m8/pid.ex
           ./tests/m8/selective.ex
           ./tests/m8/wait.ex

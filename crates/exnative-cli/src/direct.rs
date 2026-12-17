@@ -4,6 +4,7 @@ mod bindings;
 mod bits;
 mod branches;
 mod closures;
+mod enumerable;
 mod expressions;
 mod handlers;
 mod library;
@@ -172,6 +173,7 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
         }
     }
     library::link(modules, &mut result)?;
+    enumerable::add(&mut result.functions);
     Ok(result)
 }
 
@@ -278,6 +280,7 @@ fn translate(
             w.message,
         ));
     }
+    refs.source_reducers |= modules.iter().any(|m| enumerable::implementation(&m.name));
     for module in modules {
         if helper
             && !matches!(
@@ -381,6 +384,7 @@ struct Lowering {
     reserved: BTreeSet<String>,
     next: usize,
     binding_limit: u32,
+    source_reducers: bool,
     lifted: Vec<Function>,
     scope: Option<closures::Scope>,
 }
