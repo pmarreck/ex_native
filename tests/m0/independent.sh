@@ -506,3 +506,24 @@ argument
 &NativeDirectArity.zero/0 with arity 0 called with 1 argument ("café")
 OUTPUT
 diff -u expected actual
+
+# The M10 suite compares the running supervisor with the VM and checks
+# the original compiler's diagnostics. Exercise both errors from Rust too.
+# The upstream-compatible router has no fallback. Require the default
+# diagnostic, then isolate the supervisor checks from this earlier error.
+if exn check "$sources/m10/strategies.ex" --entry NativeSupervisorOracle.duplicate/0 --actor --diagnostics json >stdout 2>stderr; then
+  exit 1
+fi
+test ! -s stdout
+jq -es 'last | .code == "EXN-FRONTEND" and (.message | contains("final unguarded `_ -> ...` clause for `case`"))' stderr
+supervisor_error() {
+  local func=$1 mode=$2 code=$3 message=$4
+  if EXN_ALLOW_MISSING_ELSE=1 exn check "$sources/m10/strategies.ex" --entry "NativeSupervisorOracle.$func/0" "$mode" --diagnostics json >stdout 2>stderr; then
+    exit 1
+  fi
+  test ! -s stdout
+  jq -es --arg code "$code" --arg message "$message" \
+    'last | .code == $code and .severity == "error" and .message == $message' stderr
+}
+supervisor_error duplicate --actor EXN-SUPERVISOR 'duplicate child ID'
+supervisor_error empty --native EXN-TARGET 'Supervisor.start_link/2 requires the actor target; build with --actor'

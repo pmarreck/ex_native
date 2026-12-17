@@ -607,6 +607,7 @@
           ./tests/m8/selective.ex
           ./tests/m8/wait.ex
           ./tests/m9/tuple-size.ex
+          ./tests/m10/strategies.ex
           ./tests/project/simple
         ];
       };
@@ -641,7 +642,7 @@
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
             applications.defaults applications.sigil applications.pruned
-            actorTransferSource inPlaceSource
+            actorTransferSource inPlaceSource supervisorApplication
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
           ] ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
             ++ pkgs.lib.concatMap (family: builtins.attrValues family.programs) independentFamilies)}
@@ -8146,10 +8147,15 @@
         touch "$out"
       '';
       etfWorker = applicationWith ./examples "etf-worker" "ExNativeEtfWorker.main/0" { independent = true; cargoVendor = bigintVendor; };
+      supervisorApplication = applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" {
+        independent = true;
+        inherit actorVendor;
+        cargoVendor = bigintVendor;
+      };
       m10Supervision = pkgs.runCommand "exnative-m10-supervision-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m10/check.sh} ${cliHelpersFor "supervision"}/cli-helpers.sh ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" { inherit actorVendor; cargoVendor = bigintVendor; }}
+        bash ${./tests/m10/check.sh} ${cliHelpersFor "supervision"}/cli-helpers.sh ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${supervisorApplication}
         touch "$out"
       '';
       etfBinaryWorker = applicationWith ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" { independent = true; cargoVendor = null; };
