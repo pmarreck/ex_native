@@ -535,7 +535,7 @@
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
-        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures}
+        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures} ${./tests/m2/values/equality.ex}
         touch "$out"
       '';
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };

@@ -1,5 +1,5 @@
 //! Translate expanded patterns, preserving the expander's variable versions.
-use super::{References, expression, location, tuple, variable};
+use super::{References, expression, expressions::list_parts, location, tuple, variable};
 use crate::diagnostic::Span;
 use crate::wire::{Clause, Pattern, PatternNode};
 use exnative_expander::meta::{atom, list, triple};
@@ -16,7 +16,21 @@ pub(super) fn pattern(
         PatternNode::Variable {
             version: Some(version),
         }
-    } else if matches!(term, Term::Atom(_) | Term::Integer(_) | Term::Binary(_)) {
+    } else if let Term::List { items, tail } = term {
+        let (parts, rest) = list_parts(items, tail.as_deref());
+        let items = parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| pattern(t, format!("{id}.{i}"), &span, refs))
+            .collect::<Result<_, _>>()?;
+        let tail = rest
+            .map(|t| pattern(t, format!("{id}.tail"), &span, refs).map(Box::new))
+            .transpose()?;
+        PatternNode::List { items, tail }
+    } else if matches!(
+        term,
+        Term::Atom(_) | Term::Integer(_) | Term::Float(_) | Term::Binary(_)
+    ) {
         PatternNode::Literal {
             value: expression(term, id, &span, refs)?,
         }
@@ -26,6 +40,19 @@ pub(super) fn pattern(
             ("^", Some([var])) => PatternNode::Pin {
                 version: Some(variable(var).ok_or("invalid pinned variable")?),
             },
+            ("%{}", Some(fields)) => {
+                let mut entries = Vec::new();
+                for (i, pair) in fields.iter().enumerate() {
+                    let [key, value] = tuple(pair) else {
+                        return Err(format!("{id}: invalid map pattern"));
+                    };
+                    entries.push((
+                        pattern(key, format!("{id}.{i}.key"), &span, refs)?,
+                        pattern(value, format!("{id}.{i}.value"), &span, refs)?,
+                    ));
+                }
+                PatternNode::Fields { entries }
+            }
             ("{}", Some(parts)) => PatternNode::Tuple {
                 items: patterns(parts, &id, &span, refs)?,
             },

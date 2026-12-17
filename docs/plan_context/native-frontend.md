@@ -572,3 +572,9 @@ macro. The expansion oracle runs separately. The new example brings the
 comparison to 898 modules and 157 expected rejections. A comparison of
 expanded definitions alone says nothing about how many of them the
 independent compiler can translate and run.
+
+The container fixture adds a seventh executable and the 899th expanded
+module. It preserves the old map across an update, binds a head and tail,
+and compares proper and improper lists and numerically equal values of
+different types. Large integer literals use the compile-time evaluator's
+decimal conversion. The analyzer receives every float's exact bits.

@@ -6,9 +6,9 @@ export EXN_ELIXIR=/no/elixir EXN_FRONTEND=/no/frontend EXN_PARSER=/no/parser
 for tool in erl elixir mix; do
   if command -v "$tool"; then exit 1; fi
 done
-for source in hello independent calls defaults puts sigil; do
+for source in hello independent independent-values calls defaults puts sigil; do
   case "$source" in
-    hello|independent) directory=$fixtures ;;
+    hello|independent|independent-values) directory=$fixtures ;;
     *) directory=$sdk ;;
   esac
   cp "$directory/$source.ex" .
@@ -22,6 +22,8 @@ printf 'hello world\n' > expected
 diff -u expected hello.out
 printf 'from a macro\nIndependent.Target\nUnregistered.Name\n' > expected
 diff -u expected independent.out
+printf '3\n13\ntrue\ntrue\ntrue\nfalse\n' >expected
+diff -u expected independent-values.out
 printf 'from a cross-module call\n' > expected
 diff -u expected calls.out
 printf 'from a default argument\nfrom an explicit argument\n' > expected
@@ -58,3 +60,4 @@ if exn check unused.ex --native --warnings-as-errors >stdout 2>stderr; then
   exit 1
 fi
 grep -F EXN-WARNINGS stderr
+exn check "$3" --native

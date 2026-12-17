@@ -28,6 +28,7 @@ dependencies = [
 name = "exnative"
 version = "0.1.0"
 dependencies = [
+ "exnative-eval",
  "exnative-expander",
  "exnative-syntax",
  "serde",

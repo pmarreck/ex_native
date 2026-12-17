@@ -6,12 +6,13 @@ license = "MIT"
 publish = false
 
 [features]
-independent = ["dep:exnative-expander"]
+independent = ["dep:exnative-eval", "dep:exnative-expander"]
 # Selects the safe list cell in the runtime template that generated programs
 # compile; see runtime/list_cell.rs.
 safe-list-cell = []
 
 [dependencies]
+exnative-eval = { path = "../exnative-eval", optional = true }
 exnative-expander = { path = "../exnative-expander", optional = true }
 exnative-syntax = { path = "../exnative-syntax" }
 serde = { version = "=1.0.228", features = ["derive"] }

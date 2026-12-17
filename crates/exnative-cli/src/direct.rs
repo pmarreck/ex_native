@@ -1,9 +1,11 @@
 //! Lower the Rust expander's module payloads directly to the analyzer's
 //! input. This build has no fallback to the Elixir frontend.
+mod expressions;
+use expressions::expression;
 mod patterns;
 use crate::analysis::Reachability;
 use crate::diagnostic::{Diagnostic, Span};
-use crate::wire::{Expr, Function, Implementation, Node};
+use crate::wire::{Function, Implementation};
 use exnative_expander::meta::{atom, get, list, triple};
 use exnative_expander::{
     Diagnostic as ExpansionError, Expansion, Stop, definitions::expand_file_from,
@@ -14,7 +16,6 @@ use exnative_syntax::term::{Integer, Term};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::env;
-use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
@@ -23,7 +24,7 @@ pub(crate) struct References {
     source: Table,
     // Keep the raw module atom. Removing the Elixir prefix here would
     // conflate distinct atoms. A macro may generate calls at the same site.
-    calls: BTreeSet<(u32, u32, String)>,
+    calls: BTreeSet<(usize, usize, String)>,
 }
 
 pub(crate) fn explain(program: &Reachability, refs: &References) -> serde_json::Result<String> {
@@ -45,8 +46,7 @@ pub(crate) fn explain(program: &Reachability, refs: &References) -> serde_json::
             let confirmed = fact.role == Role::Call
                 && !fact.assumed
                 && fact.site.is_some_and(|(line, column)| {
-                    refs.calls
-                        .contains(&(line as u32, column as u32, module.clone()))
+                    refs.calls.contains(&(line, column, module.clone()))
                 });
             occurrences.push(json!({
                 "file":refs.source.files[fact.file], "line":fact.line, "column":fact.column,
@@ -296,134 +296,4 @@ fn location(meta: &Term, parent: &Span) -> Span {
         end_line: closing("line"),
         end_column: closing("column"),
     }
-}
-
-fn expression(
-    term: &Term,
-    id: String,
-    parent: &Span,
-    refs: &mut References,
-) -> Result<Expr, String> {
-    let span = triple(term).map_or_else(|| parent.clone(), |(_, meta, _)| location(meta, parent));
-    let mut children = |args: &[Term]| -> Result<Vec<Expr>, String> {
-        args.iter()
-            .enumerate()
-            .map(|(index, arg)| expression(arg, format!("{id}.{index}"), &span, refs))
-            .collect()
-    };
-    if let Some(version) = variable(term) {
-        return Ok(Expr {
-            id,
-            span,
-            node: Node::Variable { version },
-        });
-    }
-    let node = match term {
-        Term::Binary(bytes) => {
-            let mut hex = String::with_capacity(bytes.len() * 2);
-            for b in bytes {
-                write!(&mut hex, "{b:02x}").unwrap();
-            }
-            Node::Binary { hex }
-        }
-        Term::Integer(Integer::Small(value)) => Node::Integer {
-            decimal: value.to_string(),
-        },
-        Term::Atom(value) => Node::Atom {
-            value: value.clone(),
-            inspected: None,
-            ansi: None,
-        },
-        Term::Tuple(pair) if pair.len() == 2 => Node::Tuple {
-            items: children(pair)?,
-        },
-
-        _ => {
-            let Some((head, meta, args)) = triple(term) else {
-                return Err(format!("{id}: unsupported expression {term:?}"));
-            };
-            let args = list(args).ok_or_else(|| format!("{id}: invalid call"))?;
-            match atom(head) {
-                Some("super") => {
-                    let [kind, Term::Atom(name)] =
-                        tuple(get(meta, "super").ok_or("missing super target")?)
-                    else {
-                        return Err("invalid super target".into());
-                    };
-                    if !matches!(atom(kind), Some("def" | "defp")) {
-                        return Err("unsupported super call".into());
-                    }
-                    Node::Call {
-                        module: None,
-                        name: name.clone(),
-                        args: children(args)?,
-                    }
-                }
-                Some("=") => {
-                    let [left, right] = args else {
-                        return Err("invalid assignment".into());
-                    };
-                    Node::Assignment {
-                        pattern: Box::new(patterns::pattern(
-                            left,
-                            format!("{id}.pattern"),
-                            &span,
-                            refs,
-                        )?),
-                        value: Box::new(expression(right, format!("{id}.value"), &span, refs)?),
-                    }
-                }
-                Some("case") => {
-                    let [subject, options] = args else {
-                        return Err("invalid case".into());
-                    };
-                    let forms = get(options, "do")
-                        .and_then(list)
-                        .ok_or("invalid case clauses")?;
-                    Node::Case {
-                        subject: Box::new(expression(
-                            subject,
-                            format!("{id}.subject"),
-                            &span,
-                            refs,
-                        )?),
-                        clauses: patterns::cases(forms, &id, &span, refs)?,
-                    }
-                }
-                Some("__block__") => Node::Block {
-                    items: children(args)?,
-                },
-                Some("{}") => Node::Tuple {
-                    items: children(args)?,
-                },
-                Some("fn" | "%" | "%{}" | "&" | "try" | "receive" | "for" | "with" | "<<>>") => {
-                    return Err(format!("{id}: unsupported special form {head:?}"));
-                }
-                Some(name) => Node::Call {
-                    module: None,
-                    name: name.into(),
-                    args: children(args)?,
-                },
-                None => {
-                    let Some((dot, _, receiver)) = triple(head) else {
-                        return Err(format!("{id}: invalid call"));
-                    };
-                    let Some([Term::Atom(module), Term::Atom(name)]) = list(receiver) else {
-                        return Err(format!("{id}: unsupported dynamic call"));
-                    };
-                    if atom(dot) != Some(".") {
-                        return Err(format!("{id}: invalid remote call"));
-                    }
-                    let args = children(args)?;
-                    refs.calls.insert((span.line, span.column, module.clone()));
-                    Node::Call {
-                        module: Some(module_name(module).into()),
-                        name: name.clone(),
-                        args,
-                    }
-                }
-            }
-        }
-    };
-    Ok(Expr { id, span, node })
 }
