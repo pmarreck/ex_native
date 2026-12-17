@@ -296,7 +296,7 @@
         ] ++ (if independent then [
           ./frontend/kernel_conditionals.exs
           ./frontend/native_helpers/binary_device.ex ./frontend/native_helpers/standard_input.ex
-          ./frontend/native_helpers/standard_output.ex
+          ./frontend/native_helpers/standard_output.ex ./frontend/native_helpers/unicode_error.ex
         ] else []));
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
@@ -584,6 +584,7 @@
           ./tests/m3/lists.ex
           ./tests/m3/nil-arithmetic.ex
           ./tests/m5/bit-bindings.ex
+          ./tests/m5/chardata.ex
           ./tests/m5/regex.ex
           ./tests/m6/filters.ex
           ./tests/m6/source-enumerable-reduce.ex

@@ -228,6 +228,8 @@ pub(super) fn expression(
                                 return Ok(Expr { id, span, node });
                             }
                             let args = children(args)?;
+                            refs.report.unicode_conversion |=
+                                super::helpers::unicode(module, name, args.len());
                             refs.report.calls.insert((
                                 span.line as usize,
                                 span.column as usize,
@@ -273,5 +275,15 @@ pub(super) fn expression(
             }
         }
     };
+    if let Node::FunctionRef {
+        module_atom: Some(module),
+        name,
+        arity,
+        ..
+    } = &node
+    {
+        refs.report.captures.insert(module.clone());
+        refs.report.unicode_conversion |= super::helpers::unicode(module, name, *arity);
+    }
     Ok(Expr { id, span, node })
 }

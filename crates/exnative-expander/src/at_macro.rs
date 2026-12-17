@@ -46,7 +46,6 @@ const DECLINED: &[&str] = &[
     "derive",
     "dialyzer",
     "doc",
-    "external_resource",
     "file",
     "macrocallback",
     "nifs",

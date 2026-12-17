@@ -36,8 +36,8 @@ use crate::warnings::{self, Reason};
 use crate::{Expanded, unsupported};
 
 /// The attributes the expander accumulates (`build/4` sets them up so):
-/// compile options and behaviour declarations.
-const ACCUMULATED: &[&str] = &["compile", "behaviour"];
+/// compile options, behaviour declarations and external resources.
+const ACCUMULATED: &[&str] = &["compile", "behaviour", "external_resource"];
 
 /// The attributes whose value `Module` keeps as `{line, doc}`, of those
 /// the expander sets: `@moduledoc`, which never warns unused.
@@ -250,6 +250,9 @@ pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) ->
     let Some(term) = result.to_term() else {
         return unsupported("an attribute whose value holds a function");
     };
+    if name == "external_resource" && !matches!(term, Term::Binary(_)) {
+        return unsupported("a non-binary @external_resource");
+    }
     if matches!(name, "behaviour" | "impl") && meta::atom(&term).is_none() {
         return unsupported(format!("a non-atom @{name}"));
     }
@@ -277,6 +280,7 @@ pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) ->
 /// with the module as its host.
 pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
     let host = Module {
+        loader: e.loader.clone(),
         name: module.to_owned(),
         attributes: Rc::clone(&e.attributes),
         defined: Rc::clone(&e.defined),

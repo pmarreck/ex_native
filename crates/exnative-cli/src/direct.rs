@@ -7,6 +7,7 @@ mod closures;
 mod enumerable;
 mod expressions;
 mod handlers;
+mod helpers;
 mod library;
 mod map_paths;
 use expressions::expression;
@@ -35,6 +36,8 @@ use std::path::Path;
 #[derive(Default)]
 pub(crate) struct References {
     source: Table,
+    captures: BTreeSet<String>,
+    unicode_conversion: bool,
     definitions: BTreeSet<String>,
     // Keep the raw module atom. Removing the Elixir prefix here would
     // conflate distinct atoms. A macro may generate calls at the same site.
@@ -149,29 +152,7 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
         lower(file, &text, Some(lib))?
     };
-    if actor {
-        for (name, text) in [
-            (
-                "binary_device",
-                include_str!("../../../frontend/native_helpers/binary_device.ex"),
-            ),
-            (
-                "standard_output",
-                include_str!("../../../frontend/native_helpers/standard_output.ex"),
-            ),
-            (
-                "standard_input",
-                include_str!("../../../frontend/native_helpers/standard_input.ex"),
-            ),
-        ] {
-            let file = format!("frontend/native_helpers/{name}.ex");
-            let mut helper = lower(&file, text, None)?;
-            for function in &mut helper.functions {
-                function.native_helper = true;
-            }
-            result.functions.extend(helper.functions);
-        }
-    }
+    helpers::link(&mut result, actor)?;
     library::link(modules, &mut result)?;
     enumerable::add(&mut result.functions);
     Ok(result)
@@ -281,13 +262,20 @@ fn translate(
         ));
     }
     refs.source_reducers |= modules.iter().any(|m| enumerable::implementation(&m.name));
-    for module in modules {
+    for mut module in modules {
+        if helper && module.name == "Elixir.ExNative.Std.UnicodeConversionError" {
+            module.name = "Elixir.UnicodeConversionError".into();
+        }
         if helper
             && !matches!(
                 module.name.as_str(),
                 "Elixir.ExNative.Native.BinaryDevice"
                     | "Elixir.ExNative.Native.IoRequest"
                     | "Elixir.ExNative.Native.IoOutput"
+                    | "Elixir.ExNative.Native.ListUnicode"
+                    | "Elixir.ExNative.Native.StringCharlist"
+                    | "Elixir.ExNative.Native.UnicodeError"
+                    | "Elixir.UnicodeConversionError"
             )
         {
             continue;
@@ -479,6 +467,12 @@ const LIBRARY: &[(&str, &str)] = include!(env!("EXN_LIBRARY_SOURCES"));
 
 fn bundled() -> exnative_expander::state::Loader {
     exnative_expander::state::Loader(std::rc::Rc::new(|path| {
+        if path == "frontend/native_helpers/list_to_string_argument.txt" {
+            return Some(
+                include_str!("../../../frontend/native_helpers/list_to_string_argument.txt")
+                    .to_owned(),
+            );
+        }
         if path == "frontend/kernel_conditionals.exs" {
             return Some(include_str!("../../../frontend/kernel_conditionals.exs").to_owned());
         }

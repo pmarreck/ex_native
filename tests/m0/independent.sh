@@ -481,3 +481,13 @@ diff -u expected protocol-comprehension.out
 printf 'prefix\nsource\nprotocol\naa\nbody:aa\nfail\nbody:fail\nbody failed\n' >expected
 diff -u expected protocol-comprehension.err.out
 jq -e '.capabilities|has("source-enumerable-for")' protocol-comprehension/reachability.json
+
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$sources/m5/chardata.ex" --native --out-dir chardata
+cargo build --manifest-path chardata/Cargo.toml --offline --frozen
+chardata/target/debug/exnative-application >chardata.out
+body=$'code points é\ncafé/€\none\ntwo\none\\ntwo\nraw\\n\ntrue\ntrue\n'
+printf '5\ncafé💡\n%s\ntrue\n' "$body" >expected
+diff -u expected chardata.out
+chardata/target/debug/exnative-application $'e\xcc\x81' >combining.out
+printf '2\né\n%sé\ntrue\n' "$body" >expected
+diff -u expected combining.out

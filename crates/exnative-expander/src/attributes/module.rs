@@ -13,6 +13,7 @@ use crate::meta;
 
 #[derive(Debug)]
 pub(super) struct Module {
+    pub loader: Option<crate::state::Loader>,
     pub name: String,
     pub attributes: Rc<RefCell<Attributes>>,
     pub defined: Rc<RefCell<Vec<Term>>>,
@@ -25,6 +26,21 @@ pub(super) struct Module {
 impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
+            ("Elixir.Path", "join", [Value::Binary(parent), Value::Binary(child)]) => {
+                let parent = std::str::from_utf8(parent).ok()?;
+                let child = std::str::from_utf8(child).ok()?;
+                if parent.is_empty()
+                    || child.is_empty()
+                    || child.starts_with('/')
+                    || child.contains('/')
+                    || matches!(child, "." | "..")
+                {
+                    return Some(unsupported("Path.join outside a single relative component"));
+                }
+                let parent = parent.trim_end_matches('/');
+                return Some(Ok(Value::Binary(format!("{parent}/{child}").into_bytes())));
+            }
+            ("Elixir.File", "read!", [path]) => return Some(self.read(path)),
             ("Elixir.Application", _, _) => return self.settings.as_ref()?.lookup(function, args),
             ("Elixir.Code", "ensure_compiled", [Value::Atom(name)]) => {
                 return Some(self.ensure_compiled(name));
@@ -63,6 +79,24 @@ impl Host for Module {
 }
 
 impl Module {
+    /// Resolve only through the loader provided for this expansion. In
+    /// particular, the host never opens a path in the compiler process.
+    /// A single accumulated @external_resource is one-element chardata.
+    fn read(&self, path: &Value) -> Evaluated<Value> {
+        let path = match path {
+            Value::List { items, tail: None } if items.len() == 1 => &items[0],
+            other => other,
+        };
+        if let Value::Binary(bytes) = path
+            && let Ok(path) = std::str::from_utf8(bytes)
+            && let Some(loader) = &self.loader
+            && let Some(text) = (loader.0)(path)
+        {
+            return Ok(Value::Binary(text.into_bytes()));
+        }
+        unsupported("File.read! needs a text resource provided by the source loader")
+    }
+
     fn ensure_compiled(&self, name: &str) -> Evaluated<Value> {
         if matches!(self.loaded.get(name), Some(Some(_)))
             || crate::modules_table::MODULES

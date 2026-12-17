@@ -162,3 +162,45 @@ fn linify_gives_each_node_the_line_unless_it_has_one() {
         "{:{}, [line: 7, generated: :true], [1, 2, 3]}"
     );
 }
+
+#[test]
+fn external_resources_accumulate_but_only_the_supplied_loader_can_read_them() {
+    use crate::state::{Env, Loader};
+    use std::rc::Rc;
+
+    let mut attrs = Attributes::default();
+    attrs.put("external_resource", Term::binary("first"), 1);
+    attrs.put("external_resource", Term::binary("second"), 2);
+    assert_eq!(
+        attrs.read("external_resource"),
+        Some(Term::list(vec![
+            Term::binary("second"),
+            Term::binary("first")
+        ]))
+    );
+    assert!(attrs.warned.is_empty());
+
+    let mut env = Env::new("resources.ex");
+    let read = |path| {
+        Term::call(
+            Term::call(
+                Term::atom("."),
+                kw(vec![]),
+                Term::list(vec![Term::atom("Elixir.File"), Term::atom("read!")]),
+            ),
+            kw(vec![]),
+            Term::list(vec![Term::list(vec![Term::binary(path)])]),
+        )
+    };
+    assert!(super::run("Elixir.Resources", &env, &read("first")).is_err());
+    env.loader = Some(Loader(Rc::new(|path| {
+        (path == "first").then(|| "resource contents".into())
+    })));
+    assert!(super::run("Elixir.Resources", &env, &read("second")).is_err());
+    assert_eq!(
+        super::run("Elixir.Resources", &env, &read("first"))
+            .unwrap()
+            .to_term(),
+        Some(Term::binary("resource contents"))
+    );
+}

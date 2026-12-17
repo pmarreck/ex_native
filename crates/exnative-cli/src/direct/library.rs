@@ -23,9 +23,12 @@ pub(super) fn compile() -> Result<(Library, Modules), String> {
 }
 
 fn calls(files: &[References]) -> impl Iterator<Item = String> {
-    files
-        .iter()
-        .flat_map(|file| file.calls.iter().map(|(_, _, name)| name.clone()))
+    files.iter().flat_map(|file| {
+        file.calls
+            .iter()
+            .map(|(_, _, name)| name.clone())
+            .chain(file.captures.iter().cloned())
+    })
 }
 
 pub(super) fn link(mut modules: Modules, out: &mut Compilation) -> Result<(), String> {
