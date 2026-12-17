@@ -2,12 +2,14 @@
 //! a list or range. Prove that for every clause before building a separate
 //! one-argument function. Keep the original reduce/3 for explicit calls.
 use super::{Lowering, enumerable, function, patterns, tuple, variable};
-use crate::wire::{EnumerableCompletion, EnumerableSource as Domain, Function};
+mod finish;
+use crate::wire::{EnumerableSource as Domain, Function};
 use exnative_expander::{
     ExpandedModule,
     meta::{atom, get, list, triple},
 };
 use exnative_syntax::term::Term;
+use finish::Finish;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Key = (String, String);
@@ -33,20 +35,18 @@ fn reads(term: &Term, control: &[u32]) -> bool {
 #[derive(Clone, Copy)]
 struct Outcome {
     domain: Domain,
-    cleanup: bool,
+    finish: Finish,
 }
 
 impl Outcome {
     fn combine(self, other: Self) -> Option<Self> {
-        if self.cleanup != other.cleanup {
-            return None;
-        }
+        let finish = self.finish.combine(other.finish)?;
         let domain = match (self.domain, other.domain) {
             (Domain::List, Domain::List) => Domain::List,
             (Domain::Range, Domain::Range) => Domain::Range,
             _ => Domain::ListOrRange,
         };
-        Some(Self { domain, ..self })
+        Some(Self { domain, finish })
     }
 }
 
@@ -65,16 +65,6 @@ struct Candidate<'a> {
 struct Projection {
     clauses: Vec<Term>,
     callees: BTreeSet<Key>,
-}
-
-fn callback(body: Term) -> Term {
-    let empty = Term::list(vec![]);
-    let clause = Term::call(
-        Term::atom("->"),
-        empty.clone(),
-        Term::list(vec![empty.clone(), body]),
-    );
-    Term::call(Term::atom("fn"), empty, Term::list(vec![clause]))
 }
 
 struct Project<'a> {
@@ -103,14 +93,21 @@ impl Project<'_> {
                 Some(existing) => existing.combine(mode)?,
                 None => mode,
             });
-            projected.push(Term::tuple(vec![
-                meta.clone(),
-                Term::list(vec![source.clone()]),
-                guards.clone(),
-                body,
-            ]));
+            projected.push((meta, source, guards, body, mode.finish));
         }
-        Some((projected, outcome?))
+        let outcome = outcome?;
+        let clauses = projected
+            .into_iter()
+            .map(|(meta, source, guards, body, finish)| {
+                Term::tuple(vec![
+                    meta.clone(),
+                    Term::list(vec![source.clone()]),
+                    guards.clone(),
+                    outcome.finish.adapt(body, finish),
+                ])
+            })
+            .collect();
+        Some((clauses, outcome))
     }
 
     fn body(&mut self, body: &Term, control: Controls) -> Option<(Term, Outcome)> {
@@ -118,33 +115,8 @@ impl Project<'_> {
         let args = list(args)?;
         let call = |parts| Term::call(head.clone(), meta.clone(), Term::list(parts));
         match (atom(head), args) {
-            (Some("__block__"), items) => {
-                let (last, prefix) = items.split_last()?;
-                if prefix.iter().any(|item| reads(item, &control)) {
-                    return None;
-                }
-                let (source, mode) = self.body(last, control)?;
-                let mut parts = prefix.to_vec();
-                parts.push(source);
-                Some((call(parts), mode))
-            }
-            (Some("try"), [options]) if list(options)?.len() == 2 => {
-                let after = get(options, "after")?;
-                if reads(after, &control) {
-                    return None;
-                }
-                let (source, mode) = self.body(get(options, "do")?, control)?;
-                if mode.cleanup {
-                    return None;
-                }
-                Some((
-                    Term::tuple(vec![callback(source), callback(after.clone())]),
-                    Outcome {
-                        cleanup: true,
-                        ..mode
-                    },
-                ))
-            }
+            (Some("__block__"), items) => self.block(items, meta, control),
+            (Some("try"), [opts]) if list(opts)?.len() == 2 => self.protected(opts, control),
             (Some("case" | "cond"), _) => {
                 let (options, inputs) = args.split_last()?;
                 if inputs.iter().any(|t| reads(t, &control)) || list(options)?.len() != 1 {
@@ -165,15 +137,22 @@ impl Project<'_> {
                         Some(existing) => existing.combine(mode)?,
                         None => mode,
                     });
-                    arms.push(Term::call(
-                        arrow.clone(),
-                        meta.clone(),
-                        Term::list(vec![pattern.clone(), body]),
-                    ));
+                    arms.push((arrow, meta, pattern, body, mode.finish));
                 }
+                let outcome = outcome?;
                 let mut parts = inputs.to_vec();
+                let arms = arms
+                    .into_iter()
+                    .map(|(arrow, meta, pattern, body, finish)| {
+                        Term::call(
+                            arrow.clone(),
+                            meta.clone(),
+                            Term::list(vec![pattern.clone(), outcome.finish.adapt(body, finish)]),
+                        )
+                    })
+                    .collect();
                 parts.push(Term::keywords(vec![("do", Term::list(arms))]));
-                Some((call(parts), outcome?))
+                Some((call(parts), outcome))
             }
             (_, [source, state, callback])
                 if [variable(state)?, variable(callback)?] == control
@@ -301,7 +280,7 @@ impl Plan {
                         companion: None,
                         outcome: Outcome {
                             domain,
-                            cleanup: false,
+                            finish: Finish::DIRECT,
                         },
                         public: true,
                     },
@@ -378,9 +357,7 @@ impl Plan {
         companion.public = f.public;
         if enumerable::implementation(&refs.module) && f.name == "reduce" && f.public {
             companion.enumerable_source = Some(target.outcome.domain);
-            if target.outcome.cleanup {
-                companion.enumerable_completion = Some(EnumerableCompletion::Always);
-            }
+            companion.enumerable_completion = target.outcome.finish.completion();
         } else {
             companion.enumerable_origin = Some(f.name.clone());
         }

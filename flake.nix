@@ -586,9 +586,16 @@
           ./tests/m5/bit-bindings.ex
           ./tests/m5/chardata.ex
           ./tests/m5/regex.ex
+          ./tests/m6/enumerable-branches.ex
+          ./tests/m6/enumerable-mixed-cleanup.ex
+          ./tests/m6/enumerable-result.ex
+          ./tests/m6/enumerable-take.ex
+          ./tests/m6/enumerable-transform.ex
           ./tests/m6/filters.ex
           ./tests/m6/mixed-enumerable.ex
+          ./tests/m6/nested-cleanup.ex
           ./tests/m6/protocol-delegate.ex
+          ./tests/m6/scoped-enumerable.ex
           ./tests/m6/source-enumerable-reduce.ex
           ./tests/m8/pid.ex
           ./tests/m8/selective.ex

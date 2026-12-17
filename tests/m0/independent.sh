@@ -461,27 +461,6 @@ exn explain-reachability configured-handler --native | jq -e '
   .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
   [["my_app","alternate"],["my_app","handler"]]'
 
-# The source reducer decides when traversal stops. The Rust frontend
-# passes the user's reducer a plain accumulator and restores :cont.
-file=$sources/m6/source-enumerable-reduce.ex
-for entry in main comprehension; do
-  dir=protocol-$entry
-  exn emit-rust "$file" --native --entry "NativeOwnReductionProbe.$entry/0" --out-dir "$dir"
-  cargo build --manifest-path "$dir/Cargo.toml" --offline --frozen
-  jq -e '.capabilities | has("source-enumerable-reduce")' "$dir/reachability.json"
-  "$dir/target/debug/exnative-application" normal aa stop later >"$dir.out"
-  "$dir/target/debug/exnative-application" error aa fail later >"$dir.err.out"
-done
-printf 'source\nseed\ncallback prepared\nprotocol\naa\ncallback\n2\n' >expected
-diff -u expected protocol-main.out
-printf 'source\nseed\ncallback prepared\nprotocol\naa\ncallback\nfail\ncallback\nreducer failed\n' >expected
-diff -u expected protocol-main.err.out
-printf 'prefix\nsource\nprotocol\naa\nbody:aa\n["a:aa"]\n' >expected
-diff -u expected protocol-comprehension.out
-printf 'prefix\nsource\nprotocol\naa\nbody:aa\nfail\nbody:fail\nbody failed\n' >expected
-diff -u expected protocol-comprehension.err.out
-jq -e '.capabilities|has("source-enumerable-for")' protocol-comprehension/reachability.json
-
 EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$sources/m5/chardata.ex" --native --out-dir chardata
 cargo build --manifest-path chardata/Cargo.toml --offline --frozen
 chardata/target/debug/exnative-application >chardata.out
@@ -492,16 +471,4 @@ chardata/target/debug/exnative-application $'e\xcc\x81' >combining.out
 printf '2\né\n%sé\ntrue\n' "$body" >expected
 diff -u expected combining.out
 
-exn check "$sources/m6/mixed-enumerable.ex" --native
-exn emit-rust "$sources/m6/protocol-delegate.ex" --native --out-dir delegate
-cargo build --manifest-path delegate/Cargo.toml --offline --frozen
-while IFS='|' read -r mode result; do
-  delegate/target/debug/exnative-application "$mode" >delegate.out
-  printf '%b\n' "protocol\nforward\n$result" >expected
-  diff -u expected delegate.out
-done <<'CASES'
-list|2\n4\ncleanup\n6
-range|3\n2\n1\ncleanup\n6
-empty|cleanup\n0
-error|2\ncleanup\nreducer failed
-CASES
+bash "$fixtures/independent-enumerable.sh" "$sources"
