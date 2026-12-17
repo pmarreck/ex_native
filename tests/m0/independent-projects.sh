@@ -31,30 +31,50 @@ project_error() {
   fi
   grep -F "$1" stderr
 }
-cp project/mix.exs manifest
-sed -i 's/project_helper/unknown/' project/mix.exs
+# Derive independent variants from the working manifest. Install each
+# completed input by rename so no case truncates the preceding fixture.
+mv project/mix.exs literal.exs
+sed 's/project_helper/unknown/' literal.exs >unknown.exs
+mv unknown.exs project/mix.exs
 project_error 'expected dependency unknown, found project_helper'
-cat >project/mix.exs <<'EX'
-defmodule NativeProject.MixProject do
-  use Mix.Project
-  def project do
-    [app: :native_project, elixirc_paths: ["source"], version: "0.1.0",
-     deps: [{:project_helper, path: "."}]]
-  end
-end
-EX
+sed 's|packages/helper|.|' literal.exs >cycle.exs
+mv cycle.exs project/mix.exs
 project_error 'cyclic dependency'
-cat >project/mix.exs <<'EX'
-defmodule NativeProject.MixProject do
-  use Mix.Project
-  def project do
-    [app: :native_project, elixirc_paths: ["source"], custom: true, version: "0.1.0",
-     deps: [{:project_helper, path: "packages/helper"}]]
-  end
-end
-EX
+sed 's/version:/custom: true, version:/' literal.exs >custom.exs
+mv custom.exs project/mix.exs
 project_error 'unsupported Mix project definition'
-cp manifest project/mix.exs
+
+# Execute private helpers and expand attributes in the manifest without
+# loading Mix. Both environments select the same dependency graph.
+cp --no-preserve=mode "$fixtures/computed-project/mix.exs" computed.exs
+mv computed.exs project/mix.exs
+cp -r project/source project/test-source
+sed -i 's/IO.puts(:project_atom_helper.adjust(ProjectModel.new(value).value))/IO.puts(:project_atom_helper.adjust(ProjectModel.new(value).value) + 1)/' "$(grep -l "IO.puts(:project_atom_helper.adjust" project/test-source/*.ex)"
+project_output dev computed-dev 61
+project_output test computed-test 74
+sed -i 's/version: @version,/version: @version, custom: true,/' project/mix.exs
+project_error 'unsupported Mix project definition'
+mv literal.exs project/mix.exs
+
+# Project configuration and computed manifests obey the same policy
+# as application code. A path dependency remains ordinary Elixir.
+cp -r --no-preserve=mode,ownership "$sources/project/simple" policy
+sed -i 's/version: "0.1.0"/version: if(true, do: "0.1.0")/' policy/packages/helper/mix.exs
+exn check policy --native
+cp policy/mix.exs root-mix.exs
+sed -i 's/version: "0.1.0"/version: if(true, do: "0.1.0")/' policy/mix.exs
+for source in mix.exs config/config.exs; do
+  if [[ $source == config/config.exs ]]; then
+    cp root-mix.exs policy/mix.exs
+    printf 'config :native_project, :policy, if(true, do: :ok)\n' >>"policy/$source"
+  fi
+  if EXN_ALLOW_MISSING_ELSE=0 exn check policy --native >stdout 2>stderr; then
+    echo "accepted implicit else in $source" >&2
+    exit 1
+  fi
+  grep -F "$source:" stderr | grep -F 'EXN_ALLOW_MISSING_ELSE=1'
+  EXN_ALLOW_MISSING_ELSE=1 exn check policy --native
+done
 
 # Invalid Erlang sources must stop the project before reachability
 # pruning, even if no entry point calls the broken module.
@@ -125,6 +145,8 @@ printf 'first\nsecond\ntrue\ntrue\ntrue\n' >expected
 diff -u expected forwarded.out
 
 bash "$3" "$decision"
+bash "$4"
+bash "$5"
 
 # The dependency declares two defaults. The project overrides only one.
 cp -r --no-preserve=mode,ownership "$sources/project/appenv" appenv

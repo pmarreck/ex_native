@@ -219,6 +219,7 @@ pub(super) fn simple_assignment(expr: &TypedExpr) -> Option<(&TypedExpr, &CaseCl
         clauses,
         exhaustive: true,
         failure: MatchFailure::Assignment(_),
+        ..
     } = &expr.kind
     else {
         return None;

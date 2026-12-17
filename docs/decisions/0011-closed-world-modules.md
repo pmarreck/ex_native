@@ -59,3 +59,12 @@ and tested (`tests/stdlib/native/static_apply.ex`,
 `tests/project/dynamic-module-apply/fixture.ex`). The build-time check for
 configuration-named modules and its diagnostic are open work in PLAN.md; their
 test must assert the code and the complete guidance text.
+
+## Verification on 2026-12-16
+
+The independent compiler checks configured modules at reached runtime
+calls and export queries. The project tests compare the full diagnostic
+above, including the path of a selected keyword or map field. For
+startup branches that can leave the default in effect, both the
+override and the default must resolve. See the [receiver analysis
+and remaining scope](../plan_context/singleton-atoms.md#computed-keys-and-export-queries).

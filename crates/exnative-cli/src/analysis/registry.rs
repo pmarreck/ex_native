@@ -64,6 +64,7 @@ impl Analyzer<'_> {
         Ok((
             ty,
             ExprKind::Case {
+                module_subject: None,
                 subjects: vec![registry, specification],
                 clauses: vec![CaseClause {
                     checks: Vec::new(),

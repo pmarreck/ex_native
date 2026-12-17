@@ -5397,6 +5397,8 @@ pub enum ExprKind {
     },
     BitOffset(BitPosition),
     Case {
+        /// The operand used as a module in a lowered runtime dispatch.
+        module_subject: Option<usize>,
         subjects: Vec<TypedExpr>,
         clauses: Vec<CaseClause>,
         exhaustive: bool,
@@ -8773,6 +8775,7 @@ impl Analyzer<'_> {
             ExprKind::Block(vec![callee, call])
         } else {
             ExprKind::Case {
+                module_subject: None,
                 subjects: vec![callee],
                 clauses: vec![CaseClause {
                     checks: Vec::new(),

@@ -650,18 +650,18 @@ for the scope of the evidence. The independent check also exercises
 struct tags, field evaluation order, literal bitstrings in map keys and
 contract errors with related source locations.
 
-### Scripts and literal projects
+### Scripts and Mix projects
 
 The independent compiler builds both script forms. A final remote call
 can select the entry. A sequence of expressions runs inside a generated
 function whose module name depends on the relative file name. The
 expansion oracle now records both fixtures.
 
-For a project, the compiler reads the literal definition of `project/0`,
+For a project, the compiler reads or evaluates `project/0`,
 follows local path dependencies and parses the selected source directories
 in deterministic order. Project preparation resolves forward references
 before lowering. A dependency's `main/0` cannot take the root application's
-entry. A computed manifest stops with a diagnostic.
+entry.
 
 For `config/runtime.exs` the compiler builds a native initializer. It
 evaluates configuration values in source order before writing settings.
@@ -669,7 +669,7 @@ The check runs a single binary twice with different environments. Its
 greeting and port must follow the launch environment. Its choice of
 development and host settings must follow the build environment. A
 nonliteral application name must stop compilation. General runtime
-control flow and computed configuration keys remain outside this subset.
+control flow and unbounded setting names remain outside this subset.
 
 The independent check rebuilds `tests/project/simple` for two environments,
 edits the transitive dependency and moves the root source directory. Its
@@ -741,7 +741,7 @@ the two GNU compiler builds and 63 checked-in entry points under
 `tests/upstream`. The separate `upstream` check runs the behavioral
 comparisons.
 
-The Rust project loader reads literal `application/0` options, including
+The Rust project loader reads `application/0` options, including
 `env`, `mod`, `extra_applications` and `included_applications`. It builds
 the module list from expanded definitions. Dependencies may declare a
 resource without providing source files. Applications included in a
@@ -858,3 +858,41 @@ of 18 from the second.
 The echo example needs a finite layout for a reply that wraps a received
 value. Rethrowing a modified reason needs `erlang:raise/3`. Inspecting the
 heterogeneous map from `map_ops/2` directly remains unsupported.
+
+### Evaluating project callbacks
+
+For the supported `use Mix.Project` form, the project graph handles
+registration. The compiler reads literal options directly. When the
+options require computation it expands the project module in Rust and
+runs `project/0` and the optional `application/0` in an isolated Rust
+evaluator. It supports private helpers, the attributes `@version`,
+`@app`, `@deps` and `@paths`, and the build queries `Mix.env()`
+and `Mix.target()`. Both paths validate the same set of options.
+Unknown hooks, unsupported expressions and unknown options stop the
+build. This mechanism does not run arbitrary Mix plugins.
+
+The project test changes the source directory through a private helper.
+The separate application comparison asks Mix for the defaults, version
+and dependency result of the same project in development and test.
+The Rust builds run without a VM or a recorded answer. The root manifest
+and build-time configuration follow the same explicit alternative rule
+as application source. Dependencies are exempt.
+
+### Configuration values and their source locations
+
+The Rust compiler evaluates local bindings in source order and merges
+nested keyword settings across calls to Config. A later write to one
+field can leave a sibling in place. Maps replace the prior value.
+For a module selected through a configuration read, the reachability
+report identifies the assignment that supplied it. In the selector
+tests, a handler, its superseded value and a label can all have the
+same atom. Only the surviving handler is marked as a receiver.
+
+The application comparison runs Mix and the independent compiler in
+separate derivations. Both native and actor programs read nested
+compile-time settings with atom and binary keys. The examples distinguish
+an explicit nil from a missing path. They also compare the environment
+and target seen in config.exs and runtime.exs for development and test
+on the host, and for test with a different target. A separate launcher
+changes MIX_ENV, MIX_TARGET and a value read by System.get_env between
+runs of one executable. Only the last value should change.

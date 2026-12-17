@@ -189,7 +189,7 @@ pub struct Env {
     /// `compiled`.
     pub loaded: Rc<BTreeMap<String, Option<Exports>>>,
     pub(crate) queries: Option<Rc<crate::project::Queries>>,
-    pub(crate) config_env: Option<String>,
+    pub(crate) config_env: Option<(String, String)>,
     pub(crate) settings: Option<Rc<crate::settings::Settings>>,
     /// The functions and the macros imported, `functions` and `macros`:
     /// each module with the set it imports from, the latest import first.

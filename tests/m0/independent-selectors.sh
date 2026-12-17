@@ -1,0 +1,493 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The same helper can return a label or a module. When the second
+# argument is unrestricted, every field can become the receiver.
+mkdir -p projected/{config,lib}
+cp configured-handler/mix.exs projected/mix.exs
+for api in Keyword.get Map.get Map.fetch!; do
+  case "$api" in
+    Keyword.get) options='[handler: MyApp.Other, alternate: MyApp.Handler, label: MyApp.MissingLabel]' ;;
+    *) options='%{handler: MyApp.Other, alternate: MyApp.Handler, label: MyApp.MissingLabel}' ;;
+  esac
+  for selector in bounded unrestricted; do
+    case "$selector" in
+      bounded) key='if System.get_env("EXN_SELECT") == "one", do: :handler, else: :alternate' ;;
+      unrestricted) key='String.to_atom(System.get_env("EXN_SELECT", "handler"))' ;;
+    esac
+    printf 'import Config\nconfig :my_app, :options, %s\n' "$options" >projected/config/config.exs
+    cat >projected/lib/main.ex <<EX
+defmodule MyApp.Other do
+  def run, do: "configured"
+end
+
+defmodule MyApp do
+  def main do
+    options = Application.fetch_env!(:my_app, :options)
+    IO.puts(lookup(options, :label) == MyApp.MissingLabel)
+    key = $key
+    IO.puts(apply(lookup(options, key), :run, []))
+  end
+
+  defp lookup(options, key), do: $api(options, key)
+end
+EX
+    if EXN_SELECT=one exn check projected --native --diagnostics json >stdout 2>stderr; then
+      echo "$api accepted a missing module through a $selector key" >&2
+      exit 1
+    fi
+    tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+    sed 's/config :my_app, :handler/config :my_app, :options, key path [:alternate]/' expected-config-error >expected
+    diff -u expected actual
+    sed -i 's/alternate: MyApp.Handler/alternate: MyApp.Other/' projected/config/config.exs
+    if [[ $selector == unrestricted ]]; then
+      if exn check projected --native --diagnostics json >stdout 2>stderr; then
+        echo "$api ignored the label despite an unrestricted key" >&2
+        exit 1
+      fi
+      tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+      sed 's/MyApp.Handler/MyApp.MissingLabel/g;s/\[:alternate\]/[:label]/' expected | diff -u - actual
+    else
+      exn explain-reachability projected --native | jq -e '
+        .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
+        [["my_app","options","alternate"],["my_app","options","handler"]]'
+    fi
+  done
+done
+
+# An export query returns a boolean. Its module operand must still
+# resolve. A known module without the requested export simply returns false.
+mkdir -p exports/{config,lib}
+cp configured-handler/mix.exs exports/mix.exs
+for query in 'function_exported?' ':erlang.function_exported'; do
+  output=export-kernel
+  if [[ $query == :erlang.* ]]; then output=export-erlang; fi
+  cat >exports/config/config.exs <<'EX'
+import Config
+config :my_app, :handler, MyApp.Handler
+config :my_app, :label, MyApp.Handler
+EX
+  cat >exports/lib/main.ex <<EX
+defmodule MyApp.Other do
+  def run, do: "other"
+end
+defmodule MyApp do
+  def main do
+    IO.puts(Application.get_env(:my_app, :label) == MyApp.Handler)
+    IO.inspect(exports(Application.fetch_env!(:my_app, :handler)))
+  end
+  defp exports(candidate), do: {$query(candidate, :run, 0), $query(candidate, :absent, 0)}
+end
+EX
+  if exn check exports --native --diagnostics json >stdout 2>stderr; then
+    echo "$query ignored a missing configured module" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+  diff -u expected-config-error actual
+  sed -i 's/:handler, MyApp.Handler/:handler, MyApp.Other/' exports/config/config.exs
+  exn explain-reachability exports --native | jq -e '
+    .source_aliases | map(select(.config_receiver) | .config_path) == [["my_app","handler"]]'
+  exn emit-rust exports --native --out-dir "$output"
+  cargo build --manifest-path "$output/Cargo.toml" --offline --frozen
+  "$output/target/debug/exnative-application" >actual
+  printf 'true\n{true, false}\n' | diff -u - actual
+done
+
+# The function name also needs specialization across a call boundary.
+# Only the module argument may be marked as a receiver.
+mkdir -p export-forward/lib
+cp configured-handler/mix.exs export-forward/mix.exs
+cat >export-forward/lib/main.ex <<'EX'
+defmodule MyApp.Other do
+  def run, do: "other"
+end
+defmodule MyApp do
+  def main do
+    IO.inspect(forward(MyApp.Other, :run, MyApp.Other))
+    IO.inspect(forward(MyApp.Other, :absent, MyApp.Other))
+  end
+  defp forward(owner, operation, data), do: {query(operation, owner), data == owner}
+  defp query(operation, owner), do: function_exported?(owner, operation, 0)
+end
+EX
+exn explain-reachability export-forward --native | jq -e '
+  .source_aliases | map(select(.receiver_argument) | [.line,.column]) | sort == [[6,24],[7,24]]'
+exn emit-rust export-forward --native --out-dir forwarded-exports
+cargo build --manifest-path forwarded-exports/Cargo.toml --offline --frozen
+forwarded-exports/target/debug/exnative-application >actual
+printf '{true, true}\n{false, true}\n' | diff -u - actual
+
+# Only one arm writes the handler. Either the initial setting or the
+# override can supply the receiver, independent of the build environment.
+mkdir -p optional/{lib,config}
+cp configured-handler/mix.exs optional/mix.exs
+cat >optional/config/config.exs <<'EX'
+import Config
+config :my_app, :handler, MyApp.Handler
+EX
+cat >optional/config/runtime.exs <<'EX'
+import Config
+if System.get_env("EXN_SELECT") == "one" do
+  config :my_app, :handler, MyApp.Other
+else
+  config :my_app, :label, MyApp.Handler
+end
+EX
+cat >optional/lib/main.ex <<'EX'
+defmodule MyApp.Other do
+  def run, do: "other"
+end
+
+defmodule MyApp do
+  def main do
+    IO.puts(apply(Application.fetch_env!(:my_app, :handler), :run, []))
+    IO.inspect(Application.get_env(:my_app, :label, :absent))
+  end
+end
+EX
+for missing in default override; do
+  if [[ $missing == override ]]; then
+    sed -i 's/MyApp.Handler/MyApp.Other/' optional/config/config.exs
+    sed -i 's/MyApp.Other/MyApp.Handler/' optional/config/runtime.exs
+  fi
+  if EXN_SELECT=one exn check optional --native --diagnostics json >stdout 2>stderr; then
+    echo "accepted a missing $missing handler in a one-sided write" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+  diff -u expected-config-error actual
+done
+cat >>optional/lib/main.ex <<'EX'
+defmodule MyApp.Handler do
+  def run, do: "handler"
+end
+EX
+exn explain-reachability optional --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
+  all(.[]; .config_path == ["my_app","handler"])'
+exn emit-rust optional --native --out-dir one-sided
+cargo build --manifest-path one-sided/Cargo.toml --offline --frozen
+EXN_SELECT=one one-sided/target/debug/exnative-application >actual
+EXN_SELECT=two one-sided/target/debug/exnative-application >>actual
+printf 'handler\n:absent\nother\nMyApp.Handler\n' | diff -u - actual
+
+# A change to a sibling keyword field leaves the previous handler
+# available. A runtime-computed handler remains unbounded.
+mkdir -p inherited/{config,lib}
+cp configured-handler/mix.exs inherited/mix.exs
+cat >inherited/config/config.exs <<'EX'
+import Config
+config :my_app, :options, handler: MyApp.Handler, label: MyApp.Missing
+EX
+cat >inherited/config/runtime.exs <<'EX'
+import Config
+if System.get_env("EXN_SELECT") == "one" do
+  config :my_app, :options, handler: MyApp.Other
+else
+  config :my_app, :options, label: MyApp.Missing
+end
+EX
+cat >inherited/lib/main.ex <<'EX'
+defmodule MyApp.Other do
+  def run, do: "override"
+end
+defmodule MyApp do
+  def main do
+    options = Application.fetch_env!(:my_app, :options)
+    IO.puts(Keyword.get(options, :label) == MyApp.Missing)
+    IO.puts(apply(Keyword.get(options, :handler), :run, []))
+  end
+end
+EX
+if EXN_SELECT=one exn check inherited --native --diagnostics json >stdout 2>stderr; then
+  echo "accepted a missing inherited handler" >&2
+  exit 1
+fi
+tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+sed 's/config :my_app, :handler/config :my_app, :options, key path [:handler]/' expected-config-error | diff -u - actual
+cat >>inherited/lib/main.ex <<'EX'
+defmodule MyApp.Handler do
+  def run, do: "default"
+end
+EX
+exn explain-reachability inherited --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
+  all(.[]; .config_path == ["my_app","options","handler"])'
+exn emit-rust inherited --native --out-dir inherited-key
+cargo build --manifest-path inherited-key/Cargo.toml --offline --frozen
+EXN_SELECT=one inherited-key/target/debug/exnative-application >actual
+EXN_SELECT=two inherited-key/target/debug/exnative-application >>actual
+printf 'true\noverride\ntrue\ndefault\n' | diff -u - actual
+sed -i 's/handler: MyApp.Other/handler: String.to_atom(System.get_env("EXN_HANDLER", "Elixir.MyApp.Other"))/' inherited/config/runtime.exs
+if exn check inherited --native --diagnostics json >stdout 2>stderr; then
+  echo "accepted an unbounded handler in an optional field" >&2
+  exit 1
+fi
+tail -n1 stderr | jq -e '.code=="EXN-CONFIG-MODULE" and (.message | contains("key path [:handler]) whose possible names are unknown at build time"))'
+
+# A literal inline in a runtime call has the syntax role "config".
+# Attach the destination field established by the call to this site.
+cat >inherited/config/runtime.exs <<'EX'
+import Config
+config :my_app, :options, Keyword.put([label: MyApp.Other], :handler, MyApp.Other)
+EX
+exn explain-reachability inherited --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  length == 1 and .[0].role == "config" and .[0].atom == "Elixir.MyApp.Other" and
+  .[0].config_path == ["my_app","options","handler"] and .[0].column == 71 and
+  (.[0].file | endswith("runtime.exs"))'
+
+# A computed write can update the handler or leave it at its default.
+# The key and replacement are still evaluated by the runtime loader.
+cat >inherited/config/runtime.exs <<'EX'
+import Config
+key = if System.get_env("EXN_SELECT") == "one", do: :handler, else: :label
+config :my_app, :options, Keyword.put([], key, MyApp.Other)
+EX
+exn explain-reachability inherited --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
+  all(.[]; .config_path == ["my_app","options","handler"])'
+exn emit-rust inherited --native --out-dir computed-write
+cargo build --manifest-path computed-write/Cargo.toml --offline --frozen
+EXN_SELECT=one computed-write/target/debug/exnative-application >actual
+EXN_SELECT=two computed-write/target/debug/exnative-application >>actual
+printf 'true\noverride\nfalse\ndefault\n' | diff -u - actual
+
+sed -i 's/MyApp.Other/MyApp.Missing/' inherited/config/runtime.exs
+if EXN_SELECT=two exn check inherited --native --diagnostics json >stdout 2>stderr; then
+  echo "accepted an absent module at a possible destination key" >&2
+  exit 1
+fi
+tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+sed 's/MyApp.Handler/MyApp.Missing/g;s/config :my_app, :handler/config :my_app, :options, key path [:handler]/' expected-config-error | diff -u - actual
+sed -i 's/do: :handler/do: :title/' inherited/config/runtime.exs
+exn check inherited --native
+
+# A computed setting must evaluate its key and value once. Only the
+# selected setting is written. Both defaults are possible at analysis time.
+cat >optional/config/config.exs <<'EX'
+import Config
+config :my_app, :handler, MyApp.Other
+config :my_app, :label, MyApp.Missing
+EX
+cat >optional/config/runtime.exs <<'EX'
+import Config
+key = if System.get_env("EXN_SELECT") == "one", do: :handler, else: :label
+config :my_app, key, MyApp.Handler
+EX
+exn explain-reachability optional --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
+  all(.[]; .config_path == ["my_app","handler"])'
+exn emit-rust optional --native --out-dir computed-setting
+cargo build --manifest-path computed-setting/Cargo.toml --offline --frozen
+EXN_SELECT=one computed-setting/target/debug/exnative-application >actual
+EXN_SELECT=two computed-setting/target/debug/exnative-application >>actual
+printf 'handler\nMyApp.Missing\nother\nMyApp.Handler\n' | diff -u - actual
+sed -i 's/MyApp.Handler/MyApp.Missing/' optional/config/runtime.exs
+if EXN_SELECT=two exn check optional --native --diagnostics json >stdout 2>stderr; then
+  echo "accepted a missing module in a computed application key" >&2
+  exit 1
+fi
+tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+sed 's/MyApp.Handler/MyApp.Missing/g' expected-config-error | diff -u - actual
+sed -i 's/^key = .*/key = String.to_atom(System.get_env("EXN_KEY", "label"))/' optional/config/runtime.exs
+if exn check optional --native >stdout 2>stderr; then
+  echo "accepted an unknown application key" >&2
+  exit 1
+fi
+grep -F 'configuration key is not literal or a finite choice of atoms' stderr
+
+mkdir -p merge/{config,lib}
+cp configured-handler/mix.exs merge/mix.exs
+cat >merge/config/config.exs <<'EX'
+import Config
+x = 1
+config :my_app, flags: [ok: 1, ok: 2, other: %{"v" => 42, missing: nil}, empty: nil]
+config :my_app, settings: [first: x, nest: [x: x, y: 2], last: 2],
+  list: [x], tag: :old, empty: [initial: x], pairs: [x: [a: x], x: [b: 2]]
+x = x + 3
+config :my_app, settings: [nest: [z: 3, x: x], first: 5],
+  list: [2], tag: nil, empty: [], pairs: [x: [z: 3], x: [w: x]]
+EX
+cat >merge/lib/main.ex <<'EX'
+defmodule MyApp do
+  @settings Application.compile_env!(:my_app, :settings)
+  @first Application.compile_env!(:my_app, [:flags, :ok])
+  @v Application.compile_env!(:my_app, [:flags, :other, "v"])
+  @nil_value Application.compile_env(:my_app, [:flags, :other, :missing], :default)
+  @nested Application.compile_env(:my_app, [:flags, :empty, :x], :default)
+  @missing Application.compile_env(:my_app, [:absent, :x], :default)
+  def main do
+    IO.inspect({@first, @v, @nil_value, @nested, @missing} == {1, 42, nil, :default, :default})
+    IO.inspect(@settings == [last: 2, nest: [y: 2, z: 3, x: 4], first: 5])
+    IO.inspect(Application.fetch_env!(:my_app, :settings) == @settings)
+    IO.inspect(Application.fetch_env!(:my_app, :list) == [2])
+    IO.inspect(Application.fetch_env!(:my_app, :tag) == nil)
+    IO.inspect(Application.fetch_env!(:my_app, :empty) == [initial: 1])
+    IO.inspect(Application.fetch_env!(:my_app, :pairs) == [x: [a: 1, z: 3], x: [b: 2, w: 4]])
+  end
+end
+EX
+exn emit-rust merge --native --out-dir merged
+cargo build --manifest-path merged/Cargo.toml --offline --frozen
+merged/target/debug/exnative-application >actual
+printf 'true\n%.0s' {1..7} | diff -u - actual
+
+# The first handler has the same atom as its replacement. Only the
+# assignment whose value reaches the surviving field is a receiver.
+mkdir -p setting-sites/{config,lib}
+cp configured-handler/mix.exs setting-sites/mix.exs
+cp inherited/lib/main.ex setting-sites/lib/main.ex
+cat >setting-sites/config/config.exs <<'EX'
+import Config
+config :my_app, :options, handler: MyApp.Other
+handler = MyApp.Other
+config :my_app, :options, handler: handler, label: MyApp.Other
+config :my_app, :options, unrelated: MyApp.Other
+EX
+exn explain-reachability setting-sites --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  length == 1 and .[0].role == "value" and .[0].line == 3 and
+  .[0].config_path == ["my_app","options","handler"]'
+
+# A map replaces its predecessor wholesale. Rebinding the local after
+# the map was built cannot change which site provided its handler.
+sed -i 's/Keyword.get(options, /Map.fetch!(options, /g' setting-sites/lib/main.ex
+cat >setting-sites/config/config.exs <<'EX'
+import Config
+config :my_app, :options, %{handler: MyApp.Other}
+handler = MyApp.Other
+options = %{handler: handler, label: MyApp.Other}
+handler = MyApp.Other
+config :my_app, :options, options
+EX
+exn explain-reachability setting-sites --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  length == 1 and .[0].role == "value" and .[0].line == 3 and
+  .[0].config_path == ["my_app","options","handler"]'
+
+mkdir -p target-config/{config,lib}
+cp configured-handler/mix.exs target-config/mix.exs
+cat >target-config/config/config.exs <<'EX'
+import Config
+config :my_app, :build, {config_env(), config_target()}
+EX
+cat >target-config/lib/main.ex <<'EX'
+defmodule MyApp do
+  @build Application.compile_env!(:my_app, :build)
+  def main, do: IO.inspect(@build)
+end
+EX
+MIX_ENV=test MIX_TARGET=board exn emit-rust target-config --native --out-dir built-target
+cargo build --manifest-path built-target/Cargo.toml --offline --frozen
+MIX_ENV=dev MIX_TARGET=host built-target/target/debug/exnative-application >actual
+printf '{:test, :board}\n' | diff -u - actual
+
+cat >target-config/config/runtime.exs <<'EX'
+import Config
+target = config_target()
+config :my_app, :startup, {config_env(), target, System.get_env("LAUNCH")}
+EX
+cat >target-config/lib/main.ex <<'EX'
+defmodule MyApp do
+  def main, do: IO.inspect(Application.fetch_env!(:my_app, :startup))
+end
+EX
+MIX_ENV=prod MIX_TARGET=board exn emit-rust target-config --native --out-dir runtime-target
+cargo build --manifest-path runtime-target/Cargo.toml --offline --frozen
+MIX_ENV=dev MIX_TARGET=host LAUNCH=first runtime-target/target/debug/exnative-application >actual
+MIX_ENV=test MIX_TARGET=other LAUNCH=second runtime-target/target/debug/exnative-application >>actual
+printf '{:prod, :board, "first"}\n{:prod, :board, "second"}\n' | diff -u - actual
+
+# Both possible reads must resolve, even with the other key selected
+# during compilation. A duplicate atom stored as a label remains data.
+mkdir -p read-keys/{config,lib}
+cp configured-handler/mix.exs read-keys/mix.exs
+cat >"read-keys/lib/main.ex" <<'EX'
+defmodule MyApp.Handler do
+  def run, do: "configured"
+end
+defmodule MyApp.Other do
+  def run, do: "other"
+end
+defmodule MyApp do
+  def main do
+    key = if System.get_env("EXN_SELECT") == "first", do: :handler, else: :alternate
+    IO.puts(apply(Application.fetch_env!(:my_app, key), :run, []))
+    IO.puts(Application.get_env(:my_app, key) == MyApp.Handler)
+    IO.inspect(Application.fetch_env(:my_app, key))
+    IO.puts(Application.get_env(:my_app, key, fallback()) == MyApp.Other)
+  end
+  defp fallback do
+    IO.puts("eager")
+    :missing
+  end
+end
+EX
+cat >"read-keys/config/config.exs" <<'EX'
+import Config
+config :my_app, :handler, MyApp.Handler
+config :my_app, :alternate, MyApp.Other
+config :my_app, :label, MyApp.Other
+EX
+exn explain-reachability read-keys --native | jq -e '
+  .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
+  [["my_app","alternate"],["my_app","handler"]]'
+exn emit-rust read-keys --native --out-dir read-output
+cargo build --manifest-path read-output/Cargo.toml --offline --frozen
+EXN_SELECT=first read-output/target/debug/exnative-application >actual
+printf 'configured\ntrue\n{:ok, MyApp.Handler}\neager\nfalse\n' | diff -u - actual
+EXN_SELECT=second read-output/target/debug/exnative-application >actual
+printf 'other\nfalse\n{:ok, MyApp.Other}\neager\ntrue\n' | diff -u - actual
+sed -i 's/^defmodule MyApp.Handler do/defmodule MyApp.Unused do/' read-keys/lib/main.ex
+if EXN_SELECT=second exn check read-keys --native --diagnostics json >stdout 2>stderr; then
+  echo 'accepted an unresolved module behind the other key' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+diff -u expected-config-error actual
+
+# The same bound variable cannot select the two off-diagonal cells.
+# Their missing modules are labels, even though both keys are read.
+mkdir -p read-keys/helper/lib
+sed -i 's/version: "0.1.0"/version: "0.1.0", deps: [{:helper, path: "helper"}]/' read-keys/mix.exs
+sed -e 's/MyApp.MixProject/Helper.MixProject/' -e 's/:my_app/:helper/' configured-handler/mix.exs >read-keys/helper/mix.exs
+cat >read-keys/helper/lib/helper.ex <<'EX'
+defmodule Helper do
+  def run, do: "helper"
+end
+EX
+cat >read-keys/config/config.exs <<'EX'
+import Config
+config :my_app, my_app: MyApp, helper: Absent.One
+config :helper, my_app: Absent.Two, helper: Helper
+EX
+cat >read-keys/lib/main.ex <<'EX'
+defmodule MyApp do
+  def run, do: "owner"
+  def main do
+    choice = if System.get_env("EXN_SELECT") == "helper", do: :helper, else: :my_app
+    IO.puts(apply(Application.fetch_env!(choice, choice), :run, []))
+  end
+end
+EX
+exn explain-reachability read-keys --native | jq -e '
+  .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
+  [["helper","helper"],["my_app","my_app"]]'
+exn emit-rust read-keys --native --out-dir same-key
+cargo build --manifest-path same-key/Cargo.toml --offline --frozen
+EXN_SELECT=root same-key/target/debug/exnative-application >actual
+EXN_SELECT=helper same-key/target/debug/exnative-application >>actual
+printf 'owner\nhelper\n' | diff -u - actual
+
+sed -i 's/choice = if .*/choice = String.to_atom(System.get_env("EXN_SELECT", "my_app"))/' read-keys/lib/main.ex
+if exn check read-keys --native --diagnostics json >stdout 2>stderr; then
+  echo 'accepted an unrestricted application name' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -e '.code == "EXN-TYPE" and (.message | contains("application name"))'

@@ -72,8 +72,9 @@ end
 Set `EXN_ALLOW_MISSING_ELSE=1` on a compiler invocation to use ordinary
 Elixir behavior, for example `EXN_ALLOW_MISSING_ELSE=1 exn check legacy.ex --native`.
 The check runs on source before macro expansion. It covers standalone
-files, Mix application sources (including cached builds), and the project's
-`config/runtime.exs`. Dependencies and compiler libraries are exempt.
+files, Mix application sources (including cached builds), the root
+`mix.exs`, `config/config.exs`, and `config/runtime.exs` in the independent compiler.
+Dependencies and compiler libraries are exempt.
 
 You can also pass a project directory. ExNative reads literal
 `Mix.Project` definitions and local path dependencies directly from

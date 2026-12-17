@@ -337,6 +337,6 @@ impl Analyzer<'_> {
                 },
             },
         });
-        Ok(self.case_expression(operands, clauses, true, MatchFailure::Unreachable))
+        Ok(self.module_dispatch(operands, clauses))
     }
 }

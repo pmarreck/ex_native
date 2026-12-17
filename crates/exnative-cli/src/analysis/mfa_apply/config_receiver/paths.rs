@@ -52,8 +52,37 @@ impl Paths {
             ) else {
                 continue;
             };
+            if write.optional {
+                match &write.value {
+                    BootValue::Keyword => continue,
+                    BootValue::Choices(names) => {
+                        if let Some(leaf) = self
+                            .0
+                            .iter_mut()
+                            .find(|leaf| leaf.cell == cell && leaf.keys == keys)
+                        {
+                            if !leaf.atoms.is_empty() {
+                                leaf.atoms
+                                    .extend(names.iter().map(|(name, _)| name.clone()));
+                            }
+                            continue;
+                        }
+                        if self.0.iter().any(|leaf| {
+                            leaf.cell == cell
+                                && keys.starts_with(&leaf.keys)
+                                && leaf.atoms.is_empty()
+                        }) {
+                            continue;
+                        }
+                    }
+                    BootValue::Dynamic => (),
+                }
+            }
             self.0.retain_mut(|leaf| {
-                if leaf.cell != cell || !write.replaces(&leaf.keys, keys) {
+                if leaf.cell != cell
+                    || (write.optional && matches!(write.value, BootValue::Choices(_)))
+                    || !write.replaces(&leaf.keys, keys)
+                {
                     return true;
                 }
                 if matches!(write.value, BootValue::Dynamic) && leaf.keys.len() > keys.len() {
@@ -160,5 +189,42 @@ impl Paths {
                         ..prefix
                     })
             })
+    }
+}
+
+impl Paths {
+    pub(super) fn depth(&self) -> usize {
+        self.0.iter().map(|leaf| leaf.keys.len()).max().unwrap_or(0)
+    }
+
+    // An unrestricted key can select every child of this particular
+    // container. Include the unknown remainder of a computed container.
+    pub(super) fn children(
+        &self,
+        cell: usize,
+        prefix: Path,
+        out: &mut std::collections::BTreeSet<Path>,
+    ) {
+        let keys = self.keys(prefix);
+        for (leaf, entry) in self.0.iter().enumerate() {
+            if entry.cell == cell
+                && !prefix.further
+                && entry.keys.starts_with(keys)
+                && entry.keys.len() > keys.len()
+            {
+                out.insert(Path {
+                    leaf,
+                    start: 0,
+                    end: keys.len() + 1,
+                    further: false,
+                });
+            }
+        }
+        if self.atoms(cell, prefix).is_some_and(<[String]>::is_empty) {
+            out.insert(Path {
+                further: true,
+                ..prefix
+            });
+        }
     }
 }

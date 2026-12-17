@@ -2,9 +2,13 @@
 //! The generated loader still evaluates the original expression exactly
 //! once. A dynamic alternative cannot be justified by a literal sibling.
 use super::{BootValue, BootWrite, Term, atom, get, list, literal, triple, tuple};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) type Locals = BTreeMap<String, Vec<BootWrite>>;
+#[derive(Clone, Default)]
+pub(super) struct Locals {
+    bindings: BTreeMap<String, Vec<BootWrite>>,
+    build_settings: bool,
+}
 
 fn variable(term: &Term) -> Option<&str> {
     let (name, _, context) = triple(term)?;
@@ -26,16 +30,16 @@ pub(super) fn assign(locals: &mut Locals, pattern: &Term, value: &Term) {
         record(locals, &mut result, Vec::new(), value);
     }
     if let Some(name) = variable(pattern) {
-        locals.insert(name.to_owned(), result);
+        locals.bindings.insert(name.to_owned(), result);
     } else {
-        locals.clear();
+        locals.bindings.clear();
     }
 }
 
 // Unknown nested assignments may rebind a captured value. Forget the
 // affected name instead of validating a later use against a stale value.
 pub(super) fn invalidate(locals: &mut Locals, value: &Term) {
-    if locals.is_empty() {
+    if locals.bindings.is_empty() {
         return;
     }
     if let Some((op, _, args)) = triple(value)
@@ -44,9 +48,9 @@ pub(super) fn invalidate(locals: &mut Locals, value: &Term) {
     {
         match variable(pattern) {
             Some(key) => {
-                locals.remove(key);
+                locals.bindings.remove(key);
             }
-            None => locals.clear(),
+            None => locals.bindings.clear(),
         }
     }
     if let Term::Tuple(items) | Term::List { items, .. } = value {
@@ -56,18 +60,40 @@ pub(super) fn invalidate(locals: &mut Locals, value: &Term) {
     }
 }
 
+pub(super) fn keys(locals: &Locals, key: &Term) -> Option<BTreeSet<String>> {
+    let mut writes = Vec::new();
+    record(locals, &mut writes, Vec::new(), key);
+    let [
+        BootWrite {
+            path,
+            value: BootValue::Choices(choices),
+            optional: false,
+        },
+    ] = writes.as_slice()
+    else {
+        return None;
+    };
+    (path.is_empty() && !choices.is_empty())
+        .then(|| choices.iter().map(|(key, _)| key.clone()).collect())
+}
+
+fn append(out: &mut Vec<BootWrite>, prefix: &[String], writes: &[BootWrite]) {
+    for write in writes {
+        let mut next = prefix.to_vec();
+        next.extend_from_slice(&write.path);
+        out.push(BootWrite {
+            path: next,
+            value: write.value.clone(),
+            optional: write.optional,
+        });
+    }
+}
+
 pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String>, term: &Term) {
     if let Some(name) = variable(term)
-        && let Some(writes) = locals.get(name)
+        && let Some(writes) = locals.bindings.get(name)
     {
-        for write in writes {
-            let mut next = path.clone();
-            next.extend_from_slice(&write.path);
-            out.push(BootWrite {
-                path: next,
-                value: write.value.clone(),
-            });
-        }
+        append(out, &path, writes);
         return;
     }
     if let Some((op, _, args)) = triple(term)
@@ -84,22 +110,56 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         out.extend(join(left, right));
         return;
     }
-    // A literal key in Keyword.put/3 replaces the entire subtree of
-    // that field. Preserve the other fields, including their sites.
+    // Each possible key replaces its entire subtree. Keep the original
+    // sites for all siblings, and join alternatives for the proof only.
     if let Some((target, _, args)) = triple(term)
         && let Some((dot, _, receiver)) = triple(target)
         && atom(dot) == Some(".")
         && let Some([module, function]) = list(receiver)
         && atom(function) == Some("put")
         && literal(module).as_deref() == Some("Elixir.Keyword")
-        && let Some([options, Term::Atom(key), value]) = list(args)
+        && let Some([options, key, value]) = list(args)
+        && let Some(keys) = keys(locals, key)
     {
         let mut prior = Vec::new();
         record(locals, &mut prior, path.clone(), options);
-        let mut field = path;
-        field.push(key.clone());
-        out.extend(prior.into_iter().filter(|w| !w.path.starts_with(&field)));
-        record(locals, out, field, value);
+        let mut replacement = Vec::new();
+        record(locals, &mut replacement, Vec::new(), value);
+        let writes = keys.into_iter().map(|key| {
+            let mut field = path.clone();
+            field.push(key);
+            let mut result: Vec<_> = prior
+                .iter()
+                .filter(|w| !w.path.starts_with(&field))
+                .cloned()
+                .collect();
+            append(&mut result, &field, &replacement);
+            result
+        });
+        out.extend(writes.reduce(join).expect("at least one key"));
+        return;
+    }
+    // A build-time map replaces the entire previous setting. Mark
+    // that boundary first, then record its atom fields so a reverse
+    // search finds the supplying alias before the replacement. This
+    // is only provenance. It does not narrow dynamic startup writes.
+    if locals.build_settings
+        && let Some((op, _, args)) = triple(term)
+        && atom(op) == Some("%{}")
+        && let Some(fields) = list(args)
+    {
+        out.push(BootWrite {
+            path: path.clone(),
+            value: BootValue::Dynamic,
+            optional: false,
+        });
+        for pair in fields {
+            if let [Term::Atom(key), value] = tuple(pair) {
+                let mut child = path.clone();
+                child.push(key.clone());
+                record(locals, out, child, value);
+            }
+        }
         return;
     }
     if let Some(items) = list(term)
@@ -116,6 +176,7 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         out.push(BootWrite {
             path: path.clone(),
             value: BootValue::Keyword,
+            optional: false,
         });
         for (key, value) in fields {
             let mut child = path.clone();
@@ -130,33 +191,125 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
     } else {
         BootValue::Dynamic
     };
-    out.push(BootWrite { path, value });
+    out.push(BootWrite {
+        path,
+        value,
+        optional: false,
+    });
 }
 
-/// Match keys by path, independent of keyword order. A missing key can
-/// inherit a previous value through Config's recursive merge. Unless both
-/// sides establish the leaf, its new value is not proven.
+/// A field omitted on one side of a keyword merge inherits its old
+/// value. Only infer this below a proven keyword container. An opaque
+/// replacement may change any field.
 pub(super) fn join(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<BootWrite> {
     use BootValue::{Choices, Dynamic, Keyword};
-    let mut paths = BTreeMap::<_, [Option<BootValue>; 2]>::new();
+    let mut paths = BTreeMap::<_, [Option<(BootValue, bool)>; 2]>::new();
     for (index, writes) in [left, right].into_iter().enumerate() {
-        for BootWrite { path, value } in writes {
+        for BootWrite {
+            path,
+            value,
+            optional,
+        } in writes
+        {
             let entry = &mut paths.entry(path).or_default()[index];
-            *entry = Some(if entry.is_none() { value } else { Dynamic });
+            *entry = Some(if entry.is_none() {
+                (value, optional)
+            } else {
+                (Dynamic, optional)
+            });
         }
     }
+    // The ordered traversal visits each parent before its children.
+    let mut containers = BTreeSet::<Vec<String>>::new();
     paths
         .into_iter()
         .map(|(path, pair)| {
-            let value = match pair {
+            let mut optional = pair.iter().flatten().any(|(_, optional)| *optional);
+            let value = match pair.map(|v| v.map(|(value, _)| value)) {
                 [Some(Choices(mut a)), Some(Choices(b))] => {
                     a.extend(b);
                     Choices(a)
                 }
                 [Some(Keyword), Some(Keyword)] => Keyword,
+                [Some(value), None] | [None, Some(value)]
+                    if path
+                        .split_last()
+                        .is_some_and(|(_, parent)| containers.contains(parent)) =>
+                {
+                    optional = true;
+                    value
+                }
                 _ => Dynamic,
             };
-            BootWrite { path, value }
+            if matches!(value, Keyword) {
+                containers.insert(path.clone());
+            }
+            BootWrite {
+                path,
+                value,
+                optional,
+            }
         })
         .collect()
+}
+
+// When a whole setting is absent in one branch the other branch's
+// writes may run or be skipped. Do not invent a write of nil, or
+// discard the prior module if skipping the write leaves it active.
+pub(super) fn statements(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<BootWrite> {
+    let mut groups = BTreeMap::<_, [Vec<BootWrite>; 2]>::new();
+    for (index, writes) in [left, right].into_iter().enumerate() {
+        for write in writes {
+            groups.entry(write.path[..2].to_vec()).or_default()[index].push(write);
+        }
+    }
+    groups
+        .into_values()
+        .flat_map(|[left, right]| {
+            if left.is_empty() || right.is_empty() {
+                let mut writes = if left.is_empty() { right } else { left };
+                for write in &mut writes {
+                    write.optional = true;
+                }
+                writes
+            } else {
+                join(left, right)
+            }
+        })
+        .collect()
+}
+
+/// Recover alias sites from config.exs. The evaluated settings supply
+/// the actual values. A local keeps the sites from its assignment even
+/// after rebinding, and a later write can supersede the same atom.
+pub(in crate::direct::project) fn setting_sites(tree: &Term) -> Vec<BootWrite> {
+    let forms = match triple(tree) {
+        Some((op, _, body)) if atom(op) == Some("__block__") => list(body).unwrap_or_default(),
+        _ => std::slice::from_ref(tree),
+    };
+    let mut locals = Locals {
+        build_settings: true,
+        ..Default::default()
+    };
+    let mut writes = Vec::new();
+    for form in forms {
+        let Some((head, _, args)) = triple(form) else {
+            continue;
+        };
+        match (atom(head), list(args)) {
+            (Some("="), Some([pattern, value])) => assign(&mut locals, pattern, value),
+            (Some("config"), Some([Term::Atom(app), options])) => {
+                invalidate(&mut locals, options);
+                record(&locals, &mut writes, vec![app.clone()], options);
+            }
+            (Some("config"), Some([Term::Atom(app), key, value])) => {
+                let Some(key) = literal(key) else { continue };
+                invalidate(&mut locals, value);
+                record(&locals, &mut writes, vec![app.clone(), key], value);
+            }
+            _ => (),
+        }
+    }
+    writes.retain(|write| write.path.len() >= 2);
+    writes
 }

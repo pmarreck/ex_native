@@ -87,7 +87,7 @@ impl Graph {
             }
             return Ok(name.to_owned());
         }
-        let manifest = manifest::read(&root, &mut self.warnings)?;
+        let manifest = manifest::read(&root, expected.is_none(), &mut self.warnings)?;
         let app = manifest.app;
         if let Some(name) = expected
             && name != app
@@ -243,13 +243,19 @@ fn configuration(
     let file = utf8(&source)?;
     let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let (forms, warnings) = parse(file, &text)?;
+    crate::explicit_else::check_source(file, &forms)?;
     out.warnings.extend(warnings);
-    let mut refs = References::default();
+    let mut refs = References {
+        settings: runtime::setting_sites(&forms),
+        ..Default::default()
+    };
     refs.source.files.push(file.into());
     refs.source.add(0, config_references(&forms));
     out.references.push(refs);
     let environment = env::var("MIX_ENV").unwrap_or_else(|_| "dev".into());
-    let settings = Settings::read(&text, &environment, lib).map_err(|e| stopped(file, e))?;
+    let target = env::var("MIX_TARGET").unwrap_or_else(|_| "host".into());
+    let settings = Settings::from_forms(&forms, file, &environment, &target, lib)
+        .map_err(|e| stopped(file, e))?;
     let span = Span {
         file: file.into(),
         line: 1,

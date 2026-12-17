@@ -61,6 +61,7 @@ fn emit_case<'a>(
         clauses,
         exhaustive,
         failure,
+        ..
     } = &expr.kind
     else {
         unreachable!("case emitter requires an ordered case");

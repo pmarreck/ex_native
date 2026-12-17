@@ -175,7 +175,8 @@ impl Flow {
                         "Elixir.Kernel" | "erlang",
                         "apply" | "spawn" | "spawn_monitor" | "spawn_link",
                         3
-                    ) | ("erlang", "make_fun", 3)
+                    ) | ("erlang", "make_fun" | "function_exported", 3)
+                        | ("Elixir.Kernel", "function_exported?", 3)
                         | ("erlang", "spawn_opt", 4)
                         | ("Elixir.Process", "spawn", 4)
                 );
@@ -352,6 +353,29 @@ fn timer_module_roles_survive_forwarding_without_changing_atoms() {
             .find(|f| f.name == "pass")
             .unwrap();
         assert_eq!(pass.module_params, [0, 1], "{api}");
+        assert_eq!(
+            compiled.references[0].receivers,
+            BTreeSet::from([(2, 30, "Elixir.Example".into())]),
+            "{api}"
+        );
+    }
+}
+
+#[test]
+fn export_query_separates_module_function_and_data() {
+    for api in ["function_exported?", ":erlang.function_exported"] {
+        let text = format!(
+            r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(owner, operation, data), do: {{query(operation, owner), data}}
+          defp query(operation, owner), do: {api}(owner, operation, 0)
+        end"#
+        );
+        let compiled = super::lower("roles.ex", &text, Some(Default::default())).unwrap();
+        for name in ["pass", "query"] {
+            let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(f.module_params, [0, 1], "{api} via {name}");
+        }
         assert_eq!(
             compiled.references[0].receivers,
             BTreeSet::from([(2, 30, "Elixir.Example".into())]),

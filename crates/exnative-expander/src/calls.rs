@@ -31,11 +31,17 @@ pub(crate) fn expand_local_call(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
-    if name == "config_env"
-        && args.is_empty()
-        && let Some(environment) = &e.config_env
+    if args.is_empty()
+        && let Some((environment, target)) = &e.config_env
     {
-        return Ok((Term::atom(environment), s, e));
+        let value = match name {
+            "config_env" => Some(environment),
+            "config_target" => Some(target),
+            _ => None,
+        };
+        if let Some(value) = value {
+            return Ok((Term::atom(value), s, e));
+        }
     }
     if args.len() == 1
         && let Some(kind) = meta::get(meta, "ambiguous_op")

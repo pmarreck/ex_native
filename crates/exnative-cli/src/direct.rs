@@ -43,6 +43,9 @@ use std::path::Path;
 pub(crate) struct References {
     source: Table,
     pub(crate) boot: Vec<BootWrite>,
+    // Build-time settings are already evaluated. Track the sites that
+    // provided them separately from possible startup replacements.
+    settings: Vec<BootWrite>,
     captures: BTreeSet<String>,
     helpers: BTreeSet<helpers::Helper>,
     unicode_conversion: bool,

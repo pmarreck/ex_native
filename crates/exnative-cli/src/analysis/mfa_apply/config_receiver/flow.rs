@@ -3,48 +3,18 @@
 //! arguments ever passed to a shared function. In particular, identity(x)
 //! can feed a dispatch at one call site and ordinary data at another.
 use super::paths::{Path, Paths};
-use crate::analysis::{EnvKey, ExprKind, FunctionId, LoweredFunction, Program, TypedExpr};
+use super::sources::{Source, Sources, lookup, payload};
+use crate::analysis::{
+    EnvKey, ExprKind, FunctionId, LoweredFunction, MatchStep, Program, Projection, TypedExpr,
+};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::Function;
-use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Source {
-    Parameter(usize, Path),
-    Cell(usize, Path),
-}
-
-type Sources = BTreeSet<Source>;
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 struct Summary<'a> {
     returned: Sources,
     receivers: BTreeMap<Source, &'a Span>,
-}
-
-impl Source {
-    fn project(self, keys: &[String], paths: &Paths) -> Option<Self> {
-        Some(match self {
-            Self::Cell(index, path) => Self::Cell(index, paths.append(path, keys)?),
-            Self::Parameter(index, path) => Self::Parameter(index, paths.append(path, keys)?),
-        })
-    }
-}
-fn resolve(source: Source, args: &[Sources], paths: &Paths) -> Sources {
-    match source {
-        Source::Cell(..) => Sources::from([source]),
-        Source::Parameter(index, path) => args
-            .get(index)
-            .into_iter()
-            .flatten()
-            .filter_map(|source| {
-                let mut selected = source.project(paths.keys(path), paths)?;
-                let (Source::Cell(_, key) | Source::Parameter(_, key)) = &mut selected;
-                key.further |= path.further;
-                Some(selected)
-            })
-            .collect(),
-    }
 }
 
 struct Trace<'a, 'b> {
@@ -61,9 +31,63 @@ impl<'a> Trace<'a, '_> {
         subjects: &[Sources],
     ) -> Sources {
         match &expr.kind {
-            ExprKind::Variable(v) => vars.get(v).cloned().unwrap_or_default(),
-            ExprKind::CaseValue { subject, steps } if steps.is_empty() => {
-                subjects.get(*subject).cloned().unwrap_or_default()
+            ExprKind::Atom(atom) => Sources::from([Source::Literal(atom.clone())]),
+            ExprKind::Variable(v) => vars
+                .get(v)
+                .cloned()
+                .unwrap_or_else(|| Sources::from([Source::Unknown])),
+            ExprKind::CaseValue { subject, steps } => {
+                let Some(values) = subjects.get(*subject) else {
+                    return Sources::from([Source::Unknown]);
+                };
+                // Variant tests choose a representation. Only a field
+                // projection removes the success tuple around the value.
+                let mut projected = values.clone();
+                for step in steps {
+                    match step {
+                        MatchStep::Variant(_)
+                        | MatchStep::Variants(_)
+                        | MatchStep::TupleFields(_) => (),
+                        MatchStep::Field(1) => projected = payload(&projected),
+                        _ => return Sources::from([Source::Unknown]),
+                    }
+                }
+                projected
+            }
+            ExprKind::Project {
+                value,
+                projection:
+                    Projection::TupleElement(1) | Projection::ActorTupleElement { index: 1, .. },
+            } => payload(&self.visit(value, vars, subjects)),
+            // get_all_env/1 appends one optional [{key, value}] per
+            // setting. Retain each key until a keyword lookup selects it.
+            ExprKind::ListAppend(entry, rest) => {
+                self.visit(entry, vars, subjects);
+                let mut entries = self.visit(rest, vars, subjects);
+                if let ExprKind::EnvRead { cell, present, .. } = &entry.kind
+                    && let ExprKind::List { items, tail: None } = &present.kind
+                    && let [pair] = items.as_slice()
+                    && let ExprKind::Tuple(fields) = &pair.kind
+                    && let [key, value] = fields.as_slice()
+                    && let ExprKind::Atom(name) = &key.kind
+                    && matches!(value.kind, ExprKind::EnvValue)
+                {
+                    entries.insert(Source::Entry(*cell, name.clone(), Vec::new()));
+                    entries
+                } else {
+                    Sources::from([Source::Unknown])
+                }
+            }
+            ExprKind::EnvRead { cell, present, .. }
+                if matches!(&present.kind, ExprKind::Tuple(items)
+                    if matches!(items.as_slice(), [tag, value]
+                        if matches!(&tag.kind, ExprKind::Atom(name) if name == "ok")
+                            && matches!(value.kind, ExprKind::EnvValue))) =>
+            {
+                for child in expr.children() {
+                    self.visit(child, vars, subjects);
+                }
+                Sources::from([Source::Fetched(*cell)])
             }
             ExprKind::EnvRead { cell, present, .. }
                 if matches!(present.kind, ExprKind::EnvValue) =>
@@ -71,7 +95,7 @@ impl<'a> Trace<'a, '_> {
                 for child in expr.children() {
                     self.visit(child, vars, subjects);
                 }
-                Sources::from([Source::Cell(*cell, Path::default())])
+                Sources::from([Source::Cell(*cell, Vec::new())])
             }
             ExprKind::KeywordGet {
                 list: input,
@@ -86,36 +110,23 @@ impl<'a> Trace<'a, '_> {
                 ..
             } => {
                 let roots = self.visit(input, vars, subjects);
-                self.visit(key, vars, subjects);
+                let keys = self.visit(key, vars, subjects);
                 let mut values = default
                     .as_deref()
                     .map(|e| self.visit(e, vars, subjects))
                     .unwrap_or_default();
-                if let ExprKind::Atom(name) = &key.kind {
-                    values.extend(
-                        roots
-                            .iter()
-                            .filter_map(|s| s.project(std::slice::from_ref(name), self.paths)),
-                    );
-                }
+                values.extend(lookup(&roots, &keys, self.paths));
                 values
             }
-            ExprKind::MapField { value, name, .. } => self
-                .visit(value, vars, subjects)
-                .iter()
-                .filter_map(|s| s.project(std::slice::from_ref(name), self.paths))
-                .collect(),
+            ExprKind::MapField { value, name, .. } => lookup(
+                &self.visit(value, vars, subjects),
+                &Sources::from([Source::Literal(name.clone())]),
+                self.paths,
+            ),
             ExprKind::MapGetRequired { map, key, .. } => {
                 let roots = self.visit(map, vars, subjects);
-                self.visit(key, vars, subjects);
-                if let ExprKind::Atom(name) = &key.kind {
-                    roots
-                        .iter()
-                        .filter_map(|s| s.project(std::slice::from_ref(name), self.paths))
-                        .collect()
-                } else {
-                    Sources::new()
-                }
+                let keys = self.visit(key, vars, subjects);
+                lookup(&roots, &keys, self.paths)
             }
             ExprKind::Block(items) => {
                 let mut last = Sources::new();
@@ -126,6 +137,7 @@ impl<'a> Trace<'a, '_> {
             }
             ExprKind::Case {
                 subjects: inputs,
+                module_subject,
                 clauses,
                 ..
             } => {
@@ -133,6 +145,13 @@ impl<'a> Trace<'a, '_> {
                     .iter()
                     .map(|input| self.visit(input, vars, subjects))
                     .collect();
+                if let Some(index) = module_subject {
+                    for origin in &values[*index] {
+                        self.receivers
+                            .entry(origin.clone())
+                            .or_insert(&inputs[*index].span);
+                    }
+                }
                 let mut returned = Sources::new();
                 for clause in clauses {
                     let mut local = vars.clone();
@@ -160,24 +179,16 @@ impl<'a> Trace<'a, '_> {
                 let Some(callee) = self.known.get(id) else {
                     return Sources::new();
                 };
-                for (&source, &span) in &callee.receivers {
-                    for origin in resolve(source, &args, self.paths) {
+                for (source, &span) in &callee.receivers {
+                    for origin in source.resolve(&args, self.paths) {
                         self.receivers.entry(origin).or_insert(span);
                     }
                 }
                 callee
                     .returned
                     .iter()
-                    .flat_map(|s| resolve(*s, &args, self.paths))
+                    .flat_map(|s| s.resolve(&args, self.paths))
                     .collect()
-            }
-            // Runtime dispatch always ends with this branch. Its module
-            // projects the operand already evaluated by the enclosing case.
-            ExprKind::UndefinedExternalCall { module, .. } => {
-                for origin in self.visit(module, vars, subjects) {
-                    self.receivers.entry(origin).or_insert(&expr.span);
-                }
-                Sources::new()
             }
             _ => {
                 // Descendants may contain a dispatch. A comparison or a
@@ -185,7 +196,7 @@ impl<'a> Trace<'a, '_> {
                 for child in expr.children() {
                     self.visit(child, vars, subjects);
                 }
-                Sources::new()
+                Sources::from([Source::Unknown])
             }
         }
     }
@@ -208,7 +219,7 @@ fn receivers<'a>(
                 .map(|(index, (version, _))| {
                     (
                         *version,
-                        Sources::from([Source::Parameter(index, Path::default())]),
+                        Sources::from([Source::Parameter(index, Vec::new())]),
                     )
                 })
                 .collect();
@@ -234,9 +245,11 @@ fn receivers<'a>(
     known
         .into_values()
         .flat_map(|summary| summary.receivers)
-        .filter_map(|(origin, span)| match origin {
-            Source::Cell(index, path) => Some(((index, path), span)),
-            Source::Parameter(..) => None,
+        .flat_map(|(origin, span)| {
+            origin
+                .receivers(paths)
+                .into_iter()
+                .map(move |key| (key, span))
         })
         .collect()
 }

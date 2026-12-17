@@ -1145,12 +1145,13 @@
         touch "$out"
       '';
       independentProjects = independentTest "projects" ./tests/m0/independent-projects.sh
-        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh}"
+        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh} ${./tests/m0/independent-selectors.sh} ${./tests/m0/independent-fetched.sh}"
         ''cp forwarded.out "$out"'';
       independentProjectFixtures = pkgs.lib.fileset.toSource {
         root = ./tests;
         fileset = pkgs.lib.fileset.unions [
           ./tests/project/simple
+          ./tests/m0/computed-project/mix.exs
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup

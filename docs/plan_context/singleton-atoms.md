@@ -430,18 +430,35 @@ each call separately. Passing a label through a helper used elsewhere
 for dispatch leaves the label unmarked. The analysis stops when another
 pass adds no parameter or configuration origins.
 
-A lookup with a static atom key extends a configuration path. The
-compiler bounds the possible projections by contiguous key sequences
-present in the initial settings. The test reads the same atom from
-`options.handler` and `options.label`, then passes only the handler to
-`apply/3`. The compiler diagnoses a missing handler and accepts the
-unresolved label after the handler is corrected.
+### Computed keys and export queries
+
+The lowered case for a runtime call or export query identifies the
+module operand. The receiver analysis can follow that operand even if
+no module exports the requested function. Calling `function_exported?`
+on a compiled module with a missing export still returns `false`.
+
+The analysis keeps a helper's key parameters symbolic until each call.
+A choice between `:left` and `:right` selects those two fields. A
+separate call reading `:label` through the same helper preserves its
+ordinary atom role. An unrestricted key can select any field in that
+container. The deepest configured path plus a single extra lookup
+bounds the length of summaries for recursive functions.
+
+`tests/m0/independent-selectors.sh` checks the complete missing-module
+diagnostic through `Keyword.get`, `Map.get`, `Map.fetch!` and both
+Elixir and Erlang export queries. It checks the source roles and
+runs the programs with both the original and overridden handlers.
+A branch that changes only a sibling keyword field leaves the previous
+handler reachable. An arbitrary module from the environment still
+fails validation. Unbounded configuration writes, arbitrary container
+functions and the remaining Logger and Registry consumers are open.
 
 ### Startup handler selection
 
-The loader compiles runtime conditions that choose among writes to
-the same application keys. Each branch stages its own expressions in
-source order. At startup only the chosen branch runs. The compiler
+The loader stages each branch in source order. A present write carries
+its value in a singleton list. An empty list means the branch omitted
+the write, so an explicit `nil` or `[]` still overwrites a scalar.
+Only the chosen branch runs at startup. The compiler
 checks both branches even when the build environment would select a
 known handler. It records the alias location and the path at which
 the chosen atom is used. An alias read through a local binding keeps
@@ -459,7 +476,50 @@ analysis bounded.
 
 `applicationComparison` launches a native program and an actor program
 twice each. A separately compiled Mix project provides the same four
-outputs. Both choices preserve a label whose value equals one of the
-module atoms. The compiler does not yet prove choices through arbitrary
-container functions, computed keys or branches writing different
-application keys.
+outputs. The two choices exercise a computed key, a one-sided
+handler override, an omitted setting versus an explicit `nil`, and
+recursive keyword merging with earlier startup and build-time values.
+
+### Computed write destinations
+
+A startup `config` call can select an application key from a finite
+set of atoms. The loader evaluates the key and replacement once, in
+that order. Each possible destination keeps its previous value when
+the key selects another field. The compiler also follows a finite
+choice of keys through `Keyword.put/3`. An inline module alias keeps
+the source position of the argument and acquires the nested field
+path selected by the call.
+
+The routing comparison prints one marker from each expression and
+checks both launch environments on both backends. The selector tests
+also check that a missing module in a possible handler position fails
+the build even when the build environment would select the label.
+
+### Computed configuration reads
+
+An application or key selected by a branch can have a finite set of
+atom values. The analyzer follows those choices through local bindings.
+It evaluates the original operands once in order, including the default
+argument when a value exists. If the same binding supplies both operands
+of `Application.fetch_env!(choice, choice)`, a call can reach only the
+pairs with equal names. The project test puts missing modules in the
+other two cells to detect overly broad dispatch.
+
+A successful `Application.fetch_env/2` or `:application.get_env/2`
+wraps the value in a tuple. Matching the payload or selecting it with
+`elem/2` preserves its origin through helper calls. Reading the tag
+or comparing the payload for equality leaves it an ordinary atom.
+A `get_all_env/1` snapshot retains the application key for each entry
+until a keyword lookup selects a setting. A helper can take the snapshot
+or its lookup key as an argument.
+
+The independent project check compares the entire missing-module
+diagnostic with decision 0011, then supplies the module and checks the
+exact paths marked in the source report. The separate routing comparison
+exercises both launch choices in native and actor executables and Mix.
+It checks ordering of side effects, dispatch on the successful payload,
+and reads from populated and empty applications.
+
+The set of application and key names still has to be visible at the
+read site. A function computing a key for its caller can lose that
+information. The compiler continues to reject unbounded names.

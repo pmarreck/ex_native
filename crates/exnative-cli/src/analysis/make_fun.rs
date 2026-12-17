@@ -1,4 +1,4 @@
-use super::pattern::{CaseClause, MatchCheck, MatchFailure};
+use super::pattern::{CaseClause, MatchCheck};
 use super::{Adapter, Analyzer, ExprKind, FunctionId, Type, TypedExpr};
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
@@ -214,7 +214,7 @@ impl Analyzer<'_> {
             guards: Vec::new(),
             body: make("missing", ExprKind::Atom("false".into())),
         });
-        self.case_expression(arguments, cases, true, MatchFailure::Unreachable)
+        self.module_dispatch(arguments, cases)
     }
 
     fn invalid_capture_argument(&self, argument: &TypedExpr, domain: Type) -> bool {

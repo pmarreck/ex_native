@@ -51,20 +51,27 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                                     .is_some_and(|names| names.contains(module))
                         })
                 };
+                // Inside a configuration expression (for example Keyword.put)
+                // the parser knows the enclosing setting. Only the loader
+                // knows which nested field receives this particular alias.
+                let selected = || {
+                    refs.boot.iter().chain(&refs.settings).find_map(|write| {
+                        let BootValue::Choices(names) = &write.value else {
+                            return None;
+                        };
+                        let from_here = names
+                            .iter()
+                            .any(|(name, at)| name == module && *at == Some(site));
+                        (from_here && receives(&write.path)).then_some(write.path.as_slice())
+                    })
+                };
                 let (path, configured) = match &fact.role {
-                    Role::Config(path) => (Some(path.as_slice()), receives(path)),
-                    // A runtime value can reach configuration through a
-                    // binding. Keep the original role at the alias site.
+                    Role::Config(path) => match selected() {
+                        Some(actual) => (Some(actual), true),
+                        None => (Some(path.as_slice()), receives(path)),
+                    },
                     Role::Value => {
-                        let path = refs.boot.iter().find_map(|write| {
-                            let BootValue::Choices(names) = &write.value else {
-                                return None;
-                            };
-                            let from_here = names
-                                .iter()
-                                .any(|(name, at)| name == module && *at == Some(site));
-                            (from_here && receives(&write.path)).then_some(write.path.as_slice())
-                        });
+                        let path = selected();
                         (path, path.is_some())
                     }
                     _ => (None, false),

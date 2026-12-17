@@ -2,9 +2,11 @@
 //! configuration with the independent interpreter. Never read the
 //! machine's own Mix environment or another project's application state.
 
-use std::collections::BTreeMap;
+mod access;
+mod merge;
+use std::collections::{BTreeMap, BTreeSet};
 
-use exnative_eval::{Evaluated, Value, evaluate};
+use exnative_eval::{Evaluated, Value, evaluate_in};
 use exnative_syntax::parse::{Options, string_to_quoted};
 use exnative_syntax::term::Term;
 
@@ -28,17 +30,31 @@ impl Settings {
         };
         let tree = string_to_quoted(source, path, options)
             .map_err(|err| Stop::Unsupported(format!("configuration syntax: {err:?}")))?;
-        let forms = match triple(&tree) {
+        Self::from_forms(&tree, path, environment, "host", library)
+    }
+
+    /// Interpret the same parsed forms that the project source checks
+    /// and alias table consumed, preserving the original file path.
+    pub fn from_forms(
+        tree: &Term,
+        path: &str,
+        environment: &str,
+        target: &str,
+        library: &Library,
+    ) -> Expanded<Self> {
+        let forms = match triple(tree) {
             Some((name, _, args)) if atom(name) == Some("__block__") => {
                 list(args).unwrap_or_default()
             }
-            _ => std::slice::from_ref(&tree),
+            _ => std::slice::from_ref(tree),
         };
         let mut settings = Self::default();
         let mut imported = false;
         let mut env = Env::new(path);
         env.library = library.clone();
         let mut state = ExState::new();
+        let mut bindings = Default::default();
+        let program = library.program();
         for form in forms {
             let Some((Term::Atom(name), _, args)) = triple(form) else {
                 return unsupported("a configuration statement");
@@ -50,9 +66,18 @@ impl Settings {
                 let (module, _, _) = expand(module, state.clone(), env.clone())?;
                 if atom(&module) == Some("Elixir.Config") {
                     imported = true;
-                    env.config_env = Some(environment.to_owned());
+                    env.config_env = Some((environment.to_owned(), target.to_owned()));
                     continue;
                 }
+            }
+            if name == "=" {
+                let (expression, next, next_env) = expand(form, state, env)?;
+                state = next;
+                env = next_env;
+                if evaluate_in(&program, "Elixir.Config", &expression, &mut bindings).is_err() {
+                    return unsupported("an unevaluable configuration binding");
+                }
+                continue;
             }
             if !imported || name != "config" {
                 return unsupported(format!("a configuration call to {name}"));
@@ -69,10 +94,11 @@ impl Settings {
             state = next;
             env = next_env;
             let Ok(Value::List { items, tail: None }) =
-                evaluate(&library.program(), "Elixir.Config", &expression)
+                evaluate_in(&program, "Elixir.Config", &expression, &mut bindings)
             else {
                 return unsupported("configuration without evaluable keyword options");
             };
+            let mut keys = BTreeSet::new();
             for item in items {
                 let Value::Tuple(pair) = item else {
                     return unsupported("a non-pair in configuration");
@@ -80,13 +106,14 @@ impl Settings {
                 let [Value::Atom(key), value] = pair.as_slice() else {
                     return unsupported("a configuration key other than an atom");
                 };
-                if settings
-                    .0
-                    .insert((application.clone(), key.clone()), value.clone())
-                    .is_some()
-                {
-                    return unsupported("configuration values requiring a merge");
+                if !keys.insert(key.clone()) {
+                    return unsupported("a repeated application key in one configuration call");
                 }
+                settings
+                    .0
+                    .entry((application.clone(), key.clone()))
+                    .and_modify(|old| *old = merge::merge(old, value))
+                    .or_insert_with(|| value.clone());
             }
         }
         Ok(settings)
@@ -107,16 +134,19 @@ impl Settings {
 
     pub(crate) fn lookup(&self, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         let (app, key, default) = match (function, args) {
-            ("compile_env", [_, Value::Atom(app), Value::Atom(key), default]) => {
-                (app, key, Some(default))
-            }
-            ("compile_env!", [_, Value::Atom(app), Value::Atom(key)]) => (app, key, None),
+            ("compile_env", [_, Value::Atom(app), key, default]) => (app, key, Some(default)),
+            ("compile_env!", [_, Value::Atom(app), key]) => (app, key, None),
             _ => return None,
         };
-        Some(match self.0.get(&(app.clone(), key.clone())).or(default) {
-            Some(value) => Ok(value.clone()),
-            None => exnative_eval::unsupported("missing application setting for compile_env!"),
-        })
+        Some(
+            self.fetch(app, key)
+                .and_then(|found| match found.or(default) {
+                    Some(value) => Ok(value.clone()),
+                    None => {
+                        exnative_eval::unsupported("missing application setting for compile_env!")
+                    }
+                }),
+        )
     }
 }
 

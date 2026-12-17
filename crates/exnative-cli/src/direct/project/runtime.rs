@@ -10,6 +10,10 @@ const SKELETON: &str = r#"
 defmodule ExNative.RuntimeConfig do
   def load, do: :__runtime_body__
 
+  defp combine(_, [], later), do: later
+  defp combine(_, first, []), do: first
+  defp combine(key, [first], [later]), do: [merge(key, first, later)]
+
   defp merge(_key, original, replacement) do
     if Keyword.keyword?(original) and Keyword.keyword?(replacement) do
       Keyword.merge(original, replacement, &merge/3)
@@ -51,6 +55,9 @@ fn literal(term: &Term) -> Option<String> {
     }
 }
 
+// Represent each staged write by a singleton list. An empty list
+// means no write. This keeps both nil and [] available as values and
+// gives an absent branch no influence on the inferred element type.
 #[derive(Default)]
 struct Script {
     locals: choices::Locals,
@@ -74,11 +81,49 @@ fn selector(term: &Term) -> Option<Term> {
     ))
 }
 
+// Config's environment and target name the build. Resolve calls before
+// staging values, without rewriting quoted data or qualified calls.
+fn resolve_selectors(term: &mut Term) {
+    if let Some(value) = selector(term) {
+        *term = value;
+        return;
+    }
+    if matches!(triple(term), Some((op, _, _)) if atom(op) == Some("quote")) {
+        return;
+    }
+    match term {
+        Term::Tuple(items) => {
+            for item in items {
+                resolve_selectors(item);
+            }
+        }
+        Term::List { items, tail } => {
+            for item in items {
+                resolve_selectors(item);
+            }
+            if let Some(item) = tail {
+                resolve_selectors(item);
+            }
+        }
+        _ => (),
+    }
+}
+
 impl Script {
     fn statement(&mut self, term: &Term) -> Result<(), String> {
         if matches!(atom(term), Some("ok" | "nil")) {
             return Ok(());
         }
+        let mut resolved;
+        let term = if self.imported
+            && matches!(triple(term), Some((op, _, _)) if matches!(atom(op), Some("=" | "config")))
+        {
+            resolved = term.clone();
+            resolve_selectors(&mut resolved);
+            &resolved
+        } else {
+            term
+        };
         let Some((Term::Atom(op), meta, args)) = triple(term) else {
             return Err("expected a configuration statement".into());
         };
@@ -113,12 +158,17 @@ impl Script {
                         self.statement(body)?
                     }
                 } else {
-                    self.conditional(op, meta, condition, branches)?
+                    let mut condition = condition.clone();
+                    resolve_selectors(&mut condition);
+                    self.conditional(op, meta, &condition, branches)?
                 }
             }
             ("config", [Term::Atom(app), rest @ ..]) if self.imported => {
                 let mut pairs = Vec::new();
                 match rest {
+                    [key, value] if literal(key).is_none() => {
+                        return self.selected_write(app, key, value, meta);
+                    }
                     [key, value] => pairs.push((
                         literal(key).ok_or("configuration key is not literal")?,
                         value.clone(),
@@ -148,7 +198,7 @@ impl Script {
                         &value,
                     );
                     bindings.push(self.bind((app.clone(), key), meta));
-                    inputs.push(value);
+                    inputs.push(Term::list(vec![value]));
                 }
                 if !inputs.is_empty() {
                     self.steps.push(Term::call(
@@ -162,6 +212,53 @@ impl Script {
                 return Err("configuration application is not a literal atom".into());
             }
             _ => return Err(format!("unsupported configuration statement {op}")),
+        }
+        Ok(())
+    }
+
+    /// Evaluate the computed key and value once, even when several
+    /// destination settings can be selected at startup.
+    fn selected_write(
+        &mut self,
+        app: &str,
+        key: &Term,
+        value: &Term,
+        meta: &Term,
+    ) -> Result<(), String> {
+        let keys = choices::keys(&self.locals, key)
+            .ok_or("configuration key is not literal or a finite choice of atoms")?;
+        choices::invalidate(&mut self.locals, key);
+        choices::invalidate(&mut self.locals, value);
+        let selected = self.fresh(meta);
+        let input = self.fresh(meta);
+        self.steps.push(call(
+            "=",
+            vec![
+                call("{}", vec![selected.clone(), input.clone()]),
+                call("{}", vec![key.clone(), value.clone()]),
+            ],
+        ));
+        let optional = keys.len() > 1;
+        for name in keys {
+            let mut writes = Vec::new();
+            record(
+                &self.locals,
+                &mut writes,
+                vec![app.into(), name.clone()],
+                value,
+            );
+            for mut write in writes {
+                write.optional |= optional;
+                self.boot.push(write);
+            }
+            let condition = call("==", vec![selected.clone(), Term::atom(&name)]);
+            let branch = Term::keywords(vec![
+                ("do", Term::list(vec![input.clone()])),
+                ("else", Term::list(vec![])),
+            ]);
+            let local = self.bind((app.into(), name), meta);
+            self.steps
+                .push(call("=", vec![local, call("if", vec![condition, branch])]));
         }
         Ok(())
     }
@@ -185,28 +282,44 @@ impl Script {
                 next: self.next,
                 ..Default::default()
             };
-            let body = get(branches, label).ok_or("runtime configuration needs both branches")?;
-            nested.statement(body)?;
+            if let Some(body) = get(branches, label) {
+                nested.statement(body)?;
+            } else if label == "do" {
+                return Err("runtime configuration needs a do branch".into());
+            }
             Ok(nested)
         };
         let yes = branch("do")?;
         let no = branch("else")?;
-        if !yes.values.keys().eq(no.values.keys()) {
-            return Err("runtime configuration branches must set the same application keys".into());
-        }
         self.next = yes.next.max(no.next);
-        let mut bindings = Vec::new();
-        for key in yes.values.keys() {
-            bindings.push(self.bind(key.clone(), meta));
-        }
+        let keys = yes
+            .values
+            .keys()
+            .chain(no.values.keys())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let bindings = keys
+            .iter()
+            .map(|key| self.bind(key.clone(), meta))
+            .collect();
         let branch_result = |mut branch: Self| {
-            let values = call("{}", branch.values.into_values().collect());
+            let values = call(
+                "{}",
+                keys.iter()
+                    .map(|key| {
+                        branch
+                            .values
+                            .remove(key)
+                            .unwrap_or_else(|| Term::list(vec![]))
+                    })
+                    .collect(),
+            );
             branch.steps.push(values);
             (call("__block__", branch.steps), branch.boot)
         };
         let (yes, left) = branch_result(yes);
         let (no, right) = branch_result(no);
-        self.boot.extend(choices::join(left, right));
+        self.boot.extend(choices::statements(left, right));
         let options = Term::keywords(vec![("do", yes), ("else", no)]);
         let value = Term::call(
             Term::atom(op),
@@ -221,7 +334,7 @@ impl Script {
         Ok(())
     }
 
-    fn bind(&mut self, entry: (String, String), meta: &Term) -> Term {
+    fn fresh(&mut self, meta: &Term) -> Term {
         // Macro context keeps these bindings separate from the script.
         let local = Term::call(
             Term::atom(&format!("runtime_value_{}", self.next)),
@@ -229,31 +342,47 @@ impl Script {
             Term::atom("Elixir.ExNative.RuntimeConfig"),
         );
         self.next += 1;
-        let merged = if let Some(old) = self.values.remove(&entry) {
-            call("merge", vec![Term::atom(&entry.1), old, local.clone()])
-        } else {
-            local.clone()
+        local
+    }
+
+    fn bind(&mut self, entry: (String, String), meta: &Term) -> Term {
+        let local = self.fresh(meta);
+        let merged = match self.values.remove(&entry) {
+            Some(old) => call("combine", vec![Term::atom(&entry.1), old, local.clone()]),
+            None => local.clone(),
         };
         self.values.insert(entry, merged);
         local
     }
 
     fn body(mut self, graph: &Graph) -> Term {
-        for ((app, key), value) in self.values {
+        for ((app, key), value) in std::mem::take(&mut self.values) {
             if !graph.paths.contains_key(&app) && app != "elixir" {
                 continue;
             }
+            let staged = self.fresh(&Term::list(vec![]));
+            self.steps.push(call("=", vec![staged.clone(), value]));
             let app = Term::atom(&app);
             let key = Term::atom(&key);
             let old = application("get_env", vec![app.clone(), key.clone()]);
-            let merged = call("merge", vec![key.clone(), old, value]);
-            self.steps.push(application(
+            let merged = call(
+                "combine",
+                vec![key.clone(), Term::list(vec![old]), staged.clone()],
+            );
+            let write = application(
                 "put_env",
                 vec![
                     app,
                     key,
-                    merged,
+                    call("hd", vec![merged]),
                     Term::keywords(vec![("persistent", Term::atom("true"))]),
+                ],
+            );
+            self.steps.push(call(
+                "if",
+                vec![
+                    call("!=", vec![staged, Term::list(vec![])]),
+                    Term::keywords(vec![("do", write), ("else", Term::atom("ok"))]),
                 ],
             ));
         }
@@ -335,6 +464,7 @@ pub(crate) enum BootValue {
 pub(crate) struct BootWrite {
     pub(crate) path: Vec<String>,
     pub(crate) value: BootValue,
+    pub(crate) optional: bool,
 }
 
 impl BootWrite {
@@ -345,6 +475,7 @@ impl BootWrite {
 
 mod choices;
 use choices::record;
+pub(super) use choices::setting_sites;
 
 // Match the winning assignment by location even when another branch,
 // sibling or build-time default uses the very same atom.
@@ -357,10 +488,27 @@ pub(in crate::direct) fn active(
     for source in files.iter().rev() {
         for write in source.boot.iter().rev() {
             if write.replaces(path, &write.path) {
-                return std::ptr::eq(file, source)
-                    && matches!(&write.value, BootValue::Choices(names) if names.iter().any(|(_, pos)| *pos == Some(site)));
+                if std::ptr::eq(file, source)
+                    && matches!(&write.value, BootValue::Choices(names) if names.iter().any(|(_, pos)| *pos == Some(site)))
+                {
+                    return true;
+                }
+                if !write.optional {
+                    return false;
+                }
             }
         }
     }
-    file.boot.is_empty()
+    if !file.boot.is_empty() {
+        return false;
+    }
+    for write in file.settings.iter().rev() {
+        if write.replaces(path, &write.path) {
+            if let BootValue::Choices(names) = &write.value {
+                return names.iter().any(|(_, pos)| *pos == Some(site));
+            }
+            return false;
+        }
+    }
+    true
 }

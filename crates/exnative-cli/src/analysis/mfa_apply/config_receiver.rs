@@ -3,6 +3,7 @@
 //! Neither an equal atom nor an unrelated read creates a dependency.
 mod flow;
 mod paths;
+mod sources;
 
 use super::super::{Analyzer, ExprKind, FunctionId, TypedExpr};
 use crate::diagnostic::Diagnostic;
@@ -43,23 +44,32 @@ impl Analyzer<'_> {
         value: &TypedExpr,
         body: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        if self.project.application_env.is_empty() {
+        if self.project.application_env.is_empty() && self.project.applications.is_empty() {
             return body(self);
         }
         let mut cells = BTreeSet::new();
         self.module_cells(value, &mut cells);
-        if cells.is_empty() {
+        let keys = self.read_key_choices(value);
+        if cells.is_empty() && keys.is_none() {
             return body(self);
         }
         let depth = self.stack.len();
         let previous: Vec<_> = versions
             .map(|v| {
                 let key = (depth, v);
-                (key, self.env.origins.insert(key, cells.clone()))
+                let choices = keys
+                    .as_ref()
+                    .and_then(|values| self.env.read_keys.insert(key, values.clone()));
+                (key, self.env.origins.insert(key, cells.clone()), choices)
             })
             .collect();
         let result = body(self);
-        for (key, old) in previous {
+        for (key, old, choices) in previous {
+            if let Some(old_keys) = choices {
+                self.env.read_keys.insert(key, old_keys);
+            } else if keys.is_some() {
+                self.env.read_keys.remove(&key);
+            }
             match old {
                 Some(cells) => {
                     self.env.origins.insert(key, cells);

@@ -1207,6 +1207,25 @@ impl Analyzer<'_> {
         exhaustive: bool,
         failure: MatchFailure,
     ) -> (Type, ExprKind) {
+        self.case_with_receiver(subjects, lowered, exhaustive, failure, None)
+    }
+
+    pub(super) fn module_dispatch(
+        &mut self,
+        subjects: Vec<TypedExpr>,
+        clauses: Vec<CaseClause>,
+    ) -> (Type, ExprKind) {
+        self.case_with_receiver(subjects, clauses, true, MatchFailure::Unreachable, Some(0))
+    }
+
+    fn case_with_receiver(
+        &mut self,
+        subjects: Vec<TypedExpr>,
+        lowered: Vec<CaseClause>,
+        exhaustive: bool,
+        failure: MatchFailure,
+        module_subject: Option<usize>,
+    ) -> (Type, ExprKind) {
         let returns: Vec<_> = lowered
             .iter()
             .filter(|clause| !clause.body.diverges())
@@ -1220,6 +1239,7 @@ impl Analyzer<'_> {
         (
             ty,
             ExprKind::Case {
+                module_subject,
                 subjects,
                 clauses: lowered,
                 exhaustive,

@@ -1,5 +1,6 @@
-//! Read only literal Mix.Project definitions. Never silently discard an
-//! executable form, a dependency option, or an unrecognized project setting.
+//! Read Mix.Project definitions. Literal and evaluated options pass
+//! through the same closed set of supported project settings.
+mod computed;
 use super::super::{Diagnostic, Term, atom, get, list, parse, triple, tuple};
 use std::collections::BTreeSet;
 use std::fs;
@@ -135,7 +136,7 @@ fn application(options: &Term) -> Option<Application> {
     })
 }
 
-fn literal(forms: &Term) -> Option<Manifest> {
+fn declarations(forms: &Term) -> Option<(&Term, &[Term])> {
     let [name, body] = call(forms, "defmodule")? else {
         return None;
     };
@@ -158,6 +159,10 @@ fn literal(forms: &Term) -> Option<Manifest> {
     if atom(mix)? != "Mix" || atom(project)? != "Project" {
         return None;
     }
+    Some((name, defs))
+}
+
+fn literal(defs: &[Term]) -> Option<Manifest> {
     let (project, app_options) = match defs {
         [project] => (definition(project, "project")?, Application::default()),
         [first, second] => {
@@ -173,6 +178,10 @@ fn literal(forms: &Term) -> Option<Manifest> {
         }
         _ => return None,
     };
+    validate(project, app_options)
+}
+
+fn validate(project: &Term, app_options: Application) -> Option<Manifest> {
     keywords(project, &["app", "version", "deps", "elixirc_paths"])?;
     let app = atom(get(project, "app")?)?.to_owned();
     let version = string(get(project, "version")?)?.to_owned();
@@ -199,11 +208,24 @@ fn literal(forms: &Term) -> Option<Manifest> {
     })
 }
 
-pub(super) fn read(root: &Path, warnings: &mut Vec<Diagnostic>) -> Result<Manifest, String> {
+pub(super) fn read(
+    root: &Path,
+    application_source: bool,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<Manifest, String> {
     let file = root.join("mix.exs");
     let file = file.to_str().ok_or("project path must be UTF-8")?;
     let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let (forms, diagnostics) = parse(file, &text)?;
     warnings.extend(diagnostics);
-    literal(&forms).ok_or_else(|| format!("{file}: unsupported Mix project definition"))
+    if application_source {
+        crate::explicit_else::check_source(file, &forms)?;
+    }
+    let unsupported = || format!("{file}: unsupported Mix project definition");
+    let (name, defs) = declarations(&forms).ok_or_else(unsupported)?;
+    if let Some(manifest) = literal(defs) {
+        return Ok(manifest);
+    }
+    computed::evaluate(file, name, defs, warnings)
+        .map_err(|reason| format!("{} ({reason})", unsupported()))
 }

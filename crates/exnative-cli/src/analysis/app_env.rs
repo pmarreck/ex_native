@@ -10,6 +10,7 @@
 mod batch;
 mod controller;
 mod lifecycle;
+mod read_keys;
 mod snapshot;
 
 pub use controller::{
@@ -132,6 +133,7 @@ pub struct EnvCell {
 
 #[derive(Default)]
 pub struct EnvState {
+    pub(super) read_keys: BTreeMap<(usize, u32), BTreeSet<String>>,
     /// (call depth, variable version) -> possible configuration cell indices.
     pub origins: BTreeMap<(usize, u32), BTreeSet<usize>>,
     pub cells: Vec<EnvCell>,
@@ -150,6 +152,30 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        if matches!(
+            op,
+            EnvOp::Get
+                | EnvOp::GetDefault
+                | EnvOp::GetAll
+                | EnvOp::ErlangGetAll
+                | EnvOp::Fetch
+                | EnvOp::FetchBang
+                | EnvOp::ErlangGet
+                | EnvOp::ErlangGetDefault
+        ) && args
+            .iter()
+            .take(2)
+            .any(|arg| !matches!(arg.kind, ExprKind::Atom(_)))
+            && let Some(apps) = self.read_key_choices(&args[0])
+            && let Some(keys) = match args.get(1) {
+                Some(key) => self
+                    .read_key_choices(key)
+                    .map(|keys| keys.into_iter().map(Some).collect()),
+                None => Some(vec![None]),
+            }
+        {
+            return self.selected_environment_read(op, args, apps, keys, span);
+        }
         let mut args = args.into_iter();
         let app_arg = args.next().expect("resolved application argument");
         if let EnvOp::Batch { .. } = op {
