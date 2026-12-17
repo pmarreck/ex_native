@@ -171,13 +171,15 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
     let mut flow = receivers::Flow::new(&forms);
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
     let result = if helper {
-        let loader = exnative_expander::state::Loader(std::rc::Rc::new(|path| {
-            (path == "frontend/kernel_conditionals.exs")
-                .then(|| include_str!("../../../frontend/kernel_conditionals.exs").to_owned())
-        }));
-        exnative_expander::definitions::expand_file_with(&forms, file, loader)
+        exnative_expander::definitions::expand_file_with(&forms, file, bundled())
     } else {
-        expand_file_from(&forms, file, &cwd)
+        let files = LIBRARY
+            .iter()
+            .map(|(file, _)| (*file).to_owned())
+            .collect::<Vec<_>>();
+        let library = exnative_expander::library::Library::compile(&files, bundled())
+            .map_err(|failure| stopped("frontend/stdlib", failure))?;
+        expand_file_from(&forms, file, &cwd, library)
     }
     .map_err(|e| stopped(file, e))?;
     let (modules, warnings) = match result {
@@ -398,4 +400,19 @@ fn location(meta: &Term, parent: &Span) -> Span {
         end_line: closing("line"),
         end_column: closing("column"),
     }
+}
+
+// Only the bootstrap and native helper environments get this loader.
+// The user's code cannot require arbitrary files from the compiler.
+const LIBRARY: &[(&str, &str)] = include!(env!("EXN_LIBRARY_SOURCES"));
+
+fn bundled() -> exnative_expander::state::Loader {
+    exnative_expander::state::Loader(std::rc::Rc::new(|path| {
+        if path == "frontend/kernel_conditionals.exs" {
+            return Some(include_str!("../../../frontend/kernel_conditionals.exs").to_owned());
+        }
+        LIBRARY
+            .iter()
+            .find_map(|(file, text)| (*file == path).then(|| (*text).to_owned()))
+    }))
 }

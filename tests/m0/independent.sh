@@ -184,3 +184,9 @@ overload_entry|EXN-TYPESPEC|26|null
 bad_map|EXN-TYPE-CONTRACT|38|32
 unresolved|EXN-TYPE-UNRESOLVED|43|null
 CONTRACTS
+
+exn emit-rust "${10}" --native --out-dir greeting
+cargo build --manifest-path greeting/Cargo.toml --offline --frozen
+greeting/target/debug/exnative-application >greeting.out
+printf 'café🍊|f5d41c656499b4c459bf1e3f6c13e2bc4425ca9c7058a720ca7ba45483c4a136\n' >expected
+diff -u expected greeting.out

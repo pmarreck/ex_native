@@ -87,8 +87,14 @@ pub fn expand_file(forms: &Term, file: &str) -> Expanded<Expansion> {
 
 /// Preserve the caller's exact path for __ENV__.file. The relative_file
 /// metadata shortens absolute paths only inside the compilation directory.
-pub fn expand_file_from(forms: &Term, file: &str, cwd: &Path) -> Expanded<Expansion> {
+pub fn expand_file_from(
+    forms: &Term,
+    file: &str,
+    cwd: &Path,
+    library: crate::library::Library,
+) -> Expanded<Expansion> {
     let mut env = Env::new(file);
+    env.library = library;
     if Path::new(file).is_absolute()
         && let Ok(relative) = Path::new(file).strip_prefix(cwd)
         && let Some(path) = relative.to_str()

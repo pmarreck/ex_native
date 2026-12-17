@@ -273,6 +273,17 @@
             else null;
         }
       '';
+      # Embed the owned sources, with their project-relative paths for
+      # Code.require_file. Adding a library file includes it automatically.
+      librarySources = let
+        lib = pkgs.lib;
+        files = lib.filter (p: lib.hasSuffix ".ex" (baseNameOf p))
+          (lib.filesystem.listFilesRecursive ./frontend/stdlib);
+        entry = path: let
+          name = lib.removePrefix ((toString ./.) + "/") (toString path);
+        in ''(${builtins.toJSON name}, include_str!("${path}")),'' + "\n";
+      in pkgs.writeText "exnative-library-sources.rs"
+        ("&[\n" + lib.concatMapStrings entry files + "]\n");
       # cargo fmt --all follows optional path dependencies even with their
       # features disabled. Keep every referenced Rust module available.
       compilerSources = sourcesFor false;
@@ -467,6 +478,7 @@
         EXN_FRONTEND = if portable || independent then null else compiledFrontend;
         EXN_ELIXIR = if portable || independent then null else "${elixir}/bin/elixir";
         EXN_UNICODE_CASE_DATA = unicodeCaseData;
+        EXN_LIBRARY_SOURCES = if independent then librarySources else null;
         # Only the packaged compiler names the core_math_rs sources: it
         # changes with every commit anyway. The compiler the checks use
         # leaves them out, so that a new pin rebuilds only the checks that
@@ -576,7 +588,7 @@
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
-        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures} ${./tests/m2/values/equality.ex} ${./tests/m8/pid.ex} ${./tests/m1/sdk-macro.ex} ${./tests/m1/cross-target.ex} ${./tests/m9/tuple-size.ex} ${./tests/m2/values/structs.ex} ${./tests/m2/values/contracts.ex}
+        bash ${./tests/m0/independent.sh} ${./tests/m0} ${./tests/m1/fixtures} ${./tests/m2/values/equality.ex} ${./tests/m8/pid.ex} ${./tests/m1/sdk-macro.ex} ${./tests/m1/cross-target.ex} ${./tests/m9/tuple-size.ex} ${./tests/m2/values/structs.ex} ${./tests/m2/values/contracts.ex} ${./tests/m1/sdk-arm64-macro.ex}
         touch "$out"
       '';
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
