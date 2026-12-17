@@ -472,3 +472,20 @@ printf '2\né\n%sé\ntrue\n' "$body" >expected
 diff -u expected combining.out
 
 bash "$fixtures/independent-enumerable.sh" "$sources"
+
+# A source struct with an enforced key and a nested map default, and
+# one built-in definition, both match with dynamically bound tags.
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$sources/m3/with.ex" --native --entry NativeWith.struct_patterns/0 --out-dir struct-defaults
+cargo build --manifest-path struct-defaults/Cargo.toml --offline --frozen
+while IFS='|' read -r arg result; do
+  struct-defaults/target/debug/exnative-application "$arg" >actual
+  printf '%s\n' "$result" >expected
+  diff -u expected actual
+done <<'CASES'
+uri|pinned
+record|Elixir.NativeWithRecord
+map|custom
+tag|tag_only
+nonatom|ordinary_map
+plain|ordinary_map
+CASES

@@ -347,7 +347,7 @@ fn generated(quoted: Term) -> Expanded<Term> {
 }
 
 /// `do_escape/2`.
-pub(crate) fn quote(value: &Term) -> Expanded<Term> {
+pub fn quote(value: &Term) -> Expanded<Term> {
     quote_term(value, false)
 }
 

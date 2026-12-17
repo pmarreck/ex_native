@@ -69,7 +69,7 @@ pub(super) fn expression(
     refs: &mut Lowering,
 ) -> Result<Expr, String> {
     let span = triple(term).map_or_else(|| parent.clone(), |(_, meta, _)| location(meta, parent));
-    let mut children = |args: &[Term]| -> Result<Vec<Expr>, String> {
+    let children = |args: &[Term], refs: &mut Lowering| -> Result<Vec<Expr>, String> {
         args.iter()
             .enumerate()
             .map(|(index, arg)| expression(arg, format!("{id}.{index}"), &span, refs))
@@ -135,7 +135,7 @@ pub(super) fn expression(
             }
         }
         Term::Tuple(pair) if pair.len() == 2 => Node::Tuple {
-            items: children(pair)?,
+            items: children(pair, refs)?,
         },
 
         _ => {
@@ -156,7 +156,7 @@ pub(super) fn expression(
                     Node::Call {
                         module: None,
                         name: name.clone(),
-                        args: children(args)?,
+                        args: children(args, refs)?,
                     }
                 }
                 Some("=") => {
@@ -191,10 +191,10 @@ pub(super) fn expression(
                     }
                 }
                 Some("__block__") => Node::Block {
-                    items: children(args)?,
+                    items: children(args, refs)?,
                 },
                 Some("{}") => Node::Tuple {
-                    items: children(args)?,
+                    items: children(args, refs)?,
                 },
                 Some("%{}") => map(args, &id, &span, refs)?,
                 Some("fn") => closures::lift(args, &id, &span, refs)?,
@@ -209,7 +209,7 @@ pub(super) fn expression(
                 Some(name) => Node::Call {
                     module: None,
                     name: name.into(),
-                    args: children(args)?,
+                    args: children(args, refs)?,
                 },
                 None => {
                     let Some((dot, _, receiver)) = triple(head) else {
@@ -221,6 +221,14 @@ pub(super) fn expression(
                     }
                     match list(receiver) {
                         Some([Term::Atom(module), Term::Atom(name)]) => {
+                            if module == "Elixir.Kernel"
+                                && name == "struct"
+                                && let [Term::Atom(tag)] = args
+                                && let Some(fields) = super::structs::defaults(tag, refs)?
+                            {
+                                let node = super::structs::literal(&fields, &id, &span, refs)?;
+                                return Ok(Expr { id, span, node });
+                            }
                             if module == "Elixir.Map"
                                 && name == "update!"
                                 && let Some(fused) = super::map_paths::fuse(term)
@@ -241,7 +249,7 @@ pub(super) fn expression(
                                 };
                                 return Ok(Expr { id, span, node });
                             }
-                            let args = children(args)?;
+                            let args = children(args, refs)?;
                             refs.report.unicode_conversion |=
                                 super::helpers::unicode(module, name, args.len());
                             refs.report.calls.insert((
@@ -256,7 +264,7 @@ pub(super) fn expression(
                             }
                         }
                         Some([target, Term::Atom(name)]) => {
-                            let args = children(args)?;
+                            let args = children(args, refs)?;
                             let receiver = Box::new(expression(
                                 target,
                                 format!("{id}.receiver"),
@@ -278,7 +286,7 @@ pub(super) fn expression(
                             }
                         }
                         Some([target]) => {
-                            let args = children(args)?;
+                            let args = children(args, refs)?;
                             let callee =
                                 Box::new(expression(target, format!("{id}.callee"), &span, refs)?);
                             Node::Invoke { callee, args }

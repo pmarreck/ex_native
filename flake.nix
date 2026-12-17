@@ -583,6 +583,7 @@
           ./tests/m3/bindings.ex
           ./tests/m3/lists.ex
           ./tests/m3/nil-arithmetic.ex
+          ./tests/m3/with.ex
           ./tests/m5/bit-bindings.ex
           ./tests/m5/chardata.ex
           ./tests/m5/regex.ex

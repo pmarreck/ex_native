@@ -52,7 +52,8 @@ pub(super) fn literal(
             expression(value, format!("{id}.{i}"), span, refs)?,
         ));
     }
-    let (declared, inspection) = if let Some(keys) = refs.declared.get(module) {
+    let (declared, inspection) = if let Some(fields) = refs.declared.get(module) {
+        let keys: Vec<_> = fields.iter().map(|(name, _, _)| name.clone()).collect();
         let labels = keys
             .iter()
             .map(|k| {
@@ -63,7 +64,7 @@ pub(super) fn literal(
             })
             .collect::<Result<_, String>>()?;
         let name = inspect_atom(module).ok_or("unsupported struct spelling")?;
-        (keys.clone(), Some(StructInspection { name, labels }))
+        (keys, Some(StructInspection { name, labels }))
     } else {
         let known = exnative_expander::structs::fields(module)
             .ok_or_else(|| format!("{id}: missing field declaration for {module}"))?;
@@ -158,4 +159,33 @@ fn map_key(term: &Term, id: String, origin: &Span, refs: &mut Lowering) -> Resul
         span,
         node: PatternNode::Tuple { items },
     })
+}
+
+pub(super) type Declaration = Vec<(String, bool, Term)>;
+
+/// Kernel.struct/1 uses __struct__/0, which leaves enforced keys at
+/// their defaults. A %Module{} literal would require those keys.
+pub(super) fn defaults(module: &str, refs: &Lowering) -> Result<Option<[Term; 2]>, String> {
+    let field = |key: &str, value: Term| Term::tuple(vec![Term::atom(key), value]);
+    let entries = if let Some(fields) = refs.declared.get(module) {
+        fields
+            .iter()
+            .map(|(key, _, value)| {
+                let value = exnative_expander::attributes::quote(value)
+                    .map_err(|error| format!("struct default {module}.{key}: {error:?}"))?;
+                Ok::<_, String>(field(key, value))
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else if let Some(fields) = exnative_expander::structs::fields(module) {
+        fields
+            .iter()
+            .map(|(key, _, value)| field(key, value.escape()))
+            .collect()
+    } else {
+        return Ok(None);
+    };
+    Ok(Some([
+        Term::atom(module),
+        Term::call(Term::atom("%{}"), Term::list(vec![]), Term::list(entries)),
+    ]))
 }

@@ -285,10 +285,7 @@ fn translate(
         refs.report.definitions.insert(module.name.clone());
         let payload = module.payload.map_err(|e| stopped(file, e))?;
         if let Some(fields) = exnative_expander::structs::payload_fields(&payload) {
-            refs.declared.insert(
-                module.name.clone(),
-                fields.into_iter().map(|(key, _, _)| key).collect(),
-            );
+            refs.declared.insert(module.name.clone(), fields);
         }
         let Some((kind, Term::Map(info), specs)) = triple(&payload) else {
             return Err("invalid expansion".into());
@@ -371,7 +368,7 @@ fn translate(
 
 #[derive(Default)]
 struct Lowering {
-    declared: std::collections::BTreeMap<String, Vec<String>>,
+    declared: std::collections::BTreeMap<String, structs::Declaration>,
     report: References,
     module: String,
     reserved: BTreeSet<String>,

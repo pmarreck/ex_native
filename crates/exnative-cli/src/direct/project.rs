@@ -234,13 +234,7 @@ pub(super) fn compile(
                 if let Ok(payload) = &module.payload
                     && let Some(fields) = exnative_expander::structs::payload_fields(payload)
                 {
-                    declared.insert(
-                        module.name.clone(),
-                        fields
-                            .into_iter()
-                            .map(|(key, _, _)| key)
-                            .collect::<Vec<_>>(),
-                    );
+                    declared.insert(module.name.clone(), fields);
                 }
             }
         }
