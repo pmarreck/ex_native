@@ -131,3 +131,18 @@ for selection in direct wrapped; do
 done >tuple-size.out
 printf '2\nnormal\n0\nnormal\n2\nnormal\n0\nnormal\n' >expected
 diff -u expected tuple-size.out
+
+src=$fixtures/independent-receivers.ex
+exn emit-rust "$src" --native --out-dir receivers
+cargo build --manifest-path receivers/Cargo.toml --offline --frozen
+receivers/target/debug/exnative-application >receivers.out
+printf 'first\nsecond\ntrue\ntrue\ntrue\n' >expected
+diff -u expected receivers.out
+exn explain-reachability "$src" --native >receivers.json
+jq -e '
+  (.capabilities | has("literal-module-call")) and
+  (.source_aliases |
+    (map(select(.receiver_argument) | .atom) | sort) == ["Elixir.Independent.First", "Elixir.Independent.Second"] and
+    any(.role=="name" and .atom=="Elixir.Independent.First" and (.receiver_argument|not)) and
+    (map(select(.role=="value" and .atom=="Elixir.Independent.First" and (.receiver_argument|not)))|length)==2)
+' receivers.json

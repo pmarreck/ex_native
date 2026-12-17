@@ -7,6 +7,7 @@ mod expressions;
 mod handlers;
 use expressions::expression;
 mod patterns;
+mod receivers;
 use crate::analysis::Reachability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Function, Implementation};
@@ -29,6 +30,7 @@ pub(crate) struct References {
     // Keep the raw module atom. Removing the Elixir prefix here would
     // conflate distinct atoms. A macro may generate calls at the same site.
     calls: BTreeSet<(usize, usize, String)>,
+    receivers: BTreeSet<(usize, usize, String)>,
 }
 
 pub(crate) fn explain(program: &Reachability, refs: &References) -> serde_json::Result<String> {
@@ -52,9 +54,15 @@ pub(crate) fn explain(program: &Reachability, refs: &References) -> serde_json::
                 && fact.site.is_some_and(|(line, column)| {
                     refs.calls.contains(&(line, column, module.clone()))
                 });
+            let forwarded = fact.role == Role::Value
+                && !fact.assumed
+                && !fact.typespec
+                && refs
+                    .receivers
+                    .contains(&(fact.line, fact.column, module.clone()));
             occurrences.push(json!({
                 "file":refs.source.files[fact.file], "line":fact.line, "column":fact.column,
-                "atom":module, "role":role, "confirmed_call":confirmed, "assumed":fact.assumed
+                "atom":module, "role":role, "confirmed_call":confirmed, "receiver_argument":forwarded, "assumed":fact.assumed
             }));
         }
     }
@@ -152,6 +160,7 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
     refs.report.source.files.push(file.to_owned());
     refs.report.source.add(0, references(&forms));
     let mut functions = Vec::new();
+    let mut flow = receivers::Flow::new(&forms);
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
     let result = if helper {
         let loader = exnative_expander::state::Loader(std::rc::Rc::new(|path| {
@@ -257,13 +266,9 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
                 end_column: None,
             };
             let span = location(meta, &origin);
-            let implementation = patterns::implementation(
-                list(clauses).ok_or("invalid clause list")?,
-                arity,
-                &id,
-                &span,
-                &mut refs,
-            )?;
+            let clauses = list(clauses).ok_or("invalid clause list")?;
+            flow.definition(module_atom, name, clauses);
+            let implementation = patterns::implementation(clauses, arity, &id, &span, &mut refs)?;
             let mut function = function(module_atom, name, arity, span, implementation);
             function.public = public;
             if matches!(
@@ -277,6 +282,7 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
         functions.append(&mut refs.lifted);
         refs.next = 0;
     }
+    flow.apply(&mut functions, &mut refs.report);
     Ok(Compilation {
         functions,
         references: refs.report,

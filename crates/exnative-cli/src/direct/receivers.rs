@@ -1,0 +1,252 @@
+//! Identify function parameters used as module receivers. Follow forwarded
+//! arguments back to the caller, preserving argument positions even when
+//! the same atom is passed to two parameters with different uses.
+use super::{References, number, tuple, variable};
+use crate::wire::Function;
+use exnative_expander::meta::{atom, get, is_true, list, triple};
+use exnative_syntax::term::Term;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Parameter {
+    module: String,
+    name: String,
+    arity: usize,
+    index: usize,
+}
+
+type Position = (usize, usize);
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Argument {
+    site: Position,
+    name: String,
+    arity: usize,
+    index: usize,
+}
+
+fn position(meta: &Term) -> Option<Position> {
+    Some((
+        number(get(meta, "line")?)? as usize,
+        number(get(meta, "column")?)? as usize,
+    ))
+}
+
+fn walk(term: &Term, visit: &mut impl FnMut(&Term, &Term, &[Term])) {
+    if let Some((head, meta, args)) = triple(term)
+        && list(meta).is_some()
+    {
+        if let Some(args) = list(args) {
+            visit(head, meta, args);
+            walk(head, visit);
+            for arg in args {
+                walk(arg, visit);
+            }
+        }
+        return;
+    }
+    match term {
+        Term::Tuple(items) => {
+            for t in items {
+                walk(t, visit);
+            }
+        }
+        Term::List { items, tail } => {
+            for t in items {
+                walk(t, visit);
+            }
+            if let Some(t) = tail {
+                walk(t, visit);
+            }
+        }
+        _ => (),
+    }
+}
+
+fn remote(head: &Term) -> Option<(&Term, &str)> {
+    let (op, _, parts) = triple(head)?;
+    let [receiver, method] = list(parts)? else {
+        return None;
+    };
+    if atom(op) != Some(".") {
+        return None;
+    }
+    Some((receiver, atom(method)?))
+}
+
+fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
+    if let Some(version) = variable(pattern) {
+        bind(version);
+    } else if let Some((op, _, args)) = triple(pattern)
+        && atom(op) == Some("=")
+        && let Some([a, b]) = list(args)
+    {
+        roots(a, bind);
+        roots(b, bind);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Flow {
+    receivers: BTreeSet<Parameter>,
+    // The backend also specializes a function name supplied to apply/3.
+    // That name is not itself a module.
+    operations: BTreeSet<Parameter>,
+    forwarded: BTreeMap<Parameter, BTreeSet<Parameter>>,
+    arguments: Vec<(Parameter, Argument, String)>,
+    source: BTreeMap<Argument, Position>,
+}
+
+impl Flow {
+    pub(super) fn new(forms: &Term) -> Self {
+        let mut flow = Self::default();
+        walk(forms, &mut |head, meta, args| {
+            let Some(name) = atom(head).or_else(|| remote(head).map(|(_, name)| name)) else {
+                return;
+            };
+            let Some(site) = position(meta) else { return };
+            for (index, arg) in args.iter().enumerate() {
+                if let Some((op, meta, _)) = triple(arg)
+                    && atom(op) == Some("__aliases__")
+                    && let Some(alias) = position(meta)
+                {
+                    flow.source.insert(
+                        Argument {
+                            site,
+                            name: name.into(),
+                            arity: args.len(),
+                            index,
+                        },
+                        alias,
+                    );
+                }
+            }
+        });
+        flow
+    }
+
+    pub(super) fn definition(&mut self, module: &str, name: &str, clauses: &[Term]) {
+        for clause in clauses {
+            let [_, patterns, _, body] = tuple(clause) else {
+                continue;
+            };
+            let Some(patterns) = list(patterns) else {
+                continue;
+            };
+            let mut params = BTreeMap::new();
+            for (index, pattern) in patterns.iter().enumerate() {
+                roots(pattern, &mut |version| {
+                    params.insert(
+                        version,
+                        Parameter {
+                            module: module.into(),
+                            name: name.into(),
+                            arity: patterns.len(),
+                            index,
+                        },
+                    );
+                });
+            }
+            let param = |term: &Term| variable(term).and_then(|v| params.get(&v)).cloned();
+            walk(body, &mut |head, meta, args| {
+                let (target, function) = if let Some((receiver, function)) = remote(head) {
+                    if let Some(owner) = atom(receiver) {
+                        (owner, function)
+                    } else {
+                        // The no-parentheses form is a field read.
+                        if !(args.is_empty() && is_true(meta, "no_parens"))
+                            && let Some(p) = param(receiver)
+                        {
+                            self.receivers.insert(p);
+                        }
+                        return;
+                    }
+                } else if let Some(local) = atom(head) {
+                    (module, local)
+                } else {
+                    return;
+                };
+                let indirect = matches!(
+                    (target, function, args.len()),
+                    ("Elixir.Kernel" | "erlang", "apply", 3) | ("erlang", "make_fun", 3)
+                );
+                for (index, arg) in args.iter().enumerate() {
+                    let callee = Parameter {
+                        module: target.into(),
+                        name: function.into(),
+                        arity: args.len(),
+                        index,
+                    };
+                    if indirect {
+                        match index {
+                            0 => {
+                                self.receivers.insert(callee.clone());
+                            }
+                            1 => {
+                                self.operations.insert(callee.clone());
+                            }
+                            _ => (),
+                        }
+                    }
+                    if let Some(p) = param(arg) {
+                        self.forwarded.entry(callee).or_default().insert(p);
+                    } else if let Some(value) = atom(arg)
+                        && !is_true(meta, "generated")
+                        && let Some(site) = position(meta)
+                    {
+                        self.arguments.push((
+                            callee,
+                            Argument {
+                                site,
+                                name: function.into(),
+                                arity: args.len(),
+                                index,
+                            },
+                            value.into(),
+                        ));
+                    }
+                }
+            });
+        }
+    }
+
+    pub(super) fn apply(self, functions: &mut [Function], refs: &mut References) {
+        let propagate = |mut pending: BTreeSet<Parameter>| {
+            let mut reached = BTreeSet::new();
+            while let Some(p) = pending.pop_first() {
+                if let Some(callers) = self.forwarded.get(&p) {
+                    pending.extend(callers.difference(&reached).cloned());
+                }
+                reached.insert(p);
+            }
+            reached
+        };
+        let receivers = propagate(self.receivers);
+        let operations = propagate(self.operations);
+        for f in functions {
+            if f.lifted {
+                continue;
+            }
+            let Some(module) = &f.module_atom else {
+                continue;
+            };
+            for index in 0..f.arity {
+                let key = Parameter {
+                    module: module.clone(),
+                    name: f.name.clone(),
+                    arity: f.arity,
+                    index,
+                };
+                if receivers.contains(&key) || operations.contains(&key) {
+                    f.module_params.push(index);
+                }
+            }
+        }
+        for (callee, argument, value) in self.arguments {
+            if receivers.contains(&callee)
+                && let Some(&(line, column)) = self.source.get(&argument)
+            {
+                refs.receivers.insert((line, column, value));
+            }
+        }
+    }
+}
