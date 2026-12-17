@@ -1086,6 +1086,15 @@
         { root = ./tests/m9; programs = processApplications; }
         { root = networkFixtures; programs = networkApplications; }
       ];
+      # Compare failures separately from the application lifecycle programs.
+      independentErlang = independentTest "erlang" ./tests/m0/independent-erlang.sh
+        "${./tests/project/erlangdep} rust" "";
+      erlangOracle = pkgs.runCommand "exnative-erlang-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        bash ${./tests/m0/independent-erlang.sh} ${./tests/project/erlangdep} oracle
+      '';
       # Isolate independent source checks so a project test does not
       # rebuild the standalone programs or exercise the VM oracle.
       independentTest = name: script: arguments: result:
@@ -1120,10 +1129,11 @@
       '';
       applicationComparison = pkgs.runCommand "exnative-application-comparison" {} ''
         diff -ru ${applicationOracle} ${independentApplications}
+        diff -ru ${erlangOracle} ${independentErlang}
         touch "$out"
       '';
       independentProjects = independentTest "projects" ./tests/m0/independent-projects.sh
-        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md}"
+        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh}"
         ''cp forwarded.out "$out"'';
       independentProjectFixtures = pkgs.lib.fileset.toSource {
         root = ./tests;
@@ -1132,6 +1142,7 @@
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup
+          ./tests/project/erlangdep
           ./tests/project/environment-lifecycle
           ./tests/project/actor-caught-stacktrace
           ./tests/project/application-concurrent
@@ -1172,7 +1183,7 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
-            independentApplications
+            independentApplications independentErlang
             applications.defaults applications.sigil applications.pruned
             actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker

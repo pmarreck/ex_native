@@ -115,7 +115,7 @@ actor_exceptions_expected=$'{:key_error, :b, [a: 1]}\n{:overdrawn, 7}\n{3, "over
 run 0 exnative emit-rust "$erlangdep" --actor --entry ActorExceptions.run/0 --diagnostics json --out-dir "$work/erl-actor-exceptions"
 check_json 'all(.[]; .severity != "error")'
 build_generated erl-actor-exceptions CARGO_HOME="$work/cargo-actor"
-run 0 env -i PATH=/unavailable "$work/erl-actor-exceptions/target/x86_64-unknown-linux-musl/release/exnative-application"
+run_project_output actor "$work/erl-actor-exceptions/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$actor_exceptions_expected"
 grep -Fqx '** (ActorOverdrawn) overdrawn' "$stderr" || { cat "$stderr" >&2; die 'actor exception report missing'; }
 pushd "$erlangdep" >/dev/null || exit

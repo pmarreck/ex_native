@@ -435,6 +435,31 @@ compiler bounds the possible projections by contiguous key sequences
 present in the initial settings. The test reads the same atom from
 `options.handler` and `options.label`, then passes only the handler to
 `apply/3`. The compiler diagnoses a missing handler and accepts the
-unresolved label after the handler is corrected. Values written during
-startup, dynamic keys and arbitrary container transformations still
-need separate evidence.
+unresolved label after the handler is corrected.
+
+### Startup handler selection
+
+The loader compiles runtime conditions that choose among writes to
+the same application keys. Each branch stages its own expressions in
+source order. At startup only the chosen branch runs. The compiler
+checks both branches even when the build environment would select a
+known handler. It records the alias location and the path at which
+the chosen atom is used. An alias read through a local binding keeps
+its source role as a value.
+
+`tests/m0/independent-handlers.sh` checks the diagnostic from decision
+0011 in full. It exercises keyword lists with different key orders, a
+binding captured before reassignment, nested assignments, and replacing
+a handler through `Keyword.put/3`. An arbitrary module name from the
+environment must still fail when projected from a runtime options list.
+For unknown containers the analyzer keeps older paths for diagnostics
+and discards their old names. A projection beyond the finite set of
+paths records that a further lookup happened. This keeps recursive
+analysis bounded.
+
+`applicationComparison` launches a native program and an actor program
+twice each. A separately compiled Mix project provides the same four
+outputs. Both choices preserve a label whose value equals one of the
+module atoms. The compiler does not yet prove choices through arbitrary
+container functions, computed keys or branches writing different
+application keys.

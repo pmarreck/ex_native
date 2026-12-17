@@ -758,7 +758,7 @@ nix build .#legacyPackages.x86_64-linux.applicationComparison
 
 Two derivations run `tests/m0/independent-applications.sh`. The Rust
 build has no Mix, Elixir or Erlang on its search path. The other build
-uses pinned Mix and Elixir. A third derivation compares eight outputs.
+uses pinned Mix and Elixir. The comparison checks all 24 outputs.
 
 - Dependency startup and application metadata
 - Native and actor configuration after unload and reload
@@ -766,6 +766,8 @@ uses pinned Mix and Elixir. A third derivation compares eight outputs.
 - Concurrent startup and rollback
 - Logger metadata and project overrides
 - Two Logger start and stop cycles with the default handler disabled
+- Two routing choices at startup, each in native and actor mode
+- Six mixed Elixir and Erlang entry points on both targets
 
 The application tests use `EXN_ALLOW_MISSING_ELSE=1` for existing
 Elixir projects with implicit fallbacks. Ordinary compilation retains the
@@ -802,3 +804,28 @@ On 2026-12-16 character seeds 1561 through 1580 and line seeds 741
 through 750 each produced 4,122 mutated files. The three parser modes
 matched pinned Elixir on 370,980 inputs, including the complete terms
 for all 105,588 errors. Warning lists agreed in all three modes.
+
+### Erlang dependencies in local projects
+
+The Rust reader in `crates/exnative-syntax/src/erlang.rs` loads `.erl`
+files from `src/` in the root project and its local dependencies. It
+checks exported definitions, local calls, records and module identity
+before reachability analysis. It supplies quoted terms directly to the
+Rust expander. An Erlang match on a previously bound name tests its
+value. An Erlang `if` that runs out of guard clauses raises `:if_clause`.
+The explicit fallback rule applies to Elixir source.
+
+`applicationComparison` runs six entries from `tests/project/erlangdep`
+on each target. They cover the Erlang helper, module dispatch, process
+dictionary state, exception handling, an Elixir macro and library calls.
+`tests/m0/independent-erlang.sh` also compares ten failures. Both targets
+must exit with status 1 and empty standard output. The error report
+before stack frames must agree with pinned Mix, including the arguments
+to `:erl_helper.classify/1`. A separate check of the two independent
+builds on 2026-12-16 found 1,351 input derivations and no Elixir,
+Erlang, reference frontend, recorded expansions or oracle derivations.
+
+This reader covers a subset. It rejects includes and other unsupported
+attributes, unsupported calls and names that would resolve to Elixir
+imports. A full OTP or third-party project may require preprocessing,
+other language features or additional runtime support.

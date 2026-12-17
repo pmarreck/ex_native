@@ -53,6 +53,7 @@ fn literal(term: &Term) -> Option<String> {
 
 #[derive(Default)]
 struct Script {
+    locals: choices::Locals,
     boot: Vec<BootWrite>,
     imported: bool,
     values: BTreeMap<(String, String), Term>,
@@ -75,6 +76,9 @@ fn selector(term: &Term) -> Option<Term> {
 
 impl Script {
     fn statement(&mut self, term: &Term) -> Result<(), String> {
+        if matches!(atom(term), Some("ok" | "nil")) {
+            return Ok(());
+        }
         let Some((Term::Atom(op), meta, args)) = triple(term) else {
             return Err("expected a configuration statement".into());
         };
@@ -94,17 +98,22 @@ impl Script {
             ("import", [name]) if literal(name).as_deref() == Some("Elixir.Config") => {
                 self.imported = true
             }
-            ("=", [_, _]) => self.steps.push(term.clone()),
+            ("=", [variable, value]) => {
+                choices::assign(&mut self.locals, variable, value);
+                self.steps.push(term.clone());
+            }
             ("if" | "unless", [condition, branches]) if self.imported => {
-                let selected =
-                    selected(condition).ok_or("unsupported runtime configuration condition")?;
-                let branch = if selected == (op == "if") {
-                    "do"
+                if let Some(selected) = selected(condition) {
+                    let branch = if selected == (op == "if") {
+                        "do"
+                    } else {
+                        "else"
+                    };
+                    if let Some(body) = get(branches, branch) {
+                        self.statement(body)?
+                    }
                 } else {
-                    "else"
-                };
-                if let Some(body) = get(branches, branch) {
-                    self.statement(body)?
+                    self.conditional(op, meta, condition, branches)?
                 }
             }
             ("config", [Term::Atom(app), rest @ ..]) if self.imported => {
@@ -131,22 +140,14 @@ impl Script {
                     if !keys.insert(key.clone()) {
                         return Err(format!("repeated configuration key {key}"));
                     }
-                    // Macro context keeps these bindings separate from the script.
-                    let local = Term::call(
-                        Term::atom(&format!("runtime_value_{}", self.next)),
-                        meta.clone(),
-                        Term::atom("Elixir.ExNative.RuntimeConfig"),
+                    choices::invalidate(&mut self.locals, &value);
+                    record(
+                        &self.locals,
+                        &mut self.boot,
+                        vec![app.clone(), key.clone()],
+                        &value,
                     );
-                    self.next += 1;
-                    record(&mut self.boot, vec![app.clone(), key.clone()], &value);
-                    let entry = (app.clone(), key.clone());
-                    let merged = if let Some(old) = self.values.remove(&entry) {
-                        call("merge", vec![Term::atom(&key), old, local.clone()])
-                    } else {
-                        local.clone()
-                    };
-                    self.values.insert(entry, merged);
-                    bindings.push(local);
+                    bindings.push(self.bind((app.clone(), key), meta));
                     inputs.push(value);
                 }
                 if !inputs.is_empty() {
@@ -163,6 +164,78 @@ impl Script {
             _ => return Err(format!("unsupported configuration statement {op}")),
         }
         Ok(())
+    }
+
+    /// Run one branch at boot. Both branches return their staged values
+    /// in the same key order, while the statements inside each branch
+    /// keep their original order and local bindings. The condition and
+    /// every assignment are evaluated once.
+    fn conditional(
+        &mut self,
+        op: &str,
+        meta: &Term,
+        condition: &Term,
+        branches: &Term,
+    ) -> Result<(), String> {
+        choices::invalidate(&mut self.locals, condition);
+        let branch = |label| -> Result<Self, String> {
+            let mut nested = Self {
+                imported: self.imported,
+                locals: self.locals.clone(),
+                next: self.next,
+                ..Default::default()
+            };
+            let body = get(branches, label).ok_or("runtime configuration needs both branches")?;
+            nested.statement(body)?;
+            Ok(nested)
+        };
+        let yes = branch("do")?;
+        let no = branch("else")?;
+        if !yes.values.keys().eq(no.values.keys()) {
+            return Err("runtime configuration branches must set the same application keys".into());
+        }
+        self.next = yes.next.max(no.next);
+        let mut bindings = Vec::new();
+        for key in yes.values.keys() {
+            bindings.push(self.bind(key.clone(), meta));
+        }
+        let branch_result = |mut branch: Self| {
+            let values = call("{}", branch.values.into_values().collect());
+            branch.steps.push(values);
+            (call("__block__", branch.steps), branch.boot)
+        };
+        let (yes, left) = branch_result(yes);
+        let (no, right) = branch_result(no);
+        self.boot.extend(choices::join(left, right));
+        let options = Term::keywords(vec![("do", yes), ("else", no)]);
+        let value = Term::call(
+            Term::atom(op),
+            meta.clone(),
+            Term::list(vec![condition.clone(), options]),
+        );
+        self.steps.push(Term::call(
+            Term::atom("="),
+            meta.clone(),
+            Term::list(vec![call("{}", bindings), value]),
+        ));
+        Ok(())
+    }
+
+    fn bind(&mut self, entry: (String, String), meta: &Term) -> Term {
+        // Macro context keeps these bindings separate from the script.
+        let local = Term::call(
+            Term::atom(&format!("runtime_value_{}", self.next)),
+            meta.clone(),
+            Term::atom("Elixir.ExNative.RuntimeConfig"),
+        );
+        self.next += 1;
+        let merged = if let Some(old) = self.values.remove(&entry) {
+            call("merge", vec![Term::atom(&entry.1), old, local.clone()])
+        } else {
+            local.clone()
+        };
+        self.values.insert(entry, merged);
+        local
     }
 
     fn body(mut self, graph: &Graph) -> Term {
@@ -251,12 +324,14 @@ pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> R
 // receiver at compile time. Unknown values still supersede earlier ones.
 type Choice = (String, Option<(usize, usize)>);
 
+#[derive(Clone)]
 pub(crate) enum BootValue {
     Choices(Vec<Choice>),
     Keyword,
     Dynamic,
 }
 
+#[derive(Clone)]
 pub(crate) struct BootWrite {
     pub(crate) path: Vec<String>,
     pub(crate) value: BootValue,
@@ -268,56 +343,8 @@ impl BootWrite {
     }
 }
 
-fn record(out: &mut Vec<BootWrite>, path: Vec<String>, term: &Term) {
-    if let Some(items) = list(term)
-        && let Some(fields) = items
-            .iter()
-            .map(|pair| {
-                let [Term::Atom(key), value] = tuple(pair) else {
-                    return None;
-                };
-                Some((key, value))
-            })
-            .collect::<Option<Vec<_>>>()
-    {
-        out.push(BootWrite {
-            path: path.clone(),
-            value: BootValue::Keyword,
-        });
-        for (key, value) in fields {
-            let mut child = path.clone();
-            child.push(key.clone());
-            record(out, child, value);
-        }
-        return;
-    }
-    let mut names = Vec::new();
-    let value = if choices(term, &mut names).is_some() {
-        BootValue::Choices(names)
-    } else {
-        BootValue::Dynamic
-    };
-    out.push(BootWrite { path, value });
-}
-
-// Both arms can execute at startup. If even one choice escapes the
-// compiled set, reject the whole receiver instead of a partial bound.
-fn choices(term: &Term, out: &mut Vec<Choice>) -> Option<()> {
-    if let Some(name) = literal(term) {
-        let site = triple(term).and_then(|(_, meta, _)| super::super::receivers::position(meta));
-        out.push((name, site));
-        return Some(());
-    }
-    let (op, _, args) = triple(term)?;
-    if !matches!(atom(op)?, "if" | "unless") {
-        return None;
-    }
-    let [_, branches] = list(args)? else {
-        return None;
-    };
-    choices(get(branches, "do")?, out)?;
-    choices(get(branches, "else")?, out)
-}
+mod choices;
+use choices::record;
 
 // Match the winning assignment by location even when another branch,
 // sibling or build-time default uses the very same atom.

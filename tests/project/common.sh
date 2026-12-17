@@ -86,3 +86,16 @@ finish_part() {
     done
     printf '%s\n' "$1"
 }
+
+# Keep comparisons with a single worker configuration independent of
+# the build machine's CPU count. Leave native programs' environments
+# empty except for the intentionally unusable PATH.
+run_project_output() {
+    local -a settings=()
+    case "$1" in
+        native) ;;
+        actor) settings+=(EXN_WORKER_THREADS=2) ;;
+        *) die "unknown project target $1" ;;
+    esac
+    run 0 env -i PATH=/unavailable "${settings[@]}" "$2"
+}

@@ -1,5 +1,5 @@
 //! Connect source occurrences to calls and configuration fields used by the program.
-use super::{References, project};
+use super::{BootValue, References, project};
 use crate::analysis::{EnvKey, Program};
 use exnative_syntax::aliases::Role;
 use serde_json::json;
@@ -36,25 +36,39 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                     && fact.site.is_some_and(|(line, column)| {
                         refs.structs.contains(&(line, column, module.clone()))
                     });
-                let path = match &fact.role {
-                    Role::Config(path) => Some(path.as_slice()),
-                    _ => None,
-                };
-                let configured = !fact.assumed
-                    && path.is_some_and(|keys| {
-                        project::runtime::active(files, refs, keys, (fact.line, fact.column))
-                    })
-                    && path.is_some_and(|path| {
-                        let [app, key, keys @ ..] = path else {
-                            return false;
-                        };
-                        program.application_env.iter().any(|cell| {
-                            cell.module_receivers
-                                .get(keys)
-                                .is_some_and(|names| names.contains(module))
-                                && matches!(&cell.name,EnvKey::Application(a,k) if a==app && k==key)
+                let site = (fact.line, fact.column);
+                let receives = |path: &[String]| {
+                    let [app, key, keys @ ..] = path else {
+                        return false;
+                    };
+                    !fact.assumed
+                        && project::runtime::active(files, refs, path, site)
+                        && program.application_env.iter().any(|cell| {
+                            matches!(&cell.name, EnvKey::Application(a, k) if a == app && k == key)
+                                && cell
+                                    .module_receivers
+                                    .get(keys)
+                                    .is_some_and(|names| names.contains(module))
                         })
-                    });
+                };
+                let (path, configured) = match &fact.role {
+                    Role::Config(path) => (Some(path.as_slice()), receives(path)),
+                    // A runtime value can reach configuration through a
+                    // binding. Keep the original role at the alias site.
+                    Role::Value => {
+                        let path = refs.boot.iter().find_map(|write| {
+                            let BootValue::Choices(names) = &write.value else {
+                                return None;
+                            };
+                            let from_here = names
+                                .iter()
+                                .any(|(name, at)| name == module && *at == Some(site));
+                            (from_here && receives(&write.path)).then_some(write.path.as_slice())
+                        });
+                        (path, path.is_some())
+                    }
+                    _ => (None, false),
+                };
                 occurrences.push(json!({
                     "file":refs.source.files[fact.file], "line":fact.line, "column":fact.column,
                     "atom":module, "role":role, "confirmed_call":confirmed,

@@ -81,6 +81,13 @@ source. It selects a unique public `main/0` in the root application.
 Use `--entry` to choose another function. For example, try
 `exn build tests/project/simple --native --out ./program`.
 
+Local applications and path dependencies can also contain Erlang modules
+in `src/`. The Rust reader accepts a subset of Erlang, including records,
+function guards, comprehensions, bit patterns and `try` with `catch`.
+For a mixed project, try `exn run tests/project/erlangdep --native`.
+The module name must match the filename. Includes, the preprocessor
+and arbitrary build steps are unsupported.
+
 Application settings come from the declared defaults, project
 configuration and supported `config/runtime.exs` statements, in that
 order. Actor programs can start declared applications and their

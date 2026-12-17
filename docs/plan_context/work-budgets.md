@@ -785,3 +785,48 @@ The new wrapper includes Mix project discovery and checks for cached
 sources. Compiling it accounts for the increase even though this test
 does not run Mix. The independent compiler has no such wrapper in its
 build. Keep the existing instruction limit on the differential check.
+
+### Sharing diagnostic code and fixing worker counts
+
+An uncaught actor function clause failure needs the same argument
+values and attempted clauses as a native failure. In the Logger startup
+example with the default handler disabled, generating argument formatting
+at each of 28 sites grew the Rust source from 1,242,981 to 1,467,061
+bytes. The Rust build retired 107,100,650,054 instructions, above its
+61,813,948,117 baseline and the 25% allowance.
+
+The emitter now generates one formatter per requested composite layout,
+including nested layouts. The same program takes 1,142,192 source bytes.
+Its Rust build retired 32,964,116,911 instructions by default and
+33,013,206,015 with the safe preference. The program still agrees with
+the OTP lifecycle output with one, two and four workers. The independent
+Erlang comparison checks the uncaught argument report on both targets.
+
+Seven project measurements also depended on the builder's CPU count.
+With no worker setting the actor runtime uses available parallelism.
+To isolate the effect, run the program from the caught stacktrace
+project check with each worker count set explicitly, without rebuilding
+between launches. All runs reproduced BEAM's source frames. The Linux
+AMD64 instruction counts were
+
+| Workers | Default | Prefer safe |
+| ---: | ---: | ---: |
+| 2 | 7,682,050 | 7,775,154 |
+| 16 | 8,965,326 | 9,047,247 |
+| 128 | 46,879,881 | 46,496,983 |
+
+The two-worker measurements now specify that count at launch in the
+stacktrace, metadata, environment, environment snapshot, exception and
+Logger export checks. Native launches still use only the unavailable
+PATH. Other worker configurations and the runtime default are unchanged.
+
+The largest reduction was in the native primary Logger configuration
+check. Its Rust compilation retired 23,456,474,205 instructions against
+the default baseline of 1,041,128,979,225. The corresponding safe counts
+were 23,444,976,097 and 1,041,339,614,303. The source in the check shrank
+from a baseline of 5,378,736 bytes to 1,252,867. A separate before and
+after comparison of generated source found the same set of reachable
+functions, with 95 occurrences of `inspect_sequence(` in place of 25,061.
+The primary Logger comparison still checks every output against the VM
+for both targets at one, two and four workers. The budgets retain the
+same two-sided factor of 1.25.

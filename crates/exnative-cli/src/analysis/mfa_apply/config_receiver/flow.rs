@@ -37,7 +37,12 @@ fn resolve(source: Source, args: &[Sources], paths: &Paths) -> Sources {
             .get(index)
             .into_iter()
             .flatten()
-            .filter_map(|source| source.project(paths.keys(path), paths))
+            .filter_map(|source| {
+                let mut selected = source.project(paths.keys(path), paths)?;
+                let (Source::Cell(_, key) | Source::Parameter(_, key)) = &mut selected;
+                key.further |= path.further;
+                Some(selected)
+            })
             .collect(),
     }
 }

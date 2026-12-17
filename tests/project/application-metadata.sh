@@ -28,7 +28,7 @@ for target in native actor; do
         cargo_home=$work/cargo-actor
     fi
     build_generated "metadata-$target" CARGO_HOME="$cargo_home"
-    run 0 env -i PATH=/unavailable "$work/metadata-$target/target/x86_64-unknown-linux-musl/release/exnative-application"
+    run_project_output "$target" "$work/metadata-$target/target/x86_64-unknown-linux-musl/release/exnative-application"
     diff -u "$work/metadata.beam.out" "$stdout" || die "application metadata differs on $target"
     expect_bytes "$stderr" ''
     cp "$stdout" "$work/metadata-$target.out" || exit

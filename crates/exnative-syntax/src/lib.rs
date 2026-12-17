@@ -8,6 +8,7 @@
 pub mod aliases;
 pub mod diff;
 pub mod elixir_tokens;
+pub mod erlang;
 pub mod errors;
 pub mod etf;
 mod lalr;

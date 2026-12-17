@@ -7,6 +7,7 @@ mod binary_pattern;
 mod bit_build;
 mod case;
 mod comprehension;
+mod diagnostic_text;
 mod equality;
 mod erlang_error;
 mod etf;
@@ -141,6 +142,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
+    diagnostic_shapes: &'a std::cell::RefCell<BTreeSet<usize>>,
     map_order: crate::map_order::MapOrder,
     owned_binary: bool,
     chardata: bool,
@@ -497,6 +499,7 @@ pub fn package(
         })
         .collect();
     let representation = Representation {
+        diagnostic_shapes: &std::cell::RefCell::new(BTreeSet::new()),
         map_order,
         owned_binary: chardata
             || nested_graphemes
@@ -1743,9 +1746,6 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         )
         .unwrap();
     }
-    if runtime_errors {
-        case::emit_recursive_map_text(&mut rust, representation);
-    }
     let declarations = reachable_declarations(&rust, representation, filename_chardata);
     let added_lines = declarations.lines().count();
     rust.insert_str(declarations_at, &declarations);
@@ -2208,7 +2208,20 @@ fn reachable_declarations(
         .chain(shape_references(&path_declarations))
         .collect();
     let mut emitted = BTreeMap::<usize, String>::new();
-    while let Some(id) = pending.pop() {
+    let mut diagnostics = BTreeMap::new();
+    loop {
+        // Shape declarations can request inspection of recursive stacks,
+        // and a diagnostic can itself refer to more layouts.
+        let Some(id) = pending.pop() else {
+            let next = representation.diagnostic_shapes.borrow_mut().pop_first();
+            let Some(id) = next else { break };
+            diagnostics.entry(id).or_insert_with(|| {
+                let text = diagnostic_text::declaration(id, representation);
+                pending.extend(shape_references(&text));
+                text
+            });
+            continue;
+        };
         let Some(&shape) = shapes.get(id) else {
             continue;
         };
@@ -2221,7 +2234,10 @@ fn reachable_declarations(
         pending.extend(shape_references(&declaration));
         emitted.insert(id, declaration);
     }
-    let declarations = emitted.into_values().collect::<String>();
+    let declarations = emitted
+        .into_values()
+        .chain(diagnostics.into_values())
+        .collect::<String>();
     let identifiers = || rust_identifiers(source).chain(rust_identifiers(&declarations));
     let mut result = String::new();
     if identifiers().any(|name| name == "List") {

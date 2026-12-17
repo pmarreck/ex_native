@@ -8,6 +8,9 @@ pub(super) struct Path {
     leaf: usize,
     start: usize,
     end: usize,
+    // A suffix outside the finite projection vocabulary can only
+    // select an unknown value. Remember that fact through local calls.
+    pub(super) further: bool,
 }
 
 struct Leaf {
@@ -49,8 +52,17 @@ impl Paths {
             ) else {
                 continue;
             };
-            self.0
-                .retain(|leaf| leaf.cell != cell || !write.replaces(&leaf.keys, keys));
+            self.0.retain_mut(|leaf| {
+                if leaf.cell != cell || !write.replaces(&leaf.keys, keys) {
+                    return true;
+                }
+                if matches!(write.value, BootValue::Dynamic) && leaf.keys.len() > keys.len() {
+                    // Retain the path for diagnostics but never the old names.
+                    leaf.atoms.clear();
+                    return true;
+                }
+                matches!(write.value, BootValue::Keyword) && leaf.atoms.is_empty()
+            });
             let atoms = match &write.value {
                 BootValue::Choices(values) => values.iter().map(|(atom, _)| atom.clone()).collect(),
                 BootValue::Dynamic => Vec::new(),
@@ -106,28 +118,47 @@ impl Paths {
 
     pub fn atoms(&self, index: usize, path: Path) -> Option<&[String]> {
         let keys = self.keys(path);
-        self.0
+        let closest = self
+            .0
             .iter()
-            .find(|leaf| leaf.cell == index && leaf.keys == keys)
-            .map(|leaf| leaf.atoms.as_slice())
+            .filter(|leaf| leaf.cell == index && keys.starts_with(&leaf.keys))
+            .max_by_key(|leaf| leaf.keys.len())?;
+        if closest.atoms.is_empty() || (!path.further && closest.keys == keys) {
+            Some(&closest.atoms)
+        } else {
+            None
+        }
     }
 
     pub fn append(&self, prefix: Path, suffix: &[String]) -> Option<Path> {
-        if suffix.is_empty() {
+        if prefix.further || suffix.is_empty() {
             return Some(prefix);
         }
         let keys = self.keys(prefix);
         let length = keys.len() + suffix.len();
-        self.0.iter().enumerate().find_map(|(leaf, entry)| {
-            let start = entry
-                .keys
-                .windows(length)
-                .position(|slice| slice.starts_with(keys) && slice.ends_with(suffix))?;
-            Some(Path {
-                leaf,
-                start,
-                end: start + length,
+        self.0
+            .iter()
+            .enumerate()
+            .find_map(|(leaf, entry)| {
+                let start = entry
+                    .keys
+                    .windows(length)
+                    .position(|slice| slice.starts_with(keys) && slice.ends_with(suffix))?;
+                Some(Path {
+                    leaf,
+                    start,
+                    end: start + length,
+                    further: false,
+                })
             })
-        })
+            .or_else(|| {
+                self.0
+                    .iter()
+                    .any(|leaf| leaf.atoms.is_empty())
+                    .then_some(Path {
+                        further: true,
+                        ..prefix
+                    })
+            })
     }
 }

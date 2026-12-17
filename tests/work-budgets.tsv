@@ -2794,7 +2794,7 @@ project-actor-caught-stacktrace	frontend	25839401	25839600	exnative emit-rust pr
 project-actor-caught-stacktrace	instructions	4229695796	4231990377	exnative emit-rust project/actor-caught-stacktrace/fixture.ex --actor --entry NativeCaughtStacktrace.main/0 --diagnostics json --out-dir WORK/actor
 project-actor-caught-stacktrace	instructions	14062432155	14055841504	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-actor-caught-stacktrace	rust-bytes	732107	732107	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-actor-caught-stacktrace	instructions	46273971	46951553	env -i PATH=/unavailable WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
+project-actor-caught-stacktrace	instructions	7680860	7776226	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
 project-actor-caught-stacktrace	backstop	120	-	ten times the longest command, 3 s: env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-actor-identity-text	instructions	2263046343	2257314533	elixirc -o WORK/reference project/actor-identity-text/fixture.ex
 project-actor-identity-text	frontend	50987098	50989343	exnative emit-rust project/actor-identity-text/fixture.ex --actor --entry NativeActorIdentityText.main/0 --diagnostics json --out-dir WORK/actor
@@ -2850,7 +2850,7 @@ project-application-metadata	frontend	38645687	38644891	env MIX_BUILD_PATH=WORK/
 project-application-metadata	instructions	5784950144	5791337055	env MIX_BUILD_PATH=WORK/actor-mix exnative emit-rust WORK/metadata-project --actor --entry NativeAppStartup.metadata/0 --diagnostics json --out-dir WORK/metadata-actor
 project-application-metadata	instructions	34877521472	34926632341	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/metadata-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-application-metadata	rust-bytes	654715	654715	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/metadata-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-application-metadata	instructions	12564078	12560304	env -i PATH=/unavailable WORK/metadata-actor/target/x86_64-unknown-linux-...(81 bytes)
+project-application-metadata	instructions	6925453	6969671	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/metadata-actor/target/x86_64-unknown-linux-...(81 bytes)
 project-application-metadata	backstop	180	-	ten times the longest command, 13 s: env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/metadata-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-application-modes	frontend	34987150	34985522	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/modes-project --actor --entry ExNativeApplicationModes.main/0 --diagnostics json --out-dir WORK/application-modes
 project-application-modes	instructions	5460968677	5466106256	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/modes-project --actor --entry ExNativeApplicationModes.main/0 --diagnostics json --out-dir WORK/application-modes
@@ -3098,7 +3098,7 @@ project-environment	frontend	80237307	80238884	exnative emit-rust WORK/appenv --
 project-environment	instructions	9112948609	9113795611	exnative emit-rust WORK/appenv --actor --diagnostics json --out-dir WORK/env-actor
 project-environment	instructions	36049376519	36088695956	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/env-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment	rust-bytes	655926	655926	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/env-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment	instructions	12459565	12423056	env -i PATH=/unavailable WORK/env-actor/target/x86_64-unknown-linux-musl/...(76 bytes)
+project-environment	instructions	6796306	6795270	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/env-actor/target/x86_64-unknown-linux-musl/...(76 bytes)
 project-environment	frontend	80089205	80082058	exnative emit-rust WORK/appenv --native --entry EnvEntrypoint.missing/0 --diagnostics json --out-dir WORK/env-missing
 project-environment	instructions	9045500678	9047217996	exnative emit-rust WORK/appenv --native --entry EnvEntrypoint.missing/0 --diagnostics json --out-dir WORK/env-missing
 project-environment	instructions	14653632344	14650293625	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/env-missing/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
@@ -3121,18 +3121,18 @@ project-environment	frontend	82867063	82858793	exnative emit-rust WORK/raw-appen
 project-environment	instructions	9368052593	9365032341	exnative emit-rust WORK/raw-appenv-actor --actor --entry EnvEntrypoint.raw/0 --diagnostics json --out-dir WORK/env-raw-actor
 project-environment	instructions	34415793755	34386757901	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/env-raw-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment	rust-bytes	644620	644620	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/env-raw-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment	instructions	12419808	12378831	env -i PATH=/unavailable WORK/env-raw-actor/target/x86_64-unknown-linux-m...(80 bytes)
+project-environment	instructions	6763370	6763619	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/env-raw-actor/target/x86_64-unknown-linux-m...(80 bytes)
 project-environment	instructions	2380822392	2380391319	mix run --no-start --no-compile -e EnvEntrypoint.raw()
 project-environment	frontend	87914817	87910778	exnative emit-rust WORK/env-runtime --native --diagnostics json --out-dir WORK/env-runtime-native
 project-environment	instructions	10734139763	10734478095	exnative emit-rust WORK/env-runtime --native --diagnostics json --out-dir WORK/env-runtime-native
 project-environment	instructions	3992546535	3994691316	env EXN_ADAPTER_QUERY=exnative-0.1.0/bin/exnative EXN_ADAPTER_TARGET=native elixir project/capture_boundary.exs exnative-compiled-frontend WORK/env-runtime  Eli...(248 bytes)
-project-environment	instructions	25613209654	25587778130	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment	instructions	14476591111	14447982041	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment	rust-bytes	1131958	1131958	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment	instructions	7328919	7331527	env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 WORK/env-runtime-native/target/x86_64-unknown-li...(85 bytes)
 project-environment	instructions	2399449014	2399013053	env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-compile -e EnvEntrypoint.main()
 project-environment	frontend	87289647	87299456	exnative emit-rust WORK/env-runtime --native --entry EnvEntrypoint.main/0 --diagnostics json --out-dir WORK/env-runtime-entry
 project-environment	instructions	10640511435	10641453769	exnative emit-rust WORK/env-runtime --native --entry EnvEntrypoint.main/0 --diagnostics json --out-dir WORK/env-runtime-entry
-project-environment	instructions	25648517654	25620540656	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-entry/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment	instructions	14477831985	14456899471	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-entry/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment	rust-bytes	1131958	1131958	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-entry/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment	instructions	7328934	7331522	env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 WORK/env-runtime-entry/target/x86_64-unknown-lin...(84 bytes)
 project-environment	frontend	87297671	87304389	exnative emit-rust WORK/env-runtime --actor --entry EnvEntrypoint.actor_entry/0 --diagnostics json --out-dir WORK/env-runtime-actor
@@ -3245,7 +3245,7 @@ project-environment-lifecycle	instructions	2395411037	2396097355	env MIX_BUILD_P
 project-environment-lifecycle	instructions	2397437288	2397462442	env MIX_BUILD_PATH=WORK/beam-mix mix run --no-start --no-compile -e EnvLifecycle.actor_main()
 project-environment-lifecycle	frontend	113084404	113094801	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/lifecycle-project --native --entry EnvLifecycle.main/0 --diagnostics json --out-dir WORK/lifecycle-native
 project-environment-lifecycle	instructions	12641019897	12649563937	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/lifecycle-project --native --entry EnvLifecycle.main/0 --diagnostics json --out-dir WORK/lifecycle-native
-project-environment-lifecycle	instructions	40734343091	40979087697	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/lifecycle-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-lifecycle	instructions	32028268797	32277540956	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/lifecycle-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-lifecycle	rust-bytes	836802	836802	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/lifecycle-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-lifecycle	instructions	7484902	7510772	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/lifecycle-native/target/x86_64-unknown-linu...(83 bytes)
 project-environment-lifecycle	instructions	7484905	7510775	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/lifecycle-native/target/x86_64-unknown-linu...(83 bytes)
@@ -3280,14 +3280,14 @@ project-environment-snapshot	instructions	3381453114	3383555188	env MIX_BUILD_PA
 project-environment-snapshot	instructions	2387250090	2386580793	env MIX_BUILD_PATH=WORK/beam-mix mix run --no-start --no-compile -e EnvEntrypoint.snapshots()
 project-environment-snapshot	frontend	82834677	82838711	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/snapshot-project --native --entry EnvEntrypoint.snapshots/0 --diagnostics json --out-dir WORK/snapshots-native
 project-environment-snapshot	instructions	9576493699	9560288939	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/snapshot-project --native --entry EnvEntrypoint.snapshots/0 --diagnostics json --out-dir WORK/snapshots-native
-project-environment-snapshot	instructions	33196090841	33882362528	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/snapshots-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-snapshot	instructions	24253072634	24763505000	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/snapshots-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-snapshot	rust-bytes	704302	704302	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/snapshots-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-snapshot	instructions	7288878	7315923	env -i PATH=/unavailable WORK/snapshots-native/target/x86_64-unknown-linu...(83 bytes)
 project-environment-snapshot	frontend	82842099	82834588	env MIX_BUILD_PATH=WORK/actor-mix exnative emit-rust WORK/snapshot-project --actor --entry EnvEntrypoint.snapshots/0 --diagnostics json --out-dir WORK/snapshots-actor
 project-environment-snapshot	instructions	9561064930	9572091834	env MIX_BUILD_PATH=WORK/actor-mix exnative emit-rust WORK/snapshot-project --actor --entry EnvEntrypoint.snapshots/0 --diagnostics json --out-dir WORK/snapshots-actor
 project-environment-snapshot	instructions	44314103531	44898633517	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/snapshots-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-snapshot	rust-bytes	717346	717346	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/snapshots-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment-snapshot	instructions	12593698	12634052	env -i PATH=/unavailable WORK/snapshots-actor/target/x86_64-unknown-linux...(82 bytes)
+project-environment-snapshot	instructions	6996462	7027838	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/snapshots-actor/target/x86_64-unknown-linux...(82 bytes)
 project-environment-snapshot	backstop	120	-	ten times the longest command, 12 s: env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/snapshots-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-erlang	frontend	79115465	79114152	exnative check WORK/erlangdep --native --entry UsesMacros.run/0 --diagnostics json
 project-erlang	instructions	8244920942	8250426433	exnative check WORK/erlangdep --native --entry UsesMacros.run/0 --diagnostics json
@@ -3303,7 +3303,7 @@ project-erlang	instructions	7115980	7150757	env -i PATH=/unavailable WORK/erl-na
 project-erlang	instructions	2381033835	2381184950	mix run --no-start --no-compile -e ErlangEntrypoint.main()
 project-erlang	frontend	66652880	66651174	exnative emit-rust WORK/erlangdep --native --entry ErlangEntrypoint.library/0 --diagnostics json --out-dir WORK/erl-library
 project-erlang	instructions	7691213237	7693863170	exnative emit-rust WORK/erlangdep --native --entry ErlangEntrypoint.library/0 --diagnostics json --out-dir WORK/erl-library
-project-erlang	instructions	40942350893	41670655756	env cargo build --manifest-path WORK/erl-library/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-erlang	instructions	31590393287	32120169508	env cargo build --manifest-path WORK/erl-library/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-erlang	rust-bytes	795953	795953	env cargo build --manifest-path WORK/erl-library/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-erlang	instructions	7093022	7127218	env -i PATH=/unavailable WORK/erl-library/target/x86_64-unknown-linux-mus...(78 bytes)
 project-erlang	instructions	2379125085	2379825839	mix run --no-start --no-compile -e ErlangEntrypoint.library()
@@ -3485,7 +3485,7 @@ project-exceptions	frontend	67834933	67832650	exnative check WORK/erlangdep --na
 project-exceptions	instructions	7310892564	7318769863	exnative check WORK/erlangdep --native --entry Raising.map_reason/0 --diagnostics json
 project-exceptions	frontend	66406923	66408809	exnative emit-rust WORK/erlangdep --native --entry Unreachable.run/0 --diagnostics json --out-dir WORK/erl-unreachable
 project-exceptions	instructions	7504004793	7510108617	exnative emit-rust WORK/erlangdep --native --entry Unreachable.run/0 --diagnostics json --out-dir WORK/erl-unreachable
-project-exceptions	instructions	39107547073	39690077508	env cargo build --manifest-path WORK/erl-unreachable/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-exceptions	instructions	29031086306	29261567647	env cargo build --manifest-path WORK/erl-unreachable/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	760789	760789	env cargo build --manifest-path WORK/erl-unreachable/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	instructions	7034388	7037727	env -i PATH=/unavailable WORK/erl-unreachable/target/x86_64-unknown-linux...(82 bytes)
 project-exceptions	instructions	2369556768	2370706874	mix run --no-start --no-compile -e Unreachable.run()
@@ -3493,7 +3493,7 @@ project-exceptions	frontend	72522035	72520454	exnative emit-rust WORK/erlangdep 
 project-exceptions	instructions	8002756934	8015803841	exnative emit-rust WORK/erlangdep --actor --entry ActorExceptions.run/0 --diagnostics json --out-dir WORK/erl-actor-exceptions
 project-exceptions	instructions	66169998945	66388192434	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/erl-actor-exceptions/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exceptions	rust-bytes	726679	726679	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/erl-actor-exceptions/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-exceptions	instructions	13750815	13799445	env -i PATH=/unavailable WORK/erl-actor-exceptions/target/x86_64-unknown-...(87 bytes)
+project-exceptions	instructions	6843057	6858077	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/erl-actor-exceptions/target/x86_64-unknown-...(87 bytes)
 project-exceptions	instructions	2391117844	2392699589	mix run --no-start --no-compile -e Logger.configure(level: :none); ActorExceptions.run()
 project-exceptions	frontend	65708933	65708925	exnative emit-rust WORK/erlangdep --native --entry ErlangErrors.run/0 --diagnostics json --out-dir WORK/erl-errors
 project-exceptions	instructions	7221321745	7220838618	exnative emit-rust WORK/erlangdep --native --entry ErlangErrors.run/0 --diagnostics json --out-dir WORK/erl-errors
@@ -3592,7 +3592,7 @@ project-io-lib-format-scan	instructions	2197365817	2197951275	elixirc -o WORK/re
 project-io-lib-format-scan	instructions	1329406515	1328770766	elixir -pa WORK/reference -e NativeErlangFormatScan.main()
 project-io-lib-format-scan	frontend	42434558	42429504	exnative emit-rust project/io-lib-format-scan/fixture.ex --native --entry NativeErlangFormatScan.main/0 --diagnostics json --out-dir WORK/native
 project-io-lib-format-scan	instructions	14646780681	14652427753	exnative emit-rust project/io-lib-format-scan/fixture.ex --native --entry NativeErlangFormatScan.main/0 --diagnostics json --out-dir WORK/native
-project-io-lib-format-scan	instructions	91491001741	91526591605	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-io-lib-format-scan	instructions	67142541869	67203000482	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-io-lib-format-scan	rust-bytes	4082527	4082527	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-io-lib-format-scan	instructions	11901891	11981284	env -i PATH=/unavailable WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-io-lib-format-scan	backstop	180	-	ten times the longest command, 17 s: env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
@@ -3612,9 +3612,9 @@ project-io-warn-explicit-stacktrace	instructions	6489392726	6466219841	env CARGO
 project-io-warn-explicit-stacktrace	rust-bytes	805242	805242	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-io-warn-explicit-stacktrace	instructions	7309166	7320357	env -i PATH=/unavailable WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-io-warn-explicit-stacktrace	backstop	120	-	ten times the longest command, 2 s: exnative emit-rust project/io-warn-explicit-stacktrace/fixture.ex --native --entry NativeWarningText.main/0 --diagnostics json --out-dir WORK/native
-project-logger-app-disabled-default	frontend	778110696	682730157	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-app-disabled-default	instructions	80328978528	70055183194	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-app-disabled-default	instructions	61813948117	61825036915	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-app-disabled-default	frontend	778110696	778148398	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
+project-logger-app-disabled-default	instructions	70513386171	70371510641	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/logger-boot-project --actor --entry NativeLoggerBoot.main/0 --diagnostics json --out-dir WORK/actor
+project-logger-app-disabled-default	instructions	32964116911	33013206015	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-app-disabled-default	rust-bytes	1242695	1242695	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-app-disabled-default	instructions	3166760713	3168315807	env MIX_BUILD_PATH=WORK/beam-mix mix compile
 project-logger-app-disabled-default	instructions	2389894389	2390220072	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 mix run --no-start --no-compile probe.exs
@@ -3665,8 +3665,8 @@ project-logger-format-otp-report	instructions	1300428339	1299625263	elixir -pa W
 project-logger-format-otp-report	instructions	1304415982	1305373382	elixir -pa WORK/reference -e Enum.each(System.argv(), &String.to_atom/1); mod...(156 bytes) -- native_report_name_oracle native_report_counter_oracle
 project-logger-format-otp-report	frontend	61434599	61434807	exnative emit-rust project/logger-format-otp-report/fixture.ex --native --entry NativeLoggerReport.main/0 --diagnostics json --out-dir WORK/native
 project-logger-format-otp-report	instructions	13399344702	13404070249	exnative emit-rust project/logger-format-otp-report/fixture.ex --native --entry NativeLoggerReport.main/0 --diagnostics json --out-dir WORK/native
-project-logger-format-otp-report	instructions	169112922746	169276500455	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-logger-format-otp-report	rust-bytes	3840876	3840876	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-format-otp-report	instructions	51489244334	51627664850	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-format-otp-report	rust-bytes	2936107	2936107	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-format-otp-report	instructions	8789174	8863153	env -i PATH=/unavailable WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-logger-format-otp-report	backstop	540	-	ten times the longest command, 52 s: env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-formatter-clock	instructions	2240805304	2242834963	elixirc -o WORK/reference project/logger-formatter-clock/fixture.ex
@@ -3775,7 +3775,7 @@ project-logger-handler-catalog	backstop	120	-	ten times the longest command, 6 s
 project-logger-handler-crash-frames	instructions	2230125013	2229862552	elixirc -o WORK/reference project/logger-handler-crash-frames/fixture.ex
 project-logger-handler-crash-frames	frontend	59668610	59669403	exnative emit-rust project/logger-handler-crash-frames/fixture.ex --actor --entry NativeLoggerCallbackStackPrefix.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-handler-crash-frames	instructions	7396087649	7397050441	exnative emit-rust project/logger-handler-crash-frames/fixture.ex --actor --entry NativeLoggerCallbackStackPrefix.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-handler-crash-frames	instructions	36311900345	36336070238	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-handler-crash-frames	instructions	19513302496	19552435758	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-handler-crash-frames	rust-bytes	970903	970903	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-handler-crash-frames	instructions	1270799499	1270986185	env ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e NativeLoggerCallbackStackPrefix.main()
 project-logger-handler-crash-frames	instructions	7692224	7686238	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
@@ -3787,7 +3787,7 @@ project-logger-handler-crash-frames	backstop	120	-	ten times the longest command
 project-logger-handler-crashes	instructions	2228406833	2228865444	elixirc -o WORK/reference project/logger-handler-crashes/fixture.ex
 project-logger-handler-crashes	frontend	59688597	59687111	exnative emit-rust project/logger-handler-crashes/fixture.ex --actor --entry NativeLoggerCallbackFailures.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-handler-crashes	instructions	7321365691	7329312343	exnative emit-rust project/logger-handler-crashes/fixture.ex --actor --entry NativeLoggerCallbackFailures.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-handler-crashes	instructions	36775078409	36823916115	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-handler-crashes	instructions	19639274942	19658117576	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-handler-crashes	rust-bytes	950551	950551	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-handler-crashes	instructions	1271655201	1271674261	env ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e NativeLoggerCallbackFailures.main()
 project-logger-handler-crashes	instructions	8113420	8152597	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
@@ -3807,12 +3807,12 @@ project-logger-handler-exported	frontend	47062559	47062666	exnative emit-rust pr
 project-logger-handler-exported	instructions	5931302766	5927845912	exnative emit-rust project/logger-handler-exported/fixture.ex --actor --entry NativeLoggerHandlerExports.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-handler-exported	instructions	12884544881	12845654871	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-handler-exported	rust-bytes	724529	724529	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-logger-handler-exported	instructions	45473078	46345362	env -i PATH=/unavailable WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
+project-logger-handler-exported	instructions	7138909	7134586	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
 project-logger-handler-exported	backstop	120	-	ten times the longest command, 6 s: env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-handler-killed	instructions	2212977406	2212922770	elixirc -o WORK/reference project/logger-handler-killed/killed.ex
 project-logger-handler-killed	frontend	59579801	59579532	exnative emit-rust project/logger-handler-killed/killed.ex --actor --entry NativeLoggerKilledWorker.main/0 --diagnostics json --out-dir WORK/killed
 project-logger-handler-killed	instructions	7509848804	7521408071	exnative emit-rust project/logger-handler-killed/killed.ex --actor --entry NativeLoggerKilledWorker.main/0 --diagnostics json --out-dir WORK/killed
-project-logger-handler-killed	instructions	40987311465	41132133873	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/killed/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-handler-killed	instructions	21165162650	21326567541	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/killed/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-handler-killed	rust-bytes	1029521	1029521	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/killed/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-handler-killed	instructions	1270041355	1269980739	env ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e NativeLoggerKilledWorker.main()
 project-logger-handler-killed	instructions	7804391	7802083	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/killed/target/x86_64-unknown-linux-musl/rel...(73 bytes)
@@ -3824,8 +3824,8 @@ project-logger-handler-killed	backstop	240	-	ten times the longest command, 22 s
 project-logger-handler-lifecycle	instructions	2380903894	2380144375	elixirc -o WORK/reference project/logger-handler-lifecycle/lifecycle.ex
 project-logger-handler-lifecycle	frontend	79821003	79807389	exnative emit-rust project/logger-handler-lifecycle/lifecycle.ex --actor --entry NativeLoggerHandlerTransactions.main/0 --diagnostics json --out-dir WORK/lifecycle
 project-logger-handler-lifecycle	instructions	10586571946	10588403098	exnative emit-rust project/logger-handler-lifecycle/lifecycle.ex --actor --entry NativeLoggerHandlerTransactions.main/0 --diagnostics json --out-dir WORK/lifecycle
-project-logger-handler-lifecycle	instructions	221742032593	222643466710	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/lifecycle/Cargo.toml --frozen -...(203 bytes)
-project-logger-handler-lifecycle	rust-bytes	1873463	1873463	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/lifecycle/Cargo.toml --frozen -...(203 bytes)
+project-logger-handler-lifecycle	instructions	33096495846	33814304648	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/lifecycle/Cargo.toml --frozen -...(203 bytes)
+project-logger-handler-lifecycle	rust-bytes	1222524	1222524	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/lifecycle/Cargo.toml --frozen -...(203 bytes)
 project-logger-handler-lifecycle	instructions	1273421627	1273613911	env ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e NativeLoggerHandlerTransactions.main()
 project-logger-handler-lifecycle	instructions	8254186	8252009	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/lifecycle/target/x86_64-unknown-linux-musl/...(76 bytes)
 project-logger-handler-lifecycle	instructions	1284347725	1286324322	env ERL_FLAGS=+S 2:2 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e NativeLoggerHandlerTransactions.main()
@@ -3836,7 +3836,7 @@ project-logger-handler-lifecycle	backstop	1020	-	ten times the longest command, 
 project-logger-internal-crashes	instructions	2304291813	2307652231	elixirc -o WORK/reference project/logger-internal-crashes/fixture.ex
 project-logger-internal-crashes	frontend	78881815	78882275	exnative emit-rust project/logger-internal-crashes/fixture.ex --actor --entry NativeLoggerStructuredCrash.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-internal-crashes	instructions	9269914403	9264749039	exnative emit-rust project/logger-internal-crashes/fixture.ex --actor --entry NativeLoggerStructuredCrash.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-internal-crashes	instructions	32550094078	32730493791	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-internal-crashes	instructions	25112137333	25382094841	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-internal-crashes	rust-bytes	1137358	1137358	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-internal-crashes	instructions	1284206062	1284049121	env ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e :ok = :logger.remove_handler(:default); NativeLo...(74 bytes)
 project-logger-internal-crashes	instructions	9019442	9067177	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
@@ -3900,15 +3900,15 @@ project-logger-primary	instructions	2300791729	2301123410	elixirc -o WORK/refere
 project-logger-primary	instructions	1274449648	1274676418	elixir -pa WORK/reference -e NativeLoggerPrimaryContract.main()
 project-logger-primary	frontend	47773144	47779581	exnative emit-rust project/logger-primary/config.ex --native --entry NativeLoggerPrimaryContract.main/0 --diagnostics json --out-dir WORK/native
 project-logger-primary	instructions	7828809716	7826987536	exnative emit-rust project/logger-primary/config.ex --native --entry NativeLoggerPrimaryContract.main/0 --diagnostics json --out-dir WORK/native
-project-logger-primary	instructions	1041128979225	1041339614303	env CARGO_HOME=WORK/cargo CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-logger-primary	rust-bytes	5378736	5378736	env CARGO_HOME=WORK/cargo CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-primary	instructions	23456474205	23444976097	env CARGO_HOME=WORK/cargo CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-primary	rust-bytes	1252867	1252867	env CARGO_HOME=WORK/cargo CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-primary	instructions	7823334	7847638	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-logger-primary	instructions	7823351	7847641	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-logger-primary	instructions	7823333	7847643	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-logger-primary	instructions	1273681624	1272858236	elixir -pa WORK/reference -e NativeLoggerPrimaryContract.concurrent()
 project-logger-primary	frontend	47776134	47774679	exnative emit-rust project/logger-primary/config.ex --actor --entry NativeLoggerPrimaryContract.concurrent/0 --diagnostics json --out-dir WORK/actor
 project-logger-primary	instructions	6123072022	6120653733	exnative emit-rust project/logger-primary/config.ex --actor --entry NativeLoggerPrimaryContract.concurrent/0 --diagnostics json --out-dir WORK/actor
-project-logger-primary	instructions	28386747462	28372278535	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-primary	instructions	15609446486	15596307187	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-primary	rust-bytes	824508	824508	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-primary	instructions	7353364	7353154	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
 project-logger-primary	instructions	7514933	7519708	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
@@ -3917,7 +3917,7 @@ project-logger-primary	backstop	3000	-	ten times the longest command, 297 s: env
 project-logger-process-level	instructions	2397011919	2397163473	elixirc -o WORK/reference project/logger-process-level/fixture.ex
 project-logger-process-level	frontend	63043075	63046675	exnative emit-rust project/logger-process-level/fixture.ex --actor --entry NativeLoggerProcessLevel.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-process-level	instructions	8109412377	8108470846	exnative emit-rust project/logger-process-level/fixture.ex --actor --entry NativeLoggerProcessLevel.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-process-level	instructions	35233065872	35263224498	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-process-level	instructions	27059392270	27080487090	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-process-level	rust-bytes	1070422	1070422	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-process-level	instructions	1284104054	1284179022	env ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e :ok = :logger.remove_handler(:default); NativeLo...(71 bytes)
 project-logger-process-level	instructions	8071212	8051597	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
@@ -3932,8 +3932,8 @@ project-logger-standard-device	instructions	1296127496	1296006198	env ERL_FLAGS=
 project-logger-standard-device	instructions	1298544149	1298979401	env ERL_FLAGS=+S 4:4 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e :ok = :logger.remove_handler(:default); NativeLo...(73 bytes)
 project-logger-standard-device	frontend	57238449	57225239	exnative emit-rust project/logger-standard-device/fixture.ex --actor --entry NativeLoggerStandardDevice.main/0 --diagnostics json --out-dir WORK/actor
 project-logger-standard-device	instructions	8819211934	8814963237	exnative emit-rust project/logger-standard-device/fixture.ex --actor --entry NativeLoggerStandardDevice.main/0 --diagnostics json --out-dir WORK/actor
-project-logger-standard-device	instructions	101802661707	103623984433	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-logger-standard-device	rust-bytes	1748175	1748175	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-standard-device	instructions	37832379390	39983482359	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-standard-device	rust-bytes	1364070	1364070	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-standard-device	instructions	9712954	9705104	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
 project-logger-standard-device	instructions	9936534	9948002	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
 project-logger-standard-device	instructions	10072739	10099747	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
@@ -3942,7 +3942,7 @@ project-logger-standard-handler-config	instructions	2238048334	2237638703	elixir
 project-logger-standard-handler-config	instructions	1282107388	1281596049	elixir -pa WORK/reference -e NativeLoggerStandardHandlerConfig.main()
 project-logger-standard-handler-config	frontend	58304502	58299073	exnative emit-rust project/logger-standard-handler-config/fixture.ex --native --entry NativeLoggerStandardHandlerConfig.main/0 --diagnostics json --out-dir WORK/native
 project-logger-standard-handler-config	instructions	7722446434	7718054119	exnative emit-rust project/logger-standard-handler-config/fixture.ex --native --entry NativeLoggerStandardHandlerConfig.main/0 --diagnostics json --out-dir WORK/native
-project-logger-standard-handler-config	instructions	24919872551	24942829929	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-logger-standard-handler-config	instructions	17387581579	17411473059	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-standard-handler-config	rust-bytes	1342241	1342241	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-logger-standard-handler-config	instructions	11928783	12495982	env -i PATH=/unavailable WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-logger-standard-handler-config	backstop	180	-	ten times the longest command, 13 s: env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
@@ -4008,7 +4008,7 @@ project-registry-parallel	instructions	2526408986	2522582211	elixirc -o WORK/ref
 project-registry-parallel	instructions	1319605365	1321132576	elixir -pa WORK/reference -e NativeRegistryParallelContract.main()
 project-registry-parallel	frontend	79005594	79007332	exnative emit-rust project/registry-parallel/dispatch.ex --actor --entry NativeRegistryParallelContract.main/0 --diagnostics json --out-dir WORK/registry-parallel
 project-registry-parallel	instructions	9732081403	9736436569	exnative emit-rust project/registry-parallel/dispatch.ex --actor --entry NativeRegistryParallelContract.main/0 --diagnostics json --out-dir WORK/registry-parallel
-project-registry-parallel	instructions	48688184409	48957074906	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/registry-parallel/Cargo.toml --...(211 bytes)
+project-registry-parallel	instructions	38134200967	38329781806	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/registry-parallel/Cargo.toml --...(211 bytes)
 project-registry-parallel	rust-bytes	1401128	1401128	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/registry-parallel/Cargo.toml --...(211 bytes)
 project-registry-parallel	instructions	12784053	12869743	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/registry-parallel/target/x86_64-unknown-lin...(84 bytes)
 project-registry-parallel	instructions	13707445	13734071	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/registry-parallel/target/x86_64-unknown-lin...(84 bytes)
@@ -4082,7 +4082,7 @@ project-string-io-device	instructions	2369763105	2368964562	elixirc -o WORK/refe
 project-string-io-device	instructions	1294793833	1294182198	elixir -pa WORK/reference -e NativeStringIoDevice.main()
 project-string-io-device	frontend	54168226	54167341	exnative emit-rust project/string-io-device/device.ex --actor --entry NativeStringIoDevice.main/0 --diagnostics json --out-dir WORK/string-io-device
 project-string-io-device	instructions	7842058156	7840555393	exnative emit-rust project/string-io-device/device.ex --actor --entry NativeStringIoDevice.main/0 --diagnostics json --out-dir WORK/string-io-device
-project-string-io-device	instructions	53203451888	53292306562	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-device/Cargo.toml --f...(210 bytes)
+project-string-io-device	instructions	37782585768	37883112301	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-device/Cargo.toml --f...(210 bytes)
 project-string-io-device	rust-bytes	1454461	1454461	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-device/Cargo.toml --f...(210 bytes)
 project-string-io-device	instructions	11626632	11613553	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/string-io-device/target/x86_64-unknown-linu...(83 bytes)
 project-string-io-device	instructions	11989189	11995196	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/string-io-device/target/x86_64-unknown-linu...(83 bytes)

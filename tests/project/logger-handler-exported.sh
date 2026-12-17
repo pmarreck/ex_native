@@ -21,7 +21,7 @@ for target in native actor; do
     cargo_home=$work/cargo
     if [[ $target == actor ]]; then cargo_home=$work/cargo-actor; fi
     build_generated "$target" CARGO_HOME="$cargo_home"         CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0
-    run 0 env -i PATH=/unavailable "$work/$target/target/x86_64-unknown-linux-musl/release/exnative-application"
+    run_project_output "$target" "$work/$target/target/x86_64-unknown-linux-musl/release/exnative-application"
     expect_bytes "$stderr" ''
     diff -u "$work/reference.out" "$stdout" || die "$target callback export results differ"
 done

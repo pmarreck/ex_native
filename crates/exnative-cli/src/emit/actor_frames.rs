@@ -44,6 +44,25 @@ pub(super) fn collect(
         }
     }
     let native_float_frames = !frames.is_empty();
+    // Without monitored exits an actor still reports an uncaught named
+    // clause error at the root. Collect only those sites, so the emitter
+    // can retain their arguments without enabling general caller tracing.
+    if !native && program.actor_failures.is_none() {
+        for function in program.functions.values() {
+            function.body.walk(&mut |expr| {
+                if matches!(
+                    expr.kind,
+                    ExprKind::Case {
+                        exhaustive: false,
+                        failure: MatchFailure::Function(_, _, Some(_)),
+                        ..
+                    }
+                ) {
+                    frames.insert(site(expr), &function.origin);
+                }
+            });
+        }
+    }
     if program.actor_failures.is_some() || native_frames || native_float_frames {
         for function in program.functions.values() {
             let callers = !native_float_frames || function.origin_verified;

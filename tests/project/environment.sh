@@ -23,7 +23,7 @@ env_build env-native "$work/cargo" --native
 run 0 env -i PATH=/unavailable "$work/env-native/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$env_expected"
 env_build env-actor "$work/cargo-actor" --actor
-run 0 env -i PATH=/unavailable "$work/env-actor/target/x86_64-unknown-linux-musl/release/exnative-application"
+run_project_output actor "$work/env-actor/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$env_expected"
 env_build env-missing "$work/cargo" --native --entry EnvEntrypoint.missing/0
 run 1 env -i PATH=/unavailable "$work/env-missing/target/x86_64-unknown-linux-musl/release/exnative-application"
@@ -85,7 +85,7 @@ for variant in native actor; do
         jq '{entry, adapters, original, original_macro_expansions, unmeasured_macro_functions}' "$report" >&2
         die 'raw application environment calls require independent adapters'
     }
-    run 0 env -i PATH=/unavailable "$work/env-raw-$variant/target/x86_64-unknown-linux-musl/release/exnative-application"
+    run_project_output "$variant" "$work/env-raw-$variant/target/x86_64-unknown-linux-musl/release/exnative-application"
     expect_bytes "$stdout" "$env_raw_expected"
 done
 pushd "$work/raw-appenv-native" >/dev/null || exit

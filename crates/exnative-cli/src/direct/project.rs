@@ -127,27 +127,25 @@ impl Graph {
             if src.is_symlink() {
                 return Err(format!("unsupported source link {}", src.display()));
             }
-            let mut erlang = BTreeSet::new();
-            files(&src, "erl", &mut erlang)?;
-            if let Some(source) = erlang.first() {
-                return Err(format!(
-                    "{}: Erlang project sources are unsupported",
-                    source.display()
-                ));
-            }
+            files(&src, "erl", &mut sources)?;
         }
         if sources.is_empty() && expected.is_none() {
-            return Err(format!("no Elixir sources for {app}"));
+            return Err(format!("no project sources for {app}"));
         }
         for path in sources {
             let file = utf8(&path)?.to_owned();
             let relative = utf8(path.strip_prefix(&root).map_err(|e| e.to_string())?)?.to_owned();
             let text = fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
-            let (forms, warnings) = parse(&file, &text)?;
-            if expected.is_none() {
-                crate::explicit_else::check_source(&file, &forms)?;
-            }
-            self.warnings.extend(warnings);
+            let forms = if path.extension().is_some_and(|e| e == "erl") {
+                erlang_module(&path, &file, &text)?
+            } else {
+                let (forms, warnings) = parse(&file, &text)?;
+                if expected.is_none() {
+                    crate::explicit_else::check_source(&file, &forms)?;
+                }
+                self.warnings.extend(warnings);
+                forms
+            };
             self.units.push(Unit {
                 app: app.clone(),
                 file,
@@ -442,4 +440,26 @@ pub(super) fn bootstrap(out: &mut Compilation, file: &str) -> Result<(), String>
             .push(ApplicationEnv { app, key, value });
     }
     Ok(())
+}
+
+// The shared expander provides Kernel imports to Elixir source. An
+// Erlang definition must never accidentally turn into one of those
+// macros or a special form. Reject collisions until namespaces split.
+fn erlang_module(path: &Path, file: &str, text: &str) -> Result<Term, String> {
+    use exnative_expander::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS, SPECIAL_FORMS, contains};
+    let module = exnative_syntax::erlang::module(text).map_err(|e| format!("{file}:{e}"))?;
+    if path.file_stem().and_then(|s| s.to_str()) != Some(module.name.as_str()) {
+        return Err(format!("{file}: Erlang module must match its filename"));
+    }
+    for (name, arity) in module.definitions {
+        if contains(KERNEL_MACROS, &name, arity)
+            || contains(KERNEL_FUNCTIONS, &name, arity)
+            || SPECIAL_FORMS.iter().any(|(special, _)| *special == name)
+        {
+            return Err(format!(
+                "{file}: Erlang function {name}/{arity} conflicts with an Elixir import or special form"
+            ));
+        }
+    }
+    Ok(module.forms)
 }
