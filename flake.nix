@@ -614,6 +614,7 @@
         { root = numericFixtures; programs = numericApplications; }
         { root = patternFixtures; programs = patternApplications // { inherit conditionLoop; }; }
         { root = tailFixtures; programs = tailApplications; }
+        { root = bitFixtures; programs = bitApplications; }
         { root = comprehensionFixtures; programs = comprehensionApplications; }
       ];
       independentFrontend = pkgs.runCommand "exnative-independent-frontend" {
@@ -7581,8 +7582,12 @@
       '';
       bitFixtures = ./tests/m5;
       bitApplications = {
-        binary-codec = applicationFor ./examples "binary-codec" "ExNativeBinaryCodec.main/0" bigintVendor;
+        binary-codec = applicationWith ./examples "binary-codec" "ExNativeBinaryCodec.main/0" {
+          independent = true;
+          cargoVendor = bigintVendor;
+        };
         small-codec = applicationWith ./examples "binary-codec" "ExNativeBinaryCodec.main/0" {
+          independent = true;
           cargoVendor = bigintVendor;
           inherit smallSysroot;
         };
@@ -7611,7 +7616,10 @@
         chardata-puts = applicationFor bitFixtures "chardata" "NativeChardata.bad_puts/0" null;
         calendar = applicationFor bitFixtures "chardata" "NativeChardata.calendar/0" null;
         graphemes = applicationFor bitFixtures "graphemes" "NativeGraphemes.main/0" graphemeVendor;
-        grapheme-clip = applicationFor ./examples "grapheme-clip" "ExNativeGraphemeClip.main/0" bigintGraphemeVendor;
+        grapheme-clip = applicationWith ./examples "grapheme-clip" "ExNativeGraphemeClip.main/0" {
+          independent = true;
+          cargoVendor = bigintGraphemeVendor;
+        };
         grapheme-slices = applicationFor bitFixtures "graphemes" "NativeGraphemes.slices/0" graphemeVendor;
         grapheme-big = applicationFor bitFixtures "graphemes" "NativeGraphemes.big/0" bigintGraphemeVendor;
         regex = applicationWith bitFixtures "regex" "NativeRegexFixture.main/0" { pcre2 = regexPcre2.out; };
