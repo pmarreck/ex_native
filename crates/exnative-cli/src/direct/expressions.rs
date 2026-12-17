@@ -206,6 +206,20 @@ pub(super) fn expression(
                     }
                     match list(receiver) {
                         Some([Term::Atom(module), Term::Atom(name)]) => {
+                            if module == "erlang"
+                                && name == "error"
+                                && let Some(message) = super::handlers::raised(args)
+                            {
+                                let node = Node::Raise {
+                                    message: Box::new(expression(
+                                        &message,
+                                        format!("{id}.message"),
+                                        &span,
+                                        refs,
+                                    )?),
+                                };
+                                return Ok(Expr { id, span, node });
+                            }
                             let args = children(args)?;
                             refs.report.calls.insert((
                                 span.line as usize,

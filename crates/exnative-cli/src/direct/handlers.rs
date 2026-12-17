@@ -149,3 +149,42 @@ pub(super) fn lower(
         errors,
     })
 }
+
+/// Recognize the wrappers produced by Kernel.raise/1 and /2. An explicit
+/// error/3 with other arguments must remain a call: evaluating those
+/// arguments might have effects or supply different stack information.
+pub(super) fn raised(args: &[Term]) -> Option<Term> {
+    let exception = match args {
+        [exception] => exception,
+        [exception, none, options] if atom(none) == Some("none") => {
+            let [_] = list(options)? else { return None };
+            let (map, _, fields) = triple(get(options, "error_info")?)?;
+            let [_] = list(fields)? else { return None };
+            if atom(map) != Some("%{}") || atom(get(fields, "module")?) != Some("Elixir.Exception")
+            {
+                return None;
+            }
+            exception
+        }
+        _ => return None,
+    };
+    let (target, _, params) = triple(exception)?;
+    let (dot, _, pair) = triple(target)?;
+    let [module, name] = list(pair)? else {
+        return None;
+    };
+    let [arg] = list(params)? else { return None };
+    if atom(dot) != Some(".") {
+        return None;
+    }
+    match (atom(module)?, atom(name)?) {
+        ("Elixir.RuntimeError", "exception") => match list(arg) {
+            Some([]) => Some(Term::Binary(b"runtime error".to_vec())),
+            Some([_]) => get(arg, "message").cloned(),
+            None => Some(arg.clone()),
+            _ => None,
+        },
+        ("Elixir.Kernel.Utils", "raise") => Some(arg.clone()),
+        _ => None,
+    }
+}

@@ -114,3 +114,20 @@ cargo build --manifest-path branches/Cargo.toml --offline --frozen
 branches/target/debug/exnative-application >branches.out
 printf 'positive\nnegative\n12\n4\n0\ntrue\n6\n' >expected
 diff -u expected branches.out
+
+exn emit-rust "$fixtures/independent-raise.ex" --native --out-dir raises
+cargo build --manifest-path raises/Cargo.toml --offline --frozen
+for mode in default named literal dynamic; do
+  raises/target/debug/exnative-application "$mode"
+done >raises.out
+printf 'runtime error\nnamed message\nliteral message\ndynamic\n' >expected
+diff -u expected raises.out
+
+EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$7" --actor --out-dir tuple-size
+cargo build --manifest-path tuple-size/Cargo.toml --offline --frozen
+for selection in direct wrapped; do
+  timeout 60s tuple-size/target/debug/exnative-application "$selection" pair café
+  timeout 60s tuple-size/target/debug/exnative-application "$selection" empty café
+done >tuple-size.out
+printf '2\nnormal\n0\nnormal\n2\nnormal\n0\nnormal\n' >expected
+diff -u expected tuple-size.out
