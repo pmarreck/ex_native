@@ -3667,10 +3667,31 @@
         ln -s leaf leaf-link
         ln -s missing broken
         ln -s subdir dir-link
+        # Permission checks follow links after lstat, potentially updating
+        # atime. Give each probe its own link and snapshot it before each run.
+        ln -s leaf leaf-stat
+        ln -s missing broken-stat
+        ln -s leaf leaf-bang
+        ln -s subdir dir-bang
+        links=(leaf-link broken dir-link leaf-stat broken-stat leaf-bang dir-bang)
+        touch -h -a -d @946684801 "''${links[@]}"
+        snapshot() {
+          link_times=()
+          for link in "''${links[@]}"; do
+            seconds=$(stat -c %X "$link")
+            case "$link" in
+              leaf-link) link_times+=("$(TZ="$zone" date -d "@$seconds" '+{{%Y, %-m, %-d}, {%-H, %-M, %-S}}')") ;;
+              leaf-stat|leaf-bang) link_times+=("$(TZ=UTC0 date -d "@$seconds" '+{{%Y, %-m, %-d}, {%-H, %-M, %-S}}')") ;;
+              *) link_times+=("$seconds") ;;
+            esac
+          done
+        }
         for zone in UTC0 'EST5EDT,M3.2.0,M11.1.0'; do
+          snapshot
           timeout 120 env TZ="$zone" elixir -r ${./tests/stdlib/prerequisites/file_info.ex} \
-            -e 'NativeFileInfoContract.main()' > "$out/$zone.beam.out"
-          timeout 120 env -i TZ="$zone" PATH=/unavailable ${fileInfoApp} \
+            -e 'NativeFileInfoContract.main()' -- "''${link_times[@]}" > "$out/$zone.beam.out"
+          snapshot
+          timeout 120 env -i TZ="$zone" PATH=/unavailable ${fileInfoApp} "''${link_times[@]}" \
             > "$out/$zone.native.out" 2> "$out/$zone.native.stderr"
           diff -u "$out/$zone.beam.out" "$out/$zone.native.out"
           test ! -s "$out/$zone.native.stderr"
