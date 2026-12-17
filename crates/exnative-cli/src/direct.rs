@@ -188,7 +188,8 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
     let mut refs = Lowering::default();
     refs.report.source.files.push(file.to_owned());
     refs.report.source.add(0, references(&forms));
-    let flow = receivers::Flow::new(&forms);
+    let mut flow = receivers::Flow::default();
+    flow.enter(0, &forms);
     let (forms, entry) = if helper {
         (forms, None)
     } else {
@@ -212,7 +213,8 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
         expand_file_from(&forms, file, &cwd, library()?)
     }
     .map_err(|e| stopped(file, e))?;
-    let mut compilation = translate(file, result, diagnostics, refs, flow, helper)?;
+    let mut compilation = translate(file, result, diagnostics, refs, &mut flow, helper)?;
+    flow.apply(&mut compilation.functions, &mut compilation.references);
     compilation.script_entry = script_entry;
     Ok(compilation)
 }
@@ -222,7 +224,7 @@ fn translate(
     result: Expansion,
     mut diagnostics: Vec<Diagnostic>,
     mut refs: Lowering,
-    mut flow: receivers::Flow,
+    flow: &mut receivers::Flow,
     helper: bool,
 ) -> Result<Compilation, String> {
     let mut functions = Vec::new();
@@ -343,7 +345,6 @@ fn translate(
         functions.append(&mut refs.lifted);
         refs.next = 0;
     }
-    flow.apply(&mut functions, &mut refs.report);
     Ok(Compilation {
         functions,
         references: vec![refs.report],

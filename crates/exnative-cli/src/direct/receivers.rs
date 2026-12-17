@@ -92,13 +92,17 @@ pub(super) struct Flow {
     // That name is not itself a module.
     operations: BTreeSet<Parameter>,
     forwarded: BTreeMap<Parameter, BTreeSet<Parameter>>,
-    arguments: Vec<(Parameter, Argument, String)>,
+    arguments: Vec<(Parameter, usize, Position, String)>,
+    file: usize,
     source: BTreeMap<Argument, Position>,
 }
 
 impl Flow {
-    pub(super) fn new(forms: &Term) -> Self {
-        let mut flow = Self::default();
+    /// The edges are shared by all files. The syntax index covers only
+    /// the current file so equal positions never share an alias.
+    pub(super) fn enter(&mut self, file: usize, forms: &Term) {
+        self.file = file;
+        self.source.clear();
         walk(forms, &mut |head, meta, args| {
             let Some(name) = atom(head).or_else(|| remote(head).map(|(_, name)| name)) else {
                 return;
@@ -109,7 +113,7 @@ impl Flow {
                     && atom(op) == Some("__aliases__")
                     && let Some(alias) = position(meta)
                 {
-                    flow.source.insert(
+                    self.source.insert(
                         Argument {
                             site,
                             name: name.into(),
@@ -121,7 +125,6 @@ impl Flow {
                 }
             }
         });
-        flow
     }
 
     pub(super) fn definition(&mut self, module: &str, name: &str, clauses: &[Term]) {
@@ -193,23 +196,23 @@ impl Flow {
                         && !is_true(meta, "generated")
                         && let Some(site) = position(meta)
                     {
-                        self.arguments.push((
-                            callee,
-                            Argument {
-                                site,
-                                name: function.into(),
-                                arity: args.len(),
-                                index,
-                            },
-                            value.into(),
-                        ));
+                        let argument = Argument {
+                            site,
+                            name: function.into(),
+                            arity: args.len(),
+                            index,
+                        };
+                        if let Some(&alias) = self.source.get(&argument) {
+                            self.arguments
+                                .push((callee, self.file, alias, value.into()));
+                        }
                     }
                 }
             });
         }
     }
 
-    pub(super) fn apply(self, functions: &mut [Function], refs: &mut References) {
+    pub(super) fn apply(self, functions: &mut [Function], refs: &mut [References]) {
         let propagate = |mut pending: BTreeSet<Parameter>| {
             let mut reached = BTreeSet::new();
             while let Some(p) = pending.pop_first() {
@@ -241,11 +244,9 @@ impl Flow {
                 }
             }
         }
-        for (callee, argument, value) in self.arguments {
-            if receivers.contains(&callee)
-                && let Some(&(line, column)) = self.source.get(&argument)
-            {
-                refs.receivers.insert((line, column, value));
+        for (callee, file, (line, column), value) in self.arguments {
+            if receivers.contains(&callee) {
+                refs[file].receivers.insert((line, column, value));
             }
         }
     }

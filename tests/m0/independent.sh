@@ -267,3 +267,49 @@ project_error 'unsupported Mix project definition'
 cp manifest project/mix.exs
 cp project/source/z_model.ex project/source/duplicate.ex
 project_error 'duplicate project module'
+
+# Split the receiver example across three applications.
+# The entry file has no dynamic call itself. Its arguments travel through
+# a local function and two dependency functions before reaching read/1.
+cp -r --no-preserve=mode,ownership "${12}" forwarding
+cat >forwarding/packages/util/lib/providers.ex <<'EX'
+defmodule Independent.First do
+  def read(value), do: {"first", value}
+end
+
+defmodule Independent.Second do
+  def read(value), do: {"second", value}
+end
+EX
+cat >forwarding/packages/helper/lib/forward.ex <<'EX'
+defmodule Independent.Forward do
+  def send_to(data, receiver), do: dispatch(receiver, data)
+  defp dispatch(target, value), do: target.read(value)
+end
+EX
+cat >forwarding/lib/a_entry.ex <<'EX'
+defmodule Independent.Receivers do
+  alias Independent.{First, Second}
+
+  def main do
+    {one, atom} = forward(First, First)
+    {two, other} = forward(Second, First)
+    IO.puts(one)
+    IO.puts(two)
+    IO.puts(atom === other)
+    IO.puts(atom === :"Elixir.Independent.First")
+    IO.puts([name: First] === [name: atom])
+  end
+
+  defp forward(receiver, ordinary), do: Independent.Forward.send_to(ordinary, receiver)
+end
+EX
+{ cat forwarding/packages/util/lib/providers.ex; echo; cat forwarding/packages/helper/lib/forward.ex; echo; cat forwarding/lib/a_entry.ex; } | diff -u "$fixtures/independent-receivers.ex" -
+exn explain-reachability forwarding --native >forwarding.json
+jq -e '.source_aliases | map(select(.receiver_argument)) |
+  (map(.atom) | sort)==["Elixir.Independent.First","Elixir.Independent.Second"] and
+  all(.file|endswith("/lib/a_entry.ex"))' forwarding.json
+exn emit-rust forwarding --native --out-dir forwarded
+cargo build --manifest-path forwarded/Cargo.toml --offline --frozen
+forwarded/target/debug/exnative-application >forwarded.out
+diff -u receivers.out forwarded.out

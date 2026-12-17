@@ -244,21 +244,16 @@ pub(super) fn compile(path: &Path) -> Result<Compilation, String> {
         }
         expanded.push(result);
     }
+    let mut flow = receivers::Flow::default();
     for (unit, result) in graph.units.iter().zip(expanded) {
+        flow.enter(out.references.len(), &unit.forms);
         let mut refs = Lowering {
             declared: declared.clone(),
             ..Default::default()
         };
         refs.report.source.files.push(unit.file.clone());
         refs.report.source.add(0, references(&unit.forms));
-        let mut file = translate(
-            &unit.file,
-            result,
-            vec![],
-            refs,
-            receivers::Flow::new(&unit.forms),
-            false,
-        )?;
+        let mut file = translate(&unit.file, result, vec![], refs, &mut flow, false)?;
         if unit.app == root {
             for f in &mut file.functions {
                 f.entry_source = Some(source_path.to_owned());
@@ -268,6 +263,7 @@ pub(super) fn compile(path: &Path) -> Result<Compilation, String> {
         out.warnings.extend(file.warnings);
         out.references.extend(file.references);
     }
+    flow.apply(&mut out.functions, &mut out.references);
     out.project.available_modules = modules.into_iter().collect();
     out.project.applications = graph.paths.into_keys().collect();
     out.project.application_specs = graph.specs;
