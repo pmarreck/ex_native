@@ -436,6 +436,7 @@ pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> R
     refs.source.add(0, config_references(&forms));
     out.references.push(refs);
     let (mut module, _) = parse(file, SKELETON)?;
+    out.project.runtime_settings = Some(script.values.keys().cloned().collect());
     let mut body = Some(script.body(graph));
     insert(&mut module, &mut body);
     assert!(body.is_none(), "missing loader body");
@@ -462,6 +463,7 @@ pub(crate) enum BootValue {
 
 #[derive(Clone)]
 pub(crate) struct BootWrite {
+    pub(crate) pair_sites: BTreeMap<(usize, usize), (usize, usize)>,
     pub(crate) path: Vec<String>,
     pub(crate) value: BootValue,
     pub(crate) optional: bool,

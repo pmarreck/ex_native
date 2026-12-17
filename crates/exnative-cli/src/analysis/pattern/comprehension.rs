@@ -762,7 +762,7 @@ impl Analyzer<'_> {
                         analyzer.invoke_values(&call_id, span, closure, vec![item, accumulator])?;
                     Ok(local("next", ty, kind))
                 })?;
-            if ty != initial.ty {
+            if !self.shapes.same_repr(ty, initial.ty) {
                 self.record_capability("enum-reduce-layouts", "Enum.reduce accumulator layouts");
             }
             let step = local(
@@ -866,7 +866,7 @@ impl Analyzer<'_> {
         consumer: ReductionConsumer,
     ) -> Result<(IterationSource, ForDomain, Option<Type>), Diagnostic> {
         let projected = self.delegated_enumerable(reference, consumer)?;
-        let domain_source = if source.ty == projected.source.ty {
+        let domain_source = if source.ty.canonical_key() == projected.source.ty.canonical_key() {
             source
         } else {
             &projected.source
@@ -1386,7 +1386,7 @@ impl Analyzer<'_> {
                     Some(source_reference),
                 )?;
                 let accumulator = accumulator.unwrap_or(seed.ty);
-                if accumulator != seed.ty {
+                if !self.shapes.same_repr(accumulator, seed.ty) {
                     self.record_capability("for-reduce-layouts", "for reduce accumulator layouts");
                 }
                 Ok((
@@ -1538,7 +1538,7 @@ impl Analyzer<'_> {
         )?;
         self.record_capability("for-into", "for into");
         self.record_capability("custom-collectable", &implementation.to_string());
-        if accumulator != initial {
+        if !self.shapes.same_repr(accumulator, initial) {
             self.record_capability("custom-collector-layouts", &implementation.to_string());
         }
         Ok((
@@ -1568,7 +1568,7 @@ impl Analyzer<'_> {
         let Some(seed) = seed else {
             return Ok((self.shapes.list(element), ForCollection::List));
         };
-        if self.shapes.list_element(seed.ty) == Some(None) {
+        if self.shapes.is_empty_list(seed.ty) {
             return Ok((self.shapes.list(element), ForCollection::List));
         }
         if self
@@ -1992,7 +1992,7 @@ impl Analyzer<'_> {
                 return Ok((ty, value));
             };
             let expanded = self.shapes.union([ty, candidate]);
-            if expanded == ty {
+            if expanded.canonical_key() == ty.canonical_key() {
                 return Ok((ty, value));
             }
             ty = expanded;

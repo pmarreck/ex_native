@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
+use crate::analysis::CanonicalTypes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,7 +40,7 @@ pub struct SupervisorPlan {
     pub max_seconds: u64,
     pub exit_message: Type,
     pub down_message: Type,
-    pub start_errors: BTreeSet<Type>,
+    pub start_errors: CanonicalTypes,
     pub success: Type,
     pub failure: Type,
     pub already_started: Option<Type>,
@@ -112,7 +113,7 @@ impl Analyzer<'_> {
         };
         let mut specifications = Vec::new();
         let mut ids = BTreeSet::new();
-        let mut start_errors = BTreeSet::new();
+        let mut start_errors = CanonicalTypes::default();
         for child in items {
             let start_span = child.span.clone();
             let specification = self.supervisor_child(child)?;
@@ -122,14 +123,14 @@ impl Analyzer<'_> {
             self.supervisor_start_errors(&specification, &mut start_errors, &start_span)?;
             specifications.push(specification);
         }
-        self.observed_exits.extend(start_errors.iter().copied());
+        self.observed_exits.extend(start_errors.iter());
         let pid = self.shapes.actor_pid();
         let reference = self.shapes.actor_reference();
         let exit_message = self.observe_exit_message(pid);
         let down_message = self.observe_monitor_message(pid, reference);
         let reason = self
             .shapes
-            .union(std::iter::once(Type::ATOM).chain(start_errors.iter().copied()));
+            .union(std::iter::once(Type::ATOM).chain(start_errors.iter()));
         let detail = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, reason]);
         let shutdown = self.shapes.tuple(vec![Type::ATOM, detail]);
         let failure = self.shapes.tuple(vec![Type::ATOM, shutdown]);
@@ -165,7 +166,7 @@ impl Analyzer<'_> {
     pub(super) fn supervisor_start_errors(
         &self,
         child: &SupervisorChild,
-        start_errors: &mut BTreeSet<Type>,
+        start_errors: &mut CanonicalTypes,
         span: &Span,
     ) -> Result<(), Diagnostic> {
         let ty = child.start.ty;

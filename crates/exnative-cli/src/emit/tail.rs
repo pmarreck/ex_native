@@ -56,7 +56,10 @@ pub(super) fn dispatchers<'a>(
                 write!(rust, "v{version}, ").unwrap();
             }
             rust.push_str(") => return Ok(");
-            let widen = function.body.ty != group.result && !function.body.diverges();
+            let widen = !representation
+                .shapes
+                .same_repr(function.body.ty, group.result)
+                && !function.body.diverges();
             if widen {
                 rust.push_str("{ let _result = ");
             }
@@ -90,7 +93,7 @@ pub(super) fn narrow_result(source: Type, destination: Type, shapes: &Shapes) ->
     for (index, &ty) in members
         .iter()
         .enumerate()
-        .filter(|(_, ty)| allowed.contains(ty))
+        .filter(|(_, ty)| shapes.contains_repr(allowed, **ty))
     {
         let member = shapes.convert("member", ty, destination);
         write!(code, "Shape{id}::V{index}(member) => {member}, ").unwrap();

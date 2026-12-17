@@ -9,19 +9,31 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::analysis) struct ReadParameters {
+    /// Configured pair projections participate in the instance key. Equal
+    /// atom layouts may select different callbacks in two calls to a helper.
+    pub(in crate::analysis) pair_fields: BTreeMap<u32, (usize, usize, usize)>,
+    pub(in crate::analysis) pair_sources: BTreeMap<u32, BTreeMap<Option<String>, usize>>,
     bindings: BTreeMap<u32, (usize, BTreeSet<String>)>,
 }
 
 impl ReadParameters {
     pub(in crate::analysis) fn is_empty(&self) -> bool {
-        self.bindings.is_empty()
+        self.bindings.is_empty() && self.pair_fields.is_empty() && self.pair_sources.is_empty()
     }
 
     pub(in crate::analysis) fn remove(&mut self, target: u32) {
         self.bindings.remove(&target);
+        self.pair_fields.remove(&target);
+        self.pair_sources.remove(&target);
     }
 
     pub(in crate::analysis) fn bind(&mut self, target: u32, previous: &Self, source: u32) {
+        if let Some(sources) = previous.pair_sources.get(&source) {
+            self.pair_sources.insert(target, sources.clone());
+        }
+        if let Some(field) = previous.pair_fields.get(&source) {
+            self.pair_fields.insert(target, *field);
+        }
         if let Some(binding) = previous.bindings.get(&source).cloned() {
             self.bindings.insert(target, binding);
         }
@@ -50,13 +62,10 @@ impl Analyzer<'_> {
     ) -> ReadParameters {
         let mut parameters = ReadParameters::default();
         let mut groups = BTreeMap::new();
-        for &index in &function.read_params {
-            let Some(input) = inputs.get(index) else {
-                continue;
-            };
-            let Some(keys) = self.read_key_choices(input) else {
-                continue;
-            };
+        if function.read_params.is_empty() && self.env.cells.is_empty() {
+            return parameters;
+        }
+        for (index, input) in inputs.iter().enumerate() {
             let version = match function.implementation.as_ref() {
                 Some(Implementation::Direct { params, .. }) => match params.get(index) {
                     Some(&version) => version,
@@ -67,6 +76,25 @@ impl Analyzer<'_> {
                     .copied()
                     .unwrap_or(u32::MAX - index as u32),
                 None => continue,
+            };
+            if !self.env.cells.is_empty() {
+                let cells = self.pair_sources(input);
+                if !cells.is_empty() {
+                    parameters.pair_sources.insert(version, cells);
+                }
+                if let ExprKind::Variable(source) = input.kind
+                    && let Some(frame) = self.stack.last()
+                    && let Some(field) = frame.read_parameters.pair_fields.get(&source)
+                    && function.module_params.contains(&index)
+                {
+                    parameters.pair_fields.insert(version, *field);
+                }
+            }
+            if !function.read_params.contains(&index) {
+                continue;
+            }
+            let Some(keys) = self.read_key_choices(input) else {
+                continue;
             };
             let group = if let ExprKind::Variable(source) = input.kind {
                 let identity = self.read_parameter(source).map(|p| p.0).ok_or(source);

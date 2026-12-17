@@ -12,7 +12,7 @@ impl Analyzer<'_> {
         let message = self.gen_server_request_message(request);
         ServerStop {
             message,
-            reason: request.payload,
+            reason: request.payload.ty(),
         }
     }
 

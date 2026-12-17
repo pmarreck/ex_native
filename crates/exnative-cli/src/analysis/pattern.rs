@@ -903,6 +903,7 @@ impl Subject {
 
 #[derive(Default)]
 struct PatternPlan {
+    receive: bool,
     checks: Vec<MatchCheck>,
     bindings: BTreeMap<u32, (Subject, Span)>,
     next_slot: usize,
@@ -1047,7 +1048,10 @@ impl Analyzer<'_> {
                     &clause.body.span,
                 ));
             }
-            let mut plan = PatternPlan::default();
+            let mut plan = PatternPlan {
+                receive: matches!(failure, MatchFailure::Receive) && self.actor_message.is_some(),
+                ..PatternPlan::default()
+            };
             let tracing = failure.records_attempts();
             if tracing
                 && let Some(head) = &clause.head
@@ -1081,7 +1085,9 @@ impl Analyzer<'_> {
                 let narrowed = if let Some(remaining) = &remaining {
                     let Some(narrowed) =
                         self.narrow_subject(subject, &mut plan, &pattern.span, |ty, shapes| {
-                            remaining.contains(&ty)
+                            remaining
+                                .iter()
+                                .any(|member| member.canonical_key() == ty.canonical_key())
                                 && subject_layout(pattern, ty, shapes)
                                 && (clause.guards.is_empty()
                                     || clause.guards.iter().any(|guard| {
@@ -1092,7 +1098,7 @@ impl Analyzer<'_> {
                     else {
                         continue 'clauses;
                     };
-                    if narrowed.ty != subject.ty
+                    if narrowed.ty.canonical_key() != subject.ty.canonical_key()
                         && let ExprKind::Variable(version) = value.kind
                     {
                         plan.bindings
@@ -1175,6 +1181,10 @@ impl Analyzer<'_> {
                         .last_mut()
                         .is_some_and(|frame| frame.exports.insert((*proof).clone()))
             });
+            if matches!(failure, MatchFailure::TryCatch) {
+                self.caught_bindings
+                    .bind_class(&clause.patterns[0], &subjects[0]);
+            }
             let body = self.expression(&clause.body, caller, &scope);
             if let Some(proof) = granted {
                 self.stack
@@ -1479,8 +1489,18 @@ impl Analyzer<'_> {
             _ => {
                 let output: Vec<_> = (0..arity)
                     .map(|field| {
-                        self.shapes
-                            .union(members.iter().map(|(_, types)| types[field]))
+                        let body = self
+                            .shapes
+                            .union(members.iter().map(|(_, types)| types[field]));
+                        if plan.receive
+                            && subject.steps.is_empty()
+                            && pinned.is_empty()
+                            && tag.is_none()
+                        {
+                            self.shapes.message_field(arity, field, body)
+                        } else {
+                            body
+                        }
                     })
                     .collect();
                 let id = plan.slot();
@@ -1572,7 +1592,7 @@ impl Analyzer<'_> {
         checks: &mut Vec<MatchCheck>,
         next_slot: &mut usize,
     ) -> TypedExpr {
-        if layout == item.ty {
+        if layout.canonical_key() == item.ty.canonical_key() {
             return item;
         }
         let ExprKind::CaseValue { subject, steps } = item.kind else {
@@ -1589,7 +1609,7 @@ impl Analyzer<'_> {
         };
         let narrowed = self
             .narrow_subject(&field, &mut plan, &item.span, |candidate, shapes| {
-                shapes.alternatives(&layout).contains(&candidate)
+                shapes.overlaps(layout, candidate)
             })
             .expect("list facts agree with their storage type");
         *next_slot = plan.next_slot;
@@ -1898,7 +1918,9 @@ impl Analyzer<'_> {
             [] => return Ok(false),
             [(_, ty, element)] => {
                 let narrowed = self
-                    .narrow_subject(subject, plan, span, |candidate, _| candidate == *ty)
+                    .narrow_subject(subject, plan, span, |candidate, shapes| {
+                        shapes.same_repr(candidate, *ty)
+                    })
                     .expect("one matching list representation");
                 plan.checks.push(MatchCheck::ListPrefix {
                     value: narrowed.expression("list-pattern-prefix", span),
@@ -1957,7 +1979,7 @@ impl Analyzer<'_> {
                     let layout = fields[index];
                     field = self
                         .narrow_subject(&field, plan, span, |candidate, shapes| {
-                            shapes.alternatives(&layout).contains(&candidate)
+                            shapes.overlaps(layout, candidate)
                         })
                         .expect("list facts agree with their storage type");
                 }
@@ -2537,7 +2559,7 @@ impl PatternPlan {
             && matches!(&value.kind, ExprKind::CaseValue { subject: 0, steps } if steps.is_empty())
             && matches!(&head.steps[..], [MatchStep::ListItem { prefix, index: 0 }] if prefix == id)
             && head.index == 0
-            && head.ty == second.ty
+            && head.ty.canonical_key() == second.ty.canonical_key()
     }
 
     fn scope(&self, outer: &[(u32, Type)]) -> Vec<(u32, Type)> {

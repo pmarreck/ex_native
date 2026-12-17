@@ -50,7 +50,7 @@ fn resolved_value<'a>(
             }
         };
         return resolved
-            .filter(|value| value.ty == expression.ty)
+            .filter(|value| value.ty.canonical_key() == expression.ty.canonical_key())
             .map(|value| (value, value_scope));
     }
     None

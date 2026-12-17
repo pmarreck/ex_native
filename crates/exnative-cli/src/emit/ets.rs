@@ -8,7 +8,7 @@ const BAD_OPTION: &str =
 pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
     if call.operation == EtsOperation::SelectMany {
         let Some(projection) = call.projection else {
-            return if rep.shapes.list_element(call.args[1].ty) == Some(None) {
+            return if rep.shapes.is_empty_list(call.args[1].ty) {
                 "List::from_array([])".to_owned()
             } else {
                 "return Err(RuntimeError::UnsupportedEtsMatchExpression)".to_owned()
@@ -22,12 +22,14 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             rep,
             |references, ty| match rep.shapes.list_element(ty) {
                 Some(None) => "()".to_owned(),
-                Some(Some(reference)) if reference == call.reference => format!(
-                    "{{ for reference in {references}.iter() {{
+                Some(Some(reference)) if rep.shapes.same_repr(reference, call.reference) => {
+                    format!(
+                        "{{ for reference in {references}.iter() {{
                          let table = actor_runtime::TableIdentifier::Reference(*reference);
                          for value in {selected}? {{ values.push(value?); }}
                      }} }}"
-                ),
+                    )
+                }
                 _ => "return Err(RuntimeError::UnsupportedEtsMatchExpression)".to_owned(),
             },
         );
@@ -41,7 +43,10 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
     if call.operation == EtsOperation::New {
         let settings = options("_ets_arg1", call.args[1].ty, rep);
         let table = |value: &str, ty| {
-            if rep.shapes.alternatives(&result).contains(&ty) {
+            if rep
+                .shapes
+                .contains_repr(rep.shapes.alternatives(&result), ty)
+            {
                 rep.shapes.convert(value, ty, result)
             } else {
                 r#"unreachable!("ETS table identity agrees with the compiled options")"#.into()

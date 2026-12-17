@@ -35,19 +35,23 @@ impl Analyzer<'_> {
 
         let mut checked = BTreeSet::new();
         let mut raised = BTreeSet::new();
-        let mut thrown = BTreeSet::new();
-        let mut exceptions = BTreeSet::new();
-        let mut matched = BTreeSet::new();
-        let mut bad_boolean = BTreeSet::new();
-        let mut builtin_arguments = BTreeSet::new();
-        let mut source_arguments = BTreeSet::new();
+        let mut thrown = BTreeMap::new();
+        let mut exceptions = BTreeMap::new();
+        let mut matched = BTreeMap::new();
+        let mut bad_boolean = BTreeMap::new();
+        let mut builtin_arguments = BTreeMap::new();
+        let mut source_arguments = BTreeMap::new();
         let mut has_arithmetic = false;
         let mut has_raised_arithmetic = false;
         let mut has_badarg = false;
         let mut has_erlang_atom = false;
         let mut has_cond_clause = false;
         let mut has_timeout_value = false;
-        let mut function_arguments = BTreeSet::new();
+        let mut function_arguments = BTreeMap::new();
+        // Retain one term per runtime layout. The generated stack and error
+        // dispatchers select variants by storage, never by atom facts.
+        let retained = |ty| (self.shapes.repr(ty), ty);
+        let failure = |(kind, ty)| ((kind, self.shapes.repr(ty)), ty);
         while let Some(body) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
                 ExprKind::Call(target, _) if checked.insert(target.clone()) => {
@@ -95,26 +99,26 @@ impl Analyzer<'_> {
                     origin: Some(_),
                     ..
                 } => {
-                    exceptions.insert(exception.ty);
+                    exceptions.extend([retained(exception.ty)]);
                 }
                 ExprKind::Transfer(TransferKind::Throw, value, Some(_))
                     if self.shapes.is_sendable(value.ty) =>
                 {
-                    thrown.extend(self.shapes.alternatives(&value.ty).iter().copied());
+                    thrown.extend(self.shapes.alternatives(&value.ty).iter().copied().map(retained));
                 }
                 ExprKind::BadBoolean {
                     value,
                     origin: Some(_),
                     ..
                 } if self.shapes.is_sendable(value.ty) => {
-                    bad_boolean.insert(value.ty);
+                    bad_boolean.extend([retained(value.ty)]);
                 }
                 ExprKind::Case {
                     failure: MatchFailure::Function(_, Some(arguments), _),
                     exhaustive: false,
                     ..
                 } => {
-                    function_arguments.insert(*arguments);
+                    function_arguments.extend([retained(*arguments)]);
                 }
                 ExprKind::MapHasKey {
                     bad_map: Some(term),
@@ -126,24 +130,24 @@ impl Analyzer<'_> {
                     actor_arguments: Some(arguments),
                     ..
                 } => {
-                    builtin_arguments.insert(*arguments);
-                    matched.insert((MatchException::BadMap, *term));
+                    builtin_arguments.extend([retained(*arguments)]);
+                    matched.extend([failure((MatchException::BadMap, *term))]);
                 }
                 ExprKind::MapGetRequired {
                     actor_arguments,
                     ..
                 } => {
-                    builtin_arguments.extend(actor_arguments);
+                    builtin_arguments.extend(actor_arguments.iter().copied().map(retained));
                     matched.extend(
                         match_exception_terms(&expr.kind)
-                            .filter(|(_, ty)| self.shapes.is_sendable(*ty)),
+                            .filter(|(_, ty)| self.shapes.is_sendable(*ty)).map(failure),
                     );
                 }
                 ExprKind::MapReplace(replacement) => {
-                    builtin_arguments.extend(replacement.actor_arguments);
+                    builtin_arguments.extend(replacement.actor_arguments.map(retained));
                     matched.extend(
                         match_exception_terms(&expr.kind)
-                            .filter(|(_, ty)| self.shapes.is_sendable(*ty)),
+                            .filter(|(_, ty)| self.shapes.is_sendable(*ty)).map(failure),
                     );
                 }
                 ExprKind::ListLength {
@@ -174,14 +178,14 @@ impl Analyzer<'_> {
                     actor_arguments: Some(arguments),
                     ..
                 } => {
-                    builtin_arguments.insert(*arguments);
+                    builtin_arguments.extend([retained(*arguments)]);
                     has_badarg = true;
                 }
                 ExprKind::BadMap { value, arguments }
                     if self.shapes.is_sendable(value.ty) && self.shapes.is_sendable(arguments.ty) =>
                 {
-                    source_arguments.insert(arguments.ty);
-                    matched.insert((MatchException::BadMap, value.ty));
+                    source_arguments.extend([retained(arguments.ty)]);
+                    matched.extend([failure((MatchException::BadMap, value.ty))]);
                 }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
@@ -197,7 +201,7 @@ impl Analyzer<'_> {
                             || matches!(kind, ExprKind::Case { failure, .. } if failure.actor_exception().is_some()))
                             && self.shapes.is_sendable(ty)
                         {
-                            matched.insert((exception, ty));
+                            matched.extend([failure((exception, ty))]);
                         }
                     }
                 }
@@ -225,9 +229,9 @@ impl Analyzer<'_> {
             [Type::Integer]
                 .into_iter()
                 .chain(operands)
-                .chain(builtin_arguments.iter().copied())
-                .chain(source_arguments.iter().copied())
-                .chain(function_arguments.iter().copied()),
+                .chain(builtin_arguments.values().copied())
+                .chain(source_arguments.values().copied())
+                .chain(function_arguments.values().copied()),
         );
         let (stack_body, location_value, file, error_info) =
             self.source_stack_layout(frame_argument);
@@ -264,20 +268,20 @@ impl Analyzer<'_> {
             .collect();
         let thrown = thrown
             .into_iter()
-            .map(|ty| {
+            .map(|(repr, ty)| {
                 let payload = self.shapes.tuple(vec![Type::ATOM, ty]);
                 let reason = self.shapes.tuple(vec![payload, stack]);
-                (ty, FailureLayout { payload, reason })
+                (repr, FailureLayout { payload, reason })
             })
             .collect();
         // A raised exception struct exits its process with
         // `{exception, stacktrace}`.
         let exceptions = exceptions
             .into_iter()
-            .map(|ty| {
+            .map(|(repr, ty)| {
                 let reason = self.shapes.tuple(vec![ty, stack]);
                 (
-                    ty,
+                    repr,
                     FailureLayout {
                         payload: ty,
                         reason,
@@ -287,18 +291,18 @@ impl Analyzer<'_> {
             .collect();
         let matched = matched
             .into_iter()
-            .map(|(exception, ty)| {
+            .map(|((exception, repr), ty)| {
                 let payload = self.match_error_payload(exception, ty);
                 let reason = self.shapes.tuple(vec![payload, stack]);
-                ((exception, ty), FailureLayout { payload, reason })
+                ((exception, repr), (ty, FailureLayout { payload, reason }))
             })
             .collect();
         let bad_boolean = bad_boolean
             .into_iter()
-            .map(|ty| {
+            .map(|(repr, ty)| {
                 let payload = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, ty]);
                 let reason = self.shapes.tuple(vec![payload, stack]);
-                (ty, FailureLayout { payload, reason })
+                (repr, (ty, FailureLayout { payload, reason }))
             })
             .collect();
         Some(ActorFailures {
@@ -347,8 +351,10 @@ impl Analyzer<'_> {
         lower: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<T, Diagnostic> {
         let saved = self.caught_stack_depth.replace(self.stack.len());
+        let bindings = std::mem::take(&mut self.caught_bindings);
         let lowered = lower(self);
         self.caught_stack_depth = saved;
+        self.caught_bindings = bindings;
         lowered
     }
 

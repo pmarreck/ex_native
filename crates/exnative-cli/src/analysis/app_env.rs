@@ -23,6 +23,7 @@ pub use lifecycle::ApplicationLifecycle;
 use super::dictionary::DictionaryKey;
 use super::pattern::{CaseClause, MatchFailure};
 use super::{Analyzer, ExprKind, RaiseKind, Type, TypedExpr};
+use crate::analysis::CanonicalTypes;
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,92 +39,14 @@ pub enum EnvKey {
     LoggerHandlers,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum EnvOp {
-    Get,
-    GetDefault,
-    GetAll,
-    ErlangGet,
-    ErlangGetDefault,
-    ErlangGetAll,
-    Fetch,
-    FetchBang,
-    Put { erlang: bool, options: bool },
-    Batch { erlang: bool, options: bool },
-    Delete { erlang: bool, options: bool },
-    Load { erlang: bool },
-    Unload { erlang: bool },
-    Suspend,
-    Resume,
-}
-
-impl EnvOp {
-    pub fn resolve(name: &str, arity: usize) -> Option<Self> {
-        Some(match (name, arity) {
-            ("get_env", 2) => Self::Get,
-            ("get_env", 3) => Self::GetDefault,
-            ("get_all_env", 1) => Self::GetAll,
-            ("fetch_env", 2) => Self::Fetch,
-            ("fetch_env!", 2) => Self::FetchBang,
-            ("put_env", 3 | 4) => Self::Put {
-                erlang: false,
-                options: arity == 4,
-            },
-            ("put_all_env", 1 | 2) => Self::Batch {
-                erlang: false,
-                options: arity == 2,
-            },
-            ("delete_env", 2 | 3) => Self::Delete {
-                erlang: false,
-                options: arity == 3,
-            },
-            ("load", 1) => Self::Load { erlang: false },
-            ("unload", 1) => Self::Unload { erlang: false },
-            _ => return None,
-        })
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Get => "Application.get_env/2",
-            Self::GetDefault => "Application.get_env/3",
-            Self::GetAll => "Application.get_all_env/1",
-            Self::ErlangGet => "application.get_env/2",
-            Self::ErlangGetDefault => "application.get_env/3",
-            Self::ErlangGetAll => "application.get_all_env/1",
-            Self::Fetch => "Application.fetch_env/2",
-            Self::FetchBang => "Application.fetch_env!/2",
-            Self::Put { erlang, options } => match (erlang, options) {
-                (false, false) => "Application.put_env/3",
-                (false, true) => "Application.put_env/4",
-                (true, false) => "application.set_env/3",
-                (true, true) => "application.set_env/4",
-            },
-            Self::Batch { erlang, options } => match (erlang, options) {
-                (false, false) => "Application.put_all_env/1",
-                (false, true) => "Application.put_all_env/2",
-                (true, false) => "application.set_env/1",
-                (true, true) => "application.set_env/2",
-            },
-            Self::Delete { erlang, options } => match (erlang, options) {
-                (false, false) => "Application.delete_env/2",
-                (false, true) => "Application.delete_env/3",
-                (true, false) => "application.unset_env/2",
-                (true, true) => "application.unset_env/3",
-            },
-            Self::Load { erlang: false } => "Application.load/1",
-            Self::Load { erlang: true } => "application.load/1",
-            Self::Unload { erlang: false } => "Application.unload/1",
-            Self::Unload { erlang: true } => "application.unload/1",
-            Self::Suspend => "sys.suspend/1",
-            Self::Resume => "sys.resume/1",
-        }
-    }
-}
+mod operation;
+pub use operation::EnvOp;
 
 pub struct EnvCell {
     /// An application configuration value used as the module in apply/3.
     pub module_receivers: BTreeMap<Vec<String>, BTreeSet<String>>,
+    /// Only the exact field used for dispatch counts, even with repeated atoms.
+    pub pair_receivers: BTreeMap<(usize, usize), String>,
     pub name: EnvKey,
     /// Storage layout: the configured value and every stored value.
     pub layout: Type,
@@ -140,7 +63,7 @@ pub struct EnvState {
     pub origins: BTreeMap<(usize, u32), BTreeSet<usize>>,
     pub cells: Vec<EnvCell>,
     pub index: BTreeMap<EnvKey, usize>,
-    pub writes: BTreeMap<EnvKey, BTreeSet<Type>>,
+    pub writes: BTreeMap<EnvKey, CanonicalTypes>,
     pub deletions: BTreeSet<EnvKey>,
     pub unknown_application: Option<Diagnostic>,
     pub lifecycle: BTreeSet<String>,
@@ -515,6 +438,7 @@ impl Analyzer<'_> {
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
             module_receivers: Default::default(),
+            pair_receivers: Default::default(),
             name: env_key.clone(),
             layout,
             initial,
@@ -559,7 +483,7 @@ impl Analyzer<'_> {
                 .chain(&cell.defaults)
                 .chain(&cell.persisted)
                 .map(|initial| initial.ty)
-                .chain(writes.into_iter().flatten().copied())
+                .chain(writes.into_iter().flat_map(CanonicalTypes::iter))
                 .collect::<Vec<_>>();
             layouts.insert(cell.name.clone(), members);
         }

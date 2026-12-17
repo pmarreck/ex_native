@@ -2,7 +2,7 @@ use super::{Mapping, Representation, expression, scalar_order};
 use crate::analysis::{ExprKind, FunctionId, InspectionDocumentLayout, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Shape, Shapes};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub(super) fn function(ty: Type) -> String {
@@ -28,7 +28,7 @@ pub(super) fn emit<'a>(
     rust.push_str(include_str!("../runtime/inspect_layout.rs"));
     rust.push_str(include_str!("../runtime/value_inspect.rs"));
     let shapes = representation.shapes;
-    let mut layouts = BTreeSet::new();
+    let mut layouts = BTreeMap::new();
     let mut custom_layouts = BTreeMap::<_, BTreeMap<_, _>>::new();
     for entry in program.functions.values() {
         entry.body.walk(&mut |expression| {
@@ -49,14 +49,14 @@ pub(super) fn emit<'a>(
                             unreachable!("nested inspection requires a source call");
                         };
                         custom_layouts
-                            .entry(arguments[0].ty)
+                            .entry(shapes.repr(arguments[0].ty))
                             .or_default()
                             .insert(dispatch.site, call);
                     }
                 }
                 assert!(
                     shapes.inspect_layouts(value.ty, &mut layouts, *sorted_maps, &mut |ty| {
-                        custom_layouts.contains_key(&ty)
+                        custom_layouts.contains_key(&shapes.repr(ty))
                     })
                 );
             } else if let ExprKind::Filename(operation, arguments) = &expression.kind
@@ -75,21 +75,21 @@ pub(super) fn emit<'a>(
         .capabilities
         .contains_key("inspect-integer-radix");
     if layouts
-        .iter()
+        .values()
         .any(|&ty| shapes.regex_inspection_fields(ty).is_some())
     {
         rust.push_str(include_str!("../runtime/inspect_regex.rs"));
     }
     if layouts
-        .iter()
+        .values()
         .any(|&ty| matches!(shapes.get(ty), Some(Shape::RawFile { .. })))
     {
         rust.push_str(include_str!("../runtime/inspect_file_descriptor.rs"));
     }
-    for ty in layouts {
+    for (repr, ty) in layouts {
         let name = function(ty);
         let rust_type = representation.rust_type(ty);
-        if let Some(dispatch) = custom_layouts.get(&ty) {
+        if let Some(dispatch) = custom_layouts.get(&repr) {
             let line = rust.lines().count() + 1;
             write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ (|| -> Result<(), RuntimeError> {{ match out.custom_site {{ ").unwrap();
             for (site, call) in dispatch {
@@ -387,7 +387,7 @@ fn version(
     representation: Representation<'_>,
 ) -> String {
     let [_, _, _, pre, build] = order;
-    let pre_present = if representation.shapes.list_element(fields[pre].1) == Some(None) {
+    let pre_present = if representation.shapes.is_empty_list(fields[pre].1) {
         "false".to_owned()
     } else {
         format!("value.{pre}.len() != 0")

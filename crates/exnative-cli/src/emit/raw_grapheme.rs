@@ -30,7 +30,7 @@ pub(super) fn charlist_result(
     let single = builtin_function_clause(":unicode_util.cp/1");
     let multiple = builtin_function_clause(":unicode_util.cpl/2");
     references::variants("&_text", input, "_chars", rep.shapes, |value, member| {
-        if rep.shapes.list_element(member) == Some(None) {
+        if rep.shapes.is_empty_list(member) {
             return empty.clone();
         }
         let unchanged = rep

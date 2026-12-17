@@ -114,7 +114,7 @@ pub(super) fn charlist_points(value: &str, ty: Type, rep: Representation<'_>) ->
         }
         return format!("match {value} {{ {arms} }}");
     }
-    if rep.shapes.list_element(ty) == Some(None) {
+    if rep.shapes.is_empty_list(ty) {
         return "Vec::<Option<u32>>::new()".to_owned();
     }
     let point = if rep.bigint {

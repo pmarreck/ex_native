@@ -64,7 +64,9 @@ fn lower_cycle(
         .iter()
         .map(|id| (id, program.functions[id].body.ty))
         .collect();
-    let mismatched_result = results.values().any(|&ty| ty != function.body.ty);
+    let mismatched_result = results
+        .values()
+        .any(|&ty| !program.shapes.same_repr(ty, function.body.ty));
     let suspending = program.suspending.contains(root);
     let (capability, mechanism) = if members.len() == 1 {
         (
@@ -83,8 +85,11 @@ fn lower_cycle(
             program.functions[id]
                 .params
                 .iter()
-                .map(|(_, ty)| ty)
-                .eq(function.params.iter().map(|(_, ty)| ty))
+                .map(|(_, ty)| program.shapes.repr(*ty))
+                .eq(function
+                    .params
+                    .iter()
+                    .map(|(_, ty)| program.shapes.repr(*ty)))
         })
     {
         ("tail-become", TailMechanism::Become)
@@ -112,7 +117,7 @@ fn lower_cycle(
                     .shapes
                     .alternatives(&results[target])
                     .iter()
-                    .all(|ty| caller_results.contains(ty))
+                    .all(|ty| program.shapes.contains_repr(caller_results, *ty))
             {
                 invalid_transfer.get_or_insert_with(|| expr.span.clone());
             }

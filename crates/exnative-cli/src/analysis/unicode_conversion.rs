@@ -475,7 +475,10 @@ fn invalid_leaf(shapes: &Shapes, ty: Type) -> bool {
 }
 
 fn collect(types: &mut Vec<Type>, ty: Type) {
-    if !types.contains(&ty) {
+    if !types
+        .iter()
+        .any(|member| member.canonical_key() == ty.canonical_key())
+    {
         types.push(ty);
     }
 }

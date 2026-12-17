@@ -1,4 +1,5 @@
 use super::{Analyzer, Diagnostic, ExprKind, FunctionId, Shape, Span, Type, TypedExpr};
+use crate::analysis::CanonicalTypes;
 use crate::analysis::TransferKind;
 use crate::compare::Comparison;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +32,7 @@ impl RequestKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Request {
     pub kind: RequestKind,
-    pub payload: Type,
+    pub payload: crate::shapes::TypeKey,
 }
 
 #[derive(Default)]
@@ -41,8 +42,8 @@ pub struct ServerAnalysis {
     pub initializers: BTreeMap<FunctionId, Type>,
     pub previous_states: BTreeMap<FunctionId, Type>,
     pub observed_states: BTreeMap<FunctionId, Type>,
-    pub prior_replies: BTreeSet<Type>,
-    pub observed_replies: BTreeSet<Type>,
+    pub prior_replies: CanonicalTypes,
+    pub observed_replies: CanonicalTypes,
     pub prior_continuations: BTreeMap<FunctionId, Type>,
     pub observed_continuations: BTreeMap<FunctionId, Type>,
 }
@@ -142,7 +143,7 @@ impl Analyzer<'_> {
             ty,
             kind: ExprKind::GenServerInput(index),
         };
-        let mut arguments = vec![input(0, request.payload)];
+        let mut arguments = vec![input(0, request.payload.ty())];
         if request.kind == RequestKind::Call {
             let from = self.gen_server_from();
             arguments.push(input(1, from));
@@ -194,7 +195,7 @@ impl Analyzer<'_> {
         if request.kind != RequestKind::Cast {
             fields.push(self.gen_server_from());
         }
-        fields.push(request.payload);
+        fields.push(request.payload.ty());
         self.shapes.tuple(fields)
     }
 
@@ -235,7 +236,7 @@ impl Analyzer<'_> {
             .shapes
             .alternatives(&destination.ty)
             .iter()
-            .any(|candidate| !candidate.is_atom() && *candidate != pid)
+            .any(|candidate| !candidate.is_atom() && !self.shapes.same_repr(*candidate, pid))
         {
             return Err(self.reject(
                 "EXN-GENSERVER",
@@ -252,7 +253,7 @@ impl Analyzer<'_> {
         }
         let request = Request {
             kind,
-            payload: payload.ty,
+            payload: payload.ty.canonical_key(),
         };
         self.servers.observed.insert(request);
         let message = self.gen_server_request_message(request);
@@ -271,7 +272,7 @@ impl Analyzer<'_> {
             ));
         }
 
-        let mut reasons = BTreeSet::from([Type::ATOM]);
+        let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
         let mut replies = Vec::new();
         if kind == RequestKind::Call {
             for (init, state) in self.servers.initializers.clone() {
@@ -281,14 +282,14 @@ impl Analyzer<'_> {
                 }
             }
             if replies.is_empty() {
-                replies.extend(self.servers.prior_replies.iter().copied());
+                replies.extend(self.servers.prior_replies.iter());
                 if replies.is_empty() {
                     replies.push(Type::ATOM);
                 }
             }
         }
-        replies.sort_unstable();
-        replies.dedup();
+        replies.sort_unstable_by_key(|ty| ty.canonical_key());
+        replies.dedup_by_key(|ty| ty.canonical_key());
         let result = if replies.is_empty() {
             Type::ATOM
         } else {
@@ -336,7 +337,7 @@ impl Analyzer<'_> {
                     ty,
                     kind: ExprKind::GenServerFailure,
                 }),
-                self.source_origin(),
+                self.source_origin().map(crate::analysis::RaiseOrigin::Call),
             ),
         };
         let matches_stop = (kind == RequestKind::Stop).then(|| {

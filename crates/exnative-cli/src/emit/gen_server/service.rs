@@ -182,11 +182,11 @@ fn variant_pattern(layout: Type, binding: &str, representation: Representation<'
     {
         let index = members
             .iter()
-            .position(|candidate| *candidate == layout)
+            .position(|candidate| representation.shapes.same_repr(*candidate, layout))
             .expect("registered message layout");
         format!("Shape{id}::V{index}({binding})")
     } else {
-        debug_assert_eq!(layout, mailbox);
+        debug_assert!(representation.shapes.same_repr(layout, mailbox));
         binding.to_owned()
     }
 }
@@ -438,7 +438,7 @@ fn callback_result(
         && shapes
             .alternatives(&fields[2])
             .iter()
-            .all(|field| shapes.alternatives(&state).contains(field))
+            .all(|field| shapes.contains_repr(shapes.alternatives(&state), *field))
     {
         let payload = reply_message(&format!("{value}.1.clone()"), fields[1], representation);
         let new_state = shapes.convert(&format!("{value}.2.clone()"), fields[2], state);
@@ -456,7 +456,7 @@ fn callback_result(
         && shapes
             .alternatives(&fields[1])
             .iter()
-            .all(|field| shapes.alternatives(&state).contains(field))
+            .all(|field| shapes.contains_repr(shapes.alternatives(&state), *field))
     {
         let new_state = shapes.convert(&format!("{value}.1.clone()"), fields[1], state);
         let next = callback_next(
@@ -502,7 +502,7 @@ fn callback_result(
 fn reply_message(value: &str, layout: Type, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     let mailbox = representation.actor_message.expect("GenServer mailbox");
-    let reply = shapes.alternatives(&mailbox).iter().copied().find(|&candidate| matches!(shapes.get(candidate), Some(Shape::Tuple(reply)) if reply.len() == 2 && matches!(shapes.get(reply[0]), Some(Shape::ActorReference)) && reply[1] == layout)).expect("callback reply mailbox");
+    let reply = shapes.alternatives(&mailbox).iter().copied().find(|&candidate| matches!(shapes.get(candidate), Some(Shape::Tuple(reply)) if reply.len() == 2 && matches!(shapes.get(reply[0]), Some(Shape::ActorReference)) && shapes.same_repr(reply[1], layout))).expect("callback reply mailbox");
     shapes.convert(
         &format!("crate::ExnShared::new((signal.1.1, {value}))"),
         reply,

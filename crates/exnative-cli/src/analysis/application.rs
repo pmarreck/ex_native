@@ -3,10 +3,10 @@ mod startup;
 
 use super::supervisor::SupervisorChild;
 use super::{Analyzer, ExprKind, Target, Type, TypedExpr};
+use crate::analysis::CanonicalTypes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use crate::wire::ApplicationSpec;
-use std::collections::BTreeSet;
 
 // application_controller returns the fields in this order, with the live environment.
 const METADATA_KEYS: &[&str] = &[
@@ -106,7 +106,7 @@ pub struct ApplicationPlan {
     pub concurrent: bool,
     pub exit_message: Type,
     pub down_message: Type,
-    pub start_errors: BTreeSet<Type>,
+    pub start_errors: CanonicalTypes,
     pub start_reason: Type,
     pub exited: Type,
     pub success: Type,

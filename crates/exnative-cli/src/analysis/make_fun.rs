@@ -18,14 +18,14 @@ impl Analyzer<'_> {
                 return None;
             }
             match self.shapes.get(operand.ty) {
-                Some(Shape::Function { remote, .. }) => Some(*remote),
-                Some(Shape::Closure { .. }) => Some(false),
+                Some(Shape::Function { remote, id }) => Some((*remote, Some(id))),
+                Some(Shape::Closure { .. }) => Some((false, None)),
                 _ => None,
             }
         };
-        let left_remote = external(left)?;
-        let right_remote = external(right)?;
-        (left_remote || right_remote).then_some(left.ty == right.ty)
+        let (left_remote, left_id) = external(left)?;
+        let (right_remote, right_id) = external(right)?;
+        (left_remote || right_remote).then_some(left_remote == right_remote && left_id == right_id)
     }
 
     pub(super) fn lower_make_fun(
@@ -242,7 +242,7 @@ impl Analyzer<'_> {
     }
 
     fn invalid_capture_argument(&self, argument: &TypedExpr, domain: Type) -> bool {
-        !self.shapes.alternatives(&argument.ty).contains(&domain)
+        !self.shapes.overlaps(argument.ty, domain)
     }
 
     fn capture_arity(&self, argument: &TypedExpr) -> Option<i64> {

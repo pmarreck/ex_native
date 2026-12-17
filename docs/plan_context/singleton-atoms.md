@@ -550,3 +550,54 @@ link any handler. A checked dynamic call can use the same receiver,
 name and arity inside the true branch of a successful export query.
 These changes use binding and argument positions. They do not introduce
 new atom types or change atom equality.
+
+### Auditing semantic comparisons
+
+The [type identity audit](type-identity.md) classifies C3 decisions
+by consumer and documents the script for comparing the Rust output of
+two flake snapshots. The full comparison is required for C1, C2 and C3
+before moving to separate interners.
+
+### Configured callback pairs
+
+Matching a list of two-element tuples from a build-time
+`Application.fetch_env!/2` can supply both operands of `apply/3`.
+The compiler tracks the configuration cell, row and tuple field through
+bindings and forwarded arguments. The location of each alias in the
+configuration file connects the selected field to the source report.
+Two equal atoms in different positions remain equal. Only a reached
+module operand establishes a receiver.
+
+The specialization requires a direct projection from the original list.
+An inner list can have the same element index as the outer list. Its
+pattern has a different prefix and cannot use the outer row. Relevant startup
+scripts, writes, deletes and lifecycle changes also invalidate this
+proof. An unknown function name still produces a compiler diagnostic.
+
+The application comparison exercises direct callbacks and two different
+pairs passed through the same two helpers. Its Rust checks distinguish
+a repeated alias, an unused binding, a replaced setting, a nested list
+and a missing target. These calls exercise the callback mechanism.
+Dispatching complete reports from Logger startup is separate work.
+
+For `Registry.dispatch/3` and `Registry.dispatch/4`, a dispatcher
+triple supplies a receiver, a function name and extra arguments. Only
+the first position selects a module. The Registry application fixture
+uses the same module as an extra argument and as an unused configuration
+entry. It checks each source location and compares the callbacks on an
+actor with the callbacks in pinned Mix.
+
+A helper can also receive the list inside a policy map. In that case
+the pattern must first select a literal map key. The compiler connects
+the list prefix to that field's match slot, then looks up the row and
+tuple field. Unknown keys invalidate earlier entries they might replace.
+The application test selects each of two keys holding the same module
+and function. The source report must follow the selected setting even
+though the result of calling it is identical.
+
+The native runtime loader enumerates its possible write destinations
+while constructing its load function. A boot script writing an unrelated
+setting preserves the build-time proof for a configured pair. A possible
+replacement of that same application and key, even with another pair
+of the same layout, invalidates the proof. A captured loader without a
+known write set is treated conservatively.

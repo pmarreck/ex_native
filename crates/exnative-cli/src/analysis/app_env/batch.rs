@@ -226,7 +226,7 @@ impl Analyzer<'_> {
         );
         let error = ExprKind::ErlangRaise {
             reason: Box::new(reason),
-            origin: self.source_origin(),
+            origin: self.source_origin().map(crate::analysis::RaiseOrigin::Call),
         };
         self.record_capability("erlang-error", "application configuration validation");
         let arguments =

@@ -177,7 +177,7 @@ pub(super) fn startup_error_reason(
 ) -> String {
     let shapes = representation.shapes;
     let actual = representation.actor_exit;
-    if actual == expected {
+    if shapes.same_repr(actual, expected) {
         return value.into();
     }
     let (Type::Shape(id), Some(Shape::Union(members))) = (actual, shapes.get(actual)) else {
@@ -187,7 +187,7 @@ pub(super) fn startup_error_reason(
     let fallback = shapes.convert("\"error\"", Type::ATOM, expected);
     let mut branches = format!("match {value} {{ ");
     for (index, &ty) in members.iter().enumerate() {
-        let branch = if allowed.contains(&ty) {
+        let branch = if shapes.contains_repr(allowed, ty) {
             shapes.convert("member", ty, expected)
         } else {
             fallback.clone()
@@ -256,7 +256,7 @@ fn take_exit(message: Type, exit: Type, representation: Representation<'_>) -> S
     if let (Type::Shape(id), Some(Shape::Union(members))) = (message, shapes.get(message)) {
         let index = members
             .iter()
-            .position(|ty| *ty == exit)
+            .position(|ty| shapes.same_repr(*ty, exit))
             .expect("exit message layout");
         format!(
             "|message| match &message.0 {{ Shape{id}::V{index}(signal) => {decode}, _ => None }}"

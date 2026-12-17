@@ -12,7 +12,8 @@ impl Analyzer<'_> {
         from: TypedExpr,
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if from.ty != self.gen_server_from() {
+        let expected = self.gen_server_from();
+        if !self.shapes.same_repr(from.ty, expected) {
             return Err(self.reject(
                 "EXN-GENSERVER",
                 "GenServer.reply/2 expects a callback's from tuple",

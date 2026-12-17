@@ -842,7 +842,7 @@ nix build .#legacyPackages.x86_64-linux.erlangSourceComparison
 Both builds consume `translation_basics.erl` and `translation_effects.erl`
 from `tests/erlang`. The Rust build uses no translated Core Erlang,
 compiled modules or recorded results. The other build runs pinned Mix.
-The comparison includes all five exports from the first file and 16
+The comparison includes all five exports from the first file and all 18
 of 18 from the second.
 
 - Both targets execute the record fold, captured guards, pins, multiple
@@ -856,9 +856,23 @@ of 18 from the second.
 - Actor examples exercise sends, selective receive, an after-only wait
   and a mailbox drain.
 
-The echo example needs a finite layout for a reply that wraps a received
-value. Rethrowing a modified reason needs `erlang:raise/3`. Inspecting the
-heterogeneous map from `map_ops/2` directly remains unsupported.
+The echo worker receives a pair and sends the caller a pair containing
+a tagged reply. The shared mailbox can then include that reply in
+the next analysis pass. An unfiltered receive that projects a field
+containing its previous union inside a shared tuple gets a recursive
+name. Only the boundary between passes can change its body. The
+original union remains available to unrelated expressions. The actor
+comparison checks integer, atom and nested tuple payloads. Direct
+inspection of the heterogeneous map from `map_ops/2` remains unsupported.
+
+The `rethrow/1` fixture checks normal return, throw, exit and error. The
+Rust reader binds the stack variable in the catch clause. Analysis follows
+the binding and the caught class within the handler. For `erlang:raise/3`
+with the current trace, the generated program evaluates the new reason
+and replaces the cause on the original source failure. A second fixture
+checks that all three classes report `bindings:fail/1` after the reason
+changes in a wrapper. Both targets reject an invented stack or a binding
+from an enclosing catch. Arbitrary user-supplied stacks remain unsupported.
 
 ### Evaluating project callbacks
 

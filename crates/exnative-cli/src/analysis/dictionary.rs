@@ -362,7 +362,7 @@ impl Analyzer<'_> {
         }
         match self.env.writes.get(key) {
             Some(writes) if !writes.is_empty() => {
-                let writes: Vec<_> = writes.iter().copied().collect();
+                let writes: Vec<_> = writes.iter().collect();
                 self.shapes.union(writes)
             }
             _ => self.env.cells[cell].layout,
@@ -411,6 +411,7 @@ impl Analyzer<'_> {
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
             module_receivers: Default::default(),
+            pair_receivers: Default::default(),
             name: key.clone(),
             layout,
             initial: None,

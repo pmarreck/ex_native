@@ -22,6 +22,7 @@
 //!   reassigns it captures it by value, and the reduction reads it afterwards.
 
 use crate::analysis::{CaseClause, ExprKind, MatchFailure, Type, TypedExpr};
+use crate::shapes::Shapes;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,14 +61,14 @@ impl Drop for ReductionScope {
 /// Whether an accumulator update may move the accumulator: the innermost
 /// reduction reaches it without an emitted closure in between, and the
 /// update reads the accumulator exactly once in straight-line code.
-pub(super) fn accumulator_movable(update: &TypedExpr, value: &TypedExpr) -> bool {
+pub(super) fn accumulator_movable(shapes: &Shapes, update: &TypedExpr, value: &TypedExpr) -> bool {
     let address = std::ptr::from_ref(update) as usize;
     UPDATES.with(|stack| {
         stack
             .borrow()
             .last()
             .is_some_and(|set| set.contains(&address))
-    }) && single_accumulator_read(value)
+    }) && single_accumulator_read(shapes, value)
 }
 
 // The updates reached from a reduction body through expressions whose emitted
@@ -119,20 +120,26 @@ impl Drop for AccumulatorScope {
 
 /// Whether an accumulator update reads the accumulator exactly once, in
 /// straight-line code.
-pub(super) fn single_accumulator_read(value: &TypedExpr) -> bool {
-    fn walk(expr: &TypedExpr, straight: bool, reads: &mut usize, all_straight: &mut bool) {
+pub(super) fn single_accumulator_read(shapes: &Shapes, value: &TypedExpr) -> bool {
+    fn walk(
+        shapes: &Shapes,
+        expr: &TypedExpr,
+        straight: bool,
+        reads: &mut usize,
+        all_straight: &mut bool,
+    ) {
         if matches!(expr.kind, ExprKind::ForAccumulator) {
             *reads += 1;
             *all_straight &= straight;
         }
-        let inner = straight && straight_line(expr);
+        let inner = straight && straight_line(shapes, expr);
         for child in expr.children() {
-            walk(child, inner, reads, all_straight);
+            walk(shapes, child, inner, reads, all_straight);
         }
     }
     let mut reads = 0;
     let mut all_straight = true;
-    walk(value, true, &mut reads, &mut all_straight);
+    walk(shapes, value, true, &mut reads, &mut all_straight);
     reads == 1 && all_straight
 }
 
@@ -191,8 +198,8 @@ impl Drop for ClauseScope {
 }
 
 // Expressions that run exactly once, in order, when their parent does.
-fn straight_line(expr: &TypedExpr) -> bool {
-    simple_assignment(expr).is_some()
+fn straight_line(shapes: &Shapes, expr: &TypedExpr) -> bool {
+    simple_assignment(shapes, expr).is_some()
         || matches!(
             expr.kind,
             ExprKind::Call(..)
@@ -213,7 +220,10 @@ fn straight_line(expr: &TypedExpr) -> bool {
 
 /// An exhaustive variable assignment owns its subject. Nothing in its body
 /// reads the temporary subject once that binding has been made.
-pub(super) fn simple_assignment(expr: &TypedExpr) -> Option<(&TypedExpr, &CaseClause, u32)> {
+pub(super) fn simple_assignment<'a>(
+    shapes: &Shapes,
+    expr: &'a TypedExpr,
+) -> Option<(&'a TypedExpr, &'a CaseClause, u32)> {
     let ExprKind::Case {
         subjects,
         clauses,
@@ -235,8 +245,8 @@ pub(super) fn simple_assignment(expr: &TypedExpr) -> Option<(&TypedExpr, &CaseCl
     };
     if !clause.checks.is_empty()
         || !clause.guards.is_empty()
-        || expr.ty != clause.body.ty
-        || subject.ty != value.ty
+        || !shapes.same_repr(expr.ty, clause.body.ty)
+        || !shapes.same_repr(subject.ty, value.ty)
         || !matches!(&value.kind, ExprKind::CaseValue { subject: 0, steps } if steps.is_empty())
         || reads_temporary(&clause.body)
     {
@@ -253,7 +263,12 @@ fn reads_temporary(expr: &TypedExpr) -> bool {
     }
 }
 
-fn count_uses(expr: &TypedExpr, straight: bool, counts: &mut BTreeMap<u32, (usize, bool)>) {
+fn count_uses(
+    shapes: &Shapes,
+    expr: &TypedExpr,
+    straight: bool,
+    counts: &mut BTreeMap<u32, (usize, bool)>,
+) {
     if let ExprKind::Variable(binding) = expr.kind {
         let entry = counts.entry(binding).or_insert((0, true));
         entry.0 += 1;
@@ -268,29 +283,29 @@ fn count_uses(expr: &TypedExpr, straight: bool, counts: &mut BTreeMap<u32, (usiz
         && *path_len > 0
     {
         for argument in arguments.iter() {
-            count_uses(argument, straight, counts);
+            count_uses(shapes, argument, straight, counts);
         }
-        count_uses(update, false, counts);
-        count_uses(missing, false, counts);
+        count_uses(shapes, update, false, counts);
+        count_uses(shapes, missing, false, counts);
         return;
     }
-    let inner = straight && straight_line(expr);
+    let inner = straight && straight_line(shapes, expr);
     for child in expr.children() {
-        count_uses(child, inner, counts);
+        count_uses(shapes, child, inner, counts);
     }
 }
 
 /// The bindings of a clause that its body reads exactly once in straight-line
 /// code. Clauses with guards, and bindings that other bindings read, are left
 /// alone.
-pub(super) fn single_use_bindings(clause: &CaseClause) -> BTreeSet<u32> {
+pub(super) fn single_use_bindings(shapes: &Shapes, clause: &CaseClause) -> BTreeSet<u32> {
     if !clause.guards.is_empty() {
         return BTreeSet::new();
     }
     let mut counts = BTreeMap::new();
-    count_uses(&clause.body, true, &mut counts);
+    count_uses(shapes, &clause.body, true, &mut counts);
     for (_, value) in &clause.bindings {
-        count_uses(value, false, &mut counts);
+        count_uses(shapes, value, false, &mut counts);
     }
     clause
         .bindings
@@ -304,9 +319,13 @@ pub(super) fn single_use_bindings(clause: &CaseClause) -> BTreeSet<u32> {
 
 /// The parameters that a function body reads exactly once in straight-line
 /// code.
-pub(super) fn single_use_parameters(body: &TypedExpr, parameters: &[(u32, Type)]) -> BTreeSet<u32> {
+pub(super) fn single_use_parameters(
+    shapes: &Shapes,
+    body: &TypedExpr,
+    parameters: &[(u32, Type)],
+) -> BTreeSet<u32> {
     let mut counts = BTreeMap::new();
-    count_uses(body, true, &mut counts);
+    count_uses(shapes, body, true, &mut counts);
     parameters
         .iter()
         .filter_map(|&(parameter, _)| {

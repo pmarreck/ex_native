@@ -68,6 +68,7 @@ pub(super) fn keys(locals: &Locals, key: &Term) -> Option<BTreeSet<String>> {
             path,
             value: BootValue::Choices(choices),
             optional: false,
+            ..
         },
     ] = writes.as_slice()
     else {
@@ -85,6 +86,7 @@ fn append(out: &mut Vec<BootWrite>, prefix: &[String], writes: &[BootWrite]) {
             path: next,
             value: write.value.clone(),
             optional: write.optional,
+            pair_sites: write.pair_sites.clone(),
         });
     }
 }
@@ -151,6 +153,7 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         out.push(BootWrite {
             path: path.clone(),
             value: BootValue::Dynamic,
+            pair_sites: BTreeMap::new(),
             optional: false,
         });
         for pair in fields {
@@ -176,6 +179,7 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         out.push(BootWrite {
             path: path.clone(),
             value: BootValue::Keyword,
+            pair_sites: pair_sites(locals, term),
             optional: false,
         });
         for (key, value) in fields {
@@ -195,6 +199,7 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         path,
         value,
         optional: false,
+        pair_sites: pair_sites(locals, term),
     });
 }
 
@@ -209,6 +214,7 @@ pub(super) fn join(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<BootWrite
             path,
             value,
             optional,
+            ..
         } in writes
         {
             let entry = &mut paths.entry(path).or_default()[index];
@@ -248,6 +254,7 @@ pub(super) fn join(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<BootWrite
                 path,
                 value,
                 optional,
+                pair_sites: BTreeMap::new(),
             }
         })
         .collect()
@@ -312,4 +319,26 @@ pub(in crate::direct::project) fn setting_sites(tree: &Term) -> Vec<BootWrite> {
     }
     writes.retain(|write| write.path.len() >= 2);
     writes
+}
+
+// Preserve the coordinates of alias literals in a list of pairs. The
+// evaluated atoms alone cannot distinguish two occurrences of one name.
+fn pair_sites(locals: &Locals, value: &Term) -> BTreeMap<(usize, usize), (usize, usize)> {
+    let mut sites = BTreeMap::new();
+    if locals.build_settings
+        && let Some(items) = list(value)
+    {
+        for (row, pair) in items.iter().enumerate() {
+            let [left, right] = tuple(pair) else { continue };
+            for (column, term) in [left, right].into_iter().enumerate() {
+                if let Some((op, meta, _)) = triple(term)
+                    && atom(op) == Some("__aliases__")
+                    && let Some(site) = crate::direct::receivers::position(meta)
+                {
+                    sites.insert(site, (row, column));
+                }
+            }
+        }
+    }
+    sites
 }

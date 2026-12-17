@@ -51,10 +51,9 @@ pub(super) fn emit(
         String::new()
     } else {
         let mut cases = String::new();
-        for ty in &failures.builtin_arguments {
+        for ty in failures.builtin_arguments.values() {
             let member = representation
-                .match_exception_terms
-                .binary_search(ty)
+                .exception_member(ty)
                 .expect("actor BIF arguments retained");
             let arguments = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
             write!(
@@ -78,8 +77,8 @@ pub(super) fn emit(
         || arity.clone(),
         |layout| {
             let mut cases = String::new();
-            for ty in &layout.arguments {
-                let member = representation.match_exception_terms.binary_search(ty)
+            for ty in layout.arguments.values() {
+                let member = representation.exception_member(ty)
                     .expect("actor function arguments retained");
                 let argument = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
                 write!(cases, "MatchExceptionTerm::V{member}(arguments) => {argument}, ").unwrap();
@@ -93,10 +92,9 @@ pub(super) fn emit(
         source_argument
     } else {
         let mut cases = String::new();
-        for ty in &failures.source_arguments {
+        for ty in failures.source_arguments.values() {
             let member = representation
-                .match_exception_terms
-                .binary_search(ty)
+                .exception_member(ty)
                 .expect("source error arguments retained");
             let arguments = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
             write!(
@@ -110,4 +108,24 @@ pub(super) fn emit(
         )
     };
     writeln!(rust, "fn source_stack(failure: &SourceFailure, exception_info: bool, stop_before: Option<&str>) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        if stop_before == Some(origin.module) {{ break; }}\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
+}
+
+/// Replace the cause only after the reason has evaluated successfully.
+/// Keep the original frame, arguments and callers, including BIF metadata.
+pub(super) fn raised(
+    error: String,
+    origin: Option<&crate::analysis::RaiseOrigin>,
+    span: &crate::diagnostic::Span,
+    representation: super::Representation<'_>,
+) -> String {
+    use crate::analysis::RaiseOrigin;
+    match origin {
+        Some(RaiseOrigin::Caught) => format!(
+            "{{ let RuntimeError::Source(mut failure) = _try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; failure.cause = {error}; RuntimeError::Source(failure) }}"
+        ),
+        Some(RaiseOrigin::Call(source)) => {
+            super::sourced_error(error, Some(source), span, representation)
+        }
+        None => error,
+    }
 }

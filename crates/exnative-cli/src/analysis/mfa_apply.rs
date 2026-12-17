@@ -19,6 +19,7 @@ impl Analyzer<'_> {
         arguments: TypedExpr,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let configured = self.callback_module(&module)?;
         let unavailable = |part, span| {
             self.reject(
                 "EXN-TYPE-UNRESOLVED",
@@ -28,8 +29,9 @@ impl Analyzer<'_> {
         };
         let name = self
             .literal_module(&function)
+            .or_else(|| self.callback_function(&function))
             .ok_or_else(|| unavailable("function", &function.span))?;
-        let public_module = match self.literal_module(&module) {
+        let public_module = match self.literal_module(&module).or(configured) {
             Some(module) => module,
             None => {
                 if module.ty.is_atom()

@@ -3,6 +3,7 @@ use super::{
     rust_identifiers,
 };
 use crate::analysis::{Filename, FilenameComponent, PathChardata};
+use crate::shapes::Repr;
 use crate::shapes::Shapes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -162,8 +163,8 @@ fn opaque(value: &str, ty: Type, representation: Representation<'_>) -> String {
     )
 }
 
-fn opaque_inspection(ty: Type, shapes: &Shapes) -> Option<BTreeSet<Type>> {
-    let mut layouts = BTreeSet::new();
+fn opaque_inspection(ty: Type, shapes: &Shapes) -> Option<BTreeMap<Repr, Type>> {
+    let mut layouts = BTreeMap::new();
     shapes
         .inspect_layouts(ty, &mut layouts, true, &mut |_| false)
         .then_some(layouts)
@@ -172,12 +173,12 @@ fn opaque_inspection(ty: Type, shapes: &Shapes) -> Option<BTreeSet<Type>> {
 pub(super) fn inspection_layouts(
     types: impl Iterator<Item = Type>,
     shapes: &Shapes,
-    layouts: &mut BTreeSet<Type>,
+    layouts: &mut BTreeMap<Repr, Type>,
 ) {
     let mut pending: Vec<_> = types.collect();
     let mut seen = BTreeSet::new();
     while let Some(ty) = pending.pop() {
-        if !seen.insert(ty) {
+        if !seen.insert(shapes.repr(ty)) {
             continue;
         }
         match shapes.get(ty) {

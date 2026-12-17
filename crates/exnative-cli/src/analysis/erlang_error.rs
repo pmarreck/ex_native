@@ -97,7 +97,7 @@ impl Analyzer<'_> {
             } else {
                 ExprKind::ErlangRaise {
                     reason: value,
-                    origin: self.source_origin(),
+                    origin: self.source_origin().map(crate::analysis::RaiseOrigin::Call),
                 }
             };
             clauses.push(operand.clause(None, plain));
@@ -170,7 +170,7 @@ impl Analyzer<'_> {
                         Some(("badarg", tag_type)),
                         ExprKind::ErlangRaise {
                             reason: Box::new(value),
-                            origin: origin.clone(),
+                            origin: origin.clone().map(crate::analysis::RaiseOrigin::Call),
                         },
                     ));
                 }

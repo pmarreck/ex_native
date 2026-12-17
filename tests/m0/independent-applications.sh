@@ -21,27 +21,7 @@ if [[ $mode == oracle ]]; then
   done
 fi
 
-observe() {
-  local project=$1 target=$2 entry=$3 name=$4
-  case $mode in
-    oracle)
-      local args=(-e "Logger.configure(level: :none); $entry()")
-      if [[ $project == logger-app-disabled-default ]]; then
-        args=(probe.exs)
-      fi
-      (cd "$project" && mix run --no-start --no-compile "${args[@]}") >"$out/$name"
-      ;;
-    rust)
-      # Upstream-style projects contain ordinary Elixir case statements.
-      EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$project" "--$target" \
-        --entry "$entry/0" --out-dir "$name"
-      cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
-      env -i PATH=/unavailable "$name/target/debug/exnative-application" >"$out/$name"
-      ;;
-    *) exit 2 ;;
-  esac
-  test -s "$out/$name"
-}
+source "$sources/m0/independent-observe.sh"
 
 observe startup actor NativeAppStartup.lifecycle boot
 observe startup native NativeAppStartup.metadata metadata
@@ -72,153 +52,7 @@ grep -Fx completed "$out/concurrent"
 grep -Fx completed "$out/resource"
 grep -Fx completed "$out/logger"
 
-# Resolve the same choices at boot in each VM-free executable and in
-# pinned Mix. The label has the same atom identity as a possible module.
-mkdir -p routing/{lib,config}
-cat >routing/mix.exs <<'EX'
-defmodule Router.MixProject do
-  use Mix.Project
-  def project, do: [app: :routing, version: "0.1.0"]
-end
-EX
-cat >routing/config/config.exs <<'EX'
-import Config
-config :routing, :route, handler: Router.Left, label: Router.Left
-config :routing, :routes, left: Router.Left, right: Router.Right, label: Router.Missing
-config :routing, left: Router.Left, right: Router.Right
-config :routing, :optional, Router.Left
-config :routing, :metadata, tag: :initial, keep: :kept
-config :routing, :live, Router.Left
-config :routing, :paths, handler: Router.Left, label: Router.Missing
-EX
-cat >routing/config/runtime.exs <<'EX'
-import Config
-left = Router.Left
-right = Router.Right
-unless System.get_env("EXN_ROUTE") == "right" do
-  config :routing, :route, handler: left
-  config :routing, :selected, :left
-else
-  config :routing, :selected, :right
-  config :routing, :route, handler: right
-end
-config :routing, :metadata, tag: :staged
-config :routing,
-  if((IO.puts("key"); System.get_env("EXN_ROUTE") == "right"), do: :live, else: :note),
-  if(IO.puts("value") == :ok, do: right, else: left)
-field = if System.get_env("EXN_ROUTE") == "right", do: :handler, else: :label
-config :routing, :paths, Keyword.put([], field, right)
-if System.get_env("EXN_ROUTE") == "right" do
-  config :routing, :optional, right
-  config :routing, :metadata, tag: :updated
-else
-  config :routing, :only_left, nil
-end
-EX
-cat >routing/lib/router.ex <<'EX'
-defmodule Router.Left do
-  def run, do: "left"
-end
-defmodule Router.Right do
-  def run, do: "right"
-end
-defmodule Router do
-  def main do
-    options = Application.fetch_env!(:routing, :route)
-    IO.inspect(Application.fetch_env!(:routing, :selected))
-    IO.inspect(Keyword.get(options, :label) == Router.Left)
-    IO.puts(apply(Keyword.get(options, :handler), :run, []))
-    routes = Application.fetch_env!(:routing, :routes)
-    key = if System.get_env("EXN_ROUTE") == "right", do: :right, else: :left
-    IO.inspect(read(routes, :label) == Router.Missing)
-    IO.puts(apply(read(routes, key), :run, []))
-    IO.puts(apply(Application.fetch_env!(:routing, :optional), :run, []))
-    IO.inspect(Application.get_env(:routing, :only_left, :absent))
-    metadata = Application.fetch_env!(:routing, :metadata)
-    IO.inspect({Keyword.get(metadata, :tag), Keyword.get(metadata, :keep)})
-    IO.puts(apply(Application.fetch_env!(:routing, :live), :run, []))
-    paths = Application.fetch_env!(:routing, :paths)
-    IO.puts(apply(Keyword.get(paths, :handler), :run, []))
-    IO.inspect(Keyword.get(paths, :label) == Router.Right)
-    IO.puts(apply(Application.fetch_env!(:routing, key), :run, []))
-    IO.inspect(Application.fetch_env(:routing, key))
-    IO.inspect(:application.get_env(:routing, key))
-    result = Application.get_env(:routing,
-      if((IO.puts("read key"); key == :right), do: :right, else: :missing),
-      (IO.puts("read default"); :fallback))
-    IO.inspect(result)
-    {:ok, receiver} = Application.fetch_env(:routing, key)
-    IO.puts(apply(receiver, :run, []))
-    app = if key == :right, do: :routing, else: :absent_app
-    IO.inspect(Keyword.get(Application.get_all_env(app), :selected, :absent))
-    IO.inspect(Keyword.get(:application.get_all_env(app), :selected, :absent))
-    report(app, key)
-  end
-
-  defp report(app, key) do
-    IO.inspect(Keyword.get(Application.get_all_env(app), :selected, :absent))
-    IO.inspect(Keyword.get(:application.get_all_env(app), :selected, :absent))
-    pair(key, :routing)
-  end
-
-  defp pair(key, app) do
-    IO.inspect(Application.fetch_env(app, key))
-    IO.inspect(:application.get_env(app, key))
-    IO.inspect(Application.get_env(app, key))
-    IO.inspect(:application.get_env(app, key, (IO.puts("eager"); :unused)))
-    IO.puts(apply(Application.fetch_env!(app, key), :run, []))
-  end
-
-  defp read(options, key) do
-    Keyword.get(options, key)
-  end
-end
-EX
-if [[ $mode == oracle ]]; then
-  (cd routing && mix compile)
-fi
-for target in native actor; do
-  if [[ $mode == rust ]]; then
-    exn emit-rust routing "--$target" --entry Router.main/0 --out-dir "routing-$target"
-    cargo build --manifest-path "routing-$target/Cargo.toml" --offline --frozen
-  fi
-  for route in left right; do
-    actual=$out/route-$target-$route
-    if [[ $mode == oracle ]]; then
-      (cd routing && EXN_ROUTE=$route mix run --no-start --no-compile -e 'Router.main()') >"$actual"
-    else
-      env -i PATH=/unavailable EXN_ROUTE="$route" "routing-$target/target/debug/exnative-application" >"$actual"
-    fi
-    {
-      printf 'key\nvalue\n'
-      printf ':%s\ntrue\n%s\ntrue\n%s\n%s\n' "$route" "$route" "$route" "$route"
-      if [[ $route == right ]]; then
-        printf ':absent\n{:updated, :kept}\n'
-        printf 'right\nright\nfalse\n'
-      else
-        printf 'nil\n{:staged, :kept}\n'
-        printf 'left\nleft\ntrue\n'
-      fi
-      printf '%s\n' "$route"
-      printf '{:ok, Router.%s}\n' "${route^}" "${route^}"
-      printf 'read key\nread default\n'
-      if [[ $route == right ]]; then
-        printf 'Router.Right\n'
-        printf 'right\n:right\n:right\n'
-      else
-        printf ':fallback\n'
-        printf 'left\n:absent\n:absent\n'
-      fi
-      if [[ $route == right ]]; then
-        printf ':right\n:right\n'
-      else
-        printf ':absent\n:absent\n'
-      fi
-      printf '{:ok, Router.%s}\n' "${route^}" "${route^}"
-      printf 'Router.%s\neager\nRouter.%s\n%s\n' "${route^}" "${route^}" "$route"
-    } | diff -u - "$actual"
-  done
-done
+source "$sources/m0/independent-routing.sh"
 
 # Mix and the Rust reader consume the same unmodified mixed-language
 # sources. Exercise the Erlang module in both runtimes, including a call
@@ -556,3 +390,115 @@ else
   env -i PATH=/unavailable flush/target/debug/exnative-application >"$out/flush"
 fi
 printf '[log] visible\nflushed\n{:sync, :unavailable}\n{:sync, :unavailable}\ncaught\nabsent\ncompleted\n' | diff -u - "$out/flush"
+mkdir -p translator/lib translator/config
+cat > translator/mix.exs <<'EX'
+defmodule Reporter.MixProject do
+  use Mix.Project
+  def project, do: [app: :reporter, version: "0.1.0"]
+  def application, do: [extra_applications: [:logger]]
+end
+EX
+cat > translator/config/config.exs <<'EX'
+import Config
+config :logger, translators: [{Reporter.Handler, :translate}]
+config :reporter, label: Reporter.Handler, other: Missing.Data
+config :reporter, callbacks: [{Reporter.Handler, :translate}, {Reporter.Other, :check}]
+EX
+cat > translator/lib/reporter.ex <<'EX'
+defmodule Reporter.Handler do
+  def translate(:debug, :info, :report, {:logger, 42}), do: {:ok, "translated"}
+end
+defmodule Reporter.Other do
+  def check(:debug, :info, :report, {:logger, 42}), do: {:ok, "checked"}
+end
+defmodule Reporter do
+  def main do
+    [{module, function}] = Application.fetch_env!(:logger, :translators)
+    IO.inspect(apply(module, function, [:debug, :info, :report, {:logger, 42}]))
+    [{first, translate}, {second, check}] = Application.fetch_env!(:reporter, :callbacks)
+    IO.inspect({forward(first, translate), forward(second, check)})
+    list = Application.fetch_env!(:logger, :translators)
+    policy = %{translators: list, enabled: true}
+    IO.inspect(dispatch(policy))
+    IO.inspect(Application.fetch_env!(:reporter, :label) == Reporter.Handler)
+    IO.inspect(Application.fetch_env!(:reporter, :other) == Missing.Data)
+  end
+  defp dispatch(policy) do
+    %{translators: [{module, function}]} = policy
+    apply(module, function, [:debug, :info, :report, {:logger, 42}])
+  end
+  defp forward(mod, fun), do: invoke(mod, fun)
+  defp invoke(mod, fun), do: apply(mod, fun, [:debug, :info, :report, {:logger, 42}])
+end
+EX
+
+if [[ $mode == oracle ]]; then
+  (cd translator && mix compile)
+fi
+for target in native actor; do
+  observe translator "$target" Reporter.main "translator-$target"
+  test "$(grep -Fxc '{:ok, "translated"}' "$out/translator-$target")" = 2
+  grep -Fx '{{:ok, "translated"}, {:ok, "checked"}}' "$out/translator-$target"
+  test "$(grep -cx true "$out/translator-$target")" = 2
+done
+if [[ $mode == rust ]]; then
+  exn explain-reachability translator --native >translator.json
+  jq -e '
+    ([.source_aliases[] | select(.config_receiver) | [.atom, .config_path]]
+    | sort) == [["Elixir.Reporter.Handler", ["logger", "translators"]], ["Elixir.Reporter.Handler", ["reporter", "callbacks"]], ["Elixir.Reporter.Other", ["reporter", "callbacks"]]]
+    and ([.source_aliases[] | select(.config_path == ["reporter", "label"] and .atom == "Elixir.Reporter.Handler" and .config_receiver == false)] | length == 1)
+  ' translator.json
+
+  # Keep only the map-based call. Swap the selected key without changing
+  # either atom, and require the source report to follow the selected field.
+  cp -r translator mapped
+  echo 'config :reporter, labels: [{Reporter.Handler, :translate}]' >>mapped/config/config.exs
+  sed -i '/IO.inspect(apply/d; s/enabled: true/labels: Application.fetch_env!(:reporter, :labels)/' mapped/lib/reporter.ex
+  for key in translators labels; do
+    sed -i "s/%{translators: \\[{module, function}\\]} = policy/%{$key: [{module, function}]} = policy/" mapped/lib/reporter.ex
+    exn explain-reachability mapped --native >mapped.json
+    jq -e --arg key "$key" '
+      [.source_aliases[] | select(.config_receiver) | .config_path[1] |
+       select(. == "translators" or . == "labels")] == [$key]
+    ' mapped.json
+  done
+  # A second, equal alias and an unused pair must stay data. The receiver
+  # can also be selected from a later row.
+  cp -r translator repeated
+  sed -i '/IO.inspect(dispatch(policy))/d' repeated/lib/reporter.ex
+  sed -i 's/\[{Reporter.Handler, :translate}\]/[{Reporter.Handler, :unused}, {Reporter.Handler, :translate}]/' repeated/config/config.exs
+  sed -i 's/\[{module, function}\]/[_, {module, function}]/' repeated/lib/reporter.ex
+  exn explain-reachability repeated --native >repeated.json
+  jq -e '[.source_aliases[] | select(.config_path == ["logger", "translators"])]
+         | sort_by(.column) | map(.config_receiver) == [false, true]' repeated.json
+  sed -i '/IO.inspect(apply/d' repeated/lib/reporter.ex
+  exn explain-reachability repeated --native >unused.json
+  jq -e 'all(.source_aliases[] | select(.config_path == ["logger", "translators"]); .config_receiver == false)' unused.json
+
+  # A write of the same layout invalidates a static dispatch proof.
+  cp -r translator changed
+  sed -i '/def main do/a\    Application.put_env(:logger, :translators, [{Reporter.Handler, :other}])' changed/lib/reporter.ex
+  if exn check changed --native >stdout 2>stderr; then
+    echo 'specialized a replaced configuration value' >&2
+    exit 1
+  fi
+  grep -F 'error[EXN-TYPE-UNRESOLVED]' stderr
+
+  # An inner list's first element cannot select the outer list's first
+  # callback. Reject the unresolved name instead of calling Handler.
+  cp -r translator nested
+  sed -i 's/\[{Reporter.Handler, :translate}\]/[{Reporter.Handler, :translate}, [{Reporter.Other, :check}]]/' nested/config/config.exs
+  sed -i 's/\[{module, function}\]/[_, [{module, function}]]/' nested/lib/reporter.ex
+  if exn check nested --native >stdout 2>stderr; then
+    echo 'specialized a nested callback from an unrelated outer pair' >&2
+    exit 1
+  fi
+  grep -F 'error[EXN-TYPE-UNRESOLVED]' stderr
+  sed -i 's/^defmodule Reporter.Handler do/defmodule Reporter.Renamed do/' translator/lib/reporter.ex
+  if exn check translator --native >stdout 2>stderr; then
+    echo 'missing translator module accepted' >&2
+    exit 1
+  fi
+  grep -F 'error[EXN-CONFIG-MODULE]' stderr
+fi
+source "$sources/m0/independent-registry.sh"

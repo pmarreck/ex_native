@@ -44,7 +44,7 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let ExprKind::List { items, tail: None } = sources.kind else {
-            if self.shapes.list_element(sources.ty) == Some(None) {
+            if self.shapes.is_empty_list(sources.ty) {
                 return self.zip_tuple_group(true, sources, span);
             }
             return Err(self.reject(

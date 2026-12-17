@@ -845,3 +845,30 @@ inspection when a computed key could supply a struct tag. The default
 Logger startup check still reaches a callback failure whose map lacks
 this information. Dispatch of a configured report translator also
 needs a resolved function name.
+
+### Configured Logger report translation
+
+A project can read a single callback pair from the Logger configuration
+and pass it to `Logger.Utils.translator/2` in the filter policy. The
+native and actor executions matched pinned Mix on five inputs. A callback
+returning `:none` leaves the event alone and `:skip` stops it. A report
+translation keeps the label, original payload and metadata, with a
+callback that returns the new text. A formatted message accepts extra
+metadata. A keyword report keeps its original entries after the added
+translation. The generated programs run with no executable search path.
+
+The comparison calls the filter directly. Multiple translators, failure
+formatting and retaining the callback across installation of the primary
+filter still need coverage before default startup can be claimed.
+
+For the focused check run
+`nix build .#legacyPackages.x86_64-linux.reportComparison`.
+It runs the two executables and checks their configured receiver sites.
+The full application comparison requires this result, and the compiler
+closure check includes the Rust half independently of the oracle.
+
+The report differential also checks the term carried by a rescued
+`TryClauseError` after an invalid callback result. An unrelated runtime
+configuration value must be present before the report runs. A separate
+control introduces a conditional startup write to the translator setting
+and verifies that dispatch cannot silently use the stale callback.

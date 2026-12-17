@@ -1,3 +1,9 @@
+mod key;
+mod mailbox;
+pub(crate) use key::TypeKey;
+mod repr;
+pub(crate) use repr::Repr;
+
 use crate::analysis::{FunctionId, Type};
 use crate::wire::StructInspection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,31 +16,31 @@ enum EncodedTerm {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Shape {
-    Union(Vec<Type>),
-    Tuple(Vec<Type>),
-    List(Option<Type>),
-    RecursiveList(Type),
+pub enum Shape<T = Type> {
+    Union(Vec<T>),
+    Tuple(Vec<T>),
+    List(Option<T>),
+    RecursiveList(T),
     ImproperCons {
-        head: Type,
-        tail: Type,
+        head: T,
+        tail: T,
     },
     ImproperList {
-        item: Type,
-        terminal: Type,
+        item: T,
+        terminal: T,
     },
     ListPrefix {
-        element: Type,
-        facts: ListFacts,
+        element: T,
+        facts: ListFacts<T>,
     },
-    Map(Option<(Type, Type)>, Option<BTreeMap<String, Type>>),
+    Map(Option<(T, T)>, Option<BTreeMap<String, T>>),
     Function {
         id: FunctionId,
         remote: bool,
     },
     Closure {
         id: FunctionId,
-        captures: Vec<Type>,
+        captures: Vec<T>,
         captures_after_arguments: bool,
         literal_captures: BTreeMap<usize, String>,
     },
@@ -49,29 +55,29 @@ pub enum Shape {
     UdpSocket,
     ForeignHandle(String),
     StreamIterate {
-        initial: Type,
-        next: Type,
+        initial: T,
+        next: T,
     },
     StreamUnfold {
-        initial: Type,
-        next: Type,
+        initial: T,
+        next: T,
     },
     StreamResource {
-        start: Type,
-        next: Type,
-        after: Type,
+        start: T,
+        next: T,
+        after: T,
     },
     Struct {
         module: String,
-        fields: Vec<(String, Type)>,
+        fields: Vec<(String, T)>,
         declaration_order: Vec<usize>,
     },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct ListFacts {
-    pub head: Vec<Type>,
-    pub rest: Option<Type>,
+pub struct ListFacts<T = Type> {
+    pub head: Vec<T>,
+    pub rest: Option<T>,
 }
 
 impl ListFacts {
@@ -89,13 +95,14 @@ impl ListFacts {
 
 #[derive(Default)]
 pub struct Shapes {
+    mailbox: mailbox::Mailbox,
     shapes: Vec<ShapeLayout>,
-    ids: BTreeMap<ShapeLayout, usize>,
-    recursive_maps: BTreeMap<Type, Type>,
+    ids: BTreeMap<ShapeLayout<TypeKey>, usize>,
+    recursive_maps: BTreeMap<TypeKey, Type>,
     recursive_actor_exit: Option<(Type, Type)>,
     recursive_source_stack: Option<(Type, Type)>,
     struct_inspections: BTreeMap<String, StructInspection>,
-    function_metadata: BTreeMap<Type, FunctionMetadata>,
+    function_metadata: BTreeMap<TypeKey, FunctionMetadata>,
 }
 
 #[derive(Default)]
@@ -105,12 +112,12 @@ struct FunctionMetadata {
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct ShapeLayout {
-    shape: Shape,
+struct ShapeLayout<T = Type> {
+    shape: Shape<T>,
     first_tuple_atom: Option<String>,
     // A union alternative may have a known set of first tuple elements.
     // These facts constrain the alternative without changing its storage.
-    tuple_tags: BTreeMap<Type, BTreeSet<String>>,
+    tuple_tags: BTreeMap<TypeKey, BTreeSet<String>>,
     io_scan_callback: Option<(String, String)>,
     recursive_map: Option<Box<RecursiveMapKey>>,
     // Retain the ISO inspection proof without changing the runtime struct fields.
@@ -121,7 +128,7 @@ struct ShapeLayout {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct RecursiveMapKey {
     source: FunctionId,
-    arguments: Vec<Type>,
+    arguments: Vec<TypeKey>,
     field: usize,
 }
 
@@ -139,7 +146,7 @@ impl Shapes {
                 if layout.recursive_map.is_some() {
                     return self
                         .recursive_maps
-                        .get(&ty)
+                        .get(&ty.canonical_key())
                         .and_then(|&body| self.get(body));
                 }
                 Some(&layout.shape)
@@ -157,13 +164,17 @@ impl Shapes {
     }
 
     pub fn bind_recursive_actor_exit(&mut self, slot: Type, body: Type) {
-        assert_ne!(slot, body, "the exit slot must have a concrete body");
+        assert_ne!(
+            slot.canonical_key(),
+            body.canonical_key(),
+            "the exit slot must have a concrete body"
+        );
         self.recursive_actor_exit = Some((slot, body));
     }
 
     pub fn recursive_actor_exit_body(&self, ty: Type) -> Option<Type> {
         self.recursive_actor_exit
-            .and_then(|(slot, body)| (slot == ty).then_some(body))
+            .and_then(|(slot, body)| (slot.canonical_key() == ty.canonical_key()).then_some(body))
     }
 
     pub fn reserve_recursive_source_stack(&mut self, body: Type) -> Type {
@@ -179,7 +190,8 @@ impl Shapes {
 
     pub fn bind_recursive_source_stack(&mut self, slot: Type, body: Type) {
         assert_ne!(
-            slot, body,
+            slot.canonical_key(),
+            body.canonical_key(),
             "a recursive source stack needs its concrete list body"
         );
         self.recursive_source_stack = Some((slot, body));
@@ -187,28 +199,41 @@ impl Shapes {
 
     pub fn recursive_source_stack_body(&self, ty: Type) -> Option<Type> {
         self.recursive_source_stack
-            .and_then(|(slot, body)| (slot == ty).then_some(body))
+            .and_then(|(slot, body)| (slot.canonical_key() == ty.canonical_key()).then_some(body))
     }
 
     pub fn layout_contains(&self, root: Type, field: Type) -> bool {
-        self.layout_reaches(root, |ty| ty == field)
+        self.layout_reaches(root, |ty| ty.canonical_key() == field.canonical_key())
     }
 
-    pub fn wrapped_union_additions(&self, root: Type, earlier: Type) -> BTreeSet<Type> {
+    pub fn wrapped_union_additions(
+        &self,
+        root: Type,
+        earlier: Type,
+    ) -> impl Iterator<Item = Type> + use<> {
         let earlier = self.alternatives(&earlier);
         let mut additions = BTreeSet::new();
         if earlier.len() > 1 {
             self.layout_reaches(root, |ty| {
-                if ty != root
+                if ty.canonical_key() != root.canonical_key()
                     && let Some(Shape::Union(members)) = self.get(ty)
-                    && earlier.iter().all(|member| members.contains(member))
+                    && earlier.iter().all(|member| {
+                        members
+                            .iter()
+                            .any(|ty| ty.canonical_key() == member.canonical_key())
+                    })
                 {
-                    additions.extend(members.iter().filter(|member| !earlier.contains(member)));
+                    additions.extend(
+                        members
+                            .iter()
+                            .map(|ty| ty.canonical_key())
+                            .filter(|key| !earlier.iter().any(|ty| ty.canonical_key() == *key)),
+                    );
                 }
                 false
             });
         }
-        additions
+        additions.into_iter().map(TypeKey::ty)
     }
 
     pub fn reserve_recursive_map(
@@ -224,7 +249,7 @@ impl Shapes {
             io_scan_callback: None,
             recursive_map: Some(Box::new(RecursiveMapKey {
                 source,
-                arguments,
+                arguments: arguments.into_iter().map(Type::canonical_key).collect(),
                 field,
             })),
             iso_inspection: false,
@@ -233,13 +258,13 @@ impl Shapes {
     }
 
     pub fn bind_recursive_map(&mut self, variable: Type, body: Type) -> bool {
-        if variable == body
-            || self.recursive_maps.contains_key(&body)
+        if variable.canonical_key() == body.canonical_key()
+            || self.recursive_maps.contains_key(&body.canonical_key())
             || !matches!(self.get(body), Some(Shape::Map(..)))
         {
             return false;
         }
-        self.recursive_maps.insert(variable, body);
+        self.recursive_maps.insert(variable.canonical_key(), body);
         true
     }
 
@@ -248,7 +273,7 @@ impl Shapes {
     }
 
     pub fn recursive_map_body(&self, variable: Type) -> Option<Type> {
-        self.recursive_maps.get(&variable).copied()
+        self.recursive_maps.get(&variable.canonical_key()).copied()
     }
 
     pub fn has_recursive_map_slots(&self) -> bool {
@@ -260,7 +285,7 @@ impl Shapes {
     pub fn reaches_unbound_recursive_map(&self, ty: Type) -> bool {
         self.layout_reaches(ty, |ty| {
             matches!(ty, Type::Shape(id) if self.shapes[id].recursive_map.is_some())
-                && !self.recursive_maps.contains_key(&ty)
+                && !self.recursive_maps.contains_key(&ty.canonical_key())
         })
     }
 
@@ -278,7 +303,7 @@ impl Shapes {
         let mut pending = vec![root];
         let mut visited = BTreeSet::new();
         while let Some(ty) = pending.pop() {
-            if !visited.insert(ty) {
+            if !visited.insert(ty.canonical_key()) {
                 continue;
             }
             if predicate(ty) {
@@ -370,12 +395,12 @@ impl Shapes {
         self.orderable(ty, &mut BTreeSet::new())
     }
 
-    fn orderable(&self, ty: Type, seen: &mut BTreeSet<Type>) -> bool {
+    fn orderable(&self, ty: Type, seen: &mut BTreeSet<TypeKey>) -> bool {
         if self.is_scalar(ty) {
             return true;
         }
         // A recursive type is orderable if the rest of it is.
-        if !seen.insert(ty) {
+        if !seen.insert(ty.canonical_key()) {
             return true;
         }
         match self.get(ty) {
@@ -416,7 +441,10 @@ impl Shapes {
         if inspection.is_none() && module_atom.is_none() {
             return true;
         }
-        let metadata = self.function_metadata.entry(ty).or_default();
+        let metadata = self
+            .function_metadata
+            .entry(ty.canonical_key())
+            .or_default();
         for (field, value) in [
             (&mut metadata.inspection, inspection),
             (&mut metadata.module_atom, module_atom),
@@ -431,11 +459,17 @@ impl Shapes {
     }
 
     pub fn function_inspection(&self, ty: Type) -> Option<&str> {
-        self.function_metadata.get(&ty)?.inspection.as_deref()
+        self.function_metadata
+            .get(&ty.canonical_key())?
+            .inspection
+            .as_deref()
     }
 
     pub fn function_module(&self, ty: Type) -> Option<&str> {
-        self.function_metadata.get(&ty)?.module_atom.as_deref()
+        self.function_metadata
+            .get(&ty.canonical_key())?
+            .module_atom
+            .as_deref()
     }
 
     pub fn regex_inspection_fields(&self, ty: Type) -> Option<[usize; 2]> {
@@ -618,11 +652,11 @@ impl Shapes {
     pub fn inspect_layouts(
         &self,
         ty: Type,
-        layouts: &mut BTreeSet<Type>,
+        layouts: &mut BTreeMap<Repr, Type>,
         sorted_maps: bool,
         custom: &mut impl FnMut(Type) -> bool,
     ) -> bool {
-        if !layouts.insert(ty) || custom(ty) {
+        if layouts.insert(self.repr(ty), ty).is_some() || custom(ty) {
             return true;
         }
         match self.get(ty) {
@@ -718,6 +752,9 @@ impl Shapes {
     }
 
     pub fn is_inspect_sort_key(&self, ty: Type) -> bool {
+        if self.is_mailbox_slot(ty) {
+            return false;
+        }
         // Elixir sorts whole entries with ordinary term ordering. These key
         // layouts agree with exact map order and no two distinct keys tie.
         match self.get(ty) {
@@ -760,6 +797,9 @@ impl Shapes {
     }
 
     fn is_encoded_term(&self, ty: Type, kind: EncodedTerm) -> bool {
+        if self.is_mailbox_slot(ty) {
+            return false;
+        }
         match self.get(ty) {
             Some(Shape::Map(fields, _)) if kind != EncodedTerm::MapKey => {
                 fields.is_none_or(|(key, value)| {
@@ -810,7 +850,7 @@ impl Shapes {
     // Key equality is independent of a list's element layout, the
     // representation of a bit sequence, and the path through a union.
     pub fn map_keys_overlap(&self, left: Type, right: Type) -> bool {
-        if left == right {
+        if Self::alternatives_overlap(left, right) {
             return true;
         }
         match (self.get(left), self.get(right)) {
@@ -863,6 +903,9 @@ impl Shapes {
     }
 
     pub fn has_exact_hash(&self, ty: Type) -> bool {
+        if self.is_mailbox_slot(ty) {
+            return false;
+        }
         if self
             .recursive_actor_exit
             .into_iter()
@@ -912,7 +955,10 @@ impl Shapes {
     }
 
     pub fn is_sendable(&self, ty: Type) -> bool {
-        if self.recursive_actor_exit.is_some() || self.recursive_source_stack.is_some() {
+        if self.has_mailbox_slots()
+            || self.recursive_actor_exit.is_some()
+            || self.recursive_source_stack.is_some()
+        {
             return !self.layout_reaches(ty, |member| {
                 matches!(
                     self.get(member),
@@ -964,9 +1010,27 @@ impl Shapes {
         }
     }
 
+    /// Intersection of individual union alternatives. An atom alternative
+    /// currently covers every atom. Shape alternatives have distinct ids,
+    /// even where two different containers can hold equal keys (handled by
+    /// map_keys_overlap and may_match_exactly).
+    fn alternatives_overlap(left: Type, right: Type) -> bool {
+        match left {
+            Type::Atom(_) => right.is_atom(),
+            Type::Integer => right.is_integer(),
+            Type::Float => right.is_float(),
+            Type::Binary => right.is_binary(),
+            Type::Bitstring => right.is_bitstring_type(),
+            Type::BinaryList => right.is_binary_list(),
+            Type::Shape(id) => matches!(right, Type::Shape(other) if id == other),
+        }
+    }
+
     pub fn overlaps(&self, left: Type, right: Type) -> bool {
         let right = self.alternatives(&right);
-        self.alternatives(&left).iter().any(|ty| right.contains(ty))
+        self.alternatives(&left)
+            .iter()
+            .any(|&a| right.iter().any(|&b| Self::alternatives_overlap(a, b)))
     }
 
     pub fn may_match_exactly(&self, left: Type, right: Type) -> bool {
@@ -976,7 +1040,9 @@ impl Shapes {
                 .copied()
                 .any(|right| match (left, right) {
                     (Type::Atom(_) | Type::Integer | Type::Float, _)
-                    | (_, Type::Atom(_) | Type::Integer | Type::Float) => left == right,
+                    | (_, Type::Atom(_) | Type::Integer | Type::Float) => {
+                        Self::alternatives_overlap(left, right)
+                    }
                     _ if left.is_bit_sequence() || right.is_bit_sequence() => {
                         left.is_bit_sequence() && right.is_bit_sequence()
                     }
@@ -984,11 +1050,19 @@ impl Shapes {
                         // A PID in an EXIT message cannot match the reference
                         // pinned in a reply pattern, even if the tag is unknown.
                         (Some(Shape::ActorPid | Shape::ActorReference), _)
-                        | (_, Some(Shape::ActorPid | Shape::ActorReference)) => left == right,
+                        | (_, Some(Shape::ActorPid | Shape::ActorReference)) => {
+                            Self::alternatives_overlap(left, right)
+                        }
                         _ => true,
                     },
                 })
         })
+    }
+
+    /// The only list layout that has no element type. Non-list values
+    /// have no list layout at all and must not pass this test.
+    pub fn is_empty_list(&self, ty: Type) -> bool {
+        matches!(self.list_element(ty), Some(None))
     }
 
     pub fn list_element(&self, ty: Type) -> Option<Option<Type>> {
@@ -1012,7 +1086,7 @@ impl Shapes {
         &mut self,
         types: impl IntoIterator<Item = (Type, Option<&'a str>)>,
     ) -> Type {
-        let mut members: BTreeMap<Type, Option<BTreeSet<String>>> = BTreeMap::new();
+        let mut members: BTreeMap<TypeKey, Option<BTreeSet<String>>> = BTreeMap::new();
         let mut recursive_exit = None;
         for (ty, explicit_tag) in types {
             let tagged_type = match self.recursive_actor_exit_body(ty) {
@@ -1032,7 +1106,7 @@ impl Shapes {
                     self.tuple_tags(tagged_type, member).cloned()
                 };
                 members
-                    .entry(member)
+                    .entry(member.canonical_key())
                     .and_modify(|previous| match (previous.as_mut(), &tags) {
                         (Some(previous), Some(tags)) => previous.extend(tags.iter().cloned()),
                         (_, None) => *previous = None,
@@ -1048,13 +1122,13 @@ impl Shapes {
             && members.len() == self.alternatives(&body).len()
             && self.alternatives(&body).iter().all(|&member| {
                 members
-                    .get(&member)
+                    .get(&member.canonical_key())
                     .is_some_and(|tags| tags.as_ref() == self.tuple_tags(body, member))
             })
         {
             return slot;
         }
-        let types: Vec<_> = members.keys().copied().collect();
+        let types: Vec<_> = members.keys().copied().map(TypeKey::ty).collect();
         match types.as_slice() {
             [ty] => *ty,
             [] => unreachable!("union needs at least one member"),
@@ -1101,17 +1175,17 @@ impl Shapes {
             unreachable!("a restricted union has a shape");
         };
         debug_assert!(members.len() > 1);
-        debug_assert!(
-            members
+        debug_assert!(members.iter().all(|member| {
+            self.alternatives(&source)
                 .iter()
-                .all(|member| self.alternatives(&source).contains(member))
-        );
+                .any(|ty| ty.canonical_key() == member.canonical_key())
+        }));
         let mut layout = self.shapes[id].clone();
         // The tags belong to this union, rather than to the members' layouts.
         // Filtering alternatives cannot make a tagged member lose that fact.
         layout
             .tuple_tags
-            .retain(|member, _| members.contains(member));
+            .retain(|member, _| members.iter().any(|ty| ty.canonical_key() == *member));
         layout.shape = Shape::Union(members);
         self.intern_layout(layout)
     }
@@ -1120,7 +1194,7 @@ impl Shapes {
         let Type::Shape(id) = union else {
             return None;
         };
-        self.shapes[id].tuple_tags.get(&member)
+        self.shapes[id].tuple_tags.get(&member.canonical_key())
     }
 
     pub fn map(&mut self, fields: Option<(Type, Type)>) -> Type {
@@ -1143,7 +1217,9 @@ impl Shapes {
                             .alternatives(&storage)
                             .iter()
                             .any(|member| member.is_atom()))
-                    || atoms.values().any(|&field| field != storage)
+                    || atoms
+                        .values()
+                        .any(|&field| field.canonical_key() != storage.canonical_key())
             })
         });
         self.intern_layout(ShapeLayout {
@@ -1262,9 +1338,15 @@ impl Shapes {
     }
 
     pub fn list_layout(&mut self, element: Type, facts: ListFacts) -> Type {
-        let homogeneous = facts.head.iter().all(|&ty| ty == element);
+        let homogeneous = facts
+            .head
+            .iter()
+            .all(|&ty| ty.canonical_key() == element.canonical_key());
         if homogeneous
-            && (facts.rest == Some(element) || (!facts.head.is_empty() && facts.rest.is_none()))
+            && (facts
+                .rest
+                .is_some_and(|ty| ty.canonical_key() == element.canonical_key())
+                || (!facts.head.is_empty() && facts.rest.is_none()))
         {
             self.list(Some(element))
         } else {
@@ -1407,7 +1489,7 @@ impl Shapes {
     }
 
     fn intern_layout(&mut self, layout: ShapeLayout) -> Type {
-        let id = *self.ids.entry(layout.clone()).or_insert_with(|| {
+        let id = *self.ids.entry(layout.canonical_key()).or_insert_with(|| {
             let id = self.shapes.len();
             self.shapes.push(layout);
             id

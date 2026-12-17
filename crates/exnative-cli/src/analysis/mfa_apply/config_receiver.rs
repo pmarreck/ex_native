@@ -2,6 +2,7 @@
 //! receiver. A variable version belongs to its current call and clause.
 //! Neither an equal atom nor an unrelated read creates a dependency.
 mod flow;
+mod pair;
 mod paths;
 mod sources;
 

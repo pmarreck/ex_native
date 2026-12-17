@@ -44,7 +44,7 @@ impl Analyzer<'_> {
         if let Some(Shape::Union(members)) = self.shapes.get(list.ty).cloned() {
             let mut clauses = Vec::new();
             for (member, ty) in members.into_iter().enumerate() {
-                if length > 0 && self.shapes.list_element(ty) == Some(None) {
+                if length > 0 && self.shapes.is_empty_list(ty) {
                     continue;
                 }
                 let project = |ty, steps| TypedExpr {
@@ -89,7 +89,7 @@ impl Analyzer<'_> {
             ty,
             kind: ExprKind::CaseValue { subject: 0, steps },
         };
-        let checks = if self.shapes.list_element(list.ty) == Some(None) {
+        let checks = if self.shapes.is_empty_list(list.ty) {
             Vec::new()
         } else {
             vec![MatchCheck::ListPrefix {

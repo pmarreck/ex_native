@@ -44,7 +44,7 @@ pub(super) fn equivalent(
                 "_target_ref",
                 shapes,
                 |right, right_type| {
-                    if left_type == right_type && shapes.is_reference(left_type) {
+                    if shapes.same_repr(left_type, right_type) && shapes.is_reference(left_type) {
                         format!("*({left}) == *({right})")
                     } else {
                         "false".into()

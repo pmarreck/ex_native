@@ -15,7 +15,7 @@ pub(super) fn outcome(call: &FlatCodepointCall, result: Type, rep: Representatio
     };
     let classifier = classifier(call.item, rep);
     let into_proper = |value: &str| {
-        if call.item == binary.element {
+        if shapes.same_repr(call.item, binary.element) {
             value.to_owned()
         } else {
             let item = shapes.convert("item.clone()", call.item, binary.element);

@@ -16,6 +16,7 @@ use super::equality::{needs_structural, type_id};
 use super::{Representation, scalar_order};
 use crate::analysis::{ExprKind, Program, Type};
 use crate::compare::Comparison;
+use crate::shapes::Repr;
 use crate::shapes::{Shape, Shapes};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -24,7 +25,7 @@ use std::fmt::Write as _;
 pub(super) struct Order {
     pub source: String,
     pub mixed_numeric: bool,
-    emitted: BTreeSet<(bool, Type, Type)>,
+    emitted: BTreeSet<(bool, Repr, Repr)>,
 }
 
 /// The entries of one side of a map comparison: a struct's keys are known
@@ -89,7 +90,11 @@ impl Order {
         } else {
             function_name(left, right)
         };
-        if self.emitted.insert((exact, left, right)) {
+        if self.emitted.insert((
+            exact,
+            representation.shapes.repr(left),
+            representation.shapes.repr(right),
+        )) {
             let body = self.body(exact, left, right, representation);
             writeln!(
                 self.source,

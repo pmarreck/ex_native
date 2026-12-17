@@ -99,6 +99,7 @@ pub(super) struct Flow {
     specialized: BTreeSet<Parameter>,
     forwarded: BTreeMap<Parameter, BTreeSet<Parameter>>,
     arguments: Vec<(Parameter, usize, Position, String)>,
+    dispatch_sites: Vec<(usize, Position, String)>,
     file: usize,
     source: BTreeMap<Argument, Position>,
 }
@@ -174,6 +175,33 @@ impl Flow {
                 } else {
                     return;
                 };
+                // Only the first two elements of a Registry dispatcher select
+                // the callback. Additional arguments may contain equal atoms.
+                if target == "Elixir.Registry"
+                    && function == "dispatch"
+                    && matches!(args.len(), 3 | 4)
+                    && let Some((op, tuple_meta, fields)) = triple(&args[2])
+                    && atom(op) == Some("{}")
+                    && let Some([module, name, _]) = list(fields)
+                {
+                    if let Some(receiver) = param(module) {
+                        self.receivers.insert(receiver);
+                    } else if let Some(value) = atom(module)
+                        && !is_true(meta, "generated")
+                        && let Some(site) = position(tuple_meta)
+                        && let Some(&alias) = self.source.get(&Argument {
+                            site,
+                            name: "{}".into(),
+                            arity: 3,
+                            index: 0,
+                        })
+                    {
+                        self.dispatch_sites.push((self.file, alias, value.into()));
+                    }
+                    if let Some(selector) = param(name) {
+                        self.specialized.insert(selector);
+                    }
+                }
                 let indirect = matches!(
                     (target, function, args.len()),
                     (
@@ -324,6 +352,9 @@ impl Flow {
                     f.module_params.push(index);
                 }
             }
+        }
+        for (file, (line, column), value) in self.dispatch_sites {
+            refs[file].receivers.insert((line, column, value));
         }
         for (callee, file, (line, column), value) in self.arguments {
             if receivers.contains(&callee) {

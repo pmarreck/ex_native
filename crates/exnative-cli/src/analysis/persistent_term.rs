@@ -118,7 +118,7 @@ impl Analyzer<'_> {
                         default.ty
                     }
                 });
-                if ty != layout
+                if ty.canonical_key() != layout.canonical_key()
                     && !self.env_layouts.contains_key(&identity)
                     && !self.env.writes.contains_key(&identity)
                 {

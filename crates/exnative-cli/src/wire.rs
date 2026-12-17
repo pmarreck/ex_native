@@ -47,6 +47,10 @@ pub struct OkPacket {
 /// A Mix project's applications and the environment a release starts with.
 #[derive(Default)]
 pub struct Project {
+    /// Exact write destinations of a native runtime loader. A captured
+    /// loader has no such proof, so keep it distinct from an empty set.
+    #[cfg(feature = "independent")]
+    pub runtime_settings: Option<std::collections::BTreeSet<(String, String)>>,
     pub applications: Vec<String>,
     pub application_specs: Vec<ApplicationSpec>,
     pub application_env: Vec<ApplicationEnv>,

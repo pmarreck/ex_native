@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Build and run each target in isolation from its reference.
+set -euo pipefail
+source "$1"
+mode=$2
+export MIX_ENV=dev HOME=$PWD
+mkdir "$out"
+mkdir -p reports/lib reports/config
+cat > reports/mix.exs <<'EX'
+defmodule Reports.MixProject do
+  use Mix.Project
+  def project, do: [app: :reports, version: "0.1.0"]
+  def application, do: [extra_applications: [:logger]]
+end
+EX
+cat > reports/config/config.exs <<'EX'
+import Config
+config :logger, translators: [{Reports.Handler, :translate}]
+EX
+cat > reports/config/runtime.exs <<'EX'
+import Config
+config :reports, runtime_probe: System.get_env("EXN_REPORT_TEST", "boot")
+EX
+cat > reports/lib/reports.ex <<'EX'
+defmodule Reports.Handler do
+  def translate(:debug, :info, :report, {:notice, 43}), do: :unexpected
+  def translate(:debug, :info, :format, {[?~, ?s], ["one"]}), do: {:ok, "line", [tag: :added]}
+  def translate(:debug, :info, :report, {:logger, [entry: 7]}), do: {:ok, "list"}
+  def translate(:debug, :info, :report, {:notice, 42}), do: {:ok, "matched"}
+  def translate(:debug, :info, :report, {:notice, 41}), do: :skip
+  def translate(:debug, :info, :report, {:notice, 40}), do: :none
+end
+
+defmodule Reports do
+  def main do
+    "boot" = Application.fetch_env!(:reports, :runtime_probe)
+    :ok = :logger.set_primary_config(:level, :debug)
+    policy = %{otp: true, sasl: false, translators: Application.fetch_env!(:logger, :translators)}
+    report(40, policy)
+    report(41, policy)
+    report(42, policy)
+    formatted(policy)
+    keyword_report(policy)
+    try do
+      report(43, policy)
+    rescue
+      error in TryClauseError -> IO.inspect({error.__struct__, error.term})
+    end
+  end
+
+  defp formatted(policy) do
+    event = %{msg: {[?~, ?s], ["one"]}, level: :info, meta: %{line: 9}}
+    %{msg: {:string, text}, meta: %{line: line, tag: tag}} = Logger.Utils.translator(event, policy)
+    IO.inspect({text, line, tag})
+  end
+
+  defp keyword_report(policy) do
+    event = %{msg: {:report, [entry: 7]}, level: :info, meta: %{line: 8}}
+    %{msg: {:report, entries}, meta: %{report_cb: cb}} = Logger.Utils.translator(event, policy)
+    {_, [text]} = cb.(entries)
+    case entries do
+      [{:elixir_translation, ^text}, {:entry, original}] = list when is_list(list) ->
+        ^original = Keyword.get(list, :entry)
+        IO.inspect({text, original})
+      _ -> :erlang.error(:bad_entries)
+    end
+  end
+
+  defp report(value, policy) do
+    event = %{msg: {:report, %{label: :notice, report: value}}, level: :info, meta: %{line: 7}}
+    case Logger.Utils.translator(event, policy) do
+      %{msg: {:report, report}, meta: %{line: line, report_cb: cb}} ->
+        {format, [text]} = cb.(report)
+        IO.inspect({report.label, report.report, line, format == [126, 116, 115], text})
+      status when is_atom(status) -> IO.inspect(status)
+      _ -> :erlang.error(:bad_report)
+    end
+  end
+end
+EX
+
+if [[ $mode == oracle ]]; then
+  (cd reports && mix compile)
+fi
+for target in native actor; do
+  observe reports "$target" Reports.main "reports-$target"
+  printf '%s\n' ':ignore' ':stop' '{:notice, 42, 7, true, "matched"}' '{"line", 9, :added}' '{"list", 7}' '{TryClauseError, :unexpected}' | diff -u - "$out/reports-$target"
+done
+
+if [[ $mode == rust ]]; then
+  for target in native actor; do
+    exn explain-reachability reports "--$target" >"$target.json"
+    jq -e '
+      [.source_aliases[] | select(.config_receiver) | [.atom, .config_path]] ==
+      [["Elixir.Reports.Handler", ["logger", "translators"]]]
+    ' "$target.json"
+  done
+fi
+
+if [[ $mode == rust ]]; then
+  # The same layout does not establish the same callback. A branch that
+  # can replace this setting must still invalidate static selection.
+  cat >>reports/config/runtime.exs <<'EX'
+if System.get_env("EXN_REPORT_TEST") == "change" do
+  config :logger, translators: [{Reports.Handler, :changed}]
+else
+  config :reports, runtime_probe: "boot"
+end
+EX
+  if exn check reports --native >stdout 2>stderr; then
+    echo 'possible startup replacement used the original callback' >&2
+    exit 1
+  fi
+  grep -F 'error[EXN-TYPE-UNRESOLVED]' stderr
+fi

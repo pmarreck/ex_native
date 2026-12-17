@@ -14,6 +14,7 @@
 //! with their own blame/2 and reasons that may be exceptions without a known
 //! module are rejected until supported.
 
+use super::CanonicalTypes;
 use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
 use super::{
     Analyzer, ChardataMode, ExprKind, FunctionId, MatchException, Projection, RescueMessage, Shape,
@@ -128,16 +129,16 @@ impl Analyzer<'_> {
         }
         if module == "Elixir.FunctionClauseError" {
             let positions: Option<Vec<_>> = [
-                ("module", Type::ATOM),
-                ("function", Type::ATOM),
-                ("arity", Type::Integer),
-                ("args", Type::ATOM),
+                ("module", Type::is_atom as fn(Type) -> bool),
+                ("function", Type::is_atom),
+                ("arity", Type::is_integer),
+                ("args", Type::is_atom),
             ]
             .into_iter()
-            .map(|(name, ty)| {
+            .map(|(name, accepts)| {
                 fields
                     .iter()
-                    .position(|(field, actual)| field == name && *actual == ty)
+                    .position(|(field, actual)| field == name && accepts(*actual))
             })
             .collect();
             let fields: [usize; 4] = positions
@@ -550,7 +551,7 @@ impl Analyzer<'_> {
             "TryClauseError",
             "WithClauseError",
         ];
-        let raised = self.caught_layouts(body, |kind| match kind {
+        let raised: CanonicalTypes = self.caught_layouts(body, |kind| match kind {
             ExprKind::RaiseKeyError { exception, .. } if class == "KeyError" => Some(exception.ty),
             ExprKind::RaiseException {
                 module, exception, ..
@@ -604,7 +605,7 @@ impl Analyzer<'_> {
         }
         let native = if class == "UndefinedFunctionError" {
             !self
-                .caught_layouts(body, |kind| match kind {
+                .caught_layouts::<_, BTreeSet<_>>(body, |kind| match kind {
                     ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => {
                         Some(())
                     }
@@ -635,9 +636,9 @@ impl Analyzer<'_> {
     fn unicode_conversion_binding(
         &mut self,
         body: &TypedExpr,
-        raised: BTreeSet<Type>,
+        raised: CanonicalTypes,
     ) -> Result<Option<(Type, RescueMessage)>, Diagnostic> {
-        let native = self.caught_layouts(body, unicode_conversion_mode)?;
+        let native: BTreeSet<_> = self.caught_layouts(body, unicode_conversion_mode)?;
         let includes_raised = !raised.is_empty();
         if native.is_empty() {
             return Ok(includes_raised
@@ -716,17 +717,17 @@ impl Analyzer<'_> {
 /// message would be returned as it is, which this lowering does not handle.
 pub(super) fn undefined_function_fields(fields: &[(String, Type)]) -> Option<[usize; 5]> {
     let positions: Option<Vec<_>> = [
-        ("module", Type::ATOM),
-        ("function", Type::ATOM),
-        ("arity", Type::Integer),
-        ("reason", Type::ATOM),
-        ("message", Type::ATOM),
+        ("module", Type::is_atom as fn(Type) -> bool),
+        ("function", Type::is_atom),
+        ("arity", Type::is_integer),
+        ("reason", Type::is_atom),
+        ("message", Type::is_atom),
     ]
     .into_iter()
-    .map(|(name, ty)| {
+    .map(|(name, accepts)| {
         fields
             .iter()
-            .position(|(field, actual)| field == name && *actual == ty)
+            .position(|(field, actual)| field == name && accepts(*actual))
     })
     .collect();
     positions?.try_into().ok()

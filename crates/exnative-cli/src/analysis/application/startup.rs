@@ -2,6 +2,7 @@ use super::{
     ApplicationCallback, ApplicationMode, ApplicationPlan, ApplicationStateCase, ApplicationTree,
     StartCall, native_runtime_application,
 };
+use crate::analysis::CanonicalTypes;
 use crate::analysis::supervisor::{ChildRestart, ChildShutdown};
 use crate::analysis::{Analyzer, ExprKind, FunctionId, TransferKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
@@ -64,7 +65,7 @@ impl Analyzer<'_> {
         }
 
         let mut applications = Vec::with_capacity(ordered.len());
-        let mut start_errors = BTreeSet::new();
+        let mut start_errors = CanonicalTypes::default();
         let mut callback_arguments = vec![Type::ATOM];
         for (spec, load_before) in ordered {
             let callback = spec
@@ -119,7 +120,7 @@ impl Analyzer<'_> {
             });
         }
 
-        self.observed_exits.extend(start_errors.iter().copied());
+        self.observed_exits.extend(start_errors.iter());
         let pid = self.shapes.actor_pid();
         let reference = self.shapes.actor_reference();
         let exit_message = self.observe_exit_message(pid);
@@ -135,7 +136,7 @@ impl Analyzer<'_> {
         let mfa = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, args]);
         let start_reason = self
             .shapes
-            .union(std::iter::once(Type::ATOM).chain(start_errors.iter().copied()));
+            .union(std::iter::once(Type::ATOM).chain(start_errors.iter()));
         let exited = self.shapes.tuple(vec![Type::ATOM, start_reason]);
         let reason = self.shapes.union([start_reason, exited]);
         let callback_error = self.shapes.tuple(vec![reason, mfa]);
@@ -270,7 +271,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn application_start_exits(&self, start: &TypedExpr, reasons: &mut BTreeSet<Type>) {
+    fn application_start_exits(&self, start: &TypedExpr, reasons: &mut CanonicalTypes) {
         let ExprKind::Call(target, _) = &start.kind else {
             unreachable!()
         };
@@ -314,13 +315,14 @@ impl Analyzer<'_> {
                 Some(Shape::Tuple(fields))
                     if matches!(self.shapes.get(fields[1]), Some(Shape::ActorPid)) =>
                 {
-                    Some(fields.get(2).copied())
+                    Some(fields.get(2).map(|ty| ty.canonical_key()))
                 }
                 _ => None,
             })
             .collect();
         let mut shutdown = Vec::with_capacity(initial_states.len());
         for initial in initial_states {
+            let initial = initial.map(|key| key.ty());
             let state = initial.unwrap_or_else(|| self.shapes.list(None));
             let prepare = if has_prepare {
                 Some(self.application_shutdown_call(&prepare, state, span)?)

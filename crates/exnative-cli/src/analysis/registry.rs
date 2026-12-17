@@ -145,26 +145,29 @@ impl Analyzer<'_> {
         {
             return Ok(dispatcher);
         }
-        let unsupported = || {
-            self.reject(
+        let unsupported = |analyzer: &Self| {
+            analyzer.reject(
                 "EXN-REGISTRY-UNSUPPORTED",
                 "native Registry dispatch needs an arity-one function or a literal module, function, and argument list",
                 &dispatcher.span,
             )
         };
         let ExprKind::Tuple(fields) = dispatcher.kind else {
-            return Err(unsupported());
+            return Err(unsupported(self));
         };
         let Ok([module, function, arguments]) = <[TypedExpr; 3]>::try_from(fields) else {
-            return Err(unsupported());
+            return Err(unsupported(self));
         };
-        let (Some(module), Some(function)) =
-            (self.literal_module(&module), self.literal_module(&function))
-        else {
-            return Err(unsupported());
+        let (Some(module), Some(function)) = (
+            self.literal_module(&module)
+                .or(self.callback_module(&module)?),
+            self.literal_module(&function)
+                .or_else(|| self.callback_function(&function)),
+        ) else {
+            return Err(unsupported(self));
         };
         let ExprKind::List { items, tail: None } = arguments.kind else {
-            return Err(unsupported());
+            return Err(unsupported(self));
         };
         let module = module.strip_prefix("Elixir.").unwrap_or(&module);
         let target = FunctionId::new(module, &function, items.len() + 1);

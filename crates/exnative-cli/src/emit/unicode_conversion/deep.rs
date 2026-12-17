@@ -156,7 +156,7 @@ fn source_leaf(
     references::variants(value, ty, "_leaf", rep.shapes, |leaf, ty| {
         // Integers, binaries, and invalid leaf terms that the layout's scalar
         // carries keep their value; the walker classifies the latter as invalid.
-        if matches!(ty, Type::Binary | Type::Integer) || scalars.contains(&ty) {
+        if matches!(ty, Type::Binary | Type::Integer) || rep.shapes.contains_repr(scalars, ty) {
             let value = rep
                 .shapes
                 .convert(&format!("(*({leaf})).clone()"), ty, scalar);
@@ -209,7 +209,7 @@ fn improper_source(
         |end_value, end_type| {
             if end_type.is_binary() {
                 format!("Some(ChardataTerm::Binary((*({end_value})).clone()))")
-            } else if scalars.contains(&end_type) {
+            } else if rep.shapes.contains_repr(scalars, end_type) {
                 let term =
                     rep.shapes
                         .convert(&format!("(*({end_value})).clone()"), end_type, scalar);
@@ -231,7 +231,7 @@ pub(in crate::emit) fn chardata_input(
     let typed = !layout.terminal.is_binary();
     let terminals = rep.shapes.alternatives(&layout.terminal);
     references::variants(value, input, "_source", rep.shapes, |value, ty| {
-        if typed && !ty.is_binary() && terminals.contains(&ty) {
+        if typed && !ty.is_binary() && rep.shapes.contains_repr(terminals, ty) {
             // The input is itself an invalid term, such as the tail of an
             // improper remainder; the walker raises function_clause for it.
             let term = rep
@@ -378,7 +378,7 @@ fn terminal_projection(layout: &DeepUnicodeLayout, rep: Representation<'_>) -> S
     let ends = rep.shapes.alternatives(&terminal);
     let binary = rep.shapes.convert("value", Type::Binary, terminal);
     let term = references::variants("&value", layout.scalar, "_term", rep.shapes, |value, ty| {
-        if !ty.is_binary() && ends.contains(&ty) {
+        if !ty.is_binary() && rep.shapes.contains_repr(ends, ty) {
             rep.shapes
                 .convert(&format!("(*({value})).clone()"), ty, terminal)
         } else {

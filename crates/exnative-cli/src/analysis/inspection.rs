@@ -298,7 +298,7 @@ impl Analyzer<'_> {
             ExprKind::Case { clauses, .. } => {
                 let mut layouts = clauses.iter().map(|clause| {
                     let body = &clause.body;
-                    (body.ty == value.ty)
+                    (self.shapes.same_repr(body.ty, value.ty))
                         .then(|| self.inspection_document_layout(body, active, padding))
                         .flatten()
                 });
@@ -468,7 +468,7 @@ impl Analyzer<'_> {
                 .count()
                 <= 1
             && entries.iter().all(|(key, value)| {
-                let mut layouts = BTreeSet::new();
+                let mut layouts = BTreeMap::new();
                 let mut custom = |ty| self.custom_inspection(ty).is_some();
                 self.shapes
                     .inspect_layouts(key.ty, &mut layouts, false, &mut custom)
@@ -509,13 +509,13 @@ impl Analyzer<'_> {
             }
         }
 
-        let mut layouts = BTreeSet::new();
+        let mut layouts = BTreeMap::new();
         let mut custom = BTreeMap::new();
         let supported =
             self.shapes
                 .inspect_layouts(value.ty, &mut layouts, sorted_maps, &mut |ty| {
                     if let Some(implementation) = self.custom_inspection(ty) {
-                        custom.insert(ty, implementation);
+                        custom.insert(ty.canonical_key(), implementation);
                         true
                     } else {
                         false
@@ -530,7 +530,8 @@ impl Analyzer<'_> {
         }
         let calls = custom
             .into_iter()
-            .map(|(ty, implementation)| {
+            .map(|(key, implementation)| {
+                let ty = key.ty();
                 self.nested_custom_document(
                     ty,
                     implementation,
@@ -545,10 +546,11 @@ impl Analyzer<'_> {
             self.next_inspection_site += 1;
             InspectionDispatch { site, calls }
         });
-        if layouts.iter().any(|ty| ty.is_float()) {
+        if layouts.values().any(|ty| ty.is_float()) {
             self.record_capability("float-formatting", name);
         }
-        if options.modes.radix != InspectRadix::Decimal && layouts.iter().any(|ty| ty.is_integer())
+        if options.modes.radix != InspectRadix::Decimal
+            && layouts.values().any(|ty| ty.is_integer())
         {
             self.record_capability("integer-formatting", name);
             self.record_capability("inspect-integer-radix", name);
@@ -558,8 +560,8 @@ impl Analyzer<'_> {
             && options.printable_limit == default.printable_limit
             && options.modes == default.modes
             && options.colors.is_empty();
-        let scalar_width_irrelevant = !layouts.iter().any(|ty| ty.is_binary())
-            && !layouts.iter().any(|ty| ty.is_bitstring_type());
+        let scalar_width_irrelevant = !layouts.values().any(|ty| ty.is_binary())
+            && !layouts.values().any(|ty| ty.is_bitstring_type());
         let inspected = if default_display
             && self.shapes.is_scalar(value.ty)
             && (width.is_none() || scalar_width_irrelevant)
@@ -675,7 +677,7 @@ impl Analyzer<'_> {
                 && !matches!(
                     self.shapes.get(enclosing),
                     Some(Shape::Tuple(fields)) if fields.iter().all(|field| {
-                        *field == input || matches!(field, Type::Atom(_) | Type::Integer | Type::Float)
+                        self.shapes.same_repr(*field, input) || matches!(field, Type::Atom(_) | Type::Integer | Type::Float)
                     })
                 )
             {

@@ -23,12 +23,17 @@ pub(super) fn emit<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    if let Some((subject, clause, binding)) = super::moves::simple_assignment(expr) {
+    if let Some((subject, clause, binding)) =
+        super::moves::simple_assignment(representation.shapes, expr)
+    {
         let name = representation.rust_type(subject.ty);
         write!(rust, "{{ let v{binding}: {name} = ").unwrap();
         expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
-        let _moved = super::moves::ClauseScope::enter(super::moves::single_use_bindings(clause));
+        let _moved = super::moves::ClauseScope::enter(super::moves::single_use_bindings(
+            representation.shapes,
+            clause,
+        ));
         expression(&clause.body, indices, rust, line, mappings, representation);
         rust.push_str(" }");
         return;
@@ -133,8 +138,12 @@ fn emit_case<'a>(
         if movable {
             super::moves::set_subjects(super::moves::movable_subjects(clause, subjects, failure));
         }
-        let _moved = movable
-            .then(|| super::moves::ClauseScope::enter(super::moves::single_use_bindings(clause)));
+        let _moved = movable.then(|| {
+            super::moves::ClauseScope::enter(super::moves::single_use_bindings(
+                representation.shapes,
+                clause,
+            ))
+        });
         emit_bindings(
             clause.bindings.iter().filter(|(version, _)| {
                 cursor
@@ -269,15 +278,15 @@ fn emit_case<'a>(
             });
             if let Some(ty) = arguments
                 && representation.actor_failures.is_some_and(|failures| {
-                    failures
-                        .function_clause
-                        .as_ref()
-                        .is_some_and(|layout| layout.arguments.contains(ty))
+                    failures.function_clause.as_ref().is_some_and(|layout| {
+                        layout
+                            .arguments
+                            .contains_key(&representation.shapes.repr(*ty))
+                    })
                 })
             {
                 let member = representation
-                    .match_exception_terms
-                    .binary_search(ty)
+                    .exception_member(ty)
                     .expect("actor function arguments retained");
                 let mut items = Vec::with_capacity(subjects.len());
                 if let Some(element) = representation.shapes.list_element(*ty).flatten() {
@@ -332,10 +341,7 @@ fn emit_case<'a>(
             let exception = failure
                 .exception()
                 .expect("non-exception alternatives handled");
-            if let Ok(member) = representation
-                .match_exception_terms
-                .binary_search(&subjects[0].ty)
-            {
+            if let Ok(member) = representation.exception_member(&subjects[0].ty) {
                 let class = exception.class();
                 let description = exception.description();
                 format!(
@@ -1049,7 +1055,7 @@ pub(super) fn field_lookup(
         } => {
             let lookup = map_lookup(subject, "&_key", key, *domain, representation);
             let shapes = representation.shapes;
-            if storage != field {
+            if !shapes.same_repr(*storage, *field) {
                 let (Type::Shape(id), Some(Shape::Union(members))) =
                     (*storage, shapes.get(*storage))
                 else {
@@ -1058,7 +1064,7 @@ pub(super) fn field_lookup(
                 let allowed = shapes.alternatives(field);
                 let mut branches = format!("({lookup}).and_then(|value| match value {{ ");
                 for (index, &member) in members.iter().enumerate() {
-                    if allowed.contains(&member) {
+                    if shapes.contains_repr(allowed, member) {
                         let field = if needs_clone(member, representation) {
                             "value.clone()"
                         } else {

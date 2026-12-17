@@ -257,7 +257,10 @@ pub(super) fn started_tree(
     states: &[ApplicationStateCase],
     representation: Representation<'_>,
 ) -> String {
-    let prepare = match states.iter().position(|case| case.initial == state) {
+    let prepare = match states.iter().position(|case| {
+        case.initial.map(|ty| representation.shapes.repr(ty))
+            == state.map(|ty| representation.shapes.repr(ty))
+    }) {
         Some(index) => {
             let input = match state {
                 Some(ty) if super::needs_clone(ty, representation) => format!("{value}.2.clone()"),

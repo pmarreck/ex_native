@@ -267,6 +267,8 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 diagnostic.source_excerpt(source, json).print(json);
             }
             let project = wire::Project {
+                #[cfg(feature = "independent")]
+                runtime_settings: None,
                 applications,
                 application_specs,
                 application_env,

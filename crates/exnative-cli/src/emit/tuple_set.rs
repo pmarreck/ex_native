@@ -38,7 +38,10 @@ pub(super) fn dynamic(call: &DynamicTupleSet, result: Type, rep: Representation<
             let Some(Shape::Tuple(input)) = rep.shapes.get(ty) else {
                 return "return Err(tuple_write_error(_position, false))".into();
             };
-            let Some(&(_, output_type)) = call.layouts.iter().find(|(input, _)| *input == ty)
+            let Some(&(_, output_type)) = call
+                .layouts
+                .iter()
+                .find(|(input, _)| rep.shapes.same_repr(*input, ty))
             else {
                 return "return Err(tuple_write_error(_position, true))".into();
             };

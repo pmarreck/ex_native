@@ -1,4 +1,5 @@
-use super::{Analyzer, ExprKind, ServerCallback, Shape, Type};
+use super::{Analyzer, ExprKind, ServerCallback, Shape};
+use crate::analysis::CanonicalTypes;
 use crate::analysis::TransferKind;
 use std::collections::BTreeSet;
 
@@ -6,7 +7,7 @@ impl Analyzer<'_> {
     pub(super) fn server_call_reasons(
         &self,
         callback: &ServerCallback,
-        reasons: &mut BTreeSet<Type>,
+        reasons: &mut CanonicalTypes,
     ) {
         let result = callback.invocation.ty;
         for &member in self.shapes.alternatives(&result) {

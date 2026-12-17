@@ -11,9 +11,9 @@ pub use stop::ServerStop;
 pub use service::{Request, RequestKind, ServerAnalysis, ServerCallback, ServerRequest};
 
 use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
+use crate::analysis::CanonicalTypes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
-use std::collections::BTreeSet;
 
 pub struct GenServerStartPlan {
     pub argument: TypedExpr,
@@ -25,7 +25,7 @@ pub struct GenServerStartPlan {
     pub terminate: Option<TypedExpr>,
     pub actions: Option<ServerActions>,
     pub exit_message: Option<Type>,
-    pub exits: BTreeSet<Type>,
+    pub exits: CanonicalTypes,
     pub bad_return: Type,
     pub already_started: Type,
     pub success: Type,
@@ -89,14 +89,19 @@ impl Analyzer<'_> {
             self.seed_server_state(&init_id, state);
             state
         });
-        let mut exits = BTreeSet::new();
+        let mut exits = CanonicalTypes::default();
         let mut callbacks = Vec::new();
         let mut stops = Vec::new();
         if let Some(state) = state {
             self.servers.initializers.insert(init_id.clone(), state);
             for request in self.servers.previous.clone() {
                 if request.kind == RequestKind::Stop {
-                    exits.extend(self.shapes.alternatives(&request.payload));
+                    exits.extend(
+                        self.shapes
+                            .alternatives(&request.payload.ty())
+                            .iter()
+                            .copied(),
+                    );
                     stops.push(self.server_stop_callback(request));
                 } else {
                     callbacks.extend(self.server_callback(&init_id, state, request, span)?);
@@ -107,7 +112,7 @@ impl Analyzer<'_> {
         let actions = state
             .map(|state| self.server_actions(&init_id, state, init_type, span))
             .transpose()?;
-        let mut init_exits = BTreeSet::new();
+        let mut init_exits = CanonicalTypes::default();
         for &alternative in self.shapes.alternatives(&init_type) {
             if let Some(Shape::Tuple(fields)) = self.shapes.get(alternative)
                 && let [Type::Atom(_), reason] = fields.as_slice()
@@ -143,8 +148,8 @@ impl Analyzer<'_> {
         }
         let bad_return = self.shapes.tuple(vec![Type::ATOM, init_type]);
         init_exits.insert(bad_return);
-        exits.extend(init_exits.iter().copied());
-        self.observed_exits.extend(exits.iter().copied());
+        exits.extend(init_exits.iter());
+        self.observed_exits.extend(exits.iter());
 
         let terminate = state
             .map(|state| self.server_termination(&init_id, state, span))

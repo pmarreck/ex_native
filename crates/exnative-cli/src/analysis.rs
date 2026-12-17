@@ -2,7 +2,9 @@ mod actor_timer;
 mod app_env;
 mod application;
 pub mod atom_words;
+mod reraise;
 mod source_stack;
+pub use reraise::RaiseOrigin;
 mod spawn;
 pub use actor_timer::{TimerCall, TimerOperation};
 pub use filename::{Filename, FilenameComponent, PathChardata};
@@ -98,13 +100,15 @@ use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
 use crate::inspect_modes::{InspectColor, InspectModes};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
-use crate::shapes::{Shape, Shapes};
+mod canonical;
+use crate::shapes::{Repr, Shape, Shapes, TypeKey};
 use crate::type_predicate::TypePredicate;
 use crate::unicode_normalization;
 use crate::wire::{
     Clause, DirectFloatFrame, Expr, Function, Implementation, Node, Pattern, PatternNode, Project,
     RegexOption, StructInspection,
 };
+use canonical::{CanonicalTypes, Messages};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -167,7 +171,9 @@ impl AtomSet {
     pub const ANY: Self = Self(0);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+// Deliberately no Eq or Ord. Choose storage, canonical identity, or a
+// semantic operation such as overlap at each use.
+#[derive(Clone, Copy, Debug)]
 pub enum Type {
     Binary,
     Bitstring,
@@ -581,6 +587,7 @@ pub enum Adapter {
     BooleanNot,
     ErlangError,
     ErlangErrorArgs,
+    ErlangReraise,
     ArgumentException,
     UnicodeConversionException,
     FunctionInfo {
@@ -1567,6 +1574,7 @@ impl Adapter {
             ("erlang", "not", 1) => Some(Self::BooleanNot),
             ("erlang", "error", 1) => Some(Self::ErlangError),
             ("erlang", "error", 2) => Some(Self::ErlangErrorArgs),
+            ("erlang", "raise", 3) => Some(Self::ErlangReraise),
             ("ArgumentError", "exception", 1) => Some(Self::ArgumentException),
             ("UnicodeConversionError", "exception", 1) => Some(Self::UnicodeConversionException),
             ("erlang", "fun_info", 2) => Some(Self::FunctionInfo { elixir: false }),
@@ -2219,6 +2227,7 @@ impl Adapter {
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
             Self::ErlangErrorArgs => "erlang.error/2",
+            Self::ErlangReraise => "erlang.raise/3",
             Self::ArgumentException => "ArgumentError.exception/1",
             Self::UnicodeConversionException => "UnicodeConversionError.exception/1",
             Self::FunctionInfo { elixir: false } => "erlang.fun_info/2",
@@ -2800,7 +2809,7 @@ impl Adapter {
             Self::Compare(_) | Self::MapKeyOrder => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
-            Self::ErlangErrorArgs => "raise",
+            Self::ErlangErrorArgs | Self::ErlangReraise => "raise",
             Self::ArgumentException | Self::UnicodeConversionException => "typed-struct",
             Self::FunctionInfo { .. } | Self::FunctionMfa | Self::FunctionExported => {
                 "function-introspection"
@@ -3142,16 +3151,16 @@ pub struct ActorFailures {
     pub file: Type,
     pub error_info: Type,
     pub raised: BTreeMap<RaiseKind, FailureLayout>,
-    pub thrown: BTreeMap<Type, FailureLayout>,
-    pub exceptions: BTreeMap<Type, FailureLayout>,
-    pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
-    pub bad_boolean: BTreeMap<Type, FailureLayout>,
+    pub thrown: BTreeMap<Repr, FailureLayout>,
+    pub exceptions: BTreeMap<Repr, FailureLayout>,
+    pub matched: BTreeMap<(MatchException, Repr), (Type, FailureLayout)>,
+    pub bad_boolean: BTreeMap<Repr, (Type, FailureLayout)>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
     pub raised_arithmetic: Option<Type>,
     pub badarg: Option<Type>,
     pub erlang_atom: Option<Type>,
-    pub builtin_arguments: BTreeSet<Type>,
-    pub source_arguments: BTreeSet<Type>,
+    pub builtin_arguments: BTreeMap<Repr, Type>,
+    pub source_arguments: BTreeMap<Repr, Type>,
     pub cond_clause: Option<Type>,
     pub timeout_value: Option<Type>,
     pub function_clause: Option<FunctionClauseFailureLayout>,
@@ -3163,7 +3172,7 @@ pub struct ArithmeticFailureLayout {
 }
 
 pub struct FunctionClauseFailureLayout {
-    pub arguments: BTreeSet<Type>,
+    pub arguments: BTreeMap<Repr, Type>,
     pub reason: Type,
 }
 
@@ -3184,14 +3193,14 @@ impl Program {
     }
 
     pub fn match_exception_terms(&self) -> Vec<Type> {
-        let mut terms = BTreeSet::new();
+        let mut terms = Vec::new();
         if let Some(failures) = &self.actor_failures {
-            terms.extend(failures.matched.keys().map(|(_, ty)| *ty));
-            terms.extend(failures.bad_boolean.keys().copied());
-            terms.extend(&failures.builtin_arguments);
-            terms.extend(&failures.source_arguments);
+            terms.extend(failures.matched.values().map(|(ty, _)| *ty));
+            terms.extend(failures.bad_boolean.values().map(|(ty, _)| *ty));
+            terms.extend(failures.builtin_arguments.values().copied());
+            terms.extend(failures.source_arguments.values().copied());
             if let Some(layout) = &failures.function_clause {
-                terms.extend(&layout.arguments);
+                terms.extend(layout.arguments.values().copied());
             }
         }
         for function in self.functions.values() {
@@ -3204,7 +3213,7 @@ impl Program {
                             .contains_key(exception.binding_capability()))
                         && can_retain_exception_term(&self.shapes, self.target, ty)
                     {
-                        terms.insert(ty);
+                        terms.push(ty);
                     }
                 }
                 if (self.reachability.capabilities.contains_key("catch-error")
@@ -3215,17 +3224,19 @@ impl Program {
                     && let Some(ty) = bad_boolean_term(&expr.kind)
                     && can_retain_exception_term(&self.shapes, self.target, ty)
                 {
-                    terms.insert(ty);
+                    terms.push(ty);
                 }
                 if self.reachability.capabilities.contains_key("catch-error")
                     && let Some(ty) = erlang_error_term(&expr.kind)
                     && can_retain_exception_term(&self.shapes, self.target, ty)
                 {
-                    terms.insert(ty);
+                    terms.push(ty);
                 }
             });
         }
-        terms.into_iter().collect()
+        terms.sort_by_key(|&ty| self.shapes.repr(ty));
+        terms.dedup_by_key(|ty| self.shapes.repr(*ty));
+        terms
     }
 
     pub fn uses_bigint(&self) -> bool {
@@ -4450,19 +4461,32 @@ pub enum CatchReason {
 
 pub struct CatchErrorLayout {
     pub reason: Type,
-    pub variants: BTreeMap<RawErrorKind, Type>,
+    pub variants: Vec<(RawErrorKind, Type)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RawErrorKind {
+pub enum RawErrorKind<T = Type> {
     Raised(RaiseKind),
     UnicodeConversion(ChardataMode),
     /// An exception struct passed to erlang:error/1, caught as the struct.
-    RaisedStruct(Type),
-    Match(MatchException, Type),
-    BadBoolean(Type),
+    RaisedStruct(T),
+    Match(MatchException, T),
+    BadBoolean(T),
     /// An erlang:error/1 reason, caught as the term itself.
-    Term(Type),
+    Term(T),
+}
+
+impl<T> RawErrorKind<T> {
+    fn map<U>(self, convert: impl FnOnce(T) -> U) -> RawErrorKind<U> {
+        match self {
+            Self::Raised(kind) => RawErrorKind::Raised(kind),
+            Self::UnicodeConversion(mode) => RawErrorKind::UnicodeConversion(mode),
+            Self::RaisedStruct(term) => RawErrorKind::RaisedStruct(convert(term)),
+            Self::Match(exception, term) => RawErrorKind::Match(exception, convert(term)),
+            Self::BadBoolean(term) => RawErrorKind::BadBoolean(convert(term)),
+            Self::Term(term) => RawErrorKind::Term(convert(term)),
+        }
+    }
 }
 
 /// The System environment variable lookups with native adapters. They are
@@ -4834,7 +4858,7 @@ pub enum ExprKind {
         stop_before: Option<String>,
     },
     Raise(RaiseKind, Box<TypedExpr>, Option<FunctionId>),
-    Transfer(TransferKind, Box<TypedExpr>, Option<FunctionId>),
+    Transfer(TransferKind, Box<TypedExpr>, Option<RaiseOrigin>),
     Binary(Vec<u8>),
     RegexProgram {
         source: Vec<u8>,
@@ -5131,7 +5155,7 @@ pub enum ExprKind {
     /// erlang:error/1 with a reason the native runtime can report.
     ErlangRaise {
         reason: Box<TypedExpr>,
-        origin: Option<FunctionId>,
+        origin: Option<RaiseOrigin>,
     },
     ErlangAtomRaise {
         reason: Box<TypedExpr>,
@@ -5686,7 +5710,7 @@ pub fn analyze(
         })
         .map(|(id, _)| id.to_string())
         .collect();
-    let mut reasons = BTreeSet::new();
+    let mut reasons = CanonicalTypes::default();
     for function in analyzer.lowered.values() {
         function.body.walk(&mut |expr| {
             if let ExprKind::Transfer(_, reason, _) = &expr.kind {
@@ -5954,10 +5978,10 @@ fn lower_functions<'a>(
     let mut mailbox_exit = None;
     let mut ets_row = None;
     let mut actor_exit = Type::ATOM;
-    let mut actor_exit_additions = BTreeSet::new();
+    let mut actor_exit_additions = CanonicalTypes::default();
     let mut server_requests = BTreeSet::<gen_server::Request>::new();
     let mut server_states = BTreeMap::new();
-    let mut server_replies = BTreeSet::new();
+    let mut server_replies = CanonicalTypes::default();
     let mut server_continuations = BTreeMap::new();
     // Some functions grow a fresh structural layout on every recursive call.
     // Bound refinement before those layouts reach native code generation.
@@ -5988,6 +6012,7 @@ fn lower_functions<'a>(
             actor_message,
             caught_stack_layout,
             caught_stack_depth: None,
+            caught_bindings: reraise::CaughtBindings::default(),
             stacktrace_requested: false,
             ets_row,
             actor_exit,
@@ -5999,8 +6024,8 @@ fn lower_functions<'a>(
                 prior_continuations: server_continuations.clone(),
                 ..Default::default()
             },
-            observed_messages: BTreeSet::new(),
-            observed_exits: BTreeSet::new(),
+            observed_messages: Messages::default(),
+            observed_exits: CanonicalTypes::default(),
             atom_inspections: BTreeMap::new(),
             ansi_inspections: BTreeMap::new(),
             reachability: Reachability {
@@ -6028,16 +6053,22 @@ fn lower_functions<'a>(
         // All observations come from the same lowered program. Advance the
         // approximations together before rebuilding their consumers.
         let mut unstable = None;
+        if analyzer.shapes.finish_message_fields() {
+            unstable = Some("recursive mailbox fields did not stabilize");
+        }
         let server_changed = analyzer.servers.observed != server_requests
-            || analyzer.servers.observed_states != server_states
+            || !canonical::stable(&server_states, &analyzer.servers.observed_states)
             || analyzer.servers.observed_replies != server_replies
-            || analyzer.servers.observed_continuations != server_continuations;
+            || !canonical::stable(
+                &server_continuations,
+                &analyzer.servers.observed_continuations,
+            );
         if server_changed {
             unstable = Some("GenServer request layouts did not stabilize");
         }
         // Refine the layouts and possible absence of mutated environment cells.
         let refined_env = analyzer.refined_environment();
-        if refined_env != analyzer.env_layouts
+        if !canonical::stable(&analyzer.env_layouts, &refined_env)
             || analyzer.env.deletions != env_deletions
             || analyzer.env.lifecycle != env_lifecycle
             || analyzer.env.controller != env_controller
@@ -6049,7 +6080,7 @@ fn lower_functions<'a>(
             env_controller = analyzer.env.controller;
         }
         if analyzer.reachability.capabilities.contains_key("ets") {
-            let mut rows = BTreeSet::new();
+            let mut rows = CanonicalTypes::default();
             for function in analyzer.lowered.values() {
                 function.body.walk(&mut |expr| {
                     if let ExprKind::Ets(call) = &expr.kind {
@@ -6058,14 +6089,14 @@ fn lower_functions<'a>(
                 });
             }
             let refined = (!rows.is_empty()).then(|| analyzer.shapes.union(rows));
-            if refined != ets_row {
+            if refined.map(Type::canonical_key) != ets_row.map(Type::canonical_key) {
                 unstable.get_or_insert("ETS object layout did not stabilize");
                 ets_row = refined;
             }
         }
         if target == Target::Actor || analyzer.stacktrace_requested {
-            let mut messages = BTreeSet::new();
-            let mut reasons = BTreeSet::from([Type::ATOM]);
+            let mut messages = Messages::default();
+            let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
             for function in analyzer.lowered.values() {
                 function.body.walk(&mut |expr| match &expr.kind {
                     ExprKind::ActorSend { value, .. } => {
@@ -6102,11 +6133,11 @@ fn lower_functions<'a>(
                     }
                     ExprKind::SupervisorStart(plan) => {
                         messages.extend([(plan.exit_message, None), (plan.down_message, None)]);
-                        reasons.extend(plan.start_errors.iter().copied());
+                        reasons.extend(plan.start_errors.iter());
                     }
                     ExprKind::ApplicationStart(plan) => {
                         messages.extend([(plan.exit_message, None), (plan.down_message, None)]);
-                        reasons.extend(plan.start_errors.iter().copied());
+                        reasons.extend(plan.start_errors.iter());
                     }
                     ExprKind::GenServerReply(reply) => {
                         messages.insert((reply.message, None));
@@ -6124,7 +6155,7 @@ fn lower_functions<'a>(
                     }
                     ExprKind::GenServerStart(plan) => {
                         messages.extend(plan.exit_message.map(|message| (message, None)));
-                        reasons.extend(plan.exits.iter().copied());
+                        reasons.extend(plan.exits.iter());
                     }
                     ExprKind::Transfer(TransferKind::Exit, reason, _) => {
                         reasons.insert(reason.ty);
@@ -6143,8 +6174,8 @@ fn lower_functions<'a>(
                         .values()
                         .chain(failures.thrown.values())
                         .chain(failures.exceptions.values())
-                        .chain(failures.matched.values())
-                        .chain(failures.bad_boolean.values())
+                        .chain(failures.matched.values().map(|(_, layout)| layout))
+                        .chain(failures.bad_boolean.values().map(|(_, layout)| layout))
                         .map(|layout| layout.reason),
                 );
                 if let Some(arithmetic) = &failures.arithmetic {
@@ -6160,16 +6191,11 @@ fn lower_functions<'a>(
                 }
                 analyzer.actor_failures = Some(failures);
             }
-            let refined = (!messages.is_empty()).then(|| {
-                analyzer.shapes.union_with_tags(
-                    messages
-                        .iter()
-                        .map(|(layout, tag)| (*layout, tag.as_deref())),
-                )
-            });
+            let refined =
+                (!messages.is_empty()).then(|| analyzer.shapes.union_with_tags(messages.tagged()));
             let bound_exit = analyzer.shapes.recursive_actor_exit_body(actor_exit);
             if bound_exit.is_some() {
-                reasons.remove(&actor_exit);
+                reasons.remove(actor_exit);
             }
             let refined_exit = analyzer.shapes.union(reasons);
             let previous_exit = bound_exit.unwrap_or(actor_exit);
@@ -6182,8 +6208,8 @@ fn lower_functions<'a>(
             // A union inside an exit payload can flatten the entire previous
             // exit layout into its members. Carry the other members in the
             // recursive layout so the next join can keep its recursive name.
-            let mut joined = BTreeSet::new();
-            if refined_exit != previous_exit {
+            let mut joined = CanonicalTypes::default();
+            if refined_exit.canonical_key() != previous_exit.canonical_key() {
                 for earlier in std::iter::once(previous_exit).chain(mailbox_exit) {
                     joined.extend(
                         analyzer
@@ -6197,27 +6223,28 @@ fn lower_functions<'a>(
             // Receives read the prior mailbox, whose exit layout can lag the
             // current approximation by one pass.
             let introduces_exit_cycle = bound_exit.is_none()
-                && refined_exit != actor_exit
+                && refined_exit.canonical_key() != actor_exit.canonical_key()
                 && (joins_exit_cycle
                     || std::iter::once(actor_exit)
                         .chain(mailbox_exit)
                         .any(|layout| {
                             !layout.is_atom()
-                                && layout != refined_exit
+                                && layout.canonical_key() != refined_exit.canonical_key()
                                 && analyzer.shapes.layout_contains(refined_exit, layout)
                         }));
             let refined_exit = if actor_exit_additions.is_empty() {
                 refined_exit
             } else {
-                analyzer.shapes.union(
-                    std::iter::once(refined_exit).chain(actor_exit_additions.iter().copied()),
-                )
+                analyzer
+                    .shapes
+                    .union(std::iter::once(refined_exit).chain(actor_exit_additions.iter()))
             };
             let bound_stack = caught_stack_layout
                 .and_then(|slot| analyzer.shapes.recursive_source_stack_body(slot));
-            if refined != actor_message
-                || refined_exit != previous_exit
-                || refined_stack != bound_stack.or(caught_stack_layout)
+            if refined.map(Type::canonical_key) != actor_message.map(Type::canonical_key)
+                || refined_exit.canonical_key() != previous_exit.canonical_key()
+                || refined_stack.map(Type::canonical_key)
+                    != bound_stack.or(caught_stack_layout).map(Type::canonical_key)
             {
                 caught_stack_layout = match (caught_stack_layout, refined_stack) {
                     (Some(slot), Some(body)) if bound_stack.is_some() => {
@@ -6225,7 +6252,8 @@ fn lower_functions<'a>(
                         Some(slot)
                     }
                     (Some(previous), Some(body))
-                        if previous != body && analyzer.shapes.layout_contains(body, previous) =>
+                        if previous.canonical_key() != body.canonical_key()
+                            && analyzer.shapes.layout_contains(body, previous) =>
                     {
                         Some(analyzer.shapes.reserve_recursive_source_stack(body))
                     }
@@ -6274,7 +6302,7 @@ fn lower_functions<'a>(
         for function in analyzer.lowered.values() {
             function.body.walk(&mut |expr| {
                 if let ExprKind::Call(target, _) = &expr.kind
-                    && expr.ty != analyzer.lowered[target].body.ty
+                    && expr.ty.canonical_key() != analyzer.lowered[target].body.ty.canonical_key()
                 {
                     mismatches
                         .entry(target.clone())
@@ -6360,7 +6388,7 @@ struct Callable {
 
 /// An instance's argument layouts and the literal modules it was called with
 /// at receiver positions (`Function::module_params`).
-type InstanceKey = (Vec<Type>, Vec<(usize, String)>, app_env::ReadParameters);
+type InstanceKey = (Vec<TypeKey>, Vec<(usize, String)>, app_env::ReadParameters);
 
 type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<InstanceKey, Type>>;
 
@@ -6388,13 +6416,14 @@ struct Analyzer<'a> {
     actor_message: Option<Type>,
     caught_stack_layout: Option<Type>,
     caught_stack_depth: Option<usize>,
+    caught_bindings: reraise::CaughtBindings,
     stacktrace_requested: bool,
     ets_row: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<ActorFailures>,
     servers: gen_server::ServerAnalysis,
-    observed_messages: BTreeSet<(Type, Option<String>)>,
-    observed_exits: BTreeSet<Type>,
+    observed_messages: Messages,
+    observed_exits: CanonicalTypes,
     atom_inspections: BTreeMap<String, String>,
     ansi_inspections: BTreeMap<String, String>,
 }
@@ -6565,7 +6594,7 @@ impl Analyzer<'_> {
         // A recursive call that extends an improper-list argument would make a
         // new instance at every depth. Widen the argument to the improper list
         // of its items, as returns are widened; the call converts its value.
-        let active: Vec<Vec<Type>> = self
+        let active: Vec<Vec<TypeKey>> = self
             .instances
             .get(id)
             .map(|instances| {
@@ -6585,7 +6614,7 @@ impl Analyzer<'_> {
                 rest = *tail;
                 if active
                     .iter()
-                    .any(|layouts| layouts.get(position) == Some(&rest))
+                    .any(|layouts| layouts.get(position) == Some(&rest.canonical_key()))
                 {
                     extends = true;
                     break;
@@ -6612,7 +6641,11 @@ impl Analyzer<'_> {
             .filter_map(|index| Some((index, self.literal_module(inputs.get(index)?)?)))
             .collect();
         let read_parameters = self.read_parameters(function, inputs);
-        let key = (args.clone(), literals.clone(), read_parameters.clone());
+        let key = (
+            args.iter().map(|ty| ty.canonical_key()).collect(),
+            literals.clone(),
+            read_parameters.clone(),
+        );
         let instance = self.instance_id(id, &key);
         if let Some(lowered) = self.lowered.get(&instance) {
             return Ok((instance, lowered.body.ty));
@@ -6859,13 +6892,13 @@ impl Analyzer<'_> {
             .get(id)
             .and_then(|layouts| layouts.get(&key))
             && let Some(Shape::RecursiveList(leaf)) = self.shapes.get(ty)
-            && body.ty != ty
+            && body.ty.canonical_key() != ty.canonical_key()
         {
             let allowed = self.shapes.alternatives(leaf);
             if !self.shapes.is_flattenable_list(body.ty)
                 || !flattened_elements(&self.shapes, body.ty)
                     .iter()
-                    .all(|ty| allowed.contains(ty))
+                    .all(|ty| self.shapes.contains_repr(allowed, ty))
             {
                 return Err(self.reject(
                     "EXN-TYPE-UNRESOLVED",
@@ -7166,7 +7199,7 @@ impl Analyzer<'_> {
                     .zip(expected)
                     .enumerate()
                     .all(|(index, (actual, expected))| {
-                        index == recursive.field || actual == expected
+                        index == recursive.field || self.shapes.same_repr(*actual, *expected)
                     })
                     .then_some(actual[recursive.field])
             }
@@ -7898,13 +7931,8 @@ impl Analyzer<'_> {
             None
         };
         let message_layout = self.actor_message.or_else(|| {
-            (!self.observed_messages.is_empty()).then(|| {
-                self.shapes.union_with_tags(
-                    self.observed_messages
-                        .iter()
-                        .map(|(layout, tag)| (*layout, tag.as_deref())),
-                )
-            })
+            (!self.observed_messages.is_empty())
+                .then(|| self.shapes.union_with_tags(self.observed_messages.tagged()))
         });
         if clauses.is_empty() || message_layout.is_none() {
             let literal = |id: &str, atom: &str| {
@@ -8464,7 +8492,7 @@ impl Analyzer<'_> {
     }
 
     fn infer_bound_rescue_classes(&self, body: &TypedExpr) -> Result<Vec<String>, Diagnostic> {
-        let effects = self.caught_layouts(body, |kind| match kind {
+        let effects: BTreeSet<_> = self.caught_layouts(body, |kind| match kind {
             ExprKind::RaiseKeyError { .. } => Some(Ok("KeyError".to_owned())),
             ExprKind::RaiseException { module, .. } => Some(Ok(module.clone())),
             ExprKind::Raise(RaiseKind::Runtime, ..) => Some(Ok("RuntimeError".to_owned())),
@@ -8526,7 +8554,7 @@ impl Analyzer<'_> {
         body: &TypedExpr,
         payload_type: impl Fn(&ExprKind) -> Option<Type>,
     ) -> Result<Option<Type>, Diagnostic> {
-        let reasons = self.caught_layouts(body, payload_type)?;
+        let reasons: CanonicalTypes = self.caught_layouts(body, payload_type)?;
         Ok((!reasons.is_empty()).then(|| self.shapes.union(reasons)))
     }
 
@@ -8540,7 +8568,7 @@ impl Analyzer<'_> {
                 .find(|(exception, _)| *exception == MatchException::Key)
                 .map(|(_, ty)| ty)
         })?;
-        let missing_pairs = self.caught_layouts(body, |kind| {
+        let missing_pairs: CanonicalTypes = self.caught_layouts(body, |kind| {
             match_exception_terms(kind)
                 .filter(|(exception, _)| exception.has_map_context())
                 .map(|(_, ty)| ty)
@@ -8550,7 +8578,7 @@ impl Analyzer<'_> {
         }
         if update_keys
             .into_iter()
-            .chain(missing_pairs.iter().copied())
+            .chain(missing_pairs.iter())
             .any(|ty| !can_retain_exception_term(&self.shapes, self.target, ty))
         {
             return Err(self.reject(
@@ -8561,7 +8589,7 @@ impl Analyzer<'_> {
         }
         let mut keys: Vec<_> = update_keys.into_iter().collect();
         let mut terms: Vec<_> = update_keys.map(|_| Type::ATOM).into_iter().collect();
-        for &pair in &missing_pairs {
+        for pair in missing_pairs.iter() {
             let Some(Shape::Tuple(fields)) = self.shapes.get(pair) else {
                 unreachable!("the lookup retains the key and original map");
             };
@@ -8588,14 +8616,14 @@ impl Analyzer<'_> {
         )))
     }
 
-    fn caught_layouts<T: Ord, P: IntoIterator<Item = T>>(
+    fn caught_layouts<P: IntoIterator, C: Default + Extend<P::Item>>(
         &self,
         body: &TypedExpr,
         payload: impl Fn(&ExprKind) -> P,
-    ) -> Result<BTreeSet<T>, Diagnostic> {
+    ) -> Result<C, Diagnostic> {
         let mut pending = vec![body];
         let mut visited = BTreeSet::new();
-        let mut reasons = BTreeSet::new();
+        let mut reasons = C::default();
         while let Some(body) = pending.pop() {
             let mut unresolved = None;
             body.walk(&mut |expr| {
@@ -8622,7 +8650,7 @@ impl Analyzer<'_> {
     }
 
     fn catch_error_layout(&mut self, body: &TypedExpr) -> Result<CatchErrorLayout, Diagnostic> {
-        let sources = self.caught_layouts(body, |kind| {
+        let sources: BTreeSet<_> = self.caught_layouts(body, |kind| {
             let special = match kind {
                 ExprKind::Raise(kind, _, _) => Some(RawErrorKind::Raised(*kind)),
                 ExprKind::RaiseException { exception, .. }
@@ -8640,11 +8668,12 @@ impl Analyzer<'_> {
             special.into_iter().chain(invalid_path).chain(
                 match_exception_terms(kind)
                     .map(|(exception, ty)| RawErrorKind::Match(exception, ty)),
-            )
+            ).map(|source| source.map(Type::canonical_key))
         })?;
         let mut tagged = vec![(Type::ATOM, None)];
-        let mut variants = BTreeMap::new();
-        for source in sources {
+        let mut variants = Vec::with_capacity(sources.len());
+        for key in sources {
+            let source = key.map(TypeKey::ty);
             let (layout, tag) = match source {
                 RawErrorKind::Raised(kind) => {
                     let class = match kind {
@@ -8694,7 +8723,7 @@ impl Analyzer<'_> {
                     (term, None)
                 }
             };
-            variants.insert(source, layout);
+            variants.push((source, layout));
             tagged.push((layout, tag));
         }
         Ok(CatchErrorLayout {
@@ -9755,7 +9784,7 @@ impl Analyzer<'_> {
                 let name = args.next().expect("resolved os.getenv/1 arity");
                 let default = args.next();
                 let charlist = self.shapes.list(Some(Type::Integer));
-                if name.ty != charlist {
+                if !self.shapes.same_repr(name.ty, charlist) {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "os.getenv/1 requires a flat list of integers",
@@ -10273,7 +10302,7 @@ impl Analyzer<'_> {
             }
             Adapter::UnicodeGrapheme => {
                 let value = args.next().expect("resolved Unicode grapheme source");
-                if self.shapes.list_element(value.ty) == Some(None) {
+                if self.shapes.is_empty_list(value.ty) {
                     return Ok((value.ty, value.kind));
                 }
                 if self.shapes.alternatives(&value.ty).iter().all(|&member| {
@@ -11307,6 +11336,7 @@ impl Analyzer<'_> {
                 let helper = FunctionId::new("ExNative.Native.UnicodeError", "exception", 1);
                 return self.lower_call(helper, None, args.collect(), span);
             }
+            Adapter::ErlangReraise => return self.reraise(args.collect(), span),
             Adapter::ErlangErrorArgs => {
                 let reason = args.next().expect("resolved erlang.error reason");
                 let arguments = args.next().expect("resolved erlang.error arguments");
@@ -11465,7 +11495,7 @@ impl Analyzer<'_> {
                         Type::ATOM,
                         ExprKind::ErlangRaise {
                             reason: Box::new(reason),
-                            origin: self.source_origin(),
+                            origin: self.source_origin().map(RaiseOrigin::Call),
                         },
                     ));
                 }
@@ -11511,7 +11541,7 @@ impl Analyzer<'_> {
                 };
                 (
                     Type::ATOM,
-                    ExprKind::Transfer(kind, Box::new(value), origin),
+                    ExprKind::Transfer(kind, Box::new(value), origin.map(RaiseOrigin::Call)),
                 )
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
@@ -11689,9 +11719,10 @@ impl Analyzer<'_> {
                     ty,
                     kind,
                 };
-                let supports_output = payload
-                    .scalar_type()
-                    .map_or_else(|| self.etf_output_type(ty), |expected| ty == expected);
+                let supports_output = payload.scalar_type().map_or_else(
+                    || self.etf_output_type(ty),
+                    |expected| self.shapes.same_repr(ty, expected),
+                );
                 if !supports_output && !body.diverges() {
                     let requirement = match payload {
                         EtfPayload::Int64 | EtfPayload::Integer => "an integer",
@@ -13505,7 +13536,7 @@ impl Analyzer<'_> {
         let compiled_regex = self.shapes.alternatives(&regex.ty).iter().all(|&ty| {
             matches!(self.shapes.get(ty), Some(Shape::Struct { module, fields, .. })
                 if module == "Elixir.Regex" && fields.iter().any(|(name, ty)|
-                    name == "re_pattern" && *ty == program_type))
+                    name == "re_pattern" && self.shapes.same_repr(*ty, program_type)))
         });
         if !compiled_regex {
             return Err(self.reject(
@@ -13758,7 +13789,9 @@ impl Analyzer<'_> {
                 let terminals: BTreeMap<_, _> = members
                     .iter()
                     .filter_map(|&member| match self.shapes.get(member) {
-                        Some(Shape::ImproperList { item, terminal }) => Some((*terminal, *item)),
+                        Some(Shape::ImproperList { item, terminal }) => {
+                            Some((terminal.canonical_key(), *item))
+                        }
                         _ => None,
                     })
                     .collect();
@@ -13778,7 +13811,9 @@ impl Analyzer<'_> {
                             Some(Shape::ImproperList { item, terminal }) => {
                                 Some((*item, *terminal))
                             }
-                            _ => terminals.get(&member).map(|&item| (item, member)),
+                            _ => terminals
+                                .get(&member.canonical_key())
+                                .map(|&item| (item, member)),
                         } {
                             let item = self
                                 .shapes
@@ -14428,7 +14463,7 @@ impl Analyzer<'_> {
             let expected = parameter
                 .elixir(&mut self.shapes)
                 .expect("checked callback parameter");
-            if item.ty != expected {
+            if !self.shapes.same_repr(item.ty, expected) {
                 let expected = match parameter {
                     Parameter::Value(CValue::Record(_)) | Parameter::BorrowedArray { .. } => {
                         "a matching tuple".into()
@@ -14511,7 +14546,8 @@ impl Analyzer<'_> {
         }
         let id = format!("{}.ffi.invoke", callback.id);
         let (ty, kind) = self.invoke_values(&id, &callback.span, reference, args)?;
-        if signature.result != Scalar::Void && ty != signature.result.elixir() {
+        if signature.result != Scalar::Void && !self.shapes.same_repr(ty, signature.result.elixir())
+        {
             return Err(self.reject(
                 "EXN-FFI",
                 format!(
@@ -14704,7 +14740,7 @@ impl Analyzer<'_> {
             return self.actor_exit;
         }
         self.shapes
-            .union(std::iter::once(self.actor_exit).chain(self.observed_exits.iter().copied()))
+            .union(std::iter::once(self.actor_exit).chain(self.observed_exits.iter()))
     }
 
     fn require_local_pid(&self, value: &TypedExpr) -> Result<(), Diagnostic> {
@@ -14909,12 +14945,12 @@ fn can_retain_exception_term(shapes: &Shapes, target: Target, ty: Type) -> bool 
     !shapes.contains_foreign_handle(ty) && (target == Target::Native || shapes.is_sendable(ty))
 }
 
-fn flattened_elements(shapes: &Shapes, root: Type) -> BTreeSet<Type> {
-    let mut elements = BTreeSet::new();
+fn flattened_elements(shapes: &Shapes, root: Type) -> CanonicalTypes {
+    let mut elements = CanonicalTypes::default();
     let mut visited = BTreeSet::new();
     let mut pending = vec![root];
     while let Some(ty) = pending.pop() {
-        if !visited.insert(ty) {
+        if !visited.insert(ty.canonical_key()) {
             continue;
         }
         match shapes.get(ty) {
@@ -14972,8 +15008,8 @@ fn extends_recursive_tail(expr: &TypedExpr, target: &FunctionId) -> bool {
 }
 
 fn widen_improper_return(shapes: &mut Shapes, layout: Type) -> Type {
-    let mut leaves = BTreeSet::new();
-    let mut terminals = BTreeSet::new();
+    let mut leaves = CanonicalTypes::default();
+    let mut terminals = CanonicalTypes::default();
     let mut base = Vec::new();
     for &member in shapes.alternatives(&layout) {
         match shapes.get(member) {
@@ -15096,7 +15132,7 @@ fn decode_hex(encoded: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-pub fn puts_types(program: &Program) -> BTreeSet<(OutputChannel, Type, bool)> {
+pub fn puts_types(program: &Program) -> BTreeSet<(OutputChannel, Repr, bool)> {
     let mut types = BTreeSet::new();
     for function in program.functions.values() {
         function.body.walk(&mut |expr| {
@@ -15106,7 +15142,7 @@ pub fn puts_types(program: &Program) -> BTreeSet<(OutputChannel, Type, bool)> {
                         .shapes
                         .alternatives(&value.ty)
                         .iter()
-                        .map(|ty| (*channel, *ty, *newline)),
+                        .map(|ty| (*channel, program.shapes.repr(*ty), *newline)),
                 );
             }
         });

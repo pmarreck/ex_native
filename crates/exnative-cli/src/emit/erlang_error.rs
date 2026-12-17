@@ -2,13 +2,10 @@ use super::{Representation, Shape, Type, case, list_element, references};
 use crate::type_predicate::TypePredicate;
 
 fn retained(ty: Type, rep: Representation<'_>) -> String {
-    rep.match_exception_terms
-        .binary_search(&ty)
-        .ok()
-        .map_or_else(
-            || "None".into(),
-            |index| format!("Some(Box::new(MatchExceptionTerm::V{index}(_term)))"),
-        )
+    rep.exception_member(&ty).ok().map_or_else(
+        || "None".into(),
+        |index| format!("Some(Box::new(MatchExceptionTerm::V{index}(_term)))"),
+    )
 }
 
 pub(super) fn bad_key(ty: Type, rep: Representation<'_>) -> String {

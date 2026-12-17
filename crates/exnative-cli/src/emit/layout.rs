@@ -1,24 +1,16 @@
 //! The emitter names, constructs and projects Rust values using layout
 //! identity. Semantic types enter through Shapes::repr, including the
-//! members of a union. The field stays private to this module.
+//! members of a union. Only named layouts index the shape table.
 use super::{Representation, Shape, Shapes, Type};
 use std::borrow::Cow;
 use std::fmt::Write;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Repr(Type);
-
-impl Shapes {
-    pub(super) fn repr(&self, ty: Type) -> Repr {
-        // For now semantic types and layouts share the same interner.
-        Repr(ty)
-    }
-}
+use crate::shapes::Repr;
 
 impl Repr {
     fn union(self, shapes: &Shapes) -> Option<(usize, &[Type])> {
-        match (self.0, shapes.get(self.0)) {
-            (Type::Shape(id), Some(Shape::Union(members))) => Some((id, members)),
+        match (self, self.shape(shapes)) {
+            (Repr::Shape(id), Some(Shape::Union(members))) => Some((id, members)),
             _ => None,
         }
     }
@@ -30,17 +22,17 @@ impl Repr {
     }
 }
 
-fn type_name(Repr(ty): Repr, representation: Representation<'_>) -> Cow<'static, str> {
+fn type_name(ty: Repr, representation: Representation<'_>) -> Cow<'static, str> {
     match ty {
-        Type::Binary if representation.owned_binary => "Binary",
-        Type::Binary => "&'static [u8]",
-        Type::Bitstring => "Bitstring",
-        Type::BinaryList => "BinaryList",
-        Type::Atom(_) => "&'static str",
-        Type::Integer if representation.integer_runtime => "Integer",
-        Type::Integer => "i64",
-        Type::Float => "Float",
-        Type::Shape(id) => return format!("Shape{id}").into(),
+        Repr::Binary if representation.owned_binary => "Binary",
+        Repr::Binary => "&'static [u8]",
+        Repr::Bitstring => "Bitstring",
+        Repr::BinaryList => "BinaryList",
+        Repr::Atom => "&'static str",
+        Repr::Integer if representation.integer_runtime => "Integer",
+        Repr::Integer => "i64",
+        Repr::Float => "Float",
+        Repr::Shape(id) => return format!("Shape{id}").into(),
     }
     .into()
 }
@@ -99,9 +91,12 @@ fn widened_argument(value: &str, source: Repr, target: Repr, shapes: &Shapes) ->
         return format!("match {value} {{ {arms} }}");
     }
     if let (Some(Shape::ImproperCons { .. }), Some(Shape::ImproperList { item, terminal })) =
-        (shapes.get(source.0), shapes.get(target.0))
+        (source.shape(shapes), target.shape(shapes))
     {
-        let (heads, tail) = shapes.cons_prefix(source.0);
+        let Repr::Shape(id) = source else {
+            unreachable!()
+        };
+        let (heads, tail) = shapes.cons_prefix(Type::Shape(id));
         assert_eq!(
             shapes.repr(tail),
             shapes.repr(*terminal),
@@ -162,6 +157,11 @@ impl Shapes {
 }
 
 impl Representation<'_> {
+    pub(super) fn exception_member(self, ty: &Type) -> Result<usize, usize> {
+        self.match_exception_terms
+            .binary_search_by_key(&self.shapes.repr(*ty), |&term| self.shapes.repr(term))
+    }
+
     pub(super) fn rust_type(self, ty: Type) -> Cow<'static, str> {
         type_name(self.shapes.repr(ty), self)
     }

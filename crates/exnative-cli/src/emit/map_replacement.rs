@@ -134,7 +134,7 @@ pub(super) fn replace<'a>(
                 let atom = representation.project_operand("&_key", key.ty, Type::ATOM);
                 write!(rust, "match {atom} {{ ").unwrap();
                 if let Some(tag) = tag {
-                    let output = if *tag == member {
+                    let output = if shapes.same_repr(*tag, member) {
                         "_map".to_owned()
                     } else {
                         retag(original_fields, value.ty, *tag, representation)

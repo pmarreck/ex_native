@@ -1,6 +1,7 @@
 use super::{Representation, map_keys, needs_clone, scalar_order};
 use crate::analysis::{ExprKind, Program, Type};
 use crate::compare::Comparison;
+use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -9,7 +10,7 @@ use std::fmt::Write as _;
 pub(super) struct Equality {
     pub source: String,
     pub mixed_numeric: bool,
-    emitted: BTreeSet<(bool, Type, Type)>,
+    emitted: BTreeSet<(bool, Repr, Repr)>,
 }
 
 impl Equality {
@@ -61,7 +62,11 @@ impl Equality {
         representation: Representation<'_>,
     ) -> String {
         let name = function_name(exact, left, right);
-        if self.emitted.insert((exact, left, right)) {
+        if self.emitted.insert((
+            exact,
+            representation.shapes.repr(left),
+            representation.shapes.repr(right),
+        )) {
             let test = self.test(exact, left, right, representation);
             writeln!(
                 self.source,
@@ -222,9 +227,16 @@ impl Equality {
                     representation,
                 )
             }
-            (Some(Shape::Function { .. }), Some(Shape::Function { .. })) => {
-                (left == right).to_string()
-            }
+            (
+                Some(Shape::Function {
+                    id: left,
+                    remote: a,
+                }),
+                Some(Shape::Function {
+                    id: right,
+                    remote: b,
+                }),
+            ) => (left == right && a == b).to_string(),
             (Some(Shape::RegexProgram), Some(Shape::RegexProgram)) => {
                 "_left.same_pattern(_right)".into()
             }
@@ -468,7 +480,7 @@ pub(super) fn map_key_call(
         let identity = map_keys::identity(key, source, representation);
         return format!("{map}.{method}(&({identity}))");
     }
-    if source == domain {
+    if shapes.same_repr(source, domain) {
         return format!("{map}.{method}({key})");
     }
     if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {

@@ -528,6 +528,11 @@
             echo "compare atom types with Type::is_atom, not with Type::ATOM" >&2
             exit 1
           fi
+          # Code generation may compare Rust layouts, never analysis keys.
+          if grep -rnE '\b(TypeKey|canonical_key)\b' crates/exnative-cli/src/emit.rs crates/exnative-cli/src/emit; then
+            echo "use Shapes::repr for Rust storage decisions" >&2
+            exit 1
+          fi
           # Keep scalar predicates separate from type identity. Reject
           # equality, optional values, slices and membership comparisons.
           scalar='Type::(Integer|Float|Binary|BinaryList|Bitstring)\b'
@@ -1169,7 +1174,21 @@
       } ''
         bash ${./tests/m0/independent-applications.sh} ${independentProjectFixtures} oracle
       '';
+      # Keep report changes independent of the other application fixtures.
+      independentReports = independentTest "reports" ./tests/m0/independent-reports.sh
+        "${./tests/m0/independent-observe.sh} rust" "";
+      reportOracle = pkgs.runCommand "exnative-report-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        bash ${./tests/m0/independent-reports.sh} ${./tests/m0/independent-observe.sh} oracle
+      '';
+      reportComparison = pkgs.runCommand "exnative-report-comparison" {} ''
+        diff -ru ${reportOracle} ${independentReports}
+        touch "$out"
+      '';
       applicationComparison = pkgs.runCommand "exnative-application-comparison" {} ''
+        test -f ${reportComparison}
         diff -ru ${applicationOracle} ${independentApplications}
         diff -ru ${erlangOracle} ${independentErlang}
         touch "$out"
@@ -1182,6 +1201,9 @@
         fileset = pkgs.lib.fileset.unions [
           ./tests/project/simple
           ./tests/m0/computed-project/mix.exs
+          ./tests/m0/independent-routing.sh
+          ./tests/m0/independent-registry.sh
+          ./tests/m0/independent-observe.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup
@@ -1233,7 +1255,7 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
-            independentApplications independentErlang independentErlangFunctions independentErlangManifest
+            independentApplications independentReports independentErlang independentErlangFunctions independentErlangManifest
             applications.defaults applications.sigil applications.pruned
             actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
@@ -10285,7 +10307,7 @@
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
         '';
-        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison erlangSourceComparison independentStandalone independentProjects independentEnumerable;
+        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison reportComparison erlangSourceComparison independentStandalone independentProjects independentEnumerable;
       };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {

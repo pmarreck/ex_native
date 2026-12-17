@@ -5,6 +5,46 @@ defmodule ExNative.Std.Logger.Utils do
   def translator(%{meta: %{domain: [:otp, :sasl | _]}}, %{sasl: false}), do: :stop
   def translator(%{meta: %{domain: [:supervisor_report | _]}}, %{sasl: false}), do: :stop
   def translator(_, %{translators: []}), do: :ignore
+  def translator(%{msg: {:string, _}}, _), do: :ignore
+
+  def translator(%{msg: message, meta: metadata, level: level} = event,
+                 %{translators: [_]} = policy) do
+    %{translators: [{module, function}]} = policy
+    %{level: minimum} = :logger.get_primary_config()
+    {kind, data} = translation_input(message)
+
+    result = apply(module, function, [minimum, level, kind, data])
+    case result do
+      :none -> :ignore
+      :skip -> :stop
+      {:ok, text} -> translated(event, metadata, text)
+      {:ok, text, extra} -> translated(event, Enum.into(extra, metadata), text)
+      _ -> :erlang.error({:try_clause, result})
+    end
+  end
+
+  defp translation_input({:report, %{label: label, report: value} = report})
+       when map_size(report) == 2, do: {:report, {label, value}}
+
+  defp translation_input({:report, %{label: {:error_logger, _}, format: fmt, args: args}}),
+    do: {:format, {fmt, args}}
+
+  defp translation_input({:report, report}), do: {:report, {:logger, report}}
+  defp translation_input({fmt, args}), do: {:format, {fmt, args}}
+
+  defp translated(%{msg: {:report, report}} = event, metadata, text) do
+    message = translated_report(report, text)
+    callback = &Logger.Utils.translated_cb/1
+    %{event | msg: {:report, message}, meta: Map.put(metadata, :report_cb, callback)}
+  end
+
+  defp translated(event, metadata, text), do: %{event | msg: {:string, text}, meta: metadata}
+
+  defp translated_report(report, text) when is_list(report), do: [{:elixir_translation, text} | report]
+  defp translated_report(report, text), do: Map.put(report, :elixir_translation, text)
+
+  def translated_cb(%{elixir_translation: text}), do: {[?~, ?t, ?s], [text]}
+  def translated_cb(report) when is_list(report), do: {[?~, ?t, ?s], [Keyword.get(report, :elixir_translation)]}
 
   def process_level(%{level: level}, _argument) do
     case Logger.get_process_level(self()) do

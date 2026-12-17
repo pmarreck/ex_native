@@ -14,7 +14,7 @@ end
 EX
 cat >project/extra/bindings.erl <<'ERL'
 -module(bindings).
--export([joined/1,compare/2,closure/2]).
+-export([joined/1,compare/2,closure/2,reraised/1]).
 
 joined(N) ->
     Value = case N of
@@ -29,6 +29,20 @@ compare(X,Y) ->
 closure(X,Y) ->
     F = fun(N) when N > Y -> X + N; (_) -> X end,
     {F(3), F(8)}.
+
+reraised(Kind) ->
+    try wrap(Kind)
+    catch C:R:S -> [{M,F,A,_}|_] = S, {C,R,M,F,A}
+    end.
+
+wrap(Kind) ->
+    try fail(Kind)
+    catch Class:Reason:Stack -> erlang:raise(Class, {changed, Reason}, Stack)
+    end.
+
+fail(throw) -> throw(t);
+fail(exit) -> exit(e);
+fail(error) -> error(r).
 ERL
 cat >project/lib/entry.ex <<'EX'
 defmodule Folding do
@@ -71,6 +85,13 @@ defmodule Folding do
     IO.inspect(:translation_effects.caught(:throw))
     IO.inspect(:translation_effects.caught(:exit))
     IO.inspect(:translation_effects.caught(:error))
+    IO.inspect(:translation_effects.rethrow(:throw))
+    IO.inspect(:translation_effects.rethrow(:exit))
+    IO.inspect(:translation_effects.rethrow(:error))
+    IO.inspect(:translation_effects.rethrow(:none))
+    IO.inspect(:bindings.reraised(:throw))
+    IO.inspect(:bindings.reraised(:exit))
+    IO.inspect(:bindings.reraised(:error))
     IO.inspect(:translation_effects.strict({:ok, 23}))
     IO.inspect(:translation_effects.sign(-1))
     IO.inspect(:translation_effects.counter([1, 2, 3]))
@@ -86,6 +107,9 @@ defmodule Folding do
   end
 
   def messages do
+    IO.inspect(:translation_effects.echo(42))
+    IO.inspect(:translation_effects.echo(:accepted))
+    IO.inspect(:translation_effects.echo({:inner, 7}))
     IO.inspect(:translation_effects.mailbox(3))
     IO.inspect(:translation_effects.nap(0))
     IO.inspect(:translation_effects.drain(3))
@@ -121,6 +145,13 @@ for target in native actor; do
   grep -Fx '{:ok, :thrown}' "$out/$target"
   grep -Fx '{:exit, :gone}' "$out/$target"
   grep -Fx '{:error, :broken}' "$out/$target"
+  grep -Fx "{:throw, {:wrapped, :t}}" "$out/$target"
+  grep -Fx "{:exit, {:wrapped, :e}}" "$out/$target"
+  grep -Fx "{:error, {:wrapped, :r}}" "$out/$target"
+  grep -Fx ":fine" "$out/$target"
+  grep -Fx "{:throw, {:changed, :t}, :bindings, :fail, 1}" "$out/$target"
+  grep -Fx "{:exit, {:changed, :e}, :bindings, :fail, 1}" "$out/$target"
+  grep -Fx "{:error, {:changed, :r}, :bindings, :fail, 1}" "$out/$target"
   test "$(grep -c -Fx true "$out/$target")" = 2
 done
 
@@ -131,4 +162,46 @@ else
   cargo build --manifest-path messages/Cargo.toml --offline --frozen
   env -i PATH=/unavailable messages/target/debug/exnative-application >"$out/messages"
 fi
+grep -Fx "{:echoed, 42}" "$out/messages"
+grep -Fx "{:echoed, :accepted}" "$out/messages"
+grep -Fx "{:echoed, {:inner, 7}}" "$out/messages"
 grep -Fx '{:left, {:other, 1}}' "$out/messages"
+
+# A stack has to belong to the current handler. A previously caught
+# stack has the right Rust layout but describes a different failure.
+if [[ $2 == rust ]]; then
+  cat > trace.ex <<'EX'
+defmodule Trace do
+  def stale do
+    try do
+      throw(:first)
+    catch
+      :throw, _ ->
+        prior = __STACKTRACE__
+        try do
+          throw(:second)
+        catch
+          :throw, reason -> :erlang.raise(:throw, reason, prior)
+        end
+    end
+  end
+
+  def fabricated do
+    try do
+      throw(:first)
+    catch
+      :throw, reason -> :erlang.raise(:throw, reason, [])
+    end
+  end
+end
+EX
+  for entry in stale fabricated; do
+    for target in native actor; do
+      if exn check trace.ex "--$target" --entry "Trace.$entry/0" >stdout 2>stderr; then
+        echo "unexpected acceptance of $entry stack on $target" >&2
+        exit 1
+      fi
+      grep -F 'erlang.raise/3 requires the current caught stacktrace' stderr
+    done
+  done
+fi

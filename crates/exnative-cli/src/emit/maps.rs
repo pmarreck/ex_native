@@ -130,9 +130,7 @@ pub(super) fn missing_key(
     pair: Type,
     representation: Representation<'_>,
 ) -> String {
-    let payload = representation
-        .match_exception_terms
-        .binary_search(&pair)
+    let payload = representation.exception_member(&pair)
         .ok()
         .map_or_else(|| "None".into(), |index| {
             format!("Some(Box::new(MatchExceptionTerm::V{index}(crate::ExnShared::new((_key.clone(), ({original}).clone())))))")
@@ -449,7 +447,9 @@ pub(super) fn maps<'a>(
         }
         MapsOperation::Merge => {
             let second = layouts(operands[1].ty, representation);
-            if expr.ty == operands[0].ty && second.iter().all(|layout| layout.1.is_none()) {
+            if shapes.same_repr(expr.ty, operands[0].ty)
+                && second.iter().all(|layout| layout.1.is_none())
+            {
                 rust.push_str("let _ = _map2; _map1 }");
                 return;
             }

@@ -85,7 +85,7 @@ use crate::command_line::ApplicationProfile;
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
-use crate::shapes::{Shape, Shapes};
+use crate::shapes::{Repr, Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{BitOrder, RegexOption};
 use equality::{Equality, map_lookup, needs_structural};
@@ -686,8 +686,8 @@ pub fn package(
     let mut output_types = puts_types(program);
     for channel in [OutputChannel::Stdout, OutputChannel::Stderr] {
         for newline in [false, true] {
-            if output_types.contains(&(channel, Type::Float, newline)) {
-                output_types.insert((channel, Type::Binary, newline));
+            if output_types.contains(&(channel, Repr::Float, newline)) {
+                output_types.insert((channel, Repr::Binary, newline));
             }
         }
     }
@@ -737,7 +737,10 @@ pub fn package(
         || capabilities.contains_key("flat-unicode-codepoint")
         || capabilities.contains_key("nested-unicode-codepoint")
         || chardata;
-    let runtime_errors = structured_errors || output_types.iter().any(|(_, ty, _)| ty.is_binary());
+    let runtime_errors = structured_errors
+        || output_types
+            .iter()
+            .any(|(_, ty, _)| matches!(ty, Repr::Binary));
     let unicode_atom_inspection =
         structured_errors || (runtime_errors && may_inspect_unicode_atom(program));
     if representation.owned_binary {
@@ -1575,7 +1578,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     "exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}){context}{warning}){await_result}"
                 );
                 let result = program.dispatchers[dispatch].result;
-                if function.body.ty == result {
+                if representation.shapes.same_repr(function.body.ty, result) {
                     writeln!(rust, "    {call}\n}}\n").unwrap();
                 } else {
                     let narrowed =
@@ -1590,6 +1593,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     "    Ok("
                 });
                 let _moved = moves::ClauseScope::enter(moves::single_use_parameters(
+                    representation.shapes,
                     &function.body,
                     &function.params,
                 ));
@@ -2499,7 +2503,7 @@ fn call_argument<'a>(
         .and_then(|parameters| parameters.get(position))
         .copied();
     match parameter {
-        Some(parameter) if parameter != arg.ty => {
+        Some(parameter) if !representation.shapes.same_repr(parameter, arg.ty) => {
             let mut value = String::new();
             expression(arg, indices, &mut value, line, mappings, representation);
             rust.push_str(
@@ -2591,7 +2595,7 @@ fn match_term_error(
     term: Type,
     representation: Representation<'_>,
 ) -> String {
-    if let Ok(member) = representation.match_exception_terms.binary_search(&term) {
+    if let Ok(member) = representation.exception_member(&term) {
         let value = representation
             .shapes
             .convert(&format!("(*({value})).clone()"), ty, term);
@@ -2644,9 +2648,7 @@ fn dot_field_read(
     let missing_key = || {
         let failure = missing.expect("optional fields retain their map");
         let map = case::value_text("&_product", member, representation);
-        let payload = representation
-            .match_exception_terms
-            .binary_search(&failure.pair)
+        let payload = representation.exception_member(&failure.pair)
             .map_or_else(
                 |_| "None".to_owned(),
                 |index| {
@@ -2744,7 +2746,7 @@ fn list_iteration(rust: &mut String, source: Type, domain: &ListDomain, shapes: 
                 };
                 write!(rust, "let _list_{index} = if let Shape{id}::V{index}(list) = &_source {{ Some(list.iter()) }} else {{ None }}; ").unwrap();
                 let mut iterator = format!("_list_{index}.into_iter().flatten().cloned()");
-                if member != *element {
+                if !shapes.same_repr(member, *element) {
                     let item = shapes.convert("item", member, *element);
                     write!(iterator, ".map(|item| {item})").unwrap();
                 }
@@ -2861,7 +2863,7 @@ fn recursive_list(value: &str, source: Type, leaf: Type, item: bool, shapes: &Sh
         return result;
     }
     let list = if let Some(Shape::RecursiveList(existing)) = shapes.get(source) {
-        if *existing == leaf {
+        if shapes.same_repr(*existing, leaf) {
             format!("({value}).clone()")
         } else {
             let convert = shapes.convert("_leaf.clone()", *existing, leaf);
@@ -2891,7 +2893,7 @@ fn recursive_list(value: &str, source: Type, leaf: Type, item: bool, shapes: &Sh
 }
 
 fn list_prepend(value: &str, source: Type, target: Type, shapes: &Shapes) -> String {
-    if source == target {
+    if shapes.same_repr(source, target) {
         return format!("{value}.prepend(items.into_iter())");
     }
     if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
@@ -2907,7 +2909,7 @@ fn list_prepend(value: &str, source: Type, target: Type, shapes: &Shapes) -> Str
         return "List::from_values(items.into_iter())".into();
     };
     let layout = list_element(target, shapes).expect("result includes the tail's element types");
-    if element == layout && !source.is_binary_list() && !target.is_binary_list() {
+    if shapes.same_repr(element, layout) && !source.is_binary_list() && !target.is_binary_list() {
         return format!("{value}.prepend(items.into_iter())");
     }
     let item = shapes.convert("item", element, layout);
@@ -3171,7 +3173,7 @@ fn tuple_element_at(
     }
 }
 
-fn puts_function(channel: OutputChannel, ty: Type, newline: bool) -> String {
+fn puts_function(channel: OutputChannel, ty: Repr, newline: bool) -> String {
     let prefix = match (channel, newline) {
         (OutputChannel::Stdout, true) => "puts",
         (OutputChannel::Stderr, true) => "puts_stderr",
@@ -3179,10 +3181,10 @@ fn puts_function(channel: OutputChannel, ty: Type, newline: bool) -> String {
         (OutputChannel::Stderr, false) => "write_stderr",
     };
     let name = match ty {
-        Type::Binary => "binary",
-        Type::Atom(_) => "atom",
-        Type::Integer => "integer",
-        Type::Float => "float",
+        Repr::Binary => "binary",
+        Repr::Atom => "atom",
+        Repr::Integer => "integer",
+        Repr::Float => "float",
         _ => unreachable!("unsupported output type rejected during analysis"),
     };
     format!("{prefix}_{name}")
@@ -3191,18 +3193,18 @@ fn puts_function(channel: OutputChannel, ty: Type, newline: bool) -> String {
 fn emit_puts(
     rust: &mut String,
     channel: OutputChannel,
-    ty: Type,
+    ty: Repr,
     newline: bool,
     representation: Representation<'_>,
 ) {
     let name = puts_function(channel, ty, newline);
     let stream = channel.name();
     let value_type = match ty {
-        Type::Binary => "&[u8]",
-        Type::Atom(_) => "&str",
-        Type::Integer if representation.bigint => "Integer",
-        Type::Integer => "i64",
-        Type::Float => "Float",
+        Repr::Binary => "&[u8]",
+        Repr::Atom => "&str",
+        Repr::Integer if representation.bigint => "Integer",
+        Repr::Integer => "i64",
+        Repr::Float => "Float",
         _ => unreachable!("unsupported output type rejected during analysis"),
     };
     writeln!(rust, "fn {name}(value: {value_type}) -> PutsResult {{").unwrap();
@@ -3212,7 +3214,7 @@ fn emit_puts(
         "output.flush()?;"
     };
     match ty {
-        Type::Binary => writeln!(
+        Repr::Binary => writeln!(
             rust,
             r#"    use std::io::Write;
     if std::str::from_utf8(value).is_err() {{
@@ -3224,7 +3226,7 @@ fn emit_puts(
     Ok("ok")"#
         )
         .unwrap(),
-        Type::Atom(_) if newline => writeln!(
+        Repr::Atom if newline => writeln!(
             rust,
             r#"    use std::io::Write;
     let text = if value == "nil" {{ "" }} else {{ value }};
@@ -3232,15 +3234,15 @@ fn emit_puts(
     Ok("ok")"#
         )
         .unwrap(),
-        Type::Integer if newline => writeln!(
+        Repr::Integer if newline => writeln!(
             rust,
             r#"    use std::io::Write;
     writeln!(std::io::{stream}().lock(), "{{value}}")?;
     Ok("ok")"#
         )
         .unwrap(),
-        Type::Atom(_) | Type::Integer => {
-            let text = if ty.is_atom() {
+        Repr::Atom | Repr::Integer => {
+            let text = if matches!(ty, Repr::Atom) {
                 r#"if value == "nil" { "" } else { value }"#
             } else {
                 "value"
@@ -3255,8 +3257,8 @@ fn emit_puts(
             )
             .unwrap();
         }
-        Type::Float => {
-            let binary = puts_function(channel, Type::Binary, newline);
+        Repr::Float => {
+            let binary = puts_function(channel, Repr::Binary, newline);
             writeln!(
                 rust,
                 "    with_float_text(f64::from_bits(value.0), {binary})"
@@ -3416,7 +3418,7 @@ fn scalar_order(
     use Type::{Atom, Binary, BinaryList, Bitstring, Float, Integer, Shape};
 
     // Both operands have already been evaluated in source order.
-    if operation.exact() && left != right {
+    if operation.exact() && std::mem::discriminant(&left) != std::mem::discriminant(&right) {
         return "std::cmp::Ordering::Less";
     }
     match (left, right) {
@@ -3964,7 +3966,7 @@ fn expression<'a>(
                             }},
                         }}"#
                         )
-                    } else if ty == *pid {
+                    } else if shapes.same_repr(ty, *pid) {
                         format!("{{ let _endpoint = *({device}); {by_pid} }}")
                     } else {
                         missing.clone()
@@ -4066,14 +4068,15 @@ fn expression<'a>(
                 .copied();
             let error = if let Some(origin) = origin
                 && let Some(failures) = representation.actor_failures
-                && failures.source_arguments.contains(&arguments.ty)
+                && failures
+                    .source_arguments
+                    .contains_key(&representation.shapes.repr(arguments.ty))
                 && failures
                     .matched
-                    .contains_key(&(MatchException::BadMap, value.ty))
+                    .contains_key(&(MatchException::BadMap, representation.shapes.repr(value.ty)))
             {
                 let member = representation
-                    .match_exception_terms
-                    .binary_search(&arguments.ty)
+                    .exception_member(&arguments.ty)
                     .expect("source error arguments retained");
                 let frame = source_frame(origin, &expr.span, representation);
                 format!(
@@ -4180,7 +4183,7 @@ fn expression<'a>(
                 "String::new()".to_owned()
             };
             let term = term
-                .and_then(|ty| representation.match_exception_terms.binary_search(&ty).ok())
+                .and_then(|ty| representation.exception_member(&ty).ok())
                 .map_or_else(|| "None".to_owned(), |member| {
                     format!("Some(Box::new(MatchExceptionTerm::V{member}(crate::ExnShared::new(((), _arguments)))))")
                 });
@@ -4989,7 +4992,7 @@ fn expression<'a>(
                     .shapes
                     .convert("_reason", value.ty, representation.transfer_type);
             let variant = transfer_variant(*kind);
-            let error = sourced_error(
+            let error = source_stack::raised(
                 format!("RuntimeError::{variant}(TransferReason({reason}))"),
                 origin.as_ref(),
                 &expr.span,
@@ -6165,13 +6168,18 @@ fn expression<'a>(
             {
                 rust.push_str("match _wrap { ");
                 for (index, (&input, &output)) in members.iter().zip(results).enumerate() {
-                    let wrapped = list_wrap("_item", input, output);
+                    let wrapped = list_wrap("_item", input, output, representation.shapes);
                     let converted = representation.shapes.convert(&wrapped, output, expr.ty);
                     write!(rust, "Shape{id}::V{index}(_item) => {converted}, ").unwrap();
                 }
                 rust.push('}');
             } else {
-                rust.push_str(&list_wrap("_wrap", value.ty, expr.ty));
+                rust.push_str(&list_wrap(
+                    "_wrap",
+                    value.ty,
+                    expr.ty,
+                    representation.shapes,
+                ));
             }
             rust.push_str(" }");
         }
@@ -6236,7 +6244,7 @@ fn expression<'a>(
             if let JoinMany(path) = operation {
                 rust.push_str("{ let _parts = ");
                 expression(&arguments[0], indices, rust, line, mappings, representation);
-                let empty = representation.shapes.list_element(arguments[0].ty) == Some(None);
+                let empty = representation.shapes.is_empty_list(arguments[0].ty);
                 let parts = if empty {
                     "std::iter::empty::<&Binary>()"
                 } else {
@@ -6818,10 +6826,7 @@ fn expression<'a>(
             expression(operation, indices, rust, line, mappings, representation);
             rust.push_str("; let _bad_value = ");
             expression(value, indices, rust, line, mappings, representation);
-            let error = match representation
-                .match_exception_terms
-                .binary_search(&value.ty)
-            {
+            let error = match representation.exception_member(&value.ty) {
                 Ok(member) => format!(
                     "RuntimeError::TypedBadBoolean(_operator, Box::new(MatchExceptionTerm::V{member}(_bad_value)))"
                 ),
@@ -6889,8 +6894,7 @@ fn expression<'a>(
             rust.push_str("{ let _reason = ");
             expression(reason, indices, rust, line, mappings, representation);
             let retained = representation
-                .match_exception_terms
-                .binary_search(&reason.ty)
+                .exception_member(&reason.ty)
                 .ok()
                 .map(|member| format!("Box::new(MatchExceptionTerm::V{member}(_reason))"));
             let error = if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith") {
@@ -6906,7 +6910,7 @@ fn expression<'a>(
                 let inspected = case::value_text("&_reason", reason.ty, representation);
                 format!("RuntimeError::Erlang({inspected})")
             };
-            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
+            let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::ErlangAtomRaise { reason, origin } => {
@@ -7116,8 +7120,11 @@ fn expression<'a>(
             {
                 // The update reassigns the accumulator, so a single read
                 // moves it and leaves the value uniquely owned.
-                let _accumulator =
-                    moves::AccumulatorScope::enter(moves::accumulator_movable(expr, value));
+                let _accumulator = moves::AccumulatorScope::enter(moves::accumulator_movable(
+                    representation.shapes,
+                    expr,
+                    value,
+                ));
                 expression(value, indices, rust, line, mappings, representation);
             }
             let next = representation
@@ -7544,7 +7551,7 @@ fn expression<'a>(
                 .flatten();
             let tuple = match (&key.kind, fields) {
                 (ExprKind::Tuple(items), Some((domain, _)))
-                    if domain == key.ty && !shapes.uses_encoded_keys(domain) =>
+                    if shapes.same_repr(domain, key.ty) && !shapes.uses_encoded_keys(domain) =>
                 {
                     Some(items)
                 }
@@ -7704,7 +7711,9 @@ fn expression<'a>(
                     match_term_error(MatchException::BadMap, value, ty, term, representation);
                 if let Some(arguments) = *actor_arguments
                     && let Some(failures) = representation.actor_failures
-                    && failures.builtin_arguments.contains(&arguments)
+                    && failures
+                        .builtin_arguments
+                        .contains_key(&representation.shapes.repr(arguments))
                     && let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr))
                 {
                     let shapes = representation.shapes;
@@ -7713,8 +7722,7 @@ fn expression<'a>(
                     let key = shapes.convert("_key.clone()", key.ty, element);
                     let bad_value = shapes.convert(&format!("(*({value})).clone()"), ty, element);
                     let member = representation
-                        .match_exception_terms
-                        .binary_search(&arguments)
+                        .exception_member(&arguments)
                         .expect("actor BIF arguments retained");
                     let frame = source_frame(origin, &expr.span, representation);
                     let (module, function, error_info_module) = if *raw_maps {
@@ -8089,11 +8097,11 @@ fn expression<'a>(
             rust.push_str("; let mut _items = Vec::new(); ");
             if let Some(element) = list_element(expr.ty, shapes) {
                 collect_list_items(rust, "&_left", left.ty, element, false, shapes);
-                if right.ty != expr.ty {
+                if !shapes.same_repr(right.ty, expr.ty) {
                     collect_list_items(rust, "&_right", right.ty, element, false, shapes);
                 }
             }
-            if right.ty == expr.ty {
+            if shapes.same_repr(right.ty, expr.ty) {
                 rust.push_str("_right.prepend(_items.into_iter()) }");
             } else {
                 rust.push_str("List::from_values(_items.into_iter()) }");
@@ -8917,7 +8925,8 @@ fn expression<'a>(
                 expression(value, indices, rust, line, mappings, representation);
                 rust.push_str(" { ");
                 for (index, ty) in members.iter().enumerate() {
-                    let function = puts_function(*channel, *ty, *newline);
+                    let function =
+                        puts_function(*channel, representation.shapes.repr(*ty), *newline);
                     let suffix = if representation.owned_binary && ty.is_binary() {
                         ".as_bytes()"
                     } else {
@@ -8931,7 +8940,12 @@ fn expression<'a>(
                 }
                 rust.push_str("})?");
             } else {
-                write!(rust, "{}(", puts_function(*channel, value.ty, *newline)).unwrap();
+                write!(
+                    rust,
+                    "{}(",
+                    puts_function(*channel, representation.shapes.repr(value.ty), *newline)
+                )
+                .unwrap();
                 expression(value, indices, rust, line, mappings, representation);
                 if representation.owned_binary && value.ty.is_binary() {
                     rust.push_str(".as_bytes()");
@@ -9167,7 +9181,8 @@ fn expression<'a>(
                 let element = list_element(expr.ty, shapes);
                 if let Some(element) = element {
                     rust.push_str("; List::from_values(random_runtime::shuffle(");
-                    if list_element(list.ty, shapes) == Some(element) {
+                    if list_element(list.ty, shapes).is_some_and(|ty| shapes.same_repr(ty, element))
+                    {
                         rust.push_str("_list.iter().cloned()");
                     } else {
                         rust.push_str("{ let mut _items = Vec::new(); ");
@@ -9474,11 +9489,12 @@ fn emit_map_insertion(
     let fields = map_fields(source, shapes);
     let (key_type, value_type) =
         map_fields(destination, shapes).expect("map insertion has entries");
-    let same_layout = fields == Some((key_type, value_type));
+    let same_layout = fields
+        .is_some_and(|(k, v)| shapes.same_repr(k, key_type) && shapes.same_repr(v, value_type));
     let inserted_key = shapes.convert("_key", key, key_type);
     let inserted_value = shapes.convert("_value", value, value_type);
     if let Some(missing_key) = missing_key {
-        if same_layout && key == key_type {
+        if same_layout && shapes.same_repr(key, key_type) {
             let target = equality::map_key_call(
                 "crate::ExnShared::make_mut(&mut _map)",
                 "get_mut",
@@ -9699,7 +9715,7 @@ fn prepend_improper(
 ) -> String {
     match shapes.get(source) {
         Some(Shape::ImproperList { item: old, .. }) => {
-            let prefix = if *old == item {
+            let prefix = if shapes.same_repr(*old, item) {
                 format!("_existing.prepend({items}.into_iter())")
             } else {
                 let existing = shapes.convert("value.clone()", *old, item);
@@ -9745,8 +9761,8 @@ fn append_tail(source: Type, layout: Type, result: Type, shapes: &Shapes) -> Str
     shapes.convert(&appended, layout, result)
 }
 
-fn list_wrap(value: &str, source: Type, target: Type) -> String {
-    if source == target {
+fn list_wrap(value: &str, source: Type, target: Type, shapes: &Shapes) -> String {
+    if shapes.same_repr(source, target) {
         value.into()
     } else if source.is_atom() {
         format!(
@@ -9857,7 +9873,7 @@ fn list_sequence(
                 "let mut _sum = {zero}; for item in {items} {{ _sum = integer_binary(BinaryOp::Add, _sum, item)?; }} _sum"
             )
         }
-        ListOperation::ToList if source == result => "_list.clone()".into(),
+        ListOperation::ToList if shapes.same_repr(source, result) => "_list.clone()".into(),
         ListOperation::ToList => {
             format!("List::from_values(({items}).collect::<Vec<_>>().into_iter())")
         }
@@ -9915,7 +9931,7 @@ fn list_sequence(
             "let _skip = if _negative {{ _list.len().saturating_sub(_offset) }} else {{ 0 }}; List::from_values(({items}).skip(_skip).take(_offset).collect::<Vec<_>>().into_iter())"
         ),
         ListOperation::DropExact(count)
-            if source_element == element
+            if shapes.same_repr(source_element, element)
                 && (!source.is_binary_list() || result.is_binary_list()) =>
         {
             drop_exact(count)
@@ -9989,7 +10005,7 @@ fn join_list(ty: Type, shapes: &Shapes) -> String {
         }
         joined.push('}');
         joined
-    } else if shapes.list_element(ty) == Some(None) {
+    } else if shapes.is_empty_list(ty) {
         "Binary::Literal(&[])".into()
     } else {
         "join_binaries(_items.iter(), &_separator)".into()
@@ -10499,7 +10515,7 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
     {
         let mut code = String::from("match reason { ");
         for (index, member) in members.iter().enumerate() {
-            let value = if destination_members.contains(member) {
+            let value = if shapes.contains_repr(destination_members, *member) {
                 shapes.convert("(*_member).clone()", *member, destination)
             } else {
                 fallback.clone()
@@ -10508,7 +10524,7 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
         }
         code.push('}');
         code
-    } else if destination_members.contains(&source) {
+    } else if shapes.contains_repr(destination_members, source) {
         shapes.convert("(*reason).clone()", source, destination)
     } else {
         fallback.clone()
@@ -10626,14 +10642,15 @@ fn located_bif_error_in(
 ) -> String {
     if let Some(arguments) = arguments
         && let Some(failures) = representation.actor_failures
-        && failures.builtin_arguments.contains(&arguments)
+        && failures
+            .builtin_arguments
+            .contains_key(&representation.shapes.repr(arguments))
         && let Some(origin) = representation
             .actor_frames
             .get(&actor_frames::site(expression))
     {
         let member = representation
-            .match_exception_terms
-            .binary_search(&arguments)
+            .exception_member(&arguments)
             .expect("actor BIF arguments retained");
         let frame = source_frame(origin, &expression.span, representation);
         let values = values(arguments);
@@ -10646,7 +10663,7 @@ fn located_bif_error_in(
 }
 
 fn bad_argument_binary(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    let reason = match representation.match_exception_terms.binary_search(&ty) {
+    let reason = match representation.exception_member(&ty) {
         Ok(member) => format!(
             r#"Some(Box::new(MatchExceptionTerm::V{member}(crate::ExnShared::new(("badarg", {value})))))"#
         ),
@@ -10708,7 +10725,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let mut map_keys = String::new();
     let mut map_lookups = String::new();
     let mut explicit_map_keys = String::new();
-    for (&variant, &source) in &layout.variants {
+    for &(variant, source) in &layout.variants {
         match variant {
             RawErrorKind::Raised(kind) => {
                 let runtime = match kind {
@@ -10744,8 +10761,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
             }
             RawErrorKind::Match(exception, term) => {
                 let member = representation
-                    .match_exception_terms
-                    .binary_search(&term)
+                    .exception_member(&term)
                     .expect("caught match term retained");
                 let class = exception.class();
                 let payload = coerce_reason(&tagged_failure_payload(exception, "value"), source);
@@ -10778,8 +10794,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
             }
             RawErrorKind::Term(term) => {
                 let member = representation
-                    .match_exception_terms
-                    .binary_search(&term)
+                    .exception_member(&term)
                     .expect("caught error term retained");
                 let payload = coerce_reason("(*value).clone()", source);
                 write!(
@@ -10790,8 +10805,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
             }
             RawErrorKind::BadBoolean(term) => {
                 let member = representation
-                    .match_exception_terms
-                    .binary_search(&term)
+                    .exception_member(&term)
                     .expect("caught boolean term retained");
                 let payload = coerce_reason(
                     r#"crate::ExnShared::new(("badbool", *operator, (*value).clone()))"#,
@@ -10965,10 +10979,9 @@ fn emit_actor_failures(
         let mut map_lookups = String::new();
         let mut explicit_map_keys = String::new();
         rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");
-        for (&(exception, ty), layout) in &failures.matched {
+        for (&(exception, _), (ty, layout)) in &failures.matched {
             let member = representation
-                .match_exception_terms
-                .binary_search(&ty)
+                .exception_member(ty)
                 .expect("actor exception payload retained");
             let class = exception.class();
             let payload = representation.rust_type(layout.payload);
@@ -11022,10 +11035,9 @@ fn emit_actor_failures(
         rust.push_str(
             "        RuntimeError::TypedBadBoolean(operation, term) => match term.as_ref() {\n",
         );
-        for (&ty, layout) in &failures.bad_boolean {
+        for (ty, layout) in failures.bad_boolean.values() {
             let member = representation
-                .match_exception_terms
-                .binary_search(&ty)
+                .exception_member(ty)
                 .expect("actor boolean error payload retained");
             let payload = representation.rust_type(layout.payload);
             let reason = shapes.convert("reason", layout.reason, target);
@@ -11043,8 +11055,8 @@ fn emit_actor_failures(
         };
         let arms: String = failures
             .exceptions
-            .iter()
-            .map(|(&ty, layout)| reason(ty, layout))
+            .values()
+            .map(|layout| reason(layout.payload, layout))
             .collect();
         writeln!(rust, "        RuntimeError::KeyStruct(error) => {{ let value: &dyn std::any::Any = error.value.as_ref(); {arms}{{ {fallback} }} }},").unwrap();
         writeln!(rust, "        RuntimeError::Exception(error) => {{ let value: &dyn std::any::Any = error.value.as_ref(); {arms}{{ {fallback} }} }},").unwrap();
@@ -11052,7 +11064,7 @@ fn emit_actor_failures(
     if !failures.thrown.is_empty() {
         let source = representation.transfer_type;
         let thrown = |ty, value: &str| {
-            failures.thrown.get(&ty).map_or(fallback.clone(), |layout| {
+            failures.thrown.get(&shapes.repr(ty)).map_or(fallback.clone(), |layout| {
                 let payload = representation.rust_type(layout.payload);
                 let reason = shapes.convert("reason", layout.reason, target);
                 format!("{{ let payload: {payload} = crate::ExnShared::new((\"nocatch\", ({value}).clone())); let reason = crate::ExnShared::new((payload, source_stack(failure, false, None))); {reason} }}")
@@ -11226,7 +11238,7 @@ fn match_exception_value(ty: Type, representation: Representation<'_>) -> String
         if shapes
             .alternatives(&source)
             .iter()
-            .all(|ty| allowed.contains(ty))
+            .all(|ty| shapes.contains_repr(allowed, *ty))
         {
             let term = shapes.convert("_term.clone()", source, ty);
             write!(value, "MatchExceptionTerm::V{member}(_term) => {term}, ").unwrap();
@@ -11272,7 +11284,7 @@ fn caught_value(ty: Type, representation: Representation<'_>) -> String {
             "*_reason"
         }
     };
-    if ty == global {
+    if representation.shapes.same_repr(ty, global) {
         return owned(ty).into();
     }
     let shapes = representation.shapes;
@@ -11282,7 +11294,7 @@ fn caught_value(ty: Type, representation: Representation<'_>) -> String {
     let allowed = shapes.alternatives(&ty);
     let mut value = String::from("match _reason { ");
     for (index, &member) in members.iter().enumerate() {
-        if allowed.contains(&member) {
+        if shapes.contains_repr(allowed, member) {
             let result = shapes.convert(owned(member), member, ty);
             write!(value, "Shape{id}::V{index}(_reason) => {result}, ").unwrap();
         }
@@ -11549,7 +11561,7 @@ fn missing_key_error(
     key: &TypedExpr,
     representation: Representation<'_>,
 ) -> String {
-    if let Ok(member) = representation.match_exception_terms.binary_search(&key.ty) {
+    if let Ok(member) = representation.exception_member(&key.ty) {
         let error = format!(
             "RuntimeError::TypedMatchException {{ class: \"KeyError\", description: None, term: Box::new(MatchExceptionTerm::V{member}(_key.clone())) }}"
         );

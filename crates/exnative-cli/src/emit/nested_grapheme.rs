@@ -187,7 +187,7 @@ fn bad_argument_remainder(
     rep: Representation<'_>,
 ) -> String {
     let inspected = case::value_text("&rest", source, rep);
-    let reason = match rep.match_exception_terms.binary_search(&call.error) {
+    let reason = match rep.exception_member(&call.error) {
         Ok(member) => {
             let remainder = rep.shapes.convert("rest", source, call.remainder);
             format!(

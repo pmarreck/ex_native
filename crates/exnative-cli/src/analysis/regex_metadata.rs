@@ -41,9 +41,9 @@ impl Analyzer<'_> {
             .shapes
             .alternatives(&pattern.ty)
             .iter()
-            .position(|&ty| ty == program)
+            .position(|&ty| self.shapes.same_repr(ty, program))
         {
-            let (variants, steps) = if pattern.ty == program {
+            let (variants, steps) = if self.shapes.same_repr(pattern.ty, program) {
                 (None, Vec::new())
             } else {
                 (Some(member), vec![MatchStep::Variant(0)])
@@ -125,10 +125,11 @@ impl Analyzer<'_> {
             .shapes
             .alternatives(&pattern.ty)
             .iter()
-            .position(|&ty| ty == program)
+            .position(|&ty| self.shapes.same_repr(ty, program))
         {
+            let direct = self.shapes.same_repr(pattern.ty, program);
             let compiled = || {
-                let steps = if pattern.ty == program {
+                let steps = if direct {
                     Vec::new()
                 } else {
                     vec![MatchStep::Variant(0)]
@@ -137,7 +138,7 @@ impl Analyzer<'_> {
             };
             let pattern_checks = || {
                 let mut checks = Vec::new();
-                if pattern.ty != program {
+                if !direct {
                     checks.push(MatchCheck::Variant {
                         value: subject(0, pattern.ty, Vec::new()),
                         member,
