@@ -105,11 +105,7 @@ pub(super) fn expression(
         },
         Term::List { items, tail } => {
             let (parts, rest) = list_parts(items, tail.as_deref());
-            let items = parts
-                .into_iter()
-                .enumerate()
-                .map(|(i, t)| expression(t, format!("{id}.{i}"), &span, refs))
-                .collect::<Result<_, _>>()?;
+            let items = refs.operands(parts, &id, &span)?;
             let tail = rest
                 .map(|t| expression(t, format!("{id}.tail"), &span, refs).map(Box::new))
                 .transpose()?;
@@ -135,7 +131,7 @@ pub(super) fn expression(
             }
         }
         Term::Tuple(pair) if pair.len() == 2 => Node::Tuple {
-            items: children(pair, refs)?,
+            items: refs.operands(pair, &id, &span)?,
         },
 
         _ => {
@@ -156,7 +152,7 @@ pub(super) fn expression(
                     Node::Call {
                         module: None,
                         name: name.clone(),
-                        args: children(args, refs)?,
+                        args: refs.operands(args, &id, &span)?,
                     }
                 }
                 Some("=") => {
@@ -194,7 +190,7 @@ pub(super) fn expression(
                     items: children(args, refs)?,
                 },
                 Some("{}") => Node::Tuple {
-                    items: children(args, refs)?,
+                    items: refs.operands(args, &id, &span)?,
                 },
                 Some("%{}") => map(args, &id, &span, refs)?,
                 Some("fn") => closures::lift(args, &id, &span, refs)?,
@@ -209,7 +205,7 @@ pub(super) fn expression(
                 Some(name) => Node::Call {
                     module: None,
                     name: name.into(),
-                    args: children(args, refs)?,
+                    args: refs.operands(args, &id, &span)?,
                 },
                 None => {
                     let Some((dot, _, receiver)) = triple(head) else {
@@ -249,7 +245,7 @@ pub(super) fn expression(
                                 };
                                 return Ok(Expr { id, span, node });
                             }
-                            let args = children(args, refs)?;
+                            let args = refs.operands(args, &id, &span)?;
                             refs.report.exception_message |= module == "Elixir.Exception"
                                 && name == "message"
                                 && args.len() == 1;
@@ -267,7 +263,7 @@ pub(super) fn expression(
                             }
                         }
                         Some([target, Term::Atom(name)]) => {
-                            let args = children(args, refs)?;
+                            let args = refs.operands(args, &id, &span)?;
                             let receiver = Box::new(expression(
                                 target,
                                 format!("{id}.receiver"),
@@ -289,7 +285,7 @@ pub(super) fn expression(
                             }
                         }
                         Some([target]) => {
-                            let args = children(args, refs)?;
+                            let args = refs.operands(args, &id, &span)?;
                             let callee =
                                 Box::new(expression(target, format!("{id}.callee"), &span, refs)?);
                             Node::Invoke { callee, args }

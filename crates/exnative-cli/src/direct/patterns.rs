@@ -119,8 +119,49 @@ pub(super) fn cases(
     Ok(clauses)
 }
 
-// Keep direct arguments for the simple case. Distinct version numbers
-// matter here: f(x, x) is a test, even with one clause and no guards.
+// The wait instruction follows the message handlers. A non-tail call
+// leaves a line marker there. A tail call returns directly and leaves
+// the definition line intact. Restrict this inference to literal arms
+// with a single possible call site, independent of dispatch order.
+fn wait_location(clauses: &[Clause], definition: &Span) -> Option<Span> {
+    fn puts_literal(expr: &Expr) -> bool {
+        matches!(&expr.node, Node::Call { module: Some(module), name, args }
+            if module == "IO" && name == "puts"
+                && matches!(args.as_slice(), [arg] if matches!(arg.node, Node::Binary { .. })))
+    }
+    let mut marker = None;
+    for clause in clauses {
+        let [pattern] = clause.patterns.as_slice() else {
+            return None;
+        };
+        if !clause.guards.is_empty()
+            || !matches!(&pattern.node,
+            PatternNode::Literal { value } if matches!(value.node, Node::Atom { .. }))
+        {
+            return None;
+        }
+        match &clause.body.node {
+            Node::Block { items } => {
+                let [call, result] = items.as_slice() else {
+                    return None;
+                };
+                if marker.is_some()
+                    || !puts_literal(call)
+                    || !matches!(result.node, Node::Atom { .. })
+                {
+                    return None;
+                }
+                marker = Some(&call.span);
+            }
+            Node::Atom { .. } | Node::Integer { .. } | Node::Binary { .. } => (),
+            _ if puts_literal(&clause.body) => (),
+            _ => return None,
+        }
+    }
+    Some(marker.unwrap_or(definition).clone())
+}
+
+// Distinct versions matter here. f(x, x) is a test even with one clause.
 pub(super) fn implementation(
     clauses: &[Term],
     arity: usize,
@@ -146,10 +187,19 @@ pub(super) fn implementation(
                 .enumerate()
                 .all(|(i, v)| !params[..i].contains(v))
         {
-            return Ok(Implementation::Direct {
-                params,
-                body: expression(body, id.into(), span, refs)?,
-            });
+            let mut body = expression(body, id.into(), span, refs)?;
+            if let [param] = params.as_slice()
+                && let Node::Receive {
+                    clauses,
+                    timeout: Some((duration, after)),
+                    beam_timeout_span,
+                } = &mut body.node
+                && matches!(duration.node, Node::Variable { version } if version == *param)
+                && matches!(after.node, Node::Atom { .. })
+            {
+                *beam_timeout_span = wait_location(clauses, span);
+            }
+            return Ok(Implementation::Direct { params, body });
         }
         let id = format!("{id}.clause.{index}");
         let origin = location(meta, span);

@@ -579,16 +579,18 @@ impl<M, R: ExitReason> ActorSystem<M, R> {
                 .contains_key(&pid.process)
     }
 
-    async fn shutdown(&self) -> bool {
-        {
-            let mut tasks = self.tasks.lock().unwrap();
-            tasks.closing = true;
-            for id in tasks.active.keys() {
-                let process = &tasks.endpoints[id];
-                let _ = process.signals.received_exit.set(R::atom("shutdown"));
-                process.signals.ready.notify_one();
-            }
+    fn begin_shutdown(&self) {
+        let mut tasks = self.tasks.lock().unwrap();
+        tasks.closing = true;
+        for id in tasks.active.keys() {
+            let process = &tasks.endpoints[id];
+            let _ = process.signals.received_exit.set(R::atom("shutdown"));
+            process.signals.ready.notify_one();
         }
+    }
+
+    async fn shutdown(&self) -> bool {
+        self.begin_shutdown();
         let stopped = tokio::time::timeout(Duration::from_secs(1), async {
             while !self.tasks.lock().unwrap().active.is_empty() {
                 self.completed.notified().await;
@@ -600,6 +602,16 @@ impl<M, R: ExitReason> ActorSystem<M, R> {
             for child in self.tasks.lock().unwrap().active.values() {
                 child.abort();
             }
+        }
+        #[cfg(feature = "actor-ets")]
+        if stopped {
+            // Drop rows outside the task lock, once every child has left
+            // its final poll. On timeout the system owns them until teardown.
+            let tables = {
+                let mut tasks = self.tasks.lock().unwrap();
+                std::mem::replace(&mut tasks.tables, ActorTables::new())
+            };
+            drop(tables);
         }
         stopped
     }
@@ -1179,7 +1191,10 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
         #[cfg(feature = "actor-timers")]
         let canceled_timers = tasks.timers.remove_process(pid);
         #[cfg(feature = "actor-ets")]
-        let removed_tables = tasks.tables.remove_owner(pid.process);
+        // Cancellation is observed at a poll boundary. During global
+        // shutdown another worker may still be inside a registry lookup.
+        // Ordinary exits must still release tables before notifying monitors.
+        let removed_tables = (!tasks.closing).then(|| tasks.tables.remove_owner(pid.process));
         #[cfg(feature = "tcp")]
         process.tcp.close_all();
         #[cfg(feature = "udp")]

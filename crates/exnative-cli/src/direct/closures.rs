@@ -3,7 +3,7 @@
 use super::{Lowering, expression, function, location, patterns};
 use crate::diagnostic::Span;
 use crate::wire::{Clause, Expr, Implementation, Node};
-use exnative_expander::meta::{atom, list, triple};
+use exnative_expander::meta::{atom, get, list, triple};
 use exnative_syntax::term::Term;
 use std::collections::BTreeSet;
 
@@ -66,18 +66,10 @@ pub(super) fn lift(
     ctx: &mut Lowering,
 ) -> Result<Node, String> {
     let name = ctx.fresh_name();
-    let index = ctx.next_anonymous;
-    ctx.next_anonymous += 1;
     let node = lift_named(name, forms, id, span, ctx)?;
-    let lifted = ctx
-        .lifted
-        .last_mut()
-        .expect("lift_named inserts the outer closure last");
-    let (parent, arity) = &ctx.parent;
-    lifted.stack_origin = Some(crate::wire::StackOrigin {
-        name: format!("-{parent}/{arity}-fun-{index}-"),
-        arity: lifted.arity,
-    });
+    ctx.origins.functions.push(ctx.lifted.len() - 1);
+    ctx.origins.slots.push(ctx.next_anonymous);
+    ctx.next_anonymous += 1;
     Ok(node)
 }
 
@@ -216,4 +208,126 @@ pub(super) fn capture(args: &[Term]) -> Result<Node, String> {
         arity,
         inspected: Some(format!("&{printed}.{function}/{arity}")),
     })
+}
+
+// A relative display filename is valid only for ordinary definitions
+// from the input file. Macro-provided locations retain their own paths.
+pub(super) fn ordinary_source(meta: &Term, clauses: &[Term]) -> bool {
+    fn explicit(term: &Term) -> bool {
+        if let Some((_, meta, _)) = triple(term)
+            && (get(meta, "file").is_some() || get(meta, "keep").is_some())
+        {
+            return true;
+        }
+        match term {
+            Term::Tuple(items) | Term::List { items, .. } => items.iter().any(explicit),
+            _ => false,
+        }
+    }
+    let ordinary = |meta| {
+        ["file", "keep", "context", "generated"]
+            .iter()
+            .all(|key| get(meta, key).is_none())
+    };
+    ordinary(meta)
+        && clauses.iter().all(|clause| {
+            let [meta, _, _, body] = super::tuple(clause) else {
+                return false;
+            };
+            ordinary(meta) && !explicit(body)
+        })
+}
+
+// OTP numbers nested closures before their enclosing fn. It visits
+// consecutive expressions in order but visits sibling operands from
+// right to left. Keep lowering in evaluation order for bindings,
+// diagnostics and effects. Only reorder the stack identities.
+#[derive(Default)]
+pub(super) struct Origins {
+    functions: Vec<usize>,
+    slots: Vec<usize>,
+}
+
+impl Lowering {
+    pub(super) fn finish_origins(&mut self) {
+        let (parent, arity) = &self.parent;
+        let origins = &mut self.origins;
+        for (function, index) in origins.functions.drain(..).zip(origins.slots.drain(..)) {
+            let lifted = &mut self.lifted[function];
+            lifted.stack_origin = Some(crate::wire::StackOrigin {
+                name: format!("-{parent}/{arity}-fun-{index}-"),
+                arity: lifted.arity,
+            });
+        }
+    }
+
+    pub(super) fn operands<'a>(
+        &mut self,
+        args: impl IntoIterator<Item = &'a Term>,
+        id: &str,
+        span: &Span,
+    ) -> Result<Vec<Expr>, String> {
+        let start = self.origins.functions.len();
+        let items = args
+            .into_iter()
+            .enumerate()
+            .map(|(i, arg)| {
+                let from = self.origins.functions.len();
+                let item = expression(arg, format!("{id}.{i}"), span, self)?;
+                // Reverse each group before reversing the whole sequence so
+                // nested operands keep their own internal numbering.
+                self.origins.functions[from..].reverse();
+                Ok::<_, String>(item)
+            })
+            .collect::<Result<_, _>>()?;
+        self.origins.functions[start..].reverse();
+        Ok(items)
+    }
+}
+
+#[test]
+fn delegate_cleanup_closures_belong_to_their_defining_module() {
+    // Projecting a delegated try/after introduces a pair of callbacks.
+    // A later module must never inherit their indexes or stack names.
+    let source = r#"
+defmodule Sequence do
+  defstruct [:items]
+end
+
+defmodule Bridge do
+  def forward(items, state, reducer) do
+    try do
+      Enumerable.reduce(items, state, reducer)
+    after
+      IO.puts("cleanup")
+    end
+  end
+end
+
+defimpl Enumerable, for: Sequence do
+  def count(_), do: {:error, __MODULE__}
+  def member?(_, _), do: {:error, __MODULE__}
+  def slice(_), do: {:error, __MODULE__}
+  def reduce(%Sequence{items: items}, state, reducer) do
+    Bridge.forward(items, state, reducer)
+  end
+end
+
+defmodule NativeProtocolDelegate do
+  def main, do: :ok
+end
+"#;
+    let program = super::lower("delegate.ex", source, Some(Default::default())).unwrap();
+    let names: Vec<_> = program
+        .functions
+        .iter()
+        .filter(|function| function.module == "Bridge")
+        .filter_map(|function| {
+            function
+                .stack_origin
+                .as_ref()
+                .map(|origin| origin.name.as_str())
+        })
+        .collect();
+    assert_eq!(names, ["-forward/3-fun-1-", "-forward/3-fun-0-"]);
 }

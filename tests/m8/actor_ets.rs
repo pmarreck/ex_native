@@ -139,3 +139,58 @@ fn concurrent_insert_new_reserves_a_key_once() {
     })
     .unwrap();
 }
+
+#[test]
+fn in_flight_registry_lookup_survives_shutdown_of_its_table_owner() {
+    let (lookup, after) = run_actors(|reader: Actor<Event>| async move {
+        let parent = reader.pid();
+        let (owner, finished) = reader
+            .spawn_confirmed(
+                move |child| async move {
+                    let table = child
+                        .create_table(
+                            "registry",
+                            TableOptions {
+                                named: true,
+                                kind: TableKind::Set,
+                                protection: Protection::Public,
+                            },
+                        )
+                        .unwrap();
+                    child
+                        .insert_table(
+                            table,
+                            vec![(
+                                b"partition".to_vec(),
+                                TableObject::new(vec![1], Event::Stored),
+                            )],
+                            false,
+                        )
+                        .unwrap();
+                    child.post(parent, Event::Published(table));
+                    std::future::pending::<()>().await;
+                },
+                None,
+            )
+            .unwrap();
+        let table = reader
+            .receive(Deadline::Infinite, |event| match event {
+                Event::Published(table) => Some(*table),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        // Pause the reader between obtaining the name and taking the table
+        // lock. Force owner cleanup to finish first, as another scheduler
+        // can do while a dispatch task is inside its last poll.
+        reader.system.begin_shutdown();
+        assert_eq!(finished.await.unwrap(), "shutdown");
+        assert!(!reader.is_alive(owner));
+        let lookup = reader.lookup_table(table, b"partition".to_vec());
+        assert!(reader.system.shutdown().await);
+        (lookup, reader.table_info(table))
+    })
+    .unwrap();
+    assert_eq!(lookup, Ok(vec![Event::Stored]));
+    assert_eq!(after, None);
+}

@@ -2056,9 +2056,9 @@ local-processes	instructions	208411	223542	exnative-application-0.0.0 distinct f
 local-processes	instructions	2263038703	2257527129	elixir -r m9/with-frame-identity.ex -e Logger.configure(level: :none); NativeWithFrameIdentity.main() -- distinct second retry other
 local-processes	instructions	202919	219453	exnative-application-0.0.0 distinct second retry other
 local-processes	instructions	2257523617	2256481921	elixir -r m9/with-frame-identity.ex -e Logger.configure(level: :none); NativeWithFrameIdentity.main() -- ambiguous first retry other
-local-processes	instructions	159610	159583	exnative-application-0.0.0 ambiguous first retry other
+local-processes	instructions	204179	220485	exnative-application-0.0.0 ambiguous first retry other
 local-processes	instructions	2258442555	2256580245	elixir -r m9/with-frame-identity.ex -e Logger.configure(level: :none); NativeWithFrameIdentity.main() -- ambiguous second retry other
-local-processes	instructions	159972	161281	exnative-application-0.0.0 ambiguous second retry other
+local-processes	instructions	203989	220145	exnative-application-0.0.0 ambiguous second retry other
 local-processes	instructions	2333701939	2330999511	elixir -r m9/bad-boolean.ex -e NativeBadBoolean.rescue_bindings() -- and on
 local-processes	instructions	48253	48253	exnative-application-0.0.0 and on
 local-processes	instructions	2331987660	2331242673	elixir -r m9/bad-boolean.ex -e Logger.configure(level: :none); NativeBadBoolean.main() -- and on
@@ -2514,9 +2514,9 @@ local-processes	instructions	152695	154615	exnative-application-0.0.0 called-wra
 local-processes	instructions	2270944627	2269138602	elixir -r m9/receive-timeout.ex -e Logger.configure(level: :none); NativeActorReceiveTimeout.main() -- called-primed -1
 local-processes	instructions	156342	159432	exnative-application-0.0.0 called-primed -1
 local-processes	instructions	2271031713	2271077317	elixir -r m9/receive-timeout.ex -e Logger.configure(level: :none); NativeActorReceiveTimeout.main() -- tail-call -1
-local-processes	instructions	145683	146472	exnative-application-0.0.0 tail-call -1
+local-processes	instructions	193688	210255	exnative-application-0.0.0 tail-call -1
 local-processes	instructions	2271067947	2270718064	elixir -r m9/receive-timeout.ex -e Logger.configure(level: :none); NativeActorReceiveTimeout.main() -- multiple -1
-local-processes	instructions	147707	149654	exnative-application-0.0.0 multiple -1
+local-processes	instructions	192563	209692	exnative-application-0.0.0 multiple -1
 local-processes	instructions	2213709810	2213024115	elixir -r m9/function-clause.ex -e Logger.configure(level: :none); NativeFunctionCl...(69 bytes) -- direct missing
 local-processes	instructions	173168	188784	exnative-application-0.0.0 direct missing
 local-processes	instructions	2209798179	2210072786	elixir -r m9/function-clause.ex -e Logger.configure(level: :none); NativeFunctionCl...(69 bytes) -- direct known

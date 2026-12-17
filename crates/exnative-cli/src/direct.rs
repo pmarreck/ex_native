@@ -211,6 +211,11 @@ fn lower(
         None
     };
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
+    refs.frame_file = Path::new(file)
+        .strip_prefix(&cwd)
+        .ok()
+        .and_then(Path::to_str)
+        .map(str::to_owned);
     let result = if let Some(lib) = library {
         expand_file_from(&forms, file, &cwd, lib)
     } else {
@@ -350,6 +355,11 @@ fn translate(
             let implementation = patterns::implementation(clauses, arity, &id, &span, &mut refs)?;
             let mut function = function(module_atom, name, arity, span, implementation);
             function.public = public;
+            if let Some(relative) = &refs.frame_file
+                && closures::ordinary_source(meta, clauses)
+            {
+                function.native_frame_file = Some(relative.clone());
+            }
             function.direct_float_frame = float_calls.frame(&function);
             function.specs = signatures
                 .remove(&(name.to_owned(), arity))
@@ -369,6 +379,9 @@ fn translate(
             if let Some(companion) = delegates.lower(&function, &mut refs)? {
                 functions.push(companion);
             }
+            // Delegation can lift callbacks too. Resolve their names before
+            // changing the parent or moving the module’s lifted functions.
+            refs.finish_origins();
             functions.push(function);
         }
         functions.append(&mut refs.lifted);
@@ -390,6 +403,8 @@ struct Lowering {
     module: String,
     parent: (String, usize),
     next_anonymous: usize,
+    origins: closures::Origins,
+    frame_file: Option<String>,
     reserved: BTreeSet<String>,
     next: usize,
     binding_limit: u32,

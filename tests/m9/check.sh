@@ -175,21 +175,21 @@ for mode in first second; do
     line_contains with-frame-identity "${lines[3]}" 'NativeWithFrameExpansion.distinct(mode, input, retry)'
 done
 
-ambiguous_app=$(artifact with-frame-identity executable) || exit
+# Equal arity and a shared macro call site cannot distinguish these
+# helpers by location. Compare both complete identities in expansion order.
 ambiguous_frames=()
 for mode in first second; do
-    run 0 elixir -r "$sources/with-frame-identity.ex" -e "${logger}NativeWithFrameIdentity.main()" -- ambiguous "$mode" retry other
-    expect_bytes "$stderr" ''
+    pair with-frame-identity with-frame-identity "${logger}NativeWithFrameIdentity.main()" 0 ambiguous "$mode" retry other
+    expect_bytes beam.err ''
+    expect_bytes "$stderr" "$with_frame_error"
     mapfile -t lines <"$stdout"
-    [[ ${#lines[@]} == 4 && ${lines[0]} == '-ambiguous/4-fun-'* && ${lines[1]} == 2 ]] ||
-        die "control did not compile distinct same-line with helpers"
+    [[ ${#lines[@]} == 4 && ${lines[0]} == '-ambiguous/4-fun-'* &&
+        ${lines[1]} == 2 && ${lines[2]} == "$sources/with-frame-identity.ex" ]] ||
+        die "wrong equal-arity with identity for $mode"
     line_contains with-frame-identity "${lines[3]}" 'NativeWithFrameExpansion.ambiguous(mode, input, first, second)'
     ambiguous_frames+=("${lines[0]}")
-    run 0 "$ambiguous_app" ambiguous "$mode" retry other
-    expect_bytes "$stdout" $'unresolved\n'
-    expect_bytes "$stderr" "$with_frame_error"
 done
-[[ ${ambiguous_frames[0]} != "${ambiguous_frames[1]}" ]] || die 'control reused one BEAM helper'
+[[ ${ambiguous_frames[0]} != "${ambiguous_frames[1]}" ]] || die 'reused one with helper'
 
 for operator in and or; do
     if [[ $operator == and ]]; then boolean=false; else boolean=true; fi
@@ -659,14 +659,8 @@ for mode in tail-call multiple; do
         multiple) function=multiple_arms; marker='IO.puts("called among multiple arms")' ;;
     esac
     origin=$(source_line receive-timeout "$marker") || die 'missing receive boundary origin'
-    run 0 elixir -r "$timeout_source" -e "$timeout_expression" -- "$mode" -1
     printf -v output_text 'timeout_value\n%s\n%s\n%s\n' "$function" "$timeout_source" "$origin"
-    expect_bytes "$stdout" "$output_text"
-    expect_bytes "$stderr" ''
-    executable=$(artifact monitor-receive-timeout executable) || exit
-    run 0 "$executable" "$mode" -1
-    expect_bytes "$stdout" $':error\n'
-    expect_bytes "$stderr" "$timeout_error"
+    exact monitor-receive-timeout receive-timeout "$timeout_expression" "$output_text" "$timeout_error" "$mode" -1
 done
 
 origin=$(source_line function-clause 'def choose("known"') || die 'missing function clause origin'
