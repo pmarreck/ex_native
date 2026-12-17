@@ -338,7 +338,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         Action::Check => {}
         Action::Explain => {
             #[cfg(feature = "independent")]
-            let report = direct::explain(&program.reachability, &references).map_err(internal)?;
+            let report = direct::explain(&program, &references).map_err(internal)?;
             #[cfg(not(feature = "independent"))]
             let report = serde_json::to_string_pretty(&program.reachability).map_err(internal)?;
             println!("{report}");

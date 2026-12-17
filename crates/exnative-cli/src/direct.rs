@@ -11,7 +11,7 @@ mod project;
 mod receivers;
 mod specs;
 mod structs;
-use crate::analysis::Reachability;
+use crate::analysis::{EnvKey, ExprKind, Program};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Function, Implementation};
 use exnative_expander::meta::{atom, get, list, triple};
@@ -37,8 +37,8 @@ pub(crate) struct References {
     structs: BTreeSet<(usize, usize, String)>,
 }
 
-pub(crate) fn explain(program: &Reachability, files: &[References]) -> serde_json::Result<String> {
-    let mut report = serde_json::to_value(program)?;
+pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Result<String> {
+    let mut report = serde_json::to_value(&program.reachability)?;
     let mut occurrences = Vec::new();
     for refs in files {
         for (module, facts) in &refs.source.modules {
@@ -70,10 +70,24 @@ pub(crate) fn explain(program: &Reachability, files: &[References]) -> serde_jso
                     && fact.site.is_some_and(|(line, column)| {
                         refs.structs.contains(&(line, column, module.clone()))
                     });
+                let path = match &fact.role {
+                    Role::Config(path) => Some(path.as_slice()),
+                    _ => None,
+                };
+                let configured = !fact.assumed && path.is_some_and(|path|{
+                    let [app,key]=path else{return false};
+                    program.application_env.iter().any(|cell|{
+                        cell.module_receiver &&
+                        matches!(&cell.name,EnvKey::Application(a,k) if a==app && k==key) &&
+                        matches!(cell.initial.as_ref().map(|v|&v.kind),Some(ExprKind::Atom(name)) if name==module)
+                    })
+                });
                 occurrences.push(json!({
-                "file":refs.source.files[fact.file], "line":fact.line, "column":fact.column,
-                "atom":module, "role":role, "confirmed_call":confirmed, "receiver_argument":forwarded, "confirmed_struct":structure, "assumed":fact.assumed
-            }));
+                    "file":refs.source.files[fact.file], "line":fact.line, "column":fact.column,
+                    "atom":module, "role":role, "confirmed_call":confirmed,
+                    "receiver_argument":forwarded, "confirmed_struct":structure,
+                    "config_path":path, "config_receiver":configured, "assumed":fact.assumed
+                }));
             }
         }
     }

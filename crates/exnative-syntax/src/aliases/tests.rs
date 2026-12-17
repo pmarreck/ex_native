@@ -169,7 +169,7 @@ fn records_how_each_alias_is_used() {
 
 #[test]
 fn records_configuration_key_paths() {
-    let source = "import Config\nconfig :app, App.Endpoint, pubsub_server: App.PubSub, render: [layout: {App.Layouts, :app}]\nconfig :app, ecto_repos: [App.Repo]\n";
+    let source = "import Config\nconfig :app, App.Endpoint, pubsub_server: App.PubSub, render: [layout: {App.Layouts, :app}]\nconfig :app, ecto_repos: [App.Repo]\nconfig :app, :handler, App.Handler\n";
     let path = |keys: &[&str]| Role::Config(keys.iter().map(|key| (*key).to_owned()).collect());
     let found = roles(source, true);
     assert_eq!(
@@ -194,6 +194,12 @@ fn records_configuration_key_paths() {
                 27,
                 path(&["app", "ecto_repos"]),
                 "Elixir.App.Repo".to_owned()
+            ),
+            (
+                4,
+                24,
+                path(&["app", "handler"]),
+                "Elixir.App.Handler".to_owned()
             ),
         ]
     );

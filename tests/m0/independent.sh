@@ -313,3 +313,48 @@ exn emit-rust forwarding --native --out-dir forwarded
 cargo build --manifest-path forwarded/Cargo.toml --offline --frozen
 forwarded/target/debug/exnative-application >forwarded.out
 diff -u receivers.out forwarded.out
+
+# A configuration value is a module when used as an apply receiver.
+# A second setting naming the same atom must remain ordinary data.
+mkdir -p configured-handler/{config,lib}
+cat >configured-handler/mix.exs <<'EX'
+defmodule MyApp.MixProject do
+  use Mix.Project
+  def project, do: [app: :my_app, version: "0.1.0"]
+end
+EX
+cat >configured-handler/config/config.exs <<'EX'
+import Config
+config :my_app, :handler, MyApp.Handler
+config :my_app, label: MyApp.Handler, other: Missing.Name
+EX
+cat >configured-handler/lib/main.ex <<'EX'
+defmodule MyApp.Handler do
+  def run, do: "configured"
+end
+
+defmodule MyApp do
+  def main do
+    IO.puts(Application.get_env(:my_app, :label) == MyApp.Handler)
+    IO.puts(Application.fetch_env!(:my_app, :other) == Missing.Name)
+    IO.puts(apply(Application.fetch_env!(:my_app, :handler), :run, []))
+  end
+end
+EX
+exn explain-reachability configured-handler --native >handler.json
+jq -e '.source_aliases | map(select(.role=="config")) |
+  length==3 and (map(select(.config_receiver) | .config_path)==[["my_app","handler"]])' handler.json
+exn emit-rust configured-handler --native --out-dir handler
+cargo build --manifest-path handler/Cargo.toml --offline --frozen
+handler/target/debug/exnative-application >handler.out
+printf 'true\ntrue\nconfigured\n' >expected
+diff -u expected handler.out
+sed -i 's/^defmodule MyApp.Handler do/defmodule MyApp.Other do/' configured-handler/lib/main.ex
+if exn check configured-handler --native --diagnostics json >stdout 2>stderr; then
+  echo 'accepted a missing module selected by configuration' >&2
+  exit 1
+fi
+sed -n '/^error\[EXN-CONFIG-MODULE\]/,/^  See docs/p' "${13}" >expected
+test -s expected
+tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+diff -u expected actual

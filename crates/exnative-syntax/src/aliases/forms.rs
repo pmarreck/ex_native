@@ -127,6 +127,10 @@ pub(super) fn defmodule(
 pub(super) fn config(app: &str, rest: &[Term], scope: &mut Scope, out: &mut Vec<Reference>) {
     let mut path = vec![app.to_owned()];
     let mut rest = rest;
+    if let [Term::Atom(key), value] = rest {
+        path.push(key.clone());
+        rest = std::slice::from_ref(value);
+    }
     if let Some((first, others)) = rest.split_first()
         && let Some(segments) = segments_of(first)
     {
