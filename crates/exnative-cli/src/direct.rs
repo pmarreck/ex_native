@@ -315,7 +315,9 @@ fn function(
         adapter_fallback: false,
         native_helper: false,
         provenance: None,
-        original_macro_expansions: None,
+        // No stock macro can execute on this source path. The compiler's
+        // dependency check also excludes precompiled frontend inputs.
+        original_macro_expansions: Some(Default::default()),
         direct_float_frame: None,
         native_frame_file: None,
         lifted: false,

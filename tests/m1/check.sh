@@ -159,7 +159,22 @@ check_application() {
     compiler 0 check "$source_file" "$entry"
     expect_bytes "$stdout" ''
     compiler 0 explain-reachability "$source_file" "$entry"
-    check_json "$stdout" --slurpfile expected_graph "$graph" '. == $expected_graph[0]'
+    if [[ $name == defaults ]]; then
+        # Rust supplies the wrapper and expands the attribute itself.
+        # Pin both provenance reports and compare every other field.
+        check_json "$graph" '
+            .original == {} and .original_macro_expansions == {} and
+            .unmeasured_macro_functions == []
+        '
+        check_json "$stdout" --slurpfile expected_graph "$graph" '
+            . == ($expected_graph[0] + {
+                original: {"injected:elixir_def": ["Defaults.output/0"]},
+                original_macro_expansions: {"Defaults.output/0": {"Kernel.@/1": 2}}
+            })
+        '
+    else
+        check_json "$stdout" --slurpfile expected_graph "$graph" '. == $expected_graph[0]'
+    fi
     line_count=$(wc -l <"$evidence/main.rs") || exit
     check_json "$evidence/source-map.json" --arg suffix "$name.ex" --argjson lines "$line_count" '
         length > 0 and all(.[]; .generated_line >= 1 and .generated_line <= $lines and

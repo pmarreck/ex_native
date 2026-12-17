@@ -596,3 +596,20 @@ from the Unicode data pinned for the two language releases. The
 VM-based generator and checks that its dependency graph includes Elixir
 and Erlang. The `independentFrontend` check walks the build inputs of
 both versions of the independent compiler and checks its runtime closure.
+
+### Application builds using direct expansion
+
+The regular Nix builds of the hello, puts, calls, defaults and sigil
+examples and the actor PID example use the independent compiler.
+Their existing checks compare output with pinned Elixir separately.
+The compiler dependency check includes the application derivations so
+that adding a VM to their build inputs fails even if the resulting
+executable is self-contained.
+
+The defaults wrapper comes from the Rust expander. Its reachability
+report has no injected stock definition and no stock attribute macros.
+The M1 check requires these fields to be empty and checks the Elixir
+frontend's exact provenance for the same wrapper. It compares the rest
+of the two graphs for equality. There is no automatic second attempt
+on either path. General CLI compilation still uses the previous
+frontend outside the independent package.
