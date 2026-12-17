@@ -62,6 +62,9 @@ pub(super) fn pattern(
                 }
                 PatternNode::Fields { entries }
             }
+            ("<<>>", Some(parts)) => PatternNode::Segments {
+                segments: super::bits::matches(parts, &id, &span, refs)?,
+            },
             ("{}", Some(parts)) => PatternNode::Tuple {
                 items: patterns(parts, &id, &span, refs)?,
             },

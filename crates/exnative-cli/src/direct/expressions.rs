@@ -6,7 +6,6 @@ use crate::wire::{Expr, Node};
 use exnative_eval::bigint::Big;
 use exnative_expander::meta::{atom, get, is_true, list, triple};
 use exnative_syntax::term::{Integer, Term};
-use std::fmt::Write;
 
 /// [a, b | tail] ends with a quoted | node, while a list unquoted as
 /// data can have a real improper tail. Lower both without flattening it.
@@ -82,13 +81,13 @@ pub(super) fn expression(
         });
     }
     let node = match term {
-        Term::Binary(bytes) => {
-            let mut hex = String::with_capacity(bytes.len() * 2);
-            for b in bytes {
-                write!(&mut hex, "{b:02x}").unwrap();
-            }
-            Node::Binary { hex }
-        }
+        Term::Binary(bytes) => Node::Binary {
+            hex: super::bits::hex(bytes),
+        },
+        Term::BitBinary { bytes, bits } => Node::Bitstring {
+            hex: super::bits::hex(bytes),
+            bit_length: (bytes.len() - 1) * 8 + usize::from(*bits),
+        },
         Term::Integer(Integer::Small(value)) => Node::Integer {
             decimal: value.to_string(),
         },
@@ -183,8 +182,9 @@ pub(super) fn expression(
                 Some("%{}") => map(args, &id, &span, refs)?,
                 Some("fn") => closures::lift(args, &id, &span, refs)?,
                 Some("receive") => patterns::receive(args, &id, &span, refs)?,
+                Some("<<>>") => super::bits::build(args, &id, &span, refs)?,
                 Some("try") => super::handlers::lower(args, &id, &span, refs)?,
-                Some("%" | "&" | "for" | "with" | "<<>>") => {
+                Some("%" | "&" | "for" | "with") => {
                     return Err(format!("{id}: unsupported special form {head:?}"));
                 }
                 Some(name) => Node::Call {

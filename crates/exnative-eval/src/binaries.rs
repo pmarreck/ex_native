@@ -19,7 +19,7 @@ use crate::value::{Bindings, Value};
 use crate::{Evaluated, error, unsupported};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     Integer,
     Float,
     Binary,
@@ -29,12 +29,19 @@ enum Kind {
     Utf32,
 }
 
-struct Spec<'t> {
-    kind: Kind,
-    size: Option<&'t Term>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    Big,
+    Little,
+    Native,
+}
+
+pub struct Spec<'t> {
+    pub kind: Kind,
+    pub size: Option<&'t Term>,
     unit: Option<usize>,
-    signed: bool,
-    little: bool,
+    pub signed: bool,
+    pub order: Order,
 }
 
 fn badarg<T>() -> Evaluated<T> {
@@ -42,7 +49,7 @@ fn badarg<T>() -> Evaluated<T> {
 }
 
 /// A segment's value and spec.
-fn segment(term: &Term) -> Evaluated<(&Term, Spec<'_>)> {
+pub fn segment(term: &Term) -> Evaluated<(&Term, Spec<'_>)> {
     let Some((name, _, args)) = triple(term) else {
         return unsupported("a bitstring segment without its type");
     };
@@ -54,7 +61,7 @@ fn segment(term: &Term) -> Evaluated<(&Term, Spec<'_>)> {
         size: None,
         unit: None,
         signed: false,
-        little: false,
+        order: Order::Big,
     };
     read_spec(spec_term, &mut spec)?;
     Ok((value, spec))
@@ -80,15 +87,24 @@ fn read_spec<'t>(term: &'t Term, spec: &mut Spec<'t>) -> Evaluated<()> {
         ("utf32", None) => spec.kind = Kind::Utf32,
         ("signed", None) => spec.signed = true,
         ("unsigned", None) => spec.signed = false,
-        ("big", None) => spec.little = false,
-        ("little" | "native", None) => spec.little = true,
+        ("big", None) => spec.order = Order::Big,
+        ("little", None) => spec.order = Order::Little,
+        ("native", None) => spec.order = Order::Native,
         (other, _) => return unsupported(format!("the bitstring type {other}")),
     }
     Ok(())
 }
 
 impl Spec<'_> {
-    fn unit(&self) -> usize {
+    fn little(&self) -> bool {
+        match self.order {
+            Order::Big => false,
+            Order::Little => true,
+            Order::Native => cfg!(target_endian = "little"),
+        }
+    }
+
+    pub fn unit(&self) -> usize {
         self.unit.unwrap_or(match self.kind {
             Kind::Binary => 8,
             _ => 1,
@@ -96,7 +112,7 @@ impl Spec<'_> {
     }
 
     /// The default size, in units, of a segment with none.
-    fn default_size(&self) -> Option<i64> {
+    pub fn default_size(&self) -> Option<i64> {
         match self.kind {
             Kind::Integer => Some(8),
             Kind::Float => Some(64),
@@ -149,7 +165,7 @@ fn encode_utf(kind: Kind, codepoint: &Value, little: bool) -> Option<Vec<u8>> {
 }
 
 /// The bits of an integer segment: big-endian, or little-endian.
-fn integer_bits(value: &Big, size: usize, little: bool) -> Evaluated<Bits> {
+pub fn integer_bits(value: &Big, size: usize, little: bool) -> Evaluated<Bits> {
     let mut bits = Bits::default();
     bits.push_integer(value, size);
     Ok(if little { little_endian(&bits) } else { bits })
@@ -216,7 +232,7 @@ impl Frame<'_> {
             };
             let bits = match spec.kind {
                 Kind::Integer => match value.as_big() {
-                    Some(integer) => integer_bits(&integer, size.unwrap_or(8), spec.little)?,
+                    Some(integer) => integer_bits(&integer, size.unwrap_or(8), spec.little())?,
                     None => return badarg(),
                 },
                 Kind::Float => {
@@ -226,7 +242,7 @@ impl Frame<'_> {
                         Value::Big(integer) => integer.to_f64(),
                         _ => None,
                     };
-                    match float.map(|float| float_bits(float, size.unwrap_or(64), spec.little)) {
+                    match float.map(|float| float_bits(float, size.unwrap_or(64), spec.little())) {
                         Some(bits) => match bits? {
                             Some(bits) => bits,
                             None => return badarg(),
@@ -248,7 +264,7 @@ impl Frame<'_> {
                     }
                 }
                 Kind::Utf8 | Kind::Utf16 | Kind::Utf32 => {
-                    match encode_utf(spec.kind, &value, spec.little) {
+                    match encode_utf(spec.kind, &value, spec.little()) {
                         Some(bytes) => Bits::from_bytes(bytes),
                         None => return badarg(),
                     }
@@ -312,7 +328,7 @@ impl Frame<'_> {
                         return Ok(None);
                     }
                     let mut taken = bits.slice(at, size);
-                    if spec.little {
+                    if spec.little() {
                         taken = big_endian(&taken);
                     }
                     let integer = if spec.signed {
@@ -331,7 +347,7 @@ impl Frame<'_> {
                     else {
                         return Ok(None);
                     };
-                    if spec.little {
+                    if spec.little() {
                         bytes.reverse();
                     }
                     let float = match size {
@@ -362,7 +378,7 @@ impl Frame<'_> {
                     (Value::bitstring(bits.slice(at, size)), size)
                 }
                 Kind::Utf8 | Kind::Utf16 | Kind::Utf32 => {
-                    match decode_utf(spec.kind, bits, at, spec.little) {
+                    match decode_utf(spec.kind, bits, at, spec.little()) {
                         Some((codepoint, taken)) => (Value::Int(i64::from(codepoint)), taken),
                         None => return Ok(None),
                     }

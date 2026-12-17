@@ -1,5 +1,6 @@
 //! Lower the Rust expander's module payloads directly to the analyzer's
 //! input. This build has no fallback to the Elixir frontend.
+mod bits;
 mod closures;
 mod expressions;
 mod handlers;

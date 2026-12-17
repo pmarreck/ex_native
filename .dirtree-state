@@ -148,6 +148,7 @@ annotate=[
 	crates/exnative-cli/src/contracts.rs = Checks call arguments and results against @spec contracts
 	crates/exnative-cli/src/diagnostic.rs = Span and boxed Diagnostic types for compile errors
 	crates/exnative-cli/src/direct.rs = Translates independently expanded definitions to analyzer input and tracks source aliases
+	crates/exnative-cli/src/direct/bits.rs = Builds bitstrings and translates segment patterns
 	crates/exnative-cli/src/direct/closures.rs = Lifts anonymous functions and collects the versions they capture
 	crates/exnative-cli/src/direct/expressions.rs = Translates expanded calls, containers, control flow and literal values
 	crates/exnative-cli/src/direct/handlers.rs = Translates try bodies, rescue and catch clauses, and cleanup

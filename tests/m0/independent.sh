@@ -87,3 +87,17 @@ printf 'from a worker\nsaved message\nempty mailbox\n' >expected
 diff -u expected independent-actor.out
 printf 'true\ntrue\ntrue\ntrue\nsame actor after suspension\n' >expected
 diff -u expected pid.out
+
+for app in sdk-macro cross-target; do
+  case "$app" in
+    sdk-macro) src=$5 ;;
+    cross-target) src=$6 ;;
+  esac
+  exn emit-rust "$src" --native --out-dir "$app"
+  cargo build --manifest-path "$app/Cargo.toml" --offline --frozen
+  "$app/target/debug/exnative-application" world >"$app.out"
+done
+printf 'world!\n' >expected
+diff -u expected sdk-macro.out
+printf 'world says café\n239\nabc\n' >expected
+diff -u expected cross-target.out
