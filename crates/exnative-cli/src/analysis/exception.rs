@@ -209,7 +209,7 @@ impl Analyzer<'_> {
             .iter()
             .find(|(name, _)| name == field)
             .ok_or_else(unsupported)?;
-        if field == "message" && *ty != Type::Binary {
+        if field == "message" && !ty.is_binary() {
             return Err(unsupported());
         }
         let projected = TypedExpr {
@@ -273,7 +273,7 @@ impl Analyzer<'_> {
         });
         // A result that may not be a binary is described as Exception.message/1
         // describes it, which needs the exception value a second time.
-        if nonraising && ty == Type::Binary {
+        if nonraising && ty.is_binary() {
             return Ok((ty, ExprKind::Call(target, args)));
         }
         let [exception] =

@@ -157,3 +157,25 @@ set of keys because its documented order is unspecified. The four
 pinned `proplists_SUITE` cases pass. The native fixture compares
 complete maps by exact equality and checks every public arity
 with the direct clean-provenance gate.
+
+## Independent compiler survey, 2026-12-17
+
+Run `nix build .#legacyPackages.x86_64-linux.erlangNativeSurvey` to produce
+the per-entry TSV. The oracle generates inputs for this survey. Workers
+copy only source and the manifest into isolated projects. Each successful
+row requires a successful compiler exit with no error diagnostic. Crashes,
+missing diagnostics on failure and malformed JSON fail the survey.
+
+The first independent run on the 62-entry native manifest accepted 50
+entries after the Mix reader learned `erlc_paths`. The missing calls were
+nine calendar functions, two tree functions and membership in a version 2
+set. Both native and actor examples now agree with pinned OTP for those
+operations. The combined 62-entry comparison produced 1,843 matching
+output lines with the independent compiler. That differential test
+selects its inputs using BEAM and cannot establish build independence.
+
+The complete survey now accepts 104 of 160 entry points. Of the 56
+remaining diagnostics, 43 report missing calls, eight concern types,
+and five require the actor target. An accepted source check alone says
+nothing about the generated program's behavior. Promote additional
+entries only after compiling and comparing the executable with OTP.

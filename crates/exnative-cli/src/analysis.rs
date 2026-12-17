@@ -60,6 +60,8 @@ mod mfa_apply;
 mod optional_string_chars;
 mod partial_arithmetic;
 mod pattern;
+#[cfg(all(test, feature = "independent"))]
+pub(crate) use pattern::CASE_VISITS;
 mod registry;
 mod runtime_code;
 mod stream;
@@ -183,6 +185,28 @@ impl Type {
 
     pub fn is_atom(self) -> bool {
         matches!(self, Self::Atom(_))
+    }
+
+    pub fn is_integer(self) -> bool {
+        matches!(self, Self::Integer)
+    }
+
+    pub fn is_float(self) -> bool {
+        matches!(self, Self::Float)
+    }
+
+    pub fn is_binary(self) -> bool {
+        matches!(self, Self::Binary)
+    }
+
+    pub fn is_binary_list(self) -> bool {
+        matches!(self, Self::BinaryList)
+    }
+
+    /// Test the bitstring variant alone. Use is_bit_sequence for both
+    /// binary and bitstring inputs.
+    pub fn is_bitstring_type(self) -> bool {
+        matches!(self, Self::Bitstring)
     }
 
     pub fn is_bit_sequence(self) -> bool {
@@ -1933,11 +1957,11 @@ impl Adapter {
 
     fn specialize(self, args: &[TypedExpr]) -> Self {
         if self == Self::Regex(RegexCall::Operator)
-            && args.iter().all(|argument| argument.ty == Type::Binary)
+            && args.iter().all(|argument| argument.ty.is_binary())
         {
             return Self::BinaryContains;
         }
-        if !args.iter().any(|arg| arg.ty == Type::Float) {
+        if !args.iter().any(|arg| arg.ty.is_float()) {
             return self;
         }
         match self {
@@ -6320,6 +6344,8 @@ struct CallFrame {
     /// Variables known to hold a literal module, so `variable.f(...)` calls
     /// resolve statically.
     receivers: BTreeMap<u32, String>,
+    read_parameters: app_env::ReadParameters,
+    exports: BTreeSet<(u32, String, usize)>,
 }
 
 #[derive(Clone)]
@@ -6334,7 +6360,7 @@ struct Callable {
 
 /// An instance's argument layouts and the literal modules it was called with
 /// at receiver positions (`Function::module_params`).
-type InstanceKey = (Vec<Type>, Vec<(usize, String)>);
+type InstanceKey = (Vec<Type>, Vec<(usize, String)>, app_env::ReadParameters);
 
 type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<InstanceKey, Type>>;
 
@@ -6546,7 +6572,7 @@ impl Analyzer<'_> {
                 instances
                     .iter()
                     .filter(|(_, instance)| self.active.contains_key(*instance))
-                    .map(|((layouts, _), _)| layouts.clone())
+                    .map(|((layouts, ..), _)| layouts.clone())
                     .collect()
             })
             .unwrap_or_default();
@@ -6585,7 +6611,8 @@ impl Analyzer<'_> {
             )
             .filter_map(|index| Some((index, self.literal_module(inputs.get(index)?)?)))
             .collect();
-        let key = (args.clone(), literals.clone());
+        let read_parameters = self.read_parameters(function, inputs);
+        let key = (args.clone(), literals.clone(), read_parameters.clone());
         let instance = self.instance_id(id, &key);
         if let Some(lowered) = self.lowered.get(&instance) {
             return Ok((instance, lowered.body.ty));
@@ -6713,6 +6740,8 @@ impl Analyzer<'_> {
             None => BTreeMap::new(),
         };
         self.stack.push(CallFrame {
+            exports: BTreeSet::new(),
+            read_parameters,
             source: id.clone(),
             instance: instance.clone(),
             entry: call.clone(),
@@ -6866,7 +6895,7 @@ impl Analyzer<'_> {
         self.active.remove(&instance);
         let direct_float_frame = function.direct_float_frame.filter(|frame| {
             matches!(&body.kind, ExprKind::FloatBinary(operation, left, right)
-                if left.ty == Type::Float && right.ty == Type::Float
+                if left.ty.is_float() && right.ty.is_float()
                     && (matches!(frame, DirectFloatFrame::Bare) || *operation == FloatOp::Multiply))
         });
         self.lowered.insert(
@@ -7360,7 +7389,7 @@ impl Analyzer<'_> {
             Node::Try { .. } => self.try_expression(expr, caller, params)?,
             Node::Raise { message } => {
                 let message = self.expression(message, caller, params)?;
-                if message.ty == Type::Binary {
+                if message.ty.is_binary() {
                     self.record_capability("raise", "raise RuntimeError");
                     (
                         Type::ATOM,
@@ -7467,11 +7496,24 @@ impl Analyzer<'_> {
                     );
                     return self.call(expr, caller, params, Some(&module), name, args);
                 }
-                return Err(self.reject(
-                    "EXN-TYPE-UNRESOLVED",
-                    format!("call to {name}/{arity} needs a statically resolved module. Use a direct module call"),
-                    &expr.span,
-                ));
+                let checked = matches!(target.kind, ExprKind::Variable(version)
+                    if self.stack.last().is_some_and(|frame|
+                        frame.exports.contains(&(version, name.clone(), *arity))));
+                if !checked || *arity != args.len() {
+                    return Err(self.reject(
+                        "EXN-TYPE-UNRESOLVED",
+                        format!("call to {name}/{arity} needs a statically resolved module. Use a direct module call"),
+                        &expr.span,
+                    ));
+                }
+                let arguments = self.collection_items(args, caller, params)?;
+                let function = TypedExpr {
+                    id: format!("{}.checked_name", expr.id),
+                    ty: Type::ATOM,
+                    kind: ExprKind::Atom(name.clone()),
+                    span: expr.span.clone(),
+                };
+                self.apply_runtime_module(target, function, name, arguments, &expr.span)?
             }
             Node::List { items, tail } => {
                 let items = self.collection_items(items, caller, params)?;
@@ -7512,7 +7554,7 @@ impl Analyzer<'_> {
                         Some((name.clone(), field.ty))
                     })
                     .collect::<Option<_>>();
-                let distinct_float_keys = fields.is_some_and(|(key, _)| key == Type::Float) && {
+                let distinct_float_keys = fields.is_some_and(|(key, _)| key.is_float()) && {
                     let mut keys = BTreeSet::new();
                     typed.iter().all(|(key, _)| {
                         let ExprKind::Float(bits) = key.kind else {
@@ -7551,7 +7593,7 @@ impl Analyzer<'_> {
             }
             Node::AtomWords { value } => {
                 let value = self.expression(value, caller, params)?;
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "atom word sigils require a binary",
@@ -7973,7 +8015,7 @@ impl Analyzer<'_> {
             let mapper = self.expression(mapper, caller, params)?;
             self.record_adapter(map);
             let (ty, kind) = self.iterate([source, mapper], Iteration::EnumMap, map_span, true)?;
-            if ty == Type::Binary {
+            if ty.is_binary() {
                 self.record_adapter(join);
                 self.record_capability("enum-map-join", "Enum.map/2 |> Enum.join/1");
                 (ty, kind)
@@ -8432,7 +8474,7 @@ impl Analyzer<'_> {
             }
             ExprKind::EmptyEnumeration => Some(Ok("Enum.EmptyError".to_owned())),
             ExprKind::IntegerBinary(BinaryOp::Divide | BinaryOp::Remainder, left, right)
-                if left.ty == Type::Integer && right.ty == Type::Integer =>
+                if left.ty.is_integer() && right.ty.is_integer() =>
             {
                 // Numeric analysis promotes a quotient that is unproven or out of i64 range.
                 Some(Ok("ArithmeticError".to_owned()))
@@ -9283,7 +9325,7 @@ impl Analyzer<'_> {
                 &options.span,
             )
         };
-        let message = if options.ty == Type::Binary {
+        let message = if options.ty.is_binary() {
             options
         } else {
             let ExprKind::List { items, tail: None } = options.kind else {
@@ -9307,7 +9349,7 @@ impl Analyzer<'_> {
                     return Err(unsupported());
                 };
                 if !matches!(&key.kind, ExprKind::Atom(name) if name == "message")
-                    || value.ty != Type::Binary
+                    || !value.ty.is_binary()
                 {
                     return Err(unsupported());
                 }
@@ -9348,7 +9390,7 @@ impl Analyzer<'_> {
             let mut args = args.into_iter();
             let position = args.next().expect("resolved element position");
             let tuple = args.next().expect("resolved element tuple");
-            if position.ty != Type::Integer {
+            if !position.ty.is_integer() {
                 return Err(self.reject(
                     "EXN-TYPE",
                     "erlang.element/2 requires an integer position",
@@ -9462,10 +9504,8 @@ impl Analyzer<'_> {
             Adapter::StandardInput { count, latin1 } => {
                 let prompt = args.next().expect("standard input prompt");
                 let count = count.then(|| args.next().expect("standard input count"));
-                if prompt.ty != Type::Binary
-                    || count
-                        .as_ref()
-                        .is_some_and(|count| count.ty != Type::Integer)
+                if !prompt.ty.is_binary()
+                    || count.as_ref().is_some_and(|count| !count.ty.is_integer())
                 {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -9565,11 +9605,12 @@ impl Analyzer<'_> {
                 } else {
                     argument
                 };
-                if raw && argument.ty != Type::Binary {
+                if raw && !argument.ty.is_binary() {
                     if self
                         .shapes
                         .alternatives(&argument.ty)
-                        .contains(&Type::Binary)
+                        .iter()
+                        .any(|ty| ty.is_binary())
                     {
                         return Err(self.reject(
                             "EXN-TYPE",
@@ -9607,7 +9648,8 @@ impl Analyzer<'_> {
                 if self
                     .shapes
                     .alternatives(&argument.ty)
-                    .contains(&Type::Float)
+                    .iter()
+                    .any(|ty| ty.is_float())
                 {
                     self.record_capability("float-formatting", adapter.name());
                 }
@@ -9699,7 +9741,7 @@ impl Analyzer<'_> {
             }
             Adapter::StringToCharlist => {
                 let value = args.next().expect("resolved String.to_charlist arity");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "String.to_charlist/1 requires a binary",
@@ -9849,7 +9891,7 @@ impl Analyzer<'_> {
                     return self.lower_call(helper, None, args.collect(), span);
                 }
                 let path = args.next().expect("resolved file list directory arity");
-                if path.ty != Type::Binary {
+                if !path.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "native file:list_dir requires a binary path",
@@ -9878,7 +9920,7 @@ impl Analyzer<'_> {
                     return self.lower_call(helper, None, args.collect(), span);
                 }
                 let path = args.next().expect("resolved file read arity");
-                if path.ty != Type::Binary {
+                if !path.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "native file:read_file requires a binary path",
@@ -9936,7 +9978,7 @@ impl Analyzer<'_> {
             }
             Adapter::SystemEnv(op) => {
                 let name = args.next().expect("resolved System environment name");
-                if name.ty != Type::Binary {
+                if !name.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a binary variable name", adapter.name()),
@@ -9945,7 +9987,7 @@ impl Analyzer<'_> {
                 }
                 let default = args.next();
                 if let Some(default) = &default
-                    && default.ty != Type::Binary
+                    && !default.ty.is_binary()
                     && !matches!(&default.kind, ExprKind::Atom(atom) if atom == "nil")
                 {
                     return Err(self.reject(
@@ -9994,13 +10036,13 @@ impl Analyzer<'_> {
                     if item.is_none() {
                         return Ok((value.ty, value.kind));
                     }
-                    if item == Some(Type::Integer) {
+                    if item.is_some_and(Type::is_integer) {
                         self.record_capability("typed-list", adapter.name());
                         self.record_capability("list-titlecase", adapter.name());
                         return Ok((value.ty, ExprKind::UnicodeListTitlecase(Box::new(value))));
                     }
                 }
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "native string:titlecase requires a binary or a typed charlist",
@@ -10023,7 +10065,7 @@ impl Analyzer<'_> {
                 let left = args.next().expect("left Jaro argument");
                 let right = args.next().expect("right Jaro argument");
                 for argument in [&left, &right] {
-                    if argument.ty != Type::Binary {
+                    if !argument.ty.is_binary() {
                         return Err(self.reject(
                             "EXN-TYPE",
                             format!("{} requires binary arguments", adapter.name()),
@@ -10051,7 +10093,7 @@ impl Analyzer<'_> {
                 let left = args.next().expect("left Myers diff argument");
                 let right = args.next().expect("right Myers diff argument");
                 for argument in [&left, &right] {
-                    if argument.ty != Type::Binary {
+                    if !argument.ty.is_binary() {
                         return Err(self.reject(
                             "EXN-TYPE",
                             "String.myers_difference/2 requires binary arguments",
@@ -10161,7 +10203,7 @@ impl Analyzer<'_> {
             Adapter::UnicodeConversion(conversion) => self.unicode_conversion(conversion, args)?,
             Adapter::UnicodeNormalization(form) => {
                 let value = args.next().expect("resolved Unicode normalization arity");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!(
@@ -10185,7 +10227,7 @@ impl Analyzer<'_> {
             }
             Adapter::Grapheme(operation) => {
                 let value = args.next().expect("resolved string operation arity");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a binary", operation.name()),
@@ -10256,7 +10298,7 @@ impl Analyzer<'_> {
                         },
                     ));
                 }
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return self.nested_unicode_grapheme(value);
                 }
                 self.record_capability("typed-list", adapter.name());
@@ -10282,7 +10324,7 @@ impl Analyzer<'_> {
             }
             Adapter::UnicodeCodepoint => {
                 let value = args.next().expect("resolved Unicode codepoint source");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return self.flat_unicode_codepoint(value);
                 }
                 self.record_capability("typed-list", adapter.name());
@@ -10331,7 +10373,7 @@ impl Analyzer<'_> {
                 } else {
                     (second, first)
                 };
-                if subject.ty != Type::Binary {
+                if !subject.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "regex matching requires a binary subject",
@@ -10469,7 +10511,7 @@ impl Analyzer<'_> {
             }
             Adapter::RegexEscape => {
                 let value = args.next().expect("resolved Regex.escape arity");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "Regex.escape/1 requires a binary",
@@ -10482,7 +10524,7 @@ impl Analyzer<'_> {
                 let regex = args.next().expect("resolved Regex.replace pattern");
                 let subject = args.next().expect("resolved Regex.replace text");
                 let replacement = args.next().expect("resolved Regex.replace replacement");
-                if subject.ty != Type::Binary {
+                if !subject.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "Regex.replace requires a binary subject",
@@ -10497,7 +10539,7 @@ impl Analyzer<'_> {
                     true
                 };
                 let regex = self.regex_program_input(regex)?;
-                let callback = if replacement.ty == Type::Binary {
+                let callback = if replacement.ty.is_binary() {
                     None
                 } else {
                     Some(self.regex_replacement_callback(&replacement, span)?)
@@ -10516,7 +10558,7 @@ impl Analyzer<'_> {
                 raising, erlang, ..
             } => {
                 let source = args.next().expect("resolved regex compile arity");
-                if source.ty != Type::Binary {
+                if !source.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a binary pattern", adapter.name()),
@@ -10617,7 +10659,7 @@ impl Analyzer<'_> {
             }
             Adapter::FloatParse => {
                 let value = args.next().expect("resolved Float.parse arity");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "Float.parse/1 requires a binary",
@@ -10635,7 +10677,7 @@ impl Analyzer<'_> {
             }
             Adapter::Round => {
                 let value = args.next().expect("resolved round arity");
-                if value.ty == Type::Integer {
+                if value.ty.is_integer() {
                     return Ok((value.ty, value.kind));
                 }
                 if !self
@@ -10655,7 +10697,7 @@ impl Analyzer<'_> {
             }
             Adapter::FloatScientific { list } => {
                 let value = args.next().expect("resolved float formatting arity");
-                if value.ty != Type::Float {
+                if !value.ty.is_float() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a float", adapter.name()),
@@ -10684,7 +10726,7 @@ impl Analyzer<'_> {
             }
             Adapter::FloatToString { erlang } => {
                 let value = args.next().expect("resolved float formatting arity");
-                if value.ty != Type::Float {
+                if !value.ty.is_float() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a float", adapter.name()),
@@ -10707,7 +10749,7 @@ impl Analyzer<'_> {
             }
             Adapter::SplitWords => {
                 let value = args.next().expect("resolved String.split arity");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "String.split/1 requires a binary",
@@ -10723,13 +10765,13 @@ impl Analyzer<'_> {
                 let subject = args.next().expect("resolved string match subject");
                 let patterns = args.next().expect("resolved string match pattern");
                 let valid_pattern = self.shapes.alternatives(&patterns.ty).iter().all(|&ty| {
-                    ty == Type::Binary
+                    ty.is_binary()
                         || matches!(
                             self.shapes.list_element(ty),
                             Some(None | Some(Type::Binary))
                         )
                 });
-                if subject.ty != Type::Binary || !valid_pattern {
+                if !subject.ty.is_binary() || !valid_pattern {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!(
@@ -10752,7 +10794,7 @@ impl Analyzer<'_> {
                     .expect("resolved String.replace_prefix replacement");
                 if [subject.ty, prefix.ty, replacement.ty]
                     .iter()
-                    .any(|&ty| ty != Type::Binary)
+                    .any(|&ty| !ty.is_binary())
                 {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -10777,7 +10819,7 @@ impl Analyzer<'_> {
                 } else {
                     (first, second)
                 };
-                if text.ty != Type::Binary {
+                if !text.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a binary subject", adapter.name()),
@@ -10786,11 +10828,11 @@ impl Analyzer<'_> {
                 }
                 let patterns = self.shapes.alternatives(&pattern.ty);
                 let uses_list = patterns.iter().any(|&ty| self.is_split_pattern_list(ty));
-                let uses_binary = patterns.contains(&Type::Binary);
+                let uses_binary = patterns.iter().any(|ty| ty.is_binary());
                 let regex = regex_first
                     || patterns
                         .iter()
-                        .any(|&ty| ty != Type::Binary && !self.is_split_pattern_list(ty));
+                        .any(|&ty| !ty.is_binary() && !self.is_split_pattern_list(ty));
                 let option_list = args.next();
                 let result = self.shapes.list(Some(Type::Binary));
                 if regex {
@@ -10897,7 +10939,7 @@ impl Analyzer<'_> {
             }
             Adapter::StringCase { transform, .. } => {
                 let value = args.next().expect("resolved string case arity");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a binary", adapter.name()),
@@ -10954,7 +10996,7 @@ impl Analyzer<'_> {
             }
             Adapter::TrimWhitespace(operation) => {
                 let value = args.next().expect("resolved String trim arity");
-                if value.ty != Type::Binary {
+                if !value.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a binary", adapter.name()),
@@ -10970,7 +11012,7 @@ impl Analyzer<'_> {
                 let text = args.next().expect("resolved String trim arity");
                 let pattern = args.next().expect("resolved String trim arity");
                 for argument in [&text, &pattern] {
-                    if argument.ty != Type::Binary {
+                    if !argument.ty.is_binary() {
                         return Err(self.reject(
                             "EXN-TYPE",
                             format!("{} requires binary arguments", adapter.name()),
@@ -11318,7 +11360,7 @@ impl Analyzer<'_> {
             Adapter::ErlangError => {
                 let reason = args.next().expect("resolved error arity");
                 if matches!(self.shapes.get(reason.ty), Some(Shape::Struct { module, fields, .. })
-                    if module == "Elixir.ArgumentError" && fields.iter().any(|(field, ty)| field == "message" && *ty == Type::Binary))
+                    if module == "Elixir.ArgumentError" && fields.iter().any(|(field, ty)| field == "message" && ty.is_binary()))
                 {
                     let message = TypedExpr {
                         id: format!("{}.message", reason.id),
@@ -11527,7 +11569,7 @@ impl Analyzer<'_> {
                 let input = args.next().expect("resolved random input");
                 match operation {
                     RandomOp::LegacySeed | RandomOp::Seed => {
-                        if !matches!(self.shapes.get(input.ty), Some(Shape::Tuple(fields)) if fields == &[Type::Integer; 3])
+                        if !matches!(self.shapes.get(input.ty), Some(Shape::Tuple(fields)) if fields.len() == 3 && fields.iter().all(|ty| ty.is_integer()))
                         {
                             return Err(self.reject(
                                 "EXN-TYPE",
@@ -11588,7 +11630,7 @@ impl Analyzer<'_> {
             }
             Adapter::ForeignSharedCall => {
                 let library = args.next().expect("resolved C library path");
-                if library.ty != Type::Binary {
+                if !library.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-FFI",
                         "a C shared library path must be a binary",
@@ -12214,7 +12256,12 @@ impl Analyzer<'_> {
                         ));
                     }
                     self.record_capability("scalar-inspection", adapter.name());
-                    if self.shapes.alternatives(&base.ty).contains(&Type::Float) {
+                    if self
+                        .shapes
+                        .alternatives(&base.ty)
+                        .iter()
+                        .any(|ty| ty.is_float())
+                    {
                         self.record_capability("float-formatting", adapter.name());
                     }
                 }
@@ -12332,7 +12379,12 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved radix conversion arity");
                 let (operation, result) = match adapter {
                     Adapter::ParseInteger | Adapter::ParseIntegerRadix => {
-                        if !self.shapes.alternatives(&value.ty).contains(&Type::Binary) {
+                        if !self
+                            .shapes
+                            .alternatives(&value.ty)
+                            .iter()
+                            .any(|ty| ty.is_binary())
+                        {
                             return Err(self.reject(
                                 "EXN-TYPE",
                                 format!("{} requires a binary", adapter.name()),
@@ -12421,7 +12473,7 @@ impl Analyzer<'_> {
             Adapter::Join { .. } | Adapter::IodataToBinary => {
                 let items = args.next().expect("resolved binary assembly input");
                 if adapter == Adapter::IodataToBinary {
-                    if items.ty == Type::Binary {
+                    if items.ty.is_binary() {
                         return Ok((Type::Binary, items.kind));
                     }
                     if !matches!(
@@ -12444,14 +12496,14 @@ impl Analyzer<'_> {
                         &items.span,
                     ));
                 };
-                if separator.ty != Type::Binary {
+                if !separator.ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         format!("{} requires a binary separator", adapter.name()),
                         &separator.span,
                     ));
                 }
-                let conversion = if let Some(element) = element.filter(|ty| *ty != Type::Binary) {
+                let conversion = if let Some(element) = element.filter(|ty| !ty.is_binary()) {
                     let id = format!("{}.join-item", items.id);
                     let (ty, kind) = self.string_chars(TypedExpr {
                         id: id.clone(),
@@ -12829,7 +12881,8 @@ impl Analyzer<'_> {
                 if !self
                     .shapes
                     .alternatives(&subject.ty)
-                    .contains(&Type::Binary)
+                    .iter()
+                    .any(|ty| ty.is_binary())
                 {
                     return Err(self.reject("EXN-TYPE", "expected a binary", &subject.span));
                 }
@@ -12847,7 +12900,7 @@ impl Analyzer<'_> {
                     }
                     [start, len] => {
                         for value in [start, len] {
-                            if value.ty != Type::Integer {
+                            if !value.ty.is_integer() {
                                 return Err(self.reject(
                                     "EXN-TYPE",
                                     "binary_part requires integer positions and lengths",
@@ -12875,7 +12928,7 @@ impl Analyzer<'_> {
             Adapter::BinaryCopy => {
                 let binary = args.next().expect("resolved binary copy arity");
                 let count = args.next().expect("resolved binary copy arity");
-                if binary.ty != Type::Binary {
+                if !binary.ty.is_binary() {
                     return Err(self.reject("EXN-TYPE", "expected a binary", &binary.span));
                 }
                 self.require_integer(adapter, &count)?;
@@ -13031,14 +13084,14 @@ impl Analyzer<'_> {
                     None
                 };
                 let ty = match operation {
-                    ListOperation::DropExact(_) if list.ty == Type::BinaryList => Type::BinaryList,
+                    ListOperation::DropExact(_) if list.ty.is_binary_list() => Type::BinaryList,
                     ListOperation::Reverse
                     | ListOperation::Take
                     | ListOperation::DropExact(_)
                     | ListOperation::ToList => self.shapes.list(element),
                     ListOperation::Count => Type::Integer,
                     ListOperation::Sum => {
-                        if element.is_some_and(|ty| ty != Type::Integer) {
+                        if element.is_some_and(|ty| !ty.is_integer()) {
                             return Err(self.reject(
                                 "EXN-TYPE",
                                 "Enum.sum/1 requires a list of integers",
@@ -13282,7 +13335,7 @@ impl Analyzer<'_> {
                         "tuple index is outside the supported range",
                         &index.span,
                     )),
-                    _ if index.ty == Type::Integer => {
+                    _ if index.ty.is_integer() => {
                         return self.dynamic_tuple_element(tuple, index);
                     }
                     _ => Err(self.reject(
@@ -13375,7 +13428,7 @@ impl Analyzer<'_> {
                         )
                     })?)
                 } else {
-                    if details.ty != Type::Binary {
+                    if !details.ty.is_binary() {
                         return Err(self.reject(
                             "EXN-TYPE",
                             "argument error details must be binary",
@@ -13564,7 +13617,7 @@ impl Analyzer<'_> {
                 }
                 let adapter = self.resolve_call(&implementation, true, &span)?;
                 let (ty, kind) = self.lower_call(implementation, adapter, vec![value], &span)?;
-                if ty != Type::Binary {
+                if !ty.is_binary() {
                     return Err(self.reject(
                         "EXN-PROTOCOL",
                         "String.Chars.to_string/1 must return a binary for native interpolation",
@@ -13586,7 +13639,7 @@ impl Analyzer<'_> {
             }
             _ => {}
         }
-        if value.ty == Type::Binary {
+        if value.ty.is_binary() {
             return Ok((value.ty, value.kind));
         }
         let adapter = Adapter::StringChars.name();
@@ -13845,7 +13898,7 @@ impl Analyzer<'_> {
             let ExprKind::Atom(key) = key.kind else {
                 return Err(unsupported(&key.span));
             };
-            if key == "offset" && value.ty == Type::Integer {
+            if key == "offset" && value.ty.is_integer() {
                 resolved.offsets.push(value);
                 continue;
             }
@@ -14065,7 +14118,8 @@ impl Analyzer<'_> {
         let result = if require_present {
             self.exact_map_update_layout(map.ty, entries, &key, value.ty)
         } else {
-            self.map_insert_layout(entries, key.ty, value.ty)
+            let storage = self.map_insert_layout(entries, key.ty, value.ty);
+            self.inserted_fields_layout(map.ty, &key, value.ty, storage)
         };
         Ok((
             result,
@@ -14210,7 +14264,7 @@ impl Analyzer<'_> {
     }
 
     fn require_integer(&self, adapter: Adapter, argument: &TypedExpr) -> Result<(), Diagnostic> {
-        if argument.ty != Type::Integer {
+        if !argument.ty.is_integer() {
             return Err(self.reject(
                 "EXN-TYPE",
                 format!("{} requires an integer for this argument", adapter.name()),
@@ -14627,7 +14681,7 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        if body.ty != Type::Binary {
+        if !body.ty.is_binary() {
             self.record_capability("iodata", "Regex.replace callback");
         }
         self.record_capability("regex-replace-callback", "Regex.replace callback");
@@ -14687,8 +14741,8 @@ fn known_spawn_monitor(options: &TypedExpr) -> Option<bool> {
 pub fn actor_division_name(kind: &ExprKind) -> Option<&'static str> {
     match kind {
         ExprKind::IntegerBinary(operation, left, right)
-            if left.ty == Type::Integer
-                && right.ty == Type::Integer
+            if left.ty.is_integer()
+                && right.ty.is_integer()
                 && !matches!(right.kind, ExprKind::Integer(n) if n != 0)
                 && !matches!(right.kind, ExprKind::LargeInteger(_)) =>
         {

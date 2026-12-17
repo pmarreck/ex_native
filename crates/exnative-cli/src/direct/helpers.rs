@@ -37,7 +37,12 @@ sources! {
     RegistryStartup => "registry_startup",
     RegistryLock => "registry_lock",
     FunctionClause => "function_clause_error",
+    ExceptionText => "exception_text",
+    Ansi => "io_ansi_sequences",
     Formatter => "logger_formatter",
+    FormatterConfig => "logger_formatter_configuration",
+    FormatPattern => "logger_format_pattern",
+    FormatterMetadata => "logger_formatter_metadata",
     Logger => "logger_metadata",
     LoggerEvents => "logger_events",
     LoggerUtils => "logger_utils",
@@ -62,6 +67,9 @@ sources! {
     Chardata => "io_chardata",
     FileWrite => "file_write",
     ErlangBinary => "erlang_binary",
+    ErlangCalendar => "erlang_calendar",
+    ErlangTrees => "erlang_gb_trees",
+    ErlangSets => "erlang_sets",
     StringUnicode => "string_unicode",
     SystemTime => "system_time",
     SystemLookup => "system",
@@ -310,6 +318,8 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.Erlang.LoggerFilters" => "logger_filters",
         "Elixir.ExNative.Std.Logger" => "Elixir.Logger",
         "Elixir.ExNative.Std.Logger.Utils" => "Elixir.Logger.Utils",
+        "Elixir.ExNative.Std.Exception" => "Elixir.Exception",
+        "Elixir.ExNative.Std.IO.ANSI" => "Elixir.IO.ANSI",
         "Elixir.ExNative.Std.Logger.Formatter" => "Elixir.Logger.Formatter",
         "Elixir.ExNative.Std.Calendar.ISO" => "Elixir.Calendar.ISO",
         "Elixir.ExNative.Std.Calendar.UTCOnlyTimeZoneDatabase" => {
@@ -346,6 +356,9 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.Kernel" => "Elixir.Kernel",
         "Elixir.ExNative.Std.Erlang.String" => "string",
         "Elixir.ExNative.Std.Erlang.Maps" => "maps",
+        "Elixir.ExNative.Std.Erlang.Calendar" => "calendar",
+        "Elixir.ExNative.Std.Erlang.GbTrees" => "gb_trees",
+        "Elixir.ExNative.Std.Erlang.Sets" => "sets",
         _ => return None,
     })
 }
@@ -370,7 +383,12 @@ pub(super) fn provider(module: &str) -> Option<Helper> {
         "Elixir.Logger.Utils" => LoggerUtils,
         "logger_filters" => LoggerFilters,
         "logger_std_h" => LoggerStandard,
+        "Elixir.Exception" => ExceptionText,
+        "Elixir.IO.ANSI" => Ansi,
         "Elixir.Logger.Formatter" => Formatter,
+        "Elixir.ExNative.Native.LoggerFormatterConfiguration" => FormatterConfig,
+        "Elixir.ExNative.Native.LoggerFormatPattern" => FormatPattern,
+        "Elixir.ExNative.Native.LoggerFormatterMetadata" => FormatterMetadata,
         "Elixir.FunctionClauseError" => FunctionClause,
         "Elixir.Calendar"
         | "Elixir.DateTime"
@@ -384,6 +402,9 @@ pub(super) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.CalendarISOShift" => IsoShift,
         "Elixir.ExNative.Native.CalendarISOIodata" => IsoIodata,
         "Elixir.ExNative.Native.CalendarUnix" => Unix,
+        "calendar" => ErlangCalendar,
+        "gb_trees" => ErlangTrees,
+        "sets" => ErlangSets,
         "Elixir.ExNative.Native.CalendarStrftime"
         | "Elixir.ExNative.Native.CalendarStrftimeOptions" => Strftime,
         "Elixir.Duration"

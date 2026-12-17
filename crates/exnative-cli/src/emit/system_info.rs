@@ -3,14 +3,14 @@ use crate::analysis::{HomeDirectory, SystemInfoCall, SystemInfoItem, WorkingDire
 use std::fmt::Write;
 
 pub(super) fn information(call: &SystemInfoCall, result: Type, rep: Representation<'_>) -> String {
-    let value = |item, ty| {
+    let value = |item, ty: Type| {
         let text = match item {
             SystemInfoItem::Endian => {
                 r#"if cfg!(target_endian = "little") { "little" } else { "big" }"#.into()
             }
             SystemInfoItem::OtpRelease => {
                 let release = env!("EXN_OTP_RELEASE");
-                if ty == Type::Binary {
+                if ty.is_binary() {
                     let bytes = release.as_bytes();
                     if rep.owned_binary {
                         format!("Binary::Literal(&{bytes:?})")
@@ -40,7 +40,7 @@ pub(super) fn information(call: &SystemInfoCall, result: Type, rep: Representati
                 else { ("unix", std::env::consts::OS) }
             )"#
             .into(),
-            SystemInfoItem::ProcessId(_) if ty == Type::Binary => {
+            SystemInfoItem::ProcessId(_) if ty.is_binary() => {
                 "Binary::from_buffer(std::process::id().to_string().into_bytes())".into()
             }
             SystemInfoItem::ProcessId(_) => {

@@ -491,3 +491,71 @@ if exn check read-keys --native --diagnostics json >stdout 2>stderr; then
   exit 1
 fi
 tail -n1 stderr | jq -e '.code == "EXN-TYPE" and (.message | contains("application name"))'
+
+# An unrelated caller of identity must not widen the handler to include
+# the missing module registered as a label. Both helper results are live.
+cat >read-keys/lib/main.ex <<'EX'
+defmodule MyApp do
+  def run, do: "owner"
+  defp identity(value), do: value
+  defp select("helper"), do: identity(:helper)
+  defp select(_), do: :my_app
+  defp route do
+    IO.puts("select")
+    picked = select(System.get_env("EXN_SELECT"))
+    identity(picked)
+  end
+  def main do
+    choice = route()
+    IO.puts(apply(Application.fetch_env!(choice, choice), :run, []))
+    IO.inspect(Application.fetch_env!(:my_app, identity(:helper)) == Absent.One)
+  end
+end
+EX
+exn explain-reachability read-keys --native | jq -e '
+  .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
+  [["helper","helper"],["my_app","my_app"]]'
+exn emit-rust read-keys --native --out-dir returned-key
+cargo build --manifest-path returned-key/Cargo.toml --offline --frozen
+EXN_SELECT=root returned-key/target/debug/exnative-application >actual
+EXN_SELECT=helper returned-key/target/debug/exnative-application >>actual
+printf 'select\nowner\ntrue\nselect\nhelper\ntrue\n' | diff -u - actual
+
+sed -i 's/defp select(_), do: :my_app/defp select(value), do: String.to_atom(value)/' read-keys/lib/main.ex
+if exn check read-keys --native --diagnostics json >stdout 2>stderr; then
+  echo 'accepted a helper with an unrestricted return branch' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -e '.code == "EXN-TYPE" and (.message | contains("application name"))'
+
+# A shared argument stays correlated through reordered parameters. Another
+# call with literal arguments reads a missing module strictly as data.
+cat >read-keys/lib/main.ex <<'EX'
+defmodule MyApp do
+  def run, do: "owner"
+  defp lookup(app, key), do: Application.fetch_env!(app, key)
+  defp forward(key, app), do: lookup(app, key)
+  def main do
+    choice = if System.get_env("EXN_SELECT") == "helper", do: :helper, else: :my_app
+    IO.puts(apply(forward(choice, choice), :run, []))
+    IO.inspect(forward(:helper, :my_app) == Absent.One)
+  end
+end
+EX
+exn explain-reachability read-keys --native | jq -e '
+  .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
+  [["helper","helper"],["my_app","my_app"]]'
+exn emit-rust read-keys --native --out-dir forwarded-key
+cargo build --manifest-path forwarded-key/Cargo.toml --offline --frozen
+EXN_SELECT=root forwarded-key/target/debug/exnative-application >actual
+EXN_SELECT=helper forwarded-key/target/debug/exnative-application >>actual
+printf 'owner\ntrue\nhelper\ntrue\n' | diff -u - actual
+
+# A second call with equal sets but independently selected variables can
+# reach either missing module. The first specialization must not hide it.
+sed -i '/IO.inspect(forward/i\    other = if System.get_env("SECOND") == "helper", do: :helper, else: :my_app\n    IO.puts(apply(forward(choice, other), :run, []))' read-keys/lib/main.ex
+if exn check read-keys --native --diagnostics json >stdout 2>stderr; then
+  echo 'correlated independent arguments with equal choices' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -e '.code == "EXN-CONFIG-MODULE" and (.message | contains("Absent."))'

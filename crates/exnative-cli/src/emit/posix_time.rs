@@ -5,7 +5,7 @@ const BADARG: &str = r#"RuntimeError::BifArgument("")"#;
 
 fn integer(value: &str, ty: Type, rep: Representation<'_>) -> String {
     references::variants(value, ty, "_number", rep.shapes, |value, ty| {
-        if ty != Type::Integer {
+        if !ty.is_integer() {
             "None".into()
         } else if rep.bigint {
             format!(

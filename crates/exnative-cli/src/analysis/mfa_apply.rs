@@ -219,7 +219,7 @@ impl Analyzer<'_> {
         Ok(self.case_expression(subjects, clauses, false, MatchFailure::Unreachable))
     }
 
-    fn apply_runtime_module(
+    pub(super) fn apply_runtime_module(
         &mut self,
         module: TypedExpr,
         function: TypedExpr,

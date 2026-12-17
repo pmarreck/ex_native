@@ -113,7 +113,11 @@ impl Analyzer<'_> {
         };
         let latin1_chunk_remainder = (latin1_output
             && !matches!(input_encoding, UnicodeEncoding::Latin1)
-            && self.shapes.alternatives(&value.ty).contains(&Type::Binary))
+            && self
+                .shapes
+                .alternatives(&value.ty)
+                .iter()
+                .any(|ty| ty.is_binary()))
         .then(|| self.shapes.list(Some(Type::Binary)));
         let deep = self
             .shapes
@@ -142,7 +146,7 @@ impl Analyzer<'_> {
                 let scalar = self.shapes.union(leaves.iter().copied());
                 let terminal = self
                     .shapes
-                    .union(leaves.iter().copied().filter(|&leaf| leaf != Type::Integer));
+                    .union(leaves.iter().copied().filter(|&leaf| !leaf.is_integer()));
                 self.deep_unicode_layout_with(depth, scalar, terminal)
             } else {
                 self.deep_unicode_layout(depth)
@@ -210,7 +214,12 @@ impl Analyzer<'_> {
                         }
                         _ => terminal,
                     };
-                    if !self.shapes.alternatives(&terminal).contains(&Type::Binary) {
+                    if !self
+                        .shapes
+                        .alternatives(&terminal)
+                        .iter()
+                        .any(|ty| ty.is_binary())
+                    {
                         continue;
                     }
                     if !heads
@@ -417,7 +426,7 @@ pub(super) fn deep_unicode_leaf_types(shapes: &Shapes, ty: Type, invalid: &mut V
             collect(invalid, member);
             return true;
         }
-        member == Type::Binary || (list && deep_unicode_leaf(shapes, member, invalid))
+        member.is_binary() || (list && deep_unicode_leaf(shapes, member, invalid))
     })
 }
 
@@ -442,7 +451,7 @@ fn deep_unicode_leaf(shapes: &Shapes, member: Type, invalid: &mut Vec<Type>) -> 
                 _ => terminal,
             };
             let ends = shapes.alternatives(&terminal).iter().all(|&end| {
-                end == Type::Binary || {
+                end.is_binary() || {
                     let term = invalid_leaf(shapes, end);
                     if term {
                         collect(invalid, end);
@@ -486,7 +495,7 @@ fn supports_deep_latin1(shapes: &Shapes, ty: Type) -> bool {
                     }
                     _ => terminal,
                 };
-                terminal == Type::Binary
+                terminal.is_binary()
                     && heads
                         .into_iter()
                         .all(|head| supports_deep_latin1(shapes, head))

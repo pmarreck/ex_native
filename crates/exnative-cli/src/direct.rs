@@ -414,6 +414,7 @@ fn function(
         enumerable_completion: None,
         enumerable_origin: None,
         module_params: vec![],
+        read_params: vec![],
         struct_constructor: None,
         specs: vec![],
     }
@@ -484,4 +485,31 @@ fn bundled() -> exnative_expander::state::Loader {
             .iter()
             .find_map(|(file, text)| (*file == path).then(|| (*text).to_owned()))
     }))
+}
+
+#[test]
+fn nested_case_subjects_are_lowered_once_per_pass() {
+    use crate::analysis::{CASE_VISITS, FunctionId, Target, analyze};
+    crate::compiler_stack::with_compiler_stack(|| {
+        let visits = |depth| {
+            let mut subject = "0".to_owned();
+            for _ in 0..depth {
+                subject = format!("(case {subject} do _ -> 1 end)");
+            }
+            let text = format!("defmodule Nest do\n  def main, do: {subject}\nend");
+            let source = lower("nest.ex", &text, Some(Default::default())).unwrap();
+            CASE_VISITS.set(0);
+            analyze(
+                &source.functions,
+                &source.project,
+                FunctionId::new("Nest", "main", 0),
+                Target::Native,
+            )
+            .unwrap();
+            CASE_VISITS.get()
+        };
+        let passes = visits(1);
+        assert!(passes > 0);
+        assert_eq!(visits(6), 6 * passes);
+    });
 }

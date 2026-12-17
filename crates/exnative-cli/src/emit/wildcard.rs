@@ -91,7 +91,7 @@ fn text(value: &str, ty: Type, rep: Representation<'_>) -> String {
                 "_char",
                 rep.shapes,
                 |value, ty| {
-                    if ty != Type::Integer {
+                    if !ty.is_integer() {
                         return "None".into();
                     }
                     if rep.bigint {

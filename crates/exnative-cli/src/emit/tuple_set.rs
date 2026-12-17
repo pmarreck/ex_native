@@ -10,9 +10,9 @@ pub(super) fn dynamic(call: &DynamicTupleSet, result: Type, rep: Representation<
         "_position_variant",
         rep.shapes,
         |value, ty| {
-            if ty == Type::Float {
+            if ty.is_float() {
                 "TupleWriteIndex::NotInteger".into()
-            } else if ty != Type::Integer {
+            } else if !ty.is_integer() {
                 if call.zero_based {
                     "return Err(RuntimeError::Arithmetic)".into()
                 } else {

@@ -245,3 +245,18 @@ segment bound the same name. The evaluator checks the size before
 matching. A negative, noninteger, oversized or unavailable length
 cannot match the segment. The bitstring comparison includes a pattern
 that reads the original size while returning the new binding.
+
+### Function names generated at compile time
+
+The ANSI helpers generate nine font names and 32 color names from values.
+The evaluator interpolates atoms, integers and binaries through
+`String.Chars`, preserving arbitrary binary bytes and rendering nil as
+empty text. It can enumerate computed integer ranges, attach indices
+using either an offset or a callback, and flatten one enumerable per
+input item. A loaded definition takes precedence over each fallback.
+
+The pinned comparison checks 61 modules across 13 files. Inputs include
+an index that crosses the signed machine integer boundary, a range with
+a step larger than 64 bits and a nested list that must remain nested
+after a single flattening pass. The separate application comparison
+calls all 41 generated names from a native executable.

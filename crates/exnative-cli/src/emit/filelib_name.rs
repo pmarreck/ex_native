@@ -2,7 +2,7 @@ use super::{Representation, Shape, Type, references};
 
 pub(super) fn argument(value: &str, ty: Type, rep: Representation<'_>) -> String {
     references::variants(value, ty, "_name", rep.shapes, |value, ty| {
-        if ty == Type::Binary {
+        if ty.is_binary() {
             return format!("Some(FilelibName::Binary((*({value})).clone()))");
         }
         let write = characters(value, ty, false, rep);

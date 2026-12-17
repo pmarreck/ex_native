@@ -195,7 +195,7 @@ fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> Stri
     const KEY: &str =
         r#"RuntimeError::BifArgument("  * 2nd argument: not a key that exists in the table\n")"#;
     let index = dispatch("_ets_arg2", call.args[2].ty, rep, |value, ty| {
-        if ty != Type::Integer {
+        if !ty.is_integer() {
             format!("return Err({INTEGER})")
         } else if rep.bigint {
             format!(
@@ -278,7 +278,7 @@ fn lookup_found_elements(
 fn info(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
     let mut fields = String::new();
     let types = rep.shapes.alternatives(&result);
-    if types.contains(&Type::Integer) {
+    if types.iter().any(|ty| ty.is_integer()) {
         let integer = if rep.bigint {
             "Integer::Small(size as i64)"
         } else {

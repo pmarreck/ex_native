@@ -10,7 +10,7 @@ pub(super) fn split(
     let selected_parts = format!("_options.parts().map_err(|()| {parts_error})?");
     references::variants("_pattern", ty, "_split_pattern", rep.shapes, |value, ty| {
         if let Some((parts, trim)) = literal {
-            if ty == Type::Binary {
+            if ty.is_binary() {
                 let (function, propagate) = if empty_pattern {
                     ("split_grapheme_pattern", "?")
                 } else {
@@ -21,7 +21,7 @@ pub(super) fn split(
                 let needles = super::binary_pattern::split_needles(value, ty, rep);
                 format!("split_pattern_list(&_text, &({needles}), {parts:?}, {trim})?")
             }
-        } else if ty != Type::Binary {
+        } else if !ty.is_binary() {
             let needles = super::binary_pattern::split_needles(value, ty, rep);
             format!("{{ let _needles = {needles};
                 if _needles.len() == 0 {{

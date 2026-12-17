@@ -50,7 +50,7 @@ pub(super) fn outcome(call: &FlatCodepointCall, result: Type, rep: Representatio
     };
     let binary_error = error("rest", binary.binary_error);
     let list_error = error("list", binary.list_error);
-    let input = if call.value.ty == Type::BinaryList {
+    let input = if call.value.ty.is_binary_list() {
         "List::from_values(_input.iter().cloned())"
     } else {
         "_input"
@@ -140,7 +140,7 @@ pub(super) fn improper_outcome(
 
 fn classifier(item: Type, rep: Representation<'_>) -> String {
     references::variants("_item", item, "_value", rep.shapes, |value, ty| {
-        if ty == Type::Binary {
+        if ty.is_binary() {
             format!("FlatCodepointInput::Binary({value})")
         } else {
             format!(

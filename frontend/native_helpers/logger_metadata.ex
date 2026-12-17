@@ -129,7 +129,7 @@ defmodule ExNative.Std.Erlang.Logger do
              :erlang.andalso(is_list(arguments), is_map(metadata))),
       do: log_event(level, {format, arguments}, metadata)
 
-  defp log_event(level, message, metadata) do
+  defp log_event(level, message, metadata) when is_atom(level) do
     {threshold, primary_metadata, filter_default, filters} = read_primary()
 
     case compare_levels(level, event_threshold(metadata, threshold)) do
@@ -356,6 +356,35 @@ end
 
 defmodule ExNative.Std.Logger do
   @moduledoc false
+
+  # Asks each handler module that exports filesync/1 to flush, as pinned
+  # Logger.flush/0 does. Failures are ignored.
+  def flush, do: flush_handlers(:logger.get_handler_config())
+
+  defp flush_handlers([]), do: :ok
+
+  defp flush_handlers([%{id: id, module: module} | rest]) when is_atom(module) do
+    case sync_callback(module) do
+      sync when is_function(sync, 1) ->
+        try do
+          sync.(id)
+        catch
+          _, _ -> :ok
+        end
+
+      :none ->
+        :ok
+    end
+
+    flush_handlers(rest)
+  end
+
+  defp sync_callback(module) do
+    case :erlang.function_exported(module, :filesync, 1) do
+      true -> :erlang.make_fun(module, :filesync, 1)
+      false -> :none
+    end
+  end
 
   def levels, do: [:error, :info, :debug, :emergency, :alert, :critical, :warning, :notice]
 

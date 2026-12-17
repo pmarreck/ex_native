@@ -773,3 +773,75 @@ Tree `dc09e29` was verified on December 7 by the checks its change can affect (d
 Tree `9a8ac0e` was verified on December 7 by the checks its change can affect (decision 0012): of the 387 required checks, the 12 whose derivations differ from those of the previous batch tree `dc09e29` (verified the same way) were built and passed, and none of the five host checks changed. Inputs drawn at random from Elixir's grammar (a generator still outside the checks) showed the parser building a different tree for 202 of the 14,661 inputs Elixir accepts among a first 20,000, and three rules account for 197: each `@` takes one bracket argument of its own, the rest applying to the outer `@` (`@@true [1] [4]` is `(@((@true)[1]))[4]`, `crates/exnative-syntax/src/parser/call.rs`); parentheses holding only newlines are an empty clause head, as `()` is (`parser/clause.rs`); and a prefix operator before a call with a `do` block takes the whole expression after it (`-f do end + 1` is `-(f do end + 1)`, the grammar's `unmatched_expr -> unary_op_eol expr`, `parser/expr.rs`). On those inputs the parser now builds a different tree for 5 and returns a tree for 8 inputs Elixir rejects (from 16), and still rejects 33 and reports 186 unsupported that Elixir parses. Three new cases cover the rules, each a different tree with the previous parser. Elixir parses 2,544 of the 2,755 corpus files, 46,840 of the 64,440 mutated files `parserMutations` covers and 751,704 of the 8,338,292 inputs `parserEnumeration` derives, and the parser reproduces every one of those trees exactly in both option sets; the enumeration's placed counts are unchanged. A frozen copy of the parser agrees on every local recording and on all 188 locally recorded mutation runs. [Changed-check verification and landing receipts](../local/elixir-stdlib-prerequisites/latest-parser-valid-input-candidate)
 
 Tree `7ae7915` was verified on December 7 by the checks its change can affect (decision 0012): of the 387 required checks, the 12 whose derivations differ from those of the previous batch tree `9a8ac0e` (verified the same way) were built and passed, and none of the five host checks changed. Inputs drawn at random from Elixir's grammar (a generator still outside the checks) showed the parser rejecting 33 and reporting 186 unsupported of the 14,661 inputs Elixir accepts among a first 20,000. It now builds Elixir's tree for a `do` block in the guard after `()` or several parenthesized arguments (`crates/exnative-syntax/src/parser/clause.rs`), a call without parentheses first in a parenthesized clause head (`fn (f a, b) -> 1 end`), keyword pairs after other items in a bitstring (`parser/postfix.rs`), `...` in a struct's name before its braces and across a newline (`parser/map.rs`, `parser/expr.rs`) and `//` as a prefix in a struct's name, whose capture operand had a tree for input Elixir rejects (`%// & y{}`); `%... ..{}`, which also had one, is reported unsupported. On those inputs the parser now rejects 17 that Elixir accepts, reports 31 unsupported, builds a different tree for 5 and returns a tree for 6 that Elixir rejects (from 33, 186, 5 and 8). No unsupported report becomes a new kind of syntax error (owner direction of December 7: only once derived inputs in the checks show no valid input reaching it); fifteen enumerated inputs per option set now reach the existing error for a capture in a struct name, at a different position than Elixir's. Nine new cases cover the rules, six of which the previous parser rejected, reported unsupported or gave a tree. Elixir parses 2,549 of the 2,764 corpus files, 46,989 of the 64,800 mutated files `parserMutations` covers and 751,704 of the 8,338,292 inputs `parserEnumeration` derives, and the parser reproduces every one of those trees exactly in both option sets; the enumeration places the same inputs. A frozen copy of the parser agrees on every local recording and on all 188 locally recorded mutation runs. [Changed-check verification and landing receipts](../local/elixir-stdlib-prerequisites/latest-parser-derived-valid-candidate)
+
+### Logger formatter prerequisites in Rust
+
+Standalone sources receive Logger defaults before their first application
+environment read. The Rust compiler uses the same values as the Mix Logger
+resource. A project keeps its own dependency graph and configuration.
+The standalone test reads the initial truncation limit of 8096 and UTC
+flag of false, then checks a separate formatter with explicit settings.
+The existing default-construction fixture also changes the settings and
+invokes the live ANSI callback.
+
+The application comparison builds the executables offline and runs them
+with an empty environment and an unusable executable search path. A
+separate derivation runs the same sources on pinned Elixir. The comparison
+covers the generated ANSI names, both formatter constructors, template
+substitution, metadata, rendered character data and flattened text. The
+offline test environment supplies the existing locked grapheme crate for
+the custom template. Startup with a stock handler still needs the
+full start, stop and restore sequence.
+
+The comparison VM runs with a UTF-8 locale. In a Latin-1 locale its
+standard output converted the accented character to a single byte and
+escaped the non-Latin character in the label. The native output already
+contained the required UTF-8 bytes. The check compares both outputs
+directly, without transcoding either file.
+
+### Event formatting and remaining startup work
+
+The independent application comparison runs `Logger.Formatter.format/2`
+on events with fixed microsecond timestamps and binary messages. It
+compares the exact lists as well as the output bytes. It checks selected
+metadata, derived module and function names, missing fields, all fields
+on a small event, truncation, a level color, a metadata color override
+and changing the ANSI setting between calls on the same formatter.
+Source location and function formatting also have separate comparisons.
+
+The single-control comparison checks that an invalid name raises even
+when output is disabled. Lists of controls can still exceed the compiler's
+limit for nested layouts. Formatting a message with an argument list
+needs `Logger.Utils.scan_inspect/3` and `:io_lib.build_text/1`. Startup
+also needs to retain enough information about the installed handler to
+type its callbacks and print errors without treating arbitrary maps as
+structs. Keep the disabled-handler and default-handler lifecycle tests
+separate so each can detect changes in behavior and work.
+
+### Flushing registered handlers
+
+The second argument to `:logger.add_handler/3` selects the callback
+module. Passing the same atom as the handler ID or in options does not
+select that module. The test follows reordered parameters through two
+helpers and checks both the source roles and the linked provider.
+
+The actor comparison names `:logger_std_h` only at registration. Its
+custom formatter writes a message to standard output. The reference
+and the independent actor print the message before the marker following
+`Logger.flush/0`. The reachability check requires the standard handler,
+formatter, flush and device sync functions, with empty original function
+and macro records.
+
+The same actor then adds a handler whose sync callback throws and
+one without a callback. Flush completes. A direct checked call catches
+the throw and chooses the fallback for the other handler. The throwing
+callback guards its ID with `is_atom/1`. Without the guard the compiler
+infers a broader layout for the ID and rejects inspection.
+
+A sorted map inspection can now retain the fields of both inputs to
+`Map.merge/2`. A right-hand integer replaces a string and supports
+arithmetic in the generated program. The negative control rejects
+inspection when a computed key could supply a struct tag. The default
+Logger startup check still reaches a callback failure whose map lacks
+this information. Dispatch of a configured report translator also
+needs a resolved function name.

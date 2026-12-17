@@ -528,6 +528,14 @@
             echo "compare atom types with Type::is_atom, not with Type::ATOM" >&2
             exit 1
           fi
+          # Keep scalar predicates separate from type identity. Reject
+          # equality, optional values, slices and membership comparisons.
+          scalar='Type::(Integer|Float|Binary|BinaryList|Bitstring)\b'
+          scalarTest="([!=]=[[:space:]]*(&?\\[|Some\\(&?)?$scalar|$scalar[[:space:]]*[!=]=|contains\\(&$scalar\\))"
+          if grep -rn -E "$scalarTest" crates/exnative-cli/src; then
+            echo "use the corresponding Type predicate for scalar tests" >&2
+            exit 1
+          fi
           cargo fmt --all --check
           # Clippy warnings fail the build (docs/plan_context/rust-linting.md).
           cargo clippy --frozen --all-targets --target ${triple} ${pkgs.lib.optionalString independent "--features independent"} -- -D warnings
@@ -565,7 +573,7 @@
       independentClosure = pkgs.closureInfo { rootPaths = [ independentCompiler ]; };
       independentVendor = pkgs.symlinkJoin {
         name = "exnative-independent-vendor";
-        paths = [ actorBigintVendor mathVendor ];
+        paths = [ actorBigintVendor mathVendor graphemeVendor libcVendor ];
       };
       independentFixtures = pkgs.lib.fileset.toSource {
         root = ./tests;
@@ -1132,8 +1140,9 @@
         "${independentFixtures} ${dynamicRegexPcre2.out}/lib ${dynamicFloatShort}/lib"
         ''cp receivers.out "$out"'';
       independentApplications = independentTest "applications" ./tests/m0/independent-applications.sh
-        "${independentProjectFixtures} rust" "";
+        "${independentProjectFixtures} rust ${dynamicFloatShort}/lib" "";
       applicationOracle = pkgs.runCommand "exnative-application-oracle" {
+        LC_ALL = "C.UTF-8";
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
       } ''
@@ -1160,6 +1169,12 @@
           ./tests/project/actor-caught-stacktrace
           ./tests/project/application-concurrent
           ./tests/project/logger-app-disabled-default
+          ./tests/project/string-atom-seeds/fixture.ex
+          ./tests/project/exception-format-mfa/fixture.ex
+          ./tests/project/exception-file-location/fixture.ex
+          ./tests/project/logger-formatter-default-construction/fixture.ex
+          ./tests/project/logger-template-rendering/fixture.ex
+          ./tests/project/io-ansi-sequences/fixture.ex
           ./tests/project/logger-application-resource
           ./tests/m0/independent-receivers.ex
         ];
@@ -6845,10 +6860,17 @@
         cargoVendor = bigintVendor;
         ryu = floatShort;
       };
+      erlangSurveyCheck = pkgs.runCommand "exnative-erlang-survey-check" {
+        nativeBuildInputs = [ pkgs.jq ];
+      } ''
+        bash ${./tests/erlang/survey-check.sh} ${./tests/erlang/native_survey.sh}
+        touch "$out"
+      '';
       erlangNative = pkgs.runCommand "exnative-erlang-native-check" {
         nativeBuildInputs = [ elixir beam.erlang ];
         LANG = "C.UTF-8";
       } ''
+        test -f ${erlangSurveyCheck}
         bash ${./tests/erlang/native.sh} ${cliHelpersFor "erlang-native"}/cli-helpers.sh ${erlangNativeProject} ${erlangNativeApplication} ${./tests/erlang/native-manifest.txt}
         touch "$out"
       '';
@@ -7501,9 +7523,9 @@
         let
           pair = name: flags:
             let
-              native = applicationWith ./tests/m1 "raise-profiles" "NativeRaiseProfiles.fail/0" flags;
+              native = applicationWith ./tests/m1 "raise-profiles" "NativeRaiseProfiles.fail/0" (flags // { independent = true; });
               actor = applicationTargetWith "actor" ./tests/m1 "raise-profiles" "NativeRaiseProfiles.actor/0"
-                (flags // { inherit actorVendor; });
+                (flags // { inherit actorVendor; independent = true; });
             in "${name} ${native} ${actor}";
         in pkgs.lib.concatStringsSep " " [
           (pair "debug" { release = false; })
@@ -7511,6 +7533,10 @@
           (pair "fast" { inherit fastAllocator; })
           (pair "small" { inherit smallSysroot; })
         ];
+      raiseProfilesCheck = pkgs.runCommand "exnative-raise-profiles" {} ''
+        bash ${./tests/m1/raise-profiles.sh} ${./README.md} ${raiseProfiles}
+        touch "$out"
+      '';
       m1 = pkgs.runCommand "exnative-m1-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         ERL_FLAGS = "+S 2:2";
@@ -7520,7 +7546,7 @@
       } ''
         timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex} \
           ${./tests/progress-limit.sh}
-        bash ${./tests/m1/raise-profiles.sh} ${./README.md} ${raiseProfiles}
+        test -f ${raiseProfilesCheck}
         bash ${./tests/m1/count-work.sh} ${cliHelpersFor "count-work"}/cli-helpers.sh
         bash ${./tests/m1/work-budgets.sh} ${cliHelpersFor "work-budgets"}/cli-helpers.sh
         elixir ${./tests/m1/frontend-work.exs} ${./frontend}/work.exs
@@ -10232,6 +10258,10 @@
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
       legacyPackages.${system} = {
+        inherit raiseProfilesCheck erlangSurveyCheck;
+        erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
+          bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
+        '';
         inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison erlangSourceComparison independentStandalone independentProjects independentEnumerable;
       };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };

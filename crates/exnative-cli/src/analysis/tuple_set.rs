@@ -40,7 +40,11 @@ impl Analyzer<'_> {
             );
         }
         let literal = matches!(index.kind, ExprKind::Integer(_) | ExprKind::LargeInteger(_));
-        let numeric = self.shapes.alternatives(&index.ty).contains(&Type::Integer);
+        let numeric = self
+            .shapes
+            .alternatives(&index.ty)
+            .iter()
+            .any(|ty| ty.is_integer());
         let mut layouts = Vec::new();
         if numeric && (!literal || fixed.is_some()) {
             for input in self.shapes.alternatives(&tuple.ty).to_vec() {

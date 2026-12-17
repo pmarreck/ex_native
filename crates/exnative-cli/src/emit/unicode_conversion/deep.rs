@@ -18,7 +18,7 @@ pub(super) fn conversion(
     let layout = call.deep_remainder.as_ref().expect("deep Unicode layout");
     let (input, input_type) = source;
     let input = format!("&({input})");
-    let typed = layout.terminal != Type::Binary;
+    let typed = !layout.terminal.is_binary();
     let (head, tail, tail_setup) = if let Some(head) =
         source_proper(&input, input_type, layout, rep)
     {
@@ -43,9 +43,9 @@ pub(super) fn conversion(
         return INVALID_CHARDATA.into();
     };
     let fragment = references::variants("part", layout.scalar, "_leaf", rep.shapes, |value, ty| {
-        if ty == Type::Binary {
+        if ty.is_binary() {
             format!("UnicodeFragment::Binary({value})")
-        } else if ty == Type::Integer {
+        } else if ty.is_integer() {
             integer_fragment(value, rep.bigint, latin1.1)
         } else {
             // An invalid leaf term the layout carries: badarg when reached.
@@ -181,7 +181,7 @@ fn improper_source(
     layout: &DeepUnicodeLayout,
     rep: Representation<'_>,
 ) -> Option<(String, String)> {
-    if layout.terminal == Type::Binary {
+    if layout.terminal.is_binary() {
         let (head, tail) = improper_input(value, ty, rep, |value, ty| {
             source_item(value, ty, layout, rep)
         })?;
@@ -205,7 +205,7 @@ fn improper_source(
         "_end",
         rep.shapes,
         |end_value, end_type| {
-            if end_type == Type::Binary {
+            if end_type.is_binary() {
                 format!("Some(ChardataTerm::Binary((*({end_value})).clone()))")
             } else if scalars.contains(&end_type) {
                 let term = coerce(
@@ -229,10 +229,10 @@ pub(in crate::emit) fn chardata_input(
     layout: &DeepUnicodeLayout,
     rep: Representation<'_>,
 ) -> String {
-    let typed = layout.terminal != Type::Binary;
+    let typed = !layout.terminal.is_binary();
     let terminals = rep.shapes.alternatives(&layout.terminal);
     references::variants(value, input, "_source", rep.shapes, |value, ty| {
-        if typed && ty != Type::Binary && terminals.contains(&ty) {
+        if typed && !ty.is_binary() && terminals.contains(&ty) {
             // The input is itself an invalid term, such as the tail of an
             // improper remainder; the walker raises function_clause for it.
             let term = coerce(
@@ -242,7 +242,7 @@ pub(in crate::emit) fn chardata_input(
                 rep.shapes,
             );
             format!("ChardataTail::End(ChardataTerm::Invalid({term}))")
-        } else if ty == Type::Binary {
+        } else if ty.is_binary() {
             let bytes = format!("(*({value})).clone()");
             if typed {
                 format!("ChardataTail::End(ChardataTerm::Binary({bytes}))")
@@ -272,7 +272,7 @@ pub(in crate::emit) fn project_tail(
     // A remainder is a list or starts with a binary: success prepends the
     // grapheme, and an encoding fault starts at its malformed binary. So only
     // an improper list, never the bare remainder, ends in an invalid term.
-    let binary_end = if layout.terminal == Type::Binary {
+    let binary_end = if layout.terminal.is_binary() {
         format!("ChardataTail::End(rest) => {{ {binary} }},")
     } else {
         format!(
@@ -298,7 +298,7 @@ pub(in crate::emit) fn project_tail(
 
 pub(in crate::emit) fn packers(layout: &DeepUnicodeLayout, rep: Representation<'_>) -> String {
     let scalar = type_name(layout.scalar, rep);
-    let typed = layout.terminal != Type::Binary;
+    let typed = !layout.terminal.is_binary();
     let (input, end) = if typed {
         (
             format!("List<RecursiveItem<DeepUnicodeItem<{scalar}, ChardataTerm<{scalar}>>>>"),
@@ -382,13 +382,13 @@ pub(in crate::emit) fn packers(layout: &DeepUnicodeLayout, rep: Representation<'
 /// binary itself when untyped, otherwise the binary or invalid term it holds.
 fn terminal_projection(layout: &DeepUnicodeLayout, rep: Representation<'_>) -> String {
     let terminal = layout.terminal;
-    if terminal == Type::Binary {
+    if terminal.is_binary() {
         return "tail".into();
     }
     let ends = rep.shapes.alternatives(&terminal);
     let binary = coerce("value", Type::Binary, terminal, rep.shapes);
     let term = references::variants("&value", layout.scalar, "_term", rep.shapes, |value, ty| {
-        if ty != Type::Binary && ends.contains(&ty) {
+        if !ty.is_binary() && ends.contains(&ty) {
             coerce(&format!("(*({value})).clone()"), ty, terminal, rep.shapes)
         } else {
             "unreachable!(\"a chardata terminal term comes from an invalid input terminal\")".into()

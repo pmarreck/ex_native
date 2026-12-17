@@ -447,7 +447,7 @@ impl Shapes {
         }
         let source = fields
             .iter()
-            .position(|(name, ty)| name == "source" && *ty == Type::Binary)?;
+            .position(|(name, ty)| name == "source" && ty.is_binary())?;
         let options = fields
             .iter()
             .position(|(name, ty)| name == "opts" && self.list_element(*ty).is_some())?;
@@ -479,11 +479,11 @@ impl Shapes {
 
     fn has_iso_date_fields([day, month, year]: [&(String, Type); 3]) -> bool {
         day.0 == "day"
-            && day.1 == Type::Integer
+            && day.1.is_integer()
             && month.0 == "month"
-            && month.1 == Type::Integer
+            && month.1.is_integer()
             && year.0 == "year"
-            && year.1 == Type::Integer
+            && year.1.is_integer()
     }
 
     pub fn iso_time_inspection_fields(&self, ty: Type) -> Option<[usize; 4]> {
@@ -504,13 +504,14 @@ impl Shapes {
             return false;
         };
         hour.0 == "hour"
-            && hour.1 == Type::Integer
+            && hour.1.is_integer()
             && microsecond.0 == "microsecond"
-            && parts.as_slice() == [Type::Integer, Type::Integer]
+            && parts.len() == 2
+            && parts.iter().all(|ty| ty.is_integer())
             && minute.0 == "minute"
-            && minute.1 == Type::Integer
+            && minute.1.is_integer()
             && second.0 == "second"
-            && second.1 == Type::Integer
+            && second.1.is_integer()
     }
 
     pub fn iso_naive_datetime_inspection_fields(
@@ -551,14 +552,14 @@ impl Shapes {
         (Self::has_iso_date_fields([day, month, year])
             && self.has_iso_time_fields([hour, minute, second, microsecond])
             && std_offset.0 == "std_offset"
-            && std_offset.1 == Type::Integer
+            && std_offset.1.is_integer()
             && time_zone.0 == "time_zone"
-            && time_zone.1 == Type::Binary
+            && time_zone.1.is_binary()
             && utc_offset.0 == "utc_offset"
-            && utc_offset.1 == Type::Integer
+            && utc_offset.1.is_integer()
             && zone_abbr.0 == "zone_abbr"
-            && zone_abbr.1 == Type::Binary)
-            .then_some(([10, 5, 1], [2, 4, 6, 3], [8, 11, 9, 7]))
+            && zone_abbr.1.is_binary())
+        .then_some(([10, 5, 1], [2, 4, 6, 3], [8, 11, 9, 7]))
     }
 
     pub fn version_inspection_fields(&self, ty: Type) -> Option<[usize; 5]> {
@@ -610,8 +611,8 @@ impl Shapes {
         (module == "Elixir.Version.Requirement"
             && lexed.0 == "lexed"
             && source.0 == "source"
-            && source.1 == Type::Binary)
-            .then_some(1)
+            && source.1.is_binary())
+        .then_some(1)
     }
 
     pub fn inspect_layouts(
@@ -686,7 +687,7 @@ impl Shapes {
                     && fields
                         .iter()
                         .zip(["first", "last", "step"])
-                        .all(|((name, ty), field)| name == field && *ty == Type::Integer)
+                        .all(|((name, ty), field)| name == field && ty.is_integer())
                     && self.inspect_layouts(Type::Integer, layouts, sorted_maps, custom)
             }
             Some(Shape::Struct { fields, .. })
@@ -707,8 +708,9 @@ impl Shapes {
             }
             Some(Shape::List(None)) => true,
             Some(Shape::ActorPid | Shape::ActorReference | Shape::RawFile { .. }) => true,
+            Some(Shape::Closure { .. } | Shape::Function { remote: false, .. }) => true,
             Some(Shape::Function { remote: true, .. }) => self.function_inspection(ty).is_some(),
-            None if ty == Type::BinaryList => {
+            None if ty.is_binary_list() => {
                 self.inspect_layouts(Type::Binary, layouts, sorted_maps, custom)
             }
             _ => ty.comparison_rank().is_some(),
@@ -782,7 +784,7 @@ impl Shapes {
             Some(Shape::ActorPid) => true,
             Some(Shape::ActorReference) => matches!(kind, EncodedTerm::MapKey | EncodedTerm::Ets),
             Some(Shape::BinaryPatternReference) => kind == EncodedTerm::Ets,
-            _ => ty == Type::BinaryList || ty.comparison_rank().is_some(),
+            _ => ty.is_binary_list() || ty.comparison_rank().is_some(),
         }
     }
 
@@ -801,7 +803,7 @@ impl Shapes {
                         .iter()
                         .all(|&ty| self.is_fixed_key(ty, allow_bitstring))
             }
-            _ => ty.comparison_rank().is_some() && (allow_bitstring || ty != Type::Bitstring),
+            _ => ty.comparison_rank().is_some() && (allow_bitstring || !ty.is_bitstring_type()),
         }
     }
 
@@ -831,7 +833,7 @@ impl Shapes {
             ) => true,
             (left_shape, right_shape) => {
                 let proper = |ty: Type, shape: Option<&Shape>| {
-                    ty == Type::BinaryList
+                    ty.is_binary_list()
                         || matches!(
                             shape,
                             Some(
@@ -905,7 +907,7 @@ impl Shapes {
                 | Shape::UdpSocket
                 | Shape::ForeignHandle(_),
             ) => false,
-            None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
+            None => ty.comparison_rank().is_some() || ty.is_binary_list(),
         }
     }
 

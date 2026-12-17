@@ -107,7 +107,11 @@ impl Analyzer<'_> {
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let depth = self.shapes.unicode_improper_depth(value.ty).0;
-        let binary = self.shapes.alternatives(&value.ty).contains(&Type::Binary);
+        let binary = self
+            .shapes
+            .alternatives(&value.ty)
+            .iter()
+            .any(|ty| ty.is_binary());
         let mut leaves = vec![Type::Integer, Type::Binary];
         // The deep walker keeps invalid leaf terms in its layout's scalar and
         // terminal, so a remainder fed back into gc, as :string.slice/2,3 does,
@@ -137,7 +141,7 @@ impl Analyzer<'_> {
         let leaf = self.shapes.union(leaves.iter().copied());
         let terminal = self
             .shapes
-            .union(leaves.iter().copied().filter(|&leaf| leaf != Type::Integer));
+            .union(leaves.iter().copied().filter(|&leaf| !leaf.is_integer()));
         let charlist = self.shapes.list(Some(Type::Integer));
         let cluster = self.shapes.union([Type::Integer, charlist]);
         let deep = deep_input.then(|| {
@@ -201,7 +205,7 @@ impl Analyzer<'_> {
             .shapes
             .alternatives(&value.ty)
             .iter()
-            .all(|&member| member == Type::Binary || flat_binary_tail(&self.shapes, member))
+            .all(|&member| member.is_binary() || flat_binary_tail(&self.shapes, member))
         {
             return Ok(self.improper_unicode_codepoint(value));
         }
@@ -244,7 +248,7 @@ impl Analyzer<'_> {
         }
         self.record_capability("typed-list", "unicode_util.cp/1");
         self.record_capability("flat-unicode-codepoint", "unicode_util.cp/1");
-        let binary = if item == Type::Integer {
+        let binary = if item.is_integer() {
             None
         } else {
             self.record_capability("flat-unicode-binary-codepoint", "unicode_util.cp/1");
@@ -363,10 +367,8 @@ fn flat_binary_tail(shapes: &Shapes, ty: Type) -> bool {
     };
     heads.iter().all(|&head| is_leaf(head))
         && match shapes.get(tail) {
-            Some(Shape::ImproperList { item, terminal }) => {
-                *terminal == Type::Binary && is_leaf(*item)
-            }
-            _ => !heads.is_empty() && tail == Type::Binary,
+            Some(Shape::ImproperList { item, terminal }) => terminal.is_binary() && is_leaf(*item),
+            _ => !heads.is_empty() && tail.is_binary(),
         }
 }
 
@@ -380,14 +382,14 @@ fn chardata_value(shapes: &Shapes, ty: Type) -> bool {
                 heads.into_iter().all(|head| chardata_item(shapes, head))
                     && match shapes.get(terminal) {
                         Some(Shape::ImproperList { item, terminal }) => {
-                            *terminal == Type::Binary && chardata_item(shapes, *item)
+                            terminal.is_binary() && chardata_item(shapes, *item)
                         }
-                        _ => terminal == Type::Binary,
+                        _ => terminal.is_binary(),
                     }
             }
             Some(Shape::RecursiveList(leaf)) => chardata_item(shapes, *leaf),
             _ => {
-                member == Type::Binary
+                member.is_binary()
                     || shapes.list_element(member).is_some_and(|element| {
                         element.is_none_or(|item| chardata_item(shapes, item))
                     })
@@ -399,7 +401,7 @@ fn chardata_item(shapes: &Shapes, ty: Type) -> bool {
     shapes
         .alternatives(&ty)
         .iter()
-        .all(|&member| member == Type::Integer || chardata_value(shapes, member))
+        .all(|&member| member.is_integer() || chardata_value(shapes, member))
 }
 
 fn proper_list(shapes: &Shapes, ty: Type) -> bool {

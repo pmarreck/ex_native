@@ -8,7 +8,7 @@ pub(super) fn outcome(call: &NestedCodepointCall, result: Type, rep: Representat
     let shapes = rep.shapes;
     let input = recursive_list("&_input", call.value.ty, call.item, false, shapes);
     let classifier = references::variants("_item", call.item, "_value", shapes, |value, ty| {
-        if ty == Type::Binary {
+        if ty.is_binary() {
             format!("NestedPointInput::Binary({value})")
         } else {
             let valid = if rep.bigint {

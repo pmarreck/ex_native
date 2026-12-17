@@ -76,7 +76,7 @@ impl Analyzer<'_> {
         limit: Option<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         for path in [&source, &destination] {
-            if path.ty != Type::Binary {
+            if !path.ty.is_binary() {
                 return Err(self.reject(
                     "EXN-TYPE",
                     "native file copying requires binary paths",
@@ -107,7 +107,7 @@ impl Analyzer<'_> {
         path: TypedExpr,
         options: Option<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if path.ty != Type::Binary {
+        if !path.ty.is_binary() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native file type information requires a binary path",
@@ -145,7 +145,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn read_link(&mut self, path: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {
-        if path.ty != Type::Binary {
+        if !path.ty.is_binary() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native file:read_link requires a binary path",
@@ -174,7 +174,7 @@ impl Analyzer<'_> {
         paths: [TypedExpr; 2],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         for path in &paths {
-            if path.ty != Type::Binary {
+            if !path.ty.is_binary() {
                 return Err(self.reject(
                     "EXN-TYPE",
                     "native file operations on two paths require binary paths",
@@ -200,7 +200,7 @@ impl Analyzer<'_> {
         operation: FilesystemMutation,
         path: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if path.ty != Type::Binary {
+        if !path.ty.is_binary() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native file mutation requires a binary path",
@@ -226,7 +226,7 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let [path, bytes, modes, public] =
             std::array::from_fn(|_| args.next().expect("resolved write arity"));
-        if path.ty != Type::Binary || bytes.ty != Type::Binary {
+        if !path.ty.is_binary() || !bytes.ty.is_binary() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native file write requires a binary path and payload",

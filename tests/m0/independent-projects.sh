@@ -94,6 +94,31 @@ erlang_error '-module(dependency). f() -> 1 + .' 'expected an Erlang expression'
 grep -F 'dependency.erl:1:33:' stderr
 printf '%s\n' '-module(dependency). -export([answer/0]). answer() -> 42.' >project/src/dependency.erl
 exn check project --native
+# Explicit Erlang directories replace src, including the empty list.
+# A broken file exposes either accidental discovery or a skipped root.
+cp project/mix.exs before-paths.exs
+mkdir project/extra
+printf '%s\n' '-module(wrong).' >project/extra/bad.erl
+select_erlang() {
+  sed "s|version:|erlc_paths: $1, version:|" before-paths.exs >project/mix.exs
+}
+select_erlang '["extra"]'
+project_error 'Erlang module must match its filename'
+mv project/extra/bad.erl project/src/bad.erl
+select_erlang '["extra", "missing"]'
+exn check project --native
+select_erlang '[]'
+exn check project --native
+select_erlang '["src"]'
+project_error 'Erlang module must match its filename'
+select_erlang '[".."]'
+project_error 'source path outside application'
+select_erlang '["/src"]'
+project_error 'unsupported Mix project definition'
+select_erlang '"src"'
+project_error 'unsupported Mix project definition'
+mv project/src/bad.erl bad.erl
+mv before-paths.exs project/mix.exs
 cp project/source/z_model.ex project/source/duplicate.ex
 project_error 'duplicate project module'
 

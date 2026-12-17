@@ -122,28 +122,7 @@ pub(super) fn logger(
     // Defaults from Logger's public application resource in Elixir 1.20.5.
     // Keep them distinct from the project's persistent configuration.
     let mut defaults = BTreeMap::new();
-    for (key, value) in [
-        ("utc_log", Term::atom("false")),
-        ("truncate", Term::int(8096)),
-        (
-            "translators",
-            Term::list(vec![Term::Tuple(vec![
-                Term::atom("Elixir.Logger.Translator"),
-                Term::atom("translate"),
-            ])]),
-        ),
-        ("handle_otp_reports", Term::atom("true")),
-        ("handle_sasl_reports", Term::atom("false")),
-        ("always_evaluate_messages", Term::atom("false")),
-        ("compile_time_purge_matching", Term::list(vec![])),
-        ("compile_time_application", Term::atom("nil")),
-        ("translator_inspect_opts", Term::list(vec![])),
-        ("start_options", Term::list(vec![])),
-        ("sync_threshold", Term::int(20)),
-        ("discard_threshold", Term::int(500)),
-        ("discard_threshold_periodic_check", Term::int(30000)),
-        ("metadata", Term::list(vec![])),
-    ] {
+    for (key, value) in logger_defaults() {
         defaults.insert(
             key.to_owned(),
             field("logger", &format!("defaults.{key}"), &value, &span)?,
@@ -169,4 +148,30 @@ pub(super) fn logger(
         defaults,
         persisted: BTreeMap::new(),
     })
+}
+
+/// Logger application defaults shared by standalone entries and the Mix resource.
+pub(super) fn logger_defaults() -> impl IntoIterator<Item = (&'static str, Term)> {
+    [
+        ("utc_log", Term::atom("false")),
+        ("truncate", Term::int(8096)),
+        (
+            "translators",
+            Term::list(vec![Term::Tuple(vec![
+                Term::atom("Elixir.Logger.Translator"),
+                Term::atom("translate"),
+            ])]),
+        ),
+        ("handle_otp_reports", Term::atom("true")),
+        ("handle_sasl_reports", Term::atom("false")),
+        ("always_evaluate_messages", Term::atom("false")),
+        ("compile_time_purge_matching", Term::list(vec![])),
+        ("compile_time_application", Term::atom("nil")),
+        ("translator_inspect_opts", Term::list(vec![])),
+        ("start_options", Term::list(vec![])),
+        ("sync_threshold", Term::int(20)),
+        ("discard_threshold", Term::int(500)),
+        ("discard_threshold_periodic_check", Term::int(30000)),
+        ("metadata", Term::list(vec![])),
+    ]
 }

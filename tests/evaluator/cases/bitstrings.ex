@@ -6,8 +6,11 @@ defmodule EvalCase.BitsBuild do
   def run do
     x = id(300)
     s = id("ab")
+    label = id(:grün)
 
     [
+      "font_#{x}:#{label}:#{id(nil)}:#{id(false)}:#{id(<<255>>)}",
+      "#{id(-18_446_744_073_709_551_617)}:#{id(Example)}",
       binary_part(s, 0, 1),
       binary_part(s, 2, -2),
       binary_part(s, 2, 0),

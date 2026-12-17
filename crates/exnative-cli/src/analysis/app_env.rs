@@ -11,6 +11,8 @@ mod batch;
 mod controller;
 mod lifecycle;
 mod read_keys;
+mod read_parameters;
+pub(super) use read_parameters::ReadParameters;
 mod snapshot;
 
 pub use controller::{

@@ -366,7 +366,8 @@ impl Analyzer<'_> {
                 } else {
                     let key = self.shapes.union(keys);
                     let value = self.shapes.union(values);
-                    self.map_insert_layout(first, key, value)
+                    let storage = self.map_insert_layout(first, key, value);
+                    self.merged_fields_layout(operands[0].ty, operands[1].ty, storage)
                 }
             }
             // The intersection is a subset of the second map's entries, in

@@ -15,7 +15,7 @@ impl Analyzer<'_> {
         operands: [TypedExpr; 3],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let [path, _, follow] = &operands;
-        if path.ty != Type::Binary {
+        if !path.ty.is_binary() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native file metadata requires a binary path",

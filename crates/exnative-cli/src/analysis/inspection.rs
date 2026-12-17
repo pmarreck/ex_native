@@ -135,7 +135,7 @@ impl Analyzer<'_> {
         &mut self,
         separator: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if separator.ty != Type::Binary {
+        if !separator.ty.is_binary() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native Inspect.Algebra.break/1 requires a binary separator",
@@ -266,7 +266,7 @@ impl Analyzer<'_> {
                     return None;
                 };
                 match (tag.as_str(), mode.as_str()) {
-                    ("doc_break", "strict") if document.ty == Type::Binary => {
+                    ("doc_break", "strict") if document.ty.is_binary() => {
                         Some(Document::Break(padding))
                     }
                     ("doc_group", "normal") => {
@@ -545,10 +545,11 @@ impl Analyzer<'_> {
             self.next_inspection_site += 1;
             InspectionDispatch { site, calls }
         });
-        if layouts.contains(&Type::Float) {
+        if layouts.iter().any(|ty| ty.is_float()) {
             self.record_capability("float-formatting", name);
         }
-        if options.modes.radix != InspectRadix::Decimal && layouts.contains(&Type::Integer) {
+        if options.modes.radix != InspectRadix::Decimal && layouts.iter().any(|ty| ty.is_integer())
+        {
             self.record_capability("integer-formatting", name);
             self.record_capability("inspect-integer-radix", name);
         }
@@ -557,8 +558,8 @@ impl Analyzer<'_> {
             && options.printable_limit == default.printable_limit
             && options.modes == default.modes
             && options.colors.is_empty();
-        let scalar_width_irrelevant =
-            !layouts.contains(&Type::Binary) && !layouts.contains(&Type::Bitstring);
+        let scalar_width_irrelevant = !layouts.iter().any(|ty| ty.is_binary())
+            && !layouts.iter().any(|ty| ty.is_bitstring_type());
         let inspected = if default_display
             && self.shapes.is_scalar(value.ty)
             && (width.is_none() || scalar_width_irrelevant)
@@ -924,7 +925,7 @@ impl Analyzer<'_> {
                 // infinite budget remains the original :infinity atom.
                 let kind = if container_limit
                     && name == "limit"
-                    && declared.is_none_or(|option| option.ty == Type::Integer)
+                    && declared.is_none_or(|option| option.ty.is_integer())
                 {
                     ExprKind::CustomInspectLimit
                 } else if let Some(option) = declared {
@@ -996,13 +997,13 @@ impl Analyzer<'_> {
                 operation: super::RadixOp::Format,
                 value,
                 radix: None,
-            } => value.ty == Type::Integer,
+            } => value.ty.is_integer(),
             ExprKind::AtomToBinary { value, .. } => may_raise || value.ty.is_atom(),
             ExprKind::BitBuild(parts) => parts.iter().all(|part| {
                 matches!(
                     part.kind,
                     super::bit_build::BitPartKind::Slice(super::BitWidth::Remaining(1 | 8))
-                ) && part.value.ty == Type::Binary
+                ) && part.value.ty.is_binary()
             }),
             ExprKind::Case { exhaustive, .. } => *exhaustive || may_raise,
             ExprKind::Project {
@@ -1035,7 +1036,7 @@ impl Analyzer<'_> {
     // Inspect.Algebra.container_doc drops a literal empty-list document.
     // The nonraising proof has already excluded cyclic calls.
     fn keeps_document_item(&self, expr: &TypedExpr) -> bool {
-        if expr.ty == Type::Binary
+        if expr.ty.is_binary()
             || matches!(
                 self.shapes.get(expr.ty),
                 Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })

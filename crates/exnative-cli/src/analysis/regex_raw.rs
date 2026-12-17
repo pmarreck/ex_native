@@ -18,7 +18,7 @@ impl Analyzer<'_> {
         options: Option<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if subject.ty != Type::Binary {
+        if !subject.ty.is_binary() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "re.run requires a binary subject",
@@ -62,7 +62,7 @@ impl Analyzer<'_> {
                         };
                         let value = fields.next().ok_or_else(|| unsupported(&item.span))?;
                         match key.as_str() {
-                            "offset" if value.ty == Type::Integer && fields.len() == 0 => {
+                            "offset" if value.ty.is_integer() && fields.len() == 0 => {
                                 run.offsets.push(value)
                             }
                             "capture" if fields.len() <= 1 => {

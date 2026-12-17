@@ -270,10 +270,10 @@ impl SpecType {
         match self {
             Self::Any => true,
             Self::Atom => actual.is_atom(),
-            Self::Binary => actual == Type::Binary,
-            Self::Float => actual == Type::Float,
+            Self::Binary => actual.is_binary(),
+            Self::Float => actual.is_float(),
             Self::Integer | Self::NonNegInteger | Self::PosInteger | Self::NegInteger => {
-                actual == Type::Integer
+                actual.is_integer()
             }
             Self::Number => matches!(actual, Type::Integer | Type::Float),
             Self::AnyMap => matches!(

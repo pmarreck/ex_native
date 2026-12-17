@@ -10,7 +10,13 @@ use crate::wire::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod comprehension;
+mod export_capture;
 mod with;
+
+#[cfg(all(test, feature = "independent"))]
+thread_local! {
+    pub(crate) static CASE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 pub struct CaseClause {
     pub checks: Vec<MatchCheck>,
@@ -918,13 +924,20 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let subject = self.expression(subject, caller, outer)?;
-        self.match_clauses(
-            vec![subject],
+        #[cfg(all(test, feature = "independent"))]
+        CASE_VISITS.set(CASE_VISITS.get() + 1);
+        let mut lowered = self.expression(subject, caller, outer)?;
+        if let Some(result) = self.capture_export(subject, &mut lowered, clauses, caller, outer)? {
+            return Ok(result);
+        }
+        let export = export_capture::checked(subject, &lowered);
+        self.match_with_export(
+            vec![lowered],
             clauses,
             caller,
             outer,
             MatchFailure::SourceCase,
+            export,
         )
     }
 
@@ -955,7 +968,19 @@ impl Analyzer<'_> {
         clauses: &[Clause],
         caller: &FunctionId,
         outer: &[(u32, Type)],
+        failure: MatchFailure,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.match_with_export(subjects, clauses, caller, outer, failure, None)
+    }
+
+    fn match_with_export(
+        &mut self,
+        subjects: Vec<TypedExpr>,
+        clauses: &[Clause],
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
         mut failure: MatchFailure,
+        export: Option<(u32, String, usize)>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let roots: Vec<_> = subjects
             .iter()
@@ -1106,26 +1131,30 @@ impl Analyzer<'_> {
                 failure.record_attempt(clause, ClauseChecks::Rejected { pattern: None });
                 continue;
             }
-            // A clause variable bound to a subject variable that holds a
-            // literal module holds it too.
-            if let Some(frame) = self.stack.last()
-                && !frame.receivers.is_empty()
-            {
-                let aliases: Vec<(u32, String)> = plan
-                    .bindings
-                    .iter()
-                    .filter(|(_, (subject, _))| subject.steps.is_empty())
-                    .filter_map(|(version, (subject, _))| {
-                        let ExprKind::Variable(source) = subjects.get(subject.index)?.kind else {
-                            return None;
-                        };
-                        Some((*version, frame.receivers.get(&source)?.clone()))
-                    })
-                    .collect();
-                if let Some(frame) = self.stack.last_mut() {
-                    frame.receivers.extend(aliases);
+            // Whole-value bindings inherit a receiver or selector from the
+            // subject. Restrict these aliases to the matching clause.
+            let originals = self.stack.last_mut().and_then(|frame| {
+                if frame.receivers.is_empty() && frame.read_parameters.is_empty() {
+                    return None;
                 }
-            }
+                let previous = (frame.receivers.clone(), frame.read_parameters.clone());
+                for (version, (subject, _)) in &plan.bindings {
+                    frame.receivers.remove(version);
+                    frame.read_parameters.remove(*version);
+                    if subject.steps.is_empty()
+                        && let Some(TypedExpr {
+                            kind: ExprKind::Variable(source),
+                            ..
+                        }) = subjects.get(subject.index)
+                    {
+                        if let Some(module) = previous.0.get(source) {
+                            frame.receivers.insert(*version, module.clone());
+                        }
+                        frame.read_parameters.bind(*version, &previous.1, *source);
+                    }
+                }
+                Some(previous)
+            });
             let scope = plan.scope(outer);
             let mut guards = self.collection_items(&clause.guards, caller, &scope)?;
             // A guard alternative that the subject types make true always
@@ -1139,7 +1168,27 @@ impl Analyzer<'_> {
             {
                 self.seed_return(id, hint);
             }
-            let body = self.expression(&clause.body, caller, &scope)?;
+            let granted = export.as_ref().filter(|proof| {
+                matches!(clause.patterns.as_slice(), [p] if pattern_atom(p) == Some("true"))
+                    && self
+                        .stack
+                        .last_mut()
+                        .is_some_and(|frame| frame.exports.insert((*proof).clone()))
+            });
+            let body = self.expression(&clause.body, caller, &scope);
+            if let Some(proof) = granted {
+                self.stack
+                    .last_mut()
+                    .expect("active function")
+                    .exports
+                    .remove(proof);
+            }
+            let body = body?;
+            if let (Some(frame), Some((receivers, parameters))) = (self.stack.last_mut(), originals)
+            {
+                frame.receivers = receivers;
+                frame.read_parameters = parameters;
+            }
             if let MatchFailure::Function(id, _, _) = &failure
                 && !body.diverges()
             {
@@ -2202,7 +2251,7 @@ impl Analyzer<'_> {
                         _ => self.shapes.union([Type::Binary, Type::Bitstring]),
                     };
                     offset = self.bit_extent(&subject, plan, span, start, width, true)?;
-                    if ty == Type::Binary {
+                    if ty.is_binary() {
                         self.record_capability("binary-slices", "sized binary segments and tails");
                     } else {
                         self.record_capability(
@@ -2294,7 +2343,12 @@ impl Analyzer<'_> {
             },
             _ => self.expression(size, caller, &plan.scope(outer))?,
         };
-        if !self.shapes.alternatives(&value.ty).contains(&Type::Integer) {
+        if !self
+            .shapes
+            .alternatives(&value.ty)
+            .iter()
+            .any(|ty| ty.is_integer())
+        {
             return Ok(None);
         }
         let mut bindings = BTreeMap::new();

@@ -5,6 +5,22 @@ pcre=$2
 ryu=$3
 fixtures=$sources/m0
 sdk=$sources/m1/fixtures
+exn emit-rust "$fixtures/independent-capture.ex" --native --out-dir callback
+cargo build --manifest-path callback/Cargo.toml --offline --frozen
+for choice in left right missing; do
+  env -i PATH=/unavailable EXN_CALLBACK="$choice" callback/target/debug/exnative-application >actual
+  printf '%s\n' "$choice" | diff -u - actual
+done
+# The query proves only the checked name and arity on this binding.
+for change in "module, :other, 0" "module, :run, 1" "other, :run, 0"; do
+  sed -e "/^    callback =/i\    other = if System.get_env(\"OTHER\") == \"right\", do: Capture.Right, else: Capture.Absent" \
+      -e "s/make_fun(module, :run, 0)/make_fun($change)/" "$fixtures/independent-capture.ex" >mismatch.ex
+  if exn check mismatch.ex --native >stdout 2>stderr; then
+    echo "export check authorized an unrelated capture of $change" >&2
+    exit 1
+  fi
+  grep -F "native make_fun/3 requires a statically resolved module" stderr
+done
 for source in hello independent independent-values independent-clauses independent-closures calls defaults puts sigil; do
   case "$source" in
     hello|independent|independent-values|independent-clauses|independent-closures) directory=$fixtures ;;
@@ -26,6 +42,7 @@ diff -u expected independent-values.out
 printf 'true\nfalse\npositive\nnegative\nzero\n6\n' >expected
 diff -u expected independent-clauses.out
 printf 'outer\ninner\nnew\nfalse\ntrue\nnamed\n' >expected
+printf '{:callbacks, [#Function<0>, #Function<1>]}\n' >>expected
 diff -u expected independent-closures.out
 printf 'from a cross-module call\n' > expected
 diff -u expected calls.out
@@ -380,3 +397,105 @@ end
 ELIXIR
 if exn check invalid.exn --native >stdout 2>stderr; then exit 1; fi
 grep -F '@entry must immediately precede a public zero-arity function' stderr
+
+# A right-hand replacement changes the field type. Both maps contain
+# atoms, but neither can introduce a struct tag.
+cat >merged.ex <<'EX'
+defmodule Merged do
+  def main do
+    source = %{count: "old", mode: :debug}
+    merged = Map.merge(source, %{count: 42, status: :ok})
+    IO.inspect(merged, custom_options: [sort_maps: true])
+    IO.inspect(merged.count + 1)
+  end
+end
+EX
+exn emit-rust merged.ex --native --out-dir merged
+cargo build --manifest-path merged/Cargo.toml --offline --frozen
+env -i PATH=/unavailable merged/target/debug/exnative-application >actual
+printf '%%{count: 42, mode: :debug, status: :ok}\n43\n' | diff -u - actual
+
+# A computed key could introduce __struct__. No field information from
+# the left operand alone can justify ordinary map inspection here.
+sed 's/status: :ok/String.to_atom(System.get_env("KEY", "status")) => :ok/;s/count: 42, \(String.to_atom.* => :ok\)/\1, count: 42/' merged.ex >unknown-merge.ex
+if exn check unknown-merge.ex --native --diagnostics json >stdout 2>stderr; then
+  echo "accepted a merged map with an unknown struct tag" >&2
+  exit 1
+fi
+tail -n1 stderr | jq -e '.code == "EXN-TYPE" and (.message | contains("inspect"))'
+
+# Arguments of a checked dynamic call execute only on the exported path.
+cat >checked.ex <<'EX'
+defmodule Checked.Left do
+  def render(value), do: {:left, value}
+end
+defmodule Checked.Right do
+  def render(value), do: {:right, value}
+end
+defmodule Checked do
+  def main do
+    selected =
+      case System.get_env("CHOICE") do
+        "left" -> Checked.Left
+        "right" -> Checked.Right
+        _ -> Checked.Missing
+      end
+    other = if System.get_env("CHOICE") == "left", do: Checked.Right, else: Checked.Left
+    IO.puts(selected == other)
+    result =
+      case :erlang.function_exported(selected, :render, 1) do
+        true -> selected.render(argument())
+        _ -> :absent
+      end
+    IO.inspect(result)
+  end
+  defp argument do
+    IO.puts("argument")
+    42
+  end
+end
+EX
+exn emit-rust checked.ex --native --out-dir checked
+cargo build --manifest-path checked/Cargo.toml --offline --frozen
+for choice in left right absent; do
+  env -i PATH=/unavailable CHOICE="$choice" checked/target/debug/exnative-application >actual
+  if [[ $choice == absent ]];then
+    printf 'false\n:absent\n' | diff -u - actual
+  else
+    printf 'false\nargument\n{:%s, 42}\n' "$choice" | diff -u - actual
+  fi
+done
+for edit in 's/selected.render/other.render/' 's/selected.render/selected.missing/' \
+            's/render(argument())/render()/' 's/_ -> :absent/_ -> selected.render(42)/' \
+            's/IO.inspect(result)/selected.render(result)/'; do
+  sed "$edit" checked.ex >unproved.ex
+  if exn check unproved.ex --native --diagnostics json >stdout 2>stderr; then
+    echo "export proof leaked through $edit" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -e '.code == "EXN-TYPE-UNRESOLVED" and (.message | contains("statically resolved module"))'
+done
+
+# Preserve known fields when adding the first key and changing its type.
+cat >insert.ex <<'EX'
+defmodule Insert do
+  def main do
+    first = Map.put(%{}, :type, :standard_io)
+    IO.inspect(first)
+    both = Map.put(first, :repeat, :no_repeat)
+    final = :maps.put(:repeat, 41, both)
+    IO.inspect(final, custom_options: [sort_maps: true])
+    IO.inspect(final.repeat + 1)
+  end
+end
+EX
+exn emit-rust insert.ex --native --out-dir insert
+cargo build --manifest-path insert/Cargo.toml --offline --frozen
+env -i PATH=/unavailable insert/target/debug/exnative-application >actual
+printf '%%{type: :standard_io}\n%%{repeat: 41, type: :standard_io}\n42\n' | diff -u - actual
+sed 's/:repeat, :no_repeat/String.to_atom(System.get_env("KEY", "repeat")), :no_repeat/' insert.ex >unknown-insert.ex
+if exn check unknown-insert.ex --native --diagnostics json >stdout 2>stderr; then
+  echo 'assumed the unknown insertion could not introduce a struct tag' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -e '.code == "EXN-TYPE" and (.message | contains("inspect"))'

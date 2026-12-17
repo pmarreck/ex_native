@@ -164,7 +164,7 @@ impl Analyzer<'_> {
                                 }
                                 [app, timeout, nodes] => {
                                     app.ty.is_atom()
-                                        && (timeout.ty == Type::Integer
+                                        && (timeout.ty.is_integer()
                                             || atom(timeout) == Some("infinity"))
                                         && self.shapes.is_list_domain(nodes.ty)
                                 }

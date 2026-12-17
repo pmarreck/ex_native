@@ -213,6 +213,12 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                     "let (owner, id, read_ahead) = value.inspection_identity(); out.raw_file_descriptor({binary}, {owner}, id, read_ahead);"
                 )
             }
+            Shape::Closure { .. } | Shape::Function { remote: false, .. } => {
+                // Use the same native description as an anonymous enumerable.
+                // Captures can contain private data or the closure itself.
+                let arity = representation.shapes.function_arity(ty).expect("local function");
+                format!("out.text.push_str(\"#Function<{arity}>\");")
+            }
             Shape::Function { remote: true, .. } => {
                 let text = representation.shapes.function_inspection(ty).expect("external capture inspection");
                 format!("out.text.push_str({text:?});")
@@ -596,7 +602,7 @@ fn list(element: Type, representation: Representation<'_>) -> String {
 }
 
 fn char_code(ty: Type, name: &str, representation: Representation<'_>) -> Option<String> {
-    if ty == Type::Integer {
+    if ty.is_integer() {
         return Some(if representation.bigint {
             format!(
                 "match {name} {{ Integer::Small(value) => u32::try_from(*value).ok().and_then(char::from_u32), Integer::Big(_) => None }}"
@@ -608,7 +614,7 @@ fn char_code(ty: Type, name: &str, representation: Representation<'_>) -> Option
     let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) else {
         return None;
     };
-    let integer = members.iter().position(|ty| *ty == Type::Integer)?;
+    let integer = members.iter().position(|ty| ty.is_integer())?;
     let conversion =
         char_code(Type::Integer, "number", representation).expect("integer conversion");
     Some(format!(

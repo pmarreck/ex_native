@@ -62,11 +62,11 @@ impl TypePredicate {
     pub fn result_for(self, ty: Type, shapes: &Shapes) -> Option<bool> {
         let result = match self {
             Self::Atom => ty.is_atom(),
-            Self::Binary => ty == Type::Binary,
-            Self::Bitstring => matches!(ty, Type::Binary | Type::Bitstring),
+            Self::Binary => ty.is_binary(),
+            Self::Bitstring => ty.is_bit_sequence(),
             Self::Boolean if ty.is_atom() => return None,
             Self::Boolean => false,
-            Self::Float => ty == Type::Float,
+            Self::Float => ty.is_float(),
             Self::Function => matches!(
                 shapes.get(ty),
                 Some(
@@ -77,7 +77,7 @@ impl TypePredicate {
                         | Shape::StreamResource { .. }
                 )
             ),
-            Self::Integer => ty == Type::Integer,
+            Self::Integer => ty.is_integer(),
             Self::List => shapes.is_elixir_list(ty),
             Self::Map => matches!(shapes.get(ty), Some(Shape::Map(..) | Shape::Struct { .. })),
             Self::Number => matches!(ty, Type::Integer | Type::Float),

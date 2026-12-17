@@ -177,7 +177,7 @@ impl Equality {
                 let compare = self.require(exact, right, left, representation);
                 format!("{compare}(_right, _left)")
             }
-            _ if left == Type::Bitstring && right == Type::Bitstring => "_left == _right".into(),
+            _ if left.is_bitstring_type() && right.is_bitstring_type() => "_left == _right".into(),
             (
                 Some(Shape::Struct {
                     module: left_tag,

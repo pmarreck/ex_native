@@ -334,7 +334,8 @@ impl Analyzer<'_> {
             _ if self
                 .shapes
                 .alternatives(&position.ty)
-                .contains(&Type::Integer) =>
+                .iter()
+                .any(|ty| ty.is_integer()) =>
             {
                 None
             }

@@ -39,7 +39,7 @@ pub(super) fn result(
                     format!("({replacement}).ok_or_else(|| {error})?")
                 },
             );
-            let unchanged = if text == Type::Binary {
+            let unchanged = if text.is_binary() {
                 "_utf8_text"
             } else {
                 "Binary::from_buffer(_bytes.to_vec())"

@@ -148,7 +148,7 @@ fn argument(ordinal: usize, reason: &str) -> String {
 
 fn timer_time(value: &str, ty: Type, rep: Representation<'_>) -> String {
     dispatch(value, ty, rep, |value, ty| {
-        if ty != Type::Integer {
+        if !ty.is_integer() {
             argument(1, "not an integer")
         } else if rep.bigint {
             let max = argument(1, "exceeds the maximum supported time value");

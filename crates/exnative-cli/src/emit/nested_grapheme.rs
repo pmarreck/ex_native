@@ -25,7 +25,7 @@ pub(super) fn scalar_projections(leaf: Type, rep: Representation<'_>) -> (String
         _ => "NestedPointInput::Invalid".into(),
     });
     let decoder = references::variants("_item", leaf, "_value", shapes, |value, ty| {
-        if ty == Type::Integer {
+        if ty.is_integer() {
             decode(value)
         } else {
             "None".into()
@@ -97,7 +97,7 @@ pub(super) fn outcome(call: &NestedGraphemeCall, result: Type, rep: Representati
     );
     let dotted_point = coerce("point.clone()", Type::Integer, call.cluster, shapes);
     let dotted_head = references::variants("leaf", call.leaf, "_value", shapes, |value, ty| {
-        if ty == Type::Integer {
+        if ty.is_integer() {
             format!("{{ let point = {value}; {dotted_point} }}")
         } else {
             // The codepoint walker only constructs an improper prefix from integers.
@@ -163,7 +163,7 @@ pub(super) fn length(call: &GraphemeLengthCall, rep: Representation<'_>) -> Stri
     }
     let shapes = rep.shapes;
     let input = references::variants("&_input", call.value.ty, "_member", shapes, |value, ty| {
-        if ty == Type::Binary {
+        if ty.is_binary() {
             format!("NestedGraphemeTail::Binary((*({value})).clone())")
         } else {
             let list = recursive_list(value, ty, call.leaf, false, shapes);

@@ -50,6 +50,7 @@ expander/cases/kernel-sigil-escapes.ex Elixir.ExpanderCase.KernelSigilEscapes
 expander/cases/kernel-sigils-raise.ex Elixir.ExpanderCase.KernelSigilsRaise
 expander/cases/kernel-structs.ex Elixir.ExpanderCase.KernelStructs
 expander/cases/kernel-values.ex Elixir.ExpanderCase.KernelValues
+expander/cases/logger-formatter.ex Elixir.ExpanderCase.LoggerFormatter
 expander/cases/macros-run-more.ex Elixir.ExpanderCase.MacrosRunMore
 expander/cases/macros-run-more.ex Elixir.ExpanderCase.MacrosRunMore.Lib
 expander/cases/macros-run.ex Elixir.ExpanderCase.MacrosRun
@@ -150,6 +151,9 @@ frontend/stdlib/version.invalid_version_error.ex Elixir.ExNative.Std.Version.Inv
 m0/hello.ex Elixir.Hello
 m0/independent-actor.ex Elixir.Independent.Actor
 m0/independent-branches.ex Elixir.Independent.Branches
+m0/independent-capture.ex Elixir.Capture
+m0/independent-capture.ex Elixir.Capture.Left
+m0/independent-capture.ex Elixir.Capture.Right
 m0/independent-clauses.ex Elixir.Independent.Clauses
 m0/independent-closures.ex Elixir.Independent.Closures
 m0/independent-handlers.ex Elixir.Independent.Handlers

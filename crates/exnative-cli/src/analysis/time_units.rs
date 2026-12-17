@@ -169,7 +169,7 @@ impl Analyzer<'_> {
         let time = args.next().expect("resolved convert_time_unit time");
         let from = args.next().expect("resolved convert_time_unit from");
         let to = args.next().expect("resolved convert_time_unit to");
-        let integer_time = time.ty == Type::Integer;
+        let integer_time = time.ty.is_integer();
         let mut operands = vec![time];
         let from = unit_source(from, &mut operands);
         let to = unit_source(to, &mut operands);

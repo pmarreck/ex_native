@@ -28,7 +28,7 @@ pub(super) fn build_prefix<'a>(
         unreachable!("bit builder requires bit construction");
     };
     if let [part] = parts.as_slice()
-        && part.value.ty == Type::Integer
+        && part.value.ty.is_integer()
         && matches!(part.kind, BitPartKind::Integer(BitWidth::Constant(8), _))
     {
         rust.push_str("one_byte_binary(");
@@ -69,14 +69,14 @@ pub(super) fn build_prefix<'a>(
         }
     }
     if owned_prefix.is_some()
-        && expr.ty == Type::Binary
+        && expr.ty.is_binary()
         && let [prefix, part] = parts.as_slice()
-        && prefix.value.ty == Type::Binary
+        && prefix.value.ty.is_binary()
         && matches!(
             prefix.kind,
             BitPartKind::Slice(BitWidth::Remaining(1 | 2 | 4 | 8))
         )
-        && part.value.ty == Type::Integer
+        && part.value.ty.is_integer()
         && let BitPartKind::Integer(BitWidth::Constant(width), order) = part.kind
         && (8..=64).contains(&width)
         && width.is_multiple_of(8)
@@ -96,7 +96,7 @@ pub(super) fn build_prefix<'a>(
     }
     rust.push_str("let mut _writer = ");
     let remaining = if let [prefix, remaining @ ..] = parts.as_slice()
-        && prefix.value.ty == Type::Binary
+        && prefix.value.ty.is_binary()
         && matches!(
             prefix.kind,
             BitPartKind::Slice(BitWidth::Remaining(1 | 2 | 4 | 8))
@@ -138,7 +138,7 @@ pub(super) fn build_prefix<'a>(
                         .enumerate()
                     {
                         write!(rust, "Shape{id}::V{index}(value) => ").unwrap();
-                        if ty == Type::Integer {
+                        if ty.is_integer() {
                             rust.push_str("value, ");
                         } else {
                             let text = case::value_text("&value", ty, representation);

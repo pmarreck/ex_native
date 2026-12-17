@@ -91,8 +91,8 @@ impl Analyzer<'_> {
                 let function = self.shapes.function_arity(ty);
                 match (stage, index) {
                     (Stage::Drop | Stage::DropEvery | Stage::Take | Stage::TakeEvery, _)
-                    | (Stage::MapEvery, 0) => ty == Type::Integer,
-                    (Stage::WithIndex { .. }, _) => ty == Type::Integer || function == Some(2),
+                    | (Stage::MapEvery, 0) => ty.is_integer(),
+                    (Stage::WithIndex { .. }, _) => ty.is_integer() || function == Some(2),
                     (Stage::Scan { initial: true }, 0) => true,
                     (Stage::Scan { .. }, _) => function == Some(2),
                     _ => function == Some(1),

@@ -51,16 +51,18 @@ error[EXN-CONFIG-MODULE]: configuration names module MyApp.Handler
 Existing atoms follow the same closed world: the runtime atom table starts with
 the atoms of every module the compiler receives, so `String.to_existing_atom/1`
 succeeds for any atom an embedded BEAM release would know (owner, 2026-12-06).
-This decision replaces the current seed, which holds only atoms from reached
-code; its implementation is open work in PLAN.md.
 
-Status (2026-12-05): runtime dispatch among compiled modules is implemented
-and tested (`tests/stdlib/native/static_apply.ex`,
-`tests/project/dynamic-module-apply/fixture.ex`). The build-time check for
-configuration-named modules and its diagnostic are open work in PLAN.md; their
-test must assert the code and the complete guidance text.
+## Verification on 2026-12-17
 
-## Verification on 2026-12-16
+The Rust compiler seeds both native and actor executables with atoms
+from unused functions, patterns and modules. The application comparison
+runs the string-atom-seeds fixture against a fresh pinned VM with both
+compiled modules loaded. A name present only as text stays absent. The
+unused module contributes no reachable functions.
+
+Runtime dispatch among compiled modules is covered by
+`tests/stdlib/native/static_apply.ex` and
+`tests/project/dynamic-module-apply/fixture.ex`.
 
 The independent compiler checks configured modules at reached runtime
 calls and export queries. The project tests compare the full diagnostic

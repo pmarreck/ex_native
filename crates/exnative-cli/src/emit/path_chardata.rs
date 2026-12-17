@@ -51,7 +51,7 @@ pub(super) fn emit_component<'a>(
         // Complete all argument expressions before IO.chardata_to_string can fail.
         emit_operands(arguments, indices, rust, line, mappings, representation);
         for (index, argument) in arguments.iter().enumerate() {
-            if argument.ty != Type::Binary {
+            if !argument.ty.is_binary() {
                 let projected = projection(&format!("&_path{index}"), argument.ty, representation);
                 write!(
                     rust,

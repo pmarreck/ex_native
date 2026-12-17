@@ -736,8 +736,7 @@ pub fn package(
         || capabilities.contains_key("flat-unicode-codepoint")
         || capabilities.contains_key("nested-unicode-codepoint")
         || chardata;
-    let runtime_errors =
-        structured_errors || output_types.iter().any(|(_, ty, _)| *ty == Type::Binary);
+    let runtime_errors = structured_errors || output_types.iter().any(|(_, ty, _)| ty.is_binary());
     let unicode_atom_inspection =
         structured_errors || (runtime_errors && may_inspect_unicode_atom(program));
     if representation.owned_binary {
@@ -2176,7 +2175,7 @@ fn type_name(ty: Type, representation: Representation<'_>) -> Cow<'static, str> 
 }
 
 fn has_float(expr: &TypedExpr) -> bool {
-    expr.ty == Type::Float || expr.children().any(has_float)
+    expr.ty.is_float() || expr.children().any(has_float)
 }
 
 fn rust_identifiers(source: &str) -> impl Iterator<Item = &str> {
@@ -3002,7 +3001,7 @@ fn list_prepend(value: &str, source: Type, target: Type, shapes: &Shapes) -> Str
         return "List::from_values(items.into_iter())".into();
     };
     let layout = list_element(target, shapes).expect("result includes the tail's element types");
-    if element == layout && source != Type::BinaryList && target != Type::BinaryList {
+    if element == layout && !source.is_binary_list() && !target.is_binary_list() {
         return format!("{value}.prepend(items.into_iter())");
     }
     let item = coerce("item", element, layout, shapes);
@@ -3420,8 +3419,9 @@ fn has_mixed_numeric_comparison(program: &Program) -> bool {
             };
             let left = program.shapes.alternatives(&left);
             let right = program.shapes.alternatives(&right);
-            found |= (left.contains(&Type::Integer) && right.contains(&Type::Float))
-                || (left.contains(&Type::Float) && right.contains(&Type::Integer));
+            found |= (left.iter().any(|ty| ty.is_integer())
+                && right.iter().any(|ty| ty.is_float()))
+                || (left.iter().any(|ty| ty.is_float()) && right.iter().any(|ty| ty.is_integer()));
         });
     }
     found
@@ -3551,7 +3551,7 @@ fn scalar_order(
 }
 
 fn integer_operand(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
-    if ty == Type::Integer {
+    if ty.is_integer() {
         return Some(name.into());
     }
     let pattern = integer_pattern("value", ty, shapes)?;
@@ -3576,7 +3576,7 @@ fn member_pattern(name: &str, ty: Type, member: Type, shapes: &Shapes) -> Option
 }
 
 fn optional_integer(name: &str, ty: Type, shapes: &Shapes) -> String {
-    if ty == Type::Integer {
+    if ty.is_integer() {
         return format!("Some({name})");
     }
     match integer_pattern("number", ty, shapes) {
@@ -3631,9 +3631,10 @@ fn charlist_values(
         representation
             .shapes
             .alternatives(ty)
-            .contains(&Type::Integer)
+            .iter()
+            .any(|ty| ty.is_integer())
     }) else {
-        return if ty == Type::BinaryList {
+        return if ty.is_binary_list() {
             format!("({name}).as_slice().is_empty().then(Vec::new)")
         } else {
             format!("(({name}).len() == 0).then(Vec::new)")
@@ -5299,7 +5300,7 @@ fn expression<'a>(
             rust.push_str("; let _replacement = ");
             expression(replacement, indices, rust, line, mappings, representation);
             if let Some((arity, body)) = callback {
-                let defer_conversion = body.ty != Type::Binary;
+                let defer_conversion = !body.ty.is_binary();
                 write!(rust, "; _regex.replace_with::<_, {defer_conversion}>(_subject, {global}, {arity}, |_regex_input, _regex_captures| Ok(").unwrap();
                 expression(body, indices, rust, line, mappings, representation);
                 let append = iodata::append_element(body.ty, representation);
@@ -5955,7 +5956,7 @@ fn expression<'a>(
                 }
             }
             if let (UnitSource::Parts(from), UnitSource::Parts(to)) = (from, to)
-                && operands[0].ty == Type::Integer
+                && operands[0].ty.is_integer()
             {
                 if representation.bigint {
                     write!(rust, "; exn_convert_time_integer(&_time, {from}, {to}) }}").unwrap();
@@ -6208,7 +6209,7 @@ fn expression<'a>(
                 expression(value, indices, rust, line, mappings, representation);
                 rust.push_str(" { ");
                 for (index, ty) in members.iter().enumerate() {
-                    let rounded = if *ty == Type::Float {
+                    let rounded = if ty.is_float() {
                         "round_float(number)"
                     } else {
                         "number"
@@ -6576,7 +6577,7 @@ fn expression<'a>(
             rust.push_str(")?");
         }
         ExprKind::IntegerBinary(operation, left, right)
-            if left.ty != Type::Integer || right.ty != Type::Integer =>
+            if !left.ty.is_integer() || !right.ty.is_integer() =>
         {
             rust.push_str("{ let _left = ");
             expression(left, indices, rust, line, mappings, representation);
@@ -6671,7 +6672,7 @@ fn expression<'a>(
             expression(right, indices, rust, line, mappings, representation);
             let site = actor_frames::site(expr);
             let float_multiply = representation.native_float_multiply.contains(&site);
-            let float_operands = left.ty == Type::Float && right.ty == Type::Float;
+            let float_operands = left.ty.is_float() && right.ty.is_float();
             let left = float_operand("_left", left.ty, representation.bigint);
             let right = float_operand("_right", right.ty, representation.bigint);
             let operator = operation.symbol();
@@ -6755,10 +6756,8 @@ fn expression<'a>(
                 return;
             }
             if *operation == RadixOp::Format
-                && (value.ty != Type::Integer
-                    || radix
-                        .as_ref()
-                        .is_some_and(|radix| radix.ty != Type::Integer))
+                && (!value.ty.is_integer()
+                    || radix.as_ref().is_some_and(|radix| !radix.ty.is_integer()))
             {
                 rust.push_str("{ let _number = ");
                 expression(value, indices, rust, line, mappings, representation);
@@ -6775,7 +6774,7 @@ fn expression<'a>(
                 write!(rust, "; format_integer_arguments({number}, {base})? }}").unwrap();
                 return;
             }
-            if *operation == RadixOp::Parse && value.ty != Type::Binary {
+            if *operation == RadixOp::Parse && !value.ty.is_binary() {
                 rust.push_str("{ let _input = ");
                 expression(value, indices, rust, line, mappings, representation);
                 rust.push_str("; let _base = ");
@@ -6848,7 +6847,7 @@ fn expression<'a>(
                 rust.push_str("; let _radix = 10; ");
             }
             let fail = format!("return Err({})", builtin_function_clause("Integer.parse/2"));
-            if value.ty != Type::Binary {
+            if !value.ty.is_binary() {
                 let Some(pattern) =
                     member_pattern("_binary", value.ty, Type::Binary, representation.shapes)
                 else {
@@ -8485,7 +8484,7 @@ fn expression<'a>(
             {
                 let binary = members
                     .iter()
-                    .position(|member| *member == Type::Binary)
+                    .position(|member| member.is_binary())
                     .expect("validated binary_part subject");
                 format!(
                     "match &_part_0 {{ Shape{id}::V{binary}(binary) => Some(binary), _ => None }}"
@@ -8977,7 +8976,7 @@ fn expression<'a>(
             let inspected = case::value_text("&_exception", exception.ty, representation);
             // A result that is not a binary is described as Exception.message/1
             // describes it.
-            let message = if call.ty == Type::Binary {
+            let message = if call.ty.is_binary() {
                 "_message".to_owned()
             } else {
                 let bytes = exception::binary_of("&_message", call.ty, representation);
@@ -9062,7 +9061,7 @@ fn expression<'a>(
                 rust.push_str(" { ");
                 for (index, ty) in members.iter().enumerate() {
                     let function = puts_function(*channel, *ty, *newline);
-                    let suffix = if representation.owned_binary && *ty == Type::Binary {
+                    let suffix = if representation.owned_binary && ty.is_binary() {
                         ".as_bytes()"
                     } else {
                         ""
@@ -9077,7 +9076,7 @@ fn expression<'a>(
             } else {
                 write!(rust, "{}(", puts_function(*channel, value.ty, *newline)).unwrap();
                 expression(value, indices, rust, line, mappings, representation);
-                if representation.owned_binary && value.ty == Type::Binary {
+                if representation.owned_binary && value.ty.is_binary() {
                     rust.push_str(".as_bytes()");
                 }
                 rust.push_str(")?");
@@ -10015,7 +10014,7 @@ fn list_sequence(
             let sort = format!(
                 "_sorted.sort_unstable_by(|_left, _right| {compare}); List::from_values(_sorted.into_iter())"
             );
-            if element == Type::Integer && representation.bigint {
+            if element.is_integer() && representation.bigint {
                 format!(
                     "let mut _sorted = ({items}).collect::<Vec<_>>(); let _small: Option<Vec<i64>> = _sorted.iter().map(|_value| match _value {{ Integer::Small(value) => Some(*value), _ => None }}).collect(); match _small {{ Some(mut _plain) => {{ _plain.sort_unstable(); List::from_values(_plain.into_iter().map(Integer::Small)) }} None => {{ {sort} }} }}"
                 )
@@ -10055,7 +10054,7 @@ fn list_sequence(
         ),
         ListOperation::DropExact(count)
             if source_element == element
-                && (source != Type::BinaryList || result == Type::BinaryList) =>
+                && (!source.is_binary_list() || result.is_binary_list()) =>
         {
             drop_exact(count)
         }
@@ -10110,7 +10109,7 @@ fn string_match(operation: StringMatch, ty: Type, representation: Representation
             ),
         }
     };
-    if ty == Type::Binary {
+    if ty.is_binary() {
         matches("_patterns")
     } else if list_element(ty, shapes).is_some() {
         format!("_patterns.iter().any(|candidate| {})", matches("candidate"))
@@ -10331,7 +10330,8 @@ fn binary_bytes_operand(value: &str, ty: Type, representation: Representation<'_
     if !representation
         .shapes
         .alternatives(&ty)
-        .contains(&Type::Binary)
+        .iter()
+        .any(|ty| ty.is_binary())
     {
         return "None".into();
     }
@@ -11671,7 +11671,7 @@ fn bit_width(start: BitPosition, end: BitPosition) -> String {
 
 fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {
     (representation.owned_binary && matches!(ty, Type::Binary | Type::BinaryList))
-        || (representation.bigint && ty == Type::Integer)
+        || (representation.bigint && ty.is_integer())
         || matches!(ty, Type::Bitstring | Type::Shape(_))
 }
 

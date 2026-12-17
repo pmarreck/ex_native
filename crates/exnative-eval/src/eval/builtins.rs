@@ -5,6 +5,35 @@ use crate::bigint::Big;
 use crate::comprehensions::elements;
 
 impl Frame<'_> {
+    fn with_index(
+        &self,
+        input: &Value,
+        mut index: Big,
+        callback: Option<&Value>,
+    ) -> Evaluated<Value> {
+        let mut output = Vec::new();
+        let one = Big::from_i64(1);
+        for item in elements(input.clone())? {
+            let next = index.add(&one);
+            let pair = vec![item, Value::integer(index)];
+            output.push(match callback {
+                Some(fun) => self.apply(fun.clone(), pair)?,
+                None => Value::tuple(pair),
+            });
+            index = next;
+        }
+        Ok(Value::list(output))
+    }
+
+    fn flat_map(&self, input: &Value, callback: &Value) -> Evaluated<Value> {
+        let mut output = Vec::new();
+        for item in elements(input.clone())? {
+            let nested = self.apply(callback.clone(), vec![item])?;
+            output.extend(elements(nested)?);
+        }
+        Ok(Value::list(output))
+    }
+
     pub(super) fn builtin(
         &self,
         module: &str,
@@ -12,10 +41,50 @@ impl Frame<'_> {
         args: &[Value],
     ) -> Option<Evaluated<Value>> {
         match (module, name, args) {
+            ("Elixir.Range", "new", [first, last]) => {
+                let descending = first.as_big()?.compare(&last.as_big()?).is_gt();
+                Some(Ok(range(
+                    first,
+                    last,
+                    Value::Int(if descending { -1 } else { 1 }),
+                )))
+            }
+            ("Elixir.Range", "new", [first, last, step]) => {
+                first.as_big()?;
+                last.as_big()?;
+                (step.as_big()?.to_i64() != Some(0)).then(|| Ok(range(first, last, step.clone())))
+            }
+            // Interpolation dispatches through String.Chars. In particular,
+            // nil differs from Atom.to_string/1 and binaries stay byte-exact.
+            ("Elixir.String.Chars", "to_string", [value]) => match value {
+                Value::Binary(_) => Some(Ok(value.clone())),
+                Value::Atom(atom) if atom == "nil" => Some(Ok(Value::Binary(Vec::new()))),
+                Value::Atom(_) => Some(crate::erlang::call("atom_to_binary", args.to_vec())),
+                Value::Int(_) | Value::Big(_) => {
+                    Some(crate::erlang::call("integer_to_binary", args.to_vec()))
+                }
+                _ => None,
+            },
             ("Elixir.String", "ends_with?", [Value::Binary(text), Value::Binary(suffix)]) => {
                 Some(Ok(Value::boolean(text.ends_with(suffix))))
             }
             ("Elixir.Enum", "zip", [left, right]) => Some(zip(left, right)),
+            ("Elixir.Enum", "with_index", [input]) => {
+                Some(self.with_index(input, Big::from_i64(0), None))
+            }
+            ("Elixir.Enum", "with_index", [input, callback @ Value::Fun(fun)])
+                if fun.arity() == 2 =>
+            {
+                Some(self.with_index(input, Big::from_i64(0), Some(callback)))
+            }
+            ("Elixir.Enum", "with_index", [input, offset]) => {
+                Some(self.with_index(input, offset.as_big()?, None))
+            }
+            ("Elixir.Enum", "flat_map", [input, callback @ Value::Fun(fun)])
+                if fun.arity() == 1 =>
+            {
+                Some(self.flat_map(input, callback))
+            }
             ("Elixir.Enum", "map", [input, callback]) => Some(self.enum_map(input, callback)),
             ("math", "log", [arg]) => {
                 let value = match arg {
@@ -42,6 +111,15 @@ impl Frame<'_> {
             .collect::<Evaluated<_>>()
             .map(Value::list)
     }
+}
+
+fn range(first: &Value, last: &Value, step: Value) -> Value {
+    Value::Map(vec![
+        (Value::atom("__struct__"), Value::atom("Elixir.Range")),
+        (Value::atom("first"), first.clone()),
+        (Value::atom("last"), last.clone()),
+        (Value::atom("step"), step),
+    ])
 }
 
 fn zip(left: &Value, right: &Value) -> Evaluated<Value> {

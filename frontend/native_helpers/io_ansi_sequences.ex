@@ -68,4 +68,31 @@ defmodule ExNative.Std.IO.ANSI do
     def unquote(name)(count) when :erlang.andalso(is_integer(count), count >= 1),
       do: <<27, ?[, Integer.to_string(count)::binary, unquote(direction)>>
   end
+
+  # A single control contributes an improper list with a binary tail,
+  # even for the first element. Text remains an ordinary list element.
+  def format_fragment(name, enabled) when is_atom(name) do
+    bytes = sequence(name)
+    case enabled do
+      true -> [[] | bytes]
+      false -> []
+    end
+  end
+
+  def format_fragment(text, _enabled) when :erlang.orelse(is_binary(text), is_integer(text)),
+    do: [[], text]
+
+  for {name, parameter} <- attributes ++ fonts ++ colors do
+    bytes = <<27, ?[, Integer.to_string(parameter)::binary, ?m>>
+    defp sequence(unquote(name)), do: unquote(bytes)
+  end
+
+  defp sequence(:clear), do: clear()
+  defp sequence(:clear_line), do: clear_line()
+  defp sequence(:home), do: home()
+
+  defp sequence(other) do
+    message = <<"invalid ANSI sequence specification: ", Kernel.inspect(other)::binary>>
+    :erlang.error(%ArgumentError{message: message})
+  end
 end

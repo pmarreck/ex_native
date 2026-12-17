@@ -16,10 +16,10 @@ pub(super) fn needles(value: &str, ty: Type, representation: Representation<'_>)
         return result;
     }
 
-    if ty == Type::Binary {
+    if ty.is_binary() {
         return format!("List::from_array([{value}])");
     }
-    if ty == Type::BinaryList {
+    if ty.is_binary_list() {
         return format!("List::from_values({value}.iter().cloned())");
     }
 
@@ -30,7 +30,8 @@ pub(super) fn needles(value: &str, ty: Type, representation: Representation<'_>)
             if representation
                 .shapes
                 .alternatives(&element)
-                .contains(&Type::Binary) =>
+                .iter()
+                .any(|ty| ty.is_binary()) =>
         {
             let item = typed_operand("_needle.clone()", element, Type::Binary, representation);
             format!(

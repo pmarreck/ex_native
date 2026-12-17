@@ -4,6 +4,49 @@ defmodule ExNative.Std.Logger.Formatter do
   @compile {:no_warn_undefined, ExNative.Native.LoggerFormatterMetadata}
 
   def new, do: ExNative.Native.LoggerFormatterConfiguration.build([])
+  def new(options) when is_list(options), do: ExNative.Native.LoggerFormatterConfiguration.build(options)
+
+  def format(%{meta: meta, level: level} = event, %Logger.Formatter{} = options) do
+    time =
+      case Map.fetch(meta, :time) do
+        {:ok, value} when is_integer(value) -> value
+        :error -> :erlang.system_time(:microsecond)
+      end
+
+    timestamp = system_time_to_date_time_ms(time, options.utc_log?)
+    message = format_event(event, options.truncate)
+    fields = select_fields(options.metadata, meta)
+    body = format(options.template, level, message, timestamp, fields)
+    paint(body, level, meta, options.colors)
+  end
+
+  defp select_fields(:all, meta), do: :lists.keysort(1, Map.to_list(meta))
+  defp select_fields([], _meta), do: []
+
+  defp select_fields([key | rest], meta) when is_atom(key) do
+    case metadata_value(key, meta) do
+      :error -> select_fields(rest, meta)
+      {:ok, value} -> [{key, value} | select_fields(rest, meta)]
+    end
+  end
+
+  defp metadata_value(:module, %{mfa: {module, _, _}}), do: {:ok, module}
+
+  defp metadata_value(:function, %{mfa: {_, fun, arity}}),
+    do: {:ok, [Atom.to_string(fun), "/", Integer.to_string(arity)]}
+
+  defp metadata_value(key, meta), do: Map.fetch(meta, key)
+
+  defp paint(body, level, meta, %{enabled: callback} = colors) when is_function(callback, 0),
+    do: paint(body, level, meta, %{colors | enabled: callback.()})
+
+  defp paint(body, _level, _meta, %{enabled: false}), do: body
+
+  defp paint(body, level, meta, %{enabled: true} = colors) do
+    style = Map.get(meta, :ansi_color, Map.fetch!(colors, level))
+    prefix = IO.ANSI.format_fragment(style, true)
+    [prefix, body ++ IO.ANSI.reset()]
+  end
 
   def format({module, function}, level, message, timestamp, metadata),
     do: :erlang.apply(module, function, [level, message, timestamp, metadata])
@@ -73,7 +116,8 @@ defmodule ExNative.Std.Logger.Formatter do
   defp event_text({:report, report}, _metadata, limit), do: report_text(report, limit)
 
   defp event_text({format, arguments}, _metadata, limit)
-       when :erlang.andalso(format !== :string, format !== :report) do
+       when :erlang.andalso(is_list(arguments),
+              :erlang.andalso(format !== :string, format !== :report)) do
     scanned = Logger.Utils.scan_inspect(format, arguments, limit)
     truncate_event_text(:io_lib.build_text(scanned), limit)
   end

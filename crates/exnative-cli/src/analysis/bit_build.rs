@@ -51,7 +51,12 @@ impl Analyzer<'_> {
                 ),
                 BuildSegment::Integer { value, size, order } => {
                     let value = self.expression(value, caller, scope)?;
-                    if !self.shapes.alternatives(&value.ty).contains(&Type::Integer) {
+                    if !self
+                        .shapes
+                        .alternatives(&value.ty)
+                        .iter()
+                        .any(|ty| ty.is_integer())
+                    {
                         return Err(self.reject(
                             "EXN-TYPE-UNRESOLVED",
                             "integer bit construction requires an integer value",
@@ -86,7 +91,7 @@ impl Analyzer<'_> {
                     order,
                 } => {
                     let value = self.expression(value, caller, scope)?;
-                    if value.ty != Type::Integer {
+                    if !value.ty.is_integer() {
                         return Err(self.reject(
                             "EXN-TYPE-UNRESOLVED",
                             "Unicode bit construction requires an integer value",
@@ -135,7 +140,8 @@ impl Analyzer<'_> {
                         || !self
                             .shapes
                             .alternatives(&value.ty)
-                            .contains(&Type::Bitstring) =>
+                            .iter()
+                            .any(|ty| ty.is_bitstring_type()) =>
                 {
                     Some(0)
                 }
@@ -185,7 +191,7 @@ impl Analyzer<'_> {
         scope: &[(u32, Type)],
     ) -> Result<BitWidth, Diagnostic> {
         let size = self.expression(size, caller, scope)?;
-        if size.ty != Type::Integer {
+        if !size.ty.is_integer() {
             return Err(self.reject(
                 "EXN-TYPE-UNRESOLVED",
                 "bitstring construction requires an integer size",

@@ -122,10 +122,21 @@ impl Graph {
             }
             files(&dir, "ex", &mut sources)?;
         }
-        let src = root.join("src");
-        if src.try_exists().map_err(|e| e.to_string())? {
+        for path in manifest.erlang_paths {
+            // Mix skips missing Erlang source directories. An explicit
+            // list replaces src, including when the list is empty.
+            let src = root.join(path);
             if src.is_symlink() {
                 return Err(format!("unsupported source link {}", src.display()));
+            }
+            if !src.try_exists().map_err(|e| e.to_string())? {
+                continue;
+            }
+            let src = src
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", src.display()))?;
+            if !src.starts_with(&root) {
+                return Err("source path outside application".into());
             }
             files(&src, "erl", &mut sources)?;
         }
@@ -396,7 +407,7 @@ pub(super) fn compile(
 }
 
 /// Runtime defaults for an independent program. The VM frontend initializes
-/// the same keys in Stdlib.bootstrap_application_env/0. Persisted project
+/// the :elixir keys in Stdlib.bootstrap_application_env/0. Persisted project
 /// configuration always wins, and the runtime script runs afterwards.
 pub(super) fn bootstrap(out: &mut Compilation, file: &str) -> Result<(), String> {
     const DEFAULTS: &str = r#"
@@ -413,9 +424,19 @@ pub(super) fn bootstrap(out: &mut Compilation, file: &str) -> Result<(), String>
         dbg_callback: {Macro, :dbg, []},
         time_zone_database: Calendar.UTCOnlyTimeZoneDatabase
     "#;
-    let settings = Settings::read(DEFAULTS, "prod", &Default::default())
+    let mut settings = Settings::read(DEFAULTS, "prod", &Default::default())
         .and_then(|settings| settings.entries())
         .map_err(|error| stopped("application defaults", error))?;
+    // A standalone entry sees the loaded Logger environment before any
+    // user writes. Mix projects always have a root application spec and
+    // load Logger only through their declared dependencies.
+    if out.project.application_specs.is_empty() {
+        settings.extend(
+            resources::logger_defaults()
+                .into_iter()
+                .map(|(key, term)| ("logger".into(), key.into(), term)),
+        );
+    }
     let span = Span {
         file: file.into(),
         line: 1,

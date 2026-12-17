@@ -600,7 +600,10 @@ frontend/native_helpers/enum_random.ex
 frontend/native_helpers/enum_slide.ex
 frontend/native_helpers/enum_take.ex
 frontend/native_helpers/erlang_binary.ex
+frontend/native_helpers/erlang_calendar.ex
+frontend/native_helpers/erlang_gb_trees.ex
 frontend/native_helpers/erlang_map_iterator.ex
+frontend/native_helpers/erlang_sets.ex
 frontend/native_helpers/erlang_string.ex
 frontend/native_helpers/exception_text.ex
 frontend/native_helpers/file.ex

@@ -70,7 +70,7 @@ impl Analyzer<'_> {
             Send => {
                 self.require_ipv4(&args[1])?;
                 self.require_integer(Adapter::Udp(adapter), &args[2])?;
-                if args[3].ty != Type::Binary {
+                if !args[3].ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "passive gen_udp.send/4 requires a binary payload",

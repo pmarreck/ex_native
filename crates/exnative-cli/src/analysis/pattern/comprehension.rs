@@ -162,7 +162,7 @@ impl Analyzer<'_> {
         bound: TypedExpr,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if bound.ty != Type::Integer {
+        if !bound.ty.is_integer() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "stream enumeration requires an integer bound",
@@ -599,7 +599,7 @@ impl Analyzer<'_> {
             } else {
                 let (ty, collection) = if map {
                     self.map_collection(None, mapped, span)?
-                } else if join && mapped == Type::Binary {
+                } else if join && mapped.is_binary() {
                     (Type::Binary, ForCollection::Binary)
                 } else {
                     (self.shapes.list(collected), ForCollection::List)
@@ -660,7 +660,7 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let [source, separator, mapper] = &args;
-        if separator.ty != Type::Binary {
+        if !separator.ty.is_binary() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "Enum.map_join/3 requires a binary separator",
@@ -1579,7 +1579,7 @@ impl Analyzer<'_> {
         {
             return match element {
                 None => Ok((seed.ty, ForCollection::Seed)),
-                Some(Type::Binary) if seed.ty == Type::Binary => {
+                Some(Type::Binary) if seed.ty.is_binary() => {
                     self.record_capability("for-binary-collection", "binary collector");
                     Ok((seed.ty, ForCollection::Binary))
                 }
@@ -2393,7 +2393,7 @@ impl Analyzer<'_> {
         let [first, last, step] = ["first", "last", "step"].map(|field| {
             fields
                 .iter()
-                .position(|(name, ty)| name == field && *ty == Type::Integer)
+                .position(|(name, ty)| name == field && ty.is_integer())
         });
         Some([first?, last?, step?])
     }

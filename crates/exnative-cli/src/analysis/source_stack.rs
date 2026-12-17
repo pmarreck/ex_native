@@ -80,7 +80,7 @@ impl Analyzer<'_> {
                     to,
                     origin: Some(_),
                     ..
-                } if operands[0].ty != Type::Integer
+                } if !operands[0].ty.is_integer()
                     || matches!(from, UnitSource::Operand(_))
                     || matches!(to, UnitSource::Operand(_)) =>
                 {

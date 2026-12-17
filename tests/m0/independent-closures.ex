@@ -20,6 +20,7 @@ defmodule Independent.Closures do
     IO.puts(test.("old"))
     IO.puts(test.("new"))
     IO.puts(__exnative_fn_0("named"))
+    IO.puts(inspect({:callbacks, [nested, test]}))
   end
 
   defp __exnative_fn_0(x), do: x

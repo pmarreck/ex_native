@@ -3,16 +3,16 @@
 # Core Erlang translator or passing its output into the independent build.
 set -euo pipefail
 export MIX_ENV=dev HOME=$PWD
-mkdir -p "$out" project/{lib,src}
+mkdir -p "$out" project/{lib,src,extra}
 cp "$1" project/src/translation_basics.erl
 cp "$3" project/src/translation_effects.erl
 cat >project/mix.exs <<'EX'
 defmodule Folding.MixProject do
   use Mix.Project
-  def project, do: [app: :folding, version: "0.1.0"]
+  def project, do: [app: :folding, version: "0.1.0", erlc_paths: ["extra", "src"]]
 end
 EX
-cat >project/src/bindings.erl <<'ERL'
+cat >project/extra/bindings.erl <<'ERL'
 -module(bindings).
 -export([joined/1,compare/2,closure/2]).
 
@@ -33,6 +33,30 @@ ERL
 cat >project/lib/entry.ex <<'EX'
 defmodule Folding do
   def main do
+    tree = {4, {2, :b, {1, :a, nil, nil}, {4, :d, {3, :c, nil, nil}, nil}}}
+    IO.inspect(:gb_trees.lookup(0, {0, nil}))
+    IO.inspect(:gb_trees.lookup(1, tree))
+    IO.inspect(:gb_trees.lookup(2.0, tree))
+    IO.inspect(:gb_trees.lookup(3, tree))
+    IO.inspect(:gb_trees.lookup(5, tree))
+    IO.inspect(:gb_trees.to_list(tree))
+    IO.inspect(:gb_trees.to_list({0, nil}))
+    set = %{1 => [], :a => []}
+    IO.inspect({:member, :sets.is_element(1, set), :sets.is_element(1.0, set),
+                :sets.is_element(:a, set), :sets.is_element(:a, %{})})
+    IO.inspect({:leap, :calendar.is_leap_year(1900), :calendar.is_leap_year(2000)})
+    IO.inspect({:valid, :calendar.valid_date({0, 2, 29}), :calendar.valid_date(-1, 1, 1),
+                :calendar.valid_date({2023, 2, 29}), :calendar.valid_date({2024, 13, 1})})
+    IO.inspect(:calendar.last_day_of_the_month(2000, 2))
+    IO.inspect(:calendar.date_to_gregorian_days({2024, 2, 29}))
+    IO.inspect(:calendar.gregorian_days_to_date(0))
+    IO.inspect(:calendar.day_of_the_week({1970, 1, 1}))
+    IO.inspect(:calendar.iso_week_number({2016, 1, 1}))
+    IO.inspect(:calendar.iso_week_number({2019, 12, 30}))
+    IO.inspect(:calendar.seconds_to_daystime(-1))
+    IO.inspect(:calendar.seconds_to_daystime(-86_400))
+    IO.inspect(:calendar.datetime_to_gregorian_seconds({{2024, 2, 29}, {12, 30, 0}}))
+    IO.inspect(:calendar.gregorian_seconds_to_datetime(63_871_000_000))
     IO.inspect(:translation_basics.classify(-3))
     IO.inspect(:translation_basics.sum([2, 3, 4]))
     IO.inspect(:translation_basics.tally([1, 5, 9, 2], 4))
@@ -86,6 +110,12 @@ for target in native actor; do
   grep -Fx '{:result, {2, 3}}' "$out/$target"
   grep -Fx '{:result, :none}' "$out/$target"
   grep -Fx '{:second, :other, 7}' "$out/$target"
+  grep -Fx '{2015, 53}' "$out/$target"
+  grep -Fx '{2020, 1}' "$out/$target"
+  grep -Fx '{-1, {23, 59, 59}}' "$out/$target"
+  grep -Fx '{:member, true, false, true, false}' "$out/$target"
+  grep -Fx '{:value, :b}' "$out/$target"
+  grep -Fx '[{1, :a}, {2, :b}, {3, :c}, {4, :d}]' "$out/$target"
   grep -Fx ':different' "$out/$target"
   grep -Fx '{20, 28}' "$out/$target"
   grep -Fx '{:ok, :thrown}' "$out/$target"

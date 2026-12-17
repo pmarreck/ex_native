@@ -147,7 +147,7 @@ fn list_text(value: &str, element: Type, representation: Representation<'_>) -> 
             "match ({value}).iter().map(|_item| {keyword}).collect::<Option<Vec<String>>>() {{ Some(_items) => inspect_sequence(\"[\", \"]\", _items), None => {list} }}"
         );
     }
-    if element != Type::Integer {
+    if !element.is_integer() {
         return list;
     }
     let ascii = if representation.bigint {

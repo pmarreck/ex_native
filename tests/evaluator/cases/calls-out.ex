@@ -152,6 +152,18 @@ defmodule EvalCase.Generation do
       String.ends_with?(<<255>>, <<>>),
       String.ends_with?("é", <<169>>),
       Enum.zip([:ab, :cd, :extra], 2..1//-1),
+      Enum.with_index([:red, :green, :blue]),
+      Enum.with_index(3..1//-1, 9_223_372_036_854_775_807),
+      Enum.with_index([:a, :b], fn value, i -> {i, value} end),
+      Range.new(2, 2),
+      Range.new(4, 1, -2),
+      Enum.to_list(Range.new(1, 4, -1)),
+      Enum.to_list(Range.new(1, 18_446_744_073_709_551_617, 18_446_744_073_709_551_616)),
+      Enum.flat_map(1..3, fn n -> 1..n end),
+      Enum.flat_map([[], [1], [[2]]], fn list -> list end),
+      Enum.flat_map(Enum.with_index([:red, :blue]), fn {color, i} ->
+        [{color, 30 + i}, {:"light_#{color}", 90 + i}]
+      end),
       Enum.map(1..3, fn n -> n * n end),
       :math.log(10),
       :crypto.mod_pow(0, 2, 5),

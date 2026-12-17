@@ -71,7 +71,7 @@ impl Analyzer<'_> {
         };
         let args: Vec<_> = args.collect();
         if let Some(chardata) = chardata
-            && args.iter().any(|argument| argument.ty != Type::Binary)
+            && args.iter().any(|argument| !argument.ty.is_binary())
         {
             for argument in &args {
                 if !self.is_path_argument(argument.ty) {
@@ -88,7 +88,7 @@ impl Analyzer<'_> {
             && path
             && args.iter().any(|argument| {
                 let ty = argument.ty;
-                ty != Type::Binary
+                !ty.is_binary()
                     && (args.len() == 2
                         || !self.shapes.is_list_domain(ty)
                         || !self.shapes.is_chardata(ty))
@@ -104,7 +104,7 @@ impl Analyzer<'_> {
         let arguments = args
             .into_iter()
             .map(|argument| {
-                if argument.ty == Type::Binary {
+                if argument.ty.is_binary() {
                     Ok(argument)
                 } else if path {
                     self.chardata_value(argument, ChardataMode::Binary)
@@ -135,7 +135,7 @@ impl Analyzer<'_> {
 
     fn is_path_list(&self, ty: Type) -> bool {
         self.shapes.alternatives(&ty).iter().all(|&member| {
-            member == Type::BinaryList
+            member.is_binary_list()
                 || matches!(
                     self.shapes.get(member),
                     Some(Shape::List(_) | Shape::ListPrefix { .. } | Shape::RecursiveList(_))
@@ -145,7 +145,7 @@ impl Analyzer<'_> {
 
     fn is_path_argument(&self, ty: Type) -> bool {
         self.shapes.alternatives(&ty).iter().all(|&member| {
-            member == Type::Binary
+            member.is_binary()
                 || self.is_path_list(member)
                 || matches!(
                     self.shapes.get(member),
@@ -209,7 +209,7 @@ impl Filename {
 
     pub(crate) fn projects_path_terms(self, arguments: &[TypedExpr]) -> bool {
         match self {
-            Self::Component(_) => arguments.iter().any(|argument| argument.ty != Type::Binary),
+            Self::Component(_) => arguments.iter().any(|argument| !argument.ty.is_binary()),
             Self::PathChardata(_) => true,
             _ => false,
         }

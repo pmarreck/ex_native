@@ -46,7 +46,7 @@ pub(super) fn raised(
     // A message/1 result that is not a binary is described as
     // Exception.message/1 describes it, with the exception named `value`.
     let bytes = |value: &str| {
-        if message_type == Type::Binary {
+        if message_type.is_binary() {
             return if representation.owned_binary {
                 "_message.as_bytes().to_vec()".to_owned()
             } else {

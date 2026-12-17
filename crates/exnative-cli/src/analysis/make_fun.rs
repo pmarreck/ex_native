@@ -61,23 +61,10 @@ impl Analyzer<'_> {
                 let name = self
                     .literal_module(name)
                     .ok_or_else(|| unavailable("function", &name.span))?;
-                let id = FunctionId::new(
-                    module.strip_prefix("Elixir.").unwrap_or(&module),
-                    &name,
-                    count as usize,
-                );
-                let ty = self.shapes.function(id, true);
-                if !self
-                    .shapes
-                    .register_function_metadata(ty, None, Some(&module))
-                {
-                    return Err(self.reject(
-                        "EXN-CALL",
-                        "ambiguous external function identity",
-                        span,
-                    ));
-                }
-                (ty, ExprKind::FunctionRef)
+                (
+                    self.external_capture(&module, &name, count as usize, span)?,
+                    ExprKind::FunctionRef,
+                )
             }
         };
         let result = TypedExpr {
@@ -90,6 +77,28 @@ impl Analyzer<'_> {
             ty,
             ExprKind::Block(arguments.into_iter().chain([result]).collect()),
         ))
+    }
+
+    fn external_capture(
+        &mut self,
+        module: &str,
+        name: &str,
+        arity: usize,
+        span: &Span,
+    ) -> Result<Type, Diagnostic> {
+        let id = FunctionId::new(
+            module.strip_prefix("Elixir.").unwrap_or(module),
+            name,
+            arity,
+        );
+        let ty = self.shapes.function(id, true);
+        if !self
+            .shapes
+            .register_function_metadata(ty, None, Some(module))
+        {
+            return Err(self.reject("EXN-CALL", "ambiguous external function identity", span));
+        }
+        Ok(ty)
     }
 
     pub(super) fn lower_function_exported(
@@ -128,7 +137,7 @@ impl Analyzer<'_> {
                 let module = match self.literal_module(module) {
                     Some(module) => module,
                     None if module.ty.is_atom() => {
-                        return Ok(self.runtime_function_exported(arguments, &name, arity));
+                        return self.export_dispatch(arguments, &name, arity, None);
                     }
                     None => return Err(unresolved("module", &module.span)),
                 };
@@ -156,12 +165,13 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn runtime_function_exported(
+    pub(super) fn export_dispatch(
         &mut self,
         arguments: Vec<TypedExpr>,
         function: &str,
         arity: i64,
-    ) -> (Type, ExprKind) {
+        capture: Option<(&Span, TypedExpr)>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
         let mut modules = BTreeSet::new();
         if let Ok(arity) = u8::try_from(arity) {
             let arity = usize::from(arity);
@@ -200,11 +210,22 @@ impl Analyzer<'_> {
                 Box::new(receiver),
                 Box::new(expected),
             );
+            let body = if let Some((span, _)) = &capture {
+                // The equality check above proves this particular receiver.
+                TypedExpr {
+                    ty: self.external_capture(&name, function, arity as usize, span)?,
+                    kind: ExprKind::FunctionRef,
+                    span: (*span).clone(),
+                    id: format!("{}.capture.{name}", arguments[0].id),
+                }
+            } else {
+                make(&name, ExprKind::Atom("true".into()))
+            };
             cases.push(CaseClause {
                 checks: vec![MatchCheck::Predicate(make("matches", equal))],
                 bindings: Vec::new(),
                 guards: Vec::new(),
-                body: make(&name, ExprKind::Atom("true".into())),
+                body,
             });
         }
 
@@ -212,9 +233,12 @@ impl Analyzer<'_> {
             checks: Vec::new(),
             bindings: Vec::new(),
             guards: Vec::new(),
-            body: make("missing", ExprKind::Atom("false".into())),
+            body: capture.map_or_else(
+                || make("missing", ExprKind::Atom("false".into())),
+                |(_, fallback)| fallback,
+            ),
         });
-        self.module_dispatch(arguments, cases)
+        Ok(self.module_dispatch(arguments, cases))
     }
 
     fn invalid_capture_argument(&self, argument: &TypedExpr, domain: Type) -> bool {

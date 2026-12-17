@@ -520,6 +520,33 @@ exercises both launch choices in native and actor executables and Mix.
 It checks ordering of side effects, dispatch on the successful payload,
 and reads from populated and empty applications.
 
-The set of application and key names still has to be visible at the
-read site. A function computing a key for its caller can lose that
-information. The compiler continues to reject unbounded names.
+For a read such as `Application.fetch_env!(select_app(), select_key())`,
+the analyzer follows helper returns. A summary records literal atoms
+and parameter positions. The caller substitutes the corresponding
+arguments at that call site. A second call returning a label has no
+effect on the first call's receiver set. When the same binding supplies
+both names, the read still follows only pairs with equal names.
+
+The project check rejects a helper that can return an unrestricted
+atom. The application comparison checks the selected value and both
+side effects in source order in native and actor builds across three
+Mix configurations. A recursive result without a known bound remains
+unsupported.
+
+### Configuration parameters and handler modules
+
+The analyzer now follows parameters of helpers that perform the read.
+Each function instance records the finite choices for those positions
+and which positions share a source binding. A second call with an
+independent key and application must cover more cells even if the sets
+of possible atoms are equal. The test checks this with reordered
+arguments and missing modules in the two extra cells.
+
+The second argument to `:logger.add_handler/3` selects a module. The
+frontend follows forwarded arguments and links a known native provider
+such as `:logger_std_h` even when the source has no call to that module.
+The same atom passed as the handler ID or as data does not by itself
+link any handler. A checked dynamic call can use the same receiver,
+name and arity inside the true branch of a successful export query.
+These changes use binding and argument positions. They do not introduce
+new atom types or change atom equality.

@@ -1380,3 +1380,8 @@ errors for variable and improper prefixes, and the size requirement
 inside a nested generator. Integer parity uses the same guard expansion
 as a project definition. These tests also exercise quoted aliases
 inside a second quote where the caller has a conflicting alias.
+
+On 2026-12-17 the comparison reached 917 modules across 557 standalone
+programs, the library and 20 project inputs, plus 160 expected rejections.
+The new cases construct and match `Logger.Formatter` structs and query
+exports before capturing a callback on a runtime-selected module.

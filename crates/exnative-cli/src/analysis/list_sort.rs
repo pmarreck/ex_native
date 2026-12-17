@@ -28,7 +28,7 @@ impl Analyzer<'_> {
             .flatten()
             .and_then(|element| self.shapes.get(element))
         {
-            Some(Shape::Tuple(fields)) if fields.first() == Some(&Type::Integer) => {
+            Some(Shape::Tuple(fields)) if fields.first().is_some_and(|ty| ty.is_integer()) => {
                 (list.ty, ExprKind::ListIntegerKeySort(Box::new(list)))
             }
             _ => self.invoke_values(&id, span, project(1), vec![list])?,

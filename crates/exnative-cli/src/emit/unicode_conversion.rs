@@ -71,9 +71,9 @@ fn convert(
         rep.shapes,
         |input, ty| {
             let ok = success("_converted", call.output);
-            if ty == Type::Binary {
+            if ty.is_binary() {
                 if latin1_input {
-                    let converted = if call.output != Type::Binary {
+                    let converted = if !call.output.is_binary() {
                         format!("latin1_to_charlist({input}, {scalar})")
                     } else if latin1_output {
                         input.to_owned()
@@ -83,7 +83,7 @@ fn convert(
                     return success(&converted, call.output);
                 }
                 let error = failure("_rest", Type::Binary);
-                if call.output != Type::Binary {
+                if !call.output.is_binary() {
                     return format!(
                         "{{ let (_converted, _failure) = unicode_binary_charlist({input}, {scalar});
                             match _failure {{
@@ -123,7 +123,7 @@ fn convert(
             }
             match rep.shapes.list_element(ty) {
                 Some(None) => {
-                    let empty = if call.output == Type::Binary {
+                    let empty = if call.output.is_binary() {
                         "Binary::Literal(&[])"
                     } else {
                         "List::from_array([])"
@@ -141,7 +141,7 @@ fn convert(
                     } else {
                         0x10ffff
                     };
-                    let converted = if call.output == Type::Binary {
+                    let converted = if call.output.is_binary() {
                         if latin1_output {
                             "Binary::from_buffer(_prefix.chars().map(|codepoint| codepoint as u8).collect())".to_owned()
                         } else {
@@ -230,9 +230,9 @@ fn nested_conversion(
         )
     };
     let fragment = references::variants("_part", *leaf, "_member", rep.shapes, |value, ty| {
-        if ty == Type::Binary {
+        if ty.is_binary() {
             format!("UnicodeFragment::Binary({value})")
-        } else if ty == Type::Integer {
+        } else if ty.is_integer() {
             integer_fragment(value, rep.bigint, latin1.1)
         } else {
             "UnicodeFragment::Invalid".to_owned()
@@ -295,7 +295,7 @@ fn nested_runtime(
             "_prefix".into(),
         );
     }
-    let converted = if output == Type::Binary {
+    let converted = if output.is_binary() {
         "Binary::from_buffer(_prefix.into_bytes())".to_owned()
     } else {
         format!("List::from_values(_prefix.chars().map({scalar}).collect::<Vec<_>>().into_iter())")
@@ -316,7 +316,8 @@ fn improper_input(
     let (list, part, ty) = improper_parts(input, ty, rep, item);
     rep.shapes
         .alternatives(&ty)
-        .contains(&Type::Binary)
+        .iter()
+        .any(|ty| ty.is_binary())
         .then(|| {
             let tail = typed_operand(&format!("&({part})"), ty, Type::Binary, rep);
             (list, tail)

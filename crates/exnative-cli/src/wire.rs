@@ -149,6 +149,9 @@ pub struct Function {
     /// Argument positions that are receivers of `receiver.name(args)` calls.
     #[serde(default)]
     pub module_params: Vec<usize>,
+    /// Application and key arguments forwarded to environment reads.
+    #[serde(default)]
+    pub read_params: Vec<usize>,
     #[serde(default)]
     pub struct_constructor: Option<StructConstructor>,
     pub span: Span,

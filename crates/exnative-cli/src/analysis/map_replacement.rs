@@ -211,6 +211,58 @@ impl Analyzer<'_> {
         ))
     }
 
+    // Empty maps and maps with explicit fields have a complete key set.
+    // A computed insertion can introduce a struct tag or overwrite any
+    // previous field, so discard the facts if the atom is not known.
+    fn complete_map_fields(&mut self, map: Type) -> Option<BTreeMap<String, Type>> {
+        let members = self.shapes.alternatives(&map).to_vec();
+        if members
+            .iter()
+            .all(|&ty| matches!(self.shapes.get(ty), Some(Shape::Map(None, _))))
+        {
+            return Some(BTreeMap::new());
+        }
+        self.shared_map_fields(&members)
+    }
+
+    pub(super) fn inserted_fields_layout(
+        &mut self,
+        map: Type,
+        key: &TypedExpr,
+        value: Type,
+        storage: Type,
+    ) -> Type {
+        let Some(atom) = self.literal_module(key) else {
+            return storage;
+        };
+        let Some(mut fields) = self.complete_map_fields(map) else {
+            return storage;
+        };
+        let Some(Shape::Map(entries, _)) = self.shapes.get(storage) else {
+            return storage;
+        };
+        fields.insert(atom, value);
+        self.shapes.map_literal(*entries, Some(fields), false)
+    }
+
+    // Preserve the right-hand map's replacements even when values share
+    // one storage layout. Only a complete set of fields proves that the
+    // merged map cannot contain a struct tag.
+    pub(super) fn merged_fields_layout(&mut self, left: Type, right: Type, storage: Type) -> Type {
+        let Some(Shape::Map(entries, _)) = self.shapes.get(storage) else {
+            return storage;
+        };
+        let entries = *entries;
+        let mut fields = BTreeMap::new();
+        for map in [left, right] {
+            let Some(known) = self.complete_map_fields(map) else {
+                return storage;
+            };
+            fields.extend(known);
+        }
+        self.shapes.map_literal(entries, Some(fields), false)
+    }
+
     pub(super) fn exact_map_update_layout(
         &mut self,
         map: Type,

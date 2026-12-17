@@ -132,8 +132,7 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         use FileHandleOp::*;
 
-        if operation == Open
-            && (arguments[0].ty != Type::Binary || !literal_raw_modes(&arguments[1]))
+        if operation == Open && (!arguments[0].ty.is_binary() || !literal_raw_modes(&arguments[1]))
         {
             let options = &arguments[1];
             if has_file_mode(options, "raw") {
@@ -161,7 +160,7 @@ impl Analyzer<'_> {
                 let alternatives = alternatives.to_vec();
                 return self.lower_file_variants(operation, arguments, alternatives);
             }
-            if operation == Write && (!raw || arguments[1].ty != Type::Binary) {
+            if operation == Write && (!raw || !arguments[1].ty.is_binary()) {
                 let helper = if raw {
                     "write_raw_device"
                 } else {
@@ -207,7 +206,7 @@ impl Analyzer<'_> {
         let binary;
         let success = match operation {
             Open | CookedDescriptor | BinaryDescriptor | ListDescriptor => {
-                if arguments[0].ty != Type::Binary {
+                if !arguments[0].ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "file.open requires a binary path",
@@ -238,7 +237,7 @@ impl Analyzer<'_> {
                         ));
                     }
                     mode_list = Some(self.shapes.list(Some(Type::ATOM)));
-                    if arguments[2].ty != Type::Integer {
+                    if !arguments[2].ty.is_integer() {
                         return Err(self.reject(
                             "EXN-TYPE",
                             "expected an integer file read-ahead size",
@@ -271,7 +270,7 @@ impl Analyzer<'_> {
                 match operation {
                     Read | ReadLine | ReadUtf8 | Pread => {
                         for argument in &arguments[1..] {
-                            if argument.ty != Type::Integer {
+                            if !argument.ty.is_integer() {
                                 return Err(self.reject(
                                     "EXN-TYPE",
                                     "expected an integer file offset or length",
@@ -287,7 +286,7 @@ impl Analyzer<'_> {
                         };
                         self.shapes.tagged_tuple(vec![Type::ATOM, data], "ok")
                     }
-                    Write if arguments[1].ty != Type::Binary => {
+                    Write if !arguments[1].ty.is_binary() => {
                         return Err(self.reject(
                             "EXN-TYPE",
                             "raw file writes require a binary payload",
@@ -439,7 +438,7 @@ impl Analyzer<'_> {
         &self,
         position: TypedExpr,
     ) -> Result<(SeekOrigin, Option<TypedExpr>), Diagnostic> {
-        if position.ty == Type::Integer {
+        if position.ty.is_integer() {
             return Ok((SeekOrigin::Start, Some(position)));
         }
         if position.ty.is_atom() && !matches!(&position.kind, ExprKind::Atom(_)) {
@@ -464,7 +463,7 @@ impl Analyzer<'_> {
                 let ExprKind::Atom(base) = origin.kind else {
                     return Err(invalid());
                 };
-                if offset.ty != Type::Integer {
+                if !offset.ty.is_integer() {
                     return Err(invalid());
                 }
                 (base, Some(offset))

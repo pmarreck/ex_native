@@ -85,7 +85,7 @@ fn emit_case<'a>(
     let views = subjects
         .iter()
         .map(|subject| {
-            subject.ty == Type::Binary
+            subject.ty.is_binary()
                 && !matches!(
                     subject.kind,
                     ExprKind::ForItem {
@@ -413,7 +413,7 @@ fn tail_append(subjects: &[TypedExpr], clause: &CaseClause) -> Option<(u32, u32,
         return None;
     };
     let prefix = parts.first()?;
-    if prefix.value.ty != Type::Binary
+    if !prefix.value.ty.is_binary()
         || !matches!(
             prefix.kind,
             BitPartKind::Slice(BitWidth::Remaining(1 | 2 | 4 | 8))
@@ -496,7 +496,7 @@ fn tail_cursor(subjects: &[TypedExpr], clause: &CaseClause) -> Option<TailCursor
         else {
             continue;
         };
-        if subjects[*subject].ty != Type::Binary
+        if !subjects[*subject].ty.is_binary()
             || !matches!(subjects[*subject].kind, ExprKind::Variable(version) if version == *parameter)
         {
             continue;
@@ -1126,7 +1126,7 @@ pub(super) fn integer_size(ty: Type, representation: Representation<'_>) -> Stri
             .shapes
             .alternatives(&ty)
             .iter()
-            .position(|ty| *ty == Type::Integer)
+            .position(|ty| ty.is_integer())
             .expect("size union contains an integer");
         format!("|size| match size {{ Shape{id}::V{member}(_size) => {conversion}, _ => None }}")
     } else {
@@ -1201,10 +1201,10 @@ pub(super) fn map_key_order(left: Type, right: Type, representation: Representat
             }
             return order;
         }
-        (Some(Shape::Tuple(_)), _) if right == Type::Binary => {
+        (Some(Shape::Tuple(_)), _) if right.is_binary() => {
             return "std::cmp::Ordering::Less".into();
         }
-        (_, Some(Shape::Tuple(_))) if left == Type::Binary => {
+        (_, Some(Shape::Tuple(_))) if left.is_binary() => {
             return "std::cmp::Ordering::Greater".into();
         }
         (Some(Shape::Tuple(_)), _) => return "std::cmp::Ordering::Greater".into(),

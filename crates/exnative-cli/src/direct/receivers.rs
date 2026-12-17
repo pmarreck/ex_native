@@ -89,6 +89,11 @@ fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
 #[derive(Default)]
 pub(super) struct Flow {
     receivers: BTreeSet<Parameter>,
+    // Callback modules can be Erlang atoms without alias syntax. Keep
+    // linking separate from occurrence-level Elixir source reporting.
+    callbacks: BTreeSet<Parameter>,
+    reads: BTreeSet<Parameter>,
+    providers: BTreeMap<Parameter, BTreeSet<(usize, super::helpers::Helper)>>,
     // The backend also specializes function names and map keys.
     // Keep those positions out of the source module report.
     specialized: BTreeSet<Parameter>,
@@ -193,6 +198,24 @@ impl Flow {
                     // constant keys for map specialized, without treating
                     // those keys as module references.
                     match (target, function, index) {
+                        ("Elixir.Application" | "application", "get_env", 0 | 1)
+                            if matches!(args.len(), 2 | 3) =>
+                        {
+                            self.reads.insert(callee.clone());
+                        }
+                        ("Elixir.Application", "fetch_env" | "fetch_env!", 0 | 1)
+                            if args.len() == 2 =>
+                        {
+                            self.reads.insert(callee.clone());
+                        }
+                        ("Elixir.Application" | "application", "get_all_env", 0)
+                            if args.len() == 1 =>
+                        {
+                            self.reads.insert(callee.clone());
+                        }
+                        ("logger", "add_handler", 1) if args.len() == 3 => {
+                            self.callbacks.insert(callee.clone());
+                        }
                         ("timer", "apply_after" | "apply_interval" | "apply_repeatedly", 1)
                             if args.len() == 4 =>
                         {
@@ -230,6 +253,12 @@ impl Flow {
                             _ => (),
                         }
                     }
+                    if let Some(provider) = atom(arg).and_then(super::helpers::provider) {
+                        self.providers
+                            .entry(callee.clone())
+                            .or_default()
+                            .insert((self.file, provider));
+                    }
                     if let Some(p) = param(arg) {
                         self.forwarded.entry(callee).or_default().insert(p);
                     } else if let Some(value) = atom(arg)
@@ -263,8 +292,17 @@ impl Flow {
             }
             reached
         };
-        let receivers = propagate(self.receivers);
+        let mut receivers = propagate(self.receivers);
+        for callback in propagate(self.callbacks) {
+            if let Some(providers) = self.providers.get(&callback) {
+                for &(file, provider) in providers {
+                    refs[file].helpers.insert(provider);
+                }
+            }
+            receivers.insert(callback);
+        }
         let specialized = propagate(self.specialized);
+        let reads = propagate(self.reads);
         for f in functions {
             if f.lifted {
                 continue;
@@ -279,6 +317,9 @@ impl Flow {
                     arity: f.arity,
                     index,
                 };
+                if reads.contains(&key) {
+                    f.read_params.push(index);
+                }
                 if receivers.contains(&key) || specialized.contains(&key) {
                     f.module_params.push(index);
                 }
@@ -381,5 +422,42 @@ fn export_query_separates_module_function_and_data() {
             BTreeSet::from([(2, 30, "Elixir.Example".into())]),
             "{api}"
         );
+    }
+}
+
+#[test]
+fn logger_handler_module_is_independent_of_id_and_options() {
+    for (args, linked) in [
+        ("Example, Example, Example", false),
+        (":logger_std_h, Example, :logger_std_h", false),
+        ("Example, :logger_std_h, Example", true),
+    ] {
+        let text = format!(
+            r#"defmodule Roles do
+          def main, do: pass({args})
+          def pass(id, owner, data), do: forward(owner, id, data)
+          defp forward(owner, id, data), do: :logger.add_handler(id, owner, data)
+        end"#
+        );
+        let compiled = super::lower("roles.ex", &text, Some(Default::default())).unwrap();
+        for (name, index) in [("pass", 1), ("forward", 0)] {
+            let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(f.module_params, [index], "{args}");
+        }
+        let refs = &compiled.references[0];
+        assert_eq!(
+            refs.helpers
+                .contains(&super::helpers::Helper::LoggerStandard),
+            linked,
+            "{args}"
+        );
+        let aliases = match args {
+            "Example, Example, Example" => BTreeSet::from([(2, 39, "Elixir.Example".into())]),
+            ":logger_std_h, Example, :logger_std_h" => {
+                BTreeSet::from([(2, 45, "Elixir.Example".into())])
+            }
+            _ => BTreeSet::new(),
+        };
+        assert_eq!(refs.receivers, aliases, "{args}");
     }
 }

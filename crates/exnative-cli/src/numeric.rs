@@ -1,5 +1,5 @@
 use crate::analysis::{
-    Adapter, ExprKind, FunctionId, ListOperation, MatchStep, Program, RadixOp, Type, TypedExpr,
+    Adapter, ExprKind, FunctionId, ListOperation, MatchStep, Program, RadixOp, TypedExpr,
 };
 use crate::int_checked::CheckedError;
 use crate::int_digits::{ParseSmallError, digit_prefix, integer_radix, parse_small};
@@ -298,12 +298,13 @@ impl Proof<'_> {
             }
             ExprKind::IntegerBinary(operation, left, right) => {
                 if [left, right].into_iter().any(|operand| {
-                    operand.ty != Type::Integer
+                    !operand.ty.is_integer()
                         && !self
                             .program
                             .shapes
                             .alternatives(&operand.ty)
-                            .contains(&Type::Integer)
+                            .iter()
+                            .any(|ty| ty.is_integer())
                 }) {
                     self.expression(left, bindings)?;
                     self.expression(right, bindings)?;
@@ -372,7 +373,8 @@ impl Proof<'_> {
                     .program
                     .shapes
                     .alternatives(&value.ty)
-                    .contains(&Type::Binary)
+                    .iter()
+                    .any(|ty| ty.is_binary())
                 {
                     return Ok(None);
                 }
@@ -382,7 +384,8 @@ impl Proof<'_> {
                             .program
                             .shapes
                             .alternatives(&base.ty)
-                            .contains(&Type::Integer) =>
+                            .iter()
+                            .any(|ty| ty.is_integer()) =>
                     {
                         return Ok(None);
                     }

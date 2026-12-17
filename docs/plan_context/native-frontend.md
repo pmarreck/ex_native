@@ -632,7 +632,7 @@ nix build .#legacyPackages.x86_64-linux.independentProjects
 nix build .#legacyPackages.x86_64-linux.independentEnumerable
 ```
 
-The separate expansion comparison covers 913 modules from 555 standalone
+The separate expansion comparison covers 917 modules from 557 standalone
 programs, the standard library and 20 project inputs. It also checks 160
 expected rejections. A matching expansion alone does not establish that
 a program compiles to a working executable.
@@ -758,7 +758,8 @@ nix build .#legacyPackages.x86_64-linux.applicationComparison
 
 Two derivations run `tests/m0/independent-applications.sh`. The Rust
 build has no Mix, Elixir or Erlang on its search path. The other build
-uses pinned Mix and Elixir. The comparison checks all 25 outputs.
+uses pinned Mix and Elixir. On 2026-12-17 the comparison checked 42
+application outputs and 10 outputs from failing Erlang calls.
 
 - Dependency startup and application metadata
 - Native and actor configuration after unload and reload
@@ -896,3 +897,47 @@ and target seen in config.exs and runtime.exs for development and test
 on the host, and for test with a different target. A separate launcher
 changes MIX_ENV, MIX_TARGET and a value read by System.get_env between
 runs of one executable. Only the last value should change.
+
+### Callback capture and inspection
+
+A successful `:erlang.function_exported/3` branch can capture a function
+on the checked receiver with `:erlang.make_fun/3`. The name, arity and
+binding must agree. The standalone test selects two different modules
+at runtime and takes the fallback when a third module is absent. It also
+checks that changing each of those three inputs independently fails.
+
+Local function inspection prints `#Function<arity>`, including inside
+lists and tuples. This native description omits VM identifiers and
+captured values. Remote captures retain their module and function names.
+
+### Forwarding application names and keys
+
+The Rust frontend marks parameters that supply an application name or
+a key to an environment read. The compiler tracks finite choices at
+each call. If one variable supplies both arguments, only the matching
+pairs are possible. Reordering the arguments in an intermediate helper
+preserves that relationship. Two independently selected variables with
+the same choices can also reach the other pairs.
+
+The project check uses two applications and two keys. The matching
+pairs return working modules. The other two cells contain names of
+missing modules. A separate call reads one of those names as data.
+The shared-variable program prints the expected results for both
+selections. The independent-variable control fails with
+`EXN-CONFIG-MODULE`. The application comparison checks reads through
+helpers in native and actor programs, including evaluation of an eager
+default for a key that exists.
+
+### Checked calls and analysis work
+
+A true branch of `function_exported?/3` or `:erlang.function_exported/3`
+can call the checked function on the same receiver. The check applies to
+that variable, name and arity for the duration of the branch. The test
+runs both providers and a missing module. Only the two successful calls
+evaluate the argument. Five negative cases change the receiver, function
+or arity, call from the fallback or call after the case.
+
+The export check and ordinary case handling share one lowered subject.
+The nested-case regression test counts visits on the compiler thread.
+Before the fix, six cases nested in subject position caused 63 visits.
+The corrected analysis makes six in one pass.

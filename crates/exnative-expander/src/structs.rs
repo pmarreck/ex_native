@@ -85,8 +85,18 @@ impl Value {
     }
 }
 
-/// The fields of a struct of Elixir's application.
+/// Fields of a known library struct. Logger is a separate application
+/// from the core modules in STRUCTS.
 pub fn fields(module: &str) -> Option<&'static [Field]> {
+    if module == "Elixir.Logger.Formatter" {
+        return Some(&[
+            ("template", false, Value::Atom("nil")),
+            ("truncate", false, Value::Atom("nil")),
+            ("metadata", false, Value::Atom("nil")),
+            ("colors", false, Value::Atom("nil")),
+            ("utc_log?", false, Value::Atom("nil")),
+        ]);
+    }
     STRUCTS
         .binary_search_by(|(name, _)| name.as_bytes().cmp(module.as_bytes()))
         .ok()

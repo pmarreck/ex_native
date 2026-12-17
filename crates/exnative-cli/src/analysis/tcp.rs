@@ -108,7 +108,7 @@ impl Analyzer<'_> {
                 }
             }
             Send => {
-                if args[1].ty != Type::Binary {
+                if !args[1].ty.is_binary() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "passive gen_tcp.send/2 requires a binary payload",
@@ -163,7 +163,7 @@ impl Analyzer<'_> {
 
     pub(super) fn require_ipv4(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
         if matches!(self.shapes.get(expression.ty), Some(Shape::Tuple(fields))
-            if fields.as_slice() == [Type::Integer; 4])
+            if fields.len() == 4 && fields.iter().all(|ty| ty.is_integer()))
         {
             return Ok(());
         }
@@ -175,7 +175,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn require_socket_timeout(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
-        if expression.ty == Type::Integer
+        if expression.ty.is_integer()
             || matches!(&expression.kind, ExprKind::Atom(value) if value == "infinity")
         {
             return Ok(());

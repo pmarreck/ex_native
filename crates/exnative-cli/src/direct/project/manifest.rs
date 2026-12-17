@@ -11,6 +11,7 @@ pub(super) struct Manifest {
     pub version: String,
     pub application: Application,
     pub paths: Vec<PathBuf>,
+    pub erlang_paths: Vec<PathBuf>,
     pub deps: Vec<(String, PathBuf)>,
 }
 
@@ -182,12 +183,15 @@ fn literal(defs: &[Term]) -> Option<Manifest> {
 }
 
 fn validate(project: &Term, app_options: Application) -> Option<Manifest> {
-    keywords(project, &["app", "version", "deps", "elixirc_paths"])?;
+    keywords(
+        project,
+        &["app", "version", "deps", "elixirc_paths", "erlc_paths"],
+    )?;
     let app = atom(get(project, "app")?)?.to_owned();
     let version = string(get(project, "version")?)?.to_owned();
-    let paths = match get(project, "elixirc_paths") {
-        None => vec![PathBuf::from("lib")],
-        Some(paths) => list(paths)?.iter().map(path).collect::<Option<Vec<_>>>()?,
+    let directories = |key, default: &str| match get(project, key) {
+        None => Some(vec![PathBuf::from(default)]),
+        Some(paths) => list(paths)?.iter().map(path).collect(),
     };
     let mut deps = vec![];
     if let Some(entries) = get(project, "deps") {
@@ -202,7 +206,8 @@ fn validate(project: &Term, app_options: Application) -> Option<Manifest> {
     Some(Manifest {
         version,
         app,
-        paths,
+        paths: directories("elixirc_paths", "lib")?,
+        erlang_paths: directories("erlc_paths", "src")?,
         deps,
         application: app_options,
     })
