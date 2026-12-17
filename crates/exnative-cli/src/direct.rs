@@ -1,5 +1,6 @@
 //! Lower the Rust expander's module payloads directly to the analyzer's
 //! input. This build has no fallback to the Elixir frontend.
+mod closures;
 mod expressions;
 use expressions::expression;
 mod patterns;
@@ -113,9 +114,9 @@ pub(crate) fn compile(path: &Path) -> Result<Compilation, String> {
         .into_iter()
         .map(|w| warning(file, w.line as u32, w.column.map(|c| c as u32), w.message))
         .collect();
-    let mut refs = References::default();
-    refs.source.files.push(file.to_owned());
-    refs.source.add(0, references(&forms));
+    let mut refs = Lowering::default();
+    refs.report.source.files.push(file.to_owned());
+    refs.report.source.add(0, references(&forms));
     let mut functions = Vec::new();
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
     let result = expand_file_from(&forms, file, &cwd).map_err(|e| stopped(file, e))?;
@@ -168,6 +169,15 @@ pub(crate) fn compile(path: &Path) -> Result<Compilation, String> {
             .find(|(key, _)| atom(key) == Some("definitions"))
             .and_then(|(_, v)| list(v))
             .ok_or("missing definitions")?;
+        refs.module.clone_from(&module.name);
+        refs.reserved.clear();
+        for entry in definitions {
+            if let Some(signature) = tuple(entry).first()
+                && let Some(name) = tuple(signature).first().and_then(atom)
+            {
+                refs.reserved.insert(name.to_owned());
+            }
+        }
         for definition in definitions {
             let [signature, kind, meta, clauses] = tuple(definition) else {
                 return Err("invalid definition".into());
@@ -186,27 +196,6 @@ pub(crate) fn compile(path: &Path) -> Result<Compilation, String> {
             let module_atom = &module.name;
             let module = module_name(module_atom);
             let id = format!("{module}.{name}/{arity}");
-            let Some([clause]) = list(clauses) else {
-                return Err(format!("{id}: expected one clause"));
-            };
-            let [_, args, guards, body] = tuple(clause) else {
-                return Err("invalid clause".into());
-            };
-            if list(guards) != Some(&[]) {
-                return Err(format!("{id}: unsupported guards"));
-            }
-            let mut params = Vec::new();
-            for arg in list(args).ok_or("invalid parameters")? {
-                let version =
-                    variable(arg).ok_or_else(|| format!("{id}: expected a variable parameter"))?;
-                if params.contains(&version) {
-                    return Err(format!("{id}: repeated parameter"));
-                }
-                params.push(version);
-            }
-            if arity != params.len() {
-                return Err(format!("{id}: inconsistent arity"));
-            }
             let origin = Span {
                 file: file.into(),
                 line: 1,
@@ -215,41 +204,77 @@ pub(crate) fn compile(path: &Path) -> Result<Compilation, String> {
                 end_column: None,
             };
             let span = location(meta, &origin);
-            let body = expression(body, id, &span, &mut refs)?;
-            functions.push(Function {
-                module: module.into(),
-                module_atom: Some(module_atom.clone()),
-                name: name.into(),
+            let implementation = patterns::implementation(
+                list(clauses).ok_or("invalid clause list")?,
                 arity,
-                public,
-                span,
-                implementation: Some(Implementation::Direct { params, body }),
-                entry_source: None,
-                function_mfa: None,
-                inspect_ignores_options: false,
-                adapter_fallback: false,
-                native_helper: false,
-                provenance: None,
-                original_macro_expansions: None,
-                direct_float_frame: None,
-                native_frame_file: None,
-                lifted: false,
-                stack_origin: None,
-                enumerable_source: None,
-                enumerable_reduce_wrapper: false,
-                enumerable_completion: None,
-                enumerable_origin: None,
-                module_params: vec![],
-                struct_constructor: None,
-                specs: vec![],
-            });
+                &id,
+                &span,
+                &mut refs,
+            )?;
+            let mut function = function(module_atom, name, arity, span, implementation);
+            function.public = public;
+            if matches!(
+                function.implementation,
+                Some(Implementation::Clauses { .. })
+            ) {
+                function.function_mfa = Some(id);
+            }
+            functions.push(function);
         }
+        functions.append(&mut refs.lifted);
+        refs.next = 0;
     }
     Ok(Compilation {
         functions,
-        references: refs,
+        references: refs.report,
         warnings: diagnostics,
     })
+}
+
+#[derive(Default)]
+struct Lowering {
+    report: References,
+    module: String,
+    reserved: BTreeSet<String>,
+    next: usize,
+    lifted: Vec<Function>,
+    scope: Option<closures::Scope>,
+}
+
+fn function(
+    module_atom: &str,
+    name: &str,
+    arity: usize,
+    span: Span,
+    implementation: Implementation,
+) -> Function {
+    Function {
+        module: module_name(module_atom).into(),
+        module_atom: Some(module_atom.into()),
+        name: name.into(),
+        arity,
+        public: false,
+        span,
+        implementation: Some(implementation),
+        entry_source: None,
+        function_mfa: None,
+        inspect_ignores_options: false,
+        adapter_fallback: false,
+        native_helper: false,
+        provenance: None,
+        original_macro_expansions: None,
+        direct_float_frame: None,
+        native_frame_file: None,
+        lifted: false,
+        stack_origin: None,
+        enumerable_source: None,
+        enumerable_reduce_wrapper: false,
+        enumerable_completion: None,
+        enumerable_origin: None,
+        module_params: vec![],
+        struct_constructor: None,
+        specs: vec![],
+    }
 }
 
 fn tuple(term: &Term) -> &[Term] {

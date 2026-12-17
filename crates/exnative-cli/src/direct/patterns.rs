@@ -1,18 +1,24 @@
 //! Translate expanded patterns, preserving the expander's variable versions.
-use super::{References, expression, expressions::list_parts, location, tuple, variable};
+use super::{Lowering, expression, expressions::list_parts, location, tuple, variable};
 use crate::diagnostic::Span;
-use crate::wire::{Clause, Pattern, PatternNode};
+use crate::wire::{
+    Clause, ClauseHead, GuardHead, GuardOperator, Implementation, Pattern, PatternNode,
+};
 use exnative_expander::meta::{atom, list, triple};
+use exnative_expander::quoted;
 use exnative_syntax::term::Term;
 
 pub(super) fn pattern(
     term: &Term,
     id: String,
     origin: &Span,
-    refs: &mut References,
+    refs: &mut Lowering,
 ) -> Result<Pattern, String> {
     let span = triple(term).map_or_else(|| origin.clone(), |(_, meta, _)| location(meta, origin));
-    let node = if let Some(version) = variable(term) {
+    let node = if matches!(triple(term),Some((Term::Atom(name),_,_)) if name=="_") {
+        PatternNode::Wildcard
+    } else if let Some(version) = variable(term) {
+        refs.bind(version);
         PatternNode::Variable {
             version: Some(version),
         }
@@ -36,10 +42,13 @@ pub(super) fn pattern(
         }
     } else if let Some((Term::Atom(name), _, args)) = triple(term) {
         match (name.as_str(), list(args)) {
-            ("_", None) => PatternNode::Wildcard,
-            ("^", Some([var])) => PatternNode::Pin {
-                version: Some(variable(var).ok_or("invalid pinned variable")?),
-            },
+            ("^", Some([var])) => {
+                let version = variable(var).ok_or("invalid pinned variable")?;
+                refs.read(version);
+                PatternNode::Pin {
+                    version: Some(version),
+                }
+            }
             ("%{}", Some(fields)) => {
                 let mut entries = Vec::new();
                 for (i, pair) in fields.iter().enumerate() {
@@ -72,11 +81,11 @@ pub(super) fn pattern(
     Ok(Pattern { span, node })
 }
 
-fn patterns(
+pub(super) fn patterns(
     items: &[Term],
     id: &str,
     span: &Span,
-    refs: &mut References,
+    refs: &mut Lowering,
 ) -> Result<Vec<Pattern>, String> {
     items
         .iter()
@@ -89,7 +98,7 @@ pub(super) fn cases(
     forms: &[Term],
     id: &str,
     span: &Span,
-    refs: &mut References,
+    refs: &mut Lowering,
 ) -> Result<Vec<Clause>, String> {
     let mut clauses = Vec::new();
     for (index, form) in forms.iter().enumerate() {
@@ -127,4 +136,103 @@ pub(super) fn cases(
         });
     }
     Ok(clauses)
+}
+
+// Keep direct arguments for the simple case. Distinct version numbers
+// matter here: f(x, x) is a test, even with one clause and no guards.
+pub(super) fn implementation(
+    clauses: &[Term],
+    arity: usize,
+    id: &str,
+    span: &Span,
+    refs: &mut Lowering,
+) -> Result<Implementation, String> {
+    let mut lowered = Vec::new();
+    for (index, clause) in clauses.iter().enumerate() {
+        let [meta, args, guards, body] = tuple(clause) else {
+            return Err("invalid clause".into());
+        };
+        let args = list(args).ok_or("invalid parameters")?;
+        let guards = list(guards).ok_or("invalid guards")?;
+        if arity != args.len() {
+            return Err(format!("{id}: inconsistent arity"));
+        }
+        if clauses.len() == 1
+            && guards.is_empty()
+            && let Some(params) = args.iter().map(variable).collect::<Option<Vec<_>>>()
+            && params
+                .iter()
+                .enumerate()
+                .all(|(i, v)| !params[..i].contains(v))
+        {
+            return Ok(Implementation::Direct {
+                params,
+                body: expression(body, id.into(), span, refs)?,
+            });
+        }
+        let id = format!("{id}.clause.{index}");
+        let origin = location(meta, span);
+        let head = clause_head(args, guards);
+        let patterns = patterns(args, &format!("{id}.pattern"), &origin, refs)?;
+        let guards = guards
+            .iter()
+            .enumerate()
+            .map(|(i, g)| expression(g, format!("{id}.guard.{i}"), &origin, refs))
+            .collect::<Result<_, _>>()?;
+        lowered.push(Clause {
+            patterns,
+            guards,
+            body: expression(body, format!("{id}.body"), &origin, refs)?,
+            head,
+        });
+    }
+    if lowered.is_empty() {
+        return Err("missing clauses".into());
+    }
+    Ok(Implementation::Clauses {
+        captures: Vec::new(),
+        clauses: lowered,
+    })
+}
+
+fn clause_head(patterns: &[Term], guards: &[Term]) -> Option<ClauseHead> {
+    Some(ClauseHead {
+        patterns: patterns
+            .iter()
+            .map(quoted::to_string)
+            .collect::<Option<_>>()?,
+        guards: guards
+            .iter()
+            .map(|term| guard_head(term, 0))
+            .collect::<Option<_>>()?,
+    })
+}
+
+fn guard_head(term: &Term, parent: u8) -> Option<GuardHead> {
+    if let Some((head, _, args)) = triple(term)
+        && let Some((dot, _, target)) = triple(head)
+        && atom(dot) == Some(".")
+        && let [module, name] = list(target)?
+        && atom(module) == Some("erlang")
+        && let [left, right] = list(args)?
+    {
+        let (op, level) = match atom(name)? {
+            "andalso" => (GuardOperator::And, 2),
+            "orelse" => (GuardOperator::Or, 1),
+            _ => {
+                return Some(GuardHead::Check {
+                    text: quoted::to_string(term)?,
+                });
+            }
+        };
+        return Some(GuardHead::Boolean {
+            operator: op,
+            parenthesized: level < parent,
+            left: Box::new(guard_head(left, level)?),
+            right: Box::new(guard_head(right, level)?),
+        });
+    }
+    Some(GuardHead::Check {
+        text: quoted::to_string(term)?,
+    })
 }

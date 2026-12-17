@@ -1,6 +1,6 @@
 //! Lower expressions after macro expansion. Calls carry the actual receiver,
 //! while source references retain what the user wrote before rewriting.
-use super::{References, location, module_name, patterns, tuple, variable};
+use super::{Lowering, closures, location, module_name, patterns, tuple, variable};
 use crate::diagnostic::Span;
 use crate::wire::{Expr, Node};
 use exnative_eval::bigint::Big;
@@ -28,7 +28,7 @@ pub(super) fn list_parts<'a>(
     (parts, tail)
 }
 
-fn map(entries: &[Term], id: &str, span: &Span, refs: &mut References) -> Result<Node, String> {
+fn map(entries: &[Term], id: &str, span: &Span, refs: &mut Lowering) -> Result<Node, String> {
     if let [update] = entries
         && let Some((op, _, args)) = triple(update)
         && atom(op) == Some("|")
@@ -64,7 +64,7 @@ pub(super) fn expression(
     term: &Term,
     id: String,
     parent: &Span,
-    refs: &mut References,
+    refs: &mut Lowering,
 ) -> Result<Expr, String> {
     let span = triple(term).map_or_else(|| parent.clone(), |(_, meta, _)| location(meta, parent));
     let mut children = |args: &[Term]| -> Result<Vec<Expr>, String> {
@@ -74,6 +74,7 @@ pub(super) fn expression(
             .collect()
     };
     if let Some(version) = variable(term) {
+        refs.read(version);
         return Ok(Expr {
             id,
             span,
@@ -180,7 +181,8 @@ pub(super) fn expression(
                     items: children(args)?,
                 },
                 Some("%{}") => map(args, &id, &span, refs)?,
-                Some("fn" | "%" | "&" | "try" | "receive" | "for" | "with" | "<<>>") => {
+                Some("fn") => closures::lift(args, &id, &span, refs)?,
+                Some("%" | "&" | "try" | "receive" | "for" | "with" | "<<>>") => {
                     return Err(format!("{id}: unsupported special form {head:?}"));
                 }
                 Some(name) => Node::Call {
@@ -199,7 +201,7 @@ pub(super) fn expression(
                     match list(receiver) {
                         Some([Term::Atom(module), Term::Atom(name)]) => {
                             let args = children(args)?;
-                            refs.calls.insert((
+                            refs.report.calls.insert((
                                 span.line as usize,
                                 span.column as usize,
                                 module.clone(),

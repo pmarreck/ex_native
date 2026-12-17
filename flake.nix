@@ -531,6 +531,13 @@
         nativeBuildInputs = [ independentCompiler rust pkgs.jq ];
       } ''
         export CARGO_HOME="$TMPDIR/cargo"
+        mkdir -p "$CARGO_HOME"
+        cat >"$CARGO_HOME/config.toml" <<'VENDOR'
+        [source.crates-io]
+        replace-with = "vendored"
+        [source.vendored]
+        directory = "${actorBigintVendor}"
+        VENDOR
         if grep -E "/[a-z0-9]+-(elixir|erlang|exnative-frontend)(-|$)" ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
