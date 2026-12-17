@@ -76,17 +76,20 @@ pub(super) fn compile(
     } else if MODULES.iter().any(|(name, ..)| *name == module)
         && !(module == "Elixir.Kernel" && kernel_source::building())
     {
-        if let Some(directory) = &e.library.elixir_ebin {
-            let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
-            let message = quoted::to_string(&Term::atom(module)).map(|display| {
+        use crate::library::HostModules;
+        match &e.library.host {
+            HostModules::None => (),
+            HostModules::Elixir(directory) => {
+                let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
+                let message = quoted::to_string(&Term::atom(module)).map(|display| {
                 format!("redefining module {display} (current version loaded from {directory}/{module}.beam)")
             });
-            warnings::file_warn_worded(&line, &e, Reason::ModuleDefined, message);
-        } else {
-            warnings::unsupported(
+                warnings::file_warn_worded(&line, &e, Reason::ModuleDefined, message);
+            }
+            HostModules::Unknown => warnings::unsupported(
                 &e,
                 "a module that redefines one of Elixir's, loaded from a path the expander cannot name",
-            );
+            ),
         }
     }
     let mut forms = match triple(body) {

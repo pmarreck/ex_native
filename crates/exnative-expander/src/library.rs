@@ -9,12 +9,19 @@ use exnative_eval::Program;
 use exnative_syntax::term::Term;
 use std::rc::Rc;
 
+/// Only for diagnostics. The directory is never used to load code.
+#[derive(Debug, Default, Clone)]
+pub(crate) enum HostModules {
+    #[default]
+    Unknown,
+    None,
+    Elixir(Rc<str>),
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Library {
     program: Rc<Program>,
-    // Only for diagnostics about shadowing a module from pinned Elixir.
-    // Never used to read a module or to execute code.
-    pub(crate) elixir_ebin: Option<Rc<str>>,
+    pub(crate) host: HostModules,
 }
 
 impl Library {
@@ -67,13 +74,20 @@ impl Library {
     /// memory from source. An oracle comparison instead reports the file
     /// the pinned VM loaded, even for names our library also provides.
     pub(crate) fn defined_in_memory(&self, module: &str) -> bool {
-        self.elixir_ebin.is_none() && self.program.has(module)
+        !matches!(self.host, HostModules::Elixir(_)) && self.program.has(module)
+    }
+
+    /// Only the supplied sources are loaded. A name in the list of
+    /// Elixir exports alone does not imply a redefinition.
+    pub fn without_vm(mut self) -> Self {
+        self.host = HostModules::None;
+        self
     }
 
     /// Set the location displayed in warnings for an existing Elixir
     /// module. The path is supplied by the caller, like source paths.
     pub fn set_elixir_ebin(&mut self, path: &str) {
-        self.elixir_ebin = Some(Rc::from(path.trim_end_matches('/')));
+        self.host = HostModules::Elixir(Rc::from(path.trim_end_matches('/')));
     }
 
     /// Evaluate in an independent program. Loading a user definition

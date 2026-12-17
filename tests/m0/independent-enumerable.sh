@@ -62,3 +62,9 @@ for file in enumerable-branches enumerable-mixed-cleanup; do
 done
 exn check "$sources/m6/scoped-enumerable.ex" --native --entry NativeScopedEnumerableEntry.main/0
 exn check "$sources/m6/scoped-enumerable.ex" --native --entry NativeScopedResultEntry.main/0
+# A source definition owns explicit calls to Enumerable.Range.reduce/3.
+# Range syntax and Enum.reduce still use their built-in traversals.
+exn emit-rust "$sources/m6/source-enumerable-range-shadow.ex" --native --out-dir shadow
+cargo build --manifest-path shadow/Cargo.toml --offline --frozen
+check_output shadow '[1, 2]\n2\n{:done, ["shadowed"]}\n'
+jq -e '.capabilities | has("for-range") and has("enum-reduce") and (has("source-enumerable-for") | not)' shadow/reachability.json

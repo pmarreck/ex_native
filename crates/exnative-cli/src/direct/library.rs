@@ -19,7 +19,7 @@ pub(super) fn compile() -> Result<(Library, Modules), String> {
         modules.insert(module.name.clone(), (path.to_owned(), module));
     })
     .map_err(|e| stopped("frontend/stdlib", e))?;
-    Ok((lib, modules))
+    Ok((lib.without_vm(), modules))
 }
 
 fn calls(files: &[References]) -> impl Iterator<Item = String> {

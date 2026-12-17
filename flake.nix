@@ -596,6 +596,7 @@
           ./tests/m6/nested-cleanup.ex
           ./tests/m6/protocol-delegate.ex
           ./tests/m6/scoped-enumerable.ex
+          ./tests/m6/source-enumerable-range-shadow.ex
           ./tests/m6/source-enumerable-reduce.ex
           ./tests/m8/pid.ex
           ./tests/m8/selective.ex
