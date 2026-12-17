@@ -189,6 +189,79 @@ fn clause_head(patterns: &[Term], guards: &[Term]) -> Option<ClauseHead> {
     })
 }
 
+// Display Kernel operations in the spelling used by Elixir clause blame.
+// Reverse the expander's inline table here, leaving the executable guard
+// and the check-by-check truth values unchanged.
+fn guard_text(term: &Term, parent: u8) -> Option<String> {
+    let Some((head, _, arguments)) = triple(term) else {
+        return quoted::to_string(term);
+    };
+    let Some(args) = list(arguments) else {
+        return quoted::to_string(term);
+    };
+    let name = if let Some((dot, _, target)) = triple(head)
+        && atom(dot) == Some(".")
+        && let [module, function] = list(target)?
+        && atom(module) == Some("erlang")
+    {
+        let function = atom(function)?;
+        match (function, args.len()) {
+            ("andalso", 2) => "and",
+            ("orelse", 2) => "or",
+            _ => {
+                let Some(&(_, kernel, _, _, _)) =
+                    exnative_expander::rewrite::INLINE
+                        .iter()
+                        .find(|&&(m, _, n, target, f)| {
+                            m == "Kernel" && n == args.len() && target == "erlang" && f == function
+                        })
+                else {
+                    return quoted::to_string(term);
+                };
+                kernel
+            }
+        }
+    } else if let Some(name) = atom(head) {
+        name
+    } else {
+        return quoted::to_string(term);
+    };
+    let level = match name {
+        "or" => 1,
+        "and" => 2,
+        "==" | "!=" | "===" | "!==" => 3,
+        "<" | ">" | "<=" | ">=" => 4,
+        "+" | "-" if args.len() == 2 => 5,
+        "*" | "/" => 6,
+        "not" | "+" | "-" if args.len() == 1 => 7,
+        _ if atom(head).is_some() => return quoted::to_string(term),
+        _ => {
+            let items = args
+                .iter()
+                .map(|arg| guard_text(arg, 0))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(format!("{name}({})", items.join(", ")));
+        }
+    };
+    let text = match args {
+        [item] => {
+            let separator = if name == "not" { " " } else { "" };
+            format!("{name}{separator}{}", guard_text(item, level)?)
+        }
+        [left, right] => format!(
+            "{} {name} {}",
+            guard_text(left, level)?,
+            guard_text(right, level + 1)?
+        ),
+        _ => return None,
+    };
+    Some(if level < parent {
+        format!("({text})")
+    } else {
+        text
+    })
+}
+
 fn guard_head(term: &Term, parent: u8) -> Option<GuardHead> {
     if let Some((head, _, args)) = triple(term)
         && let Some((dot, _, target)) = triple(head)
@@ -202,7 +275,7 @@ fn guard_head(term: &Term, parent: u8) -> Option<GuardHead> {
             "orelse" => (GuardOperator::Or, 1),
             _ => {
                 return Some(GuardHead::Check {
-                    text: quoted::to_string(term)?,
+                    text: guard_text(term, 0)?,
                 });
             }
         };
@@ -214,7 +287,7 @@ fn guard_head(term: &Term, parent: u8) -> Option<GuardHead> {
         });
     }
     Some(GuardHead::Check {
-        text: quoted::to_string(term)?,
+        text: guard_text(term, 0)?,
     })
 }
 

@@ -787,7 +787,7 @@ case	instructions	53029	53030	exnative-application-0.0.0 runtime caf??
 case	instructions	2857511199	2855912662	elixir -r m3/bound-rescue-list.ex -e NativeBoundRescueList.shadowed() -- ordinary caf??
 case	instructions	49208	49208	exnative-application-0.0.0 ordinary caf??
 case	instructions	2870178554	2869722210	elixir -r m3/bound-rescue-list.ex -e NativeBoundRescueList.unadmitted() --
-case	instructions	71926	71968	exnative-application-0.0.0
+case	instructions	49820	49820	exnative-application-0.0.0
 case	instructions	2356132496	2355962395	elixir -r m3/bound-catch-all.ex -e NativeBoundCatchAll.main() -- ordinary
 case	instructions	47636	47636	exnative-application-0.0.0 ordinary
 case	instructions	2390567308	2390408012	elixir -r m3/bound-catch-all.ex -e NativeBoundCatchAll.main() -- runtime

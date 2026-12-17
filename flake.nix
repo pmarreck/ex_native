@@ -612,6 +612,7 @@
       # the Rust compiler and its applications become closure test roots.
       independentFamilies = [
         { root = numericFixtures; programs = numericApplications; }
+        { root = patternFixtures; programs = patternApplications // { inherit conditionLoop; }; }
         { root = tailFixtures; programs = tailApplications; }
       ];
       independentFrontend = pkgs.runCommand "exnative-independent-frontend" {
@@ -7431,6 +7432,7 @@
         touch "$out"
       '';
       patternFixtures = ./tests/m3;
+      conditionLoop = applicationFor patternFixtures "conditionals" "NativeCondScope.loop/0" bigintVendor;
       patternApplications = {
         aliases = applicationFor patternFixtures "aliases" "NativePatternAliases.main/0" null;
         tuple-unions = applicationFor patternFixtures "tuple-unions" "NativeTupleUnions.main/0" null;
@@ -7543,7 +7545,7 @@
         bash ${./tests/m3/check.sh} ${cliHelpersFor "case"}/cli-helpers.sh ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
         export ERL_FLAGS="+S 2:2"
         elixir -r ${patternFixtures}/conditionals.ex -e "NativeCondScope.loop()" -- 1000000 > cond-loop-beam.out
-        (ulimit -s 256; ${applicationFor patternFixtures "conditionals" "NativeCondScope.loop/0" bigintVendor} 1000000) > cond-loop-native.out
+        (ulimit -s 256; ${conditionLoop} 1000000) > cond-loop-native.out
         grep -Fx done cond-loop-beam.out
         diff -u cond-loop-beam.out cond-loop-native.out
         touch "$out"

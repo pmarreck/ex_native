@@ -261,7 +261,6 @@ pub(super) fn compile(
         out.references.extend(file.references);
     }
     flow.apply(&mut out.functions, &mut out.references);
-    out.project.available_modules = modules.into_iter().collect();
     out.project.applications = graph.paths.into_keys().collect();
     out.project.application_specs = graph.specs;
     Ok(out)

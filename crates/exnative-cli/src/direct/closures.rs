@@ -14,6 +14,28 @@ pub(super) struct Scope {
 }
 
 impl Lowering {
+    // An unmatched else raises inside an anonymous one-argument function.
+    // Its stack arity includes the variables captured from the parent.
+    pub(super) fn with_failure(&mut self, parent: Option<Scope>) -> crate::wire::WithFailureFrame {
+        let scope = std::mem::replace(&mut self.scope, parent).expect("else scope");
+        let mut arity = 1;
+        for version in scope.used.difference(&scope.bound) {
+            self.read(*version);
+            arity += 1;
+        }
+        let (name, args) = &self.parent;
+        let index = self.next_anonymous;
+        self.next_anonymous += 1;
+        crate::wire::WithFailureFrame {
+            name: format!("-{name}/{args}-fun-{index}-"),
+            arity,
+            caller: Some(crate::wire::StackOrigin {
+                name: name.clone(),
+                arity: *args,
+            }),
+        }
+    }
+
     pub(super) fn read(&mut self, version: u32) {
         self.binding_limit = self.binding_limit.max(version + 1);
         if let Some(scope) = &mut self.scope {
@@ -44,7 +66,19 @@ pub(super) fn lift(
     ctx: &mut Lowering,
 ) -> Result<Node, String> {
     let name = ctx.fresh_name();
-    lift_named(name, forms, id, span, ctx)
+    let index = ctx.next_anonymous;
+    ctx.next_anonymous += 1;
+    let node = lift_named(name, forms, id, span, ctx)?;
+    let lifted = ctx
+        .lifted
+        .last_mut()
+        .expect("lift_named inserts the outer closure last");
+    let (parent, arity) = &ctx.parent;
+    lifted.stack_origin = Some(crate::wire::StackOrigin {
+        name: format!("-{parent}/{arity}-fun-{index}-"),
+        arity: lifted.arity,
+    });
+    Ok(node)
 }
 
 pub(super) fn lift_named(

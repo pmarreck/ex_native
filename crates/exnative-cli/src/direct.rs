@@ -155,6 +155,7 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
         lower(file, &text, Some(lib))?
     };
+    result.project.available_modules = library::available(&modules, &result.references);
     helpers::link(&mut result, actor)?;
     library::link(modules, &mut result)?;
     enumerable::add(&mut result.functions);
@@ -344,6 +345,8 @@ fn translate(
             let span = location(meta, &origin);
             let clauses = list(clauses).ok_or("invalid clause list")?;
             flow.definition(module_atom, name, clauses);
+            refs.parent = (name.into(), arity);
+            refs.next_anonymous = 0;
             let implementation = patterns::implementation(clauses, arity, &id, &span, &mut refs)?;
             let mut function = function(module_atom, name, arity, span, implementation);
             function.public = public;
@@ -355,7 +358,13 @@ fn translate(
                 function.implementation,
                 Some(Implementation::Clauses { .. })
             ) {
-                function.function_mfa = Some(id);
+                // Identifiers in the analysis graph stay raw. Only the exception
+                // text uses Elixir module and remote call spellings.
+                let receiver = exnative_expander::quoted::inspect_atom(module_atom)
+                    .unwrap_or_else(|| module.to_owned());
+                let method =
+                    exnative_expander::quoted::remote_name(name).unwrap_or_else(|| name.to_owned());
+                function.function_mfa = Some(format!("{receiver}.{method}/{arity}"));
             }
             if let Some(companion) = delegates.lower(&function, &mut refs)? {
                 functions.push(companion);
@@ -379,6 +388,8 @@ struct Lowering {
     declared: std::collections::BTreeMap<String, structs::Declaration>,
     report: References,
     module: String,
+    parent: (String, usize),
+    next_anonymous: usize,
     reserved: BTreeSet<String>,
     next: usize,
     binding_limit: u32,

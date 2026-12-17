@@ -744,3 +744,20 @@ orphan that does six fixed amounts of work a second apart runs past a
 3-second idle limit, which the earlier limit stopped after 4 s, and a command whose orphan waits too is
 stopped at the idle limit with the orphan in its report, which the
 earlier report left out.
+
+### Direct compilation of the bound rescue list
+
+The instruction row after `NativeBoundRescueList.unadmitted/0` measures
+a native program which prints `body`, divides nine by zero and prints the
+rescued arithmetic error. Its entry, two callees and main function have
+byte-identical generated Rust in both builds. The independent compiler
+includes 246 module names for undefined function errors here. The earlier
+build included 1,759 names from the VM code path. The executable also
+drops an unused list implementation.
+
+Three Linux AMD64 runs of the original executable counted 70,823 to 70,867
+instructions in the default configuration and 70,822 to 70,866 in the safe
+configuration. Direct compilation gave 49,786 to 49,820 and 49,785 to
+49,820 respectively. Each run checked both stdout lines and empty stderr.
+The first reading in each configuration sets the new row. The comparison
+against Elixir and both budget bounds remain in force.

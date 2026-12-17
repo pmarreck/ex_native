@@ -95,21 +95,23 @@ pub(super) fn with(
         span,
         refs,
     )?);
-    let otherwise = get(opts, "else")
-        .map(|terms| {
-            patterns::cases(
-                list(terms).ok_or("invalid else")?,
-                &format!("{id}.else"),
-                span,
-                refs,
-            )
-        })
-        .transpose()?;
+    let (otherwise, failure_frame) = if let Some(terms) = get(opts, "else") {
+        let parent = refs.scope.replace(Default::default());
+        let clauses = patterns::cases(
+            list(terms).ok_or("invalid else")?,
+            &format!("{id}.else"),
+            span,
+            refs,
+        )?;
+        (Some(clauses), Some(refs.with_failure(parent)))
+    } else {
+        (None, None)
+    };
     Ok(Node::With {
         steps,
         success,
         otherwise,
-        failure_frame: None,
+        failure_frame,
     })
 }
 

@@ -16,11 +16,57 @@ pub(super) fn normalize(functions: &mut [Function], limit: u32) {
                 if let Some(max) = params.iter().max() {
                     pass.0 = pass.0.max(max + 1);
                 }
-                pass.scope(body)
+                pass.scope(body);
+                tail_position(body);
             }
-            Some(Implementation::Clauses { clauses, .. }) => pass.clauses(clauses),
+            Some(Implementation::Clauses { clauses, .. }) => {
+                pass.clauses(clauses);
+                for clause in clauses {
+                    tail_position(&mut clause.body);
+                }
+            }
             None => (),
         }
+    }
+}
+
+// Tail calls replace their caller. Traverse only expressions that
+// return the enclosing function's result without further work.
+fn tail_position(expr: &mut Expr) {
+    match &mut expr.node {
+        Node::Block { items } => {
+            if let Some(last) = items.last_mut() {
+                tail_position(last);
+            }
+        }
+        Node::Case { clauses, .. } | Node::Receive { clauses, .. } => {
+            for clause in clauses {
+                tail_position(&mut clause.body);
+            }
+            if let Node::Receive {
+                timeout: Some((_, body)),
+                ..
+            } = &mut expr.node
+            {
+                tail_position(body);
+            }
+        }
+        Node::Cond { entries } => {
+            for (_, body) in entries {
+                tail_position(body);
+            }
+        }
+        Node::With {
+            success,
+            failure_frame,
+            ..
+        } => {
+            if let Some(frame) = failure_frame {
+                frame.caller = None;
+            }
+            tail_position(success);
+        }
+        _ => {}
     }
 }
 
