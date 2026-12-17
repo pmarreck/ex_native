@@ -100,6 +100,7 @@ pub(crate) fn capture(
     #[cfg(feature = "independent")]
     if supplied_frame.is_none() {
         let direct::Compilation {
+            script_entry,
             functions,
             references,
             warnings,
@@ -111,7 +112,7 @@ pub(crate) fn capture(
         }
         return Ok(Captured {
             definitions: functions,
-            script_entry: None,
+            script_entry,
             project: wire::Project::default(),
             frontend_warnings,
             references,

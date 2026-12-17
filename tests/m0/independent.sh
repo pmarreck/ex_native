@@ -197,3 +197,19 @@ cargo build --manifest-path keys/Cargo.toml --offline --frozen
 keys/target/debug/exnative-application >keys.out
 printf 'three\nfour\nnested\n' >expected
 diff -u expected keys.out
+
+for name in independent-script independent-script-entry; do
+  cp "$fixtures/$name.exs" .
+  exn emit-rust "$name.exs" --native --out-dir "$name"
+  cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+  "$name/target/debug/exnative-application" >"$name.out"
+done
+printf 'script body\nsecond statement\n' >expected
+diff -u expected independent-script.out
+printf 'run\n' >expected
+diff -u expected independent-script-entry.out
+hash=$(printf independent-script.exs | sha256sum | cut -d' ' -f1 | tr a-f A-F)
+jq -e --arg entry "ExNative.Script.S$hash.__exnative_script__/0" '.entry == $entry' independent-script/reachability.json
+jq -e '.entry == "StandaloneEntry.run/0"' independent-script-entry/reachability.json
+exn explain-reachability independent-script.exs --native --entry StandaloneScript.main/0 |
+  jq -e '.entry == "StandaloneScript.main/0"'

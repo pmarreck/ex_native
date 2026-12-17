@@ -8851,12 +8851,12 @@
       # depend on the frontend and the sources, not on ExNative's parser.
       # The standalone milestone programs, library fixtures, and the
       # expander's own cases and rejections. m0 and m1 also hold test runners
-      # written as scripts. Their .ex files are the application sources.
+      # written as scripts. Exclude only those runners.
       expanderPrograms = pkgs.lib.fileset.toSource {
         root = ./tests;
         fileset = pkgs.lib.fileset.unions ([
-          (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex") ./tests/m0)
-          (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex") ./tests/m1)
+          (pkgs.lib.fileset.difference ./tests/m0 ./tests/m0/frontend-test.exs)
+          (pkgs.lib.fileset.difference ./tests/m1 ./tests/m1/frontend-work.exs)
           ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects
         ] ++ map (n: ./tests + "/m${toString n}") (pkgs.lib.range 2 10));
       };

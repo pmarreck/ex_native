@@ -110,6 +110,7 @@ fn warning(file: &str, line: u32, column: Option<u32>, message: String) -> Diagn
 
 pub(crate) struct Compilation {
     pub functions: Vec<Function>,
+    pub script_entry: Option<crate::wire::ScriptEntry>,
     pub references: References,
     pub warnings: Vec<Diagnostic>,
 }
@@ -169,6 +170,22 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
     refs.report.source.add(0, references(&forms));
     let mut functions = Vec::new();
     let mut flow = receivers::Flow::new(&forms);
+    let (forms, entry) = if helper {
+        (forms, None)
+    } else {
+        exnative_expander::scripts::split_script_entry(&forms, file)
+            .map_err(|e| stopped(file, e))?
+    };
+    let script_entry = if let Some(entry) = entry {
+        Some(crate::wire::ScriptEntry {
+            module: module_name(&entry.module).to_owned(),
+            name: atom(&entry.function)
+                .ok_or("invalid script entry")?
+                .to_owned(),
+        })
+    } else {
+        None
+    };
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
     let result = if helper {
         exnative_expander::definitions::expand_file_with(&forms, file, bundled())
@@ -301,6 +318,7 @@ fn lower(file: &str, text: &str, helper: bool) -> Result<Compilation, String> {
     }
     flow.apply(&mut functions, &mut refs.report);
     Ok(Compilation {
+        script_entry,
         functions,
         references: refs.report,
         warnings: diagnostics,
