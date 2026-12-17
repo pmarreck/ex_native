@@ -8,20 +8,15 @@ backend can compile the translated code: the oracle never builds a native
 program, so built-in functions, charlists, processes, and error handling
 in those modules are untested natively.
 
-Native evidence so far is narrow. The project check builds a small Erlang
-dependency natively and compares it with `mix run`, and Elixir library
-code reaches some translated `lists` functions natively. Until the oracle
-corpus itself runs natively, translation results are only the first of
-several steps toward native Erlang support and should not be read as
-native coverage.
-
-The native oracle closes that gap. `tests/erlang/native_oracle.exs`
-generates a Mix project with one entry per Erlang function in the corpus,
-each inspecting the results of that function's calls that return normally
-on BEAM with output that is the same on every run. Calls that raise, and
-results holding PIDs, references, or functions, are left out. The oracle's
-function arguments are named in `tests/erlang/case_funs.ex` so that every
-call can be written as source.
+The native comparison starts with 1,574 Elixir call expressions in
+`tests/erlang/inputs`. The files hold source arguments and function
+names. `tests/erlang/native-source.sh` assembles the 160 entries without
+executing any call. Named callbacks come from `tests/erlang/case_funs.ex`.
+An independent reference build uses `tests/erlang/native_oracle.exs`
+to select deterministic, returning calls on BEAM. It compares the entire
+assembled project with the Rust input before comparing executable output.
+That check detects any missing or altered input, including calls outside
+the current native manifest.
 
 `tests/erlang/native_survey.sh` checks each entry natively on its own and
 reports the first error diagnostic of each that does not compile. The
@@ -161,7 +156,7 @@ with the direct clean-provenance gate.
 ## Independent compiler survey, 2026-12-17
 
 Run `nix build .#legacyPackages.x86_64-linux.erlangNativeSurvey` to produce
-the per-entry TSV. The oracle generates inputs for this survey. Workers
+the per-entry TSV. Workers read the source expressions directly and
 copy only source and the manifest into isolated projects. Each successful
 row requires a successful compiler exit with no error diagnostic. Crashes,
 missing diagnostics on failure and malformed JSON fail the survey.
@@ -171,8 +166,8 @@ entries after the Mix reader learned `erlc_paths`. The missing calls were
 nine calendar functions, two tree functions and membership in a version 2
 set. Both native and actor examples now agree with pinned OTP for those
 operations. The combined 62-entry comparison produced 1,843 matching
-output lines with the independent compiler. That differential test
-selects its inputs using BEAM and cannot establish build independence.
+output lines with the independent compiler. That earlier differential test
+used BEAM to select its inputs.
 
 The complete survey now accepts 104 of 160 entry points. Of the 56
 remaining diagnostics, 43 report missing calls, eight concern types,
@@ -191,8 +186,8 @@ All 104 accepted entries now pass two separate comparisons.
   build receives only the project sources, two Erlang fixtures and the
   manifest. A separate Mix build verifies the module, function and
   arity of every inspected call and supplies the comparison output.
-* The generated differential still uses OTP to select returning
-  inputs. The Rust compiler reads the generated source files only.
+* The larger comparison checks the source against the OTP selection of returning
+  inputs. Only the reference build needs OTP.
   Default and safe builds both match 3,023 output lines. The only
   order normalization is sorting the unspecified result of
   `proplists.get_keys/1` on both sides, retaining duplicate keys.

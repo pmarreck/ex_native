@@ -219,10 +219,10 @@ pub struct Env {
     /// The fields of the module being defined once its `defstruct` ran
     /// (crate::defstruct), shared by every environment of the module.
     pub struct_fields: Rc<RefCell<Option<Vec<crate::defstruct::Field>>>>,
-    /// The module's definitions stored so far, as payload entries, whose
+    /// The module's definitions stored so far, whose
     /// macros a later local call reaches, shared by every environment of
     /// the module.
-    pub defined: Rc<RefCell<Vec<Term>>>,
+    pub(crate) defined: crate::functions::SharedDefinitions,
     /// The module's private macros a call ran, which count as used
     /// (`used_private`), shared by every environment of the module.
     pub used_private: Rc<RefCell<BTreeSet<(String, usize)>>>,
@@ -287,7 +287,7 @@ impl Env {
             body_bindings: Rc::default(),
             compiled: Rc::new(BTreeMap::new()),
             struct_fields: Rc::new(RefCell::new(None)),
-            defined: Rc::new(RefCell::new(Vec::new())),
+            defined: Default::default(),
             used_private: Rc::new(RefCell::new(BTreeSet::new())),
             errors: Rc::new(RefCell::new(Vec::new())),
             warnings: Rc::new(RefCell::new(Warnings::default())),

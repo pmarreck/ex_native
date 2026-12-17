@@ -78,11 +78,8 @@ impl Analyzer<'_> {
             },
         );
         let builder = RequestTerm(&action);
-        let command = builder.tuple(
-            &mut self.shapes,
-            "command",
-            vec![builder.atom("set_env"), config, options.term],
-        );
+        let tag = builder.atom(&mut self.shapes, "set_env");
+        let command = builder.tuple(&mut self.shapes, "command", vec![tag, config, options.term]);
         self.wrap_environment_call(
             action,
             arguments,
@@ -220,7 +217,11 @@ impl Analyzer<'_> {
             "reason",
             self.shapes.tuple(vec![Type::ATOM, charlist]),
             ExprKind::Tuple(vec![
-                node("badarg", Type::ATOM, ExprKind::Atom("badarg".into())),
+                node(
+                    "badarg",
+                    self.shapes.atom("badarg"),
+                    ExprKind::Atom("badarg".into()),
+                ),
                 message,
             ]),
         );

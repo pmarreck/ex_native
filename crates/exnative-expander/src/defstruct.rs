@@ -63,6 +63,7 @@ pub(crate) fn define(
     for arity in [0, 1] {
         if definitions
             .stored
+            .borrow()
             .contains_key(&("__struct__".to_owned(), arity))
         {
             return unsupported("a struct whose module defines __struct__ itself");
@@ -85,7 +86,7 @@ pub(crate) fn define(
     // Stored apart from the definition stored last, whose clauses may go
     // on after `defstruct` without a warning.
     let name = || "__struct__".to_owned();
-    let defined = &mut definitions.stored;
+    let mut defined = definitions.stored.borrow_mut();
     defined.insert((name(), 0), definition(clause(vec![], defaults.clone())));
     let kv = Term::call(
         Term::atom("kv"),

@@ -65,7 +65,11 @@ pub(crate) fn store(
     let required = arity - defaults.len();
     let location = keep_location(def_meta);
     for given in required..arity {
-        if definitions.stored.contains_key(&(name.to_owned(), given)) {
+        if definitions
+            .stored
+            .borrow()
+            .contains_key(&(name.to_owned(), given))
+        {
             return unsupported("defaults that conflict with another definition");
         }
         let mut fun_env = e.clone();
@@ -113,7 +117,7 @@ pub(crate) fn store(
             Term::list(vec![]),
             body,
         ]);
-        definitions.stored.insert(
+        definitions.stored.borrow_mut().insert(
             (name.to_owned(), given),
             Definition::generated(
                 kind,

@@ -101,7 +101,8 @@ impl Analyzer<'_> {
                 },
             )
         };
-        let namelist = || value("namelist", Type::ATOM, ExprKind::Atom("namelist".into()));
+        let namelist_type = self.shapes.atom("namelist");
+        let namelist = || value("namelist", namelist_type, ExprKind::Atom("namelist".into()));
         let origin = self.source_origin();
         let badarg = |details: &str| {
             value(

@@ -110,7 +110,7 @@ impl Implementation {
     /// Clauses are stored here in the order of the debug information.
     pub(super) fn define(&self, meta: &Term, definitions: &mut Definitions) -> Expanded<()> {
         let key = ("__impl__".to_owned(), 1);
-        if definitions.stored.contains_key(&key) {
+        if definitions.stored.borrow().contains_key(&key) {
             return unsupported("an implementation defining its own __impl__/1");
         }
         let meta = Term::keywords(vec![
@@ -131,6 +131,7 @@ impl Implementation {
         ];
         definitions
             .stored
+            .borrow_mut()
             .insert(key, Definition::generated("def", meta, clauses));
         Ok(())
     }

@@ -238,7 +238,11 @@ impl Analyzer<'_> {
                 tail: None,
             },
         );
-        let bindings = expression("bindings", Type::ATOM, ExprKind::Atom("$$".into()));
+        let bindings = expression(
+            "bindings",
+            self.shapes.atom("$$"),
+            ExprKind::Atom("$$".into()),
+        );
         let atoms = self.shapes.list(Some(Type::ATOM));
         let body = expression(
             "body",

@@ -146,7 +146,9 @@ pub(super) fn payload(
 /// The payload's entries of the definitions that have clauses,
 /// `{{name, arity}, kind, meta, clauses}`, in the reverse order
 /// `elixir_def:fetch_definitions/2` collects them in.
-pub(super) fn entries(definitions: &BTreeMap<(String, usize), Definition>) -> Vec<Term> {
+pub(crate) fn entries(definitions: &BTreeMap<(String, usize), Definition>) -> Vec<Term> {
+    #[cfg(test)]
+    SNAPSHOT_DEFINITIONS.set(SNAPSHOT_DEFINITIONS.get() + definitions.len());
     definitions
         .iter()
         .rev()
@@ -183,4 +185,33 @@ pub(super) fn annotation(meta: &Term) -> Expanded<Term> {
         Some(column) => Term::tuple(vec![line, column]),
         None => line,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static SNAPSHOT_DEFINITIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn ordinary_definitions_need_only_the_final_payload() {
+    use crate::definitions::{Expansion, expand_file};
+    use exnative_syntax::parse::{Options, string_to_quoted};
+    use std::fmt::Write as _;
+
+    for count in [1, 16, 64] {
+        let mut source = String::from("defmodule Linear do\n");
+        for i in 0..count {
+            writeln!(source, "  def f{i}(x), do: x + {i}").unwrap();
+        }
+        source.push_str("end");
+        let forms = string_to_quoted(&source, "linear.ex", Options::default()).unwrap();
+        SNAPSHOT_DEFINITIONS.set(0);
+        let Expansion::Modules { modules, .. } = expand_file(&forms, "linear.ex").unwrap() else {
+            panic!("valid definitions rejected")
+        };
+        assert_eq!(modules.len(), 1);
+        assert!(modules[0].payload.is_ok());
+        assert_eq!(modules[0].exports.as_ref().unwrap().len(), count);
+        assert_eq!(SNAPSHOT_DEFINITIONS.get(), count);
+    }
 }

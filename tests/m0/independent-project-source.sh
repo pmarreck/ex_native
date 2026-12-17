@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Compile each program from the same source in two isolated builds. Include
+# stderr in the comparison, especially for IO.warn with explicit frames.
+set -euo pipefail
+mode=$1
+shift
+if [[ $mode == rust ]]; then
+  export RUSTFLAGS="-L native=$1"
+  shift
+fi
+mkdir "$out"
+export HOME=$PWD
+while (( $# )); do
+  name=$1 file=$2 target=$3 entry=$4
+  shift 4
+  echo "Checking $name ($target)" >&2
+  case $mode in
+    oracle)
+      elixirc -o "$name" "$file"
+      elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
+      ;;
+    rust)
+      # These compatibility fixtures include non-exhaustive Elixir cases.
+      EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$file" "--$target" \
+        --entry "$entry/0" --out-dir "$name"
+      jq -e '.original == {} and .original_macro_expansions == {} and
+        .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
+      cargo build --offline --frozen --manifest-path "$name/Cargo.toml"
+      executable="$PWD/$name/target/debug/exnative-application"
+      workers=(1)
+      if [[ $target == actor ]]; then
+        workers+=(2 4)
+      fi
+      for count in "${workers[@]}"; do
+        # Each worker count gets a fresh directory, including input files.
+        run="$PWD/$name/run-$count"
+        mkdir "$run"
+        (cd "$run" && env -i PATH=/unavailable EXN_WORKER_THREADS="$count" "$executable") \
+          >"$run/stdout" 2>"$run/stderr"
+        if [[ $count == 1 ]]; then
+          cp "$run/stdout" "$out/$name.out"
+          cp "$run/stderr" "$out/$name.err"
+        else
+          diff -u "$out/$name.out" "$run/stdout"
+          diff -u "$out/$name.err" "$run/stderr"
+        fi
+      done
+      ;;
+    *) exit 2 ;;
+  esac
+  test -s "$out/$name.out"
+done

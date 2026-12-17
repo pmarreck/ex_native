@@ -25,6 +25,7 @@ use crate::{Expanded, file_error, module_error, unsupported, worded};
 /// first clause, its expanded clauses, and what `check_valid_defaults/11`
 /// reads of it: the most defaults one of its clauses declared, and the
 /// defaults of the clause stored last and whether that clause had a body.
+#[derive(Debug)]
 pub(crate) struct Definition {
     pub(crate) kind: String,
     pub(crate) meta: Term,
@@ -49,12 +50,15 @@ impl Definition {
     }
 }
 
+pub(crate) type Stored = BTreeMap<(String, usize), Definition>;
+pub(crate) type SharedDefinitions = std::rc::Rc<std::cell::RefCell<Stored>>;
+
 /// A module's definitions under their names and arities, in Erlang's
 /// order of the names, and the one stored last (`?last_def`), which a
 /// later clause of another definition comes apart from.
 #[derive(Default)]
 pub(crate) struct Definitions {
-    pub(crate) stored: BTreeMap<(String, usize), Definition>,
+    pub(crate) stored: SharedDefinitions,
     last: Option<(String, usize)>,
     /// `{default, Name}` in the module's bag: the name, arity and number
     /// of defaults of each definition stored with defaults, in order.
@@ -209,7 +213,8 @@ pub(crate) fn store_definition(
         defaults.len(),
         &definitions.defaults,
     )?;
-    match definitions.stored.get_mut(&(name.clone(), arity)) {
+    let mut table = definitions.stored.borrow_mut();
+    match table.get_mut(&(name.clone(), arity)) {
         Some(stored) => {
             if stored.kind != kind {
                 let line = get(&stored.meta, "line")
@@ -245,7 +250,7 @@ pub(crate) fn store_definition(
             } else {
                 meta::prepend(&def_meta, "defaults", Term::int(defaults.len() as i64))
             };
-            definitions.stored.insert(
+            table.insert(
                 (name.clone(), arity),
                 Definition {
                     kind: kind.to_owned(),
@@ -256,6 +261,7 @@ pub(crate) fn store_definition(
                     last_has_body: has_body,
                 },
             );
+            drop(table);
             if !defaults.is_empty() {
                 definitions
                     .defaults

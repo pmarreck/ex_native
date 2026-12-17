@@ -7,11 +7,11 @@ source "$2/common.sh" "$@" || exit
 test_env+=(MIX_ENV=dev)
 cp -r --no-preserve=mode,ownership "$fixtures/erlangdep" "$erlangdep" || exit
 erl_expected=$':positive\n:negative\n10\n{2, 3}\n:none\n{:ok, 3}\n{:error, :divide_by_zero}\n[4, 16]\n{"abc", "de"}\n{:thrown, :thrown}\n{:ok, 42}\n{:bad_input, :other}\n:positive\n:done\n{"ada", 2}\n'
-# Compiling runs the code of the macros it expands: the first build names
-# their modules in a note, and a build with nothing to compile has none.
-run 0 exnative check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostics json
+# Check Mix cache reuse. The first build names the macro modules in a
+# note, and a build with nothing to compile has none.
+run 0 "$EXN_MIX_CONTROL" check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostics json
 check_json 'any(.[]; .code == "EXN-MACROS" and .message == "compiling ran macro code from 1 module(s): MyMacros")'
-run 0 exnative check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostics json
+run 0 "$EXN_MIX_CONTROL" check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostics json
 check_json 'all(.[]; .code != "EXN-MACROS")'
 # The inferred main reaches the Erlang dependency. GenServer is reachable
 # only from other project functions, so capturing it detects an unpruned walk.

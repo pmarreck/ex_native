@@ -151,3 +151,15 @@ results with literal tracking enabled. Comparing the key layouts inside
 the shared helper restored the pinned results of false and true. The
 fixture also checks that an alias equals its quoted atom and that a
 receiver role survives argument forwarding.
+
+The C5 comparison across 96 native and 50 actor entry points produced
+146 byte-identical generated packages. Analysis restarted 134 times in
+both builds with no change at any individual entry point. Separate
+uninstrumented runs consumed 121.438 and 121.484 CPU seconds. The wider
+comparison of generated Rust across both build profiles is a separate
+check.
+
+The first wider C5 comparison covers the atom representation and
+parameter sharing changes before literal tracking. It produced identical
+Rust in 1,626 generated trees across 439 checks. Subsequent comparisons
+cover shared helpers and literal tracking separately.

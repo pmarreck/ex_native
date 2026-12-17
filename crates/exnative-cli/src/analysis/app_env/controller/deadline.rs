@@ -62,17 +62,19 @@ impl Analyzer<'_> {
             }
         };
         let expired = if can_expire {
+            let reason = builder.atom(&mut self.shapes, "timeout");
             Some(self.environment_timeout_exit(
                 &builder,
                 environment_argument(arguments + 1, &command),
                 timeout(),
-                builder.atom("timeout"),
+                reason,
             )?)
         } else {
             None
         };
         let invalid_timeout = if invalid_possible {
-            let atom = environment_argument(arguments + 2, &builder.atom("wait_error"));
+            let atom =
+                environment_argument(arguments + 2, &builder.atom(&mut self.shapes, "wait_error"));
             let stack = self.environment_wait_stack(&builder);
             let reason = builder.tuple(&mut self.shapes, "wait_error", vec![atom, stack]);
             Some(self.environment_timeout_exit(
@@ -97,7 +99,7 @@ impl Analyzer<'_> {
                     "invalid_raw_timeout",
                     Type::ATOM,
                     ExprKind::ErlangAtomRaise {
-                        reason: Box::new(builder.atom("function_clause")),
+                        reason: Box::new(builder.atom(&mut self.shapes, "function_clause")),
                         origin: FunctionId::new("application", name, arity),
                     },
                 ))
@@ -140,26 +142,23 @@ impl Analyzer<'_> {
                 })
                 .collect(),
         );
-        let file = builder.tuple(
-            &mut self.shapes,
-            "file_entry",
-            vec![builder.atom("file"), file],
-        );
+        let file_key = builder.atom(&mut self.shapes, "file");
+        let line_key = builder.atom(&mut self.shapes, "line");
+        let module = builder.atom(&mut self.shapes, &origin.module);
+        let name = builder.atom(&mut self.shapes, &origin.name);
+        let file = builder.tuple(&mut self.shapes, "file_entry", vec![file_key, file]);
         let line = builder.tuple(
             &mut self.shapes,
             "line_entry",
-            vec![
-                builder.atom("line"),
-                builder.integer("line", i64::from(span.line)),
-            ],
+            vec![line_key, builder.integer("line", i64::from(span.line))],
         );
         let properties = builder.list(&mut self.shapes, "stack_location", vec![file, line]);
         let frame = builder.tuple(
             &mut self.shapes,
             "stack_frame",
             vec![
-                builder.atom(&origin.module),
-                builder.atom(&origin.name),
+                module,
+                name,
                 builder.integer(
                     "arity",
                     i64::try_from(origin.arity).expect("source arity fits i64"),
@@ -177,16 +176,15 @@ impl Analyzer<'_> {
         timeout: TypedExpr,
         error: TypedExpr,
     ) -> Result<Box<TypedExpr>, Diagnostic> {
+        let controller = builder.atom(&mut self.shapes, "application_controller");
+        let server = builder.atom(&mut self.shapes, "gen_server");
+        let call = builder.atom(&mut self.shapes, "call");
         let args = builder.list(
             &mut self.shapes,
             "arguments",
-            vec![builder.atom("application_controller"), request, timeout],
+            vec![controller, request, timeout],
         );
-        let mfa = builder.tuple(
-            &mut self.shapes,
-            "mfa",
-            vec![builder.atom("gen_server"), builder.atom("call"), args],
-        );
+        let mfa = builder.tuple(&mut self.shapes, "mfa", vec![server, call, args]);
         let reason = builder.tuple(&mut self.shapes, "reason", vec![error, mfa]);
         if self.target == Target::Actor {
             self.require_sendable(&reason)?;

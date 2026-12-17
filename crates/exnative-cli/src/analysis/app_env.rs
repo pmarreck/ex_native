@@ -149,7 +149,7 @@ impl Analyzer<'_> {
                 let undefined = TypedExpr {
                     id: format!("{}.undefined", key.id),
                     span: span.clone(),
-                    ty: Type::ATOM,
+                    ty: self.shapes.atom("undefined"),
                     kind: ExprKind::Atom("undefined".into()),
                 };
                 return Ok((Type::ATOM, ExprKind::Block(vec![key, undefined])));
@@ -201,10 +201,11 @@ impl Analyzer<'_> {
             ty: layout,
             kind: ExprKind::EnvValue,
         };
+        let nil_type = self.shapes.atom("nil");
         let nil = || TypedExpr {
             id: format!("{}.nil", key_arg.id),
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: nil_type,
             kind: ExprKind::Atom("nil".into()),
         };
         Ok(match op {
@@ -292,20 +293,22 @@ impl Analyzer<'_> {
                 let ty = match (stored, always_set) {
                     (_, true) => found,
                     (true, false) => self.shapes.union([found, Type::ATOM]),
-                    (false, false) => return Ok((Type::ATOM, ExprKind::Atom(missing.into()))),
+                    (false, false) => {
+                        return Ok((self.shapes.atom(missing), ExprKind::Atom(missing.into())));
+                    }
                 };
                 let absent = (!always_set).then(|| {
                     Box::new(TypedExpr {
                         id: format!("{}.error", key_arg.id),
                         span: span.clone(),
-                        ty: Type::ATOM,
+                        ty: self.shapes.atom(missing),
                         kind: ExprKind::Atom(missing.into()),
                     })
                 });
                 let ok = TypedExpr {
                     id: format!("{}.ok", key_arg.id),
                     span: span.clone(),
-                    ty: Type::ATOM,
+                    ty: self.shapes.atom("ok"),
                     kind: ExprKind::Atom("ok".into()),
                 };
                 let present = TypedExpr {
@@ -450,10 +453,10 @@ impl Analyzer<'_> {
     }
 
     fn already_loaded(&mut self, app: String, span: &Span) -> (Type, ExprKind) {
-        let atom = |value: &str, suffix: &str| TypedExpr {
+        let atom = |shapes: &mut crate::shapes::Shapes, value: &str, suffix: &str| TypedExpr {
             id: format!("application_load.{app}.{suffix}"),
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: shapes.atom(value),
             kind: ExprKind::Atom(value.into()),
         };
         let inner_ty = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
@@ -461,10 +464,16 @@ impl Analyzer<'_> {
             id: format!("application_load.{app}.reason"),
             span: span.clone(),
             ty: inner_ty,
-            kind: ExprKind::Tuple(vec![atom("already_loaded", "tag"), atom(&app, "app")]),
+            kind: ExprKind::Tuple(vec![
+                atom(&mut self.shapes, "already_loaded", "tag"),
+                atom(&mut self.shapes, &app, "app"),
+            ]),
         };
         let ty = self.shapes.tuple(vec![Type::ATOM, inner_ty]);
-        (ty, ExprKind::Tuple(vec![atom("error", "status"), inner]))
+        (
+            ty,
+            ExprKind::Tuple(vec![atom(&mut self.shapes, "error", "status"), inner]),
+        )
     }
 
     /// Storage layouts of written cells after this pass: the configured

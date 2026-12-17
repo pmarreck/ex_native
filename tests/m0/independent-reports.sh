@@ -100,6 +100,7 @@ fi
 if [[ $mode == rust ]]; then
   # The same layout does not establish the same callback. A branch that
   # can replace this setting must still invalidate static selection.
+  # parser corpus: captured reports
   cat >>reports/config/runtime.exs <<'EX'
 if System.get_env("EXN_REPORT_TEST") == "change" do
   config :logger, translators: [{Reports.Handler, :changed}]
@@ -107,6 +108,7 @@ else
   config :reports, runtime_probe: "boot"
 end
 EX
+  capture_parser_source reports reports/config/runtime.exs
   if exn check reports --native >stdout 2>stderr; then
     echo 'possible startup replacement used the original callback' >&2
     exit 1

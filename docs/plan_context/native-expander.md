@@ -1396,3 +1396,16 @@ The hibernation contract adds three verified modules. The comparison
 now covers 921 modules across 558 standalone programs, the library and
 21 projects. All 62 project modules match. The rejection checks still
 compare 160 programs, including their diagnostic wording.
+
+The core application resource fixture brings the total to 922 modules
+across 559 standalone programs, the library and 21 project inputs.
+All 922 match, including all 62 project modules. All 160 rejection cases
+match the reference messages. The parser comparison covers 3,800 files
+in each of its three modes, including 301 syntax errors.
+
+The expander used to rebuild the complete definitions payload after
+each definition. Ordinary declarations now share the live definitions
+table. Executing a local macro can still request a snapshot. A test
+counts payload construction for modules with 1, 16 and 64 ordinary
+definitions. Each builds one final payload, independent of the number
+of declarations. The old code already built two for a single definition.

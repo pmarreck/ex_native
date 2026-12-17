@@ -36,7 +36,12 @@ impl ErrorOperand<'_> {
         }
     }
 
-    fn clause(&self, tag: Option<(&str, Type)>, outcome: ExprKind) -> CaseClause {
+    fn clause(
+        &self,
+        shapes: &mut crate::shapes::Shapes,
+        tag: Option<(&str, Type)>,
+        outcome: ExprKind,
+    ) -> CaseClause {
         let mut checks = Vec::new();
         if let Some(member) = self.variant {
             checks.push(MatchCheck::Variant {
@@ -57,7 +62,7 @@ impl ErrorOperand<'_> {
                 ExprKind::Compare(
                     Comparison::ExactEqual,
                     Box::new(self.value(ty, Some(0))),
-                    Box::new(self.expression(Type::ATOM, ExprKind::Atom(tag.to_owned()))),
+                    Box::new(self.expression(shapes.atom(tag), ExprKind::Atom(tag.to_owned()))),
                 ),
             )));
         }
@@ -100,7 +105,7 @@ impl Analyzer<'_> {
                     origin: self.source_origin().map(crate::analysis::RaiseOrigin::Call),
                 }
             };
-            clauses.push(operand.clause(None, plain));
+            clauses.push(operand.clause(&mut self.shapes, None, plain));
         }
         self.record_capability("erlang-error", "erlang.error/1");
         self.case_expression(vec![reason], clauses, true, MatchFailure::Unreachable)
@@ -147,6 +152,7 @@ impl Analyzer<'_> {
                         let exception = MatchException::explicit_error(tag)
                             .expect("normalized Erlang error tag");
                         clauses.push(operand.clause(
+                            &mut self.shapes,
                             Some((tag, tag_type)),
                             ExprKind::ErlangMatchRaise {
                                 exception,
@@ -158,7 +164,8 @@ impl Analyzer<'_> {
                 }
                 if possible(self, "badarg") {
                     handled.push("badarg");
-                    let atom = operand.expression(Type::ATOM, ExprKind::Atom("badarg".into()));
+                    let atom = operand
+                        .expression(self.shapes.atom("badarg"), ExprKind::Atom("badarg".into()));
                     let ty = self
                         .shapes
                         .tagged_tuple(vec![Type::ATOM, *payload], "badarg");
@@ -167,6 +174,7 @@ impl Analyzer<'_> {
                         ExprKind::Tuple(vec![atom, operand.value(*payload, Some(1))]),
                     );
                     clauses.push(operand.clause(
+                        &mut self.shapes,
                         Some(("badarg", tag_type)),
                         ExprKind::ErlangRaise {
                             reason: Box::new(value),
@@ -187,6 +195,7 @@ impl Analyzer<'_> {
                     let ty = self.shapes.tuple(vec![*key, *term]);
                     let pair = vec![operand.value(*key, Some(1)), operand.value(*term, Some(2))];
                     clauses.push(operand.clause(
+                        &mut self.shapes,
                         Some(("badkey", tag_type)),
                         ExprKind::ErlangMatchRaise {
                             exception: MatchException::ExplicitMapKey,
@@ -198,6 +207,7 @@ impl Analyzer<'_> {
                 if possible(self, "badbool") && key.is_atom() {
                     handled.push("badbool");
                     clauses.push(operand.clause(
+                        &mut self.shapes,
                         Some(("badbool", tag_type)),
                         ExprKind::BadBoolean {
                             operation: Box::new(operand.value(*key, Some(1))),
@@ -213,7 +223,7 @@ impl Analyzer<'_> {
     }
 
     fn dynamic_bad_arity(
-        &self,
+        &mut self,
         operand: &ErrorOperand<'_>,
         tag_type: Type,
         payload: Type,
@@ -227,12 +237,14 @@ impl Analyzer<'_> {
                 .all(|&ty| self.shapes.function_arity(ty).is_some())
             && self.shapes.is_list_domain(*args)
         {
+            let origin = self.source_origin();
             return Some(operand.clause(
+                &mut self.shapes,
                 Some(("badarity", tag_type)),
                 ExprKind::ErlangMatchRaise {
                     exception: MatchException::BadArity,
                     value: Box::new(operand.value(payload, Some(1))),
-                    origin: self.source_origin(),
+                    origin,
                 },
             ));
         }

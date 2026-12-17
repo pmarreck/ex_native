@@ -46,6 +46,14 @@ impl Members {
 }
 
 impl Shapes {
+    fn intern_joined(&mut self, layout: ShapeLayout) -> Type {
+        if let Shape::ListPrefix { element, facts } = layout.shape {
+            self.list_layout(element, facts)
+        } else {
+            self.intern_layout(layout)
+        }
+    }
+
     fn join_fields(
         &mut self,
         left: Type,
@@ -63,6 +71,25 @@ impl Shapes {
         let joined = match (left, right) {
             (Type::Atom(a), Type::Atom(b)) => Type::Atom(self.atoms.join(a, b)),
             (Type::Shape(a), Type::Shape(b)) => {
+                // A homogeneous list and a list with a more precise prefix
+                // share storage. Align positions only if both inputs prove
+                // the same prefix length and tail. Otherwise join elements.
+                let mismatch = match (&self.shapes[a.0].shape, &self.shapes[b.0].shape) {
+                    (Shape::ListPrefix { facts: x, .. }, Shape::ListPrefix { facts: y, .. }) => {
+                        x.head.len() != y.head.len() || x.rest.is_some() != y.rest.is_some()
+                    }
+                    (Shape::ListPrefix { .. }, Shape::List(_))
+                    | (Shape::List(_), Shape::ListPrefix { .. }) => true,
+                    _ => false,
+                };
+                if mismatch {
+                    let x = self.list_element(left).flatten().expect("list element");
+                    let y = self.list_element(right).flatten().expect("list element");
+                    let item = self.join_fields(x, y, memo);
+                    let joined = self.list(Some(item));
+                    memo.insert(key, joined);
+                    return joined;
+                }
                 // Equal storage keys establish identical field order and
                 // non-type metadata. Use the interner's exhaustive traversal
                 // for both sides so new shape fields cannot be missed here.
@@ -75,7 +102,7 @@ impl Shapes {
                     self.join_fields(ty, other, memo)
                 });
                 assert!(fields.next().is_none());
-                self.intern_layout(merged)
+                self.intern_joined(merged)
             }
             _ => unreachable!("distinct scalars only share storage for atom sets"),
         };
@@ -122,7 +149,7 @@ impl Shapes {
         let layout = self.shapes[index.0]
             .clone()
             .map_fields(|field| self.parameter(field));
-        let parameter = self.intern_layout(layout);
+        let parameter = self.intern_joined(layout);
         assert!(self.same_repr(parameter, ty));
         self.parameters.insert(repr, parameter);
         parameter

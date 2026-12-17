@@ -17,6 +17,7 @@ mod exception;
 mod fragments;
 mod guards;
 mod payload;
+pub(crate) use payload::entries;
 mod protocol;
 mod specs;
 
@@ -49,6 +50,8 @@ pub struct ExpandedModule {
     /// Its public functions, which a later module may import, when the
     /// expander expanded it.
     pub exports: Option<Exports>,
+    /// The built-in defexception constructor survived user overrides.
+    pub default_exception: bool,
 }
 
 /// What a file expands to: the modules it defines, or why Elixir rejects
@@ -369,18 +372,15 @@ fn compile_module(
         // cannot tell when it does not handle what comes after.
         Err(Stop::Unsupported(reason)) if !errors.is_empty() => Err(Stop::Unsupported(reason)),
         _ if !errors.is_empty() => rejected(errors, None),
-        Ok((payload, exports)) => {
-            modules.push(ExpandedModule {
-                name: module,
-                payload: Ok(payload),
-                exports,
-            });
+        Ok(expanded) => {
+            modules.push(expanded);
             Ok(None)
         }
         Err(stop) => {
             modules.push(ExpandedModule {
                 name: module,
                 payload: Err(stop),
+                default_exception: false,
                 exports: None,
             });
             Ok(None)

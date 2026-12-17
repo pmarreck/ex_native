@@ -60,6 +60,7 @@ pub(super) fn compile() -> Result<(Library, Modules), String> {
 // the application's source report.
 #[derive(Default)]
 struct Pending {
+    application_metadata: bool,
     modules: BTreeSet<String>,
     helpers: BTreeSet<Helper>,
     defined: BTreeSet<String>,
@@ -68,9 +69,10 @@ struct Pending {
 impl Pending {
     fn request(&mut self, files: &[References]) {
         for file in files {
+            self.application_metadata |= file.application_metadata;
             self.modules
                 .extend(file.calls.iter().map(|(_, _, name)| name.clone()));
-            self.modules.extend(file.captures.iter().cloned());
+            self.modules.extend(file.linked_modules.iter().cloned());
             // Raising a struct or interpolating it may reach a callback
             // with no explicit call to the implementing module.
             for (_, _, name) in &file.structs {
@@ -89,7 +91,11 @@ impl Pending {
     }
 }
 
-pub(super) fn link(mut modules: Modules, out: &mut Compilation, actor: bool) -> Result<(), String> {
+pub(super) fn link(
+    mut modules: Modules,
+    out: &mut Compilation,
+    actor: bool,
+) -> Result<bool, String> {
     let mut pending = Pending::default();
     for file in &out.references {
         for name in &file.definitions {
@@ -137,7 +143,7 @@ pub(super) fn link(mut modules: Modules, out: &mut Compilation, actor: bool) -> 
             });
             result
         } else {
-            return Ok(());
+            return Ok(pending.application_metadata);
         };
         pending.request(&result.references);
         out.project.static_atoms.extend(result.project.static_atoms);

@@ -35,12 +35,12 @@ it.
    shell scripts write is compared by a check of its own,
    `parserScriptCorpus`: `tests/parser/script-elixir.lua` takes each quoted
    heredoc that `cat` writes whole to a `.ex` or `.exs` file, and fails on
-   any other such write unless the comment before it says why it is not
+   other writes unless the comment identifies a captured group or says why the source is not
    compared (`# parser corpus: not compared, REASON`). Elixir that an Elixir
    script writes while a check runs is the part no check sees. A Nix
    check compares our parser's output with the recording and reports each
    mismatch by file, line, and first differing node. This recording runs only
-   in tests. The default SDK still includes Elixir for compilation.
+   in tests. The default Linux AMD64 compiler uses the Rust frontend.
 2. **Tokenizer and parser.** Reproduce those trees exactly in both option
    sets: plain (line numbers only) and detailed (columns and token metadata
    such as `closing`, `do`, `end` and `end_of_expression`), which the current
@@ -955,3 +955,62 @@ The export check and ordinary case handling share one lowered subject.
 The nested-case regression test counts visits on the compiler thread.
 Before the fix, six cases nested in subject position caused 63 visits.
 The corrected analysis makes six in one pass.
+
+### Auditing generated applications, 2026-12-17
+
+Ordinary Nix application targets select the Rust compiler by default.
+This includes the Windows ARM64 guest that the Wine check runs. Only
+the two stock map expansion controls explicitly select the comparison
+compiler. The controls exercise the same detector in both build profiles.
+
+The declared checks collect every reachable `exnative-generated-*.drv`.
+[The input audit](../../nix/generated-inputs.sh) requires each of the
+two exact control derivations to reach the compiled Elixir frontend.
+It then follows every other generator's build inputs. A reference
+compiler, VM, parser oracle, expansion recording or evaluator recording
+in that graph fails the check. The original Erlang differential exposed
+both Elixir and Erlang through the generation of its input expressions.
+After separating those [source inputs](erlang-native-coverage.md), all
+1,624 other generators passed. Changing the application default retained
+the same 1,626 generator derivations.
+
+The audit covers Nix application generators. Scripts that drive the
+compiler directly need their own isolated builds and output comparisons.
+The independent frontend check includes those Rust builds as separate
+roots, keeping the reference executions outside the audited graph.
+
+### Project compilation and reference execution
+
+With the external tool path disabled, the Rust compiler emitted all 75
+standalone source programs used by the project checks, 36 native and 39
+actor programs. That probe checked emission. The separate
+`projectSourceComparison` check runs 18 fixtures, comparing standard
+output and error streams with pinned Elixir. The Registry example also
+runs with one, two and four workers.
+
+Static module use can originate in a raw atom passed to a helper or
+export query. Such a receiver selects the appropriate library module.
+An equal atom in the payload remains data. The standalone receiver
+fixture and its three-application split exercise the same source,
+including both map equality results. The dependency split must preserve
+the receiver role across calls.
+
+The expander records when `defexception` provides the default constructor
+outside the quoted payload. Rust can then lower known, distinct keyword
+fields as a struct while preserving their evaluation order. A source
+override of `exception/1` still receives the call. The project checks
+cover a default message, a custom message, rescue, monitor delivery and
+an unknown exception tag that must remain a compile error.
+
+### Generated parser inputs
+
+A quoted heredoc gives the parser comparison the literal source. Other
+scripts vary the input between calls, for example by changing a capture
+arity or a configuration selector. Their Rust-only builds save the
+actual input bytes under a content hash in a second Nix output.
+`parserScriptCorpus` consumes those files alongside the literal
+heredocs. Each `# parser corpus: captured NAME` requires a nonempty
+group. A missing group or a write with no declared coverage still fails
+the check. The initial comparison included 44 distinct variants from
+20 writes, in addition to 160 heredocs. All three parser modes agreed
+with pinned Elixir on those 204 inputs, including seven syntax errors.

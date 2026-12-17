@@ -1,13 +1,11 @@
-{ pkgs, compiler, generatedRust, beam, windowsRust, windowsArm64Rust, allocatorSource, guest, hostCompiler ? null }:
+{ pkgs, independentCompiler, independentGeneratedRust, beam, windowsRust, windowsArm64Rust, allocatorSource, guest, hostCompiler ? null }:
 let
   hostProbe = hostCompiler != null;
   fixture = ../tests/m1/cross-target.ex;
   wine = guest.wine64Packages.minimal;
   closure = pkgs.closureInfo { rootPaths = [ wine ]; };
-  generated = generatedRust "windows-arm64-guest" {
-    nativeBuildInputs = [ compiler ];
-    ERL_FLAGS = "+S 2:2";
-    ERL_CRASH_DUMP_SECONDS = "0";
+  generated = independentGeneratedRust "windows-arm64-guest" {
+    nativeBuildInputs = [ independentCompiler ];
     LANG = "C.UTF-8";
   } ''
     cp -- ${fixture} cross-target.ex

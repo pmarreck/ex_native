@@ -30,6 +30,7 @@ run 1 env -i PATH=/unavailable "$work/env-missing/target/x86_64-unknown-linux-mu
 expect_bytes "$stdout" $'before\n'
 grep -Fqx -- "$env_missing" "$stderr" || { cat "$stderr" >&2; die 'native fetch_env! error differs'; }
 pushd "$appenv" >/dev/null || exit
+run 0 mix compile
 run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
 expect_bytes "$stdout" "$env_expected"
 run 1 mix run --no-start --no-compile -e 'EnvEntrypoint.missing()'
@@ -59,6 +60,7 @@ calendar_expected=$'{3600, 0, "FXT"}\ncompleted\n'
 run 0 env -i PATH=/unavailable "$work/env-calendar/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$calendar_expected"
 pushd "$calendar_appenv" >/dev/null || exit
+run 0 mix compile
 run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.calendar()'
 expect_bytes "$stdout" "$calendar_expected"
 popd >/dev/null || exit
@@ -89,6 +91,7 @@ for variant in native actor; do
     expect_bytes "$stdout" "$env_raw_expected"
 done
 pushd "$work/raw-appenv-native" >/dev/null || exit
+run 0 mix compile
 run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.raw()'
 expect_bytes "$stdout" "$env_raw_expected"
 popd >/dev/null || exit
@@ -218,6 +221,15 @@ defmodule EnvEntrypoint do
   defp key, do: :greeting
 end
 EX
+# The compiler can now prove a finite result from a local helper. Execute
+# that case, then require a diagnostic when the key depends on external input.
+run 0 exnative emit-rust "$work/env-dynamic-key" --native --diagnostics json --out-dir "$work/env-bounded"
+check_json 'all(.[]; .severity != "error")'
+build_generated env-bounded
+run 0 env -i PATH=/unavailable "$work/env-bounded/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" $'"hello"\n'
+sed -i 's/defp key, do: :greeting/defp key, do: String.to_atom(System.get_env("KEY", "greeting"))/' \
+    "$work/env-dynamic-key/lib/env_entrypoint.ex" || exit
 env_reject env-dynamic-key EXN-TYPE 'needs a literal key'
 cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-unknown-app" || exit
 cat > "$work/env-unknown-app/lib/env_entrypoint.ex" <<'EX' || exit
@@ -254,6 +266,7 @@ build_generated sleeper-bad
 run 1 env -i PATH=/unavailable "$work/sleeper-bad/target/x86_64-unknown-linux-musl/release/exnative-application"
 grep -Fqx '** (ErlangError) Erlang error: :timeout_value' "$stderr" || { cat "$stderr" >&2; die 'native timeout_value report differs'; }
 pushd "$sleeper" >/dev/null || exit
+run 0 mix compile
 run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
 expect_bytes "$stdout" $'rested\n'
 run 1 mix run --no-start --no-compile -e 'EnvEntrypoint.bad_sleep()'

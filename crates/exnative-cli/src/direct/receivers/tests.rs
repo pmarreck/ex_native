@@ -1,0 +1,220 @@
+use super::super::{helpers, lower};
+use std::collections::BTreeSet;
+
+#[test]
+fn constant_map_keys_do_not_create_receiver_roles() {
+    let compiled = lower(
+        "roles.ex",
+        r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(key, target, data), do: forward(target, key, data)
+          defp forward(target, key, data) do
+            {Kernel.struct!(target, []), :maps.remove(key, %{}), data}
+          end
+        end"#,
+        Some(Default::default()),
+    )
+    .unwrap();
+    let pass = compiled
+        .functions
+        .iter()
+        .find(|f| f.name == "pass")
+        .unwrap();
+    assert_eq!(pass.module_params, [0, 1]);
+    assert_eq!(
+        compiled.references[0].receivers,
+        BTreeSet::from([(2, 39, "Elixir.Example".into())])
+    );
+}
+
+#[test]
+fn spawn_specializes_the_function_but_only_the_receiver_is_a_module() {
+    let text = r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(owner, operation, data), do: spawn_monitor(owner, operation, [data])
+        end"#;
+    let compiled = lower("roles.ex", text, Some(Default::default())).unwrap();
+    let pass = compiled
+        .functions
+        .iter()
+        .find(|f| f.name == "pass")
+        .unwrap();
+    assert_eq!(pass.module_params, [0, 1]);
+    assert_eq!(
+        compiled.references[0].receivers,
+        BTreeSet::from([(2, 30, "Elixir.Example".into())])
+    );
+}
+
+#[test]
+fn timer_module_roles_survive_forwarding_without_changing_atoms() {
+    for api in ["apply_after", "apply_interval", "apply_repeatedly"] {
+        let text = format!(
+            r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(owner, operation, data), do: :timer.{api}(1, owner, operation, [data])
+        end"#
+        );
+        let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
+        let pass = compiled
+            .functions
+            .iter()
+            .find(|f| f.name == "pass")
+            .unwrap();
+        assert_eq!(pass.module_params, [0, 1], "{api}");
+        assert_eq!(
+            compiled.references[0].receivers,
+            BTreeSet::from([(2, 30, "Elixir.Example".into())]),
+            "{api}"
+        );
+    }
+}
+
+#[test]
+fn export_query_separates_module_function_and_data() {
+    for api in ["function_exported?", ":erlang.function_exported"] {
+        let text = format!(
+            r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(owner, operation, data), do: {{query(operation, owner), data}}
+          defp query(operation, owner), do: {api}(owner, operation, 0)
+        end"#
+        );
+        let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
+        for name in ["pass", "query"] {
+            let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(f.module_params, [0, 1], "{api} via {name}");
+        }
+        assert_eq!(
+            compiled.references[0].receivers,
+            BTreeSet::from([(2, 30, "Elixir.Example".into())]),
+            "{api}"
+        );
+    }
+}
+
+#[test]
+fn logger_handler_module_is_independent_of_id_and_options() {
+    for (args, linked) in [
+        ("Example, Example, Example", false),
+        (":logger_std_h, Example, :logger_std_h", false),
+        ("Example, :logger_std_h, Example", true),
+    ] {
+        let text = format!(
+            r#"defmodule Roles do
+          def main, do: pass({args})
+          def pass(id, owner, data), do: forward(owner, id, data)
+          defp forward(owner, id, data), do: :logger.add_handler(id, owner, data)
+        end"#
+        );
+        let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
+        for (name, index) in [("pass", 1), ("forward", 0)] {
+            let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(f.module_params, [index], "{args}");
+        }
+        let refs = &compiled.references[0];
+        assert_eq!(
+            refs.helpers.contains(&helpers::Helper::LoggerStandard),
+            linked,
+            "{args}"
+        );
+        let aliases = match args {
+            "Example, Example, Example" => BTreeSet::from([(2, 39, "Elixir.Example".into())]),
+            ":logger_std_h, Example, :logger_std_h" => {
+                BTreeSet::from([(2, 45, "Elixir.Example".into())])
+            }
+            _ => BTreeSet::new(),
+        };
+        assert_eq!(refs.receivers, aliases, "{args}");
+    }
+}
+
+#[test]
+fn scanner_specialization_keeps_only_the_module_role() {
+    for encoding in ["", ":unicode, "] {
+        let text = format!(
+            r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(name, owner, data), do: forward(owner, name, data)
+          def forward(m, f, arg), do: :io.request(self(), {{:get_until, {encoding}"", m, f, [arg]}})
+          def chunk(state, :eof), do: state
+          def chunk(state, data), do: [data | state]
+          def done(state, input), do: chunk(state, input)
+        end"#
+        );
+        let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
+        for (name, expected) in [
+            ("pass", &[0, 1][..]),
+            ("forward", &[0, 1]),
+            ("chunk", &[1]),
+            ("done", &[1]),
+        ] {
+            let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(f.module_params, expected, "{name}");
+        }
+        assert_eq!(
+            compiled.references[0].receivers,
+            BTreeSet::from([(2, 39, "Elixir.Example".into())])
+        );
+    }
+}
+
+#[test]
+fn scanner_tuple_is_a_callback_only_in_a_request() {
+    for (call, has_receiver) in [
+        (
+            ":io.request(self(), {:get_until, :unicode, :prompt, Example, Example, [Example]})",
+            true,
+        ),
+        (
+            ":io.request({:get_until, :prompt, Example, Example, [Example]})",
+            true,
+        ),
+        (
+            ":io.request(self(), {:other, :prompt, Example, Example, [Example]})",
+            false,
+        ),
+        ("{:get_until, :prompt, Example, Example, [Example]}", false),
+    ] {
+        let text = format!("defmodule Roles do\n  def main, do: {call}\nend");
+        let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
+        let expected = if has_receiver {
+            let column = text.lines().nth(1).unwrap().find("Example").unwrap() + 1;
+            BTreeSet::from([(2, column, "Elixir.Example".into())])
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(compiled.references[0].receivers, expected, "{call}");
+    }
+}
+
+#[test]
+fn forwarded_erlang_receivers_link_their_provider_without_aliases() {
+    for operation in [
+        ":erlang.function_exported(owner, name, 0)",
+        "function_exported?(owner, name, 0)",
+        ":erlang.apply(owner, name, [])",
+        "owner.get_primary_config()",
+    ] {
+        for (args, linked) in [
+            (":get_primary_config, :logger, :other", true),
+            (":logger, :other, :logger", false),
+        ] {
+            let text = format!(
+                r#"defmodule Roles do
+              def main, do: pass({args})
+              defp pass(name, owner, data), do: forward(owner, data, name)
+              defp forward(owner, data, name), do: {{{operation}, data}}
+            end"#
+            );
+            let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
+            let refs = &compiled.references[0];
+            assert_eq!(
+                refs.helpers.contains(&helpers::Helper::Logger),
+                linked,
+                "{operation} {args}"
+            );
+            assert!(refs.receivers.is_empty(), "{operation} {args}");
+        }
+    }
+}

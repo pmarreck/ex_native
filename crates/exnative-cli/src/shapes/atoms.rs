@@ -96,7 +96,6 @@ impl AtomSets {
     }
 }
 
-#[cfg(test)]
 impl super::Shapes {
     pub(crate) fn atom(&mut self, name: &str) -> super::Type {
         super::Type::Atom(self.atoms.intern(Names::from([name.to_owned()])))

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Native differential check of translated Erlang. The oracle functions in
 # native-manifest.txt run in one native program, built by Nix from the
-# project native_oracle.exs generates, and in the same program on BEAM; both
+# project native-source.sh assembles, and in the same program on BEAM; both
 # must print the same bytes. A manifest entry that stops compiling natively
 # fails the application build, so native coverage cannot shrink silently.
 set -uo pipefail

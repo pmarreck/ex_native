@@ -77,8 +77,17 @@ impl Storage {
         // renumber later declarations.
         // Keep existing variant discriminators and inspection evidence
         // separate while projecting every nested type to storage.
+        // A list of distinct atom values can carry useful positional facts
+        // even when each position uses the same Rust element layout.
+        let mut shape = shape.project(|ty| self.repr(ty));
+        if let Shape::ListPrefix { element, facts } = &shape
+            && facts.head.iter().all(|ty| ty == element)
+            && (facts.rest == Some(*element) || (!facts.head.is_empty() && facts.rest.is_none()))
+        {
+            shape = Shape::List(Some(*element));
+        }
         let key = StorageKey {
-            shape: shape.project(|ty| self.repr(ty)),
+            shape,
             first_tuple_atom: first_tuple_atom.clone(),
             tuple_tags: tuple_tags
                 .iter()

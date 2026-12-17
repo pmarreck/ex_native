@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash tests/erlang/native_survey.sh EXNATIVE PROJECT JOBS >survey.tsv
-# PROJECT is the source tree from native_oracle.exs. Each worker starts
+# PROJECT is assembled by native-source.sh. Each worker starts
 # from source alone. Only a complete survey reaches standard output.
 set -euo pipefail
 umask 077

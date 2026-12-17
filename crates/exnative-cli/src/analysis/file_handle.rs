@@ -107,7 +107,7 @@ impl Analyzer<'_> {
         arguments.push(callback.unwrap_or_else(|| TypedExpr {
             id: format!("{}.file_no_callback", arguments[0].id),
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: self.shapes.atom("nil"),
             kind: ExprKind::Atom("nil".into()),
         }));
         arguments.push(TypedExpr {

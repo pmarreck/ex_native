@@ -96,9 +96,9 @@ impl Exception {
                 vec![arg.clone()],
             )
         };
-        let mut install = |name: &str, clauses| -> Expanded<()> {
+        let install = |name: &str, clauses| -> Expanded<()> {
             let key = (name.to_owned(), 1);
-            if let Some(existing) = definitions.stored.get(&key) {
+            if let Some(existing) = definitions.stored.borrow().get(&key) {
                 if existing.kind != "def" || existing.clauses.is_empty() {
                     return unsupported("an invalid override of an exception callback");
                 }
@@ -107,6 +107,7 @@ impl Exception {
             let meta = prepend(&context, "from_super", Term::atom("false"));
             definitions
                 .stored
+                .borrow_mut()
                 .insert(key, Definition::generated("def", meta, clauses));
             Ok(())
         };

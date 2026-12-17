@@ -132,10 +132,10 @@ impl Analyzer<'_> {
             ty,
             kind: ExprKind::CaseValue { subject, steps },
         };
-        let atom_value = |name, field| TypedExpr {
+        let atom_value = |shapes: &mut crate::shapes::Shapes, name: String, field| TypedExpr {
             id: format!("{}.scan.{field}", request.id),
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: shapes.atom(&name),
             kind: ExprKind::Atom(name),
         };
         let mut clauses = Vec::new();
@@ -166,7 +166,7 @@ impl Analyzer<'_> {
             path.push(MatchStep::Field(args_index));
             let extra = project(0, args_type, path);
             let chunk = match &input.kind {
-                ExprKind::Atom(atom) => atom_value(atom.clone(), "input"),
+                ExprKind::Atom(atom) => atom_value(&mut self.shapes, atom.clone(), "input"),
                 _ => project(2, input.ty, Vec::new()),
             };
             let (args_type, kind) = self.list_literal(
@@ -180,12 +180,9 @@ impl Analyzer<'_> {
                 kind,
             };
             self.record_adapter(Adapter::MfaApply);
-            let (ty, kind) = self.apply_mfa(
-                atom_value(module, "module"),
-                atom_value(function, "function"),
-                arguments,
-                span,
-            )?;
+            let module = atom_value(&mut self.shapes, module, "module");
+            let function = atom_value(&mut self.shapes, function, "function");
+            let (ty, kind) = self.apply_mfa(module, function, arguments, span)?;
             clauses.push(CaseClause {
                 checks,
                 bindings: Vec::new(),

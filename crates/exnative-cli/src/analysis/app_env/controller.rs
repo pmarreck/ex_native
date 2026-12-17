@@ -113,11 +113,8 @@ impl Analyzer<'_> {
         });
         let term = match options {
             Some(value) if raw_timeout.is_some() => {
-                let timeout = builder.tuple(
-                    &mut self.shapes,
-                    "timeout.option",
-                    vec![builder.atom("timeout"), value],
-                );
+                let tag = builder.atom(&mut self.shapes, "timeout");
+                let timeout = builder.tuple(&mut self.shapes, "timeout.option", vec![tag, value]);
                 builder.list(&mut self.shapes, "options", vec![timeout])
             }
             Some(value) => value,
@@ -138,11 +135,12 @@ impl Analyzer<'_> {
         let index = arguments.len();
         let reference = environment_argument(index, &term);
         let selected = |analysis: &mut Self, key, default| {
+            let name = builder.atom(&mut analysis.shapes, key);
             let (ty, kind) = analysis.lower_call(
                 FunctionId::new("proplists", "get_value", 3),
                 None,
                 vec![
-                    builder.atom(key),
+                    name,
                     builder.node(
                         &format!("{key}.options"),
                         term.ty,
@@ -162,7 +160,8 @@ impl Analyzer<'_> {
             "timeout",
             builder.node("default_timeout", Type::Integer, ExprKind::Integer(5_000)),
         )?;
-        let persistent = selected(self, "persistent", builder.atom("false"))?;
+        let default = builder.atom(&mut self.shapes, "false");
+        let persistent = selected(self, "persistent", default)?;
         if self.target == Target::Actor {
             self.env.controller = true;
         }
@@ -205,7 +204,11 @@ impl Analyzer<'_> {
         };
         let builder = RequestTerm(anchor);
         let tag = if stores_value { "set_env" } else { "unset_env" };
-        let mut message = vec![builder.atom(tag), builder.atom(app), builder.atom(key)];
+        let mut message = vec![
+            builder.atom(&mut self.shapes, tag),
+            builder.atom(&mut self.shapes, app),
+            builder.atom(&mut self.shapes, key),
+        ];
         let stored = stores_value.then(|| {
             message.push(environment_argument(0, &arguments[0]));
             Box::new(environment_argument(0, &arguments[0]))
@@ -337,8 +340,8 @@ impl RequestTerm<'_> {
         }
     }
 
-    pub fn atom(&self, name: &str) -> TypedExpr {
-        self.node(name, Type::ATOM, ExprKind::Atom(name.into()))
+    pub fn atom(&self, shapes: &mut Shapes, name: &str) -> TypedExpr {
+        self.node(name, shapes.atom(name), ExprKind::Atom(name.into()))
     }
 
     fn integer(&self, role: &str, value: i64) -> TypedExpr {

@@ -63,7 +63,11 @@ impl Analyzer<'_> {
                 format!("{id}.pair"),
                 pair,
                 ExprKind::Tuple(vec![
-                    typed(format!("{id}.key"), Type::ATOM, ExprKind::Atom(key)),
+                    typed(
+                        format!("{id}.key"),
+                        self.shapes.atom(&key),
+                        ExprKind::Atom(key),
+                    ),
                     typed(format!("{id}.value"), layout, ExprKind::EnvValue),
                 ]),
             );

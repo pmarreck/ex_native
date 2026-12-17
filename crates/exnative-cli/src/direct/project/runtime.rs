@@ -2,7 +2,10 @@
 //! Stage the values in source order, merge the settings for each key and
 //! hydrate the applications only after the script has run successfully.
 use super::super::{atom, get, list, triple, tuple};
-use super::{Compilation, Graph, References, Term, Unit, config_references, env, fs, parse, utf8};
+use super::{
+    Compilation, Diagnostic, Failure, Graph, References, Term, Unit, config_references, env, fs,
+    parse, utf8,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MODULE: &str = "ExNative.RuntimeConfig";
@@ -414,20 +417,20 @@ fn insert(node: &mut Term, body: &mut Option<Term>) {
     }
 }
 
-pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> Result<(), String> {
+pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> Result<(), Failure> {
     let path = graph.paths[root].join("config/runtime.exs");
     if !path.try_exists().map_err(|e| e.to_string())? {
         return Ok(());
     }
     let file = utf8(&path)?;
     let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let (forms, warnings) = parse(file, &text)?;
+    let (forms, warnings) = super::super::parse_source(file, &text)?;
     crate::explicit_else::check_source(file, &forms)?;
     out.warnings.extend(warnings);
     let mut script = Script::default();
     script
         .statement(&forms)
-        .map_err(|e| format!("{file}: {e}"))?;
+        .map_err(|e| Failure(Diagnostic::error("EXN-UNSUPPORTED", format!("{file}: {e}"))))?;
     let mut refs = References {
         boot: std::mem::take(&mut script.boot),
         ..Default::default()

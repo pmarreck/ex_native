@@ -163,6 +163,7 @@ m0/independent-receivers.ex Elixir.Independent.First
 m0/independent-receivers.ex Elixir.Independent.Forward
 m0/independent-receivers.ex Elixir.Independent.Receivers
 m0/independent-receivers.ex Elixir.Independent.Second
+m0/independent-resources.ex Elixir.NativeCoreResources
 m0/independent-script-entry.exs Elixir.StandaloneEntry
 m0/independent-script.exs Elixir.ExNative.Script.S39E919F2146153FFF23DBC0D26FEE158317E05D66FC8FCBF736F4BB808F9CF17
 m0/independent-script.exs Elixir.StandaloneScript

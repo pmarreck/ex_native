@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use super::payload::{entries, payload};
+use super::payload::payload;
 use super::{ExpandedModule, Implementation, do_block, exception, fragments, guards, specs};
 use crate::at_macro::{self, At};
 use crate::attributes::{self, Attributes};
@@ -20,7 +20,7 @@ use crate::expand::expand;
 use crate::functions::{self, Definitions};
 use crate::meta::{self, atom, list, triple};
 use crate::modules_table::MODULES;
-use crate::state::{Env, ExState, Exports};
+use crate::state::{Env, ExState};
 use crate::warnings::{self, Reason};
 use crate::{
     Expanded, defstruct, directives, file_error, kernel_macros, kernel_source, macro_expand,
@@ -50,7 +50,7 @@ pub(super) fn compile(
     implementation: Option<&Implementation>,
     mut e: Env,
     modules: &mut Vec<ExpandedModule>,
-) -> Expanded<(Term, Option<Exports>)> {
+) -> Expanded<ExpandedModule> {
     if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
         // `elixir_module:invalid_module_name/1` raises an ArgumentError.
         return raise("Elixir.ArgumentError");
@@ -111,7 +111,8 @@ pub(super) fn compile(
         implementation.init(&mut e.attributes.borrow_mut());
     }
     e.struct_fields = Rc::new(RefCell::new(None));
-    e.defined = Rc::new(RefCell::new(Vec::new()));
+    let mut definitions = Definitions::default();
+    e.defined = Rc::clone(&definitions.stored);
     e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
     let mut s = ExState::new();
     let mut steps = Vec::with_capacity(forms.len());
@@ -295,7 +296,7 @@ pub(super) fn compile(
             }
         }
     }
-    let mut definitions = Definitions::default();
+
     let mut exception = None;
     for mut step in steps {
         // Keep each declaration's lexical snapshot, but make every child
@@ -319,12 +320,8 @@ pub(super) fn compile(
         match step {
             Step::Nested(meta, name, body, captured) => {
                 let start = modules.len();
-                let (payload, exports) = compile(&meta, &name, body, None, *captured, modules)?;
-                modules.push(ExpandedModule {
-                    name,
-                    payload: Ok(payload),
-                    exports,
-                });
+                let nested = compile(&meta, &name, body, None, *captured, modules)?;
+                modules.push(nested);
                 for done in &modules[start..] {
                     Rc::make_mut(&mut e.loaded).insert(done.name.clone(), done.exports.clone());
                     if let Ok(payload) = &done.payload {
@@ -350,12 +347,10 @@ pub(super) fn compile(
                 if let Some(counter) = counter {
                     exception = Some(exception::Exception::new(line, counter, &e));
                 }
-                *e.defined.borrow_mut() = entries(&definitions.stored);
             }
             Step::Guard(form, env) => {
                 guards::store(form, &env, &mut definitions)?;
                 env.attributes.borrow_mut().consume_doc();
-                *env.defined.borrow_mut() = entries(&definitions.stored);
             }
             Step::Define(form, def_env) => {
                 store(form, &def_env, &mut definitions)?;
@@ -383,27 +378,34 @@ pub(super) fn compile(
     if let Some(implementation) = implementation {
         implementation.define(meta, &mut definitions)?;
     }
+    let default_exception = exception.is_some()
+        && !definitions
+            .stored
+            .borrow()
+            .contains_key(&("exception".into(), 1));
     if let Some(exception) = &exception {
         exception.define(module, &mut definitions)?;
     }
-    let exports = definitions
-        .stored
+    let stored = definitions.stored.take();
+    let exports = stored
         .iter()
         .filter(|(_, definition)| definition.kind == "def" && !definition.clauses.is_empty())
         .map(|(key, _)| key.clone())
         .collect();
-    Ok((
-        payload(
+    Ok(ExpandedModule {
+        name: module.into(),
+        default_exception,
+        payload: Ok(payload(
             meta,
             module,
             &e,
-            definitions.stored,
+            stored,
             implementation,
             exception.as_ref(),
             specs,
-        )?,
-        Some(Rc::new(exports)),
-    ))
+        )?),
+        exports: Some(Rc::new(exports)),
+    })
 }
 
 /// What a module's body does as it runs, in order: an attribute set to its
@@ -439,6 +441,5 @@ fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Expanded<()> 
         definitions,
     )?;
     env.attributes.borrow_mut().consume_doc();
-    *env.defined.borrow_mut() = entries(&definitions.stored);
     Ok(())
 }

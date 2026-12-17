@@ -38,6 +38,22 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::Path;
+// Preserve structured source diagnostics across the project loader. Internal
+// lowering failures still carry only a frontend message.
+#[derive(Debug)]
+pub(crate) struct Failure(pub Diagnostic);
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self(Diagnostic::error("EXN-FRONTEND", message))
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        Self::from(message.to_owned())
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct References {
@@ -46,10 +62,12 @@ pub(crate) struct References {
     // Build-time settings are already evaluated. Track the sites that
     // provided them separately from possible startup replacements.
     settings: Vec<BootWrite>,
-    captures: BTreeSet<String>,
+    // Captured functions and adapter dependencies have no remote call site.
+    linked_modules: BTreeSet<String>,
     helpers: BTreeSet<helpers::Helper>,
     unicode_conversion: bool,
     exception_message: bool,
+    application_metadata: bool,
     definitions: BTreeSet<String>,
     // Keep the raw module atom. Removing the Elixir prefix here would
     // conflate distinct atoms. A macro may generate calls at the same site.
@@ -97,7 +115,7 @@ pub(crate) struct Compilation {
     pub warnings: Vec<Diagnostic>,
 }
 
-pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
+pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, Failure> {
     let file = path.to_str().ok_or("source path must be UTF-8")?;
     let (lib, modules) = library::compile()?;
     let mut exports = exports::Exports::default();
@@ -110,22 +128,42 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
         lower(file, &text, Some((lib, exports)))?
     };
-    project::bootstrap(&mut result, file)?;
     result.project.available_modules = library::available(&modules, &result.references);
-    library::link(modules, &mut result, actor)?;
+    let metadata = library::link(modules, &mut result, actor)?;
+    project::bootstrap(&mut result, file, metadata)?;
     enumerable::add(&mut result.functions);
     Ok(result)
 }
 
 fn parse(file: &str, text: &str) -> Result<(Term, Vec<Diagnostic>), String> {
+    parse_source(file, text).map_err(|failure| failure.0.message.clone())
+}
+
+fn parse_source(file: &str, text: &str) -> Result<(Term, Vec<Diagnostic>), Failure> {
     let options = Options {
         columns: true,
         token_metadata: true,
     };
     let (parsed, warnings) = string_to_quoted_with_warnings(text, file, options);
     let forms = parsed.map_err(|error| match error {
-        ParseError::Unsupported(reason) => format!("{file}: unsupported syntax: {reason}"),
-        ParseError::Syntax(reason) => format!("{file}: syntax error: {reason}"),
+        ParseError::Unsupported(reason) => Failure(Diagnostic::error(
+            "EXN-UNSUPPORTED",
+            format!("{file}: unsupported syntax: {reason}"),
+        )),
+        ParseError::Syntax(reason) => {
+            let mut diagnostic =
+                Diagnostic::error("EXN-SOURCE", format!("{file}: syntax error: {reason}"));
+            if let Some((line, column)) = reason.position() {
+                diagnostic = diagnostic.at(&Span {
+                    file: file.to_owned(),
+                    line: line as u32,
+                    column: column.unwrap_or(1) as u32,
+                    end_line: None,
+                    end_column: None,
+                });
+            }
+            Failure(diagnostic)
+        }
     })?;
     let diagnostics: Vec<_> = warnings
         .into_iter()
@@ -512,4 +550,19 @@ fn nested_case_subjects_are_lowered_once_per_pass() {
         assert!(passes > 0);
         assert_eq!(visits(6), 6 * passes);
     });
+}
+
+#[cfg(test)]
+mod atom_tests;
+
+#[test]
+fn project_syntax_error_identifies_the_opening_token() {
+    let failure = parse_source("lib/entry.ex", "defmodule Broken do\n  def main(\n").unwrap_err();
+    assert_eq!(failure.0.code, "EXN-SOURCE");
+    assert!(failure.0.message.contains("missing terminator"));
+    let span = failure.0.span.as_ref().unwrap();
+    assert_eq!(
+        (span.file.as_str(), span.line, span.column),
+        ("lib/entry.ex", 2, 11)
+    );
 }

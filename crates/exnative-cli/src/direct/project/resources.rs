@@ -175,3 +175,68 @@ pub(super) fn logger_defaults() -> impl IntoIterator<Item = (&'static str, Term)
         ("metadata", Term::list(vec![])),
     ]
 }
+
+/// Mirror the loaded kernel, stdlib and elixir resources. No controller
+/// should start any of these applications on behalf of the program.
+pub(super) fn core(project: &mut crate::wire::Project, span: &Span) -> Result<(), String> {
+    let names = |text: &str| text.split(',').map(str::to_owned).collect::<Vec<_>>();
+    for row in include_str!(env!("EXN_CORE_APPLICATIONS")).lines() {
+        let mut fields = row.split('\t');
+        let (Some(app), Some(version), Some(registered), Some(modules), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            return Err("invalid core application resource".into());
+        };
+        if project.application_specs.iter().any(|s| s.app == app) {
+            continue;
+        }
+        let mut modules = names(modules);
+        let (description, dependencies, callback) = match app {
+            "kernel" => ("ERTS  CXC 138 10", vec![], true),
+            "stdlib" => ("ERTS  CXC 138 10", vec!["kernel"], false),
+            "elixir" => {
+                modules.extend(
+                    exnative_expander::modules_table::MODULES
+                        .iter()
+                        .map(|(name, _, _)| (*name).to_owned()),
+                );
+                // generate_app.escript sorts filenames before stripping the
+                // extension. For example Agent.Server precedes Agent.beam.
+                modules.sort_by_cached_key(|name| format!("{name}.beam"));
+                ("elixir", vec!["kernel", "stdlib", "compiler"], true)
+            }
+            _ => return Err(format!("unknown core application {app}")),
+        };
+        let dependencies = dependencies
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let callback = callback.then(|| (app.to_owned(), Term::list(vec![])));
+        let mut metadata = metadata(app, version, &dependencies, &[], &callback, span)?;
+        for (key, value) in [
+            ("description", charlist(description)),
+            ("registered", atoms(&names(registered))),
+            ("modules", atoms(&modules)),
+        ] {
+            metadata.insert(key.into(), field(app, key, &value, span)?);
+        }
+        if !project.applications.iter().any(|name| name == app) {
+            project.applications.push(app.into());
+        }
+        project.application_specs.push(ApplicationSpec {
+            app: app.into(),
+            dependencies,
+            included: vec![],
+            start: None,
+            modules,
+            metadata,
+            defaults: BTreeMap::new(),
+            persisted: BTreeMap::new(),
+        });
+    }
+    Ok(())
+}

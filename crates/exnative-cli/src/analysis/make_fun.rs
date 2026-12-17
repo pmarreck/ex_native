@@ -150,7 +150,8 @@ impl Analyzer<'_> {
                     self.definitions.get(&id).is_some_and(|def| def.public)
                         || (module == "erlang" && Adapter::from_call(&id).is_some())
                 });
-                (Type::ATOM, ExprKind::Atom(exported.to_string()))
+                let result = exported.to_string();
+                (self.shapes.atom(&result), ExprKind::Atom(result))
             }
         };
         let result = TypedExpr {
@@ -188,10 +189,10 @@ impl Analyzer<'_> {
             }
         }
 
-        let make = |label: &str, kind| TypedExpr {
+        let make = |label: &str, ty, kind| TypedExpr {
             id: format!("{}.function_exported.{label}", arguments[0].id),
             span: arguments[0].span.clone(),
-            ty: Type::ATOM,
+            ty,
             kind,
         };
 
@@ -199,12 +200,13 @@ impl Analyzer<'_> {
         for name in modules {
             let receiver = make(
                 "module",
+                arguments[0].ty,
                 ExprKind::CaseValue {
                     subject: 0,
                     steps: Vec::new(),
                 },
             );
-            let expected = make(&name, ExprKind::Atom(name.clone()));
+            let expected = make(&name, self.shapes.atom(&name), ExprKind::Atom(name.clone()));
             let equal = ExprKind::Compare(
                 Comparison::ExactEqual,
                 Box::new(receiver),
@@ -219,10 +221,14 @@ impl Analyzer<'_> {
                     id: format!("{}.capture.{name}", arguments[0].id),
                 }
             } else {
-                make(&name, ExprKind::Atom("true".into()))
+                make(
+                    &name,
+                    self.shapes.atom("true"),
+                    ExprKind::Atom("true".into()),
+                )
             };
             cases.push(CaseClause {
-                checks: vec![MatchCheck::Predicate(make("matches", equal))],
+                checks: vec![MatchCheck::Predicate(make("matches", Type::ATOM, equal))],
                 bindings: Vec::new(),
                 guards: Vec::new(),
                 body,
@@ -234,7 +240,13 @@ impl Analyzer<'_> {
             bindings: Vec::new(),
             guards: Vec::new(),
             body: capture.map_or_else(
-                || make("missing", ExprKind::Atom("false".into())),
+                || {
+                    make(
+                        "missing",
+                        self.shapes.atom("false"),
+                        ExprKind::Atom("false".into()),
+                    )
+                },
                 |(_, fallback)| fallback,
             ),
         });
@@ -260,12 +272,13 @@ impl Analyzer<'_> {
     }
 
     fn bad_capture_argument(&mut self, span: &Span) -> Result<(Type, ExprKind), Diagnostic> {
+        let badarg = self.shapes.atom("badarg");
         self.lower_adapter(
             Adapter::ErlangError,
             vec![TypedExpr {
                 id: "make_fun.badarg".into(),
                 span: span.clone(),
-                ty: Type::ATOM,
+                ty: badarg,
                 kind: ExprKind::Atom("badarg".into()),
             }],
             span,

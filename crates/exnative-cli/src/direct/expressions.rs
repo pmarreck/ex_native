@@ -210,6 +210,11 @@ pub(super) fn expression(
                 Some("cond") => super::branches::cond(args, &id, &span, refs)?,
                 Some("&") => closures::capture(args)?,
                 Some("%") => super::structs::literal(args, &id, &span, refs)?,
+                Some("exception")
+                    if let Some(fields) = super::structs::exception(&refs.module, args, refs) =>
+                {
+                    super::structs::literal(&fields, &id, &span, refs)?
+                }
                 Some(name) => Node::Call {
                     module: None,
                     name: name.into(),
@@ -233,10 +238,8 @@ pub(super) fn expression(
                             {
                                 return expression(quoted, id, &span, refs);
                             }
-                            if module == "Elixir.KeyError"
-                                && name == "exception"
-                                && !refs.exports.defines_module(module)
-                                && let Some(fields) = super::structs::key_error(args)
+                            if name == "exception"
+                                && let Some(fields) = super::structs::exception(module, args, refs)
                             {
                                 let node = super::structs::literal(&fields, &id, &span, refs)?;
                                 return Ok(Expr { id, span, node });
@@ -338,7 +341,7 @@ pub(super) fn expression(
         ..
     } = &node
     {
-        refs.report.captures.insert(module.clone());
+        refs.report.linked_modules.insert(module.clone());
         super::helpers::request(&mut refs.report, module, name, *arity);
         refs.report.exception_message |=
             module == "Elixir.Exception" && name == "message" && *arity == 1;

@@ -150,7 +150,10 @@ impl Analyzer<'_> {
                 && matches!(arguments.as_slice(), [arg] if matches!(self.shapes.get(arg.ty), Some(Shape::ActorPid))));
         if owner {
             if self.target == Target::Native {
-                return Ok((Type::ATOM, ExprKind::Atom("undefined".into())));
+                return Ok((
+                    self.shapes.atom("undefined"),
+                    ExprKind::Atom("undefined".into()),
+                ));
             }
             self.record_capability("application-start", query.name());
             let found = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
@@ -185,10 +188,10 @@ impl Analyzer<'_> {
                 &argument.span,
             )),
         };
-        let atom = |id, name| TypedExpr {
+        let atom = |shapes: &mut crate::shapes::Shapes, id, name: String| TypedExpr {
             id,
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: shapes.atom(&name),
             kind: ExprKind::Atom(name),
         };
         let mut selected = None;
@@ -201,7 +204,11 @@ impl Analyzer<'_> {
                     .find(|spec| spec.modules.contains(&module))
                     .map(|spec| {
                         selected = Some(spec.app.as_str());
-                        atom(format!("{module}.application"), spec.app.clone())
+                        atom(
+                            &mut self.shapes,
+                            format!("{module}.application"),
+                            spec.app.clone(),
+                        )
                     })
             }
             (MetadataQuery::Spec | MetadataQuery::ErlangSpec, [app, key]) => {
@@ -238,10 +245,8 @@ impl Analyzer<'_> {
                     .iter()
                     .find(|spec| spec.app == app && !spec.metadata.is_empty())
                 else {
-                    return Ok((
-                        Type::ATOM,
-                        ExprKind::Atom(if query.erlang() { "undefined" } else { "nil" }.into()),
-                    ));
+                    let absent = if query.erlang() { "undefined" } else { "nil" };
+                    return Ok((self.shapes.atom(absent), ExprKind::Atom(absent.into())));
                 };
                 selected = Some(spec.app.as_str());
                 let mut entries = Vec::with_capacity(METADATA_KEYS.len());
@@ -250,14 +255,13 @@ impl Analyzer<'_> {
                         continue;
                     }
                     if let Some(value) = self.application_property(spec, key, query, span)? {
+                        let key_expr =
+                            atom(&mut self.shapes, format!("{app}.{key}.name"), key.into());
                         entries.push(TypedExpr {
                             id: format!("{app}.{key}.entry"),
                             span: span.clone(),
-                            ty: self.shapes.tuple(vec![Type::ATOM, value.ty]),
-                            kind: ExprKind::Tuple(vec![
-                                atom(format!("{app}.{key}.name"), key.into()),
-                                value,
-                            ]),
+                            ty: self.shapes.tuple(vec![key_expr.ty, value.ty]),
+                            kind: ExprKind::Tuple(vec![key_expr, value]),
                         });
                     }
                 }
@@ -275,19 +279,23 @@ impl Analyzer<'_> {
             _ => unreachable!("application metadata adapter arity"),
         };
         let erlang = query.erlang();
-        let missing = || {
+        let missing = {
             atom(
+                &mut self.shapes,
                 "application.metadata.absent".into(),
                 if erlang { "undefined" } else { "nil" }.into(),
             )
         };
         let (ty, kind) = match value {
-            Some(value) if erlang => (
-                self.shapes.tuple(vec![Type::ATOM, value.ty]),
-                ExprKind::Tuple(vec![atom(format!("{}.ok", value.id), "ok".into()), value]),
-            ),
+            Some(value) if erlang => {
+                let tag = atom(&mut self.shapes, format!("{}.ok", value.id), "ok".into());
+                (
+                    self.shapes.tuple(vec![tag.ty, value.ty]),
+                    ExprKind::Tuple(vec![tag, value]),
+                )
+            }
             Some(value) => (value.ty, value.kind),
-            None => return Ok((Type::ATOM, missing().kind)),
+            None => return Ok((missing.ty, missing.kind)),
         };
         let Some(app) = selected else {
             return Ok((ty, kind));
@@ -298,7 +306,7 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        Ok(self.guard_loaded_metadata(app, present, missing()))
+        Ok(self.guard_loaded_metadata(app, present, missing))
     }
 
     fn application_property(

@@ -13,8 +13,10 @@ for choice in left right missing; do
 done
 # The query proves only the checked name and arity on this binding.
 for change in "module, :other, 0" "module, :run, 1" "other, :run, 0"; do
+  # parser corpus: captured capture-mismatch
   sed -e "/^    callback =/i\    other = if System.get_env(\"OTHER\") == \"right\", do: Capture.Right, else: Capture.Absent" \
       -e "s/make_fun(module, :run, 0)/make_fun($change)/" "$fixtures/independent-capture.ex" >mismatch.ex
+  capture_parser_source capture-mismatch mismatch.ex
   if exn check mismatch.ex --native >stdout 2>stderr; then
     echo "export check authorized an unrelated capture of $change" >&2
     exit 1
@@ -417,7 +419,9 @@ printf '%%{count: 42, mode: :debug, status: :ok}\n43\n' | diff -u - actual
 
 # A computed key could introduce __struct__. No field information from
 # the left operand alone can justify ordinary map inspection here.
+# parser corpus: captured computed-key
 sed 's/status: :ok/String.to_atom(System.get_env("KEY", "status")) => :ok/;s/count: 42, \(String.to_atom.* => :ok\)/\1, count: 42/' merged.ex >unknown-merge.ex
+capture_parser_source computed-key unknown-merge.ex
 if exn check unknown-merge.ex --native --diagnostics json >stdout 2>stderr; then
   echo "accepted a merged map with an unknown struct tag" >&2
   exit 1
@@ -468,7 +472,9 @@ done
 for edit in 's/selected.render/other.render/' 's/selected.render/selected.missing/' \
             's/render(argument())/render()/' 's/_ -> :absent/_ -> selected.render(42)/' \
             's/IO.inspect(result)/selected.render(result)/'; do
+  # parser corpus: captured unproved-export
   sed "$edit" checked.ex >unproved.ex
+  capture_parser_source unproved-export unproved.ex
   if exn check unproved.ex --native --diagnostics json >stdout 2>stderr; then
     echo "export proof leaked through $edit" >&2
     exit 1
@@ -493,7 +499,9 @@ exn emit-rust insert.ex --native --out-dir insert
 cargo build --manifest-path insert/Cargo.toml --offline --frozen
 env -i PATH=/unavailable insert/target/debug/exnative-application >actual
 printf '%%{type: :standard_io}\n%%{repeat: 41, type: :standard_io}\n42\n' | diff -u - actual
+# parser corpus: captured unknown-insert
 sed 's/:repeat, :no_repeat/String.to_atom(System.get_env("KEY", "repeat")), :no_repeat/' insert.ex >unknown-insert.ex
+capture_parser_source unknown-insert unknown-insert.ex
 if exn check unknown-insert.ex --native --diagnostics json >stdout 2>stderr; then
   echo 'assumed the unknown insertion could not introduce a struct tag' >&2
   exit 1

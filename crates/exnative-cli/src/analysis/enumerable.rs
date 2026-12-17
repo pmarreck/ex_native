@@ -115,7 +115,7 @@ impl Analyzer<'_> {
                     .map(|atom| TypedExpr {
                         id: format!("{id}.{atom}"),
                         span: span.clone(),
-                        ty: Type::ATOM,
+                        ty: self.shapes.atom(atom),
                         kind: ExprKind::Atom(atom.into()),
                     })
                     .collect();

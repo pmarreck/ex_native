@@ -171,10 +171,10 @@ impl Analyzer<'_> {
                 let mut checks = Vec::new();
                 let mut literal = Vec::with_capacity(args.len());
                 for (subject, name) in std::iter::once(app).chain(key).enumerate() {
-                    let atom = |tag: &str| TypedExpr {
+                    let mut atom = |tag: &str| TypedExpr {
                         id: format!("{}.read.{index}.{tag}", args[subject].id),
                         span: args[subject].span.clone(),
-                        ty: Type::ATOM,
+                        ty: self.shapes.atom(name),
                         kind: ExprKind::Atom(name.clone()),
                     };
                     if !matches!(args[subject].kind, ExprKind::Atom(_)) {

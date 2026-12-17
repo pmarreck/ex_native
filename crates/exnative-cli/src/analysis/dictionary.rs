@@ -151,7 +151,7 @@ impl Analyzer<'_> {
             _ => TypedExpr {
                 id: format!("{}.missing", key.id),
                 span: span.clone(),
-                ty: Type::ATOM,
+                ty: self.shapes.atom(op.missing()),
                 kind: ExprKind::Atom(op.missing().into()),
             },
         };
@@ -316,7 +316,7 @@ impl Analyzer<'_> {
                     let otherwise = TypedExpr {
                         id: format!("{id}.otherwise"),
                         span: span.clone(),
-                        ty: Type::ATOM,
+                        ty: self.shapes.atom("true"),
                         kind: ExprKind::Atom("true".into()),
                     };
                     let unmatched = item_list(format!("{id}.unmatched"), Vec::new());
@@ -376,7 +376,7 @@ impl Analyzer<'_> {
         id: String,
     ) -> TypedExpr {
         let (ty, kind) = match key {
-            DictionaryKey::Atom(atom) => (Type::ATOM, ExprKind::Atom(atom)),
+            DictionaryKey::Atom(atom) => (self.shapes.atom(&atom), ExprKind::Atom(atom)),
             DictionaryKey::Integer(number) => (Type::Integer, ExprKind::Integer(number)),
             DictionaryKey::Binary(bytes) => (Type::Binary, ExprKind::Binary(bytes)),
             DictionaryKey::Tuple(keys) => {

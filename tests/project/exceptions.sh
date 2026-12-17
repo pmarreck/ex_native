@@ -14,6 +14,7 @@ deadline_beam_dump=1 deadline_mix_lock_report="$fixtures/diagnostics/mix-lock-re
 run 0 env -i PATH=/unavailable "$work/erl-built/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$built_expected"
 pushd "$erlangdep" >/dev/null || exit
+run 0 mix compile
 run 0 mix run --no-start --no-compile -e 'Raising.built()'
 expect_bytes "$stdout" "$built_expected"
 popd >/dev/null || exit
@@ -25,7 +26,7 @@ cp -r --no-preserve=mode,ownership "$fixtures/erlangdep" "$work/reuse-build/erla
 deadline_beam_dump=1 deadline_mix_lock_report="$fixtures/diagnostics/mix-lock-report.sh" \
     run 0 env LD_PRELOAD="$7" EXN_REUSE_LOOPBACK_REFERENCE=2 \
     EXN_REUSE_LOOPBACK_RECEIPT="$work/reuse-bind.tsv" \
-    exnative emit-rust "$work/reuse-build/erlangdep" --native --entry Raising.built/0 \
+    "$EXN_MIX_CONTROL" emit-rust "$work/reuse-build/erlangdep" --native --entry Raising.built/0 \
     --diagnostics json --out-dir "$work/reuse-build/erl-built"
 check_json 'all(.[]; .severity != "error")'
 awk -F '\t' '
@@ -135,6 +136,15 @@ run 0 mix run --no-start --no-compile -e 'ErlangErrors.run()'
 expect_bytes "$stdout" "$erlang_errors_expected"
 popd >/dev/null || exit
 run 1 exnative check "$erlangdep" --native --entry ErlangErrors.unproven/0 --diagnostics json
+# process_info/2 is the outermost actor call, even though its pid comes
+# from self/0. A direct request for the pid must still name self/0.
+check_json 'any(.[]; .code == "EXN-TARGET" and .message == "erlang.process_info/2 requires the actor target; build with --actor" and .path == ["ErlangErrors.unproven/0", "erl_helper.tagged/2", "erlang.process_info/2", "actors"])'
+cat > "$work/current_pid.ex" <<'EX' || exit
+defmodule CurrentPid do
+  def main, do: :erlang.self()
+end
+EX
+run 1 exnative check "$work/current_pid.ex" --native --diagnostics json
 check_json 'any(.[]; .code == "EXN-TARGET" and .message == "erlang.self/0 requires the actor target; build with --actor")'
 
 # A native build names the outermost call into a process service and the

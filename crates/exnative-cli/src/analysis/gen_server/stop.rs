@@ -56,10 +56,10 @@ impl Analyzer<'_> {
         timeout: Option<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let literal = |value: &str| TypedExpr {
+        let mut literal = |value: &str| TypedExpr {
             id: format!("{}.stop.{value}", destination.id),
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: self.shapes.atom(value),
             kind: ExprKind::Atom(value.into()),
         };
         let reason = reason.unwrap_or_else(|| literal("normal"));

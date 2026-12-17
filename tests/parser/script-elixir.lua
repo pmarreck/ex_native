@@ -20,12 +20,16 @@
 --
 --     # parser corpus: not compared, REASON
 --
+-- Generated cases use "# parser corpus: captured NAME". The independent
+-- test saves each exact variant in a second output. The comparison
+-- checks that the named group contributed source files before parsing.
+--
 -- Heredoc bodies are not read as commands. It prints how many heredocs it
 -- took and how many writes such comments exempt.
 local out, root = arg[1], arg[2]
 assert(out and root and arg[3], "usage: luajit script-elixir.lua OUT ROOT SCRIPT...")
 
-local errors, written, exempt = {}, 0, 0
+local errors, written, exempt, captured = {}, 0, 0, 0
 
 local function elixir_target(target)
   local t = target:gsub("[\"']", "")
@@ -102,6 +106,18 @@ local function exempted(lines, n)
   local start = n
   while start > 1 and lines[start - 1]:match("\\%s*$") do start = start - 1 end
   local comment = lines[start - 1]
+  local group = comment and comment:match("^%s*# parser corpus: captured ([%w%-]+)$")
+  if group then
+    local dir = out .. "/generated/" .. group
+    local sample = io.open(dir .. "/.captured")
+    if not sample then
+      errors[#errors + 1] = "missing generated Elixir input group " .. group
+    else
+      sample:close()
+      captured = captured + 1
+    end
+    return true
+  end
   return comment and comment:match("^%s*# parser corpus: not compared, %S") ~= nil
 end
 
@@ -174,4 +190,4 @@ if #errors > 0 then
   io.stderr:write(#errors, " writes of Elixir that the parser corpus cannot read\n")
   os.exit(1)
 end
-print(string.format("%d heredocs of Elixir from %d scripts; %d writes not compared, each with its reason", written, #arg - 2, exempt))
+print(string.format("%d heredocs of Elixir from %d scripts; %d captured writes, %d writes not compared, each with its reason", written, #arg - 2, captured, exempt - captured))

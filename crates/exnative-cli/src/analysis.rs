@@ -2,6 +2,7 @@ mod actor_timer;
 mod app_env;
 mod application;
 pub mod atom_words;
+mod receive;
 mod reraise;
 mod source_stack;
 pub use reraise::RaiseOrigin;
@@ -6992,7 +6993,7 @@ impl Analyzer<'_> {
 
     fn return_hint(&mut self, expr: &Expr, module: &str, scope: &[(u32, Type)]) -> Option<Type> {
         match &expr.node {
-            Node::Atom { .. } => Some(Type::ATOM),
+            Node::Atom { value, .. } => Some(self.shapes.atom(value)),
             Node::Integer { .. } => Some(Type::Integer),
             Node::Float { .. } => Some(Type::Float),
             Node::Binary { .. } => Some(Type::Binary),
@@ -7321,7 +7322,7 @@ impl Analyzer<'_> {
                     self.atom_inspections
                         .insert(value.clone(), rendered.clone());
                 }
-                (Type::ATOM, ExprKind::Atom(value.clone()))
+                (self.shapes.atom(value), ExprKind::Atom(value.clone()))
             }
             Node::Integer { decimal } => {
                 let digits = decimal.strip_prefix('-').unwrap_or(decimal);
@@ -7573,7 +7574,7 @@ impl Analyzer<'_> {
                 let arguments = self.collection_items(args, caller, params)?;
                 let function = TypedExpr {
                     id: format!("{}.checked_name", expr.id),
-                    ty: Type::ATOM,
+                    ty: self.shapes.atom(name),
                     kind: ExprKind::Atom(name.clone()),
                     span: expr.span.clone(),
                 };
@@ -7897,142 +7898,6 @@ impl Analyzer<'_> {
             .collect()
     }
 
-    fn receive(
-        &mut self,
-        expr: &Expr,
-        clauses: &[Clause],
-        timeout: Option<&(Box<Expr>, Box<Expr>)>,
-        beam_timeout_span: Option<&Span>,
-        caller: &FunctionId,
-        params: &[(u32, Type)],
-    ) -> Result<(Type, ExprKind), Diagnostic> {
-        if self.target == Target::Native {
-            // Sending, spawning, and timers need the actor target, so nothing
-            // can reach a native program's mailbox and a receive without
-            // clauses, such as Process.sleep/1's, only waits.
-            if let (true, Some((duration, body))) = (clauses.is_empty(), timeout) {
-                let timeout = Box::new(self.expression(duration, caller, params)?);
-                let after = Box::new(self.expression(body, caller, params)?);
-                self.record_capability("native-wait", "receive after");
-                return Ok((after.ty, ExprKind::NativeWait { timeout, after }));
-            }
-            return Err(self.actor_error("receive", &expr.span));
-        }
-        let timeout_failure = timeout
-            .filter(|(duration, _)| match &duration.node {
-                Node::Variable { .. } => true,
-                Node::Integer { decimal } => decimal.parse::<u32>().is_err(),
-                _ => false,
-            })
-            .and_then(|_| {
-                let definition = self.definitions[caller];
-                let Implementation::Direct { body, .. } = definition.implementation.as_ref()?
-                else {
-                    return None;
-                };
-                if definition.lifted || !std::ptr::eq(expr, body) {
-                    return None;
-                }
-                if let Some(span) = beam_timeout_span {
-                    return Some(span.clone());
-                }
-                // Inert arms retain the definition line for the loaded wait instruction.
-                let inert_clauses = clauses.iter().all(|clause| {
-                    clause.guards.is_empty()
-                        && matches!(
-                            clause.patterns.as_slice(),
-                            [pattern] if matches!(
-                                &pattern.node,
-                                PatternNode::Literal { value } if matches!(value.node, Node::Atom { .. })
-                            )
-                        )
-                        && matches!(
-                            clause.body.node,
-                            Node::Atom { .. } | Node::Binary { .. } | Node::Integer { .. }
-                        )
-                });
-                inert_clauses.then(|| definition.span.clone())
-            });
-        let after = if let Some((duration, body)) = timeout {
-            Some((
-                Box::new(self.expression(duration, caller, params)?),
-                Box::new(self.expression(body, caller, params)?),
-            ))
-        } else {
-            None
-        };
-        let message_layout = self.actor_message.or_else(|| {
-            (!self.observed_messages.is_empty())
-                .then(|| self.shapes.union_with_tags(self.observed_messages.tagged()))
-                .map(|ty| self.shapes.parameter(ty))
-        });
-        if clauses.is_empty() || message_layout.is_none() {
-            let literal = |id: &str, atom: &str| {
-                Box::new(TypedExpr {
-                    id: format!("{}.{id}", expr.id),
-                    span: expr.span.clone(),
-                    ty: Type::ATOM,
-                    kind: ExprKind::Atom(atom.to_owned()),
-                })
-            };
-            let (timeout, after) = after
-                .unwrap_or_else(|| (literal("duration", "infinity"), literal("parked", "nil")));
-            self.record_capability("actor-wait", "receive after");
-            return Ok((
-                after.ty,
-                ExprKind::ActorWait {
-                    timeout,
-                    after,
-                    timeout_failure,
-                },
-            ));
-        }
-        self.record_capability("actor-context", "receive");
-        self.record_capability("selective-receive", "receive");
-        let subject = TypedExpr {
-            id: format!("{}.incoming", expr.id),
-            span: expr.span.clone(),
-            ty: message_layout.expect("known mailbox layout"),
-            kind: ExprKind::ActorMessage,
-        };
-        let (matched, kind) = self.match_clauses(
-            vec![subject],
-            clauses,
-            caller,
-            params,
-            MatchFailure::Receive,
-        )?;
-        let ExprKind::Case { clauses, .. } = &kind else {
-            unreachable!()
-        };
-        let possible = clauses
-            .iter()
-            .map(|clause| &clause.body)
-            .chain(after.iter().map(|(_, result)| result.as_ref()))
-            .filter(|body| !body.diverges())
-            .map(|body| (body.ty, body.first_tuple_atom()))
-            .collect::<Vec<_>>();
-        let ty = if possible.is_empty() {
-            Type::ATOM
-        } else {
-            self.shapes.union_with_tags(possible)
-        };
-        let matcher = Box::new(TypedExpr {
-            id: format!("{}.clauses", expr.id),
-            span: expr.span.clone(),
-            ty: matched,
-            kind,
-        });
-        Ok((
-            ty,
-            ExprKind::ActorReceive {
-                matcher,
-                after,
-                timeout_failure,
-            },
-        ))
-    }
-
     fn record_capability(&mut self, capability: &str, operation: &str) {
         let path = self.path(operation);
         self.reachability
@@ -8200,13 +8065,8 @@ impl Analyzer<'_> {
                 TransferKind::Exit => "exit",
             };
             let (ty, kind) = self.with_caught_stack(|analyzer| {
-                analyzer.match_clauses(
-                    catch_subjects(&id, &span, tag, reason_type),
-                    clauses,
-                    caller,
-                    params,
-                    MatchFailure::TryCatch,
-                )
+                let subjects = catch_subjects(&mut analyzer.shapes, &id, &span, tag, reason_type);
+                analyzer.match_clauses(subjects, clauses, caller, params, MatchFailure::TryCatch)
             })?;
             caught.push((
                 CatchReason::Transfer(transfer),
@@ -8218,13 +8078,9 @@ impl Analyzer<'_> {
             let id = format!("{}.caught.error", body.id);
             let span = body.span.clone();
             let (ty, kind) = self.with_caught_stack(|analyzer| {
-                analyzer.match_clauses(
-                    catch_subjects(&id, &span, "error", layout.reason),
-                    errors,
-                    caller,
-                    params,
-                    MatchFailure::TryCatch,
-                )
+                let subjects =
+                    catch_subjects(&mut analyzer.shapes, &id, &span, "error", layout.reason);
+                analyzer.match_clauses(subjects, errors, caller, params, MatchFailure::TryCatch)
             })?;
             caught.push((
                 CatchReason::Error(layout),
@@ -9198,15 +9054,15 @@ impl Analyzer<'_> {
             .into_iter()
             .enumerate()
             .map(|(index, ty)| {
-                let kind = if let Some(atom) = callable.literal_captures.get(&index) {
-                    ExprKind::Atom(atom.clone())
+                let (ty, kind) = if let Some(atom) = callable.literal_captures.get(&index) {
+                    (self.shapes.atom(atom), ExprKind::Atom(atom.clone()))
                 } else {
                     let steps = variant
                         .into_iter()
                         .map(MatchStep::Variant)
                         .chain([MatchStep::Field(index)])
                         .collect();
-                    ExprKind::CaseValue { subject: 0, steps }
+                    (ty, ExprKind::CaseValue { subject: 0, steps })
                 };
                 TypedExpr {
                     id: format!("{id}.environment.{variant:?}.{index}"),
@@ -9420,7 +9276,7 @@ impl Analyzer<'_> {
         let marker = TypedExpr {
             id: format!("{}.exception_marker", message.id),
             span: message.span.clone(),
-            ty: Type::ATOM,
+            ty: self.shapes.atom("true"),
             kind: ExprKind::Atom("true".into()),
         };
         Ok((
@@ -11830,8 +11686,9 @@ impl Analyzer<'_> {
             // named as a BEAM node that is not distributed names itself.
             Adapter::Node { argument } => {
                 let local = ExprKind::Atom("nonode@nohost".into());
+                let node_type = self.shapes.atom("nonode@nohost");
                 if !argument {
-                    return Ok((Type::ATOM, local));
+                    return Ok((node_type, local));
                 }
                 let value = args.next().expect("resolved erlang.node arity");
                 if !matches!(
@@ -11850,10 +11707,10 @@ impl Analyzer<'_> {
                 let node = TypedExpr {
                     id: format!("{}.node", value.id),
                     span: span.clone(),
-                    ty: Type::ATOM,
+                    ty: node_type,
                     kind: local,
                 };
-                (Type::ATOM, ExprKind::Block(vec![value, node]))
+                (node_type, ExprKind::Block(vec![value, node]))
             }
             Adapter::SupervisorStart => {
                 let children = args.next().expect("resolved supervisor children");
@@ -12320,7 +12177,7 @@ impl Analyzer<'_> {
                     ExprKind::LocalNodes(Box::new(selector)),
                 )
             }
-            Adapter::NodeAlive => (Type::ATOM, ExprKind::Atom("false".into())),
+            Adapter::NodeAlive => (self.shapes.atom("false"), ExprKind::Atom("false".into())),
             Adapter::RegistryLockIdentity => {
                 let key = args.next().expect("registry lock key");
                 if !self.shapes.is_portable_hash_term(key.ty) {
@@ -12638,10 +12495,8 @@ impl Analyzer<'_> {
                 if operation.equality()
                     && let Some(equal) = self.literal_external_equality(&left, &right)
                 {
-                    return Ok((
-                        Type::ATOM,
-                        ExprKind::Atom((equal != operation.negated()).to_string()),
-                    ));
+                    let result = (equal != operation.negated()).to_string();
+                    return Ok((self.shapes.atom(&result), ExprKind::Atom(result)));
                 }
                 if !operation.equality() {
                     for operand in [&left, &right] {
@@ -12732,7 +12587,7 @@ impl Analyzer<'_> {
                         || TypedExpr {
                             id: format!("{}.default", map.id),
                             span: span.clone(),
-                            ty: Type::ATOM,
+                            ty: self.shapes.atom("nil"),
                             kind: ExprKind::Atom("nil".into()),
                         },
                         |value| *value,
@@ -12752,7 +12607,7 @@ impl Analyzer<'_> {
                             || TypedExpr {
                                 id: format!("{}.default", map.id),
                                 span: span.clone(),
-                                ty: Type::ATOM,
+                                ty: self.shapes.atom("nil"),
                                 kind: ExprKind::Atom("nil".into()),
                             },
                             |value| *value,
@@ -13954,10 +13809,10 @@ impl Analyzer<'_> {
         erlang: bool,
         span: &Span,
     ) -> (Type, ExprKind) {
-        let atom = |id: String, name: &str| TypedExpr {
+        let atom = |shapes: &mut Shapes, id: String, name: &str| TypedExpr {
             id,
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: shapes.atom(name),
             kind: ExprKind::Atom(name.into()),
         };
         let items: Vec<_> = options
@@ -13966,13 +13821,13 @@ impl Analyzer<'_> {
             .map(|(index, option)| {
                 let id = format!("{}.option.{index}", source.id);
                 match option.atom_name() {
-                    Some(name) => atom(id, name),
+                    Some(name) => atom(&mut self.shapes, id, name),
                     None => TypedExpr {
                         span: span.clone(),
                         ty: self.shapes.tuple(vec![Type::ATOM; 2]),
                         kind: ExprKind::Tuple(vec![
-                            atom(format!("{id}.key"), "newline"),
-                            atom(format!("{id}.value"), "anycrlf"),
+                            atom(&mut self.shapes, format!("{id}.key"), "newline"),
+                            atom(&mut self.shapes, format!("{id}.value"), "anycrlf"),
                         ]),
                         id,
                     },
@@ -14038,15 +13893,17 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        let reason = self.shapes.tuple(vec![Type::ATOM, Type::Binary]);
-        let result = self.shapes.tuple(vec![Type::ATOM, reason]);
+        let invalid = self.shapes.atom("invalid_option");
+        let error = self.shapes.atom("error");
+        let reason = self.shapes.tuple(vec![invalid, Type::Binary]);
+        let result = self.shapes.tuple(vec![error, reason]);
         let reason = term(
             "reason",
             reason,
             ExprKind::Tuple(vec![
                 term(
                     "invalid-option",
-                    Type::ATOM,
+                    invalid,
                     ExprKind::Atom("invalid_option".into()),
                 ),
                 term(
@@ -14060,7 +13917,7 @@ impl Analyzer<'_> {
             "error",
             result,
             ExprKind::Tuple(vec![
-                term("error-tag", Type::ATOM, ExprKind::Atom("error".into())),
+                term("error-tag", error, ExprKind::Atom("error".into())),
                 reason,
             ]),
         );
@@ -14916,12 +14773,18 @@ fn match_exception_terms(kind: &ExprKind) -> impl Iterator<Item = (MatchExceptio
     .flatten()
 }
 
-fn catch_subjects(id: &str, span: &Span, tag: &str, reason: Type) -> Vec<TypedExpr> {
+fn catch_subjects(
+    shapes: &mut Shapes,
+    id: &str,
+    span: &Span,
+    tag: &str,
+    reason: Type,
+) -> Vec<TypedExpr> {
     vec![
         TypedExpr {
             id: format!("{id}.kind"),
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: shapes.atom(tag),
             kind: ExprKind::Atom(tag.into()),
         },
         TypedExpr {

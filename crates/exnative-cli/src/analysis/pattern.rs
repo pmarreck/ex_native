@@ -1362,7 +1362,15 @@ impl Analyzer<'_> {
             }
             PatternNode::Literal { value } => {
                 let literal = self.expression(value, caller, outer)?;
-                if !self.shapes.overlaps(subject.ty, literal.ty) {
+                // The current analysis pass may have seen only a subset of
+                // incoming atom values. Retain the runtime literal test for
+                // every compatible layout, including a broader later pass.
+                if !self.shapes.alternatives(&subject.ty).iter().any(|&member| {
+                    self.shapes
+                        .alternatives(&literal.ty)
+                        .iter()
+                        .any(|&value| self.shapes.same_repr(member, value))
+                }) {
                     return Ok(false);
                 }
                 plan.exact(subject, literal, span);

@@ -385,8 +385,9 @@ runs the canonical differential and deployment suite. `./test --release`
 also requires the complete release matrix, which still has an open G11 row.
 `./test CHECK...` builds only the named checks of `.push-checks`, each in
 both configurations where it runs in both, or one with `--one`, to iterate
-on a change, and `./test --unit` runs only the Rust tests, the compiler's
-and the parser crates'. Run the whole suite before pushing.
+on a change. `./test --unit` runs the Rust tests for both compiler configurations,
+including the independent frontend, and the parser crates. Run the whole
+suite before pushing.
 [Release checklist](docs/release-checklist.md)
 
 ## License

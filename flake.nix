@@ -66,6 +66,9 @@
       '';
       beam = pkgs.beam28Packages;
       otpRelease = pkgs.lib.versions.major beam.erlang.version;
+      coreApplications = pkgs.runCommand "exnative-core-applications" {} ''
+        bash ${./nix/core-applications.sh} ${beam.erlang.src} ${beam.elixir_1_20.src}
+      '';
       withMixLockBackport = package: package.overrideAttrs (previous: {
         patches = (previous.patches or [ ]) ++ [ ./nix/elixir-mix-lock-port-reuse.patch ];
       });
@@ -492,6 +495,7 @@
         EXN_CORE_MATH_SOURCE = if labeled && !portable then coreMathSource else null;
         EXN_ERLANG_BIN = if portable || independent then null else "${beam.erlang}/bin";
         EXN_OTP_RELEASE = otpRelease;
+        EXN_CORE_APPLICATIONS = coreApplications;
         EXN_APP_BUILDER = if portable then null else appBuilder;
         EXN_OTP_RYU = if portable then null else "${floatShort}/lib/libexnative_float_short.a";
         EXN_BUILD_TARGET = triple;
@@ -613,12 +617,12 @@
           ./tests/m10/strategies.ex
         ];
       };
-      # Register a whole fixture family once. Its source root selects
-      # the Rust compiler and its applications become closure test roots.
+      # Keep the application outputs in the closure audit as well as their
+      # generated Rust sources. Fixture directories do not select a compiler.
       independentPrerequisites = let
         withOptions = mode: fixture: entry: options:
           applicationTargetWith mode ./tests/stdlib/prerequisites fixture entry
-            (options // { independent = true; });
+            options;
         native = fixture: entry: cargoVendor:
           withOptions "native" fixture entry { inherit cargoVendor; };
       in {
@@ -1083,22 +1087,22 @@
           operatingSystemProcessIdApp localNodeApp iodataApp
           operatingSystemClockApp portableTermHashApp binaryBasicsApp;
       } // registryStartupApps;
-      independentFamilies = [
-        { root = ./tests/upstream; programs = upstreamSourceApps; }
-        { root = ./tests/ffi; programs = { inherit cScalars cCallbacks sharedLibraryApplication; }; }
-        { root = ./tests/stdlib/unicode_grapheme; programs = { inherit emojiGraphemeApp graphemeRuleApp; }; }
-        { root = ./tests/stdlib/unicode_casing; programs = { inherit unicodeCaseContextApp; }; }
-        { root = ./tests/stdlib/unicode_normalization; programs = { inherit stringNormalizationConformanceApp; }; }
-        { root = ./tests/stdlib/native; programs = runtimeApplications; }
-        { root = numericFixtures; programs = numericApplications; }
-        { root = mathFixtures; programs = mathApplications; }
-        { root = snippetFixtures; programs = snippetApplications; }
-        { root = patternFixtures; programs = patternApplications // { inherit conditionLoop; }; }
-        { root = tailFixtures; programs = tailApplications; }
-        { root = bitFixtures; programs = bitApplications; }
-        { root = comprehensionFixtures; programs = comprehensionApplications; }
-        { root = ./tests/m9; programs = processApplications; }
-        { root = networkFixtures; programs = networkApplications; }
+      closureFamilies = [
+        upstreamSourceApps
+        { inherit cScalars cCallbacks sharedLibraryApplication; }
+        { inherit emojiGraphemeApp graphemeRuleApp; }
+        { inherit unicodeCaseContextApp; }
+        { inherit stringNormalizationConformanceApp; }
+        runtimeApplications
+        numericApplications
+        mathApplications
+        snippetApplications
+        (patternApplications // { inherit conditionLoop; })
+        tailApplications
+        bitApplications
+        comprehensionApplications
+        processApplications
+        networkApplications
       ];
       erlangManifestSources = pkgs.lib.fileset.toSource {
         root = ./tests/project/erlang-manifest;
@@ -1146,6 +1150,10 @@
       # rebuild the standalone programs or exercise the VM oracle.
       independentTest = name: script: arguments: result:
         pkgs.runCommand "exnative-independent-${name}" {
+        # Publish generated Elixir separately from the tested programs.
+        # The comparison reads these sources only after compilation has
+        # succeeded without an Elixir executable.
+        outputs = [ "out" "scriptSources" ];
         nativeBuildInputs = [ independentCompiler rust pkgs.jq ];
       } ''
         export CARGO_HOME="$TMPDIR/cargo"
@@ -1157,6 +1165,13 @@
         directory = "${independentVendor}"
         VENDOR
         export EXN_ELIXIR=/no/elixir EXN_FRONTEND=/no/frontend EXN_PARSER=/no/parser
+        mkdir -p "$scriptSources"
+        capture_parser_source() {
+          local dir="$scriptSources/$1" file=$2
+          mkdir -p "$dir"
+          cp "$file" "$dir/$(sha256sum "$file" | cut -d' ' -f1).''${file##*.}"
+        }
+        export -f capture_parser_source
         for tool in erl elixir mix; do
           if command -v "$tool"; then exit 1; fi
         done
@@ -1198,6 +1213,40 @@
         registry = applicationFixture "registry" ./tests/m0/independent-registry.sh;
       };
       reportComparison = applicationFixtures.reports.comparison;
+      projectSourceScript = ./tests/m0/independent-project-source.sh;
+      projectSourceArgs = pkgs.lib.concatStringsSep " " [
+        "logger-handler-exported-native ${./tests/project/logger-handler-exported/fixture.ex} native NativeLoggerHandlerExports.main"
+        "logger-handler-exported-actor ${./tests/project/logger-handler-exported/fixture.ex} actor NativeLoggerHandlerExports.main"
+        "registry-parallel ${./tests/project/registry-parallel/dispatch.ex} actor NativeRegistryParallelContract.main"
+        "file-sync-actor ${./tests/project/file-sync-descriptors/fixture.ex} actor NativeFileSyncDescriptors.actor"
+        "file-sync-raw ${./tests/project/file-sync-descriptors/fixture.ex} native NativeFileSyncDescriptors.raw"
+        "bootstrap-application-metadata ${./tests/project/bootstrap-application-metadata/fixture.ex} native NativeBootstrapApplicationMetadata.main"
+        "core-applications ${./tests/m0/independent-resources.ex} native NativeCoreResources.main"
+        "io-lib-character-lists ${./tests/project/io-lib-character-lists/fixture.ex} native NativeErlangCharacterLists.main"
+        "io-lib-format-scan ${./tests/project/io-lib-format-scan/fixture.ex} native NativeErlangFormatScan.main"
+        "io-lib-printable-lists ${./tests/project/io-lib-printable-lists/fixture.ex} native NativePrintableLists.main"
+        "io-warn-explicit-stacktrace ${./tests/project/io-warn-explicit-stacktrace/fixture.ex} native NativeWarningText.main"
+        "exception-explicit-stacktrace ${./tests/project/exception-explicit-stacktrace/fixture.ex} native NativeExplicitStacktrace.main"
+        "logger-format-otp-report ${./tests/project/logger-format-otp-report/fixture.ex} native NativeLoggerReport.main"
+        "macro-atom-spelling ${./tests/project/macro-atom-spelling/fixture.ex} native NativeMacroAtomSpelling.main"
+        "string-io-chardata ${./tests/project/string-io-chardata/fixture.ex} actor StringIoChardataOracle.main"
+        "string-io-device ${./tests/project/string-io-device/device.ex} actor NativeStringIoDevice.main"
+        "string-io-eof-pattern ${./tests/project/string-io-eof-pattern/control.ex} native NativeScanLiteralEof.main"
+        "string-io-get-until ${./tests/project/string-io-get-until/get_until.ex} actor NativeStringIoGetUntil.main"
+      ];
+      projectSourceNative = independentTest "project-source" projectSourceScript
+        "rust ${dynamicFloatShort}/lib ${projectSourceArgs}" "";
+      projectSourceOracle = pkgs.runCommand "exnative-project-source-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        LC_ALL = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        bash ${projectSourceScript} oracle ${projectSourceArgs}
+      '';
+      projectSourceComparison = pkgs.runCommand "exnative-project-source-comparison" {} ''
+        diff -ru ${projectSourceOracle} ${projectSourceNative}
+        touch "$out"
+      '';
       registryComparison = applicationFixtures.registry.comparison;
       applicationComparison = pkgs.runCommand "exnative-application-comparison" {} ''
         ${pkgs.lib.concatMapStringsSep "\n" (fixture: "test -f ${fixture.comparison}") (builtins.attrValues applicationFixtures)}
@@ -1255,6 +1304,7 @@
         diff -u ${independentStandalone} ${independentProjects}
         test -f ${applicationComparison}
         test -f ${erlangSourceComparison}
+        test -f ${projectSourceComparison}
         test -f ${independentEnumerable}
         # The installed compiler's closure cannot reveal a VM used to
         # generate its tables. Check both builds, including the labeled CLI.
@@ -1266,7 +1316,7 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             applications.hello applications.calls applications.puts
-            independentApplications independentErlang independentErlangFunctions independentErlangManifest
+            independentApplications projectSourceNative independentErlang independentErlangFunctions independentErlangManifest erlangNativeApplication
             applications.defaults applications.sigil applications.pruned
             actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
@@ -1278,9 +1328,9 @@
             ++ builtins.attrValues binaryInputApps ++ stringUtf8Bare
             ++ [ fileStreamEvidence.app fileStreamCountEvidence.app ]
             ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
-            ++ pkgs.lib.concatMap (family: builtins.attrValues family.programs) independentFamilies)}
+            ++ pkgs.lib.concatMap builtins.attrValues closureFamilies)}
         bash ${./nix/derivation-closure.sh} roots > inputs
-        if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
+        if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-compiled-frontend|exnative-parser-oracle|exnative-parser-alias-join-frames|exnative-evaluator-recordings|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
@@ -1296,22 +1346,28 @@
           "-Lnative=${exporterFor pkgs.pkgsMusl regexPcre2}/lib"
         ];
       };
-      # Every Rust test alone, for ./test --unit: the compiler's, with the
-      # unlabeled compiler's sources, environment and toolchain, in the test
-      # profile only, without the release build, Clippy or any check (the
-      # compiler's own build runs the same tests), and the parser crates',
-      # which parserSyntax's build runs with their lints.
-      unitTests = compiler.overrideAttrs (old: {
+      # Run the compiler tests in both configurations without a release
+      # build. Each compiler sets library search paths for its own target.
+      # Only the independent feature compiles the direct frontend tests.
+      compilerTests = base: flags: base.overrideAttrs (old: {
         pname = "exnative-unit-tests";
         buildPhase = "true";
         checkPhase = ''
-          cargo test --frozen --target ${target}
+          cargo test --frozen ${flags} --target ${old.EXN_BUILD_TARGET}
         '';
         installPhase = ''
           mkdir -p "$out"
           printf '%s\n' ${parserSyntax} > "$out/parser-syntax"
         '';
       });
+      unitTests = let
+        standard = compilerTests compiler "";
+        independent = compilerTests independentCompiler "--features independent";
+      in pkgs.runCommand "exnative-unit-tests" { } ''
+        cmp ${standard}/parser-syntax ${independent}/parser-syntax
+        mkdir -p "$out"
+        cp ${standard}/parser-syntax "$out/parser-syntax"
+      '';
       stringNormalizationConformanceApp = applicationFor ./tests/stdlib/unicode_normalization
         "string_conformance" "NativeStringNormalizationConformance.main/0" bigintGraphemeVendor;
       fileErrorsEvidence = pkgs.runCommand "exnative-file-errors-evidence" {
@@ -3006,7 +3062,7 @@
       fileStreamEvidenceFor = name: fixture: entry: expectedFunctions:
       let
         app = applicationTargetWith "actor" ./tests/stdlib/prerequisites fixture
-          entry { actorVendor = actorBigintVendor; independent = true; };
+          entry { actorVendor = actorBigintVendor; };
         reference = ./tests/stdlib/prerequisites + "/${fixture}.ex";
       in pkgs.runCommand "exnative-${name}-evidence" {
         passthru = { inherit app; };
@@ -4687,7 +4743,7 @@
         cp "$report" "$out/reachability.json"
       '';
       stringUtf8Bare = builtins.map (entry:
-        applicationWith ./tests/stdlib/prerequisites "string_utf8" "NativeStringUtf8Contract.${entry}/0" { independent = true; }
+        applicationWith ./tests/stdlib/prerequisites "string_utf8" "NativeStringUtf8Contract.${entry}/0" { }
       ) [ "bare_valid" "bare_repair" "bare_character" ];
       stringUtf8Evidence = pkgs.runCommand "exnative-string-utf8-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -4861,7 +4917,7 @@
       processMonitorApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor"
         "NativeProcessMonitorContract.main/0" { actorVendor = actorBigintVendor; };
       staticApplyApp = applicationWith ./tests/stdlib/native "static_apply"
-        "NativeStaticApplyContract.main/0" { cargoVendor = bigintVendor; independent = true; };
+        "NativeStaticApplyContract.main/0" { cargoVendor = bigintVendor; };
       staticApplyEvidence = pkgs.runCommand "exnative-static-apply-evidence" {
         nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -5775,7 +5831,7 @@
       ioStreamApps = builtins.listToAttrs (map (entry: {
         name = entry;
         value = applicationWith ./tests/stdlib/prerequisites "io_stream"
-          "NativeIOStreamContract.${entry}/0" { cargoVendor = bigintVendor; independent = true; };
+          "NativeIOStreamContract.${entry}/0" { cargoVendor = bigintVendor; };
       }) [ "constructors" "text" "binary" "suspended" "collect" "error" ]);
       ioStreamEvidence = pkgs.runCommand "exnative-io-stream-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -5884,7 +5940,7 @@
       binaryInputApps = builtins.listToAttrs (map (entry: {
         name = entry;
         value = applicationWith ./tests/stdlib/prerequisites "binary_input"
-          "NativeBinaryInputContract.${entry}/0" { cargoVendor = bigintVendor; independent = true; };
+          "NativeBinaryInputContract.${entry}/0" { cargoVendor = bigintVendor; };
       }) [ "main" "untranslatable_chunk" "untranslatable_line" ]);
       binaryInputEvidence = pkgs.runCommand "exnative-binary-input-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -6210,18 +6266,23 @@
         cc -O2 -Wall -Wextra -Werror -fPIC -shared ${./tests/project/diagnostics/reuse-loopback-port.c} \
           -o "$out/reuse.so" -ldl -pthread
       '';
-      # FRONTEND is the packaged frontend the compiler runs: its capture.exs
-      # and project.exs load modules compiled once, where the sources would
-      # be compiled again by every step that requires them
-      # (docs/plan_context/work-budgets.md).
-      projectLoadingPart = part: pkgs.runCommand "exnative-project-loading-${part}" {
-        EXN_PROJECT_RYU_LIB_DIR = "${floatShort}/lib";
-        nativeBuildInputs = tools ++ [ compiler ];
-      } ''
-        start=$SECONDS
-        bash ${./tests/project + "/${part}.sh"} ${cliHelpersFor "project-${part}"}/cli-helpers.sh ${./tests/project} "$out" ${bigintVendor} ${compiledFrontend} ${if part == "logger-standard-device" then actorBigintGraphemeVendor else actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
-        printf 'project-loading ${part}: %ds wall time\n' "$((SECONDS - start))"
-      '';
+      # Programs under test are compiled from source by the Rust frontend.
+      # The oracle scripts also exercise the capture boundary, Mix caching,
+      # lock reuse and provenance of a deliberately original macro.
+      projectLoadingPart = part:
+        let
+          frontend = if builtins.elem part [ "simple" "environment" "erlang" "exceptions" ]
+            then compiledFrontend else "/no/frontend";
+        in pkgs.runCommand "exnative-project-loading-${part}" {
+          EXN_MIX_CONTROL = if builtins.elem part [ "erlang" "exceptions" "supervised-otp" ]
+            then "${compiler}/bin/exnative" else null;
+          EXN_PROJECT_RYU_LIB_DIR = "${floatShort}/lib";
+          nativeBuildInputs = tools ++ [ independentCompiler ];
+        } ''
+          start=$SECONDS
+          bash ${./tests/project + "/${part}.sh"} ${cliHelpersFor "project-${part}"}/cli-helpers.sh ${./tests/project} "$out" ${bigintVendor} ${frontend} ${if part == "logger-standard-device" then actorBigintGraphemeVendor else actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
+          printf 'project-loading ${part}: %ds wall time\n' "$((SECONDS - start))"
+        '';
       # Discover every part, so adding a section cannot omit it from the gate.
       projectLoadingParts = map projectLoadingPart (map (pkgs.lib.removeSuffix ".sh")
         (builtins.filter (name: pkgs.lib.hasSuffix ".sh" name
@@ -6342,7 +6403,7 @@
       stdlibNativeApplications = let
         withOptions = mode: fixture: entry: options:
           applicationTargetWith mode ./tests/stdlib/native fixture entry
-            (options // { independent = true; });
+            options;
         native = fixture: entry: cargoVendor:
           withOptions "native" fixture entry { inherit cargoVendor; };
       in {
@@ -6428,7 +6489,6 @@
         };
         module_info = native "module_info" "NativeModuleInfo.main/0" bigintVendor;
         map_path_independent = applicationWith independentMapPathFixture "map_path" "MapPathContract.main/0" {
-          independent = true;
           cargoVendor = bigintVendor;
         };
         config = native "config" "NativeStdlibConfig.main/0" bigintVendor;
@@ -6865,9 +6925,8 @@
         pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues applications);
       # A real stock expansion must fail the provenance check. Keep this
       # reference compiler input out of both native map path programs.
-      stockMapPathControl = applicationWith ./tests/stdlib/native "map_path" "MapPathContract.main/0" {
+      stockMapPathControl = applicationWithFrontend compiler generatedRust "native" ./tests/stdlib/native "map_path" "MapPathContract.main/0" {
         cargoVendor = bigintVendor;
-        independent = false;
       };
       stdlibNativeCoverage = pkgs.runCommand "exnative-stdlib-native-coverage-check" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -6912,14 +6971,26 @@
             ${./tests/stdlib/native/pending.exs} ${./tests/stdlib/native/probe_calls.exs}
         '';
       };
-      # The translation oracle's cases as a Mix project, its native build,
-      # and a byte comparison with BEAM (tests/erlang/native.sh).
-      erlangNativeProject = pkgs.runCommand "exnative-erlang-native-project" {
+      # The source builder sees only calls, the selection and source files.
+      # OTP runs separately, both to check the inputs and to compare results.
+      erlangNativeProject = pkgs.runCommand "exnative-erlang-native-project" { } ''
+        bash ${./tests/erlang/native-source.sh} ${./tests/erlang/inputs} \
+          ${./tests/erlang/native-manifest.txt} ${./tests/erlang/case_funs.ex} \
+          ${./tests/erlang/translation_basics.erl} ${./tests/erlang/translation_effects.erl}
+      '';
+      erlangReferenceInputs = pkgs.lib.fileset.toSource {
+        root = ./tests/erlang;
+        fileset = pkgs.lib.fileset.unions [
+          ./tests/erlang/cases.exs ./tests/erlang/case_funs.ex
+          ./tests/erlang/translation_basics.erl ./tests/erlang/translation_effects.erl
+        ];
+      };
+      erlangReferenceProject = pkgs.runCommand "exnative-erlang-reference-project" {
         nativeBuildInputs = [ elixir beam.erlang ];
         LANG = "C.UTF-8";
       } ''
         export HOME="$TMPDIR"
-        elixir ${./tests/erlang/native_oracle.exs} ${./tests/erlang} "$out" ${./tests/erlang/native-manifest.txt}
+        elixir ${./tests/erlang/native_oracle.exs} ${erlangReferenceInputs} "$out" ${./tests/erlang/native-manifest.txt}
       '';
       erlangNativeApplication = builder {
         src = independentGeneratedRust "erlang-native" {
@@ -6947,6 +7018,9 @@
       } ''
         test -f ${erlangSurveyCheck}
         test -f ${erlangManifestComparison}
+        for part in mix.exs lib src entries.txt; do
+          diff -ru ${erlangReferenceProject}/"$part" ${erlangNativeProject}/"$part"
+        done
         bash ${./tests/erlang/native.sh} ${cliHelpersFor "erlang-native"}/cli-helpers.sh ${erlangNativeProject} ${erlangNativeApplication} ${./tests/erlang/native-manifest.txt}
         touch "$out"
       '';
@@ -7083,7 +7157,7 @@
           sed -E 's@/nix/store/[a-z0-9]+-@<nix>:@g' >"$out/elixir-shebang.txt"
       '';
       windowsHostCompiler = arch: import ./nix/windows-compiler-host.nix {
-        inherit pkgs rustSpec compilerSources compilerVendor unicodeCaseData otpRelease arch;
+        inherit pkgs rustSpec compilerSources compilerVendor unicodeCaseData otpRelease coreApplications arch;
         revision = if self ? revCount && self ? shortRev
           then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
           else "revision unavailable";
@@ -7452,19 +7526,15 @@
       applicationFor = fixtureRoot: fixture: entry: cargoVendor:
         applicationWith fixtureRoot fixture entry { inherit cargoVendor; };
       applicationWith = applicationTargetWith "native";
-      applicationTargetWith = mode: fixtureRoot: fixture: entry: dependencies:
+      # All ordinary fixture roots go through the same Rust compiler. Only
+      # the stock map expansion control uses the reference entry point.
+      applicationTargetWith = applicationWithFrontend independentCompiler independentGeneratedRust;
+      applicationWithFrontend = frontendCompiler: generate: mode: fixtureRoot: fixture: entry: dependencies:
         assert pkgs.lib.assertMsg
           (builtins.isPath fixtureRoot || builtins.elem fixtureRoot (builtins.attrValues parserCorpusGenerated))
           "applicationTargetWith: the fixture root of ${fixture} is generated by the build but is not in parserCorpusGenerated, the generated roots of the parser corpus";
         let
           source = "${fixtureRoot}/${fixture}.ex";
-          independent = dependencies.independent or
-            (builtins.isPath fixtureRoot &&
-              builtins.any (family: family.root == fixtureRoot) independentFamilies);
-          frontendCompiler = if independent then independentCompiler else compiler;
-          # Even a disallowedReferences entry would add compiledFrontend
-          # to the build inputs of a program compiled independently.
-          generate = if independent then independentGeneratedRust else generatedRust;
           relativeSource = dependencies.relativeSource or false;
           absoluteLocalSource = dependencies.absoluteLocalSource or false;
           # A program that calls a transcendental :math function builds the
@@ -7482,7 +7552,7 @@
             else coreMath;
           sourceArgument = if absoluteLocalSource then ''"$PWD/${fixture}.ex"''
             else if relativeSource then "${fixture}.ex" else source;
-        in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" "coreMath" "contentAddressed" "independent" ] // {
+        in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" "coreMath" "contentAddressed" ] // {
           src = generate fixture ({
             nativeBuildInputs = [ frontendCompiler ];
             EXN_CORE_MATH_SOURCE = coreMathPath;
@@ -7513,15 +7583,13 @@
           touch "$out"
         '';
       };
-      independentApplication = fixture: entry:
-        applicationWith fixtures fixture entry { independent = true; };
       applications = {
-        hello = independentApplication "hello" "Hello.main/0";
-        pruned = independentApplication "pruned" "Hello.main/0";
-        puts = independentApplication "puts" "PutCases.main/0";
-        calls = independentApplication "calls" "Calls.main/0";
-        defaults = independentApplication "defaults" "Defaults.main/0";
-        sigil = independentApplication "sigil" "NativeSigil.main/0";
+        hello = application "hello" "Hello.main/0";
+        pruned = application "pruned" "Hello.main/0";
+        puts = application "puts" "PutCases.main/0";
+        calls = application "calls" "Calls.main/0";
+        defaults = application "defaults" "Defaults.main/0";
+        sigil = application "sigil" "NativeSigil.main/0";
       };
       applicationPaths = name: apps: pkgs.writeText "exnative-${name}-applications.json" (builtins.toJSON (builtins.mapAttrs
         (_: app: { executable = "${app}"; evidence = "${app.evidence}"; })
@@ -7599,9 +7667,9 @@
         let
           pair = name: flags:
             let
-              native = applicationWith ./tests/m1 "raise-profiles" "NativeRaiseProfiles.fail/0" (flags // { independent = true; });
+              native = applicationWith ./tests/m1 "raise-profiles" "NativeRaiseProfiles.fail/0" flags;
               actor = applicationTargetWith "actor" ./tests/m1 "raise-profiles" "NativeRaiseProfiles.actor/0"
-                (flags // { inherit actorVendor; independent = true; });
+                (flags // { inherit actorVendor; });
             in "${name} ${native} ${actor}";
         in pkgs.lib.concatStringsSep " " [
           (pair "debug" { release = false; })
@@ -7655,7 +7723,7 @@
       '';
       valueFixtures = ./tests/m2/values;
       independentValue = fixture: entry: cargoVendor:
-        applicationWith valueFixtures fixture entry { inherit cargoVendor; independent = true; };
+        applicationWith valueFixtures fixture entry { inherit cargoVendor; };
       independentValues = {
         collections = independentValue "collections" "TypedCollections.main/0" null;
         contracts = independentValue "contracts" "ContractValues.main/0" null;
@@ -7897,11 +7965,9 @@
       bitFixtures = ./tests/m5;
       bitApplications = {
         binary-codec = applicationWith ./examples "binary-codec" "ExNativeBinaryCodec.main/0" {
-          independent = true;
           cargoVendor = bigintVendor;
         };
         small-codec = applicationWith ./examples "binary-codec" "ExNativeBinaryCodec.main/0" {
-          independent = true;
           cargoVendor = bigintVendor;
           inherit smallSysroot;
         };
@@ -7931,7 +7997,6 @@
         calendar = applicationFor bitFixtures "chardata" "NativeChardata.calendar/0" null;
         graphemes = applicationFor bitFixtures "graphemes" "NativeGraphemes.main/0" graphemeVendor;
         grapheme-clip = applicationWith ./examples "grapheme-clip" "ExNativeGraphemeClip.main/0" {
-          independent = true;
           cargoVendor = bigintGraphemeVendor;
         };
         grapheme-slices = applicationFor bitFixtures "graphemes" "NativeGraphemes.slices/0" graphemeVendor;
@@ -7991,7 +8056,6 @@
       comprehensionFixtures = ./tests/m6;
       comprehensionApplications = {
         event-index = applicationWith ./examples "event-index" "ExNativeEventIndex.main/0" {
-          independent = true;
           cargoVendor = bigintVendor;
         };
         comprehensions = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.main/0" null;
@@ -8075,11 +8139,11 @@
       '';
       pruningApplications = {
         # Both compilations use the same logical source name for the byte comparison.
-        original = applicationWith comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" { independent = true; relativeSource = true; };
-        expanded = applicationWith pruningFixtures "collectable" "NativeCustomCollection.filtering/0" { independent = true; relativeSource = true; };
-        specialization = applicationWith ./tests/m7 "specialization" "NativePrunedLayouts.main/0" { independent = true; cargoVendor = bigintVendor; };
-        actor-original = applicationTargetWith "actor" ./tests/m7 "actors" "NativePrunedActor.main/0" { independent = true; inherit actorVendor; relativeSource = true; };
-        actor-expanded = applicationTargetWith "actor" pruningFixtures "actors" "NativePrunedActor.main/0" { independent = true; inherit actorVendor; relativeSource = true; };
+        original = applicationWith comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" { relativeSource = true; };
+        expanded = applicationWith pruningFixtures "collectable" "NativeCustomCollection.filtering/0" { relativeSource = true; };
+        specialization = applicationWith ./tests/m7 "specialization" "NativePrunedLayouts.main/0" { cargoVendor = bigintVendor; };
+        actor-original = applicationTargetWith "actor" ./tests/m7 "actors" "NativePrunedActor.main/0" { inherit actorVendor; relativeSource = true; };
+        actor-expanded = applicationTargetWith "actor" pruningFixtures "actors" "NativePrunedActor.main/0" { inherit actorVendor; relativeSource = true; };
       };
       m7Pruning = pkgs.runCommand "exnative-m7-pruning-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
@@ -8107,7 +8171,6 @@
         shared-listener = applicationTargetWith "actor" networkFixtures "shared-listener" "NativeSharedTcpListener.main/0" { actorVendor = networkVendor; };
         shutdown-tcp = applicationTargetWith "actor" networkFixtures "shutdown-tcp" "NativeTcpShutdown.main/0" { actorVendor = networkVendor; };
         http-loopback = applicationTargetWith "actor" ./examples "http-loopback" "ExNativeHttpLoopback.main/0" {
-          independent = true;
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;
         };
@@ -8248,12 +8311,10 @@
         '';
       };
       independentPid = applicationTargetWith "actor" ./tests/m8 "pid" "NativeActorPid.main/0" {
-        independent = true;
         inherit actorVendor;
         cargoVendor = bigintVendor;
       };
       independentProcesses = applicationTargetWith "actor" ./tests/m8 "processes" "NativeActorProcesses.main/0" {
-        independent = true;
         inherit actorVendor;
         cargoVendor = bigintVendor;
       };
@@ -8264,33 +8325,27 @@
         pid = independentPid;
         processes = independentProcesses;
         wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
-          independent = true;
           inherit actorVendor;
           cargoVendor = bigintVendor;
         };
         selective = applicationTargetWith "actor" ./tests/m8 "selective" "NativeSelective.main/0" {
-          independent = true;
           inherit actorVendor;
           cargoVendor = bigintVendor;
         };
         list-transfer = applicationTargetWith "actor" ./tests/m8 "list-transfer" "NativeListTransfer.main/0" {
-          independent = true;
           inherit actorVendor;
           cargoVendor = bigintVendor;
         };
         panic = actorPanic;
         fault = applicationTargetWith "actor" ./tests/m8 "fault" "NativeActorFault.main/0" {
-          independent = true;
           inherit actorVendor;
           cArchives = [ "${actorFaultProbe}/libexnative-fault.a" ];
         };
         lifecycle = applicationTargetWith "actor" ./examples "actor-lifecycle" "ExNativeActorLifecycle.main/0" {
-          independent = true;
           inherit actorVendor;
           cargoVendor = bigintVendor;
         };
         mandelbrot = applicationTargetWith "actor" ./examples "parallel-mandelbrot" "ExNativeParallelMandelbrot.main/0" {
-          independent = true;
           inherit actorVendor;
           cargoVendor = bigintVendor;
         };
@@ -8487,9 +8542,8 @@
         bash ${./tests/m9/check.sh} ${cliHelpersFor "local-processes"}/cli-helpers.sh ${./tests/m9} ${applicationPaths "m9-processes" processApplications}
         touch "$out"
       '';
-      etfWorker = applicationWith ./examples "etf-worker" "ExNativeEtfWorker.main/0" { independent = true; cargoVendor = bigintVendor; };
+      etfWorker = applicationWith ./examples "etf-worker" "ExNativeEtfWorker.main/0" { cargoVendor = bigintVendor; };
       supervisorApplication = applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" {
-        independent = true;
         inherit actorVendor;
         cargoVendor = bigintVendor;
       };
@@ -8499,11 +8553,11 @@
         bash ${./tests/m10/check.sh} ${cliHelpersFor "supervision"}/cli-helpers.sh ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${supervisorApplication}
         touch "$out"
       '';
-      etfBinaryWorker = applicationWith ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" { independent = true; cargoVendor = null; };
-      etfIntegerWorker = applicationWith ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" { independent = true; cargoVendor = bigintVendor; };
-      etfAtomWorker = applicationWith ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" { independent = true; cargoVendor = null; };
-      etfTermWorker = applicationWith ./examples "etf-term-worker" "ExNativeEtfTermWorker.main/0" { independent = true; cargoVendor = bigintVendor; };
-      primeJobWorker = applicationWith ./examples "prime-job" "ExNativePrimeJob.main/0" { independent = true; cargoVendor = bigintVendor; };
+      etfBinaryWorker = applicationWith ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" { cargoVendor = null; };
+      etfIntegerWorker = applicationWith ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" { cargoVendor = bigintVendor; };
+      etfAtomWorker = applicationWith ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" { cargoVendor = null; };
+      etfTermWorker = applicationWith ./examples "etf-term-worker" "ExNativeEtfTermWorker.main/0" { cargoVendor = bigintVendor; };
+      primeJobWorker = applicationWith ./examples "prime-job" "ExNativePrimeJob.main/0" { cargoVendor = bigintVendor; };
       # The extractor and its selection only, so unrelated fixture edits do not
       # regenerate the upstream fixtures.
       # Native extraction sees only the literal selection and assertion
@@ -8808,6 +8862,17 @@
         };
       } ''
         mkdir "$out"
+        mkdir -p corpus/generated
+        for captures in ${pkgs.lib.concatStringsSep " " (map (test: test.scriptSources) [
+          independentProjects independentApplications independentStandalone
+          independentEnumerable applicationFixtures.reports.native
+        ])}; do
+          cp -r --no-preserve=mode "$captures/." corpus/generated/
+        done
+        for group in corpus/generated/*; do
+          test -n "$(find "$group" -type f \( -name '*.ex' -o -name '*.exs' \) -size +0c -print -quit)" || exit 1
+          touch "$group/.captured"
+        done
         find "$scripts" -name '*.sh' | LC_ALL=C sort > scripts.txt
         xargs luajit ${./tests/parser/script-elixir.lua} corpus "$scripts" < scripts.txt > "$out/scripts"
         cat "$out/scripts"
@@ -9521,7 +9586,7 @@
       # reachability stdlibNativeCoverage also reads.
       upstreamDirectApps = let
         build = name: entry: deps:
-          applicationWith upstreamDirect name entry (deps // { independent = true; });
+          applicationWith upstreamDirect name entry deps;
       in {
         bitwise = build "bitwise" "NativeUpstreamBitwise.main/0" {};
         range = build "range" "NativeUpstreamRange.main/0" {};
@@ -10094,7 +10159,6 @@
         ar rcs "$out/libexnative_byte_ranks.a" "$TMPDIR/byte-ranks.o"
       '';
       rustCrateExample = applicationWith ./examples "ffi-rust" "ExNativeRustRanks.main/0" {
-        independent = true;
         cargoVendor = bigintVendor;
         cArchives = [ "${rustCrateArchive}/libexnative_byte_ranks.a" ];
       };
@@ -10297,7 +10361,7 @@
         '';
       };
       windowsArm64GuestCheck = options: import ./nix/windows-arm64-wine-check.nix ({
-        inherit pkgs compiler generatedRust beam windowsRust windowsArm64Rust allocatorSource;
+        inherit pkgs independentCompiler independentGeneratedRust beam windowsRust windowsArm64Rust allocatorSource;
         guest = import nixpkgs { system = "aarch64-linux"; };
       } // options);
       windowsArm64WineCheck = windowsArm64GuestCheck { };
@@ -10359,6 +10423,7 @@
     in
     {
       inherit independentCheckDerivations;
+      stockControl = stockMapPathControl.src.drvPath;
       devShells.${system}.default = pkgs.mkShell { packages = tools; };
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
@@ -10367,7 +10432,7 @@
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
         '';
-        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison reportComparison registryComparison erlangSourceComparison independentStandalone independentProjects independentEnumerable;
+        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison reportComparison registryComparison erlangSourceComparison projectSourceComparison independentStandalone independentProjects independentEnumerable;
       };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {
@@ -10574,6 +10639,9 @@
             status=1
           done
           bash ${./nix/derivation-closure.sh} "$roots" > closure
+          bash ${./nix/generated-inputs.sh} closure ${./nix/derivation-closure.sh} \
+            ${builtins.unsafeDiscardStringContext defaultConfiguration.stockControl} \
+            ${builtins.unsafeDiscardStringContext safeConfiguration.stockControl}
           covered=0
           while read -r name path; do
             if grep -qxF "$path" closure; then
@@ -10586,7 +10654,7 @@
           echo "$(wc -l < closure) derivations reached; $covered undeclared checks covered as inputs" | tee "$out"
           exit "$status"
         '';
-    in removeAttrs defaultConfiguration [ "independentCheckDerivations" ] // {
+    in removeAttrs defaultConfiguration [ "independentCheckDerivations" "stockControl" ] // {
       checks = defaultConfiguration.checks // {
         x86_64-linux = linuxChecks // { inherit declaredChecks; };
       };

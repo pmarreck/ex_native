@@ -830,3 +830,24 @@ functions, with 95 occurrences of `inspect_sequence(` in place of 25,061.
 The primary Logger comparison still checks every output against the VM
 for both targets at one, two and four workers. The budgets retain the
 same two-sided factor of 1.25.
+
+### Compilation from project source, 2026-12-17
+
+The 59 standalone project scripts exercised 77 compiler invocations.
+On Linux AMD64 the default instruction total for those commands fell
+from 484,047,326,879 to 278,193,113,218. The safe build went from
+484,062,690,626 to 278,192,230,660. A first Rust implementation consumed
+935 billion instructions in the default build. Profiling identified
+repeated reconstruction of the complete definition table during library
+expansion. Sharing the table removed that repeated work.
+
+Another 21 project scripts exercised 33 compiler calls. Their totals fell
+from 378,269,914,358 to 118,325,900,963 in the default build and from
+378,193,520,562 to 118,326,483,058 in the safe build. Both profiles passed
+the command, generated source size and work checks. These measurements
+exclude Cargo, program execution and separate reference commands.
+
+The shell command labels are unchanged for ordinary compiler
+calls. A Rust-only compilation produces no frontend VM reduction count.
+Only explicit Mix controls still report one. The acceptance bounds and
+existing wall-clock backstops remain unchanged.

@@ -22,6 +22,11 @@ macro_rules! sources {
 
 sources! {
     BinaryDevice => "binary_device",
+    IoLib => "io_lib_printable",
+    IoScan => "io_lib_scan",
+    IoWarning => "io_warning",
+    MacroAtom => "macro_atom",
+    StringIo => "string_io",
     Output => "standard_output",
     BinaryInput => "standard_binary_input",
     IoStream => "io_stream",
@@ -123,6 +128,14 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
 pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: usize) {
     use Helper::*;
     match (module, name) {
+        ("Elixir.IO", "warn") if arity == 2 => {
+            refs.helpers.extend([BinaryDevice, IoWarning]);
+            return;
+        }
+        ("Elixir.Macro", "inspect_atom") if arity == 2 => {
+            refs.helpers.insert(MacroAtom);
+            return;
+        }
         ("Elixir.Registry", "lock") if arity == 3 => {
             refs.helpers.extend([Registry, RegistryLock]);
             return;
@@ -240,6 +253,16 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
     let id = FunctionId::new(super::module_name(module), name, arity);
     let Some(adapter) = id.adapter() else { return };
     let selected = match adapter {
+        Adapter::ApplicationEnv(op) if op.uses_options() => {
+            // Dynamic persistence and timeout values are selected by the
+            // application controller with proplists.get_value/3.
+            refs.linked_modules.insert("proplists".into());
+            return;
+        }
+        Adapter::ApplicationMetadata(_) => {
+            refs.application_metadata = true;
+            return;
+        }
         Adapter::IoChardataToString => Chardata,
         Adapter::FileErrorFunction(_)
         | Adapter::ListDirectory { public: true, .. }
@@ -355,6 +378,9 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.String" => "Elixir.String",
         "Elixir.ExNative.Std.Kernel" => "Elixir.Kernel",
         "Elixir.ExNative.Std.Erlang.String" => "string",
+        "Elixir.ExNative.Std.Erlang.IoLib" => "io_lib",
+        "Elixir.ExNative.Std.Macro" => "Elixir.Macro",
+        "Elixir.ExNative.Std.StringIO" => "Elixir.StringIO",
         "Elixir.ExNative.Std.Erlang.Maps" => "maps",
         "Elixir.ExNative.Std.Erlang.Calendar" => "calendar",
         "Elixir.ExNative.Std.Erlang.GbTrees" => "gb_trees",
@@ -403,6 +429,9 @@ pub(super) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.CalendarISOIodata" => IsoIodata,
         "Elixir.ExNative.Native.CalendarUnix" => Unix,
         "calendar" => ErlangCalendar,
+        "io_lib" => IoLib,
+        "Elixir.ExNative.Native.ErlangFormatScan" => IoScan,
+        "Elixir.StringIO" | "Elixir.ExNative.Native.StringDevice" => StringIo,
         "gb_trees" => ErlangTrees,
         "sets" => ErlangSets,
         "Elixir.ExNative.Native.CalendarStrftime"
@@ -416,4 +445,26 @@ pub(super) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.CalendarZonedConstruction" => Zoned,
         _ => return None,
     })
+}
+
+#[test]
+fn application_options_need_the_property_list_module() {
+    for (owner, name, arity) in [
+        ("Elixir.Application", "put_env", 4),
+        ("Elixir.Application", "put_all_env", 2),
+        ("Elixir.Application", "delete_env", 3),
+        ("application", "set_env", 4),
+        ("application", "set_env", 2),
+        ("application", "unset_env", 3),
+    ] {
+        for (args, expected) in [(arity, true), (arity - 1, false)] {
+            let mut refs = References::default();
+            request(&mut refs, owner, name, args);
+            assert_eq!(
+                refs.linked_modules.contains("proplists"),
+                expected,
+                "{owner}.{name}/{args}"
+            );
+        }
+    }
 }

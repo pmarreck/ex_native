@@ -150,7 +150,7 @@ impl Analyzer<'_> {
                                 return TypedExpr {
                                     id: id.clone(),
                                     span: span.clone(),
-                                    ty: Type::ATOM,
+                                    ty: self.shapes.atom(atom),
                                     kind: ExprKind::Atom(atom.clone()),
                                 };
                             }
@@ -291,6 +291,7 @@ impl Analyzer<'_> {
                 .map(|subject| {
                     let mut projected = input(subject);
                     if let Some(atom) = self.literal_module(&operands[subject]) {
+                        projected.ty = self.shapes.atom(&atom);
                         projected.kind = ExprKind::Atom(atom);
                     }
                     projected
@@ -307,7 +308,7 @@ impl Analyzer<'_> {
                     Box::new(TypedExpr {
                         id: id("provider"),
                         span: span.clone(),
-                        ty: Type::ATOM,
+                        ty: self.shapes.atom(&atom),
                         kind: ExprKind::Atom(atom),
                     }),
                 ),

@@ -84,7 +84,7 @@ impl Analyzer<'_> {
         arguments.push(TypedExpr {
             id: "<time-warning-caller>".into(),
             span: span.clone(),
-            ty: Type::ATOM,
+            ty: self.shapes.atom(&key),
             kind: ExprKind::Atom(key),
         });
         let helper = FunctionId::new(

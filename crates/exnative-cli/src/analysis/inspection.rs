@@ -218,10 +218,10 @@ impl Analyzer<'_> {
         level: Option<TypedExpr>,
         mode: &str,
     ) -> (Type, ExprKind) {
-        let atom = |name: &str| TypedExpr {
+        let mut atom = |name: &str| TypedExpr {
             id: format!("{}.algebra.{name}", body.id),
             span: body.span.clone(),
-            ty: Type::ATOM,
+            ty: self.shapes.atom(name),
             kind: ExprKind::Atom(name.into()),
         };
         let tag = atom(tag);
@@ -888,7 +888,7 @@ impl Analyzer<'_> {
             .shapes
             .function(FunctionId::new("Inspect", "inspect", 2), true);
         let empty = self.shapes.list(None);
-        let atom = |name: &str| (Type::ATOM, ExprKind::Atom(name.into()));
+        let mut atom = |name: &str| (self.shapes.atom(name), ExprKind::Atom(name.into()));
         let integer = |value| (Type::Integer, ExprKind::Integer(value));
         let list = || {
             (

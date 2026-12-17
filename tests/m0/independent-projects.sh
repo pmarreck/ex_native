@@ -34,13 +34,19 @@ project_error() {
 # Derive independent variants from the working manifest. Install each
 # completed input by rename so no case truncates the preceding fixture.
 mv project/mix.exs literal.exs
+# parser corpus: captured unknown
 sed 's/project_helper/unknown/' literal.exs >unknown.exs
+capture_parser_source unknown unknown.exs
 mv unknown.exs project/mix.exs
 project_error 'expected dependency unknown, found project_helper'
+# parser corpus: captured cycle
 sed 's|packages/helper|.|' literal.exs >cycle.exs
+capture_parser_source cycle cycle.exs
 mv cycle.exs project/mix.exs
 project_error 'cyclic dependency'
+# parser corpus: captured custom
 sed 's/version:/custom: true, version:/' literal.exs >custom.exs
+capture_parser_source custom custom.exs
 mv custom.exs project/mix.exs
 project_error 'unsupported Mix project definition'
 
@@ -100,7 +106,9 @@ cp project/mix.exs before-paths.exs
 mkdir project/extra
 printf '%s\n' '-module(wrong).' >project/extra/bad.erl
 select_erlang() {
+  # parser corpus: captured erlang-paths
   sed "s|version:|erlc_paths: $1, version:|" before-paths.exs >project/mix.exs
+  capture_parser_source erlang-paths project/mix.exs
 }
 select_erlang '["extra"]'
 project_error 'Erlang module must match its filename'

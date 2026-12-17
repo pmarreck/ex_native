@@ -48,7 +48,7 @@ if System.get_env("EXN_CONFIG_CONTROL") do
   config :native_otp_fixture, limit: 17
 end
 EXS
-run 0 env MIX_BUILD_PATH="$work/control-mix" exnative emit-rust "$control" --actor \
+run 0 env MIX_BUILD_PATH="$work/control-mix" "$EXN_MIX_CONTROL" emit-rust "$control" --actor \
     --entry NativeOtpFixture.main/0 --diagnostics json --out-dir "$work/supervised-macro-control"
 check_json 'all(.[]; .severity != "error")'
 jq -e '.original_macro_expansions["ExNative.RuntimeConfig.script/0"]["Kernel.if/2"] == 1' \

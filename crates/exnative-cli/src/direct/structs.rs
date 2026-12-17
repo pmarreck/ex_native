@@ -280,31 +280,68 @@ pub(super) fn constructor(
     )))
 }
 
-/// The built-in KeyError.exception/1 uses the default list constructor.
-/// Fill missing defaults first, then evaluate supplied fields exactly once
-/// in source order. Leave other calls to ordinary dispatch.
-pub(super) fn key_error(args: &[Term]) -> Option<[Term; 2]> {
+/// Only specialize the generated exception/1. Overridden constructors can
+/// transform their inputs or return another module's struct.
+pub(super) fn exception(module: &str, args: &[Term], refs: &Lowering) -> Option<[Term; 2]> {
+    if module == "Elixir.KeyError" && !refs.exports.defines_module(module) {
+        return key_error(args);
+    }
+    if !refs.exports.default_exception(module) {
+        return None;
+    }
+    let fields = refs.declared.get(module)?;
     let [options] = args else { return None };
-    let supplied = list(options)?;
+    construct(
+        module,
+        list(options)?,
+        fields.iter().map(|(key, required, value)| {
+            (key.as_str(), *required, || {
+                exnative_expander::attributes::quote(value).ok()
+            })
+        }),
+    )
+}
+
+fn key_error(args: &[Term]) -> Option<[Term; 2]> {
+    let [options] = args else { return None };
     let module = "Elixir.KeyError";
     let fields = exnative_expander::structs::fields(module)?;
+    construct(
+        module,
+        list(options)?,
+        fields
+            .iter()
+            .map(|(key, required, value)| (*key, *required, || Some(value.escape()))),
+    )
+}
+
+/// Missing defaults precede supplied values. Evaluate those exactly once
+/// in source order. Invalid or ambiguous keys need ordinary dispatch.
+fn construct<'a, F: FnOnce() -> Option<Term>>(
+    module: &str,
+    supplied: &[Term],
+    fields: impl Iterator<Item = (&'a str, bool, F)>,
+) -> Option<[Term; 2]> {
     let mut seen = std::collections::BTreeSet::new();
     for pair in supplied {
         let [Term::Atom(key), _] = tuple(pair) else {
             return None;
         };
-        if !fields.iter().any(|(name, ..)| *name == key.as_str()) || !seen.insert(key.as_str()) {
+        if !seen.insert(key.as_str()) {
             return None;
         }
     }
     let mut entries = Vec::new();
     for (key, required, default) in fields {
-        if !seen.contains(*key) {
-            if *required {
+        if !seen.remove(key) {
+            if required {
                 return None;
             }
-            entries.push(Term::tuple(vec![Term::atom(key), default.escape()]));
+            entries.push(Term::tuple(vec![Term::atom(key), default()?]));
         }
+    }
+    if !seen.is_empty() {
+        return None;
     }
     entries.extend_from_slice(supplied);
     Some([

@@ -16,6 +16,7 @@ compile_and_compare() {
     expect_bytes "$stdout" "$expected_value"
     cp "$stdout" "$work/$name.native.out" || exit
     pushd "$project" >/dev/null || exit
+    run 0 env "MIX_ENV=$oracle_env" mix compile
     run 0 env "MIX_ENV=$oracle_env" mix run --no-start --no-compile -e 'ProjectEntrypoint.main()'
     cmp -s "$stdout" "$work/$name.native.out" || die 'native project output differs from BEAM'
     popd >/dev/null || exit
@@ -34,7 +35,7 @@ test_env+=(MIX_ENV=test)
 compile_and_compare test test $'49\n'
 test_env+=(MIX_ENV=dev)
 
-# A cached project must invalidate changed path-dependency bytecode.
+# Recompilation must see the new path dependency even with a warm oracle cache.
 cat > "$project/packages/util/lib/util.ex" <<'ELIXIR' || exit
 defmodule ProjectUtility do
   def twice(value), do: value * 3
@@ -44,7 +45,7 @@ compile_and_compare updated dev $'61\n'
 
 # Honor Mix source-path configuration rather than assuming lib/.
 mv "$project/lib" "$project/source" || exit
-# parser corpus: not compared, as only Elixir reads it: Mix loads mix.exs.
+# parser corpus: not compared, this edit changes a path in a tracked Mix manifest.
 sed 's/app: :native_project,/app: :native_project, elixirc_paths: ["source"],/' \
     "$project/mix.exs" > "$work/configured-project.exs" || exit
 cp "$work/configured-project.exs" "$project/mix.exs" || exit
@@ -75,16 +76,11 @@ cat > "$work/broken/lib/a_entry.ex" <<'ELIXIR' || exit
 defmodule BrokenProject do
   def main(
 ELIXIR
-# One scheduler, so that Mix compiles one file at a time and a_entry.ex,
-# the first, stops the compilation before another file starts. With two,
-# the work done before the error depends on how far the other file got:
-# the frontend's reductions varied by 17% between runs, and by 0.03% with
-# one (docs/plan_context/work-budgets.md).
-run 1 env 'ERL_FLAGS=+S 1:1' exnative check "$work/broken" --native --diagnostics json
+run 1 exnative check "$work/broken" --native --diagnostics json
 check_json 'any(.[]; .code == "EXN-SOURCE" and .severity == "error" and (.span.file | endswith("/broken/lib/a_entry.ex")) and .span.line >= 1 and (.message | contains("terminator")))'
 
 cp -r --no-preserve=mode,ownership "$fixtures/simple" "$work/missing" || exit
-# parser corpus: not compared, as only Elixir reads it: Mix loads mix.exs.
+# parser corpus: not compared, this edit changes a path in a tracked Mix manifest.
 sed 's@packages/helper@missing-helper@' "$fixtures/simple/mix.exs" > "$work/missing/mix.exs" || exit
 run 1 exnative check "$work/missing" --native --diagnostics json
 check_json 'any(.[]; .code == "EXN-SOURCE" and (.message | contains("dependencies")))'
@@ -115,6 +111,7 @@ run 0 env -i PATH=/unavailable "$work/file-helper-emission/target/x86_64-unknown
 expect_bytes "$stdout" $'could not copy from "from" to "to": no such file or directory\n'
 cp "$stdout" "$work/file-helper-emission.native.out" || exit
 pushd "$overlay" >/dev/null || exit
+run 0 mix compile
 run 0 mix run --no-start --no-compile -e 'FileHelperOverlay.main()'
 cmp -s "$stdout" "$work/file-helper-emission.native.out" || die 'native file helper output differs from BEAM'
 popd >/dev/null || exit

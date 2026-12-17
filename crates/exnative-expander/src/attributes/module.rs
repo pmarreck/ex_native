@@ -16,7 +16,7 @@ pub(super) struct Module {
     pub loader: Option<crate::state::Loader>,
     pub name: String,
     pub attributes: Rc<RefCell<Attributes>>,
-    pub defined: Rc<RefCell<Vec<Term>>>,
+    pub(crate) defined: crate::functions::SharedDefinitions,
     pub loaded: Rc<std::collections::BTreeMap<String, Option<crate::state::Exports>>>,
     pub queries: Option<Rc<crate::project::Queries>>,
     pub settings: Option<Rc<crate::settings::Settings>>,
@@ -118,11 +118,12 @@ impl Module {
         let [Value::Atom(name), Value::Int(arity @ 0..=255)] = key else {
             return unsupported("Module.defines? with an invalid signature");
         };
-        let signature = Term::tuple(vec![Term::atom(name), Term::int(*arity)]);
-        Ok(Value::boolean(self.defined.borrow().iter().any(|entry| {
-            matches!(entry, Term::Tuple(parts) if matches!(parts.as_slice(),
-                [id, Term::Atom(tag), _, _] if *id == signature && kind.is_none_or(|k| tag == k)))
-        })))
+        let table = self.defined.borrow();
+        Ok(Value::boolean(
+            table
+                .get(&(name.to_string(), *arity as usize))
+                .is_some_and(|def| !def.clauses.is_empty() && kind.is_none_or(|k| def.kind == k)),
+        ))
     }
 }
 

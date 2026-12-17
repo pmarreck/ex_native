@@ -195,7 +195,11 @@ pub(crate) fn is_local_macro(name: &str, arity: usize, e: &Env) -> bool {
         .is_some_and(|(function, function_arity)| function != name || *function_arity != arity);
     reaches
         && matches!(
-            kind_of(&e.defined.borrow(), name, arity),
+            e.defined
+                .borrow()
+                .get(&(name.to_owned(), arity))
+                .filter(|def| !def.clauses.is_empty())
+                .map(|def| def.kind.as_str()),
             Some("defmacro" | "defmacrop")
         )
 }
@@ -218,7 +222,7 @@ pub(crate) fn local_quoted(call_meta: &Term, name: &str, args: &[Term], e: &Env)
     let Some(module) = e.module.clone() else {
         return unsupported("a local macro outside a module");
     };
-    let entries = e.defined.borrow().clone();
+    let entries = crate::definitions::entries(&e.defined.borrow());
     if kind_of(&entries, name, args.len()) == Some("defmacrop") {
         e.used_private
             .borrow_mut()

@@ -15,7 +15,10 @@ for api in Keyword.get Map.get Map.fetch!; do
       bounded) key='if System.get_env("EXN_SELECT") == "one", do: :handler, else: :alternate' ;;
       unrestricted) key='String.to_atom(System.get_env("EXN_SELECT", "handler"))' ;;
     esac
+    # parser corpus: captured projected-options
     printf 'import Config\nconfig :my_app, :options, %s\n' "$options" >projected/config/config.exs
+    capture_parser_source projected-options projected/config/config.exs
+    # parser corpus: captured projected-main
     cat >projected/lib/main.ex <<EX
 defmodule MyApp.Other do
   def run, do: "configured"
@@ -32,6 +35,7 @@ defmodule MyApp do
   defp lookup(options, key), do: $api(options, key)
 end
 EX
+    capture_parser_source projected-main projected/lib/main.ex
     if EXN_SELECT=one exn check projected --native --diagnostics json >stdout 2>stderr; then
       echo "$api accepted a missing module through a $selector key" >&2
       exit 1
@@ -67,6 +71,7 @@ import Config
 config :my_app, :handler, MyApp.Handler
 config :my_app, :label, MyApp.Handler
 EX
+  # parser corpus: captured exports
   cat >exports/lib/main.ex <<EX
 defmodule MyApp.Other do
   def run, do: "other"
@@ -79,6 +84,7 @@ defmodule MyApp do
   defp exports(candidate), do: {$query(candidate, :run, 0), $query(candidate, :absent, 0)}
 end
 EX
+  capture_parser_source exports exports/lib/main.ex
   if exn check exports --native --diagnostics json >stdout 2>stderr; then
     echo "$query ignored a missing configured module" >&2
     exit 1
@@ -158,11 +164,13 @@ for missing in default override; do
   tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
   diff -u expected-config-error actual
 done
+# parser corpus: captured optional
 cat >>optional/lib/main.ex <<'EX'
 defmodule MyApp.Handler do
   def run, do: "handler"
 end
 EX
+capture_parser_source optional optional/lib/main.ex
 exn explain-reachability optional --native | jq -e '
   .source_aliases | map(select(.config_receiver)) |
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
@@ -207,11 +215,13 @@ if EXN_SELECT=one exn check inherited --native --diagnostics json >stdout 2>stde
 fi
 tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
 sed 's/config :my_app, :handler/config :my_app, :options, key path [:handler]/' expected-config-error | diff -u - actual
+# parser corpus: captured inherited
 cat >>inherited/lib/main.ex <<'EX'
 defmodule MyApp.Handler do
   def run, do: "default"
 end
 EX
+capture_parser_source inherited inherited/lib/main.ex
 exn explain-reachability inherited --native | jq -e '
   .source_aliases | map(select(.config_receiver)) |
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
@@ -456,7 +466,9 @@ diff -u expected-config-error actual
 # Their missing modules are labels, even though both keys are read.
 mkdir -p read-keys/helper/lib
 sed -i 's/version: "0.1.0"/version: "0.1.0", deps: [{:helper, path: "helper"}]/' read-keys/mix.exs
+# parser corpus: captured helper
 sed -e 's/MyApp.MixProject/Helper.MixProject/' -e 's/:my_app/:helper/' configured-handler/mix.exs >read-keys/helper/mix.exs
+capture_parser_source helper read-keys/helper/mix.exs
 cat >read-keys/helper/lib/helper.ex <<'EX'
 defmodule Helper do
   def run, do: "helper"

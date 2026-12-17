@@ -18,6 +18,26 @@ pub enum EnvOp {
 }
 
 impl EnvOp {
+    #[cfg(feature = "independent")]
+    pub(crate) fn uses_options(self) -> bool {
+        match self {
+            Self::Put { options, .. }
+            | Self::Batch { options, .. }
+            | Self::Delete { options, .. } => options,
+            Self::Get
+            | Self::GetDefault
+            | Self::GetAll
+            | Self::ErlangGet
+            | Self::ErlangGetDefault
+            | Self::ErlangGetAll
+            | Self::Fetch
+            | Self::FetchBang
+            | Self::Load { .. }
+            | Self::Unload { .. }
+            | Self::Suspend
+            | Self::Resume => false,
+        }
+    }
     pub fn resolve(name: &str, arity: usize) -> Option<Self> {
         Some(match (name, arity) {
             ("get_env", 2) => Self::Get,

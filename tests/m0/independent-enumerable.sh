@@ -71,17 +71,14 @@ jq -e '.capabilities | has("for-range") and has("enum-reduce") and (has("source-
 
 # No other grouped operation in either module can request a helper on
 # behalf of zip/1. A separate file per case also checks helper discovery.
-cat >zip-Enum.ex <<'EX'
-defmodule ZipOnly do
-  def main, do: IO.inspect(Enum.to_list(Enum.zip([[1, 2], [:a, :b]])))
-end
-EX
-cat >zip-Stream.ex <<'EX'
-defmodule ZipOnly do
-  def main, do: IO.inspect(Enum.to_list(Stream.zip([[1, 2], [:a, :b]])))
-end
-EX
 for module in Enum Stream; do
+  # parser corpus: captured zip
+  cat >"zip-$module.ex" <<EX
+defmodule ZipOnly do
+  def main, do: IO.inspect(Enum.to_list($module.zip([[1, 2], [:a, :b]])))
+end
+EX
+  capture_parser_source zip "zip-$module.ex"
   exn emit-rust "zip-$module.ex" --native --out-dir "zip-$module"
   cargo build --manifest-path "zip-$module/Cargo.toml" --offline --frozen
   env -i PATH=/unavailable "zip-$module/target/debug/exnative-application" >"zip-$module.out"

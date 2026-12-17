@@ -46,7 +46,7 @@ impl Analyzer<'_> {
         let nil = TypedExpr {
             id: format!("{}.no_string_chars", value.id),
             span: value.span.clone(),
-            ty: Type::ATOM,
+            ty: self.shapes.atom("nil"),
             kind: ExprKind::Atom("nil".into()),
         };
         Ok((Type::ATOM, ExprKind::Block(vec![value, nil])))

@@ -83,7 +83,7 @@ impl Analyzer<'_> {
                     let kind = TypedExpr {
                         id: format!("{}.start_type", arg.id),
                         span: arg.span.clone(),
-                        ty: Type::ATOM,
+                        ty: self.shapes.atom("normal"),
                         kind: ExprKind::Atom("normal".into()),
                     };
                     let tree = self.plan_child(

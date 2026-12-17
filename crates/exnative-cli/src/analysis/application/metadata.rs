@@ -36,7 +36,11 @@ impl Analyzer<'_> {
         };
         let mut branches = Vec::with_capacity(candidates.len() + 1);
         for candidate in candidates {
-            let atom = expression(&candidate, Type::ATOM, ExprKind::Atom(candidate.clone()));
+            let atom = expression(
+                &candidate,
+                self.shapes.atom(&candidate),
+                ExprKind::Atom(candidate.clone()),
+            );
             let key = arguments.iter().map(|argument| {
                 let ExprKind::Atom(name) = &argument.kind else {
                     unreachable!("dynamic metadata only accepts a literal key");
@@ -44,13 +48,13 @@ impl Analyzer<'_> {
                 TypedExpr {
                     id: argument.id.clone(),
                     span: argument.span.clone(),
-                    ty: Type::ATOM,
+                    ty: self.shapes.atom(name),
                     kind: ExprKind::Atom(name.clone()),
                 }
             });
             let bound = std::iter::once(expression(
                 &candidate,
-                Type::ATOM,
+                atom.ty,
                 ExprKind::Atom(candidate.clone()),
             ))
             .chain(key)
@@ -85,7 +89,11 @@ impl Analyzer<'_> {
             checks: Vec::new(),
             bindings: Vec::new(),
             guards: Vec::new(),
-            body: expression("absent", Type::ATOM, ExprKind::Atom(absent.into())),
+            body: expression(
+                "absent",
+                self.shapes.atom(absent),
+                ExprKind::Atom(absent.into()),
+            ),
         });
         Ok(self.case_expression(vec![subject], branches, true, MatchFailure::Unreachable))
     }

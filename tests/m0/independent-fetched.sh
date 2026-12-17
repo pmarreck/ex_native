@@ -19,6 +19,7 @@ import Config
 config :my_app, :handler, MyApp.Handler
 config :my_app, :label, MyApp.Handler
 EX
+  # parser corpus: captured fetched
   cat >fetched/lib/main.ex <<EX
 defmodule MyApp.Other do
   def run, do: "other"
@@ -33,6 +34,7 @@ defmodule MyApp do
   def configured(key), do: Keyword.get(Application.get_all_env(:my_app), key)
 end
 EX
+  capture_parser_source fetched fetched/lib/main.ex
   if exn check fetched --native --diagnostics json >stdout 2>stderr; then
     echo "accepted a missing module via $projection" >&2
     exit 1

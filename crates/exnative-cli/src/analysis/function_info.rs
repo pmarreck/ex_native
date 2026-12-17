@@ -57,7 +57,7 @@ impl Analyzer<'_> {
             kind: ExprKind::FunctionArity(Box::new(function), arities),
         };
         Ok((
-            self.shapes.tuple(vec![Type::ATOM, Type::Integer]),
+            self.shapes.tuple(vec![field.ty, Type::Integer]),
             ExprKind::Tuple(vec![field, count]),
         ))
     }
@@ -91,15 +91,18 @@ impl Analyzer<'_> {
                         .collect();
                     (ty, ExprKind::Tuple(items))
                 }
-                None => self.lower_adapter(
-                    Adapter::ErlangError,
-                    vec![expression(
-                        "badarg",
-                        Type::ATOM,
-                        ExprKind::Atom("badarg".into()),
-                    )],
-                    span,
-                )?,
+                None => {
+                    let badarg = self.shapes.atom("badarg");
+                    self.lower_adapter(
+                        Adapter::ErlangError,
+                        vec![expression(
+                            "badarg",
+                            badarg,
+                            ExprKind::Atom("badarg".into()),
+                        )],
+                        span,
+                    )?
+                }
             };
             let checks = if alternatives.len() == 1 {
                 Vec::new()
@@ -128,7 +131,7 @@ impl Analyzer<'_> {
     }
 
     fn callable_info(
-        &self,
+        &mut self,
         ty: Type,
         info: CallableInfo,
         span: &Span,
@@ -173,6 +176,18 @@ impl Analyzer<'_> {
                 atom(if remote { "external" } else { "local" }),
             ],
         };
-        Ok(Some(fields))
+        Ok(Some(
+            fields
+                .into_iter()
+                .map(|(ty, kind)| {
+                    let ty = if let ExprKind::Atom(name) = &kind {
+                        self.shapes.atom(name)
+                    } else {
+                        ty
+                    };
+                    (ty, kind)
+                })
+                .collect(),
+        ))
     }
 }

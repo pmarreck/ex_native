@@ -106,10 +106,10 @@ impl Analyzer<'_> {
                 ));
             }
         }
-        let atom = |label: &str| TypedExpr {
+        let mut atom = |label: &str| TypedExpr {
             id: format!("{}.stream.{label}", source.id),
             span: source.span.clone(),
-            ty: Type::ATOM,
+            ty: self.shapes.atom(label),
             kind: ExprKind::Atom(label.into()),
         };
         let done = atom("nil");

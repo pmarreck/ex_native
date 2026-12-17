@@ -74,6 +74,32 @@ fn remote(head: &Term) -> Option<(&Term, &str)> {
     Some((receiver, atom(method)?))
 }
 
+// Registry dispatch and scanner requests end in a module, function and
+// arguments. A get_until request can also specify its encoding.
+fn callback_tuple<'a>(
+    target: &str,
+    function: &str,
+    args: &'a [Term],
+) -> Option<(&'a Term, &'a [Term])> {
+    let (request, scanner) = match (target, function, args) {
+        ("Elixir.Registry", "dispatch", [_, _, callback] | [_, _, callback, _]) => {
+            (callback, false)
+        }
+        ("io", "request", [request] | [_, request]) => (request, true),
+        _ => return None,
+    };
+    let (op, meta, fields) = triple(request)?;
+    if atom(op) != Some("{}") {
+        return None;
+    }
+    let fields = list(fields)?;
+    match (scanner, fields.len()) {
+        (true, 5 | 6) if atom(&fields[0]) == Some("get_until") => Some((meta, fields)),
+        (false, 3) => Some((meta, fields)),
+        _ => None,
+    }
+}
+
 fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
     if let Some(version) = variable(pattern) {
         bind(version);
@@ -89,9 +115,6 @@ fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
 #[derive(Default)]
 pub(super) struct Flow {
     receivers: BTreeSet<Parameter>,
-    // Callback modules can be Erlang atoms without alias syntax. Keep
-    // linking separate from occurrence-level Elixir source reporting.
-    callbacks: BTreeSet<Parameter>,
     reads: BTreeSet<Parameter>,
     providers: BTreeMap<Parameter, BTreeSet<(usize, super::helpers::Helper)>>,
     // The backend also specializes function names and map keys.
@@ -144,16 +167,19 @@ impl Flow {
             };
             let mut params = BTreeMap::new();
             for (index, pattern) in patterns.iter().enumerate() {
+                // A scanner's final chunk can select a different clause even
+                // when its accumulator has no list representation.
+                let parameter = Parameter {
+                    module: module.into(),
+                    name: name.into(),
+                    arity: patterns.len(),
+                    index,
+                };
+                if atom(pattern) == Some("eof") {
+                    self.specialized.insert(parameter.clone());
+                }
                 roots(pattern, &mut |version| {
-                    params.insert(
-                        version,
-                        Parameter {
-                            module: module.into(),
-                            name: name.into(),
-                            arity: patterns.len(),
-                            index,
-                        },
-                    );
+                    params.insert(version, parameter.clone());
                 });
             }
             let param = |term: &Term| variable(term).and_then(|v| params.get(&v)).cloned();
@@ -175,30 +201,23 @@ impl Flow {
                 } else {
                     return;
                 };
-                // Only the first two elements of a Registry dispatcher select
-                // the callback. Additional arguments may contain equal atoms.
-                if target == "Elixir.Registry"
-                    && function == "dispatch"
-                    && matches!(args.len(), 3 | 4)
-                    && let Some((op, tuple_meta, fields)) = triple(&args[2])
-                    && atom(op) == Some("{}")
-                    && let Some([module, name, _]) = list(fields)
-                {
-                    if let Some(receiver) = param(module) {
+                if let Some((tuple_meta, fields)) = callback_tuple(target, function, args) {
+                    let index = fields.len() - 3;
+                    if let Some(receiver) = param(&fields[index]) {
                         self.receivers.insert(receiver);
-                    } else if let Some(value) = atom(module)
+                    } else if let Some(value) = atom(&fields[index])
                         && !is_true(meta, "generated")
                         && let Some(site) = position(tuple_meta)
                         && let Some(&alias) = self.source.get(&Argument {
                             site,
                             name: "{}".into(),
-                            arity: 3,
-                            index: 0,
+                            arity: fields.len(),
+                            index,
                         })
                     {
                         self.dispatch_sites.push((self.file, alias, value.into()));
                     }
-                    if let Some(selector) = param(name) {
+                    if let Some(selector) = param(&fields[index + 1]) {
                         self.specialized.insert(selector);
                     }
                 }
@@ -243,7 +262,7 @@ impl Flow {
                             self.reads.insert(callee.clone());
                         }
                         ("logger", "add_handler", 1) if args.len() == 3 => {
-                            self.callbacks.insert(callee.clone());
+                            self.receivers.insert(callee.clone());
                         }
                         ("timer", "apply_after" | "apply_interval" | "apply_repeatedly", 1)
                             if args.len() == 4 =>
@@ -321,14 +340,15 @@ impl Flow {
             }
             reached
         };
-        let mut receivers = propagate(self.receivers);
-        for callback in propagate(self.callbacks) {
-            if let Some(providers) = self.providers.get(&callback) {
+        let receivers = propagate(self.receivers);
+        // Module receivers may be bare Erlang atoms. Link the provider
+        // even when the source contains no Elixir alias to report.
+        for receiver in &receivers {
+            if let Some(providers) = self.providers.get(receiver) {
                 for &(file, provider) in providers {
                     refs[file].helpers.insert(provider);
                 }
             }
-            receivers.insert(callback);
         }
         let specialized = propagate(self.specialized);
         let reads = propagate(self.reads);
@@ -365,131 +385,5 @@ impl Flow {
     }
 }
 
-#[test]
-fn constant_map_keys_do_not_create_receiver_roles() {
-    let compiled = super::lower(
-        "roles.ex",
-        r#"defmodule Roles do
-          def main, do: pass(Example, Example, Example)
-          def pass(key, target, data), do: forward(target, key, data)
-          defp forward(target, key, data) do
-            {Kernel.struct!(target, []), :maps.remove(key, %{}), data}
-          end
-        end"#,
-        Some(Default::default()),
-    )
-    .unwrap();
-    let pass = compiled
-        .functions
-        .iter()
-        .find(|f| f.name == "pass")
-        .unwrap();
-    assert_eq!(pass.module_params, [0, 1]);
-    assert_eq!(
-        compiled.references[0].receivers,
-        BTreeSet::from([(2, 39, "Elixir.Example".into())])
-    );
-}
-
-#[test]
-fn spawn_specializes_the_function_but_only_the_receiver_is_a_module() {
-    let text = r#"defmodule Roles do
-          def main, do: pass(Example, Example, Example)
-          def pass(owner, operation, data), do: spawn_monitor(owner, operation, [data])
-        end"#;
-    let compiled = super::lower("roles.ex", text, Some(Default::default())).unwrap();
-    let pass = compiled
-        .functions
-        .iter()
-        .find(|f| f.name == "pass")
-        .unwrap();
-    assert_eq!(pass.module_params, [0, 1]);
-    assert_eq!(
-        compiled.references[0].receivers,
-        BTreeSet::from([(2, 30, "Elixir.Example".into())])
-    );
-}
-
-#[test]
-fn timer_module_roles_survive_forwarding_without_changing_atoms() {
-    for api in ["apply_after", "apply_interval", "apply_repeatedly"] {
-        let text = format!(
-            r#"defmodule Roles do
-          def main, do: pass(Example, Example, Example)
-          def pass(owner, operation, data), do: :timer.{api}(1, owner, operation, [data])
-        end"#
-        );
-        let compiled = super::lower("roles.ex", &text, Some(Default::default())).unwrap();
-        let pass = compiled
-            .functions
-            .iter()
-            .find(|f| f.name == "pass")
-            .unwrap();
-        assert_eq!(pass.module_params, [0, 1], "{api}");
-        assert_eq!(
-            compiled.references[0].receivers,
-            BTreeSet::from([(2, 30, "Elixir.Example".into())]),
-            "{api}"
-        );
-    }
-}
-
-#[test]
-fn export_query_separates_module_function_and_data() {
-    for api in ["function_exported?", ":erlang.function_exported"] {
-        let text = format!(
-            r#"defmodule Roles do
-          def main, do: pass(Example, Example, Example)
-          def pass(owner, operation, data), do: {{query(operation, owner), data}}
-          defp query(operation, owner), do: {api}(owner, operation, 0)
-        end"#
-        );
-        let compiled = super::lower("roles.ex", &text, Some(Default::default())).unwrap();
-        for name in ["pass", "query"] {
-            let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
-            assert_eq!(f.module_params, [0, 1], "{api} via {name}");
-        }
-        assert_eq!(
-            compiled.references[0].receivers,
-            BTreeSet::from([(2, 30, "Elixir.Example".into())]),
-            "{api}"
-        );
-    }
-}
-
-#[test]
-fn logger_handler_module_is_independent_of_id_and_options() {
-    for (args, linked) in [
-        ("Example, Example, Example", false),
-        (":logger_std_h, Example, :logger_std_h", false),
-        ("Example, :logger_std_h, Example", true),
-    ] {
-        let text = format!(
-            r#"defmodule Roles do
-          def main, do: pass({args})
-          def pass(id, owner, data), do: forward(owner, id, data)
-          defp forward(owner, id, data), do: :logger.add_handler(id, owner, data)
-        end"#
-        );
-        let compiled = super::lower("roles.ex", &text, Some(Default::default())).unwrap();
-        for (name, index) in [("pass", 1), ("forward", 0)] {
-            let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
-            assert_eq!(f.module_params, [index], "{args}");
-        }
-        let refs = &compiled.references[0];
-        assert_eq!(
-            refs.helpers
-                .contains(&super::helpers::Helper::LoggerStandard),
-            linked,
-            "{args}"
-        );
-        let aliases = match args {
-            "Example, Example, Example" => BTreeSet::from([(2, 39, "Elixir.Example".into())]),
-            ":logger_std_h, Example, :logger_std_h" => {
-                BTreeSet::from([(2, 45, "Elixir.Example".into())])
-            }
-            _ => BTreeSet::new(),
-        };
-        assert_eq!(refs.receivers, aliases, "{args}");
-    }
-}
+#[cfg(test)]
+mod tests;

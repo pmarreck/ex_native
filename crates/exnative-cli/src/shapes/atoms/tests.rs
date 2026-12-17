@@ -200,3 +200,38 @@ fn shared_parameters_cannot_inherit_the_first_calls_atom_facts() {
         }
     }
 }
+
+#[test]
+fn prefix_facts_survive_storage_sharing_and_join_conservatively() {
+    let mut shapes = Shapes::default();
+    let a = shapes.atom("first");
+    let b = shapes.atom("last");
+    let both = shapes.union([a, b]);
+    let list = shapes.list(Some(both));
+    let prefix = shapes.list_layout(
+        both,
+        crate::shapes::ListFacts {
+            head: vec![a, b],
+            rest: None,
+        },
+    );
+    let shorter = shapes.list_layout(
+        both,
+        crate::shapes::ListFacts {
+            head: vec![b],
+            rest: Some(both),
+        },
+    );
+    assert_ne!(prefix.canonical_key(), list.canonical_key());
+    assert!(shapes.same_repr(prefix, list));
+    for other in [list, shorter] {
+        for input in [[prefix, other], [other, prefix]] {
+            assert_eq!(shapes.union(input).canonical_key(), list.canonical_key());
+        }
+    }
+    let any = shapes.list(Some(Type::ATOM));
+    assert_eq!(
+        shapes.parameter(prefix).canonical_key(),
+        any.canonical_key()
+    );
+}

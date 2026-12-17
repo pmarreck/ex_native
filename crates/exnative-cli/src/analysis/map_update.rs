@@ -51,7 +51,7 @@ impl Analyzer<'_> {
             project(args[2].ty, Input::Callback),
             vec![project(value, Input::Previous)],
         )?;
-        if updated.canonical_key() != value.canonical_key() {
+        if !self.shapes.same_repr(updated, value) {
             return self.invoke_values(&id, span, fallback, args);
         }
         let update = TypedExpr {
@@ -70,7 +70,7 @@ impl Analyzer<'_> {
                 project(args[2].ty, Input::Callback),
             ],
         )?;
-        if !matches!(self.shapes.get(result), Some(Shape::Map(Some((Type::Atom(_), result_value)), _)) if result_value.canonical_key() == value.canonical_key())
+        if !matches!(self.shapes.get(result), Some(Shape::Map(Some((Type::Atom(_), result_value)), _)) if self.shapes.same_repr(*result_value, value))
         {
             return self.invoke_values(&id, span, fallback, args);
         }
@@ -144,7 +144,7 @@ impl Analyzer<'_> {
             project(callback.ty, Input::Callback),
             vec![project(leaf, Input::Previous)],
         )?;
-        if updated.canonical_key() != leaf.canonical_key() {
+        if !self.shapes.same_repr(updated, leaf) {
             return self.invoke_values(&id, span, fallback, vec![map, callback]);
         }
         let update = TypedExpr {
@@ -162,8 +162,8 @@ impl Analyzer<'_> {
                 project(callback.ty, Input::Callback),
             ],
         )?;
-        if lookup(self, result).map(Type::canonical_key)
-            != lookup(self, map.ty).map(Type::canonical_key)
+        if lookup(self, result).map(|ty| self.shapes.repr(ty))
+            != lookup(self, map.ty).map(|ty| self.shapes.repr(ty))
         {
             return self.invoke_values(&id, span, fallback, vec![map, callback]);
         }

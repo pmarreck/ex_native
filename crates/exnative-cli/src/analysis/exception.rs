@@ -304,11 +304,12 @@ impl Analyzer<'_> {
         &mut self,
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let protocol = self.shapes.atom("Elixir.String.Chars");
         let ty = self.exception_fields_shape(
             "Protocol.UndefinedError",
             [
                 ("description", Type::Binary),
-                ("protocol", Type::ATOM),
+                ("protocol", protocol),
                 ("value", value.ty),
             ],
         );
@@ -322,7 +323,11 @@ impl Analyzer<'_> {
         let fields = vec![
             (
                 0,
-                field("exception", Type::ATOM, ExprKind::Atom("true".into())),
+                field(
+                    "exception",
+                    self.shapes.atom("true"),
+                    ExprKind::Atom("true".into()),
+                ),
             ),
             (
                 1,
@@ -332,7 +337,7 @@ impl Analyzer<'_> {
                 2,
                 field(
                     "protocol",
-                    Type::ATOM,
+                    protocol,
                     ExprKind::Atom("Elixir.String.Chars".into()),
                 ),
             ),

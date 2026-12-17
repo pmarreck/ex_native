@@ -4,8 +4,8 @@ mod resources;
 pub(super) mod runtime;
 
 use super::{
-    Compilation, Diagnostic, Expansion, Lowering, References, Span, Term, expression, parse,
-    receivers, references, stopped, translate,
+    Compilation, Diagnostic, Expansion, Failure, Lowering, References, Span, Term, expression,
+    parse, receivers, references, stopped, translate,
 };
 use crate::wire::{ApplicationEnv, ApplicationSpec, ApplicationStart};
 use exnative_expander::{
@@ -72,18 +72,25 @@ struct Graph {
 }
 
 impl Graph {
-    fn load(&mut self, path: &Path, expected: Option<&str>) -> Result<String, String> {
-        let root = path
-            .canonicalize()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+    fn load(&mut self, path: &Path, expected: Option<&str>) -> Result<String, Failure> {
+        let root = path.canonicalize().map_err(|e| match expected {
+            Some(name) => Failure(Diagnostic::error(
+                "EXN-SOURCE",
+                format!(
+                    "cannot load project dependencies: {name} at {}: {e}",
+                    path.display()
+                ),
+            )),
+            None => Failure::from(format!("{}: {e}", path.display())),
+        })?;
         if self.active.contains(&root) {
-            return Err(format!("cyclic dependency at {}", root.display()));
+            return Err(format!("cyclic dependency at {}", root.display()).into());
         }
         if let Some(name) = expected
             && let Some(previous) = self.paths.get(name)
         {
             if previous != &root {
-                return Err(format!("conflicting paths for {name}"));
+                return Err(format!("conflicting paths for {name}").into());
             }
             return Ok(name.to_owned());
         }
@@ -92,14 +99,14 @@ impl Graph {
         if let Some(name) = expected
             && name != app
         {
-            return Err(format!("expected dependency {name}, found {app}"));
+            return Err(format!("expected dependency {name}, found {app}").into());
         }
         self.active.insert(root.clone());
         self.paths.insert(app.clone(), root.clone());
         let mut dependencies = vec![];
         for (name, dep) in manifest.deps {
             if dependencies.contains(&name) {
-                return Err(format!("duplicate dependency {name}"));
+                return Err(format!("duplicate dependency {name}").into());
             }
             dependencies.push(self.load(&root.join(dep), Some(&name))?);
         }
@@ -127,7 +134,7 @@ impl Graph {
             // list replaces src, including when the list is empty.
             let src = root.join(path);
             if src.is_symlink() {
-                return Err(format!("unsupported source link {}", src.display()));
+                return Err(format!("unsupported source link {}", src.display()).into());
             }
             if !src.try_exists().map_err(|e| e.to_string())? {
                 continue;
@@ -141,7 +148,7 @@ impl Graph {
             files(&src, "erl", &mut sources)?;
         }
         if sources.is_empty() && expected.is_none() {
-            return Err(format!("no project sources for {app}"));
+            return Err(format!("no project sources for {app}").into());
         }
         for path in sources {
             let file = utf8(&path)?.to_owned();
@@ -150,7 +157,7 @@ impl Graph {
             let forms = if path.extension().is_some_and(|e| e == "erl") {
                 erlang_module(&path, &file, &text)?
             } else {
-                let (forms, warnings) = parse(&file, &text)?;
+                let (forms, warnings) = super::parse_source(&file, &text)?;
                 if expected.is_none() {
                     crate::explicit_else::check_source(&file, &forms)?;
                 }
@@ -303,7 +310,7 @@ pub(super) fn compile(
     path: &Path,
     lib: &exnative_expander::library::Library,
     mut exports: super::exports::Exports,
-) -> Result<Compilation, String> {
+) -> Result<Compilation, Failure> {
     let source_path = utf8(path)?;
     let mut graph = Graph::default();
     let root = graph.load(path, None)?;
@@ -360,7 +367,7 @@ pub(super) fn compile(
             for module in definitions {
                 exports.record(module);
                 if !modules.insert(module.name.clone()) {
-                    return Err(format!("duplicate project module {}", module.name));
+                    return Err(format!("duplicate project module {}", module.name).into());
                 }
                 spec.modules.push(module.name.clone());
                 if let Ok(payload) = &module.payload
@@ -409,7 +416,7 @@ pub(super) fn compile(
 /// Runtime defaults for an independent program. The VM frontend initializes
 /// the :elixir keys in Stdlib.bootstrap_application_env/0. Persisted project
 /// configuration always wins, and the runtime script runs afterwards.
-pub(super) fn bootstrap(out: &mut Compilation, file: &str) -> Result<(), String> {
+pub(super) fn bootstrap(out: &mut Compilation, file: &str, metadata: bool) -> Result<(), String> {
     const DEFAULTS: &str = r#"
       import Config
       config :elixir,
@@ -445,6 +452,9 @@ pub(super) fn bootstrap(out: &mut Compilation, file: &str) -> Result<(), String>
         end_column: None,
     };
     let project = &mut out.project;
+    if metadata {
+        resources::core(project, &span)?;
+    }
     for (app, key, term) in settings {
         if !project.applications.contains(&app) {
             project.applications.push(app.clone());
