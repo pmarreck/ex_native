@@ -83,13 +83,8 @@ impl Operation {
                     (None, first)
                 };
                 let argument = args.next().expect("initializer argument");
-                let name = match self.api {
-                    Api::Elixir => analyzer.gen_server_name(args.next())?,
-                    Api::Erlang => {
-                        analyzer.otp_registration(registration, args.next().expect("options"))?
-                    }
-                };
-                analyzer.gen_server_start(module, argument, name, self.api, linked, span)
+                let options = analyzer.start_options(self.api, registration, args.next())?;
+                analyzer.gen_server_start(module, argument, options, self.api, linked, span)
             }
             Action::Reply => analyzer.server_reply(first, args.next().expect("reply"), self.label),
             Action::Stop => analyzer.server_stop(self.api, first, args.next(), args.next(), span),
@@ -116,15 +111,7 @@ impl Analyzer<'_> {
     fn otp_registration(
         &self,
         registration: Option<TypedExpr>,
-        options: TypedExpr,
     ) -> Result<Option<TypedExpr>, Diagnostic> {
-        if !matches!(&options.kind, ExprKind::List { items, tail: None } if items.is_empty()) {
-            return Err(self.reject(
-                "EXN-GENSERVER",
-                "gen_server startup requires an empty OTP options list",
-                &options.span,
-            ));
-        }
         let Some(registration) = registration else {
             return Ok(None);
         };
@@ -143,5 +130,81 @@ impl Analyzer<'_> {
             return Err(invalid());
         }
         Ok(Some(name))
+    }
+}
+
+#[derive(Default)]
+pub struct StartOptions {
+    pub name: Option<TypedExpr>,
+    pub timeout: Option<TypedExpr>,
+    pub timeout_first: bool,
+}
+
+impl Analyzer<'_> {
+    fn start_options(
+        &self,
+        api: Api,
+        registration: Option<TypedExpr>,
+        options: Option<TypedExpr>,
+    ) -> Result<StartOptions, Diagnostic> {
+        let mut parsed = StartOptions {
+            name: self.otp_registration(registration)?,
+            ..StartOptions::default()
+        };
+        let Some(options) = options else {
+            return Ok(parsed);
+        };
+        let unsupported = || {
+            self.reject(
+                "EXN-GENSERVER",
+                match api {
+                    Api::Elixir => {
+                        "GenServer startup accepts an optional local atom name and timeout"
+                    }
+                    Api::Erlang => "gen_server startup accepts an optional timeout",
+                },
+                &options.span,
+            )
+        };
+        let ExprKind::List { items, tail: None } = options.kind else {
+            return Err(unsupported());
+        };
+        for option in items {
+            let ExprKind::Tuple(fields) = option.kind else {
+                return Err(unsupported());
+            };
+            let [key, value]: [_; 2] = fields.try_into().map_err(|_| unsupported())?;
+            let ExprKind::Atom(key) = key.kind else {
+                return Err(unsupported());
+            };
+            match key.as_str() {
+                "name" if api == Api::Elixir && parsed.name.is_none() && value.ty.is_atom() => {
+                    parsed.name = Some(value);
+                }
+                "timeout" if parsed.timeout.is_none() => {
+                    self.server_timeout(&value)?;
+                    parsed.timeout_first = parsed.name.is_none();
+                    parsed.timeout = Some(value);
+                }
+                _ => return Err(unsupported()),
+            }
+        }
+        Ok(parsed)
+    }
+
+    pub(super) fn server_timeout(&self, timeout: &TypedExpr) -> Result<(), Diagnostic> {
+        if self
+            .shapes
+            .alternatives(&timeout.ty)
+            .iter()
+            .any(|kind| !matches!(kind, Type::Integer | Type::Atom(_)))
+        {
+            return Err(self.reject(
+                "EXN-GENSERVER",
+                "expected a timeout in milliseconds or :infinity",
+                &timeout.span,
+            ));
+        }
+        Ok(())
     }
 }

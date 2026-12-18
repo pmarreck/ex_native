@@ -232,7 +232,7 @@ if [[ $2 == rust ]]; then
 defmodule Unsupported do
   def init(n), do: {:ok, n}
   def global, do: :gen_server.start({:global, :outside}, __MODULE__, 7, [])
-  def options, do: :gen_server.start(__MODULE__, 7, [timeout: 10])
+  def options, do: :gen_server.start(__MODULE__, 7, [debug: [:trace]])
   def arity, do: :gen_server.stop(:missing, :normal)
 end
 EX
@@ -243,7 +243,7 @@ EX
     fi
     case $entry in
       global) grep -F 'expected a local gen_server registration' stderr ;;
-      options) grep -F 'gen_server startup requires an empty OTP options list' stderr ;;
+      options) grep -F 'gen_server startup accepts an optional timeout' stderr ;;
       arity) grep -F 'gen_server.stop/2' stderr ;;
     esac
   done

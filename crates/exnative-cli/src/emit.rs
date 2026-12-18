@@ -4102,7 +4102,7 @@ fn expression<'a>(
         ExprKind::GenServerInput(index) => write!(rust, "_server_arg{index}.clone()").unwrap(),
         ExprKind::GenServerFailure => rust.push_str("_server_failure"),
         ExprKind::GenServerStart(plan) => {
-            gen_server::start(plan, expr.ty, indices, rust, line, mappings, representation)
+            gen_server::start(plan, expr, indices, rust, line, mappings, representation)
         }
         ExprKind::BadMap { value, arguments } => {
             rust.push_str("{ let _term = ");
@@ -10864,6 +10864,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     for (variant, tag) in [
         (arithmetic.as_str(), "badarith"),
         ("CondClause", "cond_clause"),
+        ("InvalidTimeout", "timeout_value"),
         ("SystemLimit", "system_limit"),
         (
             "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::InvalidChardata",

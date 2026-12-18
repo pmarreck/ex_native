@@ -109,3 +109,46 @@ fn missing_call_targets_do_not_publish_monitor_messages() {
     })
     .unwrap();
 }
+
+#[test]
+fn cancel_start_interrupts_a_trapping_child_outside_receive() {
+    run_actors(|caller: Actor<&'static str>| async move {
+        caller.trap_exit(true);
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (pid, completed) = caller
+            .spawn_confirmed(
+                move |child| async move {
+                    child.trap_exit(true);
+                    assert!(child.register_server("initializing").is_ok());
+                    entered.send(()).unwrap();
+                    std::future::pending::<()>().await;
+                },
+                Some(|_, _| "EXIT"),
+            )
+            .unwrap();
+        // Synchronize on the initializer itself, independent of the
+        // scheduler or how long it takes for a real timer to expire.
+        started.await.unwrap();
+        assert_eq!(caller.whereis("initializing"), Some(pid));
+        caller.monitor(pid, |_, _, reason| reason).unwrap();
+        let reason = gen_server::cancel_start(&caller, pid, completed)
+            .await
+            .unwrap();
+        assert_eq!(reason, "killed");
+        assert!(!caller.is_alive(pid));
+        assert_eq!(caller.whereis("initializing"), None);
+        assert_eq!(
+            caller
+                .receive(Deadline::Immediate, |packet| Some(*packet))
+                .await,
+            Some("killed")
+        );
+        assert_eq!(
+            caller
+                .receive(Deadline::Immediate, |packet| Some(*packet))
+                .await,
+            None
+        );
+    })
+    .unwrap();
+}

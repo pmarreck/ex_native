@@ -21,7 +21,7 @@ use crate::shapes::Shape;
 
 pub struct GenServerStartPlan {
     pub argument: TypedExpr,
-    pub name: Option<TypedExpr>,
+    pub options: api::StartOptions,
     pub otp: bool,
     pub init: TypedExpr,
     pub state: Option<Type>,
@@ -42,7 +42,7 @@ impl Analyzer<'_> {
         &mut self,
         module: TypedExpr,
         argument: TypedExpr,
-        name: Option<TypedExpr>,
+        options: api::StartOptions,
         api: Api,
         linked: bool,
         span: &Span,
@@ -182,7 +182,7 @@ impl Analyzer<'_> {
             result,
             ExprKind::GenServerStart(Box::new(GenServerStartPlan {
                 argument,
-                name,
+                options,
                 otp: api == Api::Erlang,
                 init,
                 state,
@@ -198,34 +198,6 @@ impl Analyzer<'_> {
                 failure,
             })),
         ))
-    }
-
-    fn gen_server_name(&self, options: Option<TypedExpr>) -> Result<Option<TypedExpr>, Diagnostic> {
-        let Some(options) = options else {
-            return Ok(None);
-        };
-        let unsupported = || {
-            self.reject(
-                "EXN-GENSERVER",
-                "GenServer startup accepts a keyword list with an optional local atom name",
-                &options.span,
-            )
-        };
-        let ExprKind::List { items, tail: None } = options.kind else {
-            return Err(unsupported());
-        };
-        if items.is_empty() {
-            return Ok(None);
-        }
-        let [item]: [TypedExpr; 1] = items.try_into().map_err(|_| unsupported())?;
-        let ExprKind::Tuple(fields) = item.kind else {
-            return Err(unsupported());
-        };
-        let [key, value]: [TypedExpr; 2] = fields.try_into().map_err(|_| unsupported())?;
-        if !matches!(key.kind, ExprKind::Atom(name) if name == "name") || !value.ty.is_atom() {
-            return Err(unsupported());
-        }
-        Ok(Some(value))
     }
 }
 
@@ -324,7 +296,8 @@ impl Analyzer<'_> {
                 }
                 ExprKind::GenServerStart(plan) => {
                     pending.push(&plan.argument);
-                    pending.extend(plan.name.iter());
+                    pending.extend(plan.options.name.iter());
+                    pending.extend(plan.options.timeout.iter());
                     continue;
                 }
                 _ => {}

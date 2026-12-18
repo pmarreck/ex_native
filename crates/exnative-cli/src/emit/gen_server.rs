@@ -14,20 +14,21 @@ use std::fmt::Write;
 
 pub(super) fn start<'a>(
     plan: &'a GenServerStartPlan,
-    result: Type,
+    call: &crate::analysis::TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    let result = call.ty;
     let shapes = representation.shapes;
     rust.push_str("{ use actor_runtime::gen_server; ");
     // OTP passes the registration before the callback argument. The
     // Elixir options follow it, and name: nil means no registration.
     let emit_name = |rust: &mut String, mappings: &mut Vec<Mapping<'a>>| {
         rust.push_str("let _server_name = ");
-        if let Some(name) = &plan.name {
+        if let Some(name) = &plan.options.name {
             rust.push_str("Some(");
             expression(name, indices, rust, line, mappings, representation);
             rust.push(')');
@@ -52,21 +53,52 @@ pub(super) fn start<'a>(
         representation,
     );
     rust.push_str("; ");
+    // Evaluate both options once in source order. Validation follows
+    // evaluation, as it does for an ordinary function call.
+    let emit_timeout = |rust: &mut String, mappings: &mut Vec<Mapping<'a>>| {
+        if let Some(timeout) = &plan.options.timeout {
+            rust.push_str("let _init_delay = ");
+            expression(timeout, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+        }
+    };
+    if plan.options.timeout_first {
+        emit_timeout(rust, mappings);
+    }
     if !plan.otp {
         emit_name(rust, mappings);
     }
+    if !plan.options.timeout_first {
+        emit_timeout(rust, mappings);
+    }
+    let timeout = plan.options.timeout.as_ref().map_or_else(
+        || "None".to_owned(),
+        |expr| {
+            format!(
+                "{}?",
+                super::actor_sourced_delay(
+                    &format!(
+                        "({})",
+                        super::actor_delay("_init_delay", expr.ty, representation)
+                    ),
+                    call,
+                    representation
+                )
+            )
+        },
+    );
     let linked = plan.exit_message.map_or_else(
         || "None".to_owned(),
         |message| format!("Some({})", exit_message(message, representation)),
     );
-    write!(rust, "let _server_parent = _actor.pid(); match gen_server::start(_actor, _server_name, {linked}, move |_actor| Box::pin(async move {{ match ").unwrap();
+    write!(rust, "let _server_parent = _actor.pid(); match if let Some(start) = gen_server::registered(_actor, _server_name) {{ start }} else {{ gen_server::start(_actor, _server_name, {linked}, {timeout}, move |_actor| Box::pin(async move {{ match ").unwrap();
     emit_protected(&plan.init, indices, rust, line, mappings, representation);
     catch_return(plan.init.ty, &plan.initialization, rust, representation);
     let initialized = init_result(plan, representation);
     let error = actor_exit_reason("error", representation);
     write!(rust, " {{ Ok(initialized) => {initialized}, Err(error) => gen_server::Init::Reject({error}) }} }}), ").unwrap();
     service::run(plan, indices, rust, line, mappings, representation);
-    rust.push_str(").await? { ");
+    rust.push_str(").await? } { ");
 
     let started = shapes.convert("crate::ExnShared::new((\"ok\", pid))", plan.success, result);
     let ignored = shapes.convert("\"ignore\"", Type::ATOM, result);

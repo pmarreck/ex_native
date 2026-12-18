@@ -738,14 +738,21 @@ The runtime counts each restart attempt before starting the affected group. It d
 
 The actor target accepts Erlang `gen_server:start/3,4`, `start_link/3,4`,
 `call/2,3`, `cast/2`, `reply/2` with a callback's caller tuple and
-`stop/1,3`. Use a literal callback module, an empty OTP options list and,
-for named startup, `{local, Name}`. Clients can use either API with the
+`stop/1,3`. Use a literal callback module and an options list of
+`[]` or `[{timeout, Timeout}]`. A named server uses `{local, Name}`.
+Clients can use either API with the
 same local PID or registered name. Elixir `name: nil` leaves the process
 unnamed. Erlang `{local, nil}` registers the atom `nil`. Distributed
-registration and nonempty OTP startup options are outside this subset.
+registration and other OTP startup options are outside this subset.
 [Mixed clients](../tests/project/gen-server/interop.ex) · [Erlang callbacks](../tests/project/gen-server/otp_counter.erl)
 
-The actor target supports literal callback modules with `GenServer.start/2,3` and `start_link/2,3`. Startup waits for `init/1` and supports an optional local atom name. An existing registration wins before the competing initializer runs. The supervisor can start a GenServer through a literal child specification. [Startup differential fixture](../tests/project/gen-server/startup.ex)
+The actor target supports literal callback modules with `GenServer.start/2,3` and `start_link/2,3`. Startup waits for `init/1` and supports an optional local atom name and `timeout:` option. An existing registration wins before the competing initializer runs. The supervisor can start a GenServer through a literal child specification. [Startup differential fixture](../tests/project/gen-server/startup.ex)
+
+Both startup APIs accept a timeout in milliseconds from 0 to 4,294,967,295
+or `:infinity`, the default. An existing registration takes precedence.
+If the initializer times out, the caller receives `{:error, :timeout}`
+after the child has exited and released its name. An invalid integer or
+atom raises `:timeout_value`. [Timeout fixture](../tests/project/gen-server/init-timeout.ex)
 
 `GenServer.call/2,3`, `cast/2`, and `reply/2` share the actor mailbox with ordinary messages. Calls select the first reply or terminal monitor result. A timeout removes the call monitor and discards a later reply. A supported explicit server exit preserves the reason and the public `GenServer.call` arguments in the caller's exit. Callbacks run serially and can change the typed state, schedule an immediate continuation, or specify an idle timeout. A message already queued wins over an idle timeout of zero. [Deferred reply fixture](../tests/project/gen-server/deferred.ex) · [Callback actions fixture](../tests/project/gen-server/actions.ex)
 

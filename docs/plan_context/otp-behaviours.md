@@ -208,7 +208,7 @@ module is loaded to compile or run these programs.
   holding the monitor lock. The [mailbox tests](../../tests/m8/gen_server_call.rs)
   also check that an ordinary monitor still reports a missing PID.
 
-Startup options beyond the empty list, distributed registration,
+Additional startup options, distributed registration,
 general system messages, generated error reports and supervisor child
 options still need independent coverage. The existing crash report
 comparison covers the explicit named service in the lifecycle fixture.
@@ -269,3 +269,18 @@ The Erlang client and the monitor must each recover `:unexpected`.
 When several tuple shapes reach a pattern, analysis checks all the
 fields before combining them. This prevents a different exit reason
 from changing which values the monitor can inspect.
+
+### Startup timeouts
+
+The [startup timeout check](../../tests/project/gen-server/init-timeout.ex)
+blocks the initializer on a message that nobody sends. Both interfaces
+return the timeout error even when the initializer traps exits. The
+caller can reuse the name immediately. The test checks option evaluation
+order, duplicate names, invalid delays and an unlimited start.
+
+The [mailbox test](../../tests/m8/gen_server_call.rs) synchronizes with a
+linked child after registration and leaves it pending outside the mailbox.
+Cancellation detaches the link and kills the child. The caller sees its
+monitor notification and can no longer find the child by name. This tests
+cancellation at an asynchronous suspension point. Synchronous native work
+that never yields still cannot be preempted.

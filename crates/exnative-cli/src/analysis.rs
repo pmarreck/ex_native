@@ -3373,6 +3373,7 @@ impl TypedExpr {
             | ExprKind::ActorReceive {
                 timeout_failure, ..
             } => timeout_failure.as_ref(),
+            ExprKind::GenServerStart(plan) => plan.options.timeout.as_ref().map(|expr| &expr.span),
             _ => None,
         }
     }
@@ -3693,7 +3694,7 @@ impl TypedExpr {
             ExprKind::GenServerStart(plan) => (
                 from_ref(&plan.argument),
                 from_ref(&plan.init),
-                plan.name.as_ref(),
+                plan.options.name.as_ref(),
             ),
             ExprKind::ForTake { body, .. } | ExprKind::ForTakeItem(body) => {
                 (from_ref(body.as_ref()), &[], None)
@@ -4146,6 +4147,10 @@ impl TypedExpr {
             ExprKind::ApplicationStart(plan) => plan.applications.as_slice(),
             _ => &[],
         };
+        let startup_timeout = match &self.kind {
+            ExprKind::GenServerStart(plan) => plan.options.timeout.as_ref(),
+            _ => None,
+        };
         let callbacks = match &self.kind {
             ExprKind::GenServerStart(plan) => plan.callbacks.as_slice(),
             _ => &[],
@@ -4189,6 +4194,7 @@ impl TypedExpr {
             .chain(right)
             .chain(default)
             .chain(nested_diff)
+            .chain(startup_timeout)
             .chain(callbacks.iter().map(|callback| &callback.invocation))
             .chain(terminate)
             .chain(

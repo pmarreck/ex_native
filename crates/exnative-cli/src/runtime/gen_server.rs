@@ -30,10 +30,36 @@ enum Acknowledgment {
 
 type Callback<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+// Detach before killing the initializer. A failed start_link must not
+// kill the caller, even if the child has enabled exit trapping.
+pub(super) async fn cancel_start<M, R: ExitReason, D: Default>(
+    parent: &Actor<M, R, D>,
+    pid: ActorId,
+    completed: oneshot::Receiver<R>,
+) -> io::Result<R> {
+    parent.unlink(pid);
+    parent.exit_signal(pid, R::atom("kill"), |_, _| unreachable!("kill cannot be trapped")).await;
+    // Wait for name removal and monitor delivery before returning.
+    completed.await.map_err(io::Error::other)
+}
+
+// OTP checks registration before spawning or validating the timeout.
+// The child still registers atomically to handle competing starts.
+pub fn registered<M, R: ExitReason, D: Default>(
+    parent: &Actor<M, R, D>,
+    name: Option<&'static str>,
+) -> Option<Start<R>> {
+    match name? {
+        "undefined" => Some(Start::UndefinedName),
+        name => parent.whereis(name).map(Start::Taken),
+    }
+}
+
 pub async fn start<M, R, D, S>(
     parent: &Actor<M, R, D>,
     name: Option<&'static str>,
     link: Option<ExitMessage<M, R>>,
+    timeout: Option<u64>,
     init: impl for<'a> FnOnce(&'a Actor<M, R, D>) -> Callback<'a, Init<S, R>> + Send + 'static,
     run: impl for<'a> FnOnce(&'a Actor<M, R, D>, S) -> Callback<'a, ()> + Send + 'static,
 ) -> io::Result<Start<R>>
@@ -43,9 +69,6 @@ where
     D: Default + Send + Sync + 'static,
     S: Send + 'static,
 {
-    if name == Some("undefined") {
-        return Ok(Start::UndefinedName);
-    }
     let parent_id = parent.pid();
     let (ready, acknowledged) = oneshot::channel();
     let (pid, completed) = parent.spawn_confirmed(
@@ -80,7 +103,16 @@ where
         },
         link,
     )?;
-    let startup = acknowledged.await;
+    let startup = match timeout {
+        None => acknowledged.await,
+        Some(ms) => match tokio::time::timeout(std::time::Duration::from_millis(ms), acknowledged).await {
+            Ok(result) => result,
+            Err(_) => {
+                cancel_start(parent, pid, completed).await?;
+                return Ok(Start::Reject(R::atom("timeout")));
+            }
+        },
+    };
     if matches!(startup, Ok(Acknowledgment::Ready)) {
         return Ok(Start::Ready(pid));
     }

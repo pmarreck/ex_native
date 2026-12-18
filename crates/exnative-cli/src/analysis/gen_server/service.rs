@@ -340,17 +340,7 @@ impl Analyzer<'_> {
             ty: Type::Integer,
             kind: ExprKind::Integer(5_000),
         });
-        let timeout_types = self.shapes.alternatives(&timeout.ty);
-        if timeout_types
-            .iter()
-            .any(|kind| !matches!(kind, Type::Integer | Type::Atom(_)))
-        {
-            return Err(self.reject(
-                "EXN-GENSERVER",
-                "expected a timeout in milliseconds or :infinity",
-                &timeout.span,
-            ));
-        }
+        self.server_timeout(&timeout)?;
         let reason = self.server_call_reason(kind, &destination, reasons);
         let (ty, context) = match (api, kind) {
             (super::Api::Erlang, RequestKind::Stop) => {

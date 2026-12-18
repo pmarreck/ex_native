@@ -1234,6 +1234,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-init-timeout ${./tests/project/gen-server/init-timeout.ex} actor BlockedInit.run"
         "server-actions ${./tests/project/gen-server/actions.ex} actor NativeGenServerActions.main"
         "server-deferred ${./tests/project/gen-server/deferred.ex} actor NativeGenServerRequests.main"
         "server-termination ${./tests/project/gen-server/termination.ex} actor NativeGenServerTermination.main"
