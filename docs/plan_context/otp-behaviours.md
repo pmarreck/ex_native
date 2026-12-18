@@ -245,3 +245,13 @@ exits such as `{:nocatch, term}`. A raised exception retains its struct.
 The check compares the first callback or helper frame with pinned OTP.
 It checks the native report's name, exception text and state separately.
 The report format and complete stack still differ from those of the VM.
+
+OTP treats a throw escaping a callback as its return value. The
+[Elixir test](../../tests/project/gen-server/monitored.ex) exercises this
+during initialization, a continuation, a cast, an ordinary message and
+calls. It follows a throw through a helper, catches another inside the
+callback and checks a manual reply followed by a continuation. A thrown
+stop reaches a monitor as a normal exit. An invalid result retains the
+value in `{:bad_return_value, value}` on startup, on a call and in the
+monitor notification. The [Erlang server](../../tests/project/gen-server/otp_counter.erl)
+throws a reply and changes its state. A subsequent call reads that state.

@@ -56,7 +56,7 @@ pub struct ServerCallback {
     pub request: Request,
     pub message: Type,
     pub invocation: TypedExpr,
-    pub tag: Option<String>,
+    pub outcome: super::ServerOutcome,
 }
 
 pub struct ServerRequest {
@@ -172,9 +172,6 @@ impl Analyzer<'_> {
         }
         arguments.push(input(arity - 1, state));
         let (target, result) = self.visit(&callback, &arguments, span)?;
-        let tag = self.server_result_tag(&target);
-        self.observe_server_states(init, state, result, tag.as_deref());
-        self.observe_continuations(init, result, tag.as_deref(), false);
         let invocation = TypedExpr {
             id: format!("{init}.{name}.result"),
             span: span.clone(),
@@ -182,11 +179,14 @@ impl Analyzer<'_> {
             kind: ExprKind::Call(target, arguments),
         };
         let message = self.gen_server_request_message(request);
+        let outcome = self.server_outcome(&invocation)?;
+        self.observe_server_states(init, state, outcome.result, outcome.tag.as_deref());
+        self.observe_continuations(init, outcome.result, outcome.tag.as_deref(), false);
         Ok(Some(ServerCallback {
             request,
             message,
             invocation,
-            tag,
+            outcome,
         }))
     }
 
@@ -222,13 +222,17 @@ impl Analyzer<'_> {
     }
 
     fn server_reply_layouts(&self, callback: &ServerCallback, replies: &mut Vec<Type>) {
-        let result = callback.invocation.ty;
+        let result = callback.outcome.result;
         for &member in self.shapes.alternatives(&result) {
             let Some(Shape::Tuple(fields)) = self.shapes.get(member) else {
                 continue;
             };
             let tags = |tag| {
-                callback.tag.as_deref().is_none_or(|known| known == tag)
+                callback
+                    .outcome
+                    .tag
+                    .as_deref()
+                    .is_none_or(|known| known == tag)
                     && self.shapes.may_have_tuple_tag(result, member, tag)
             };
             if (matches!(fields.len(), 3 | 4) && tags("reply"))

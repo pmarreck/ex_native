@@ -124,7 +124,8 @@ pub use application::{ApplicationMode, ApplicationPlan, ApplicationStateCase};
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
 pub use gen_server::{
-    FailureContext, GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest,
+    FailureContext, GenServerStartPlan, RequestKind, ServerEvent, ServerOutcome, ServerReply,
+    ServerRequest,
 };
 pub use inspection::InspectionDocumentLayout;
 pub use maps::{MapPart, MapsOperation};

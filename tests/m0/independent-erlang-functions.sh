@@ -114,6 +114,8 @@ defmodule Folding do
     IO.inspect(GenServer.call(pid, :manual))
     :ok = GenServer.cast(pid, {:add, 5})
     IO.inspect(:otp_counter.read(pid))
+    IO.inspect(GenServer.call(pid, :thrown))
+    IO.inspect(:otp_counter.read(pid))
     IO.inspect(GenServer.stop(pid))
   end
 
@@ -197,7 +199,7 @@ else
   done
 fi
 for workers in 1 2 4; do
-  diff -u <(printf '9\n14\n:ok\n') "$out/server-$workers"
+  diff -u <(printf '9\n14\n15\n16\n:ok\n') "$out/server-$workers"
 done
 
 # The call failure and a separately installed monitor must both carry

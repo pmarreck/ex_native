@@ -7,6 +7,7 @@ bump(Pid, N) -> gen_server:cast(Pid, {add, N}).
 read(Pid) -> gen_server:call(Pid, read).
 init(N) -> {ok, N}.
 handle_call(read, _From, State) -> {reply, State, State};
+handle_call(thrown, _From, State) -> erlang:throw({reply, State + 1, State + 2});
 handle_call(manual, From, State) ->
     ok = gen_server:reply(From, State),
     {noreply, State}.

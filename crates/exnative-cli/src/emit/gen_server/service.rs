@@ -240,13 +240,19 @@ pub(super) fn run<'a>(
                 mappings,
                 representation,
             );
+
+            super::catch_return(
+                callback.invocation.ty,
+                &callback.outcome,
+                rust,
+                representation,
+            );
             let checked = callback_result(
-                (callback.invocation.ty, callback.invocation.ty),
+                (&callback.outcome, callback.outcome.result),
                 "value",
                 state,
                 is_call,
                 continuation,
-                callback.tag.as_deref(),
                 representation,
             );
             let previous = if is_call {
@@ -328,13 +334,13 @@ fn emit_event<'a>(
         .actions
         .as_ref()
         .and_then(|actions| actions.continuation);
+
     let checked = callback_result(
-        (event.invocation.ty, event.invocation.ty),
+        (&event.outcome, event.outcome.result),
         "value",
         plan.state.expect("event runs in an initialized server"),
         false,
         continuation,
-        event.tag.as_deref(),
         representation,
     );
     rust.push_str("let _server_arg1 = _state; match ");
@@ -346,6 +352,7 @@ fn emit_event<'a>(
         mappings,
         representation,
     );
+    super::catch_return(event.invocation.ty, &event.outcome, rust, representation);
     let state = plan.state.expect("event runs in initialized server");
     let error = super::termination::report("error", "_server_arg1", state, None, representation);
     write!(rust, " {{ Ok(value) => {checked}, Err(error) => {error} }}").unwrap();
@@ -370,12 +377,11 @@ fn callback_next(
 }
 
 fn callback_result(
-    (result, returned): (Type, Type),
+    (outcome, returned): (&crate::analysis::ServerOutcome, Type),
     value: &str,
     state: Type,
     is_call: bool,
     continuation: Option<Type>,
-    tag: Option<&str>,
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
@@ -384,12 +390,11 @@ fn callback_result(
         let mut cases = format!("match {value} {{ ");
         for (index, &member) in members.iter().enumerate() {
             let decoded = callback_result(
-                (result, member),
+                (outcome, member),
                 "member",
                 state,
                 is_call,
                 continuation,
-                tag,
                 representation,
             );
             write!(cases, "Shape{id}::V{index}(member) => {decoded}, ").unwrap();
@@ -402,12 +407,21 @@ fn callback_result(
     } else {
         "_server_arg1"
     };
-    let invalid = format!(
-        "gen_server::Step::stop(<ActorExitReason as actor_runtime::ExitReason>::atom(\"bad_return_value\"), {previous})"
+    let result = outcome.result;
+    let complete = shapes.convert(value, returned, result);
+    let reason = shapes.convert(
+        &format!("crate::ExnShared::new((\"bad_return_value\", {complete}))"),
+        outcome.bad_return,
+        representation.actor_exit,
     );
+    let invalid = format!("gen_server::Step::stop(ActorExitReason({reason}), {previous})");
     let Some(Shape::Tuple(fields)) = shapes.get(returned) else {
         return invalid;
     };
+    if !fields.first().is_some_and(|field| field.is_atom()) {
+        return invalid;
+    }
+    let tag = outcome.tag.as_deref();
     let tagged = |wanted| {
         tag.is_none_or(|known| known == wanted)
             && shapes.may_have_tuple_tag(result, returned, wanted)

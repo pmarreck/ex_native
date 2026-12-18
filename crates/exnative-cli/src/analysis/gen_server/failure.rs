@@ -26,11 +26,16 @@ impl Analyzer<'_> {
         callback: &ServerCallback,
         reasons: &mut CanonicalTypes,
     ) {
-        let result = callback.invocation.ty;
+        let result = callback.outcome.result;
+        reasons.insert(callback.outcome.bad_return);
         for &member in self.shapes.alternatives(&result) {
             if let Some(Shape::Tuple(fields)) = self.shapes.get(member)
                 && fields.len() == 3
-                && callback.tag.as_ref().is_none_or(|tag| tag == "stop")
+                && callback
+                    .outcome
+                    .tag
+                    .as_ref()
+                    .is_none_or(|tag| tag == "stop")
                 && self.shapes.may_have_tuple_tag(result, member, "stop")
             {
                 reasons.extend(self.shapes.alternatives(&fields[1]).iter().copied());

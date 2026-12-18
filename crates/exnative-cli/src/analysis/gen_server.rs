@@ -31,7 +31,7 @@ pub struct GenServerStartPlan {
     pub actions: Option<ServerActions>,
     pub exit_message: Option<Type>,
     pub exits: CanonicalTypes,
-    pub bad_return: Type,
+    pub initialization: ServerOutcome,
     pub already_started: Type,
     pub success: Type,
     pub failure: Type,
@@ -82,7 +82,9 @@ impl Analyzer<'_> {
             kind: ExprKind::Call(target, vec![input]),
         };
         self.require_sendable(&init)?;
-        let initial_state = self.server_state(init.ty);
+        let initialization = self.server_outcome(&init)?;
+        let init_type = initialization.result;
+        let initial_state = self.server_state(init_type);
         let state = initial_state.map(|initial| {
             let previous = self
                 .servers
@@ -131,16 +133,15 @@ impl Analyzer<'_> {
                 init_exits.extend(self.shapes.alternatives(reason).iter().copied());
             }
         }
-        let results = callbacks
-            .iter()
-            .map(|callback| (callback.invocation.ty, callback.tag.as_deref()))
-            .chain(
-                actions
-                    .iter()
-                    .flat_map(|actions| actions.continued.iter().chain(actions.received.iter()))
-                    .map(|event| (event.invocation.ty, event.tag.as_deref())),
-            );
-        for (result, tag) in results {
+        let results = callbacks.iter().map(|callback| &callback.outcome).chain(
+            actions
+                .iter()
+                .flat_map(|actions| actions.continued.iter().chain(actions.received.iter()))
+                .map(|event| &event.outcome),
+        );
+        for outcome in results {
+            exits.insert(outcome.bad_return);
+            let (result, tag) = (outcome.result, outcome.tag.as_deref());
             for &member in self.shapes.alternatives(&result) {
                 if let Some(Shape::Tuple(fields)) = self.shapes.get(member)
                     && matches!(fields.len(), 3 | 4)
@@ -151,7 +152,7 @@ impl Analyzer<'_> {
                 }
             }
         }
-        let bad_return = self.shapes.tuple(vec![Type::ATOM, init_type]);
+        let bad_return = initialization.bad_return;
         init_exits.insert(bad_return);
         exits.extend(init_exits.iter());
         self.observed_exits.extend(exits.iter());
@@ -191,7 +192,7 @@ impl Analyzer<'_> {
                 actions,
                 exit_message,
                 exits,
-                bad_return,
+                initialization,
                 already_started,
                 success,
                 failure,
@@ -225,5 +226,111 @@ impl Analyzer<'_> {
             return Err(unsupported());
         }
         Ok(Some(value))
+    }
+}
+
+/// OTP treats a thrown value as a callback return. Errors and exits
+/// still follow the protected call's failure path.
+pub struct ServerOutcome {
+    pub result: Type,
+    pub thrown: Option<Type>,
+    pub tag: Option<String>,
+    pub bad_return: Type,
+}
+
+impl Analyzer<'_> {
+    fn server_outcome(&mut self, invocation: &TypedExpr) -> Result<ServerOutcome, Diagnostic> {
+        let ExprKind::Call(target, _) = &invocation.kind else {
+            unreachable!()
+        };
+        // A thrown reply and a noreply with a continuation can have the
+        // same arity. Preserve literal tags before joining the values or
+        // the reply payload can become part of the server state.
+        let values = self.server_throws(invocation)?;
+        let tag = self.server_result_tag(target);
+        let thrown = (!values.is_empty()).then(|| {
+            self.shapes
+                .union_with_tags(values.iter().map(|(ty, tag)| (*ty, tag.as_deref())))
+        });
+        let result = if values.is_empty() {
+            invocation.ty
+        } else {
+            self.shapes.union_with_tags(
+                std::iter::once((invocation.ty, tag.as_deref()))
+                    .chain(values.iter().map(|(ty, tag)| (*ty, tag.as_deref()))),
+            )
+        };
+        let bad_return = self
+            .shapes
+            .tagged_tuple(vec![Type::ATOM, result], "bad_return_value");
+        Ok(ServerOutcome {
+            result,
+            thrown,
+            tag: tag.filter(|_| thrown.is_none()),
+            bad_return,
+        })
+    }
+}
+
+impl Analyzer<'_> {
+    /// Only throws that can reach this OTP boundary are returns. An
+    /// exhaustive catch consumes throws from its body but a handler or
+    /// else branch can still throw. A child actor has its own boundary.
+    fn server_throws(
+        &self,
+        invocation: &TypedExpr,
+    ) -> Result<Vec<(Type, Option<String>)>, Diagnostic> {
+        use super::{CatchReason, TransferKind};
+        let mut pending = vec![invocation];
+        let mut visited = std::collections::BTreeSet::new();
+        let mut values = Vec::new();
+        while let Some(expr) = pending.pop() {
+            match &expr.kind {
+                ExprKind::Call(target, _) | ExprKind::TailCall { target, .. } => {
+                    if visited.insert(target)
+                        && let Some(function) = self.lowered.get(target)
+                    {
+                        pending.push(&function.body);
+                    }
+                }
+                ExprKind::Transfer(TransferKind::Throw, value, _) => {
+                    self.require_sendable(value)?;
+                    values.push((value.ty, value.first_tuple_atom().map(str::to_owned)));
+                }
+                ExprKind::TryHandle { body, caught, .. }
+                    if caught.iter().any(|(reason, handler)| {
+                        matches!(reason, CatchReason::Transfer(TransferKind::Throw))
+                            && matches!(
+                                handler.kind,
+                                ExprKind::Case {
+                                    exhaustive: true,
+                                    ..
+                                }
+                            )
+                    }) =>
+                {
+                    pending.extend(
+                        expr.children()
+                            .filter(|child| !std::ptr::eq(*child, body.as_ref())),
+                    );
+                    continue;
+                }
+                ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
+                    pending.extend(
+                        expr.children()
+                            .filter(|child| !std::ptr::eq(*child, body.as_ref())),
+                    );
+                    continue;
+                }
+                ExprKind::GenServerStart(plan) => {
+                    pending.push(&plan.argument);
+                    pending.extend(plan.name.iter());
+                    continue;
+                }
+                _ => {}
+            }
+            pending.extend(expr.children());
+        }
+        Ok(values)
     }
 }

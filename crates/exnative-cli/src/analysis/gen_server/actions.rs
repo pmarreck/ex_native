@@ -8,7 +8,7 @@ pub struct ServerActions {
 
 pub struct ServerEvent {
     pub invocation: TypedExpr,
-    pub tag: Option<String>,
+    pub outcome: super::ServerOutcome,
 }
 
 impl Analyzer<'_> {
@@ -114,15 +114,18 @@ impl Analyzer<'_> {
         };
         let args = vec![slot(0, input_type), slot(1, state)];
         let (target, result) = self.visit(&method, &args, span)?;
-        let tag = self.server_result_tag(&target);
-        self.observe_server_states(initializer, state, result, tag.as_deref());
-        self.observe_continuations(initializer, result, tag.as_deref(), false);
         let invocation = TypedExpr {
             id: format!("{method}.out"),
             span: span.clone(),
             ty: result,
             kind: ExprKind::Call(target, args),
         };
-        Ok(Some(ServerEvent { invocation, tag }))
+        let outcome = self.server_outcome(&invocation)?;
+        self.observe_server_states(initializer, state, outcome.result, outcome.tag.as_deref());
+        self.observe_continuations(initializer, outcome.result, outcome.tag.as_deref(), false);
+        Ok(Some(ServerEvent {
+            invocation,
+            outcome,
+        }))
     }
 }

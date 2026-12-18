@@ -61,6 +61,7 @@ pub(super) fn start<'a>(
     );
     write!(rust, "let _server_parent = _actor.pid(); match gen_server::start(_actor, _server_name, {linked}, move |_actor| Box::pin(async move {{ match ").unwrap();
     emit_protected(&plan.init, indices, rust, line, mappings, representation);
+    catch_return(plan.init.ty, &plan.initialization, rust, representation);
     let initialized = init_result(plan, representation);
     let error = actor_exit_reason("error", representation);
     write!(rust, " {{ Ok(initialized) => {initialized}, Err(error) => gen_server::Init::Reject({error}) }} }}), ").unwrap();
@@ -112,7 +113,9 @@ fn start_failure(
 
 fn init_result(plan: &GenServerStartPlan, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
-    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(plan.init.ty) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) =
+        shapes.layout(plan.initialization.result)
+    {
         let mut cases = String::from("match initialized { ");
         for (index, &member) in members.iter().enumerate() {
             let handled = init_alternative(member, "value", plan, representation);
@@ -121,7 +124,12 @@ fn init_result(plan: &GenServerStartPlan, representation: Representation<'_>) ->
         cases.push('}');
         cases
     } else {
-        init_alternative(plan.init.ty, "initialized", plan, representation)
+        init_alternative(
+            plan.initialization.result,
+            "initialized",
+            plan,
+            representation,
+        )
     }
 }
 
@@ -132,10 +140,10 @@ fn init_alternative(
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
-    let complete = shapes.convert(value, member, plan.init.ty);
+    let complete = shapes.convert(value, member, plan.initialization.result);
     let invalid = shapes.convert(
         &format!("crate::ExnShared::new((\"bad_return_value\", {complete}))"),
-        plan.bad_return,
+        plan.initialization.bad_return,
         representation.actor_exit,
     );
     let invalid = format!("gen_server::Init::Reject(ActorExitReason({invalid}))");
@@ -147,8 +155,8 @@ fn init_alternative(
             if matches!(fields.as_slice(), [Type::Atom(_), _, ..]) && fields.len() <= 3 =>
         {
             let rejected = if fields.len() == 2
-                && (shapes.may_have_tuple_tag(plan.init.ty, member, "stop")
-                    || shapes.may_have_tuple_tag(plan.init.ty, member, "error"))
+                && (shapes.may_have_tuple_tag(plan.initialization.result, member, "stop")
+                    || shapes.may_have_tuple_tag(plan.initialization.result, member, "error"))
             {
                 let reason = shapes.convert(
                     &format!("{value}.1.clone()"),
@@ -162,7 +170,7 @@ fn init_alternative(
                 String::new()
             };
             let ready = if let Some(state) = plan.state
-                && shapes.may_have_tuple_tag(plan.init.ty, member, "ok")
+                && shapes.may_have_tuple_tag(plan.initialization.result, member, "ok")
             {
                 let initial_state = shapes.convert(&format!("{value}.1.clone()"), fields[1], state);
                 if let Some(&action) = fields.get(2) {
@@ -191,4 +199,18 @@ fn init_alternative(
         }
         _ => invalid,
     }
+}
+
+fn catch_return(
+    normal: Type,
+    outcome: &crate::analysis::ServerOutcome,
+    rust: &mut String,
+    representation: Representation<'_>,
+) {
+    let Some(thrown) = outcome.thrown else { return };
+    let shapes = representation.shapes;
+    let success = shapes.convert("value", normal, outcome.result);
+    let projection = super::caught_value(thrown, representation);
+    let caught = shapes.convert("value", thrown, outcome.result);
+    write!(rust, ".map(|value| {success}).or_else(|_try_error| {{ if let RuntimeError::Thrown(TransferReason(_reason)) = _try_error.source_error() {{ let value = {projection}; Ok({caught}) }} else {{ Err(_try_error) }} }})").unwrap();
 }

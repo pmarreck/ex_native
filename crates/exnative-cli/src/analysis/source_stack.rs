@@ -10,26 +10,32 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl Analyzer<'_> {
     pub(super) fn actor_failures(&mut self) -> Option<ActorFailures> {
+        // A callback throw is a return, while an ordinary actor can die
+        // with nocatch. The same helper may be reached in both contexts.
         let mut pending = Vec::new();
         for function in self.lowered.values() {
             function.body.walk(&mut |expr| match &expr.kind {
                 ExprKind::GenServerStart(plan) => {
                     // A failed callback terminates the server. Callers and
                     // ordinary monitors both receive the exception and trace.
-                    pending.extend(plan.callbacks.iter().map(|callback| &callback.invocation));
+                    pending.extend(
+                        plan.callbacks
+                            .iter()
+                            .map(|callback| (&callback.invocation, false)),
+                    );
                     if let Some(actions) = &plan.actions {
                         pending.extend(
                             actions
                                 .received
                                 .iter()
                                 .chain(&actions.continued)
-                                .map(|event| &event.invocation),
+                                .map(|event| (&event.invocation, false)),
                         );
                     }
-                    pending.extend(plan.terminate.iter());
+                    pending.extend(plan.terminate.iter().map(|call| (call, true)));
                 }
                 ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
-                    pending.push(body.as_ref())
+                    pending.push((body.as_ref(), true))
                 }
                 ExprKind::TryHandle {
                     body,
@@ -44,7 +50,7 @@ impl Analyzer<'_> {
                             .iter()
                             .any(|handler| handler.body.uses_caught_stack())) =>
                 {
-                    pending.push(body.as_ref());
+                    pending.push((body.as_ref(), true));
                 }
                 _ => {}
             });
@@ -69,10 +75,10 @@ impl Analyzer<'_> {
         // dispatchers select variants by storage, never by atom facts.
         let retained = |ty| (self.shapes.repr(ty), ty);
         let failure = |(kind, ty)| ((kind, self.shapes.repr(ty)), ty);
-        while let Some(body) = pending.pop() {
+        while let Some((body, uncaught_throw)) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
-                ExprKind::Call(target, _) if checked.insert(target.clone()) => {
-                    pending.push(&self.lowered[target].body);
+                ExprKind::Call(target, _) if checked.insert((target.clone(), uncaught_throw)) => {
+                    pending.push((&self.lowered[target].body, uncaught_throw));
                 }
                 ExprKind::Raise(kind, _, Some(_)) => {
                     raised.insert(*kind);
@@ -119,7 +125,7 @@ impl Analyzer<'_> {
                     exceptions.extend([retained(exception.ty)]);
                 }
                 ExprKind::Transfer(TransferKind::Throw, value, Some(_))
-                    if self.shapes.is_sendable(value.ty) =>
+                    if uncaught_throw && self.shapes.is_sendable(value.ty) =>
                 {
                     thrown.extend(self.shapes.alternatives(&value.ty).iter().copied().map(retained));
                 }

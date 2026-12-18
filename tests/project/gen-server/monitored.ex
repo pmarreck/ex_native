@@ -83,5 +83,66 @@ defmodule ServerCrashes do
     FailingServer.run()
     MatchServer.run()
     RaisingServer.run()
+    CallbackReturns.run()
+  end
+end
+
+defmodule CallbackReturns do
+  use GenServer
+  @impl GenServer
+  def init(:invalid), do: throw(:wrong)
+  def init(n), do: throw({:ok, n, {:continue, 2}})
+  @impl GenServer
+  def handle_continue(step, n), do: throw({:noreply, n + step})
+  @impl GenServer
+  def handle_cast(:done, n), do: throw({:stop, :normal, n})
+  def handle_cast(:add, n), do: throw({:noreply, n + 4})
+  @impl GenServer
+  def handle_info(:inc, n), do: throw({:noreply, n + 8})
+  def handle_info(_, n), do: {:noreply, n}
+  @impl GenServer
+  def handle_call(:manual, from, n) do
+    :ok = :gen_server.reply(from, n)
+    throw({:noreply, n, {:continue, 32}})
+  end
+  def handle_call(:local, _, n) do
+    try do
+      throw({:reply, :hidden, {:local, n}})
+    catch
+      _ -> {:reply, :caught, n}
+    end
+  end
+  def handle_call(:read, _, n), do: answer(n)
+  def handle_call(:bad, _, _), do: throw(:wrong)
+  def handle_call(:regular, _, n), do: {:reply, n, n}
+  defp answer(n), do: throw({:reply, {:read, n}, n + 16})
+
+  def run do
+    IO.inspect(:gen_server.start(__MODULE__, :invalid, []))
+    {:ok, pid} = :gen_server.start(__MODULE__, 1, [])
+    ref = Process.monitor(pid)
+    :ok = :gen_server.cast(pid, :add)
+    send(pid, :inc)
+    IO.inspect(GenServer.call(pid, :read))
+    IO.inspect(:gen_server.call(pid, :regular))
+    IO.inspect(GenServer.call(pid, :local))
+    IO.inspect(:gen_server.call(pid, :manual))
+    IO.inspect(:gen_server.call(pid, :regular))
+    try do
+      GenServer.call(pid, :bad)
+    catch
+      :exit, {{:bad_return_value, :wrong}, {GenServer, :call, [^pid, :bad, 5000]}} -> IO.puts("bad return")
+      :exit, _ -> IO.puts("unexpected exit")
+    end
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:bad_return_value, :wrong}} -> IO.puts("monitor")
+      {:DOWN, ^ref, :process, ^pid, _} -> IO.puts("wrong monitor")
+    end
+    {:ok, next} = GenServer.start(__MODULE__, 0)
+    down = Process.monitor(next)
+    :ok = GenServer.cast(next, :done)
+    receive do
+      {:DOWN, ^down, :process, ^next, reason} -> IO.inspect(reason == :normal)
+    end
   end
 end
