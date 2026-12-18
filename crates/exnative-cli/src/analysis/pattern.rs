@@ -983,6 +983,7 @@ impl Analyzer<'_> {
         mut failure: MatchFailure,
         export: Option<(u32, String, usize)>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let pair_subjects = self.pair_subjects(&subjects);
         let roots: Vec<_> = subjects
             .iter()
             .enumerate()
@@ -1133,14 +1134,19 @@ impl Analyzer<'_> {
                     pattern_ends.push(plan.checks.len());
                 }
             }
-            if !self.refine_guard(&clause.guards, &mut plan) {
+            if !self.possible_pair_prefixes(&pair_subjects, &plan.checks)
+                || !self.refine_guard(&clause.guards, &mut plan)
+            {
                 failure.record_attempt(clause, ClauseChecks::Rejected { pattern: None });
                 continue;
             }
             // Whole-value bindings inherit a receiver or selector from the
             // subject. Restrict these aliases to the matching clause.
             let originals = self.stack.last_mut().and_then(|frame| {
-                if frame.receivers.is_empty() && frame.read_parameters.is_empty() {
+                if pair_subjects.is_empty()
+                    && frame.receivers.is_empty()
+                    && frame.read_parameters.is_empty()
+                {
                     return None;
                 }
                 let previous = (frame.receivers.clone(), frame.read_parameters.clone());
@@ -1157,6 +1163,13 @@ impl Analyzer<'_> {
                             frame.receivers.insert(*version, module.clone());
                         }
                         frame.read_parameters.bind(*version, &previous.1, *source);
+                    } else if let Some(sources) = pair_subjects.get(&subject.index) {
+                        frame.read_parameters.project_pairs(
+                            *version,
+                            &subject.steps,
+                            &plan.checks,
+                            sources,
+                        );
                     }
                 }
                 Some(previous)

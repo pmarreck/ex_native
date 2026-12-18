@@ -857,9 +857,21 @@ callback that returns the new text. A formatted message accepts extra
 metadata. A keyword report keeps its original entries after the added
 translation. The generated programs run with no executable search path.
 
-The comparison calls the filter directly. Multiple translators, failure
-formatting and retaining the callback across installation of the primary
-filter still need coverage before default startup can be claimed.
+The comparison also runs a chain with three entries. The first two
+functions share a module. Only `:none` advances to the next translator.
+A marker printed by the middle callback checks that a successful result
+stops the chain and a forwarded event runs that callback exactly once.
+A separate entry selects only the second row directly in a `case`. Only
+that row supplies a module reference, even though another row and an
+unrelated setting contain the same module atom.
+
+The compiler records which configuration cell supplied a list and how
+many rows a pattern consumed. A recursive call on its tail starts at
+the next row. The length of an immutable source list rules out a match
+past its end. A write or deletion prevents using the initial contents
+as proof. The filter is still invoked directly. Failure formatting and
+retaining the callback across primary filter installation need coverage
+before default startup can be claimed.
 
 For the focused check run
 `nix build .#legacyPackages.x86_64-linux.reportComparison`.

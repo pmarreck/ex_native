@@ -97,6 +97,73 @@ if [[ $mode == rust ]]; then
   done
 fi
 
+# The first callback accepts 41, the second stops 42. Only :none
+# advances to another translator, even within the same module.
+mkdir -p chain/{lib,config}
+cp reports/mix.exs chain/mix.exs
+cp reports/config/runtime.exs chain/config/runtime.exs
+cp reports/lib/reports.ex chain/lib/reports.ex
+cat >chain/config/config.exs <<'EX'
+import Config
+config :logger, translators: [
+  {Reports.First, :check},
+  {Reports.First, :forward},
+  {Reports.Handler, :translate}
+]
+config :reports, label: Reports.First
+EX
+cat >chain/lib/first.ex <<'EX'
+defmodule Reports.First do
+  def selected do
+    case Application.fetch_env!(:logger, :translators) do
+      [_, {module, function}, _] ->
+        IO.inspect(apply(module, function, [:debug, :info, :report, {:notice, 42}]))
+      _ -> IO.inspect(:unexpected_list)
+    end
+  end
+
+  def check(:debug, :info, :report, {:notice, 41}), do: {:ok, "first"}
+  def check(:debug, :info, _, _), do: :none
+
+  def forward(:debug, :info, :report, {:notice, 42}), do: :skip
+  def forward(:debug, :info, _, _) do
+    IO.puts("forward")
+    :none
+  end
+end
+EX
+if [[ $mode == oracle ]]; then
+  (cd chain && mix compile)
+fi
+for target in native actor; do
+  observe chain "$target" Reports.main "chain-$target"
+  observe chain "$target" Reports.First.selected "selected-$target"
+  echo ":skip" | diff -u - "$out/selected-$target"
+  cat <<'OUT' | diff -u - "$out/chain-$target"
+forward
+:ignore
+{:notice, 41, 7, true, "first"}
+:stop
+forward
+{"line", 9, :added}
+forward
+{"list", 7}
+forward
+{TryClauseError, :unexpected}
+OUT
+  if [[ $mode == rust ]]; then
+    exn explain-reachability chain "--$target" --entry Reports.First.selected/0 |
+      jq -e '[.source_aliases[] | select(.config_receiver) | [.line, .atom]] == [[4, "Elixir.Reports.First"]]'
+    exn explain-reachability chain "--$target" >"chain-$target.json"
+    jq -e '
+      [.source_aliases[] | select(.config_receiver)] |
+      all(.[]; .config_path == ["logger", "translators"]) and
+      (map([.line, .atom]) | sort) ==
+      [[3, "Elixir.Reports.First"], [4, "Elixir.Reports.First"], [5, "Elixir.Reports.Handler"]]
+    ' "chain-$target.json"
+  fi
+done
+
 if [[ $mode == rust ]]; then
   # The same layout does not establish the same callback. A branch that
   # can replace this setting must still invalidate static selection.

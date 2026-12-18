@@ -8,18 +8,27 @@ defmodule ExNative.Std.Logger.Utils do
   def translator(%{msg: {:string, _}}, _), do: :ignore
 
   def translator(%{msg: message, meta: metadata, level: level} = event,
-                 %{translators: [_]} = policy) do
-    %{translators: [{module, function}]} = policy
+                 %{translators: translators}) do
     %{level: minimum} = :logger.get_primary_config()
     {kind, data} = translation_input(message)
 
-    result = apply(module, function, [minimum, level, kind, data])
+    result = dispatch(translators, minimum, level, kind, data)
     case result do
       :none -> :ignore
       :skip -> :stop
       {:ok, text} -> translated(event, metadata, text)
       {:ok, text, extra} -> translated(event, Enum.into(extra, metadata), text)
       _ -> :erlang.error({:try_clause, result})
+    end
+  end
+
+  defp dispatch([], _minimum, _level, _kind, _data), do: :none
+
+  defp dispatch([{module, function} | rest], minimum, level, kind, data) do
+    result = apply(module, function, [minimum, level, kind, data])
+    case result do
+      :none -> dispatch(rest, minimum, level, kind, data)
+      _ -> result
     end
   end
 

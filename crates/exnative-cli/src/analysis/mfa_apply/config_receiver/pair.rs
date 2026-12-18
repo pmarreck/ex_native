@@ -4,27 +4,26 @@
 use super::super::{Analyzer, Diagnostic, ExprKind, MatchCheck, MatchStep, TypedExpr};
 use crate::analysis::EnvKey;
 
+use crate::analysis::app_env::{PairSource, PairSources as Sources, ReadParameters};
 use std::collections::BTreeMap;
 
-type Sources = BTreeMap<Option<String>, usize>;
-
 impl Analyzer<'_> {
-    fn pair_list(&self, expr: &TypedExpr) -> Option<usize> {
+    fn pair_list(&self, expr: &TypedExpr) -> Option<PairSource> {
         match &expr.kind {
             ExprKind::EnvRead {
                 cell,
                 present,
                 absent: None,
             } if matches!(present.kind, ExprKind::EnvValue) => {
-                let ExprKind::List { items, tail: None } =
-                    &self.env.cells[*cell].initial.as_ref()?.kind
-                else {
-                    return None;
-                };
+                let items = self.fixed_pairs(*cell)?;
                 items
                     .iter()
                     .any(|v| matches!(&v.kind, ExprKind::Tuple(pair) if pair.len() == 2))
-                    .then_some(*cell)
+                    .then_some(PairSource {
+                        cell: *cell,
+                        offset: 0,
+                        end: items.len(),
+                    })
             }
             ExprKind::Variable(version) => self
                 .stack
@@ -93,20 +92,7 @@ impl Analyzer<'_> {
         let previous = params.clone();
         for (version, steps) in bindings {
             params.remove(version);
-            match steps {
-                [] => {
-                    params.pair_sources.insert(version, sources.clone());
-                }
-                [
-                    MatchStep::ListItem { index, prefix },
-                    MatchStep::Field(column),
-                ] => {
-                    if let Some(cell) = prefix_cell(*prefix, checks, &sources) {
-                        params.pair_fields.insert(version, (cell, *index, *column));
-                    }
-                }
-                _ => (),
-            }
+            params.project_pairs(version, steps, checks, &sources);
         }
         let result = body(self);
         self.stack
@@ -126,6 +112,20 @@ impl Analyzer<'_> {
             .read_parameters
             .pair_fields
             .get(&version)?;
+        let items = self.fixed_pairs(cell)?;
+        let ExprKind::Tuple(pair) = &items.get(row)?.kind else {
+            return None;
+        };
+        if pair.len() != 2 {
+            return None;
+        }
+        let ExprKind::Atom(atom) = &pair.get(column)?.kind else {
+            return None;
+        };
+        Some((cell, (row, column), atom.clone()))
+    }
+
+    fn fixed_pairs(&self, cell: usize) -> Option<&[TypedExpr]> {
         let entry = &self.env.cells[cell];
         let EnvKey::Application(app, _) = &entry.name else {
             return None;
@@ -148,16 +148,57 @@ impl Analyzer<'_> {
         let ExprKind::List { items, tail: None } = &entry.initial.as_ref()?.kind else {
             return None;
         };
-        let ExprKind::Tuple(pair) = &items.get(row)?.kind else {
-            return None;
-        };
-        if pair.len() != 2 {
-            return None;
+        Some(items)
+    }
+
+    pub(in crate::analysis) fn pair_subjects(
+        &self,
+        subjects: &[TypedExpr],
+    ) -> BTreeMap<usize, Sources> {
+        if self.env.cells.is_empty() {
+            return BTreeMap::new();
         }
-        let ExprKind::Atom(atom) = &pair.get(column)?.kind else {
-            return None;
-        };
-        Some((cell, (row, column), atom.clone()))
+        subjects
+            .iter()
+            .enumerate()
+            .filter_map(|(index, value)| {
+                let sources = self.pair_sources(value);
+                (!sources.is_empty()).then_some((index, sources))
+            })
+            .collect()
+    }
+
+    // Stop specializing a recursive consumer when the configured list
+    // runs out. A mutable cell must never prune a clause using its seed.
+    pub(in crate::analysis) fn possible_pair_prefixes(
+        &self,
+        subjects: &BTreeMap<usize, Sources>,
+        checks: &[MatchCheck],
+    ) -> bool {
+        if subjects.is_empty() {
+            return true;
+        }
+        for check in checks {
+            let MatchCheck::ListPrefix {
+                value, len, exact, ..
+            } = check
+            else {
+                continue;
+            };
+            let ExprKind::CaseValue { subject, steps } = &value.kind else {
+                continue;
+            };
+            if let Some(sources) = subjects.get(subject)
+                && let Some(source) = list_source(steps, checks, sources)
+                && let Some(items) = self.fixed_pairs(source.cell)
+            {
+                let left = items.len().saturating_sub(source.offset);
+                if left < *len || (*exact && left != *len) {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     pub(in crate::analysis) fn callback_function(&self, operand: &TypedExpr) -> Option<String> {
@@ -194,13 +235,70 @@ impl Analyzer<'_> {
     }
 }
 
+impl ReadParameters {
+    pub(in crate::analysis) fn project_pairs(
+        &mut self,
+        version: u32,
+        steps: &[MatchStep],
+        checks: &[MatchCheck],
+        sources: &Sources,
+    ) {
+        match steps {
+            [] => {
+                self.pair_sources.insert(version, sources.clone());
+            }
+            [
+                MatchStep::ListItem { index, prefix },
+                MatchStep::Field(column),
+            ] => {
+                if let Some((source, _)) = prefix_cell(*prefix, checks, sources) {
+                    self.pair_fields
+                        .insert(version, (source.cell, source.offset + index, *column));
+                }
+            }
+            [MatchStep::ListTail { prefix }] => {
+                if let Some((mut source, len)) = prefix_cell(*prefix, checks, sources) {
+                    // Assignment patterns can run outside a clause. Do not
+                    // create an unbounded stream of new specialization keys
+                    // when a pattern has already consumed the entire list.
+                    if len > source.end - source.offset {
+                        return;
+                    }
+                    source.offset += len;
+                    self.pair_sources
+                        .insert(version, Sources::from([(None, source)]));
+                }
+            }
+            _ => {
+                if let Some(source) = list_source(steps, checks, sources) {
+                    self.pair_sources
+                        .insert(version, Sources::from([(None, source)]));
+                }
+            }
+        }
+    }
+}
+
 // Prefix slots are local to a pattern. The row number alone cannot
 // distinguish the outer source list from an unrelated nested list.
-fn prefix_cell(prefix: usize, checks: &[MatchCheck], sources: &Sources) -> Option<usize> {
-    let steps = checks.iter().find_map(|check| match check {
-        MatchCheck::ListPrefix { value, id, .. } if *id == prefix => root_path(value),
+fn prefix_cell(
+    prefix: usize,
+    checks: &[MatchCheck],
+    sources: &Sources,
+) -> Option<(PairSource, usize)> {
+    checks.iter().find_map(|check| match check {
+        MatchCheck::ListPrefix { value, id, len, .. } if *id == prefix => {
+            Some((list_source(root_path(value)?, checks, sources)?, *len))
+        }
         _ => None,
-    })?;
+    })
+}
+
+fn list_source(
+    steps: &[MatchStep],
+    checks: &[MatchCheck],
+    sources: &Sources,
+) -> Option<PairSource> {
     match steps {
         [] => sources.get(&None).copied(),
         [MatchStep::MapValue(slot) | MatchStep::OwnedMapValue(slot)] => {
@@ -225,7 +323,7 @@ fn prefix_cell(prefix: usize, checks: &[MatchCheck], sources: &Sources) -> Optio
 
 fn root_path(value: &TypedExpr) -> Option<&[MatchStep]> {
     match &value.kind {
-        ExprKind::CaseValue { subject: 0, steps } => Some(steps),
+        ExprKind::CaseValue { steps, .. } => Some(steps),
         _ => None,
     }
 }

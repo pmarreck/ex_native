@@ -7,12 +7,22 @@ use super::{Analyzer, ExprKind, TypedExpr};
 use crate::wire::{Function, Implementation};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A tail of a configured list keeps the cell and advances its first row.
+/// Both participate in specialization, even for homogeneous tuple layouts.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::analysis) struct PairSource {
+    pub(in crate::analysis) cell: usize,
+    pub(in crate::analysis) offset: usize,
+    pub(in crate::analysis) end: usize,
+}
+pub(in crate::analysis) type PairSources = BTreeMap<Option<String>, PairSource>;
+
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::analysis) struct ReadParameters {
     /// Configured pair projections participate in the instance key. Equal
     /// atom layouts may select different callbacks in two calls to a helper.
     pub(in crate::analysis) pair_fields: BTreeMap<u32, (usize, usize, usize)>,
-    pub(in crate::analysis) pair_sources: BTreeMap<u32, BTreeMap<Option<String>, usize>>,
+    pub(in crate::analysis) pair_sources: BTreeMap<u32, PairSources>,
     bindings: BTreeMap<u32, (usize, BTreeSet<String>)>,
 }
 
