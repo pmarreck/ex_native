@@ -946,6 +946,23 @@ report identifies the assignment that supplied it. In the selector
 tests, a handler, its superseded value and a label can all have the
 same atom. Only the surviving handler is marked as a receiver.
 
+`import_config` evaluates the path with the current file’s bindings,
+environment and target. The compiler resolves the path relative to the
+importing file and requires it to stay inside the project. Each imported
+file has its own lexical scope. Settings merge at the call site, so an
+assignment after the import can replace one made inside it. The loader
+checks every file for explicit fallbacks and rejects repeated imports,
+including cycles. It uses an explicit stack. A chain of 1,000 imports
+reached the last file’s module reference and a back edge to the root
+produced a diagnostic.
+
+The application comparison selects the environment file and then a
+target file in the parent directory. Six native and actor runs matched
+pinned Mix. A separate source check uses the same module at the same
+line and column in two files and checks which file supplied the handler
+before and after an overriding write. These imports are for build-time
+configuration only.
+
 The application comparison runs Mix and the independent compiler in
 separate derivations. Both native and actor programs read nested
 compile-time settings with atom and binary keys. The examples distinguish

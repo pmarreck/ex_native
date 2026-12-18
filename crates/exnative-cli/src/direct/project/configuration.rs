@@ -1,0 +1,91 @@
+//! Read project configuration in import order, preserving source locations.
+use super::{
+    BTreeSet, Compilation, Path, PathBuf, References, Settings, config_references, fs, manifest,
+    parse, runtime, stopped, utf8,
+};
+use exnative_expander::{library::Library, settings::ConfigFile};
+
+struct Input {
+    path: PathBuf,
+    file: ConfigFile,
+    reference: usize,
+    groups: std::vec::IntoIter<Vec<runtime::BootWrite>>,
+}
+
+pub(super) fn load(
+    root: &Path,
+    source: &Path,
+    profile: &manifest::Profile,
+    library: &Library,
+    out: &mut Compilation,
+) -> Result<Settings, String> {
+    let mut loaded = BTreeSet::new();
+    let mut open = |path: &Path, out: &mut Compilation| -> Result<Input, String> {
+        let path = path
+            .canonicalize()
+            .map_err(|err| format!("{}: {err}", path.display()))?;
+        let file = utf8(&path)?;
+        if !path.starts_with(root) {
+            return Err(format!("{file}: configuration outside application"));
+        }
+        if !loaded.insert(path.clone()) {
+            return Err(format!(
+                "attempting to load configuration {file} recursively"
+            ));
+        }
+        let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let (forms, warnings) = parse(file, &text)?;
+        crate::explicit_else::check_source(file, &forms)?;
+        out.warnings.extend(warnings);
+        let mut refs = References::default();
+        refs.source.files.push(file.into());
+        refs.source.add(0, config_references(&forms));
+        let reference = out.references.len();
+        out.references.push(refs);
+        Ok(Input {
+            groups: runtime::setting_sites(&forms).into_iter(),
+            file: ConfigFile::new(forms, file, &profile.environment, &profile.target, library),
+            path,
+            reference,
+        })
+    };
+    let mut settings = Settings::default();
+    let mut sequence = 0;
+    let mut inputs = vec![open(source, out)?];
+    while let Some(mut input) = inputs.pop() {
+        let file = utf8(&input.path)?;
+        let next = input
+            .file
+            .evaluate(&mut settings)
+            .map_err(|err| stopped(file, err))?;
+        // Record only the writes before this import. After the child
+        // returns, later writes in the parent can replace its values.
+        let writes = input
+            .groups
+            .next()
+            .ok_or("missing configuration source sites")?;
+        for write in writes {
+            if write.path.len() >= 2 {
+                out.references[input.reference]
+                    .settings
+                    .push((sequence, write));
+                sequence += 1;
+            }
+        }
+        if let Some((relative, resume)) = next {
+            let directory = input
+                .path
+                .parent()
+                .ok_or("missing configuration directory")?;
+            let child = open(&directory.join(relative), out)?;
+            inputs.push(Input {
+                file: resume,
+                ..input
+            });
+            inputs.push(child);
+        } else if input.groups.next().is_some() {
+            return Err(format!("{file}: unexpected configuration source sites"));
+        }
+    }
+    Ok(settings)
+}

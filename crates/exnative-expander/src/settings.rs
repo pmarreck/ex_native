@@ -30,56 +30,111 @@ impl Settings {
         };
         let tree = string_to_quoted(source, path, options)
             .map_err(|err| Stop::Unsupported(format!("configuration syntax: {err:?}")))?;
-        Self::from_forms(&tree, path, environment, "host", library)
+        Self::from_forms(tree, path, environment, "host", library)
     }
 
     /// Interpret the same parsed forms that the project source checks
     /// and alias table consumed, preserving the original file path.
     pub fn from_forms(
-        tree: &Term,
+        tree: Term,
         path: &str,
         environment: &str,
         target: &str,
         library: &Library,
     ) -> Expanded<Self> {
-        let forms = match triple(tree) {
-            Some((name, _, args)) if atom(name) == Some("__block__") => {
-                list(args).unwrap_or_default()
-            }
-            _ => std::slice::from_ref(tree),
-        };
         let mut settings = Self::default();
-        let mut imported = false;
+        let input = ConfigFile::new(tree, path, environment, target, library);
+        if input.evaluate(&mut settings)?.is_some() {
+            return unsupported("import_config without a project loader");
+        }
+        Ok(settings)
+    }
+}
+
+/// Lexical state for one configuration file. Imports share the settings,
+/// but start with fresh bindings and a fresh Config import scope.
+pub struct ConfigFile {
+    forms: std::vec::IntoIter<Term>,
+    env: Env,
+    state: ExState,
+    bindings: exnative_eval::value::Bindings,
+    profile: (String, String),
+}
+
+impl ConfigFile {
+    pub fn new(
+        mut tree: Term,
+        path: &str,
+        environment: &str,
+        target: &str,
+        library: &Library,
+    ) -> Self {
+        let forms = if let Term::Tuple(parts) = &mut tree
+            && let [Term::Atom(name), _, Term::List { items, tail: None }] = parts.as_mut_slice()
+            && name == "__block__"
+        {
+            std::mem::take(items)
+        } else {
+            vec![tree]
+        };
         let mut env = Env::new(path);
         env.library = library.clone();
-        let mut state = ExState::new();
-        let mut bindings = Default::default();
-        let program = library.program();
-        for form in forms {
-            let Some((Term::Atom(name), _, args)) = triple(form) else {
+        Self {
+            forms: forms.into_iter(),
+            env,
+            state: ExState::new(),
+            bindings: Default::default(),
+            profile: (environment.to_owned(), target.to_owned()),
+        }
+    }
+
+    /// Yield control to the project loader at an import. Keeping the
+    /// continuation as data lets deeply nested imports use a single
+    /// evaluator stack and report errors in their own source file.
+    pub fn evaluate(mut self, settings: &mut Settings) -> Expanded<Option<(String, Self)>> {
+        let program = self.env.library.program();
+        for form in self.forms.by_ref() {
+            let Some((Term::Atom(name), _, args)) = triple(&form) else {
                 return unsupported("a configuration statement");
             };
             let args = list(args).unwrap_or_default();
             if name == "import"
                 && let [module] = args
             {
-                let (module, _, _) = expand(module, state.clone(), env.clone())?;
+                let (module, _, _) = expand(module, self.state.clone(), self.env.clone())?;
                 if atom(&module) == Some("Elixir.Config") {
-                    imported = true;
-                    env.config_env = Some((environment.to_owned(), target.to_owned()));
+                    self.env.config_env = Some(self.profile.clone());
                     continue;
                 }
             }
             if name == "=" {
-                let (expression, next, next_env) = expand(form, state, env)?;
-                state = next;
-                env = next_env;
-                if evaluate_in(&program, "Elixir.Config", &expression, &mut bindings).is_err() {
+                let (expression, next, next_env) = expand(&form, self.state, self.env)?;
+                self.state = next;
+                self.env = next_env;
+                if evaluate_in(&program, "Elixir.Config", &expression, &mut self.bindings).is_err()
+                {
                     return unsupported("an unevaluable configuration binding");
                 }
                 continue;
             }
-            if !imported || name != "config" {
+            if self.env.config_env.is_some()
+                && name == "import_config"
+                && let [file] = args
+            {
+                let (expression, next, next_env) = expand(file, self.state, self.env)?;
+                self.state = next;
+                self.env = next_env;
+                let Ok(Value::Binary(bytes)) =
+                    evaluate_in(&program, "Elixir.Config", &expression, &mut self.bindings)
+                else {
+                    return unsupported("import_config without an evaluable binary path");
+                };
+                let Ok(file) = std::str::from_utf8(&bytes) else {
+                    return unsupported("non-UTF-8 configuration path");
+                };
+                return Ok(Some((file.to_owned(), self)));
+            }
+            if self.env.config_env.is_none() || name != "config" {
                 return unsupported(format!("a configuration call to {name}"));
             }
             let (application, values) = match args {
@@ -90,11 +145,11 @@ impl Settings {
                 ),
                 _ => return unsupported("a configuration with a dynamic application name"),
             };
-            let (expression, next, next_env) = expand(&values, state, env)?;
-            state = next;
-            env = next_env;
+            let (expression, next, next_env) = expand(&values, self.state, self.env)?;
+            self.state = next;
+            self.env = next_env;
             let Ok(Value::List { items, tail: None }) =
-                evaluate_in(&program, "Elixir.Config", &expression, &mut bindings)
+                evaluate_in(&program, "Elixir.Config", &expression, &mut self.bindings)
             else {
                 return unsupported("configuration without evaluable keyword options");
             };
@@ -116,9 +171,11 @@ impl Settings {
                     .or_insert_with(|| value.clone());
             }
         }
-        Ok(settings)
+        Ok(None)
     }
+}
 
+impl Settings {
     /// Project settings in key order, escaped for use as literal expressions.
     pub fn entries(&self) -> Expanded<Vec<(String, String, Term)>> {
         self.0

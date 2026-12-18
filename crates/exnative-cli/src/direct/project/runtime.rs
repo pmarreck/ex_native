@@ -325,6 +325,23 @@ mod choices;
 mod writes;
 pub(super) use choices::setting_sites;
 
+pub(in crate::direct) fn last_setting<'a>(
+    files: &'a [References],
+    path: &[String],
+) -> Option<(&'a References, &'a BootWrite)> {
+    files
+        .iter()
+        .flat_map(|file| {
+            file.settings
+                .iter()
+                .rev()
+                .find(|(_, w)| w.replaces(path, &w.path))
+                .map(|(index, write)| (*index, file, write))
+        })
+        .max_by_key(|(index, _, _)| *index)
+        .map(|(_, file, write)| (file, write))
+}
+
 // Match the winning assignment by location even when another branch,
 // sibling or build-time default uses the very same atom.
 pub(in crate::direct) fn active(
@@ -350,13 +367,9 @@ pub(in crate::direct) fn active(
     if !file.boot.is_empty() {
         return false;
     }
-    for write in file.settings.iter().rev() {
-        if write.replaces(path, &write.path) {
-            if let BootValue::Choices(names) = &write.value {
-                return names.iter().any(|(_, pos)| *pos == Some(site));
-            }
-            return false;
-        }
-    }
-    true
+    let Some((source, write)) = last_setting(files, path) else {
+        return true;
+    };
+    std::ptr::eq(file, source)
+        && matches!(&write.value, BootValue::Choices(names) if names.iter().any(|(_, pos)| *pos == Some(site)))
 }

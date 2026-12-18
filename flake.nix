@@ -1270,6 +1270,8 @@
           ./tests/m0/computed-project/mix.exs
           ./tests/m0/independent-routing.sh
           ./tests/m0/independent-observe.sh
+          ./tests/m0/independent-calculated.sh
+          ./tests/m0/independent-imports.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup

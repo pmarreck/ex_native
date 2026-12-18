@@ -55,10 +55,10 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                 // the parser knows the enclosing setting. Only the loader
                 // knows which nested field receives this particular alias.
                 let selected = || {
-                    refs.boot.iter().chain(&refs.settings).find_map(|write| {
+                    refs.boot.iter().chain(refs.settings.iter().map(|(_, write)| write)).find_map(|write| {
                         if !fact.assumed && let Some(field) = write.pair_sites.get(&site)
                             && let [app, key] = write.path.as_slice()
-                            && refs.settings.iter().rev().find(|w| w.replaces(&write.path, &w.path)).is_some_and(|w| std::ptr::eq(w, write))
+                            && project::runtime::last_setting(files, &write.path).is_some_and(|(_, w)| std::ptr::eq(w, write))
                             && program.application_env.iter().any(|cell| {
                                 matches!(&cell.name, EnvKey::Application(a, k) if a == app && k == key)
                                     && cell.pair_receivers.get(field) == Some(module)

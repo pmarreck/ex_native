@@ -245,6 +245,7 @@ jq -e '.source_aliases |
 
 bash "$3" "$decision"
 bash "$4"
+bash "$sources/m0/independent-imports.sh"
 bash "$5"
 bash "$7"
 bash "$6"

@@ -62,7 +62,8 @@ pub(crate) struct References {
     pub(crate) boot: Vec<BootWrite>,
     // Build-time settings are already evaluated. Track the sites that
     // provided them separately from possible startup replacements.
-    settings: Vec<BootWrite>,
+    // Sequence numbers interleave writes from nested imports.
+    settings: Vec<(usize, BootWrite)>,
     // Captured functions and adapter dependencies have no remote call site.
     linked_modules: BTreeSet<String>,
     helpers: BTreeSet<helpers::Helper>,

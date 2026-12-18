@@ -378,7 +378,7 @@ pub(super) fn statements(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<Boo
 /// Recover alias sites from config.exs. The evaluated settings supply
 /// the actual values. A local keeps the sites from its assignment even
 /// after rebinding, and a later write can supersede the same atom.
-pub(in crate::direct::project) fn setting_sites(tree: &Term) -> Vec<BootWrite> {
+pub(in crate::direct::project) fn setting_sites(tree: &Term) -> Vec<Vec<BootWrite>> {
     let forms = match triple(tree) {
         Some((op, _, body)) if atom(op) == Some("__block__") => list(body).unwrap_or_default(),
         _ => std::slice::from_ref(tree),
@@ -387,6 +387,7 @@ pub(in crate::direct::project) fn setting_sites(tree: &Term) -> Vec<BootWrite> {
         build_settings: true,
         ..Default::default()
     };
+    let mut groups = Vec::new();
     let mut writes = Vec::new();
     for form in forms {
         let Some((head, _, args)) = triple(form) else {
@@ -394,6 +395,7 @@ pub(in crate::direct::project) fn setting_sites(tree: &Term) -> Vec<BootWrite> {
         };
         match (atom(head), list(args)) {
             (Some("="), Some([pattern, value])) => assign(&mut locals, pattern, value),
+            (Some("import_config"), Some([_])) => groups.push(std::mem::take(&mut writes)),
             (Some("config"), Some([Term::Atom(app), options])) => {
                 invalidate(&mut locals, options);
                 record(&locals, &mut writes, vec![app.clone()], options);
@@ -406,8 +408,8 @@ pub(in crate::direct::project) fn setting_sites(tree: &Term) -> Vec<BootWrite> {
             _ => (),
         }
     }
-    writes.retain(|write| write.path.len() >= 2);
-    writes
+    groups.push(writes);
+    groups
 }
 
 // Preserve the coordinates of alias literals in a list of pairs. The

@@ -1,4 +1,5 @@
 //! Load a local project without starting Mix or reading its build products.
+mod configuration;
 mod manifest;
 mod resources;
 pub(super) mod runtime;
@@ -266,19 +267,7 @@ fn configuration(
         return Ok(Settings::default());
     }
     let file = utf8(&source)?;
-    let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let (forms, warnings) = parse(file, &text)?;
-    crate::explicit_else::check_source(file, &forms)?;
-    out.warnings.extend(warnings);
-    let mut refs = References {
-        settings: runtime::setting_sites(&forms),
-        ..Default::default()
-    };
-    refs.source.files.push(file.into());
-    refs.source.add(0, config_references(&forms));
-    out.references.push(refs);
-    let settings = Settings::from_forms(&forms, file, &profile.environment, &profile.target, lib)
-        .map_err(|e| stopped(file, e))?;
+    let settings = configuration::load(root, &source, profile, lib, out)?;
     let span = Span {
         file: file.into(),
         line: 1,
