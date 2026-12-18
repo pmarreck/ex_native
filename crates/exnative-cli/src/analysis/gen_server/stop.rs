@@ -51,6 +51,7 @@ impl Analyzer<'_> {
 
     pub(in crate::analysis) fn server_stop(
         &mut self,
+        api: super::Api,
         destination: TypedExpr,
         reason: Option<TypedExpr>,
         timeout: Option<TypedExpr>,
@@ -64,6 +65,13 @@ impl Analyzer<'_> {
         };
         let reason = reason.unwrap_or_else(|| literal("normal"));
         let timeout = timeout.unwrap_or_else(|| literal("infinity"));
-        self.server_request(RequestKind::Stop, destination, reason, Some(timeout), span)
+        self.server_request(
+            api,
+            RequestKind::Stop,
+            destination,
+            reason,
+            Some(timeout),
+            span,
+        )
     }
 }

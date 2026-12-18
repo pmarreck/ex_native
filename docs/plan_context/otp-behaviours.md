@@ -180,3 +180,35 @@ first step (receive translation) is needed for translated Erlang code in
 general, and progress is measurable the way the native Erlang oracle
 measures native compilation. The first step is translating the primop
 receive loops, checked against BEAM with the translation oracle.
+
+## Local gen_server clients and callbacks
+
+On 2026-12-17 the independent actor compiler gained Erlang client calls
+alongside the Elixir interface. Both use the same mailbox, monitors and
+callback dispatch. The Erlang source reader preserves behavior attributes
+and expands the predefined module atom at each `?MODULE` site. No OTP
+module is loaded to compile or run these programs.
+
+- [Erlang counter](../../tests/project/gen-server/otp_counter.erl) starts
+  itself in Erlang. Elixir reads the result of an Erlang cast through a
+  manual reply. Erlang reads the result of the next Elixir cast. The
+  [mixed project check](../../tests/m0/independent-erlang-functions.sh)
+  compares all three worker counts to a separate Mix run and checks the
+  expected output and compiler provenance.
+- [Local clients](../../tests/project/gen-server/interop.ex) exercise a
+  server using `use GenServer`. The checks cover duplicate names,
+  registration order, lookup after timeout argument evaluation,
+  implicit and explicit call timeouts, manual replies and stop errors.
+  Erlang preserves the original call arity. A stop on self reports
+  `sys:terminate/3` with the resolved PID. The Elixir wrapper reports
+  its own module and operation.
+- A request to a dead PID or absent name must fail even when the
+  requested stop reason is `noproc`. The runtime distinguishes failed
+  delivery from a live server exiting with the requested reason while
+  holding the monitor lock. The [mailbox tests](../../tests/m8/gen_server_call.rs)
+  also check that an ordinary monitor still reports a missing PID.
+
+Startup options beyond the empty list, distributed registration,
+general system messages, generated error reports and supervisor child
+options still need independent coverage. The existing crash report
+comparison covers the explicit named service in the lifecycle fixture.

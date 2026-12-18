@@ -1,4 +1,5 @@
 mod actions;
+mod failure;
 mod service;
 mod termination;
 
@@ -21,7 +22,27 @@ pub(super) fn start<'a>(
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
-    rust.push_str("{ use actor_runtime::gen_server; let _actor_callback = ");
+    rust.push_str("{ use actor_runtime::gen_server; ");
+    // OTP passes the registration before the callback argument. The
+    // Elixir options follow it, and name: nil means no registration.
+    let emit_name = |rust: &mut String, mappings: &mut Vec<Mapping<'a>>| {
+        rust.push_str("let _server_name = ");
+        if let Some(name) = &plan.name {
+            rust.push_str("Some(");
+            expression(name, indices, rust, line, mappings, representation);
+            rust.push(')');
+            if !plan.otp {
+                rust.push_str(".filter(|&name| name != \"nil\")");
+            }
+        } else {
+            rust.push_str("None");
+        }
+        rust.push_str("; ");
+    };
+    if plan.otp {
+        emit_name(rust, mappings);
+    }
+    rust.push_str("let _actor_callback = ");
     expression(
         &plan.argument,
         indices,
@@ -30,19 +51,15 @@ pub(super) fn start<'a>(
         mappings,
         representation,
     );
-    rust.push_str("; let _server_name = ");
-    if let Some(name) = &plan.name {
-        rust.push_str("Some(");
-        expression(name, indices, rust, line, mappings, representation);
-        rust.push(')');
-    } else {
-        rust.push_str("None");
+    rust.push_str("; ");
+    if !plan.otp {
+        emit_name(rust, mappings);
     }
     let linked = plan.exit_message.map_or_else(
         || "None".to_owned(),
         |message| format!("Some({})", exit_message(message, representation)),
     );
-    write!(rust, "; let _server_parent = _actor.pid(); match gen_server::start(_actor, _server_name, {linked}, move |_actor| Box::pin(async move {{ match ").unwrap();
+    write!(rust, "let _server_parent = _actor.pid(); match gen_server::start(_actor, _server_name, {linked}, move |_actor| Box::pin(async move {{ match ").unwrap();
     emit_protected(&plan.init, indices, rust, line, mappings, representation);
     let initialized = init_result(plan, representation);
     let error = actor_exit_reason("error", representation);

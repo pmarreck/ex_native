@@ -1,0 +1,13 @@
+-module(otp_counter).
+-behaviour(gen_server).
+-export([start/1, bump/2, read/1, init/1, handle_call/3, handle_cast/2]).
+
+start(N) -> gen_server:start(?MODULE, N, []).
+bump(Pid, N) -> gen_server:cast(Pid, {add, N}).
+read(Pid) -> gen_server:call(Pid, read).
+init(N) -> {ok, N}.
+handle_call(read, _From, State) -> {reply, State, State};
+handle_call(manual, From, State) ->
+    ok = gen_server:reply(From, State),
+    {noreply, State}.
+handle_cast({add, N}, State) -> {noreply, State + N}.

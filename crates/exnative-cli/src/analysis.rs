@@ -123,7 +123,9 @@ pub use app_env::{
 pub use application::{ApplicationMode, ApplicationPlan, ApplicationStateCase};
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
-pub use gen_server::{GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest};
+pub use gen_server::{
+    FailureContext, GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest,
+};
 pub use inspection::InspectionDocumentLayout;
 pub use maps::{MapPart, MapsOperation};
 pub use math::COMPUTED as COMPUTED_MATH;
@@ -376,16 +378,7 @@ pub enum Adapter {
         options: bool,
     },
     SupervisorStart,
-    GenServerReply,
-    GenServerStop(usize),
-    GenServerRequest {
-        kind: RequestKind,
-        timeout: bool,
-    },
-    GenServerStart {
-        linked: bool,
-        options: bool,
-    },
+    GenServer(gen_server::Operation),
     Puts {
         device: bool,
     },
@@ -823,6 +816,9 @@ pub fn capture_boundary(module: &str, name: &str, arity: usize, target: Target) 
 
 impl Adapter {
     fn from_call(id: &FunctionId) -> Option<Self> {
+        if let Some(operation) = gen_server::Operation::resolve(id) {
+            return Some(Self::GenServer(operation));
+        }
         match (id.module.as_str(), id.name.as_str(), id.arity) {
             ("ets", function, arity) => EtsOperation::resolve(function, arity).map(Self::Ets),
             ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServe(EtfPayload::Int64)),
@@ -830,23 +826,7 @@ impl Adapter {
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
             ("ExNative.ETF", "serve_atom", 2) => Some(Self::EtfServe(EtfPayload::Atom)),
             ("ExNative.ETF", "serve_term", 2) => Some(Self::EtfServe(EtfPayload::Term)),
-            ("GenServer", "reply", 2) => Some(Self::GenServerReply),
-            ("GenServer", "stop", arity @ 1..=3) => Some(Self::GenServerStop(arity)),
-            ("GenServer", "call", arity @ (2 | 3)) => Some(Self::GenServerRequest {
-                kind: RequestKind::Call,
-                timeout: arity == 3,
-            }),
-            ("GenServer", "cast", 2) => Some(Self::GenServerRequest {
-                kind: RequestKind::Cast,
-                timeout: false,
-            }),
             ("Supervisor", "start_link", 2) => Some(Self::SupervisorStart),
-            ("GenServer", name @ ("start" | "start_link"), arity @ (2 | 3)) => {
-                Some(Self::GenServerStart {
-                    linked: name == "start_link",
-                    options: arity == 3,
-                })
-            }
             ("random", "seed", 1) => Some(Self::Random(RandomOp::LegacySeed)),
             ("random", "uniform", 1) => Some(Self::Random(RandomOp::LegacyUniform)),
             ("rand", "seed", 2) => Some(Self::Random(RandomOp::Seed)),
@@ -2397,43 +2377,7 @@ impl Adapter {
             Self::ActorSend { options: false } => "erlang.send/2",
             Self::ActorSend { options: true } => "erlang.send/3",
             Self::SupervisorStart => "Supervisor.start_link/2",
-            Self::GenServerReply => "GenServer.reply/2",
-            Self::GenServerStop(1) => "GenServer.stop/1",
-            Self::GenServerStop(2) => "GenServer.stop/2",
-            Self::GenServerStop(3) => "GenServer.stop/3",
-            Self::GenServerStop(_) => unreachable!("GenServer stop arity"),
-            Self::GenServerRequest {
-                kind: RequestKind::Call,
-                timeout: false,
-            } => "GenServer.call/2",
-            Self::GenServerRequest {
-                kind: RequestKind::Call,
-                timeout: true,
-            } => "GenServer.call/3",
-            Self::GenServerRequest {
-                kind: RequestKind::Cast,
-                ..
-            } => "GenServer.cast/2",
-            Self::GenServerRequest {
-                kind: RequestKind::Stop,
-                ..
-            } => unreachable!("GenServer stop has separate arities"),
-            Self::GenServerStart {
-                linked: false,
-                options: false,
-            } => "GenServer.start/2",
-            Self::GenServerStart {
-                linked: false,
-                options: true,
-            } => "GenServer.start/3",
-            Self::GenServerStart {
-                linked: true,
-                options: false,
-            } => "GenServer.start_link/2",
-            Self::GenServerStart {
-                linked: true,
-                options: true,
-            } => "GenServer.start_link/3",
+            Self::GenServer(op) => op.label,
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
             Self::IodataToBinary => "IO.iodata_to_binary/1",
@@ -2801,10 +2745,7 @@ impl Adapter {
             | Self::SupervisorStart
             | Self::ApplicationStart { .. }
             | Self::ApplicationStop { .. }
-            | Self::GenServerStart { .. }
-            | Self::GenServerRequest { .. }
-            | Self::GenServerReply
-            | Self::GenServerStop(_) => "actor-context",
+            | Self::GenServer(_) => "actor-context",
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
             Self::Join { .. } | Self::IodataToBinary | Self::ListToBinary => "binary-assembly",
@@ -11757,29 +11698,7 @@ impl Analyzer<'_> {
                 let options = args.next().expect("resolved supervisor options");
                 return self.supervisor_start(children, options);
             }
-            Adapter::GenServerReply => {
-                let from = args.next().expect("GenServer callback caller");
-                let value = args.next().expect("GenServer reply payload");
-                return self.server_reply(from, value);
-            }
-            Adapter::GenServerStop(_) => {
-                let destination = args.next().expect("GenServer stop destination");
-                return self.server_stop(destination, args.next(), args.next(), span);
-            }
-            Adapter::GenServerRequest { kind, timeout } => {
-                let destination = args.next().expect("GenServer request destination");
-                let payload = args.next().expect("GenServer request payload");
-                let timeout = timeout.then(|| args.next().expect("GenServer call timeout"));
-                return self.server_request(kind, destination, payload, timeout, span);
-            }
-            Adapter::GenServerStart { linked, options } => {
-                let module = args.next().expect("resolved GenServer callback module");
-                let argument = args
-                    .next()
-                    .expect("resolved GenServer initializer argument");
-                let options = options.then(|| args.next().expect("resolved GenServer options"));
-                return self.gen_server_start(module, argument, options, linked, span);
-            }
+            Adapter::GenServer(op) => return op.lower(self, args, span),
             Adapter::ActorMakeRef => (self.shapes.actor_reference(), ExprKind::ActorMakeRef),
             Adapter::ActorIdentityText(kind) => {
                 let value = args.next().expect("resolved actor identity text argument");

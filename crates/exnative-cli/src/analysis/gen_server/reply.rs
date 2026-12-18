@@ -11,6 +11,7 @@ impl Analyzer<'_> {
         &mut self,
         from: TypedExpr,
         value: TypedExpr,
+        label: &'static str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let expected = self.gen_server_from();
         if !self.shapes.same_repr(from.ty, expected) {
@@ -25,7 +26,7 @@ impl Analyzer<'_> {
         let message = self.shapes.tuple(vec![reference, value.ty]);
         self.observed_messages.insert((message, None));
         self.servers.observed_replies.insert(value.ty);
-        self.record_capability("gen-server", "GenServer.reply/2");
+        self.record_capability("gen-server", label);
         Ok((
             Type::ATOM,
             ExprKind::GenServerReply(Box::new(ServerReply {

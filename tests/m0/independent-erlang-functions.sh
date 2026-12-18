@@ -6,6 +6,7 @@ export MIX_ENV=dev HOME=$PWD
 mkdir -p "$out" project/{lib,src,extra}
 cp "$1" project/src/translation_basics.erl
 cp "$3" project/src/translation_effects.erl
+cp "$4" project/src/otp_counter.erl
 cat >project/mix.exs <<'EX'
 defmodule Folding.MixProject do
   use Mix.Project
@@ -106,6 +107,15 @@ defmodule Folding do
     IO.inspect(:translation_effects.nested([2, 3]))
   end
 
+  def server do
+    {:ok, pid} = :otp_counter.start(5)
+    :ok = :otp_counter.bump(pid, 4)
+    IO.inspect(GenServer.call(pid, :manual))
+    :ok = GenServer.cast(pid, {:add, 5})
+    IO.inspect(:otp_counter.read(pid))
+    IO.inspect(GenServer.stop(pid))
+  end
+
   def messages do
     IO.inspect(:translation_effects.echo(42))
     IO.inspect(:translation_effects.echo(:accepted))
@@ -167,9 +177,52 @@ grep -Fx "{:echoed, :accepted}" "$out/messages"
 grep -Fx "{:echoed, {:inner, 7}}" "$out/messages"
 grep -Fx '{:left, {:other, 1}}' "$out/messages"
 
+# A server defined and started in Erlang handles requests from both
+# languages. Compare every worker count to the same pinned reference.
+if [[ $2 == oracle ]]; then
+  (cd project && mix run --no-start --no-compile -e 'Folding.server()') >server.expected
+  for workers in 1 2 4; do
+    cp server.expected "$out/server-$workers"
+  done
+else
+  exn emit-rust project --entry Folding.server/0 --actor --out-dir server
+  jq -e '.original == {} and .original_macro_expansions == {} and
+    .unmeasured_macro_functions == [] and
+    (.adapters | has("gen_server.start/3") and has("gen_server.reply/2") and
+      has("gen_server.cast/2") and has("gen_server.call/2"))' server/reachability.json >/dev/null
+  cargo build --manifest-path server/Cargo.toml --offline --frozen
+  for workers in 1 2 4; do
+    env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" server/target/debug/exnative-application >"$out/server-$workers"
+  done
+fi
+for workers in 1 2 4; do
+  diff -u <(printf '9\n14\n:ok\n') "$out/server-$workers"
+done
+
 # A stack has to belong to the current handler. A previously caught
 # stack has the right Rust layout but describes a different failure.
 if [[ $2 == rust ]]; then
+  # Fail closed rather than silently discarding registration or options.
+  cat > unsupported.ex <<'EX'
+defmodule Unsupported do
+  def init(n), do: {:ok, n}
+  def global, do: :gen_server.start({:global, :outside}, __MODULE__, 7, [])
+  def options, do: :gen_server.start(__MODULE__, 7, [timeout: 10])
+  def arity, do: :gen_server.stop(:missing, :normal)
+end
+EX
+  for entry in global options arity; do
+    if exn check unsupported.ex --actor --entry "Unsupported.$entry/0" >stdout 2>stderr; then
+      echo "unexpected acceptance of gen_server $entry" >&2
+      exit 1
+    fi
+    case $entry in
+      global) grep -F 'expected a local gen_server registration' stderr ;;
+      options) grep -F 'gen_server startup requires an empty OTP options list' stderr ;;
+      arity) grep -F 'gen_server.stop/2' stderr ;;
+    esac
+  done
+
   cat > trace.ex <<'EX'
 defmodule Trace do
   def stale do

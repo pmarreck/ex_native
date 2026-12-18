@@ -1001,6 +1001,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
 
     pub fn monitor(&self, pid: ActorId, message: DownMessage<M, R>) -> io::Result<ActorReference> {
         self.monitor_and_send(pid, message, |_| None)
+            .map(|reference| reference.expect("plain monitor always returns its reference"))
     }
 
     pub(super) fn monitor_call(
@@ -1008,7 +1009,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         pid: ActorId,
         message: DownMessage<M, R>,
         request: impl FnOnce(ActorId, ActorReference) -> M,
-    ) -> io::Result<ActorReference> {
+    ) -> io::Result<Option<ActorReference>> {
         self.monitor_and_send(pid, message, |reference| Some(request(self.pid(), reference)))
     }
 
@@ -1017,7 +1018,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         pid: ActorId,
         message: DownMessage<M, R>,
         request: impl FnOnce(ActorReference) -> Option<M>,
-    ) -> io::Result<ActorReference> {
+    ) -> io::Result<Option<ActorReference>> {
         let reference = self.make_ref()?;
         // Construct outside the lock. Once a call monitor is observable
         // through process_info, the corresponding request must already be
@@ -1035,11 +1036,15 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             if let Some(request) = request {
                 tasks.endpoints[&pid.process].endpoint.post(request);
             }
+        } else if request.is_some() {
+            // No request was delivered. A stop requesting :noproc must
+            // distinguish this from a server actually exiting :noproc.
+            return Ok(None);
         } else {
             self.endpoint
                 .post(message(reference, pid, R::atom("noproc")));
         }
-        Ok(reference)
+        Ok(Some(reference))
     }
 
     pub fn demonitor(&self, reference: ActorReference) -> bool {

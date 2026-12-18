@@ -62,6 +62,12 @@ pub(in crate::emit) fn request<'a>(
         request.destination.ty,
         representation,
     );
+    // Look up a registered name only after all arguments have run.
+    // The timeout expression can itself register or unregister it.
+    if let Some(call) = &request.call {
+        rust.push_str("; let _timeout = ");
+        expression(&call.timeout, indices, rust, line, mappings, representation);
+    }
     write!(rust, "; let _server = {recipient}; ").unwrap();
     let packet = match request.kind {
         RequestKind::Call => {
@@ -82,8 +88,6 @@ pub(in crate::emit) fn request<'a>(
         return;
     };
 
-    rust.push_str("let _timeout = ");
-    expression(&call.timeout, indices, rust, line, mappings, representation);
     let wait = actor_delay("_timeout.clone()", call.timeout.ty, representation);
     let down = down_message(call.down, representation);
     write!(rust, "; let _wait = ({wait})?; ").unwrap();
@@ -132,29 +136,7 @@ pub(in crate::emit) fn request<'a>(
     let crate::analysis::ExprKind::Transfer(_, failure, _) = &call.failure.kind else {
         unreachable!()
     };
-    let Some(Shape::Tuple(fields)) = shapes.get(failure.ty) else {
-        unreachable!()
-    };
-    let Some(Shape::Tuple(mfa)) = shapes.get(fields[1]) else {
-        unreachable!()
-    };
-    let element = shapes
-        .list_element(mfa[2])
-        .flatten()
-        .expect("call failure arguments");
-    let destination = shapes.convert("_destination", request.destination.ty, element);
-    let payload = shapes.convert("_payload", request.payload.ty, element);
-    let timeout = shapes.convert("_timeout", call.timeout.ty, element);
-    let operation = if call.matches_stop.is_some() {
-        "stop"
-    } else {
-        "call"
-    };
-    let reported =
-        crate::emit::supervisor::startup_error_reason("reason.0", fields[0], representation);
-    let timed_out = shapes.convert("\"timeout\"", Type::ATOM, fields[0]);
-    let self_call = shapes.convert("\"calling_self\"", Type::ATOM, fields[0]);
-    write!(rust, "let _reason = match _failed {{ gen_server::Call::Exit(reason) => {reported}, gen_server::Call::Timeout => {timed_out}, gen_server::Call::CallingSelf => {self_call}, gen_server::Call::Reply(_) => unreachable!() }}; let _server_failure = crate::ExnShared::new((_reason, crate::ExnShared::new((\"Elixir.GenServer\", {operation:?}, List::from_array([{destination}, {payload}, {timeout}]))))); ").unwrap();
+    super::failure::emit(request, failure.ty, rust, representation);
     expression(&call.failure, indices, rust, line, mappings, representation);
     rust.push_str(" } } }");
 }

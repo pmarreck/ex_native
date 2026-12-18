@@ -109,21 +109,50 @@ impl<'a> Parser<'a> {
         self.require("-")?;
         self.require("module")?;
         self.require("(")?;
+        let identifier = self.peek();
         let module = self.name()?;
         self.require(")")?;
         self.require(".")?;
+        // Expand the predefined module atom before parsing attributes
+        // or expressions. Reuse the original spelling (including quotes),
+        // but locate each substitution at its own question mark.
+        let mut write = self.index;
+        let mut read = self.index;
+        while read < self.tokens.len() {
+            let mut token = self.tokens[read];
+            if token.text == "?" {
+                read += 1;
+                if self
+                    .tokens
+                    .get(read)
+                    .is_none_or(|name| name.text != "MODULE")
+                {
+                    return Err(token.error("unsupported Erlang macro"));
+                }
+                token.text = identifier.text;
+            }
+            self.tokens[write] = token;
+            write += 1;
+            read += 1;
+        }
+        self.tokens.truncate(write);
+        let mut body = Vec::new();
         while self.eat("-") {
             let attribute = self.take()?;
             self.require("(")?;
             match attribute.text {
                 "export" => self.exports()?,
+                "behaviour" | "behavior" => {
+                    let name = Term::atom(&self.name()?);
+                    let declaration = attribute.call("behaviour", vec![name]);
+                    body.push(attribute.call("@", vec![declaration]));
+                }
                 "record" => self.record_declaration()?,
                 _ => return Err(attribute.error("unsupported Erlang attribute")),
             }
             self.require(")")?;
             self.require(".")?;
         }
-        let mut body = Vec::new();
         while !self.peek().text.is_empty() {
             self.function(&mut body)?;
         }
@@ -246,6 +275,43 @@ impl<'a> Parser<'a> {
             expressions.push(self.statement()?);
         }
         Ok(start.call("__block__", expressions))
+    }
+}
+
+#[cfg(test)]
+mod behaviour_tests {
+    use super::*;
+
+    #[test]
+    fn behaviour_attributes_and_module_references_survive_translation() {
+        for key in ["behaviour", "behavior"] {
+            let source = format!(
+                "-module('A-B'). -{key}(gen_server). me() -> {{?MODULE, '?MODULE', ?MODULE:me()}}."
+            );
+            let parsed = module(&source).unwrap();
+            let forms = crate::diff::elixir_like(&parsed.forms);
+            assert!(
+                forms.contains(":behaviour") && forms.contains(":gen_server"),
+                "{forms}"
+            );
+            assert_eq!(forms.matches("A-B").count(), 3, "{forms}");
+            assert_eq!(forms.matches("?MODULE").count(), 1, "{forms}");
+        }
+    }
+
+    #[test]
+    fn malformed_behaviours_and_unknown_macros_stop_at_source() {
+        for source in [
+            "-behaviour(Variable).",
+            "-behavior(a,b).",
+            "f() -> ?OTHER.",
+            "f() -> ?",
+        ] {
+            assert!(
+                module(&format!("-module(sample). {source}")).is_err(),
+                "{source}"
+            );
+        }
     }
 }
 

@@ -1133,12 +1133,12 @@
         touch "$out"
       '';
       independentErlangFunctions = independentTest "erlang-functions" ./tests/m0/independent-erlang-functions.sh
-        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl}" "";
+        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl}" "";
       erlangFunctionsOracle = pkgs.runCommand "exnative-erlang-functions-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
       } ''
-        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl}
+        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl}
       '';
       erlangSourceComparison = pkgs.runCommand "exnative-erlang-source-comparison" {} ''
         diff -ru ${erlangFunctionsOracle} ${independentErlangFunctions}
@@ -1230,6 +1230,12 @@
         "super-actor ${./tests/expander/cases/super.ex} actor Previous.main"
         "server-spec-native ${./tests/project/gen-server/defaults.ex} native Counter.metadata"
         "server-spec-actor ${./tests/project/gen-server/defaults.ex} actor Counter.metadata"
+        "server-interop ${./tests/project/gen-server/interop.ex} actor Interop.main"
+        "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-actions ${./tests/project/gen-server/actions.ex} actor NativeGenServerActions.main"
+        "server-deferred ${./tests/project/gen-server/deferred.ex} actor NativeGenServerRequests.main"
+        "server-termination ${./tests/project/gen-server/termination.ex} actor NativeGenServerTermination.main"
+        "server-reply-layout ${./tests/project/gen-server/reply-layout.ex} actor GenServerReplyLayout.main"
         "server-counter-actor ${./tests/project/gen-server/defaults.ex} actor Counter.main"
         "quoted-declarations ${./tests/m0/independent-quoted-declarations.ex} native Responder.main"
         "before-compile ${./tests/expander/cases/before-compile.ex} native Client.main"

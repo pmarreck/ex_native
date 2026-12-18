@@ -4,6 +4,23 @@ use crate::analysis::TransferKind;
 use std::collections::BTreeSet;
 
 impl Analyzer<'_> {
+    pub(super) fn server_exit_frame(
+        &mut self,
+        reason: super::Type,
+        receiver: super::Type,
+        payload: super::Type,
+        timeout: Option<super::Type>,
+    ) -> super::Type {
+        let values = self
+            .shapes
+            .union([receiver, payload].into_iter().chain(timeout));
+        let args = self.shapes.list(Some(values));
+        let mfa = self
+            .shapes
+            .tuple(vec![super::Type::ATOM, super::Type::ATOM, args]);
+        self.shapes.tuple(vec![reason, mfa])
+    }
+
     pub(super) fn server_call_reasons(
         &self,
         callback: &ServerCallback,

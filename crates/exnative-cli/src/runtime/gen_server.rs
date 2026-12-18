@@ -50,7 +50,7 @@ where
     let (ready, acknowledged) = oneshot::channel();
     let (pid, completed) = parent.spawn_confirmed(
         move |child| async move {
-            if let Some(name) = name.filter(|&name| name != "nil")
+            if let Some(name) = name
                 && let Err(error) = child.register_server(name)
             {
                 child.unlink(parent_id);
@@ -101,6 +101,7 @@ pub enum Call<V, R> {
     Exit(R),
     Timeout,
     CallingSelf,
+    Missing,
 }
 
 pub struct CallProtocol<M, V, R> {
@@ -120,11 +121,13 @@ where
     R: ExitReason,
     D: Default,
 {
-    let Some(server) = server else { return Ok(Call::Exit(R::atom("noproc"))) };
+    let Some(server) = server else { return Ok(Call::Missing) };
     if server == caller.pid() {
         return Ok(Call::CallingSelf);
     }
-    let reference = caller.monitor_call(server, protocol.down, request)?;
+    let Some(reference) = caller.monitor_call(server, protocol.down, request)? else {
+        return Ok(Call::Missing);
+    };
     let outcome = caller
         .receive(Deadline::after(milliseconds), |message| (protocol.select)(message, reference))
         .await;

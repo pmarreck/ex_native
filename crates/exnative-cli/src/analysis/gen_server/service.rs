@@ -63,7 +63,25 @@ pub struct ServerRequest {
     pub call: Option<CallPlan>,
 }
 
+/// The usual exit wraps the reason in a public call frame. OTP stop
+/// instead exits with the reason itself except on a self-call, which
+/// identifies sys:terminate/3 with the resolved PID.
+#[derive(Clone, Copy)]
+pub enum FailureContext {
+    Wrapped {
+        module: &'static str,
+        operation: &'static str,
+        timeout: bool,
+    },
+    ErlangStop {
+        pid: Type,
+        reason: Type,
+        self_call: Type,
+    },
+}
+
 pub struct CallPlan {
+    pub context: FailureContext,
     pub timeout: TypedExpr,
     pub down: Type,
     pub replies: Vec<Type>,
@@ -224,6 +242,7 @@ impl Analyzer<'_> {
 
     pub(in crate::analysis) fn server_request(
         &mut self,
+        api: super::Api,
         kind: RequestKind,
         destination: TypedExpr,
         mut payload: TypedExpr,
@@ -303,6 +322,7 @@ impl Analyzer<'_> {
         self.observed_messages
             .extend(messages.iter().map(|&message| (message, None)));
         let down = self.observe_monitor_message(pid, reference);
+        let explicit_timeout = timeout.is_some();
         let timeout = timeout.unwrap_or_else(|| TypedExpr {
             id: format!("{}.timeout", destination.id),
             span: span.clone(),
@@ -320,11 +340,50 @@ impl Analyzer<'_> {
                 &timeout.span,
             ));
         }
-        let values = self.shapes.union([destination.ty, payload.ty, timeout.ty]);
-        let args = self.shapes.list(Some(values));
-        let mfa = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, args]);
         let reason = self.shapes.union(reasons);
-        let ty = self.shapes.tuple(vec![reason, mfa]);
+        let (ty, context) = match (api, kind) {
+            (super::Api::Erlang, RequestKind::Stop) => {
+                let self_call =
+                    self.server_exit_frame(Type::ATOM, pid, payload.ty, Some(timeout.ty));
+                (
+                    self.shapes.union([reason, self_call]),
+                    FailureContext::ErlangStop {
+                        pid,
+                        reason,
+                        self_call,
+                    },
+                )
+            }
+            (_, RequestKind::Cast) => unreachable!("casts have no failure continuation"),
+            _ => {
+                let (module, operation, include_timeout) = match api {
+                    super::Api::Elixir => (
+                        "Elixir.GenServer",
+                        if kind == RequestKind::Stop {
+                            "stop"
+                        } else {
+                            "call"
+                        },
+                        true,
+                    ),
+                    super::Api::Erlang => ("gen_server", "call", explicit_timeout),
+                };
+                let frame = self.server_exit_frame(
+                    reason,
+                    destination.ty,
+                    payload.ty,
+                    include_timeout.then_some(timeout.ty),
+                );
+                (
+                    frame,
+                    FailureContext::Wrapped {
+                        module,
+                        operation,
+                        timeout: include_timeout,
+                    },
+                )
+            }
+        };
         let failure = TypedExpr {
             id: format!("{}.failure", destination.id),
             span: span.clone(),
@@ -369,6 +428,7 @@ impl Analyzer<'_> {
                 payload,
                 message,
                 call: Some(CallPlan {
+                    context,
                     timeout,
                     down,
                     replies: messages,

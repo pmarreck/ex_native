@@ -1,4 +1,6 @@
 mod actions;
+mod api;
+pub use api::{Api, Operation};
 mod failure;
 mod reply;
 mod service;
@@ -8,7 +10,9 @@ pub use actions::{ServerActions, ServerEvent};
 pub use reply::ServerReply;
 pub use stop::ServerStop;
 
-pub use service::{Request, RequestKind, ServerAnalysis, ServerCallback, ServerRequest};
+pub use service::{
+    FailureContext, Request, RequestKind, ServerAnalysis, ServerCallback, ServerRequest,
+};
 
 use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
 use crate::analysis::CanonicalTypes;
@@ -18,6 +22,7 @@ use crate::shapes::Shape;
 pub struct GenServerStartPlan {
     pub argument: TypedExpr,
     pub name: Option<TypedExpr>,
+    pub otp: bool,
     pub init: TypedExpr,
     pub state: Option<Type>,
     pub callbacks: Vec<ServerCallback>,
@@ -37,7 +42,8 @@ impl Analyzer<'_> {
         &mut self,
         module: TypedExpr,
         argument: TypedExpr,
-        options: Option<TypedExpr>,
+        name: Option<TypedExpr>,
+        api: Api,
         linked: bool,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
@@ -61,7 +67,6 @@ impl Analyzer<'_> {
                 &module.span,
             ));
         }
-        let name = self.gen_server_name(options)?;
         self.require_sendable(&argument)?;
         let input = TypedExpr {
             id: format!("{}.init.argument", argument.id),
@@ -177,6 +182,7 @@ impl Analyzer<'_> {
             ExprKind::GenServerStart(Box::new(GenServerStartPlan {
                 argument,
                 name,
+                otp: api == Api::Erlang,
                 init,
                 state,
                 callbacks,

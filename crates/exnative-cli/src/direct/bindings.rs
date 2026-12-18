@@ -85,6 +85,22 @@ fn replace(expr: &mut Expr, suffix: &str, node: Node) -> Expr {
     mem::replace(expr, new)
 }
 
+// A container of literal values or versioned reads can stay in place
+// when a sibling's block moves out to the enclosing sequence. Keeping
+// its shape visible lets analysis recognize e.g. {:local, name} and [].
+fn inert(value: &Expr) -> bool {
+    match &value.node {
+        Node::Atom { .. }
+        | Node::Binary { .. }
+        | Node::Bitstring { .. }
+        | Node::Float { .. }
+        | Node::Integer { .. }
+        | Node::Variable { .. } => true,
+        Node::Tuple { items } | Node::List { items, tail: None } => items.iter().all(inert),
+        _ => false,
+    }
+}
+
 impl Pass {
     fn clauses(&mut self, clauses: &mut [Clause]) {
         for c in clauses {
@@ -153,15 +169,7 @@ impl Pass {
         for (prefix, value) in parts {
             items.extend(prefix);
             // An earlier effect must run before a later operand's prefix.
-            if !matches!(
-                value.node,
-                Node::Atom { .. }
-                    | Node::Binary { .. }
-                    | Node::Bitstring { .. }
-                    | Node::Float { .. }
-                    | Node::Integer { .. }
-                    | Node::Variable { .. }
-            ) {
+            if !inert(value) {
                 items.push(self.save(value));
             }
         }
