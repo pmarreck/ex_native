@@ -77,3 +77,63 @@ EX
 invalid_import 'EXN_ALLOW_MISSING_ELSE=1'
 grep -F 'sub/test.exs:' stderr
 EXN_ALLOW_MISSING_ELSE=1 MIX_ENV=test exn check imports --native
+
+# Literal and computed manifests use the same config path. The earlier
+# invalid file at the default location must now be completely ignored.
+cat >imports/mix.exs <<'EX'
+defmodule MyApp.MixProject do
+  use Mix.Project
+  def project, do: [app: :my_app, version: "0.1.0", config_path: "settings/build.exs"]
+end
+EX
+invalid_import 'settings/build.exs'
+mkdir imports/settings
+cat >imports/settings/build.exs <<'EX'
+import Config
+config :my_app, :options, handler: MyApp.Other, label: MyApp.Missing
+EX
+MIX_ENV=test exn explain-reachability imports --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  length == 1 and (.[0].file | endswith("/settings/build.exs")) and
+  .[0].line == 2 and .[0].config_path == ["my_app","options","handler"]'
+cat >imports/settings/runtime.exs <<'EX'
+import Config
+config :my_app, :options, handler: MyApp.Other
+EX
+MIX_ENV=test exn explain-reachability imports --native | jq -e '
+  .source_aliases | map(select(.config_receiver)) |
+  length == 1 and (.[0].file | endswith("/settings/runtime.exs")) and
+  .[0].line == 2 and .[0].config_path == ["my_app","options","handler"]'
+cat >imports/settings/runtime.exs <<'EX'
+import Config
+config :my_app, :options, handler: if(true, do: MyApp.Other)
+EX
+invalid_import 'EXN_ALLOW_MISSING_ELSE=1'
+grep -F 'settings/runtime.exs:' stderr
+
+# Only the exact default path is optional. Mix treats an equivalent
+# spelling as an explicit request to read a file.
+mkdir -p absent/lib
+cat >absent/mix.exs <<'EX'
+defmodule MyApp.MixProject do
+  use Mix.Project
+  def project, do: [app: :my_app, version: "0.1.0", config_path: "config/config.exs"]
+end
+EX
+cat >absent/lib/main.ex <<'EX'
+defmodule MyApp do
+  def main, do: :ok
+end
+EX
+exn check absent --native
+cat >absent/mix.exs <<'EX'
+defmodule MyApp.MixProject do
+  use Mix.Project
+  def project, do: [app: :my_app, version: "0.1.0", config_path: "./config/config.exs"]
+end
+EX
+if exn check absent --native >stdout 2>stderr; then
+  echo 'accepted explicitly selected missing configuration' >&2
+  exit 1
+fi
+grep -F 'config/config.exs:' stderr

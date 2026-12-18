@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Manifest {
     pub app: String,
     pub version: String,
+    pub config_path: PathBuf,
     elixir: Option<String>,
     pub application: Application,
     pub paths: Vec<PathBuf>,
@@ -266,6 +267,7 @@ fn validate(project: &Term, app_options: Application, profile: &Profile) -> Opti
             "app",
             "version",
             "elixir",
+            "config_path",
             "deps",
             "elixirc_paths",
             "erlc_paths",
@@ -278,6 +280,10 @@ fn validate(project: &Term, app_options: Application, profile: &Profile) -> Opti
         Some(paths) => list(paths)?.iter().map(path).collect(),
     };
     Some(Manifest {
+        config_path: match get(project, "config_path") {
+            None => PathBuf::from(super::DEFAULT_CONFIG),
+            Some(value) => path(value)?,
+        },
         elixir: match get(project, "elixir") {
             None => None,
             Some(value) => Some(string(value)?.to_owned()),

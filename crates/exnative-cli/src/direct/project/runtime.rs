@@ -260,10 +260,22 @@ fn insert(node: &mut Term, body: &mut Option<Term>) {
 }
 
 pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> Result<(), Failure> {
-    let path = graph.paths[root].join("config/runtime.exs");
+    let directory = &graph.paths[root];
+    let path = directory
+        .join(&graph.config_path)
+        .with_file_name("runtime.exs");
     if !path.try_exists().map_err(|e| e.to_string())? {
         return Ok(());
     }
+    let path = path
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+    let relative = path.strip_prefix(directory).map_err(|_| {
+        format!(
+            "{}: runtime configuration outside application",
+            path.display()
+        )
+    })?;
     let file = utf8(&path)?;
     let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let (forms, warnings) = super::super::parse_source(file, &text)?;
@@ -288,7 +300,7 @@ pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> R
     graph.units.push(Unit {
         app: root.into(),
         file: file.into(),
-        relative: "config/runtime.exs".into(),
+        relative: utf8(relative)?.into(),
         forms: module,
     });
     out.project.runtime_loader = Some(MODULE.into());

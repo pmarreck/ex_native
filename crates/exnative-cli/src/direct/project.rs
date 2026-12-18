@@ -22,6 +22,8 @@ use std::{
     rc::Rc,
 };
 
+const DEFAULT_CONFIG: &str = "config/config.exs";
+
 struct Unit {
     app: String,
     file: String,
@@ -64,6 +66,8 @@ fn utf8(path: &Path) -> Result<&str, String> {
 
 #[derive(Default)]
 struct Graph {
+    // Only the root project loads build and runtime configuration.
+    config_path: PathBuf,
     paths: BTreeMap<String, PathBuf>,
     active: BTreeSet<PathBuf>,
     units: Vec<Unit>,
@@ -101,6 +105,9 @@ impl Graph {
             return Ok(name.to_owned());
         }
         let manifest = manifest::read(&root, expected.is_none(), profile, &mut self.warnings)?;
+        if expected.is_none() {
+            self.config_path = manifest.config_path;
+        }
         let app = manifest.app;
         if let Some(name) = expected
             && name != app
@@ -255,15 +262,15 @@ impl Graph {
 }
 
 fn configuration(
+    relative: &Path,
     profile: &manifest::Profile,
     root: &Path,
     lib: &exnative_expander::library::Library,
     out: &mut Compilation,
     specs: &mut [ApplicationSpec],
 ) -> Result<Settings, String> {
-    let config = root.join("config");
-    let source = config.join("config.exs");
-    if !source.try_exists().map_err(|e| e.to_string())? {
+    let source = root.join(relative);
+    if relative.as_os_str() == DEFAULT_CONFIG && !source.try_exists().map_err(|e| e.to_string())? {
         return Ok(Settings::default());
     }
     let file = utf8(&source)?;
@@ -325,6 +332,7 @@ pub(super) fn compile(
         )?);
     }
     let settings = configuration(
+        &graph.config_path,
         &profile,
         &graph.paths[&root],
         lib,

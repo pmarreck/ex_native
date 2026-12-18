@@ -4,7 +4,8 @@ cat >calculated/mix.exs <<'EX'
 defmodule Calculated.MixProject do
   use Mix.Project
   @version "0.1.0"
-  def project, do: [app: :calculated, version: @version, elixir: requirement(), deps: deps()]
+  def project, do: [app: :calculated, version: @version, elixir: requirement(), config_path: settings(), deps: deps()]
+  defp settings, do: "settings/build.exs"
   defp requirement, do: if(Version.match?(@version, "~> 0.1"), do: "~> 1.20", else: "~> 99.0")
   def application, do: [env: [mode: mode(Mix.env()), target: Mix.target(), version: @version]]
   defp mode(:test), do: :testing
@@ -53,8 +54,8 @@ defmodule Helper do
   def answer, do: 42
 end
 EX
-mkdir -p calculated/config/profiles
-cat >calculated/config/config.exs <<'EX'
+mkdir -p calculated/settings/profiles
+cat >calculated/settings/build.exs <<'EX'
 import Config
 limit = if config_env() == :test, do: 5, else: 2
 config :calculated, :options, [retry: [floor: 0, max: 10], location: %{"region" => :west}, note: nil]
@@ -65,32 +66,41 @@ config :calculated, :options, retry: [max: limit]
 config :calculated, first: :main_first, second: :main_second
 config :helper, first: :dep_first, second: :dep_second
 EX
-cat >calculated/config/profiles/dev.exs <<'EX'
+cat >calculated/settings/profiles/dev.exs <<'EX'
 import Config
 limit = 99
 config :calculated, :options, retry: [floor: 2, max: limit]
 import_config "../#{config_target()}.exs"
 EX
-cat >calculated/config/profiles/test.exs <<'EX'
+cat >calculated/settings/profiles/test.exs <<'EX'
 import Config
 limit = 99
 config :calculated, :options, retry: [floor: 5, max: limit]
 import_config "../#{config_target()}.exs"
 EX
-cat >calculated/config/host.exs <<'EX'
+cat >calculated/settings/host.exs <<'EX'
 import Config
 config :calculated, :options, location: %{"region" => :east}
 config :calculated, :built, {config_env(), :host}
 EX
-cat >calculated/config/board.exs <<'EX'
+cat >calculated/settings/board.exs <<'EX'
 import Config
 config :calculated, :options, location: %{"region" => :east}
 config :calculated, :built, {config_env(), :board}
 EX
-cat >calculated/config/runtime.exs <<'EX'
+cat >calculated/settings/runtime.exs <<'EX'
 import Config
 board = config_target()
 config :calculated, :startup, {config_env(), board}
+EX
+mkdir calculated/config
+cat >calculated/config/config.exs <<'EX'
+import Config
+config :calculated, :built, :wrong_config
+EX
+cat >calculated/config/runtime.exs <<'EX'
+import Config
+config :calculated, :startup, :wrong_runtime
 EX
 cat >calculated/lib/main.ex <<'EX'
 defmodule Calculated do

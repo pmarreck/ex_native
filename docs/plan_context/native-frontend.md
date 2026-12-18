@@ -938,6 +938,16 @@ requirement computed with `Version.match?/2`.
 
 ### Configuration values and their source locations
 
+The root manifest can select its build file with a relative
+`config_path:`, including one returned by a helper. The compiler looks
+for `runtime.exs` beside that file. Only the exact default spelling
+`config/config.exs` may be absent. Pinned Mix and the Rust compiler
+agreed on an omitted path, the default string, a relative path with
+a leading `./` and a custom path. The latter two failed when missing.
+The native and actor comparison places different values at the default
+paths and checks that the selected files determine both settings.
+Source reports and fallback diagnostics use the selected file paths.
+
 The Rust compiler evaluates local bindings in source order and merges
 nested keyword settings across calls to Config. A later write to one
 field can leave a sibling in place. Maps replace the prior value.
