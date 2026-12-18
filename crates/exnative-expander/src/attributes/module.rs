@@ -13,6 +13,7 @@ use crate::meta;
 
 #[derive(Debug)]
 pub(super) struct Module {
+    pub diagnostics: Rc<RefCell<crate::warnings::Warnings>>,
     pub loader: Option<crate::state::Loader>,
     pub name: String,
     pub attributes: Rc<RefCell<Attributes>>,
@@ -26,6 +27,14 @@ pub(super) struct Module {
 impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
+            ("Elixir.IO", "puts" | "write", [Value::Binary(bytes)]) => {
+                let mut diagnostics = self.diagnostics.borrow_mut();
+                diagnostics.stdout.extend_from_slice(bytes);
+                if function == "puts" {
+                    diagnostics.stdout.push(b'\n');
+                }
+                return Some(Ok(Value::atom("ok")));
+            }
             ("Elixir.Path", "join", [Value::Binary(parent), Value::Binary(child)]) => {
                 let parent = std::str::from_utf8(parent).ok()?;
                 let child = std::str::from_utf8(child).ok()?;

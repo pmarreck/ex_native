@@ -103,6 +103,7 @@ expander/rejects/raises/for-option-not-a-pair.ex
 expander/rejects/raises/get-in-empty.ex
 expander/rejects/raises/guard-multiple.ex
 expander/rejects/raises/guard-pattern.ex
+expander/rejects/raises/macro-runtime.ex
 expander/rejects/raises/module-named-nil.ex
 expander/rejects/raises/pop-in-empty.ex
 expander/rejects/raises/pop-in-field.ex

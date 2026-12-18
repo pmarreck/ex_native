@@ -41,6 +41,13 @@ impl Frame<'_> {
         args: &[Value],
     ) -> Option<Evaluated<Value>> {
         match (module, name, args) {
+            ("Elixir.RuntimeError", "exception", [message @ Value::Binary(_)]) => {
+                Some(Ok(Value::map(vec![
+                    (Value::atom("__struct__"), Value::atom(module)),
+                    (Value::atom("__exception__"), Value::boolean(true)),
+                    (Value::atom("message"), message.clone()),
+                ])))
+            }
             ("Elixir.Range", "new", [first, last]) => {
                 let descending = first.as_big()?.compare(&last.as_big()?).is_gt();
                 Some(Ok(range(

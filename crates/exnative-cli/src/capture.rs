@@ -106,7 +106,7 @@ pub(crate) fn capture(
             references,
             warnings,
         } = direct::compile(source, target == Target::Actor).map_err(|failure| (1, failure.0))?;
-        let frontend_warnings = warnings.len();
+        let frontend_warnings = warnings.iter().filter(|d| d.severity == "warning").count();
         for diagnostic in warnings {
             diagnostic.source_excerpt(source, json).print(json);
         }

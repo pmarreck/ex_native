@@ -308,6 +308,31 @@ pub(crate) fn run_quoted(
         Ok(result) => result,
         Err(Stopped::Raised {
             class: exnative_eval::Class::Error,
+            reason: Value::Map(fields),
+            ..
+        }) if exnative_eval::value::get(&fields, &Value::atom("__exception__"))
+            .is_some_and(|tag| matches!(tag, Value::Atom(name) if name == "true"))
+            && matches!(exnative_eval::value::get(&fields, &Value::atom("__struct__")),
+                Some(Value::Atom(name)) if name == "Elixir.RuntimeError") =>
+        {
+            let Some(Value::Binary(bytes)) =
+                exnative_eval::value::get(&fields, &Value::atom("message"))
+            else {
+                return crate::raise("Elixir.RuntimeError");
+            };
+            let module = "Elixir.RuntimeError".to_owned();
+            let mut detail = crate::Diagnostic::at(call_meta, module.clone());
+            detail.message = Some(format!(
+                "** (RuntimeError) {}",
+                String::from_utf8_lossy(bytes)
+            ));
+            return Err(crate::Stop::Raised(crate::Exception {
+                module,
+                detail: Some(Box::new(detail)),
+            }));
+        }
+        Err(Stopped::Raised {
+            class: exnative_eval::Class::Error,
             reason: Value::Atom(reason),
             ..
         }) if receiver == KERNEL
@@ -336,6 +361,18 @@ pub(crate) fn run_quoted(
             ));
         }
     };
+    if receiver == KERNEL && name == "sigil_R" && args.len() == 2 {
+        e.warnings
+            .borrow_mut()
+            .macro_warnings
+            .push(crate::Diagnostic::at(
+                call_meta,
+                crate::worded(
+                    "deprecated_sigil",
+                    "~R/.../ is deprecated, use ~r/.../ instead".to_owned(),
+                ),
+            ));
+    }
     let Some(quoted) = result.to_term() else {
         return unsupported("a macro whose result holds a function");
     };

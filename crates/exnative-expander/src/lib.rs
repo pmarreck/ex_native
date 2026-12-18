@@ -164,6 +164,14 @@ impl Diagnostic {
     }
 }
 
+/// An exception aborts expansion without a compiler diagnostic. The
+/// evaluator can also supply the message and position of a macro call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exception {
+    pub module: String,
+    pub detail: Option<Box<Diagnostic>>,
+}
+
 /// Why the expansion of a form stopped.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
@@ -175,7 +183,7 @@ pub enum Stop {
     /// no diagnostic of its own: a struct's `__struct__/1` raising for a
     /// missing or unknown key, or Elixir's own code failing to match. It
     /// names the exception's module.
-    Raised(String),
+    Raised(Exception),
 }
 
 /// The result of expanding a form.
@@ -192,7 +200,10 @@ pub(crate) fn file_error<T>(meta: &Term, reason: impl Into<Reason>) -> Expanded<
 
 /// An exception Elixir raises while expanding, named by its module.
 pub(crate) fn raise<T>(exception: &str) -> Expanded<T> {
-    Err(Stop::Raised(exception.to_owned()))
+    Err(Stop::Raised(Exception {
+        module: exception.to_owned(),
+        detail: None,
+    }))
 }
 
 /// `elixir_errors:function_error/4`: inside a function, an error logged

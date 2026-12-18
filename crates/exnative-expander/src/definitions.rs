@@ -72,7 +72,7 @@ pub enum Expansion {
 #[derive(Debug, Default, PartialEq)]
 pub struct Rejection {
     pub errors: Vec<Diagnostic>,
-    pub raised: Option<String>,
+    pub raised: Option<crate::Exception>,
     pub warnings: Warnings,
 }
 

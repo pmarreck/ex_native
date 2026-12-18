@@ -114,6 +114,24 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
         // The arguments of error/2 go only to the stacktrace, which the
         // evaluator does not keep.
         ("error", [reason]) | ("error", [reason, _]) => raise(Class::Error, reason),
+        // Kernel.raise/1 supplies stacktrace metadata. Only the reason
+        // reaches catch or rescue. Leave unknown option forms unsupported.
+        (
+            "error",
+            [
+                reason,
+                Value::Atom(marker),
+                Value::List { items, tail: None },
+            ],
+        ) if marker == "none"
+            && items.iter().all(|item| {
+                matches!(item,
+                Value::Tuple(pair) if matches!(pair.as_slice(),
+                    [Value::Atom(key), Value::Map(_)] if key == "error_info"))
+            }) =>
+        {
+            raise(Class::Error, reason)
+        }
         ("+", [a, b]) => arithmetic(a, b, i64::checked_add, Big::add, |x, y| x + y),
         ("-", [a, b]) => arithmetic(a, b, i64::checked_sub, Big::sub, |x, y| x - y),
         ("*", [a, b]) => arithmetic(a, b, i64::checked_mul, Big::mul, |x, y| x * y),

@@ -71,27 +71,36 @@ fn standalone_syntax_error_survives_lowering() {
 pub(super) fn failure(file: &str, error: super::Stop) -> Failure {
     match error {
         super::Stop::Error(error) => diagnostic(file, &[error], None),
+        super::Stop::Raised(error) => diagnostic(file, &[], Some(&error)),
         other => super::stopped(file, other).into(),
     }
 }
 
 pub(super) fn rejected(file: &str, rejection: exnative_expander::Rejection) -> Failure {
-    diagnostic(file, &rejection.errors, rejection.raised.as_deref())
+    diagnostic(file, &rejection.errors, rejection.raised.as_ref())
 }
 
 // Keep additional errors in the report. The CLI can highlight one span
 // per diagnostic, so take its location from the first source error.
-fn diagnostic(file: &str, errors: &[super::ExpansionError], raised: Option<&str>) -> Failure {
+fn diagnostic(
+    file: &str,
+    errors: &[super::ExpansionError],
+    raised: Option<&exnative_expander::Exception>,
+) -> Failure {
     let mut messages: Vec<_> = errors
         .iter()
         .cloned()
         .map(|error| super::expansion_error(file, error))
         .collect();
-    if let Some(name) = raised {
-        messages.push(format!("{file}: {name} raised during expansion"));
+    let detail = raised.and_then(|error| error.detail.as_deref());
+    if let Some(exception) = raised {
+        messages.push(match detail {
+            Some(error) => super::expansion_error(file, error.clone()),
+            None => format!("{file}: {} raised during expansion", exception.module),
+        });
     }
     let mut error = Diagnostic::error("EXN-SOURCE", messages.join("\n"));
-    if let Some(first) = errors.first()
+    if let Some(first) = errors.first().or(detail)
         && let Ok(line) = u32::try_from(first.line)
         && line != 0
     {
@@ -122,4 +131,49 @@ fn undefined_function_highlights_the_identifier_in_an_unreachable_body() {
     let span = failure.0.span.as_ref().unwrap();
     assert_eq!((span.line, span.column), (3, 21));
     assert_eq!((span.end_line, span.end_column), (Some(3), Some(28)));
+}
+
+#[test]
+fn macro_runtime_error_reaches_the_invocation() {
+    let text = r#"defmodule RaiseMacro do
+  defmacro explode, do: raise("expansion failed")
+end
+defmodule BrokenExpansion do
+  require RaiseMacro
+  def main, do: RaiseMacro.explode()
+end"#;
+    let failure = super::lower("expand.ex", text, Some(Default::default()))
+        .err()
+        .unwrap();
+    assert_eq!(failure.0.code, "EXN-SOURCE", "{:?}", failure.0);
+    assert!(failure.0.message.contains("expansion failed"));
+    assert_eq!(failure.0.span.as_ref().unwrap().line, 6);
+}
+
+#[test]
+fn uppercase_regex_warns_even_in_a_pruned_function() {
+    let text = "defmodule Sigils do\n  def main, do: ~r/item/\n  def other, do: ~R/item/\nend";
+    let program = super::lower("sigils.ex", text, Some(Default::default())).unwrap();
+    let deprecated: Vec<_> = program
+        .warnings
+        .iter()
+        .filter(|warning| warning.message.contains("~R/.../ is deprecated"))
+        .collect();
+    assert_eq!(deprecated.len(), 1);
+    assert_eq!(deprecated[0].span.as_ref().unwrap().line, 3);
+}
+
+#[test]
+fn only_evaluated_module_output_is_reported() {
+    let source = r#"defmodule Output do
+  IO.write("compile ")
+  IO.puts("phase")
+  def main, do: IO.puts("run phase")
+end"#;
+    let program = super::lower("output.ex", source, Some(Default::default())).unwrap();
+    assert_eq!(program.warnings.len(), 1);
+    let output = &program.warnings[0];
+    assert_eq!(output.code, "EXN-FRONTEND-OUTPUT");
+    assert_eq!(output.severity, "info");
+    assert_eq!(output.message, "stdout: compile phase");
 }

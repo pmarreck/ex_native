@@ -206,6 +206,11 @@ pub(crate) fn apply_options(e: &Env, module: &str, options: &Term) {
 /// The warnings of a file, in the order Elixir emits them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Warnings {
+    /// Bytes written by evaluated module code, kept off the CLI output stream.
+    pub stdout: Vec<u8>,
+    /// Diagnostics emitted by a macro during evaluation, separate from
+    /// expansion warnings associated with an Erlang compiler emitter.
+    pub macro_warnings: Vec<crate::Diagnostic>,
     /// Missing-require diagnostics, checked after a module compiles.
     pub missing_require: Vec<MissingRequire>,
     pub list: Vec<Warning>,

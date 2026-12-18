@@ -285,6 +285,7 @@ pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) ->
 /// with the module as its host.
 pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
     let host = Module {
+        diagnostics: e.warnings.clone(),
         loader: e.loader.clone(),
         name: module.to_owned(),
         attributes: Rc::clone(&e.attributes),

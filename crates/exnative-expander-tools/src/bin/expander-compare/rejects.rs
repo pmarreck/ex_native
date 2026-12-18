@@ -183,7 +183,7 @@ fn judge(case: &str, ours: &Rejection, recorded: &Recorded) -> Result<(), String
             recorded.positions, recorded.messages
         ));
     }
-    if ours.raised != recorded.raised {
+    if ours.raised.as_ref().map(|exception| &exception.module) != recorded.raised.as_ref() {
         return Err(format!(
             "stops with {:?}, where Elixir raises {:?}",
             ours.raised, recorded.raised

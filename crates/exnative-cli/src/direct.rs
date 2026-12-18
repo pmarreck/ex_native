@@ -90,7 +90,10 @@ fn stopped(file: &str, reason: Stop) -> String {
     match reason {
         Stop::Unsupported(feature) => format!("{file}: unsupported {feature}"),
         Stop::Error(error) => expansion_error(file, error),
-        Stop::Raised(name) => format!("{file}: {name} raised during expansion"),
+        Stop::Raised(error) => match error.detail {
+            Some(detail) => expansion_error(file, *detail),
+            None => format!("{file}: {} raised during expansion", error.module),
+        },
     }
 }
 
@@ -203,12 +206,31 @@ fn translate(
     if let Some(reason) = warnings.unsupported {
         return Err(format!("{file}: unsupported warning: {reason}").into());
     }
+    if !warnings.stdout.is_empty() {
+        let mut output = Diagnostic::error(
+            "EXN-FRONTEND-OUTPUT",
+            format!(
+                "stdout: {}",
+                String::from_utf8_lossy(&warnings.stdout).trim_end()
+            ),
+        );
+        output.severity = "info".into();
+        diagnostics.push(output);
+    }
     for w in warnings.list {
         diagnostics.push(warning(
             &w.file,
             w.line as u32,
             w.column.map(|c| c as u32),
             w.message,
+        ));
+    }
+    for w in warnings.macro_warnings {
+        diagnostics.push(warning(
+            file,
+            w.line as u32,
+            w.column.map(|c| c as u32),
+            w.message.unwrap_or(w.reason),
         ));
     }
     for w in warnings.missing_require {

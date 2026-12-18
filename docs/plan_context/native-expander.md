@@ -1409,3 +1409,11 @@ table. Executing a local macro can still request a snapshot. A test
 counts payload construction for modules with 1, 16 and 64 ordinary
 definitions. Each builds one final payload, independent of the number
 of declarations. The old code already built two for a single definition.
+
+The macro runtime error fixture raises during expansion of a call from
+another module. Pinned Elixir reports an exception without a compiler
+error. The Rust expander returns the same exception class and separately
+retains its message and invocation position for the CLI. All 161 negative
+programs match, including the two milestone cases. The comparison still
+covers 922 expanded modules. Evaluated module output is informational and
+does not increase the warning count.
