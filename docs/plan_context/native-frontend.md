@@ -667,9 +667,10 @@ For `config/runtime.exs` the compiler builds a native initializer. It
 evaluates configuration values in source order before writing settings.
 The check runs a single binary twice with different environments. Its
 greeting and port must follow the launch environment. Its choice of
-development and host settings must follow the build environment. A
-nonliteral application name must stop compilation. General runtime
-control flow and unbounded setting names remain outside this subset.
+development and host settings must follow the build environment.
+Applications and keys can come from finite choices, including local
+variables. A destination the compiler cannot bound stops compilation.
+See the runtime configuration examples below for the branch checks.
 
 The independent check rebuilds `tests/project/simple` for two environments,
 edits the transitive dependency and moves the root source directory. Its

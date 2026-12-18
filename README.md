@@ -195,11 +195,28 @@ MIX_ENV=test ./result/bin/exn run tests/project/simple --native
 
 The script prints two lines. The project prints `41` in development and
 `49` in test. Rust evaluates `config/config.exs` in the selected environment.
-For a project with `config/runtime.exs`, the independent compiler handles
-literal application names and keys, assignments and branches selected by
-the build environment or target. The generated program reads runtime
-environment variables at startup. Computed manifests, unknown project
-options and other script statements get a diagnostic.
+For a project with `config/runtime.exs`, the compiler resolves
+`config_env()` and `config_target()` at build time. The generated program
+reads environment variables at startup. Assignments and branches can
+select an application or a key from a finite set of atoms.
+
+```elixir
+import Config
+
+key =
+  case System.get_env("PROFILE") do
+    "test" -> :test_handler
+    _ -> :handler
+  end
+
+config :my_app, key, MyApp.Handler
+```
+
+The program writes only the selected setting. If the project uses that
+setting as a module receiver, every possible receiver must be available
+in the executable. A module name stored only as data stays an atom.
+The compiler rejects an application or key computed from unrestricted
+input, such as `String.to_atom(System.get_env("KEY"))`.
 
 ### Trying ExNative's own parser
 
