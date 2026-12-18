@@ -1,10 +1,13 @@
 -module(otp_counter).
 -behaviour(gen_server).
--export([start/1, bump/2, read/1, init/1, handle_call/3, handle_cast/2]).
+-export([start/1, bump/2, read/1, pause/1, state/1, resume/1, init/1, handle_call/3, handle_cast/2]).
 
 start(N) -> gen_server:start(?MODULE, N, []).
 bump(Pid, N) -> gen_server:cast(Pid, {add, N}).
 read(Pid) -> gen_server:call(Pid, read).
+pause(Pid) -> sys:suspend(Pid).
+state(Pid) -> sys:get_state(Pid, infinity).
+resume(Pid) -> sys:resume(Pid, 5000).
 init(N) -> {ok, N}.
 handle_call(read, _From, State) -> {reply, State, State};
 handle_call(thrown, _From, State) -> erlang:throw({reply, State + 1, State + 2});

@@ -336,3 +336,10 @@ in order, yielding 42. Resuming again succeeds. The final stop terminates
 the suspended process and frees the registration. This checks both forms
 of the commands without sleeps or a second queue. The application
 controller retains its existing environment mutation queue.
+
+The [mixed client check](../../tests/m0/independent-erlang-functions.sh)
+also compiles the [Erlang counter](../../tests/project/gen-server/otp_counter.erl)
+with calls to sys:suspend/1, sys:get_state/2 and sys:resume/2. An Elixir
+cast waits while the counter is suspended. The Erlang read sees 9 and
+the Elixir read after resume sees 14. The generated application must
+report the four system adapters and no original library code.
