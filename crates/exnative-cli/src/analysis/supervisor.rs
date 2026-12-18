@@ -1,8 +1,30 @@
+mod module_child;
 use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
 use crate::analysis::CanonicalTypes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// A direct map already contains its start arguments. With a callback, the
+/// caller first evaluates the input, then computes the startup argument by
+/// calling child_spec/1. Both expressions must be visible to analysis.
+pub struct ChildArguments {
+    pub spec_input: Option<Box<TypedExpr>>,
+    pub startup: Vec<TypedExpr>,
+}
+
+impl ChildArguments {
+    pub fn inputs(&self) -> &[TypedExpr] {
+        self.spec_input
+            .as_deref()
+            .map(std::slice::from_ref)
+            .unwrap_or(&self.startup)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &TypedExpr> {
+        self.spec_input.as_deref().into_iter().chain(&self.startup)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub enum ChildRestart {
@@ -28,7 +50,7 @@ pub struct SupervisorChild {
     pub id: String,
     pub restart: ChildRestart,
     pub shutdown: ChildShutdown,
-    pub arguments: Vec<TypedExpr>,
+    pub arguments: ChildArguments,
     pub start: TypedExpr,
 }
 
@@ -199,21 +221,12 @@ impl Analyzer<'_> {
         Ok(())
     }
 
-    fn supervisor_child(&mut self, child: TypedExpr) -> Result<SupervisorChild, Diagnostic> {
-        let invalid =
-            |text: &'static str| Diagnostic::error("EXN-SUPERVISOR", text).at(&child.span);
-        let ExprKind::Map(entries) = child.kind else {
-            return Err(self.with_path(invalid("expected a literal child specification map")));
-        };
-        let mut spec = BTreeMap::new();
-        for (key, value) in entries {
-            let ExprKind::Atom(key) = key.kind else {
-                return Err(self.with_path(invalid("child specification keys must be atoms")));
-            };
-            if spec.insert(key, value.kind).is_some() {
-                return Err(self.with_path(invalid("duplicate child specification key")));
-            }
-        }
+    fn child_policy(
+        &self,
+        mut spec: BTreeMap<&str, &ExprKind>,
+        span: &Span,
+    ) -> Result<(String, (ChildRestart, ChildShutdown)), Diagnostic> {
+        let invalid = |text: &'static str| Diagnostic::error("EXN-SUPERVISOR", text).at(span);
         let Some(ExprKind::Atom(id)) = spec.remove("id") else {
             return Err(self.with_path(invalid("native child ID must be a literal atom")));
         };
@@ -232,21 +245,43 @@ impl Analyzer<'_> {
         };
         let shutdown = match spec.remove("shutdown") {
             None => ChildShutdown::Graceful(default_grace),
-            Some(ExprKind::Integer(wait)) if wait >= 0 => {
-                ChildShutdown::Graceful(Some(wait as u64))
+            Some(ExprKind::Integer(wait)) if *wait >= 0 => {
+                ChildShutdown::Graceful(Some(*wait as u64))
             }
             Some(ExprKind::Atom(name)) if name == "infinity" => ChildShutdown::Graceful(None),
             Some(ExprKind::Atom(name)) if name == "brutal_kill" => ChildShutdown::BrutalKill,
             _ => return Err(self.with_path(invalid("unsupported child shutdown policy"))),
         };
-        let Some(ExprKind::Tuple(mfa)) = spec.remove("start") else {
+        if !spec.is_empty() {
+            return Err(self.with_path(invalid("unsupported supervisor child specification key")));
+        }
+        Ok((id.clone(), (restart, shutdown)))
+    }
+
+    fn supervisor_child(&mut self, child: TypedExpr) -> Result<SupervisorChild, Diagnostic> {
+        let ExprKind::Map(entries) = child.kind else {
+            return self.module_child(child);
+        };
+        let invalid =
+            |text: &'static str| Diagnostic::error("EXN-SUPERVISOR", text).at(&child.span);
+        let mut spec = BTreeMap::new();
+        for (key, value) in &entries {
+            let ExprKind::Atom(key) = &key.kind else {
+                return Err(self.with_path(invalid("child specification keys must be atoms")));
+            };
+            if spec.insert(key.as_str(), &value.kind).is_some() {
+                return Err(self.with_path(invalid("duplicate child specification key")));
+            }
+        }
+        spec.remove("start");
+        let (id, policy) = self.child_policy(spec, &child.span)?;
+        let Some(ExprKind::Tuple(mfa)) = entries.into_iter().find_map(|(key, val)| {
+            matches!(key.kind, ExprKind::Atom(key) if key == "start").then_some(val.kind)
+        }) else {
             return Err(self.with_path(invalid(
                 "child startup requires a literal {module, function, args}",
             )));
         };
-        if !spec.is_empty() {
-            return Err(self.with_path(invalid("unsupported supervisor child specification key")));
-        }
         let Ok([module, function, arguments]): Result<[TypedExpr; 3], _> = mfa.try_into() else {
             return Err(self.with_path(invalid("invalid child startup tuple arity")));
         };
@@ -265,14 +300,7 @@ impl Analyzer<'_> {
         };
         let module = module.strip_prefix("Elixir.").unwrap_or(&module);
         let target = FunctionId::new(module, &function, arguments.len());
-        self.plan_child(
-            id,
-            (restart, shutdown),
-            target,
-            arguments,
-            &child.id,
-            &child.span,
-        )
+        self.plan_child(id, policy, target, arguments, &child.id, &child.span)
     }
 
     pub(super) fn plan_child(
@@ -316,7 +344,10 @@ impl Analyzer<'_> {
             id,
             restart: policy.0,
             shutdown: policy.1,
-            arguments,
+            arguments: ChildArguments {
+                spec_input: None,
+                startup: arguments,
+            },
             start,
         })
     }

@@ -284,3 +284,18 @@ Cancellation detaches the link and kills the child. The caller sees its
 monitor notification and can no longer find the child by name. This tests
 cancellation at an asynchronous suspension point. Synchronous native work
 that never yields still cannot be preempted.
+
+### Child specifications
+
+The [supervised startup comparison](../../tests/project/gen-server/children.ex)
+mixes a bare module, a custom callback with a tuple pattern and a GenServer
+with an overridden ID. The reference program prints the input expressions
+and the registration name before running the callback in the caller. The
+custom start function receives 42 after the callback transforms 41. The
+last child blocks in initialization. Its timeout must name the overridden
+ID and roll back the already registered first child.
+
+Static analysis reads the policy and start target from the lowered function.
+The emitted code runs the callback once and retains the actual start argument
+for restarts. A callback with several possible results needs agreement on
+the policy and target before this optimization can apply.

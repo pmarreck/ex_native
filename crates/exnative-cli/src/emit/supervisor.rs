@@ -21,11 +21,30 @@ pub(super) fn start<'a>(
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
-    rust.push_str("{ use actor_runtime::supervisor; let _children: Vec<supervisor::ChildSpec<ActorMessage, ActorExitReason, ActorDictionary>> = vec![");
-    for child in &plan.children {
+    rust.push_str("{ use actor_runtime::supervisor; ");
+    // Evaluate the complete children list and options in the caller before
+    // invoking any child_spec/1 callback. Restarts reuse its result.
+    for (index, child) in plan.children.iter().enumerate() {
+        let inputs = child.arguments.inputs();
+        for (position, input) in inputs.iter().enumerate() {
+            write!(rust, "let _input{index}_{position} = ").unwrap();
+            expression(input, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+        }
+    }
+    rust.push_str("let _name = ");
+    if let Some(name) = &plan.name {
+        rust.push_str("Some(");
+        expression(name, indices, rust, line, mappings, representation);
+        rust.push(')');
+    } else {
+        rust.push_str("None");
+    }
+    rust.push_str("; let _children: Vec<supervisor::ChildSpec<ActorMessage, ActorExitReason, ActorDictionary>> = vec![");
+    for (index, child) in plan.children.iter().enumerate() {
         emit_child(
             child,
-            FactoryKind::Supervisor,
+            FactoryKind::Supervisor(index),
             indices,
             rust,
             line,
@@ -40,15 +59,7 @@ pub(super) fn start<'a>(
         SupervisorStrategy::RestForOne => "RestForOne",
     };
     let signals = signals(plan.exit_message, plan.down_message, representation);
-    rust.push_str("]; let _name = ");
-    if let Some(name) = &plan.name {
-        rust.push_str("Some(");
-        expression(name, indices, rust, line, mappings, representation);
-        rust.push(')');
-    } else {
-        rust.push_str("None");
-    }
-    write!(rust, "; let _settings = supervisor::Options {{ name: _name, strategy: supervisor::Strategy::{strategy}, max_restarts: {}, max_seconds: {} }}; let _signals = {signals}; ", plan.max_restarts, plan.max_seconds).unwrap();
+    write!(rust, "]; let _settings = supervisor::Options {{ name: _name, strategy: supervisor::Strategy::{strategy}, max_restarts: {}, max_seconds: {} }}; let _signals = {signals}; ", plan.max_restarts, plan.max_seconds).unwrap();
 
     let success = shapes.convert("crate::ExnShared::new((\"ok\", pid))", plan.success, result);
     let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
@@ -117,7 +128,7 @@ pub(super) fn signals(
 
 #[derive(Clone, Copy)]
 pub(super) enum FactoryKind<'a> {
-    Supervisor,
+    Supervisor(usize),
     Application(&'a [ApplicationStateCase]),
 }
 
@@ -140,13 +151,23 @@ pub(super) fn emit_child<'a>(
         ChildShutdown::Graceful(time) => format!("supervisor::Shutdown::Graceful({time:?})"),
     };
     rust.push_str("{ ");
-    for (index, arg) in child.arguments.iter().enumerate() {
-        write!(rust, "let _child_arg{index} = ").unwrap();
-        expression(arg, indices, rust, line, mappings, representation);
+    if let FactoryKind::Supervisor(index) = factory
+        && child.arguments.spec_input.is_some()
+    {
+        write!(rust, "let _start_arg0 = _input{index}_0; ").unwrap();
+    }
+    for (position, arg) in child.arguments.startup.iter().enumerate() {
+        write!(rust, "let _child_arg{position} = ").unwrap();
+        match factory {
+            FactoryKind::Supervisor(index) if child.arguments.spec_input.is_none() => {
+                write!(rust, "_input{index}_{position}").unwrap();
+            }
+            _ => expression(arg, indices, rust, line, mappings, representation),
+        }
         rust.push_str("; ");
     }
     write!(rust, "supervisor::ChildSpec {{ id: {:?}, restart: supervisor::Restart::{restart}, shutdown: {shutdown}, start: Box::new(move |_actor| {{ ", child.id).unwrap();
-    for index in 0..child.arguments.len() {
+    for index in 0..child.arguments.startup.len() {
         write!(rust, "let _start_arg{index} = _child_arg{index}.clone(); ").unwrap();
     }
     rust.push_str("Box::pin(async move { ");
@@ -158,7 +179,7 @@ pub(super) fn emit_child<'a>(
     let mut decoded = startup_result("_value", child.start.ty, factory, representation);
     let raised = actor_exit_reason("_error", representation);
     let error = match factory {
-        FactoryKind::Supervisor => raised,
+        FactoryKind::Supervisor(_) => raised,
         FactoryKind::Application(_) => {
             decoded = format!("({decoded}).map_err(application::StartError::rejected)");
             format!("application::StartError {{ reason: {raised}, exited: true }}")
@@ -224,7 +245,7 @@ fn startup_result(
             if matches!(shapes.get(fields[1]), Some(Shape::ActorPid)) =>
         {
             let started = match factory {
-                FactoryKind::Supervisor => format!("{value}.1"),
+                FactoryKind::Supervisor(_) => format!("{value}.1"),
                 FactoryKind::Application(states) => {
                     application::started_tree(value, fields.get(2).copied(), states, representation)
                 }
