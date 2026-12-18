@@ -307,6 +307,7 @@ fn translate(
             }
             function.struct_constructor = constructor.map(|(_, layout)| layout);
             function.direct_float_frame = float_calls.frame(&function);
+            float_calls.warnings(&function, &mut diagnostics);
             function.specs = signatures
                 .remove(&(name.to_owned(), arity))
                 .unwrap_or_default();
