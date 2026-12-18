@@ -401,3 +401,12 @@ of child_spec/1. The one_for_all comparison stops a sibling twice.
 A temporary worker starts once and a permanent worker starts twice.
 Both runs print the policy selection exactly once. The sibling starts
 after the conditional worker, so the observations need no sleeps.
+
+### Process identity in function contracts
+
+A receive loop can declare pid() as its result and reference() as the
+type of the tag it waits for. The Rust expander and contract checker
+preserve the distinction even inside a tuple. The positive comparison
+skips an unrelated message before the recursive receive. Compiler tests
+reject swapped arguments and an incorrect nested return. A native
+program that reaches either actor type still gets a typespec diagnostic.

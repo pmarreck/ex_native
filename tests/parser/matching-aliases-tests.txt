@@ -448,6 +448,7 @@ tests/project/gen-server/system-replace-wide.ex
 tests/project/gen-server/system-replace-invalid.ex
 tests/project/gen-server/system-replace-choice.ex
 tests/project/gen-server/supervised-policy.ex
+tests/project/gen-server/system-reference.ex
 tests/project/gen-server/system-state.ex
 tests/project/gen-server/system-timeout.ex
 tests/project/gen-server/system-wide.ex

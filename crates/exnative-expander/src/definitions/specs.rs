@@ -159,8 +159,8 @@ fn type_form(form: &Term, e: &Env) -> Expanded<Term> {
     };
     match (name.as_str(), args) {
         (
-            "atom" | "binary" | "float" | "integer" | "number" | "reference" | "non_neg_integer"
-            | "pos_integer" | "neg_integer" | "term",
+            "atom" | "binary" | "float" | "integer" | "number" | "pid" | "reference"
+            | "non_neg_integer" | "pos_integer" | "neg_integer" | "term",
             [],
         ) => Ok(ty(pos, name, vec![])),
         ("list", [item]) => Ok(ty(pos, "list", vec![type_form(item, e)?])),

@@ -102,6 +102,8 @@ fn translate(term: &Term) -> SpecType {
             match (name, list(parameters)) {
                 ("any" | "dynamic" | "term", Some([])) => SpecType::Any,
                 ("atom", Some([])) => SpecType::Atom,
+                ("pid", Some([])) => SpecType::Pid,
+                ("reference", Some([])) => SpecType::Reference,
                 ("binary", Some([])) => SpecType::Binary,
                 ("float", Some([])) => SpecType::Float,
                 ("integer", Some([])) => SpecType::Integer,
@@ -167,5 +169,50 @@ fn translate(term: &Term) -> SpecType {
                 .and_then(inspect_atom)
                 .unwrap_or_else(|| "typespec expression".into()),
         ),
+    }
+}
+
+// Library, standalone and project modules are lowered before the target is
+// selected. Keep an unsupported contract local to its function on native.
+pub(super) fn native(functions: &mut [crate::wire::Function]) {
+    fn restrict(ty: &mut SpecType) {
+        match ty {
+            SpecType::Pid | SpecType::Reference => {
+                *ty = SpecType::Unsupported {
+                    description: ty.to_string(),
+                }
+            }
+            SpecType::Tuple { fields } | SpecType::Union { members: fields } => {
+                fields.iter_mut().for_each(restrict)
+            }
+            SpecType::Map { key, value } => {
+                restrict(key);
+                restrict(value);
+            }
+            SpecType::List { element } => restrict(element),
+            SpecType::Any
+            | SpecType::Atom
+            | SpecType::Binary
+            | SpecType::Float
+            | SpecType::Integer
+            | SpecType::NonNegInteger
+            | SpecType::PosInteger
+            | SpecType::NegInteger
+            | SpecType::Number
+            | SpecType::AnyMap
+            | SpecType::EmptyMap
+            | SpecType::Unsupported { .. } => {}
+        }
+    }
+    for function in functions {
+        for spec in &mut function.specs {
+            if let Spec::Signature {
+                arguments, result, ..
+            } = spec
+            {
+                arguments.iter_mut().for_each(restrict);
+                restrict(result);
+            }
+        }
     }
 }

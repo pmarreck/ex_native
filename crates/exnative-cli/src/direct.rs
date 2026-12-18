@@ -137,6 +137,9 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, Failure> 
     let metadata = library::link(modules, &mut result, actor)?;
     project::bootstrap(&mut result, file, metadata)?;
     enumerable::add(&mut result.functions);
+    if !actor {
+        specs::native(&mut result.functions);
+    }
     Ok(result)
 }
 
@@ -527,32 +530,8 @@ fn bundled() -> exnative_expander::state::Loader {
     }))
 }
 
-#[test]
-fn nested_case_subjects_are_lowered_once_per_pass() {
-    use crate::analysis::{CASE_VISITS, FunctionId, Target, analyze};
-    crate::compiler_stack::with_compiler_stack(|| {
-        let visits = |depth| {
-            let mut subject = "0".to_owned();
-            for _ in 0..depth {
-                subject = format!("(case {subject} do _ -> 1 end)");
-            }
-            let text = format!("defmodule Nest do\n  def main, do: {subject}\nend");
-            let source = lower("nest.ex", &text, Some(Default::default())).unwrap();
-            CASE_VISITS.set(0);
-            analyze(
-                &source.functions,
-                &source.project,
-                FunctionId::new("Nest", "main", 0),
-                Target::Native,
-            )
-            .unwrap();
-            CASE_VISITS.get()
-        };
-        let passes = visits(1);
-        assert!(passes > 0);
-        assert_eq!(visits(6), 6 * passes);
-    });
-}
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod atom_tests;
