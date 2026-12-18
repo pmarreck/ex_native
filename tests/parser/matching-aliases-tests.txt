@@ -12,10 +12,12 @@ tests/evaluator/cases/booleans.ex
 tests/evaluator/cases/calls-out.ex
 tests/evaluator/cases/comprehensions.ex
 tests/evaluator/cases/control.ex
+tests/evaluator/cases/defaults.ex
 tests/evaluator/cases/errors.ex
 tests/evaluator/cases/functions.ex
 tests/evaluator/cases/integers.ex
 tests/evaluator/cases/keyword.ex
+tests/evaluator/cases/previous.ex
 tests/evaluator/cases/quote.ex
 tests/evaluator/cases/try.ex
 tests/evaluator/cases/values.ex
@@ -23,6 +25,7 @@ tests/evaluator/cases/with.ex
 tests/evaluator/oracle.exs
 tests/expander/cases/access-paths.ex
 tests/expander/cases/attributes.ex
+tests/expander/cases/before-compile.ex
 tests/expander/cases/behaviours.ex
 tests/expander/cases/bitstrings.ex
 tests/expander/cases/branches.ex
@@ -60,6 +63,7 @@ tests/expander/cases/macros.ex
 tests/expander/cases/maps.ex
 tests/expander/cases/module-body.ex
 tests/expander/cases/nested-module.ex
+tests/expander/cases/overridable.ex
 tests/expander/cases/patterns.ex
 tests/expander/cases/protocol-targets.ex
 tests/expander/cases/protocol.ex
@@ -73,6 +77,8 @@ tests/expander/cases/script-entry.exs
 tests/expander/cases/script-other-module.exs
 tests/expander/cases/specs.ex
 tests/expander/cases/structs.ex
+tests/expander/cases/super-captures.ex
+tests/expander/cases/super.ex
 tests/expander/cases/top-level-alias.ex
 tests/expander/cases/top-level-import.ex
 tests/expander/cases/try.ex
@@ -107,14 +113,17 @@ tests/m0/independent-branches.ex
 tests/m0/independent-capture.ex
 tests/m0/independent-clauses.ex
 tests/m0/independent-closures.ex
+tests/m0/independent-guards.ex
 tests/m0/independent-handlers.ex
 tests/m0/independent-impl.ex
 tests/m0/independent-keys.ex
+tests/m0/independent-quoted-declarations.ex
 tests/m0/independent-raise.ex
 tests/m0/independent-receivers.ex
 tests/m0/independent-resources.ex
 tests/m0/independent-script-entry.exs
 tests/m0/independent-script.exs
+tests/m0/independent-server.ex
 tests/m0/independent-use-group.ex
 tests/m0/independent-use.ex
 tests/m0/independent-values.ex
@@ -418,6 +427,7 @@ tests/project/file-helper-overlay/lib/main.ex
 tests/project/file-sync-descriptors/fixture.ex
 tests/project/gen-server/actions.ex
 tests/project/gen-server/crash-report.ex
+tests/project/gen-server/defaults.ex
 tests/project/gen-server/deferred.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/gen-server/startup.ex

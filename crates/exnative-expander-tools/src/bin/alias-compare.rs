@@ -2,7 +2,10 @@
 //! compiler traced (tests/parser/alias_oracle.exs).
 //!
 //!   alias-compare --oracle FILE [--matching FILE] [--write-matching FILE]
-//!                 [--list] NAME=DIR...
+//!                 [--list] [--no-assumptions] NAME=DIR...
+//!
+//! With --no-assumptions a traced site after use must be confirmed by
+//! expansion, even when its spelling already gives the right module.
 //!
 //! For each compiled file it parses the same top-level forms and resolves
 //! their aliases. It fails when a reference resolves to a module other than
@@ -337,6 +340,12 @@ fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Tot
             Some((Ok(module), assumed)) if modules.len() == 1 && modules.contains(module) => {
                 totals.resolved += 1;
                 totals.assumed += usize::from(assumed);
+                if list && assumed {
+                    println!(
+                        "ASSUMED {file}:{}:{}: {module} after use",
+                        position.0, position.1
+                    );
+                }
             }
             Some((Ok(module), true)) => {
                 totals.assumption_failed += 1;
@@ -417,6 +426,7 @@ fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Tot
 
 fn run() -> Result<bool, String> {
     let mut args = std::env::args().skip(1);
+    let mut require_proof = false;
     let (mut oracle, mut matching_path, mut write_matching, mut list) = (None, None, None, false);
     let mut corpora = BTreeMap::new();
     while let Some(arg) = args.next() {
@@ -426,6 +436,7 @@ fn run() -> Result<bool, String> {
             "--matching" => matching_path = Some(value()?),
             "--write-matching" => write_matching = Some(value()?),
             "--list" => list = true,
+            "--no-assumptions" => require_proof = true,
             _ => {
                 let (name, dir) = arg
                     .split_once('=')
@@ -445,6 +456,10 @@ fn run() -> Result<bool, String> {
         }
     }
     let mut ok = totals.wrong == 0 && totals.roles_wrong == 0 && totals.definitions_wrong == 0;
+    if require_proof && (totals.assumed != 0 || totals.assumption_failed != 0) {
+        eprintln!("alias-compare: unconfirmed alias resolution after use, pass --list for sites");
+        ok = false;
+    }
     if let Some(path) = matching_path {
         let expected =
             std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;

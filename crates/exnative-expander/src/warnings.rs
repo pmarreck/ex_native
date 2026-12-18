@@ -50,6 +50,7 @@ macro_rules! reasons {
 }
 
 reasons! {
+    SuperInGenServer => ("elixir_expand", "super_in_genserver"),
     /// A variable a pattern defined that nothing read.
     UnusedVar => ("elixir_env", "unused_var"),
     /// An underscored variable that a pattern holds twice.

@@ -32,35 +32,39 @@ use crate::meta::{self, atom, list, triple};
 use crate::state::{Context, Env, ExState};
 use crate::{Expanded, unsupported};
 
-/// Integer's parity guards use the same defguard path as user modules.
-/// Evaluate the operand once in expressions, inline it in guards, and
-/// let project definitions take precedence over built-in macros.
+/// Built-in macros run through the same expansion and evaluation as
+/// user macros. Project definitions always take precedence.
 pub(crate) fn external_payload(receiver: &str, e: &Env) -> Option<Rc<Term>> {
     if let Some(payload) = e.compiled.get(receiver) {
         return Some(payload.clone());
     }
-    if receiver != "Elixir.Integer"
-        || e.loaded.contains_key(receiver)
-        || e.module.as_deref() == Some(receiver)
-    {
+    if e.loaded.contains_key(receiver) || e.module.as_deref() == Some(receiver) {
         return None;
     }
     thread_local! {
         static INTEGER: Option<Rc<Term>> = integer_guards();
+        static SERVER: Option<Rc<Term>> = builtin("Elixir.GenServer", "gen_server.ex", include_str!("macros/gen_server.ex"));
     }
-    INTEGER.with(Clone::clone)
+    match receiver {
+        "Elixir.Integer" => INTEGER.with(Clone::clone),
+        "Elixir.GenServer" => SERVER.with(Clone::clone),
+        _ => None,
+    }
 }
 
 fn integer_guards() -> Option<Rc<Term>> {
-    use crate::definitions::{self, Expansion};
-    use exnative_syntax::parse::{Options, string_to_quoted};
     let source = r#"
       defmodule Integer do
         defguard is_odd(n) when is_integer(n) and :erlang.band(n, 1) == 1
         defguard is_even(n) when is_integer(n) and :erlang.band(n, 1) == 0
       end
     "#;
-    let file = "integer_guards.ex";
+    builtin("Elixir.Integer", "integer_guards.ex", source)
+}
+
+fn builtin(module: &str, file: &str, source: &str) -> Option<Rc<Term>> {
+    use crate::definitions::{self, Expansion};
+    use exnative_syntax::parse::{Options, string_to_quoted};
     let forms = string_to_quoted(
         source,
         file,
@@ -76,7 +80,7 @@ fn integer_guards() -> Option<Rc<Term>> {
     };
     modules
         .into_iter()
-        .find(|m| m.name == "Elixir.Integer")?
+        .find(|m| m.name == module)?
         .payload
         .ok()
         .map(Rc::new)
@@ -357,7 +361,7 @@ fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
 /// `__CALLER__`, the environment of the call a macro runs for: as much of
 /// `Macro.Env` as the macros here read, its context, file, function, line
 /// and module.
-fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Value {
+pub(crate) fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Value {
     let context = match e.context {
         Context::None => Value::nil(),
         Context::Match => Value::atom("match"),

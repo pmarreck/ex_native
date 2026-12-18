@@ -13,6 +13,7 @@
 //! and the payload of the debug info Elixir writes for the module.
 
 mod body;
+mod callbacks;
 mod exception;
 mod fragments;
 mod guards;

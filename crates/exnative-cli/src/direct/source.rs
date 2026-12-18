@@ -228,3 +228,26 @@ fn script_super_reports_the_source_scope() {
         "outside.exs:1:1: cannot invoke super outside module"
     );
 }
+
+#[test]
+fn server_options_run_once_while_the_definition_is_stored() {
+    let source = r#"defmodule Once do
+  use GenServer, id: (IO.puts("at compile time"); :child)
+  def init(x), do: {:ok, x}
+  def main, do: {child_spec(:arg), child_spec(:arg)}
+end"#;
+    let program = super::lower("once.ex", source, Some(Default::default())).unwrap();
+    assert_eq!(program.warnings.len(), 1);
+    assert_eq!(program.warnings[0].code, "EXN-FRONTEND-OUTPUT");
+    assert_eq!(program.warnings[0].message, "stdout: at compile time");
+}
+
+#[test]
+fn generated_server_init_warns_at_the_module() {
+    let source = "\ndefmodule ImplicitInit do\n  use GenServer\n  def main, do: init(7)\nend";
+    let program = super::lower("implicit.ex", source, Some(Default::default())).unwrap();
+    assert_eq!(program.warnings.len(), 1);
+    let diagnostic = &program.warnings[0];
+    assert!(diagnostic.message.contains("function init/1 required by behaviour GenServer is not implemented (in module ImplicitInit)"));
+    assert_eq!(diagnostic.span.as_ref().unwrap().line, 2);
+}

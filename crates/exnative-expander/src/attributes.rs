@@ -281,9 +281,9 @@ pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) ->
     Ok(())
 }
 
-/// `value`, expanded, as the module's body runs it, through the evaluator
-/// with the module as its host.
-pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
+/// Compile-time module services shared by the evaluator and macros,
+/// using the definitions available at the point where they execute.
+pub(crate) fn host(module: &str, e: &Env) -> Rc<dyn exnative_eval::Host> {
     let host = Module {
         diagnostics: e.warnings.clone(),
         loader: e.loader.clone(),
@@ -295,7 +295,11 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
         settings: e.settings.clone(),
         library: e.library.clone(),
     };
-    let mut program = e.library.program().with_host(Rc::new(host));
+    Rc::new(host)
+}
+
+pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
+    let mut program = e.library.program().with_host(host(module, e));
     for (name, payload) in e.compiled.iter() {
         program.load(name, payload)?;
     }

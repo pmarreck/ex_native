@@ -56,6 +56,19 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
 /// Kernel declarations such as defoverridable are interpreted only by the
 /// module body. Reuse ordinary import resolution and lexical tracing.
 pub(crate) fn declaration(meta: &Term, name: &str, arity: usize, e: &Env) -> Expanded<Import> {
+    if let Some(receiver) = quoted_receiver(meta, arity) {
+        if atom(receiver) == Some("Elixir.Kernel")
+            && ((name == "defoverridable" && arity == 1) || at_macro::expands(name, arity))
+        {
+            e.tracker
+                .borrow_mut()
+                .remote_dispatch("Elixir.Kernel", Mode::Compile);
+            return Ok(Import::Macro {
+                receiver: "Elixir.Kernel".into(),
+            });
+        }
+        return quoted_import(receiver, name, arity, e);
+    }
     dispatch(meta, name, arity, e, true)
 }
 

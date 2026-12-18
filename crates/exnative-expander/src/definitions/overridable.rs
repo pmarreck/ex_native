@@ -33,6 +33,7 @@ struct Previous {
     version: usize,
     kind: String,
     original: Option<Definition>,
+    server_callback: bool,
 }
 
 #[derive(Debug, Default)]
@@ -106,6 +107,17 @@ pub(crate) fn target(at: &Term, arity: usize, e: &Env) -> Expanded<(&'static str
         "defmacro" | "defmacrop" => "defmacrop",
         _ => return unsupported("super for an unknown definition kind"),
     };
+    if previous.server_callback {
+        crate::warnings::file_warn(
+            at,
+            e,
+            crate::warnings::Reason::SuperInGenServer,
+            format!(
+                "calling super for GenServer callback {}/{arity} is deprecated",
+                key.0
+            ),
+        );
+    }
     let name = format!("{} (overridable {})", key.0, previous.version);
     if let Some(mut def) = previous.original.take() {
         def.kind = kind.to_owned();
@@ -162,10 +174,18 @@ impl Overrides {
                 self.order.push(key.clone());
                 1
             };
+            let server_callback = meta::get(&current.meta, "context").and_then(meta::atom)
+                == Some("Elixir.GenServer")
+                && matches!(
+                    (key.0.as_str(), key.1),
+                    ("handle_call" | "code_change", 3)
+                        | ("handle_cast" | "handle_info" | "terminate", 2)
+                );
             self.entries.insert(
                 key,
                 Previous {
                     version,
+                    server_callback,
                     kind: current.kind.clone(),
                     original: Some(current),
                 },

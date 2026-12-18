@@ -1503,3 +1503,18 @@ argument order. Missing targets, wrong arity, a guard and a call outside
 a function have rejection controls. A separate CLI test checks the
 top-level script diagnostic without exposing the generated entry name.
 `tests/expander/cases/super.ex` also runs as a native and actor program.
+
+## GenServer and before-compile macros, 2026-12-17
+
+Rust expands an independent GenServer macro. Its callbacks can be
+overridden individually. The before-compile hook supplies an init/1
+when the user omits it. The comparison matches 955 recorded modules,
+177 rejections and 38 programs with warnings. The two-hook example
+checks that a later macro sees the definitions emitted by the first.
+
+`tests/m0/independent-server.ex` replaces every generated callback and
+compares the complete caller expansion against pinned Elixir. Generated
+defaults have different bodies and source locations. The separate
+`tests/project/gen-server/defaults.ex` exercises them through child
+specifications, code changes, termination and a running actor. It does
+not verify default handle_info logging or arbitrary child options.

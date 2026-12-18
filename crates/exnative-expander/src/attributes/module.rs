@@ -27,6 +27,7 @@ pub(super) struct Module {
 impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
+            ("Elixir.Macro", "escape", [value]) => return Some(crate::macro_expand::escape(value)),
             ("Elixir.IO", "puts" | "write", [Value::Binary(bytes)]) => {
                 let mut diagnostics = self.diagnostics.borrow_mut();
                 diagnostics.stdout.extend_from_slice(bytes);

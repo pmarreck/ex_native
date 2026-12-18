@@ -1228,6 +1228,11 @@
         "override-actor ${./tests/expander/cases/overridable.ex} actor OverrideRunner.main"
         "super-native ${./tests/expander/cases/super.ex} native Previous.main"
         "super-actor ${./tests/expander/cases/super.ex} actor Previous.main"
+        "server-spec-native ${./tests/project/gen-server/defaults.ex} native Counter.metadata"
+        "server-spec-actor ${./tests/project/gen-server/defaults.ex} actor Counter.metadata"
+        "server-counter-actor ${./tests/project/gen-server/defaults.ex} actor Counter.main"
+        "quoted-declarations ${./tests/m0/independent-quoted-declarations.ex} native Responder.main"
+        "before-compile ${./tests/expander/cases/before-compile.ex} native Client.main"
         "logger-handler-exported-native ${./tests/project/logger-handler-exported/fixture.ex} native NativeLoggerHandlerExports.main"
         "logger-handler-exported-actor ${./tests/project/logger-handler-exported/fixture.ex} actor NativeLoggerHandlerExports.main"
         "registry-parallel ${./tests/project/registry-parallel/dispatch.ex} actor NativeRegistryParallelContract.main"
@@ -9083,10 +9088,24 @@
         awk -F '\t' '$1 == "compiled" { print $2 }' ${parserAliasOracle}/tests.txt > compiled.txt
         test -s compiled.txt
         LC_ALL=C sort -u compiled.txt ${./tests/parser/matching-aliases-tests.txt} > required.txt
-        alias-compare --oracle ${parserAliasOracle}/tests.txt \
+        alias-compare --no-assumptions --oracle ${parserAliasOracle}/tests.txt \
           --matching required.txt \
           tests=${parserCorpusTests} | sed "s/^/tests: /" | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
+        # Keep every traced coordinate but add an unavailable use on
+        # the same line. The names still match by spelling. Only the
+        # requirement for independent confirmation should reject them.
+        mkdir -p control/m0
+        awk -F '\t' '$2 == "tests/m0/independent-server.ex"' ${parserAliasOracle}/tests.txt > control.txt
+        test -s control.txt
+        sed 's/^  use GenServer$/  use GenServer; use :unknown_macro_provider/' \
+          ${./tests/m0/independent-server.ex} > control/m0/independent-server.ex
+        alias-compare --oracle control.txt tests=control > by-spelling
+        status=0
+        alias-compare --oracle control.txt --no-assumptions --list tests=control > strict 2>&1 || status=$?
+        test "$status" = 1
+        grep -q '^ASSUMED tests/m0/independent-server.ex:' strict
+        grep -q 'unconfirmed alias resolution after use' strict
         alias-compare --oracle ${parserAliasTrace}/aliases.txt \
           --matching ${./tests/parser/matching-aliases-phoenix.txt} \
           app=${phoenixAcceptance.source} \

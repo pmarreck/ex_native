@@ -282,3 +282,13 @@ a macro chain. Default arguments still use their own forwarding path.
 The new `previous.ex` case checks two nested calls and the original
 `__CALLER__.module` inside an overridden macro. All 65 modules in 15
 cases match pinned Elixir.
+
+## Before-compile queries and stored options, 2026-12-17
+
+Before-compile macros can query the open module with `Module.defines?/2`
+and `Module.defines?/3`. Unreplaced overridable definitions are visible
+before callbacks run. The host rejects queries on another module.
+The GenServer macro evaluates option expressions when the definition is
+stored. `Macro.escape/1` preserves the resulting data in the generated
+function. A CLI check observes the option's output once during expansion.
+Both execution targets call child_spec/1 twice without repeating it.

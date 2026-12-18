@@ -117,9 +117,202 @@ pub(super) fn compile(
     e.defined = Rc::clone(&definitions.stored);
     e.overrides = Default::default();
     e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
+    let mut specs = specs::Specs::default();
+    let mut exception = None;
+    let mut hooks = std::collections::VecDeque::new();
+    let mut in_callback = false;
+    let mut form = body.clone();
+    loop {
+        let (steps, next) = collect(module, &form, e, &mut specs)?;
+        e = next;
+        for mut step in steps {
+            // Keep each declaration's lexical snapshot, but make every child
+            // compiled up to this point available to the code that runs now.
+            match &mut step {
+                Step::Nested(_, env)
+                | Step::Define(_, env)
+                | Step::Guard(_, env)
+                | Step::Generated(_, env) => {
+                    env.loaded = e.loaded.clone();
+                    env.compiled = e.compiled.clone();
+                }
+                Step::Comprehension(_, envs) => {
+                    for env in envs {
+                        env.loaded = e.loaded.clone();
+                        env.compiled = e.compiled.clone();
+                    }
+                }
+                Step::Override(..) | Step::Eval(_) | Step::Set { .. } | Step::Struct { .. } => {}
+            }
+            match step {
+                Step::Nested(declaration, captured) => {
+                    let start = modules.len();
+                    let nested = compile(
+                        &declaration.meta,
+                        &declaration.module,
+                        &declaration.body,
+                        declaration.implementation.as_ref(),
+                        *captured,
+                        modules,
+                    )?;
+                    modules.push(nested);
+                    for done in &modules[start..] {
+                        Rc::make_mut(&mut e.loaded).insert(done.name.clone(), done.exports.clone());
+                        if let Ok(payload) = &done.payload {
+                            Rc::make_mut(&mut e.compiled)
+                                .insert(done.name.clone(), Rc::new(payload.clone()));
+                        }
+                    }
+                }
+                Step::Override(at, keys) => {
+                    e.overrides
+                        .borrow_mut()
+                        .mark(module, &at, keys, &mut definitions)?
+                }
+                Step::Eval(value) => {
+                    if let Err(stop) = attributes::run(module, &e, &value) {
+                        return unsupported(format!("a module expression stopped: {stop:?}"));
+                    }
+                }
+                Step::Set { name, value, .. } if name == "before_compile" => {
+                    if in_callback {
+                        return unsupported("@before_compile inside a before-compile callback");
+                    }
+                    hooks.push_back(super::callbacks::Callback::register(module, &e, &value)?);
+                }
+                Step::Set { name, value, line } => {
+                    attributes::set(module, &e, &name, &value, line)?;
+                }
+                Step::Struct {
+                    fields,
+                    line,
+                    counter,
+                } => {
+                    defstruct::define(module, &fields, line, &e, &mut definitions)?;
+                    if let Some(counter) = counter {
+                        exception = Some(exception::Exception::new(line, counter, &e));
+                    }
+                }
+                Step::Guard(form, env) => {
+                    guards::store(&form, &env, &mut definitions)?;
+                    env.attributes.borrow_mut().consume_doc();
+                }
+                Step::Define(form, def_env) => {
+                    store(&form, &def_env, &mut definitions)?;
+                }
+                Step::Comprehension(value, envs) => {
+                    for group in fragments::evaluate(module, &e, &value)? {
+                        let Some(forms) = list(&group) else {
+                            return unsupported("invalid generated definitions");
+                        };
+                        if forms.len() != envs.len() {
+                            return unsupported("missing generated definitions");
+                        }
+                        for (form, env) in forms.iter().zip(&envs) {
+                            store(form, env, &mut definitions)?;
+                        }
+                    }
+                }
+                Step::Generated(value, def_env) => {
+                    for form in fragments::evaluate(module, &e, &value)? {
+                        store(&form, &def_env, &mut definitions)?;
+                    }
+                }
+            }
+        }
+
+        e.overrides.take().restore(module, &mut definitions)?;
+        let Some(hook) = hooks.pop_front() else {
+            break;
+        };
+        in_callback = true;
+        form = hook.expand(meta, &e)?;
+    }
+    if let Some(implementation) = implementation {
+        implementation.define(meta, &mut definitions)?;
+    }
+    let default_exception = exception.is_some()
+        && !definitions
+            .stored
+            .borrow()
+            .contains_key(&("exception".into(), 1));
+    if let Some(exception) = &exception {
+        exception.define(module, &mut definitions)?;
+    }
+    let stored = definitions.stored.take();
+    let exports = stored
+        .iter()
+        .filter(|(_, definition)| definition.kind == "def" && !definition.clauses.is_empty())
+        .map(|(key, _)| key.clone())
+        .collect();
+    Ok(ExpandedModule {
+        name: module.into(),
+        default_exception,
+        payload: Ok(payload(
+            meta,
+            module,
+            &e,
+            stored,
+            implementation,
+            exception.as_ref(),
+            specs,
+        )?),
+        exports: Some(Rc::new(exports)),
+    })
+}
+
+/// What a module's body does as it runs, in order: an attribute set to its
+/// value, expanded, or a definition, with the environment its `def` or
+/// `defp` captured.
+enum Step {
+    Override(Term, Vec<(String, usize)>),
+    Eval(Term),
+    Set {
+        name: String,
+        value: Term,
+        line: i64,
+    },
+    Nested(Declaration, Box<Env>),
+    Define(Term, Box<Env>),
+    Guard(Term, Box<Env>),
+    Generated(Term, Box<Env>),
+    Comprehension(Term, Vec<Env>),
+    /// Expanded fields and, for defexception, the macro invocation counter.
+    Struct {
+        counter: Option<Term>,
+        fields: Term,
+        line: i64,
+    },
+}
+
+fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
+    let mut captured = e.clone();
+    captured.line = meta::line(form_meta);
+    captured.imported = Rc::new(RefCell::new(BTreeMap::new()));
+    Step::Nested(declaration, Box::new(captured))
+}
+
+fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Expanded<()> {
+    let clause = kernel_macros::function_clause(form, env)?;
+    functions::store_definition(
+        clause.kind,
+        &clause.head,
+        clause.body,
+        &clause.env,
+        definitions,
+    )?;
+    env.attributes.borrow_mut().consume_doc();
+    Ok(())
+}
+
+fn collect(
+    module: &str,
+    body: &Term,
+    mut e: Env,
+    specs: &mut specs::Specs,
+) -> Expanded<(Vec<Step>, Env)> {
     let mut s = ExState::new();
     let mut steps = Vec::new();
-    let mut specs = specs::Specs::default();
     // A macro can emit several declarations. Expand them one at a time
     // in the caller's evolving environment. In particular, use emits a
     // require followed by a call whose result can itself be a block.
@@ -241,7 +434,7 @@ pub(super) fn compile(
             Some((Term::Atom(name), form_meta, args)) if name == "@" => {
                 let args = list(args).unwrap_or_default();
                 if !matches!(
-                    dispatch::dispatch_import(form_meta, name, args.len(), &e)?,
+                    dispatch::declaration(form_meta, name, args.len(), &e)?,
                     Import::Macro { .. }
                 ) {
                     return unsupported("@ that is not Kernel's macro");
@@ -269,7 +462,7 @@ pub(super) fn compile(
                     matches!(triple(value), Some((Term::Atom(op), _, _)) if op == "%");
                 if !module_option
                     && !struct_literal
-                    && !matches!(name, "behaviour" | "impl")
+                    && !matches!(name, "behaviour" | "impl" | "before_compile")
                     && attributes::names_alias(value)
                 {
                     return unsupported(
@@ -320,170 +513,5 @@ pub(super) fn compile(
         }
     }
 
-    let mut exception = None;
-    for mut step in steps {
-        // Keep each declaration's lexical snapshot, but make every child
-        // compiled up to this point available to the code that runs now.
-        match &mut step {
-            Step::Nested(_, env)
-            | Step::Define(_, env)
-            | Step::Guard(_, env)
-            | Step::Generated(_, env) => {
-                env.loaded = e.loaded.clone();
-                env.compiled = e.compiled.clone();
-            }
-            Step::Comprehension(_, envs) => {
-                for env in envs {
-                    env.loaded = e.loaded.clone();
-                    env.compiled = e.compiled.clone();
-                }
-            }
-            Step::Override(..) | Step::Eval(_) | Step::Set { .. } | Step::Struct { .. } => {}
-        }
-        match step {
-            Step::Nested(declaration, captured) => {
-                let start = modules.len();
-                let nested = compile(
-                    &declaration.meta,
-                    &declaration.module,
-                    &declaration.body,
-                    declaration.implementation.as_ref(),
-                    *captured,
-                    modules,
-                )?;
-                modules.push(nested);
-                for done in &modules[start..] {
-                    Rc::make_mut(&mut e.loaded).insert(done.name.clone(), done.exports.clone());
-                    if let Ok(payload) = &done.payload {
-                        Rc::make_mut(&mut e.compiled)
-                            .insert(done.name.clone(), Rc::new(payload.clone()));
-                    }
-                }
-            }
-            Step::Override(at, keys) => {
-                e.overrides
-                    .borrow_mut()
-                    .mark(module, &at, keys, &mut definitions)?
-            }
-            Step::Eval(value) => {
-                if let Err(stop) = attributes::run(module, &e, &value) {
-                    return unsupported(format!("a module expression stopped: {stop:?}"));
-                }
-            }
-            Step::Set { name, value, line } => {
-                attributes::set(module, &e, &name, &value, line)?;
-            }
-            Step::Struct {
-                fields,
-                line,
-                counter,
-            } => {
-                defstruct::define(module, &fields, line, &e, &mut definitions)?;
-                if let Some(counter) = counter {
-                    exception = Some(exception::Exception::new(line, counter, &e));
-                }
-            }
-            Step::Guard(form, env) => {
-                guards::store(&form, &env, &mut definitions)?;
-                env.attributes.borrow_mut().consume_doc();
-            }
-            Step::Define(form, def_env) => {
-                store(&form, &def_env, &mut definitions)?;
-            }
-            Step::Comprehension(value, envs) => {
-                for group in fragments::evaluate(module, &e, &value)? {
-                    let Some(forms) = list(&group) else {
-                        return unsupported("invalid generated definitions");
-                    };
-                    if forms.len() != envs.len() {
-                        return unsupported("missing generated definitions");
-                    }
-                    for (form, env) in forms.iter().zip(&envs) {
-                        store(form, env, &mut definitions)?;
-                    }
-                }
-            }
-            Step::Generated(value, def_env) => {
-                for form in fragments::evaluate(module, &e, &value)? {
-                    store(&form, &def_env, &mut definitions)?;
-                }
-            }
-        }
-    }
-    if let Some(implementation) = implementation {
-        implementation.define(meta, &mut definitions)?;
-    }
-    let default_exception = exception.is_some()
-        && !definitions
-            .stored
-            .borrow()
-            .contains_key(&("exception".into(), 1));
-    if let Some(exception) = &exception {
-        exception.define(module, &mut definitions)?;
-    }
-    e.overrides.take().restore(module, &mut definitions)?;
-    let stored = definitions.stored.take();
-    let exports = stored
-        .iter()
-        .filter(|(_, definition)| definition.kind == "def" && !definition.clauses.is_empty())
-        .map(|(key, _)| key.clone())
-        .collect();
-    Ok(ExpandedModule {
-        name: module.into(),
-        default_exception,
-        payload: Ok(payload(
-            meta,
-            module,
-            &e,
-            stored,
-            implementation,
-            exception.as_ref(),
-            specs,
-        )?),
-        exports: Some(Rc::new(exports)),
-    })
-}
-
-/// What a module's body does as it runs, in order: an attribute set to its
-/// value, expanded, or a definition, with the environment its `def` or
-/// `defp` captured.
-enum Step {
-    Override(Term, Vec<(String, usize)>),
-    Eval(Term),
-    Set {
-        name: String,
-        value: Term,
-        line: i64,
-    },
-    Nested(Declaration, Box<Env>),
-    Define(Term, Box<Env>),
-    Guard(Term, Box<Env>),
-    Generated(Term, Box<Env>),
-    Comprehension(Term, Vec<Env>),
-    /// Expanded fields and, for defexception, the macro invocation counter.
-    Struct {
-        counter: Option<Term>,
-        fields: Term,
-        line: i64,
-    },
-}
-
-fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
-    let mut captured = e.clone();
-    captured.line = meta::line(form_meta);
-    captured.imported = Rc::new(RefCell::new(BTreeMap::new()));
-    Step::Nested(declaration, Box::new(captured))
-}
-
-fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Expanded<()> {
-    let clause = kernel_macros::function_clause(form, env)?;
-    functions::store_definition(
-        clause.kind,
-        &clause.head,
-        clause.body,
-        &clause.env,
-        definitions,
-    )?;
-    env.attributes.borrow_mut().consume_doc();
-    Ok(())
+    Ok((steps, e))
 }

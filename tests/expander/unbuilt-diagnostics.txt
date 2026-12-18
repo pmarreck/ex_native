@@ -58,7 +58,6 @@ elixir_expand caller_not_allowed needs __CALLER__, which the expander stops on.
 elixir_expand invalid_clauses is worded by format_error/1 alone: no code of pinned Elixir raises it.
 elixir_expand invalid_pid_in_function needs a PID in quoted code, which only a macro gives, and the expander stops on macros.
 elixir_expand nested_comparison is worded by format_error/1 alone: no code of pinned Elixir raises it.
-elixir_expand super_in_genserver requires callbacks injected by GenServer.__using__/1.
 elixir_expand undefined_var_to_call needs a variable marked to become a call when undefined, which only a macro gives, and the expander stops on macros.
 elixir_import no_macros is worded by format_error/1 alone: no code of pinned Elixir raises it.
 elixir_map inaccessible_struct needs a struct of a module whose fields the expander does not know, which it stops on.

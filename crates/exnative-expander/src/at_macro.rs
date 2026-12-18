@@ -103,7 +103,7 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
         return Ok(At::Spec(value));
     }
     if !function
-        && name == "doc"
+        && matches!(name.as_str(), "doc" | "before_compile")
         && let Some([value]) = list(rest)
     {
         return Ok(At::Set { name, value });

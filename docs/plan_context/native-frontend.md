@@ -26,14 +26,15 @@ the report leaves the resolution unconfirmed.
 The separate `parserAliases` comparison checks the syntax walker directly
 and consults the Rust expander for assumptions after `use`. Every test file
 compiled by the oracle must match. The checked-in list also prevents a
-previously verified file from disappearing from the comparison. All 18,184
-traced references in 845 test files match pinned Elixir. Eleven still
-assume that `use` did not introduce an alias. All eleven are in the ETF
-oracle's worker in `tests/etf/peer.exs`. A probe of that worker with an
-explicit `else: nil` on its cleanup call stops at `GenServer.__using__/1`.
-The pinned compiler adds a behaviour, overridable callbacks and a child
-specification. Resolving those sites independently requires modeling
-the macro's effects. In the separate Phoenix
+previously verified file from disappearing from the comparison. All 18,226
+traced references in 849 test files match pinned Elixir. Expanding
+`use GenServer` confirms the last eleven sites in `tests/etf/peer.exs`.
+The test comparison now requires independent confirmation after every
+`use`. A control inserts an unknown provider on the same line and keeps
+the original coordinates. The names still match by spelling, but
+`--no-assumptions` must reject the unconfirmed references.
+
+In the separate Phoenix
 corpus the individual file comparison still misses the `Layouts` alias
 injected by another module. The independent Mix regression covers that
 pattern with the macro and caller in separate files. It does not establish
@@ -1101,10 +1102,11 @@ roots, keeping the reference executions outside the audited graph.
 With the external tool path disabled, the Rust compiler emitted all 75
 standalone source programs used by the project checks, 36 native and 39
 actor programs. That probe checked emission. The separate
-`projectSourceComparison` check runs 24 targets, comparing standard
+`projectSourceComparison` check runs 29 targets, comparing standard
 output and error streams with pinned Elixir. The guard, override and super examples
-run as native and actor programs. The Registry example also
-runs with one, two and four workers.
+run as native and actor programs. The GenServer example compares child specifications and
+callbacks on both targets. The counter and Registry examples also run as
+actors with one, two and four workers.
 
 Static module use can originate in a raw atom passed to a helper or
 export query. Such a receiver selects the appropriate library module.

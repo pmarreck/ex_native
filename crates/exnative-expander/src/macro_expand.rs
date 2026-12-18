@@ -32,6 +32,12 @@ pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
 
 impl Host for Expansion {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        if module == "Elixir.Module"
+            && function == "defines?"
+            && let Some(name) = self.env.module.as_deref()
+        {
+            return crate::attributes::host(name, &self.env).call(module, function, args);
+        }
         // These operations take only byte slices. The SDK macros compose
         // them with Base.encode16, which runs from our library sources.
         if !self.env.compiled.contains_key(module) {
@@ -68,16 +74,7 @@ impl Host for Expansion {
         if (module, function) == ("Elixir.Macro", "escape")
             && let [value] = args
         {
-            return Some(
-                match value
-                    .to_term()
-                    .and_then(|term| crate::attributes::quote(&term).ok())
-                    .and_then(|ast| Value::from_term(&ast))
-                {
-                    Some(quoted) => Ok(quoted),
-                    None => exnative_eval::unsupported("a value Macro.escape cannot quote"),
-                },
-            );
+            return Some(escape(value));
         }
         if (module, function) != ("Elixir.Macro", "expand") {
             return None;
@@ -253,6 +250,17 @@ fn local(name: &str, meta: &Term, args: &[Term], e: &Env) -> Expanded<Option<Ter
     }
 }
 
+/// Escape a value in a macro body or an unquoted definition fragment.
+pub(crate) fn escape(value: &Value) -> Evaluated<Value> {
+    match value
+        .to_term()
+        .and_then(|term| crate::attributes::quote(&term).ok())
+        .and_then(|ast| Value::from_term(&ast))
+    {
+        Some(quoted) => Ok(quoted),
+        None => exnative_eval::unsupported("a value Macro.escape cannot quote"),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

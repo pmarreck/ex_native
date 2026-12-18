@@ -1,6 +1,11 @@
 expander/cases/access-paths.ex Elixir.ExpanderCase.AccessPaths
 expander/cases/attributes.ex Elixir.ExpanderCase.Attributes
 expander/cases/attributes.ex Elixir.ExpanderCase.AttributesCompile
+expander/cases/before-compile.ex Elixir.Client
+expander/cases/before-compile.ex Elixir.Finalize
+expander/cases/before-compile.ex Elixir.FirstHook
+expander/cases/before-compile.ex Elixir.Ordered
+expander/cases/before-compile.ex Elixir.SecondHook
 expander/cases/behaviours.ex Elixir.ExpanderCase.App
 expander/cases/behaviours.ex Elixir.ExpanderCase.Text
 expander/cases/bitstrings.ex Elixir.ExpanderCase.Bitstrings
@@ -175,6 +180,8 @@ m0/independent-impl.ex Elixir.Nested.Entry
 m0/independent-impl.ex Elixir.Nested.Sample
 m0/independent-impl.ex Elixir.String.Chars.Nested.Sample
 m0/independent-keys.ex Elixir.BitKeys
+m0/independent-quoted-declarations.ex Elixir.DefaultReply
+m0/independent-quoted-declarations.ex Elixir.Responder
 m0/independent-raise.ex Elixir.Independent.Raise
 m0/independent-receivers.ex Elixir.Independent.First
 m0/independent-receivers.ex Elixir.Independent.Forward
@@ -184,6 +191,7 @@ m0/independent-resources.ex Elixir.NativeCoreResources
 m0/independent-script-entry.exs Elixir.StandaloneEntry
 m0/independent-script.exs Elixir.ExNative.Script.S39E919F2146153FFF23DBC0D26FEE158317E05D66FC8FCBF736F4BB808F9CF17
 m0/independent-script.exs Elixir.StandaloneScript
+m0/independent-server.ex Elixir.CallbackWorker
 m0/independent-use-group.ex Elixir.Used.Left
 m0/independent-use-group.ex Elixir.Used.Main
 m0/independent-use-group.ex Elixir.Used.Right

@@ -147,6 +147,7 @@ expander/rejects/undefined_bittype/float.ex
 expander/rejects/undefined_bittype/unknown-name.ex
 expander/rejects/undefined_function/cached.ex
 expander/rejects/undefined_function/constructs.ex
+expander/rejects/undefined_function/gen-server.ex
 expander/rejects/undefined_function/local.ex
 expander/rejects/undefined_function/order.ex
 expander/rejects/undefined_function/private.ex
