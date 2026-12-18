@@ -20,6 +20,13 @@ while (( $# )); do
       elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-forwarded-children ]]; then
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.role == "value" and
+            (.atom == "Elixir.SupWorker" or .atom == "Elixir.SupIgnored"))]
+            | sort_by(.line, .column) | map(.receiver_argument) ==
+              [false, true, true, false]' >/dev/null
+      fi
       if [[ $name == server-forwarded-start ]]; then
         # The same atom names a process, supplies initial state and selects
         # a callback. Only the two callback sites are module arguments.

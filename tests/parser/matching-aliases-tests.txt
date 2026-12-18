@@ -430,6 +430,7 @@ tests/project/gen-server/children.ex
 tests/project/gen-server/crash-report.ex
 tests/project/gen-server/defaults.ex
 tests/project/gen-server/deferred.ex
+tests/project/gen-server/forwarded-children.ex
 tests/project/gen-server/forwarded-start.ex
 tests/project/gen-server/init-timeout.ex
 tests/project/gen-server/interop.ex

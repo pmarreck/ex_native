@@ -612,3 +612,9 @@ registration first. The fixture passes the same atom in all three positions
 through helpers. Only the two callback occurrences are module arguments.
 Both clients retrieve the atom as ordinary state and registration still
 uses that atom as the name.
+
+For [supervised workers](../../tests/project/gen-server/forwarded-children.ex),
+the role pass joins a bare alias or the first element of a pair to its
+source by call site and child index. The pair carries no metadata itself.
+A parameter forwarded into either position selects a child_spec module.
+Its input remains data even if the same alias appears in both positions.

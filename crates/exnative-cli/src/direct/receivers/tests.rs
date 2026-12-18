@@ -260,3 +260,39 @@ fn server_names_and_messages_are_not_callback_modules() {
         assert!(compiled.references[0].receivers.is_empty(), "{call}");
     }
 }
+
+#[test]
+fn supervisor_child_modules_exclude_inputs_and_names() {
+    for (api, recognized) in [("Supervisor", true), ("Other", false)] {
+        let text = format!(
+            r#"defmodule Roles do
+          def main, do: {api}.start_link([Example, {{Example, Example}}, %{{id: Example}}], name: Example)
+          def forward(a,b,c), do: {api}.start_link([{{b,a}}, c], name: a)
+        end"#
+        );
+        let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
+        let forward = compiled
+            .functions
+            .iter()
+            .find(|f| f.name == "forward")
+            .unwrap();
+        let mut aliases = BTreeSet::new();
+        if recognized {
+            for (column, _) in text
+                .lines()
+                .nth(1)
+                .unwrap()
+                .match_indices("Example")
+                .take(2)
+            {
+                aliases.insert((2, column + 1, "Elixir.Example".into()));
+            }
+        }
+        assert_eq!(compiled.references[0].receivers, aliases, "{api}");
+        assert_eq!(
+            forward.module_params,
+            if recognized { vec![1, 2] } else { vec![] },
+            "{api}"
+        );
+    }
+}

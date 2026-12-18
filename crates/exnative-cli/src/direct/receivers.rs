@@ -100,6 +100,23 @@ fn callback_tuple<'a>(
     }
 }
 
+// The two-element tuple in a child list carries no source metadata of
+// its own. Join it to the original alias by call site and list position.
+// Explicit maps and the input of a pair are not child_spec receivers.
+fn child_modules(args: &[Term]) -> impl Iterator<Item = (usize, &Term)> {
+    let children = match args {
+        [children, _] => list(children).unwrap_or_default(),
+        _ => &[],
+    };
+    children.iter().enumerate().map(|(index, child)| {
+        let module = match tuple(child) {
+            [module, _] => module,
+            _ => child,
+        };
+        (index, module)
+    })
+}
+
 fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
     if let Some(version) = variable(pattern) {
         bind(version);
@@ -125,6 +142,7 @@ pub(super) struct Flow {
     dispatch_sites: Vec<(usize, Position, String)>,
     file: usize,
     source: BTreeMap<Argument, Position>,
+    children: BTreeMap<(Position, usize), Position>,
 }
 
 impl Flow {
@@ -133,11 +151,22 @@ impl Flow {
     pub(super) fn enter(&mut self, file: usize, forms: &Term) {
         self.file = file;
         self.source.clear();
+        self.children.clear();
         walk(forms, &mut |head, meta, args| {
             let Some(name) = atom(head).or_else(|| remote(head).map(|(_, name)| name)) else {
                 return;
             };
             let Some(site) = position(meta) else { return };
+            if name == "start_link" {
+                for (index, module) in child_modules(args) {
+                    if let Some((op, meta, _)) = triple(module)
+                        && atom(op) == Some("__aliases__")
+                        && let Some(alias) = position(meta)
+                    {
+                        self.children.insert((site, index), alias);
+                    }
+                }
+            }
             for (index, arg) in args.iter().enumerate() {
                 if let Some((op, meta, _)) = triple(arg)
                     && atom(op) == Some("__aliases__")
@@ -219,6 +248,19 @@ impl Flow {
                     }
                     if let Some(selector) = param(&fields[index + 1]) {
                         self.specialized.insert(selector);
+                    }
+                }
+                if target == "Elixir.Supervisor" && function == "start_link" {
+                    for (index, module) in child_modules(args) {
+                        if let Some(receiver) = param(module) {
+                            self.receivers.insert(receiver);
+                        } else if let Some(value) = atom(module)
+                            && !is_true(meta, "generated")
+                            && let Some(site) = position(meta)
+                            && let Some(&alias) = self.children.get(&(site, index))
+                        {
+                            self.dispatch_sites.push((self.file, alias, value.into()));
+                        }
                     }
                 }
                 let server_callback = match target {

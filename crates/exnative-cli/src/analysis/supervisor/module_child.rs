@@ -23,9 +23,14 @@ impl Analyzer<'_> {
             )
             .at(span)
         };
-        let (module, input) = match child.kind {
-            ExprKind::Atom(module) => (
-                module,
+        let (module, input) = if let ExprKind::Tuple(pair) = child.kind {
+            let Ok([module, input]) = <[_; 2]>::try_from(pair) else {
+                return Err(self.with_path(invalid()));
+            };
+            (self.literal_module(&module), input)
+        } else {
+            (
+                self.literal_module(&child),
                 make(
                     "empty",
                     (
@@ -36,18 +41,9 @@ impl Analyzer<'_> {
                         },
                     ),
                 ),
-            ),
-            ExprKind::Tuple(pair) => {
-                let Ok([module, input]) = <[_; 2]>::try_from(pair) else {
-                    return Err(self.with_path(invalid()));
-                };
-                let ExprKind::Atom(module) = module.kind else {
-                    return Err(self.with_path(invalid()));
-                };
-                (module, input)
-            }
-            _ => return Err(self.with_path(invalid())),
+            )
         };
+        let module = module.ok_or_else(|| self.with_path(invalid()))?;
         let callback = FunctionId::new(
             module.strip_prefix("Elixir.").unwrap_or(&module),
             "child_spec",
