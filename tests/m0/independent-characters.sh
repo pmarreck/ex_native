@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cp "$1/independent-impl.ex" .
-ryu=$2
+ryu=${2:?missing float library path}
 
 # The argument to List.Chars has a side effect. Each branch must print
 # "choose" once even though the compiler selects between two callbacks.
@@ -53,9 +53,42 @@ for target in native actor; do
   { cat characters.expected; echo '~c"nested"'; } | diff -u - "$dir.out"
   env -i PATH=/unavailable "$program" binary >"$dir.other"
   { cat characters.expected; echo '~c"binary"'; } | diff -u - "$dir.other"
-  if exn check missing-characters.ex "--$target" >stdout 2>stderr; then
+  if exn check missing-characters.ex "--$target" >"$dir.missing-out" 2>"$dir.missing-err"; then
     echo "$target accepted a struct without a List.Chars implementation" >&2
     exit 1
   fi
-  grep -F 'error[EXN-PROTOCOL]: no native List.Chars implementation for Missing.Chars' stderr
+  grep -F 'error[EXN-PROTOCOL]: no native List.Chars implementation for Missing.Chars' "$dir.missing-err"
+done
+
+# Standalone compilation keeps the last version of a redefined module,
+# after processing both definitions and reporting the warning.
+cat >redefined.ex <<'EX'
+defmodule Sample do
+  defstruct [:old]
+end
+defmodule Sample do
+  defstruct [:new]
+end
+defmodule Entry do
+  def main, do: IO.inspect(%Sample{new: 1})
+end
+EX
+cat >bodiless.ex <<'EX'
+defimpl String.Chars, for: Demo
+EX
+for target in native actor; do
+  app=redefined-$target
+  exn emit-rust redefined.ex "--$target" --out-dir "$app" 2>"$app.warnings" || {
+    cat "$app.warnings" >&2
+    exit 1
+  }
+  grep -F 'redefining module Sample' "$app.warnings"
+  cargo build --manifest-path "$app/Cargo.toml" --offline --frozen
+  env -i PATH=/unavailable "$app/target/debug/exnative-application" >"$app.out"
+  echo '%Sample{new: 1}' | diff -u - "$app.out"
+  if exn check bodiless.ex "--$target" >"$app.bad-out" 2>"$app.bad-err"; then
+    echo "$target accepted a defimpl without a body" >&2
+    exit 1
+  fi
+  grep -F 'defimpl without a do block' "$app.bad-err"
 done

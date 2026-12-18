@@ -202,7 +202,7 @@ fn translate(
     helper: bool,
 ) -> Result<Compilation, Failure> {
     let mut functions = Vec::new();
-    let (modules, warnings) = match result {
+    let (mut modules, warnings) = match result {
         Expansion::Modules {
             modules, warnings, ..
         } => (modules, warnings),
@@ -246,6 +246,13 @@ fn translate(
             w.message,
         ));
     }
+    // Expansion has already run each definition and produced redefinition
+    // warnings. Only the last version supplies callable code and structs.
+    // Keep expansion failures even when a later definition masks the name.
+    let mut seen = BTreeSet::new();
+    modules.reverse();
+    modules.retain(|module| module.payload.is_err() || seen.insert(module.name.clone()));
+    modules.reverse();
     for module in &modules {
         refs.exports.record(module);
         // Nested protocol implementations finish before the enclosing

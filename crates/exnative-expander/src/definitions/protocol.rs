@@ -27,6 +27,12 @@ pub(super) fn declarations(meta: &Term, args: &[Term], e: &Env) -> Expanded<Vec<
             enclosing = Term::atom(module);
             (protocol, &enclosing, do_block(block))
         }
+        [_, options]
+            if list(options).is_some_and(|opts| opts.len() == 1)
+                && meta::get(options, "for").is_some() =>
+        {
+            return unsupported("defimpl without a do block");
+        }
         [protocol, options] if list(options).is_some_and(|opts| opts.len() == 2) => {
             let Some(target) = meta::get(options, "for") else {
                 return unsupported("defimpl without for");
