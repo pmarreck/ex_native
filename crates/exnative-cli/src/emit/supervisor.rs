@@ -148,6 +148,7 @@ pub(super) fn emit_child<'a>(
         ChildRestart::Temporary => "supervisor::Restart::Temporary",
     };
     let shutdown = match child.shutdown {
+        ChildShutdown::FromSpec => "_shutdown".to_owned(),
         ChildShutdown::BrutalKill => "supervisor::Shutdown::BrutalKill".to_owned(),
         ChildShutdown::Graceful(time) => format!("supervisor::Shutdown::Graceful({time:?})"),
     };
@@ -159,12 +160,27 @@ pub(super) fn emit_child<'a>(
         write!(rust, "let _start_arg0 = _input{index}_0; let _arguments = ").unwrap();
         expression(list, indices, rust, line, mappings, representation);
         rust.push_str("; ");
-        let list_type = if matches!(child.restart, ChildRestart::FromSpec) {
+        let dynamic_restart = matches!(child.restart, ChildRestart::FromSpec);
+        let dynamic_shutdown = matches!(child.shutdown, ChildShutdown::FromSpec);
+        let list_type = if dynamic_restart || dynamic_shutdown {
             let Some(Shape::Tuple(fields)) = representation.shapes.get(list.ty) else {
-                unreachable!("restart and arguments")
+                unreachable!("policy and arguments")
             };
-            rust.push_str(r#"let _restart=match _arguments.0 { "permanent"=>supervisor::Restart::Permanent, "temporary"=>supervisor::Restart::Temporary, "transient"=>supervisor::Restart::Transient, _=>unreachable!("checked restart policy") }; let _arguments = &_arguments.1; "#);
-            fields[1]
+            if dynamic_restart {
+                rust.push_str(r#"let _restart=match _arguments.0 { "permanent"=>supervisor::Restart::Permanent, "temporary"=>supervisor::Restart::Temporary, "transient"=>supervisor::Restart::Transient, _=>unreachable!("checked restart policy") }; "#);
+            }
+            if dynamic_shutdown {
+                let index = usize::from(dynamic_restart);
+                let value = shutdown_value(
+                    &format!("_arguments.{index}.clone()"),
+                    fields[index],
+                    representation,
+                );
+                write!(rust, "let _shutdown = {value}; ").unwrap();
+            }
+            let position = fields.len() - 1;
+            write!(rust, "let _arguments = &_arguments.{position}; ").unwrap();
+            fields[position]
         } else {
             list.ty
         };
@@ -340,5 +356,29 @@ fn is_shutdown(value: &str, ty: Type, representation: Representation<'_>) -> Str
             tuple_exit_status(&format!("&({value}).0"), fields[0], representation, true)
         }
         _ => "false".into(),
+    }
+}
+
+// Each branch is checked at the specification site. Preserve the
+// difference between killing immediately and delivering a shutdown exit.
+fn shutdown_value(value: &str, ty: Type, repr: Representation<'_>) -> String {
+    match repr.shapes.layout(ty) {
+        (Repr::Integer, _) => format!(
+            "supervisor::Shutdown::Graceful(({})?)",
+            super::actor_delay(value, ty, repr)
+        ),
+        (Repr::Atom, _) => format!(
+            r#"match {value} {{ "infinity"=>supervisor::Shutdown::Graceful(None),"brutal_kill"=>supervisor::Shutdown::BrutalKill,_=>unreachable!("checked shutdown policy") }}"#
+        ),
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
+            let mut code = format!("match {value} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let policy = shutdown_value("_policy", member, repr);
+                write!(code, "Shape{id}::V{index}(_policy)=>{policy}, ").unwrap();
+            }
+            code.push('}');
+            code
+        }
+        _ => unreachable!("checked supervisor shutdown"),
     }
 }

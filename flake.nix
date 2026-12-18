@@ -1250,6 +1250,7 @@
         "server-supervised-policy ${./tests/project/gen-server/supervised-policy.ex} actor RestartPolicy.run"
         "server-system-reference ${./tests/project/gen-server/system-reference.ex} actor IdentityContract.run"
         "server-system-terminate ${./tests/project/gen-server/system-terminate.ex} actor TerminationOrder.run"
+        "server-supervised-shutdown ${./tests/project/gen-server/supervised-shutdown.ex} actor ShutdownPolicy.run"
         "server-system-state ${./tests/project/gen-server/system-state.ex} actor StateClient.run"
         "server-system-timeout ${./tests/project/gen-server/system-timeout.ex} actor SysInvalid.run"
         "server-system-wide ${./tests/project/gen-server/system-wide.ex} actor WideClient.run"

@@ -421,3 +421,9 @@ callback, then checks the same shutdown reason in the monitor message.
 The missing target and self-call cases check the complete argument lists.
 Broad recursive actor exit unions can still prevent inspection, so the
 test matches the exact reason in both messages.
+
+The shutdown comparison chooses both policies in one child specification.
+A monitor installed before the supervisor receives its parent exit
+distinguishes an immediate kill from a shutdown signal. The two graceful
+cases use a finite delay and infinity. A branch outside the supported
+domain still prevents compilation.

@@ -2,11 +2,11 @@
 //! startup identity from the typed callback. Run that same callback in the
 //! caller to obtain the actual argument, including any effects it performs.
 use super::super::{Adapter, CaseClause, MatchFailure};
-use super::ChildRestart;
 use super::{
     Analyzer, BTreeMap, ChildArguments, Diagnostic, ExprKind, FunctionId, SupervisorChild, Type,
     TypedExpr,
 };
+use super::{ChildRestart, ChildShutdown};
 
 impl Analyzer<'_> {
     pub(super) fn module_child(&mut self, child: TypedExpr) -> Result<SupervisorChild, Diagnostic> {
@@ -94,11 +94,20 @@ impl Analyzer<'_> {
         );
         let selected = spec
             .get("restart")
-            .is_some_and(|kind| !matches!(kind, ExprKind::Atom(_)) && restart_choice(kind));
+            .is_some_and(|kind| !matches!(kind, ExprKind::Atom(_)) && policy_choice(kind, true));
         if selected {
             spec.remove("restart");
         }
+        let shutdown = spec.get("shutdown").is_some_and(|kind| {
+            !matches!(kind, ExprKind::Atom(_) | ExprKind::Integer(_)) && policy_choice(kind, false)
+        });
+        if shutdown {
+            spec.remove("shutdown");
+        }
         let (id, mut policy) = self.child_policy(spec, span)?;
+        if shutdown {
+            policy.1 = ChildShutdown::FromSpec;
+        }
         if selected {
             policy.0 = ChildRestart::FromSpec;
         }
@@ -123,15 +132,18 @@ impl Analyzer<'_> {
             "arguments",
             self.lower_adapter(Adapter::TupleElement, vec![start, index], span)?,
         );
-        let result = if selected {
-            let restart = make("restart", self.dot_field(bound_spec(), "restart", span)?);
-            let ty = self.shapes.tuple(vec![restart.ty, args.ty]);
-            make(
-                "restart_and_arguments",
-                (ty, ExprKind::Tuple(vec![restart, args])),
-            )
-        } else {
+        let mut fields = vec![];
+        for (chosen, key) in [(selected, "restart"), (shutdown, "shutdown")] {
+            if chosen {
+                fields.push(make(key, self.dot_field(bound_spec(), key, span)?));
+            }
+        }
+        let result = if fields.is_empty() {
             args
+        } else {
+            fields.push(args);
+            let ty = self.shapes.tuple(fields.iter().map(|e| e.ty).collect());
+            make("policy_and_arguments", (ty, ExprKind::Tuple(fields)))
         };
         let clause = CaseClause {
             checks: vec![],
@@ -189,16 +201,25 @@ fn collect_fields<'a>(
 
 // Only admit a runtime choice when every branch returns a known policy.
 // Conditions, guards and preceding effects still run in child_spec/1.
-fn restart_choice(kind: &ExprKind) -> bool {
+fn policy_choice(kind: &ExprKind, restart: bool) -> bool {
     match kind {
-        ExprKind::Atom(name) => matches!(name.as_str(), "temporary" | "permanent" | "transient"),
+        ExprKind::Atom(name) if restart => {
+            matches!(name.as_str(), "temporary" | "permanent" | "transient")
+        }
+        ExprKind::Atom(name) => matches!(name.as_str(), "brutal_kill" | "infinity"),
+        ExprKind::Integer(ms) => !restart && u32::try_from(*ms).is_ok(),
         ExprKind::Case { clauses, .. } => {
-            !clauses.is_empty() && clauses.iter().all(|c| restart_choice(&c.body.kind))
+            !clauses.is_empty() && clauses.iter().all(|c| policy_choice(&c.body.kind, restart))
         }
         ExprKind::Cond(clauses) => {
-            !clauses.is_empty() && clauses.iter().all(|(_, body)| restart_choice(&body.kind))
+            !clauses.is_empty()
+                && clauses
+                    .iter()
+                    .all(|(_, body)| policy_choice(&body.kind, restart))
         }
-        ExprKind::Block(items) => items.last().is_some_and(|item| restart_choice(&item.kind)),
+        ExprKind::Block(items) => items
+            .last()
+            .is_some_and(|item| policy_choice(&item.kind, restart)),
         _ => false,
     }
 }

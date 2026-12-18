@@ -56,6 +56,7 @@ pub enum ChildRestart {
 
 #[derive(Clone, Copy)]
 pub enum ChildShutdown {
+    FromSpec,
     BrutalKill,
     Graceful(Option<u64>),
 }
