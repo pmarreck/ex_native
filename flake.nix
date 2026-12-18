@@ -1237,6 +1237,7 @@
         "server-init-timeout ${./tests/project/gen-server/init-timeout.ex} actor BlockedInit.run"
         "server-children ${./tests/project/gen-server/children.ex} actor Children.run"
         "server-supervised-restart ${./tests/project/gen-server/supervised-restart.ex} actor Restart.run"
+        "server-forwarded-start ${./tests/project/gen-server/forwarded-start.ex} actor ForwardedStart.run"
         "server-actions ${./tests/project/gen-server/actions.ex} actor NativeGenServerActions.main"
         "server-deferred ${./tests/project/gen-server/deferred.ex} actor NativeGenServerRequests.main"
         "server-termination ${./tests/project/gen-server/termination.ex} actor NativeGenServerTermination.main"

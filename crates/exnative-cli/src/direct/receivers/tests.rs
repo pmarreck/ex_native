@@ -218,3 +218,45 @@ fn forwarded_erlang_receivers_link_their_provider_without_aliases() {
         }
     }
 }
+
+#[test]
+fn gen_server_start_specializes_only_the_callback_across_forwarders() {
+    for call in [
+        "GenServer.start(callback, data)",
+        "GenServer.start_link(callback, data, name: name)",
+        ":gen_server.start(callback, data, [])",
+        ":gen_server.start_link({:local, name}, callback, data, [])",
+    ] {
+        let source = format!(
+            r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          defp pass(data, owner, name), do: launch(owner, name, data)
+          defp launch(callback, name, data), do: {call}
+        end"#
+        );
+        let compiled = lower("roles.ex", &source, Some(Default::default())).unwrap();
+        for (name, index) in [("pass", 1), ("launch", 0)] {
+            let function = compiled.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(function.module_params, [index], "{call}");
+        }
+        assert_eq!(
+            compiled.references[0].receivers,
+            BTreeSet::from([(2, 39, "Elixir.Example".into())]),
+            "{call}"
+        );
+    }
+}
+
+#[test]
+fn server_names_and_messages_are_not_callback_modules() {
+    for call in [
+        "GenServer.call(Example, Example)",
+        ":gen_server.cast(Example, Example)",
+        "GenServer.stop(Example)",
+        ":gen_server.reply(Example, Example)",
+    ] {
+        let source = format!("defmodule Roles do\n  def main, do: {call}\nend");
+        let compiled = lower("roles.ex", &source, Some(Default::default())).unwrap();
+        assert!(compiled.references[0].receivers.is_empty(), "{call}");
+    }
+}

@@ -604,3 +604,11 @@ setting preserves the build-time proof for a configured pair. A possible
 replacement of that same application and key, even with another pair
 of the same layout, invalidates the proof. A captured loader without a
 known write set is treated conservatively.
+
+For [server startup](../../tests/project/gen-server/forwarded-start.ex),
+both the source role pass and the actor compiler ask the same operation
+which argument selects the callback. A named Erlang start takes the
+registration first. The fixture passes the same atom in all three positions
+through helpers. Only the two callback occurrences are module arguments.
+Both clients retrieve the atom as ordinary state and registration still
+uses that atom as the name.

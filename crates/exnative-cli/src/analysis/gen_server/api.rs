@@ -25,6 +25,16 @@ pub struct Operation {
 }
 
 impl Operation {
+    /// Only startup accepts a callback module. Erlang's named variants
+    /// put the registration tuple before it. Both the source role pass
+    /// and lowering must agree on the position.
+    pub(crate) fn callback_index(self, arity: usize) -> Option<usize> {
+        match self.action {
+            Action::Start { .. } => Some(usize::from(self.api == Api::Erlang && arity == 4)),
+            Action::Call | Action::Cast | Action::Reply | Action::Stop => None,
+        }
+    }
+
     pub fn resolve(id: &FunctionId) -> Option<Self> {
         if !matches!(id.module.as_str(), "GenServer" | "gen_server") {
             return None;
@@ -77,7 +87,7 @@ impl Operation {
         let first = args.next().expect("resolved server operation");
         match self.action {
             Action::Start { linked } => {
-                let (registration, module) = if self.api == Api::Erlang && args.len() == 3 {
+                let (registration, module) = if self.callback_index(args.len() + 1) == Some(1) {
                     (Some(first), args.next().expect("callback module"))
                 } else {
                     (None, first)

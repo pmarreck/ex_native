@@ -221,6 +221,18 @@ impl Flow {
                         self.specialized.insert(selector);
                     }
                 }
+                let server_callback = match target {
+                    "Elixir.GenServer" | "gen_server" => {
+                        let module = target.strip_prefix("Elixir.").unwrap_or(target);
+                        match FunctionId::new(module, function, args.len()).adapter() {
+                            Some(Adapter::GenServer(operation)) => {
+                                operation.callback_index(args.len())
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
                 let indirect = matches!(
                     (target, function, args.len()),
                     (
@@ -289,6 +301,9 @@ impl Flow {
                             self.specialized.insert(callee.clone());
                         }
                         _ => {}
+                    }
+                    if server_callback == Some(index) {
+                        self.receivers.insert(callee.clone());
                     }
                     if indirect {
                         match index {

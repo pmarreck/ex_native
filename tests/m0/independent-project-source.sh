@@ -20,6 +20,14 @@ while (( $# )); do
       elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-forwarded-start ]]; then
+        # The same atom names a process, supplies initial state and selects
+        # a callback. Only the two callback sites are module arguments.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.atom == "Elixir.Callback" and .role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument) ==
+              [false, true, false, true, false, false]' >/dev/null
+      fi
       # These compatibility fixtures include non-exhaustive Elixir cases.
       EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$file" "--$target" \
         --entry "$entry/0" --out-dir "$name"
