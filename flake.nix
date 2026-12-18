@@ -1247,6 +1247,7 @@
         "server-system-replace-wide ${./tests/project/gen-server/system-replace-wide.ex} actor WidenedReplace.run"
         "server-system-replace-invalid ${./tests/project/gen-server/system-replace-invalid.ex} actor InvalidStateFun.run"
         "server-system-replace-choice ${./tests/project/gen-server/system-replace-choice.ex} actor CallbackChoice.run"
+        "server-supervised-policy ${./tests/project/gen-server/supervised-policy.ex} actor RestartPolicy.run"
         "server-system-state ${./tests/project/gen-server/system-state.ex} actor StateClient.run"
         "server-system-timeout ${./tests/project/gen-server/system-timeout.ex} actor SysInvalid.run"
         "server-system-wide ${./tests/project/gen-server/system-wide.ex} actor WideClient.run"

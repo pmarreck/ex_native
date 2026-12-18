@@ -392,3 +392,12 @@ before they fail. The server returns a badfun or badarity reason inside
 the same callback failure as an explicit error. The caller can invoke
 the function recovered from a badarity reason, including its captures.
 A missing destination still exits with noproc.
+
+### Restart policy from child_spec/1
+
+When every branch chooses a supported restart policy, the compiler
+extracts the policy and the startup argument list from a single result
+of child_spec/1. The one_for_all comparison stops a sibling twice.
+A temporary worker starts once and a permanent worker starts twice.
+Both runs print the policy selection exactly once. The sibling starts
+after the conditional worker, so the observations need no sleeps.

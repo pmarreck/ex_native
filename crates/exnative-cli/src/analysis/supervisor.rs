@@ -48,6 +48,7 @@ impl ChildArguments {
 
 #[derive(Clone, Copy)]
 pub enum ChildRestart {
+    FromSpec,
     Permanent,
     Transient,
     Temporary,

@@ -1,7 +1,8 @@
 //! Supervisor accepts a module or {module, input}. Read static policy and
 //! startup identity from the typed callback. Run that same callback in the
 //! caller to obtain the actual argument, including any effects it performs.
-use super::super::Adapter;
+use super::super::{Adapter, CaseClause, MatchFailure};
+use super::ChildRestart;
 use super::{
     Analyzer, BTreeMap, ChildArguments, Diagnostic, ExprKind, FunctionId, SupervisorChild, Type,
     TypedExpr,
@@ -91,15 +92,56 @@ impl Analyzer<'_> {
             function,
             positions.len(),
         );
-        let (id, policy) = self.child_policy(spec, span)?;
+        let selected = spec
+            .get("restart")
+            .is_some_and(|kind| !matches!(kind, ExprKind::Atom(_)) && restart_choice(kind));
+        if selected {
+            spec.remove("restart");
+        }
+        let (id, mut policy) = self.child_policy(spec, span)?;
+        if selected {
+            policy.0 = ChildRestart::FromSpec;
+        }
 
         let bound = make("input", (input.ty, ExprKind::SupervisorArgument(0)));
         let call = make("spec", (ty, ExprKind::Call(callback, vec![bound])));
-        let start = make("mfa", self.dot_field(call, "start", span)?);
+        let bound_spec = || {
+            make(
+                "child",
+                (
+                    ty,
+                    ExprKind::CaseValue {
+                        subject: 0,
+                        steps: vec![],
+                    },
+                ),
+            )
+        };
+        let start = make("mfa", self.dot_field(bound_spec(), "start", span)?);
         let index = make("position", (Type::Integer, ExprKind::Integer(2)));
         let args = make(
             "arguments",
             self.lower_adapter(Adapter::TupleElement, vec![start, index], span)?,
+        );
+        let result = if selected {
+            let restart = make("restart", self.dot_field(bound_spec(), "restart", span)?);
+            let ty = self.shapes.tuple(vec![restart.ty, args.ty]);
+            make(
+                "restart_and_arguments",
+                (ty, ExprKind::Tuple(vec![restart, args])),
+            )
+        } else {
+            args
+        };
+        let clause = CaseClause {
+            checks: vec![],
+            bindings: vec![],
+            guards: vec![],
+            body: result,
+        };
+        let args = make(
+            "prepared",
+            self.case_expression(vec![call], vec![clause], true, MatchFailure::Unreachable),
         );
         let arguments = ChildArguments::Callback {
             input: Box::new(input),
@@ -143,4 +185,20 @@ fn collect_fields<'a>(
         _ => return None,
     }
     Some(())
+}
+
+// Only admit a runtime choice when every branch returns a known policy.
+// Conditions, guards and preceding effects still run in child_spec/1.
+fn restart_choice(kind: &ExprKind) -> bool {
+    match kind {
+        ExprKind::Atom(name) => matches!(name.as_str(), "temporary" | "permanent" | "transient"),
+        ExprKind::Case { clauses, .. } => {
+            !clauses.is_empty() && clauses.iter().all(|c| restart_choice(&c.body.kind))
+        }
+        ExprKind::Cond(clauses) => {
+            !clauses.is_empty() && clauses.iter().all(|(_, body)| restart_choice(&body.kind))
+        }
+        ExprKind::Block(items) => items.last().is_some_and(|item| restart_choice(&item.kind)),
+        _ => false,
+    }
 }

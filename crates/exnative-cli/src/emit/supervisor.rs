@@ -142,9 +142,10 @@ pub(super) fn emit_child<'a>(
     representation: Representation<'_>,
 ) {
     let restart = match child.restart {
-        ChildRestart::Permanent => "Permanent",
-        ChildRestart::Transient => "Transient",
-        ChildRestart::Temporary => "Temporary",
+        ChildRestart::FromSpec => "_restart",
+        ChildRestart::Permanent => "supervisor::Restart::Permanent",
+        ChildRestart::Transient => "supervisor::Restart::Transient",
+        ChildRestart::Temporary => "supervisor::Restart::Temporary",
     };
     let shutdown = match child.shutdown {
         ChildShutdown::BrutalKill => "supervisor::Shutdown::BrutalKill".to_owned(),
@@ -158,12 +159,21 @@ pub(super) fn emit_child<'a>(
         write!(rust, "let _start_arg0 = _input{index}_0; let _arguments = ").unwrap();
         expression(list, indices, rust, line, mappings, representation);
         rust.push_str("; ");
+        let list_type = if matches!(child.restart, ChildRestart::FromSpec) {
+            let Some(Shape::Tuple(fields)) = representation.shapes.get(list.ty) else {
+                unreachable!("restart and arguments")
+            };
+            rust.push_str(r#"let _restart=match _arguments.0 { "permanent"=>supervisor::Restart::Permanent, "temporary"=>supervisor::Restart::Temporary, "transient"=>supervisor::Restart::Transient, _=>unreachable!("checked restart policy") }; let _arguments = &_arguments.1; "#);
+            fields[1]
+        } else {
+            list.ty
+        };
         // A literal list has a fixed length. Even an empty list above
         // must execute child_spec/1 once before creating the factory.
         if !positions.is_empty() {
             let shapes = representation.shapes;
             let element = shapes
-                .list_element(list.ty)
+                .list_element(list_type)
                 .flatten()
                 .expect("nonempty literal argument list");
             write!(rust,"let (_items, _) = _arguments.match_prefix::<{}>(true).expect(\"child_spec arity\"); ",positions.len()).unwrap();
@@ -192,7 +202,7 @@ pub(super) fn emit_child<'a>(
         }
         child.arguments.inputs().len()
     };
-    write!(rust, "supervisor::ChildSpec {{ id: {:?}, restart: supervisor::Restart::{restart}, shutdown: {shutdown}, start: Box::new(move |_actor| {{ ", child.id).unwrap();
+    write!(rust, "supervisor::ChildSpec {{ id: {:?}, restart: {restart}, shutdown: {shutdown}, start: Box::new(move |_actor| {{ ", child.id).unwrap();
     for index in 0..arity {
         write!(rust, "let _start_arg{index} = _child_arg{index}.clone(); ").unwrap();
     }
