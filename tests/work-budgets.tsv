@@ -328,8 +328,7 @@ bit-segments	instructions	66843	66839	exnative-application-0.0.0 text
 bit-segments	instructions	2689061309	2688553153	elixir -r m5/regex.ex -e NativeRegexFixture.dynamic_values() -- record
 bit-segments	instructions	78522	81332	exnative-application-0.0.0 record
 bit-segments	instructions	2696508887	2696448859	elixir -r m5/regex.ex -e NativeRegexFixture.missing_conversion()
-bit-segments	frontend	60412699	60298101	exn check m5/regex.ex --entry NativeRegexFixture.missing_conversion/0 --native
-bit-segments	instructions	6620644395	6615911826	exn check m5/regex.ex --entry NativeRegexFixture.missing_conversion/0 --native
+bit-segments	instructions	2813249516	2813366333	exn check m5/regex.ex --entry NativeRegexFixture.missing_conversion/0 --native
 bit-segments	instructions	2687877340	2687717439	elixir -r m5/regex.ex -e NativeRegexFixture.compile_result() --
 bit-segments	instructions	62653	63348	exnative-application-0.0.0
 bit-segments	instructions	2689173566	2689022066	elixir -r m5/regex.ex -e NativeRegexFixture.compile_result() -- item
@@ -1947,8 +1946,7 @@ etf	instructions	46352	46352	exnative-application-0.0.0
 etf	instructions	46346	46346	exnative-application-0.0.0
 etf	instructions	46336	46336	exnative-application-0.0.0
 etf	instructions	48044	48045	exnative-application-0.0.0
-etf	frontend	25386149	25386238	exn check noisy-worker.ex --native --entry NoisyWorker.main/0 --diagnostics json
-etf	instructions	3987035867	3983424707	exn check noisy-worker.ex --native --entry NoisyWorker.main/0 --diagnostics json
+etf	instructions	2279126037	2279124890	exn check noisy-worker.ex --native --entry NoisyWorker.main/0 --diagnostics json
 etf	backstop	120	-	ten times the longest command, 2 s: exn check noisy-worker.ex --native --entry NoisyWorker.main/0 --diagnostics json
 ffi	instructions	32023	32021	exnative-c-scalars-0/oracle
 ffi	instructions	112028	111980	exnative-application-0.0.0
@@ -2201,8 +2199,7 @@ local-processes	instructions	2276685979	2278453794	elixir -r m9/tuple-element.ex
 local-processes	instructions	196351	221329	exnative-application-0.0.0 wrapped binary caf??
 local-processes	instructions	2276074435	2276883377	elixir -r m9/tuple-element.ex -e Logger.configure(level: :none); NativeActorTupleElement.main() -- wrapped atom caf??
 local-processes	instructions	195654	221234	exnative-application-0.0.0 wrapped atom caf??
-local-processes	frontend	51395996	51391144	exn check m9/tuple-element.ex --actor --entry NativeActorTupleElement.short_tuple/0 --diagnostics json
-local-processes	instructions	5964373141	5957586698	exn check m9/tuple-element.ex --actor --entry NativeActorTupleElement.short_tuple/0 --diagnostics json
+local-processes	instructions	2734586437	2734584618	exn check m9/tuple-element.ex --actor --entry NativeActorTupleElement.short_tuple/0 --diagnostics json
 local-processes	instructions	2424330783	2420640819	elixir -r m9/runtime-tuple-element.ex -e NativeRuntimeTupleElement.main() -- tuple 0
 local-processes	instructions	55763	55725	exnative-application-0.0.0 tuple 0
 local-processes	instructions	2437305238	2421433211	elixir -r m9/runtime-tuple-element.ex -e NativeRuntimeTupleElement.main() -- tuple 1
@@ -2673,12 +2670,9 @@ networking	instructions	7643947	7649999	env EXN_WORKER_THREADS=4 exnative-applic
 networking	instructions	2181946204	2182121730	elixir -r networking/shared-udp.ex -e NativeSharedUdp.main()
 networking	instructions	7086075	7087140	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	7166122	7172890	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
-networking	frontend	27056973	27057773	exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
-networking	instructions	4323546526	4328489729	exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
-networking	frontend	28255560	28203149	exn check networking/passive-tcp.ex --native --entry NativePassiveTcp.main/0 --diagnostics json
-networking	instructions	4248065326	4239071524	exn check networking/passive-tcp.ex --native --entry NativePassiveTcp.main/0 --diagnostics json
-networking	frontend	27548653	27549008	exn check networking/passive-udp.ex --native --entry NativePassiveUdp.main/0 --diagnostics json
-networking	instructions	4177075735	4178454152	exn check networking/passive-udp.ex --native --entry NativePassiveUdp.main/0 --diagnostics json
+networking	instructions	2887686749	2887684367	exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
+networking	instructions	2312696174	2312707868	exn check networking/passive-tcp.ex --native --entry NativePassiveTcp.main/0 --diagnostics json
+networking	instructions	2307557354	2307558491	exn check networking/passive-udp.ex --native --entry NativePassiveUdp.main/0 --diagnostics json
 networking	backstop	120	-	ten times the longest command, 2 s: exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
 numeric	instructions	2095761845	2095973556	elixir -r fixtures/bitwise.ex -e BoundedBitwise.main()
 numeric	instructions	47591	47591	exnative-application-0.0.0
@@ -4005,8 +3999,7 @@ project-unicode-runtime-encodings	instructions	7241855	7274937	env -i PATH=/unav
 project-unicode-runtime-encodings	backstop	120	-	ten times the longest command, 4 s: env cargo build --manifest-path WORK/unicode-runtime-encodings/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 pruning	instructions	4011021261	4010879562	elixir -r exnative-expanded-pruning-fixtures/collectable.ex -e NativeCustomCollection.filtering() -- before skip after
 pruning	instructions	70878	81082	exnative-application-0.0.0 before skip after
-pruning	frontend	83764578	83901991	exn explain-reachability exnative-expanded-pruning-fixtures/collectable.ex --native --entry NativeUnreachedEnumerable.main/0
-pruning	instructions	8288865239	8291588627	exn explain-reachability exnative-expanded-pruning-fixtures/collectable.ex --native --entry NativeUnreachedEnumerable.main/0
+pruning	instructions	2961737145	2961719486	exn explain-reachability exnative-expanded-pruning-fixtures/collectable.ex --native --entry NativeUnreachedEnumerable.main/0
 pruning	instructions	2124499832	2126109381	elixir -r specialization.ex -e NativePrunedLayouts.main() --
 pruning	instructions	47211	47243	exnative-application-0.0.0
 pruning	instructions	2125145019	2125596936	elixir -r specialization.ex -e NativePrunedLayouts.main() -- ab c 
@@ -4015,8 +4008,7 @@ pruning	instructions	2124617482	2123504750	elixir -r specialization.ex -e Native
 pruning	instructions	50631	50631	exnative-application-0.0.0 ??
 pruning	instructions	2138671542	2138379978	elixir -r exnative-expanded-pruning-fixtures/actors.ex -e NativePrunedActor.main()
 pruning	instructions	138659	139277	exnative-application-0.0.0
-pruning	frontend	26005686	26084696	exn explain-reachability exnative-expanded-pruning-fixtures/actors.ex --actor --entry NativeUnreachedActor.main/0
-pruning	instructions	4040820117	4054210494	exn explain-reachability exnative-expanded-pruning-fixtures/actors.ex --actor --entry NativeUnreachedActor.main/0
+pruning	instructions	2736939783	2736934313	exn explain-reachability exnative-expanded-pruning-fixtures/actors.ex --actor --entry NativeUnreachedActor.main/0
 pruning	backstop	120	-	ten times the longest command, 5 s: exn explain-reachability exnative-expanded-pruning-fixtures/collectable.ex --native --entry NativeUnreachedEnumerable.main/0
 snippets	instructions	2618366451	2618699195	elixir snippets/oracles.exs population -257 -256 -1 255 256 257 1361129467683753853853498429727072846077
 snippets	instructions	2340037974	2341748644	elixir -r snippets/workloads.ex -e NativeSnippetWorkloads.population() -- -257 -256 -1 255 256 257 1361129467683753853853498429727072846077
@@ -4283,8 +4275,7 @@ snippets	instructions	57379	58612	exnative-application-0.0.0 11 22 33 0
 snippets	instructions	2608980473	2605266638	elixir snippets/oracles.exs power 2 1200
 snippets	instructions	2266491775	2265787892	elixir -r snippets/random.ex -e NativeRandomFixture.main() -- 11 22 33 172184794563857506180673776960526354835799247454...(362 bytes)
 snippets	instructions	76688	77841	exnative-application-0.0.0 11 22 33 172184794563857506180673776960526354835799247454...(362 bytes)
-snippets	frontend	38815257	38817164	exn check snippets/random.ex --entry NativeRandomFixture.returned_state/0 --native --diagnostics json
-snippets	instructions	4812561574	4811373806	exn check snippets/random.ex --entry NativeRandomFixture.returned_state/0 --native --diagnostics json
+snippets	instructions	2732676036	2732636808	exn check snippets/random.ex --entry NativeRandomFixture.returned_state/0 --native --diagnostics json
 snippets	instructions	2349679140	2347619651	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.main() -- 1 1 1454 367294 550155
 snippets	instructions	86265	90816	exnative-application-0.0.0 1 1 1454 367294 550155
 snippets	instructions	2601235519	2599230066	elixir snippets/oracles.exs maze WORK/beam.out 1 1
@@ -4639,8 +4630,7 @@ snippets	instructions	2373530486	2374198269	elixir -r snippets/xml-parser.ex -e 
 snippets	instructions	54629	55817	exnative-application-0.0.0 caf??????
 snippets	instructions	2404055600	2405534740	elixir -r snippets/xml-parser.ex -e NativeXmlChecks.uncaught() -- <a><b>nested</b></a>trailing
 snippets	instructions	195731	200306	exnative-application-0.0.0 <a><b>nested</b></a>trailing
-snippets	frontend	52721007	52719230	exn check snippets/xml-parser.ex --native --entry NativeXmlChecks.etf/0
-snippets	instructions	6090844716	6091954630	exn check snippets/xml-parser.ex --native --entry NativeXmlChecks.etf/0
+snippets	instructions	2760750520	2760755652	exn check snippets/xml-parser.ex --native --entry NativeXmlChecks.etf/0
 snippets	instructions	2620974281	2603828451	elixir snippets/oracles.exs mandelbrot
 snippets	instructions	2140038431	2141626561	elixir -r snippets/mandelbrot.ex -e Mandelbrot.set() --
 snippets	instructions	2440519	2937479	exnative-application-0.0.0
@@ -4734,10 +4724,8 @@ supervision	instructions	301718	316095	exnative-application-0.0.0 service
 supervision	instructions	2711314245	2708625972	elixir -r strategies.ex -e Logger.configure(level: :none); NativeSupervisorOracle.main() -- deadlines
 supervision	instructions	241107	246912	exnative-application-0.0.0 deadlines
 supervision	instructions	2724157082	2724008390	elixir -r strategies.ex -e IO.inspect(NativeSupervisorOracle.duplicate())
-supervision	frontend	34256847	34256984	exnative-0.1.0/bin/exn check strategies.ex --entry NativeSupervisorOracle.duplicate/0 --actor --diagnostics json
-supervision	instructions	4787828954	4784585523	exnative-0.1.0/bin/exn check strategies.ex --entry NativeSupervisorOracle.duplicate/0 --actor --diagnostics json
-supervision	frontend	34257516	34257739	exnative-0.1.0/bin/exn check strategies.ex --entry NativeSupervisorOracle.empty/0 --native --diagnostics json
-supervision	instructions	4782608146	4789716475	exnative-0.1.0/bin/exn check strategies.ex --entry NativeSupervisorOracle.empty/0 --native --diagnostics json
+supervision	instructions	2809808327	2809993380	exnative-0.1.0/bin/exn check strategies.ex --entry NativeSupervisorOracle.duplicate/0 --actor --diagnostics json
+supervision	instructions	2365086360	2365084822	exnative-0.1.0/bin/exn check strategies.ex --entry NativeSupervisorOracle.empty/0 --native --diagnostics json
 supervision	backstop	120	-	ten times the longest command, 3 s: elixir -r strategies.ex -e Logger.configure(level: :none); NativeSupervisorOracle.main() -- window
 tail	instructions	340252	340253	/build/stack-control 10000
 tail	instructions	2310519164	2311498026	elixir -r m4/cycles.ex -e NativeTailCycles.main() -- 0

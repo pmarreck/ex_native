@@ -1052,3 +1052,46 @@ The WASI compiler links two static regex libraries. The validator comes
 from the 10.50 fork. For exported patterns the runtime serializer uses
 10.47. The WASI build prefixes the runtime's defined PCRE2 symbols before
 compiling the export wrapper and rejects any that remain unprefixed.
+
+### Actor frame names and locations
+
+An invalid timeout in a direct receive can report a non-tail call in
+the message arm. For literal atom arms with a single such call to
+`IO.puts/1`, the Rust frontend keeps the call location. A tail call
+alone retains the definition location. The process tests compare both
+variants, the wrapped receiver and the multiple-arm case with Elixir.
+
+The frame names for a directly constructed tuple of three closures end
+in 2, 1, 0. Binding the closures first in a block gives them names in
+binding order. The compiler records the stack names separately so the
+order of effects and captures stays the same. The actor tests check
+names, captured values and source locations, including closures on the
+same line. They also distinguish two equal-arity `with` helpers at the
+same macro call site.
+
+The two ambiguous helper reports and two invalid timeout reports now
+include full stack frames. Their instruction baselines use the medians
+of seven runs per profile. The comparison covers all eleven frame cases
+with one, two and four workers, with both compiler preferences.
+
+The preference and runtime code checks use the same standalone compiler
+as the ordinary applications. The dependency audit includes those two
+checks. Calendar checks also invoke the standalone compiler. The tail
+call test uses the generated programs and the Elixir reference directly.
+
+### CLI comparison commands
+
+The bit segment, pruning, process, supervision, networking, ETF and
+snippet checks use the standalone compiler. The separate Elixir
+commands still supply expected results. Both profiles retain 1,658
+measured commands in the same order. Twelve compiler calls no longer
+report VM reductions. On the same Linux AMD64 host the default build
+used 31,701,900,438 retired instructions for these calls, down from
+62,124,269,736. Only the twelve command baselines and their former
+reduction rows changed. The work limits and backstops are unchanged.
+
+A projected Enumerable delegation with a protected reducer introduces
+callbacks for the source and cleanup. Resolve those callbacks while the
+original function still owns them. The regression lowers a second module
+and checks both stack names on the bridge, which used to leave the next
+module with indexes into an empty vector.

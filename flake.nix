@@ -1323,6 +1323,7 @@
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             portableCompiler arm64Compiler sdkFixture sdkLinuxAmd64 sdkLinuxArm64
             wasiCompiler wasiCompilerBundle wasiSourceApplication
+            cliPreference runtimeCodeEvidence
             applications.hello applications.calls applications.puts
             independentApplications projectSourceNative independentErlang independentErlangFunctions independentErlangManifest erlangNativeApplication
             applications.defaults applications.sigil applications.pruned
@@ -2171,7 +2172,7 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
         status=0
-        timeout 120 ${compiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
+        timeout 120 ${independentCompiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
           --entry NativeLocalCalendarContract.main/0 --native --platform wasm32-wasip1 --diagnostics json \
           > "$out/wasi.stdout" 2> "$out/wasi.stderr" || status=$?
         test "$status" = 1
@@ -2180,7 +2181,7 @@
           "$out/wasi.stderr"
         for target in mswin-amd64 mswin-arm64; do
           status=0
-          timeout 120 ${compiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
+          timeout 120 ${independentCompiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
             --entry NativeLocalCalendarContract.main/0 --native --platform "$target" --diagnostics json \
             > "$out/$target.stdout" 2> "$out/$target.stderr" || status=$?
           test "$status" = 1
@@ -4950,9 +4951,8 @@
         cp "$report" "$out/reachability.json"
       '';
       runtimeCodeEvidence = pkgs.runCommand "exnative-runtime-code-evidence" {
-        nativeBuildInputs = [ compiler pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler pkgs.jq ];
         LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
       } ''
         mkdir "$out"
         env -i PATH=/unavailable ${runtimeCodeApp} > "$out/build-time.out"
@@ -6229,8 +6229,7 @@
         cp "$report" "$out/reachability.json"
       '';
       cliPreference = pkgs.runCommand "exnative-cli-preference-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang ];
-        ERL_FLAGS = "+S 2:2";
+        nativeBuildInputs = [ independentCompiler ];
         LANG = "C.UTF-8";
       } ''
         bash ${./tests/cli/preference.sh} ${./tests/m0/hello.ex} ${if preference == "safe" then "safe" else "default"}
@@ -6629,7 +6628,7 @@
         cp "$report" "$out/erlang-binary-to-list/reachability.json"
       '';
       stdlibNative = pkgs.runCommand "exnative-stdlib-native-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
       } ''
         test -s ${stdlibBase}/native.out
@@ -6938,10 +6937,12 @@
         cargoVendor = bigintVendor;
       };
       stdlibNativeCoverage = pkgs.runCommand "exnative-stdlib-native-coverage-check" {
+        passthru.pending = stdlibPendingCheck;
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
         ERL_FLAGS = "+S 2:2";
       } ''
+        test -s ${stdlibPendingCheck}
         test -e ${stdlibNative}
         test -e ${upstream}
         test -e ${snippets}
@@ -6976,10 +6977,26 @@
           trap 'rm -rf -- "$scratch"' EXIT
           cd "$scratch"
           env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" LANG=C.UTF-8 ERL_FLAGS="+S 2:2" \
-            elixir ${./tests/stdlib/native/probe.exs} ${compiler}/bin/exnative \
+            elixir ${./tests/stdlib/native/probe.exs} ${independentCompiler}/bin/exnative \
             ${./tests/stdlib/native/pending.exs} ${./tests/stdlib/native/probe_calls.exs}
         '';
       };
+      # A pending entry has a representative source call and a current
+      # diagnostic from the ordinary compiler. The probe checks that the
+      # two label sets match before testing each call on both targets.
+      stdlibPendingCheck = pkgs.runCommand "exnative-stdlib-pending-check" {
+        nativeBuildInputs = [ stdlibPendingProbe pkgs.jq ];
+      } ''
+        exnative-stdlib-pending-probe > "$out"
+        jq -e 'type == "object" and all(.[];
+          .targets.native.outcome == "rejected" and
+          .targets.actor.outcome == "rejected" and
+          (.candidate_reason | type) == "string" and
+          .candidate_reason == .previous_reason)' "$out" || {
+          cat "$out" >&2
+          exit 1
+        }
+      '';
       # The source builder sees only calls, the selection and source files.
       # OTP runs separately, both to check the inputs and to compare results.
       erlangNativeProject = pkgs.runCommand "exnative-erlang-native-project" { } ''
@@ -7977,7 +7994,7 @@
         ordinary-recursion = applicationFor tailFixtures "cycles" "NativeTailCycles.nontail_entry/0" bigintVendor;
       };
       m4Tail = pkgs.runCommand "exnative-m4-tail-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq rust ];
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq rust ];
       } ''
         rustc ${tailFixtures}/stack-control.rs --edition=2024 --target ${target} \
           -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes -o stack-control
@@ -8070,7 +8087,7 @@
         fast-path-appends = applicationFor bitFixtures "fast-paths" "NativeBinaryFastPaths.appends/0" bigintVendor;
       };
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq pkgs.binutils ];
       } ''
         bash ${./tests/m5/check.sh} ${cliHelpersFor "bit-segments"}/cli-helpers.sh ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples}
         touch "$out"
@@ -8168,7 +8185,7 @@
         actor-expanded = applicationTargetWith "actor" pruningFixtures "actors" "NativePrunedActor.main/0" { inherit actorVendor; relativeSource = true; };
       };
       m7Pruning = pkgs.runCommand "exnative-m7-pruning-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m7/check.sh} ${cliHelpersFor "pruning"}/cli-helpers.sh ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" pruningApplications}
         touch "$out"
@@ -8200,7 +8217,7 @@
         shared-udp = applicationTargetWith "actor" networkFixtures "shared-udp" "NativeSharedUdp.main/0" { actorVendor = networkVendor; };
       };
       actorNetworking = pkgs.runCommand "exnative-actor-networking-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${networkFixtures}/check.sh ${cliHelpersFor "networking"}/cli-helpers.sh ${networkFixtures} ${applicationPaths "actor-networking" networkApplications}
         touch "$out"
@@ -8373,7 +8390,7 @@
         };
       };
       m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m8/check.sh} ${./tests/m8} ${./examples} ${applicationPaths "m8-actors" actorApplications} ${actorFaultProbe}/expect-segv
         touch "$out"
@@ -8559,7 +8576,7 @@
           };
       };
       m9Processes = pkgs.runCommand "exnative-m9-processes-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m9/check.sh} ${cliHelpersFor "local-processes"}/cli-helpers.sh ${./tests/m9} ${applicationPaths "m9-processes" processApplications}
         touch "$out"
@@ -8570,9 +8587,9 @@
         cargoVendor = bigintVendor;
       };
       m10Supervision = pkgs.runCommand "exnative-m10-supervision-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${./tests/m10/check.sh} ${cliHelpersFor "supervision"}/cli-helpers.sh ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${supervisorApplication}
+        bash ${./tests/m10/check.sh} ${cliHelpersFor "supervision"}/cli-helpers.sh ${independentCompiler}/bin/exn ${./tests/m10/strategies.ex} ${supervisorApplication}
         touch "$out"
       '';
       etfBinaryWorker = applicationWith ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" { cargoVendor = null; };
@@ -9640,7 +9657,7 @@
       '';
       upstreamApplications = upstreamDirectApps;
       upstream = pkgs.runCommand "exnative-upstream-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
@@ -10129,7 +10146,7 @@
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/etf/check.sh} ${cliHelpersFor "etf"}/cli-helpers.sh ${applicationPaths "etf" {
           bounded = etfWorker;
@@ -10355,7 +10372,7 @@
         uuid = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.uuid/0" null;
       };
       snippets = pkgs.runCommand "exnative-snippets-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${snippetFixtures}/check.sh ${cliHelpersFor "snippets"}/cli-helpers.sh ${snippetFixtures} ${applicationPaths "snippets" snippetApplications}
         touch "$out"
