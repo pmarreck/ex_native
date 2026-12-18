@@ -49,13 +49,21 @@ defmodule NativeProcessInfoContract do
     IO.inspect(Keyword.keys(named) == [:registered_name | @fields])
     IO.inspect(Keyword.get(named, :registered_name) == :default_info_target)
     send(pid, :queued)
-    IO.inspect(Keyword.get(live(Process.info(pid)), :message_queue_len) == 1)
+    IO.inspect(Keyword.get(Process.info(pid), :message_queue_len, :missing) == 1)
     send(pid, :stop)
     receive do {:DOWN, ^ref, :process, ^pid, :normal} -> :ok end
     IO.inspect(Process.info(pid))
     IO.inspect(:erlang.process_info(pid))
-    IO.inspect(Keyword.get(live(Process.info(self())), :current_function))
+    IO.inspect(Keyword.get(Process.info(self()), :current_function))
+    IO.inspect(read_priority(Process.info(pid)))
+    IO.inspect(read_priority(Process.info(self())))
     IO.inspect(invalid_default_pid())
+  end
+
+  defp read_priority(info) do
+    Keyword.get(info, :priority)
+  rescue
+    FunctionClauseError -> :not_alive
   end
 
   defp invalid_default_pid do

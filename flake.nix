@@ -5162,6 +5162,7 @@
         cp ${processHibernateApp.src}/reachability.json "$out/hibernate/reachability.json"
         jq -e '(.adapters | has("erlang.process_flag/3")) and (.capabilities | has("actor-saved-calls"))' ${processInfoApp.src}/reachability.json
         jq -e '.adapters | has("Process.info/1") and has("erlang.process_info/1")' ${processInfoApp.src}/reachability.json
+        jq -e '.functions | has("Keyword.get/2") and has("Keyword.get/3")' ${processInfoApp.src}/reachability.json
         cp ${processInfoApp.src}/reachability.json "$out/reachability.json"
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and

@@ -9210,6 +9210,21 @@ impl Analyzer<'_> {
             self.record_adapter(Adapter::FileHandle(operation));
             return self.lower_file_handle(operation, args);
         }
+        // A process snapshot, for example, may also be nil. Let the
+        // library guard select the list branch or raise FunctionClauseError.
+        let adapter = if matches!(adapter, Some(Adapter::KeywordGet { .. }))
+            && self.definitions.contains_key(&id)
+            && !self.shapes.is_list_domain(args[0].ty)
+            && self
+                .shapes
+                .alternatives(&args[0].ty)
+                .iter()
+                .any(|&ty| self.shapes.is_list_domain(ty))
+        {
+            None
+        } else {
+            adapter
+        };
         Ok(match adapter {
             Some(adapter) => self.lower_adapter(adapter, args, span)?,
             None => {
