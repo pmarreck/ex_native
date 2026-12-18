@@ -34,7 +34,8 @@ pub(super) fn selector(plan: &GenServerStartPlan, repr: Representation<'_>) -> S
     }
     for stop in &plan.stops {
         let pattern = variant_pattern(stop.message, "signal", repr);
-        write!(code, r#"{pattern} if signal.0 == "$gen_stop" => true, "#).unwrap();
+        let guard = stop_guard(stop.system);
+        write!(code, "{pattern} if {guard} => true, ").unwrap();
     }
     if let Some(exit) = plan.exit_message {
         let pattern = variant_pattern(exit, "signal", repr);
@@ -80,5 +81,42 @@ pub(super) fn wait(value: &str, ty: Type, repr: Representation<'_>) -> String {
             code
         }
         _ => invalid,
+    }
+}
+
+fn stop_guard(system: bool) -> &'static str {
+    if system {
+        r#"signal.0 == "system" && signal.2.0 == "terminate""#
+    } else {
+        r#"signal.0 == "$gen_stop""#
+    }
+}
+
+// sys:terminate acknowledges the request before entering terminate/2.
+// GenServer.stop waits for the monitor instead.
+pub(super) fn stops(plan: &GenServerStartPlan, rust: &mut String, repr: Representation<'_>) {
+    for stop in &plan.stops {
+        let guard = stop_guard(stop.system);
+        let pattern = variant_pattern(stop.message, "signal", repr);
+        let value = if stop.system {
+            "signal.2.1.clone()"
+        } else {
+            "signal.2.clone()"
+        };
+        let reason = repr.shapes.convert(value, stop.reason, repr.actor_exit);
+        write!(rust, "{pattern} if {guard} => {{ ").unwrap();
+        if stop.system {
+            let reply = reply_message(r#""ok""#, Type::ATOM, repr);
+            write!(
+                rust,
+                "gen_server::reply(_actor,signal.1.0,signal.1.1,ActorMessage({reply})); "
+            )
+            .unwrap();
+        }
+        write!(
+            rust,
+            "gen_server::Step::stop(ActorExitReason({reason}), _state) }}, "
+        )
+        .unwrap();
     }
 }

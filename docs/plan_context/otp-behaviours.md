@@ -410,3 +410,14 @@ preserve the distinction even inside a tuple. The positive comparison
 skips an unrelated message before the recursive receive. Compiler tests
 reject swapped arguments and an incorrect nested return. A native
 program that reaches either actor type still gets a typespec diagnostic.
+
+### System termination
+
+A system termination request carries the exit reason. The server replies
+before calling terminate/2, even when suspended. The comparison queues a
+cast on each side of suspension. Only the first reaches the state seen by
+terminate/2. The caller waits for the acknowledgment before releasing the
+callback, then checks the same shutdown reason in the monitor message.
+The missing target and self-call cases check the complete argument lists.
+Broad recursive actor exit unions can still prevent inspection, so the
+test matches the exact reason in both messages.

@@ -3,6 +3,7 @@ use super::{
 };
 
 pub struct ServerStop {
+    pub system: bool,
     pub message: Type,
     pub reason: Type,
 }
@@ -11,6 +12,7 @@ impl Analyzer<'_> {
     pub(super) fn server_stop_callback(&mut self, request: Request) -> ServerStop {
         let message = self.gen_server_request_message(request);
         ServerStop {
+            system: request.kind == RequestKind::Terminate,
             message,
             reason: request.payload.ty(),
         }

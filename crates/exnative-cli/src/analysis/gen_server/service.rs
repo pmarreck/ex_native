@@ -11,6 +11,7 @@ pub enum RequestKind {
     Stop,
     GetState,
     ReplaceState,
+    Terminate,
     Suspend,
     Resume,
 }
@@ -21,7 +22,11 @@ impl RequestKind {
             Self::Call => "$gen_call",
             Self::Cast => "$gen_cast",
             Self::Stop => "$gen_stop",
-            Self::GetState | Self::ReplaceState | Self::Suspend | Self::Resume => "system",
+            Self::GetState
+            | Self::Terminate
+            | Self::ReplaceState
+            | Self::Suspend
+            | Self::Resume => "system",
         }
     }
 
@@ -29,17 +34,26 @@ impl RequestKind {
         match self {
             Self::GetState => Some("get_state"),
             Self::ReplaceState => Some("replace_state"),
+            Self::Terminate => Some("terminate"),
             Self::Suspend => Some("suspend"),
             Self::Resume => Some("resume"),
             Self::Call | Self::Cast | Self::Stop => None,
         }
     }
 
+    pub fn includes_payload(self) -> bool {
+        self.system_command().is_none() || self == Self::Terminate
+    }
+
     fn callback(self) -> (&'static str, usize) {
         match self {
             Self::Call => ("handle_call", 3),
             Self::Cast => ("handle_cast", 2),
-            Self::GetState | Self::ReplaceState | Self::Suspend | Self::Resume => {
+            Self::GetState
+            | Self::Terminate
+            | Self::ReplaceState
+            | Self::Suspend
+            | Self::Resume => {
                 unreachable!("system queries bypass callbacks")
             }
             Self::Stop => unreachable!("stop has its own termination callback"),
@@ -240,11 +254,16 @@ impl Analyzer<'_> {
         if request.kind != RequestKind::Cast {
             fields.push(self.gen_server_from());
         }
-        fields.push(if request.kind == RequestKind::ReplaceState {
-            self.shapes.tuple(vec![Type::ATOM, request.payload.ty()])
-        } else {
-            request.payload.ty()
-        });
+        fields.push(
+            if matches!(
+                request.kind,
+                RequestKind::ReplaceState | RequestKind::Terminate
+            ) {
+                self.shapes.tuple(vec![Type::ATOM, request.payload.ty()])
+            } else {
+                request.payload.ty()
+            },
+        );
         self.shapes.tuple(fields)
     }
 
@@ -442,7 +461,7 @@ impl Analyzer<'_> {
                     operation_type,
                     reason,
                     destination.ty,
-                    kind.system_command().is_none().then_some(payload.ty),
+                    kind.includes_payload().then_some(payload.ty),
                     include_timeout.then_some(timeout.ty),
                 );
                 (

@@ -114,7 +114,7 @@ impl Analyzer<'_> {
                     state_query = Some((message, reply));
                 } else if matches!(request.kind, RequestKind::Suspend | RequestKind::Resume) {
                     suspension = Some(self.gen_server_request_message(request));
-                } else if request.kind == RequestKind::Stop {
+                } else if matches!(request.kind, RequestKind::Stop | RequestKind::Terminate) {
                     exits.extend(
                         self.shapes
                             .alternatives(&request.payload.ty())

@@ -55,6 +55,8 @@ impl Operation {
             };
         }
         signatures! {
+            Erlang "sys" "terminate" 2 => System(RequestKind::Terminate),
+            Erlang "sys" "terminate" 3 => System(RequestKind::Terminate),
             Erlang "sys" "replace_state" 2 => System(RequestKind::ReplaceState),
             Erlang "sys" "replace_state" 3 => System(RequestKind::ReplaceState),
             Erlang "sys" "get_state" 1 => System(RequestKind::GetState),
@@ -103,6 +105,14 @@ impl Operation {
                 let options = analyzer.start_options(self.api, registration, args.next())?;
                 analyzer.gen_server_start(module, argument, options, self.api, linked, span)
             }
+            Action::System(RequestKind::Terminate) => analyzer.server_request(
+                self.api,
+                RequestKind::Terminate,
+                first,
+                args.next().expect("reason"),
+                args.next(),
+                span,
+            ),
             Action::System(RequestKind::ReplaceState) => analyzer.replace_state(
                 first,
                 args.next().expect("state function"),
