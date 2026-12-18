@@ -48,7 +48,7 @@ impl Site<'_> {
         reason: Type,
         state: Type,
     ) -> Box<TypedExpr> {
-        let location = self.tuple(a, "gen_server", vec![self.atom("system_replace_state")]);
+        // The generic catch emitter projects the transfer from the last case subject.
         let value = self.expr(
             "caught",
             reason,
@@ -57,12 +57,23 @@ impl Site<'_> {
                 steps: vec![],
             },
         );
+        let reply = self.failed_reply(a, class, value, state);
+        Box::new(self.bind(a, self.expr("reason", reason, ExprKind::TryReason), reply))
+    }
+
+    fn failed_reply(
+        &self,
+        a: &mut Analyzer<'_>,
+        class: &str,
+        value: TypedExpr,
+        state: Type,
+    ) -> TypedExpr {
+        let location = self.tuple(a, "gen_server", vec![self.atom("system_replace_state")]);
         let cause = self.tuple(a, class, vec![value]);
         let detail = self.tuple(a, "callback_failed", vec![location, cause]);
         let error = self.tuple(a, "error", vec![detail]);
         let prior = self.expr("prior", state, ExprKind::GenServerInput(1));
-        let reply = self.tuple(a, "reply", vec![error, prior]);
-        Box::new(self.bind(a, self.expr("reason", reason, ExprKind::TryReason), reply))
+        self.tuple(a, "reply", vec![error, prior])
     }
 }
 
@@ -75,7 +86,74 @@ impl Analyzer<'_> {
     ) -> Result<ServerCallback, Diagnostic> {
         let site = Site(span);
         let function = site.expr("fun", request.payload.ty(), ExprKind::GenServerInput(0));
+        let invocation = if let Some(Shape::Union(layouts)) = self.shapes.get(function.ty).cloned()
+        {
+            let mut clauses = Vec::new();
+            for (index, layout) in layouts.into_iter().enumerate() {
+                let member = ErrorOperand::member(&function, Some(index), layout);
+                let body = self.replacement_branch(member.value(layout, None), state, span)?;
+                let mut clause = member.clause(&mut self.shapes, None, body.kind);
+                clause.body.ty = body.ty;
+                clauses.push(clause);
+            }
+            let (ty, kind) =
+                self.case_expression(vec![function], clauses, true, MatchFailure::Unreachable);
+            site.expr("dispatch", ty, kind)
+        } else {
+            self.replacement_branch(function, state, span)?
+        };
+        let result = invocation.ty;
+        let bad_return = self
+            .shapes
+            .tagged_tuple(vec![Type::ATOM, result], "bad_return_value");
+        Ok(ServerCallback {
+            request,
+            message: self.gen_server_request_message(request),
+            invocation,
+            outcome: ServerOutcome {
+                result,
+                tag: Some("reply".into()),
+                bad_return,
+                thrown: None,
+            },
+        })
+    }
+
+    fn replacement_branch(
+        &mut self,
+        function: TypedExpr,
+        state: Type,
+        span: &Span,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let site = Site(span);
         let prior = site.expr("prior", state, ExprKind::GenServerInput(1));
+        // sys sends the request before applying the function. A bad fun
+        // or arity is an exception inside system_replace_state, and the
+        // original function and argument must survive in the reason.
+        match self.shapes.function_arity(function.ty) {
+            Some(1) => {}
+            Some(_) => {
+                let args = site.expr(
+                    "args",
+                    self.shapes.list(Some(state)),
+                    ExprKind::List {
+                        items: vec![prior],
+                        tail: None,
+                    },
+                );
+                let pair = site.expr(
+                    "arity",
+                    self.shapes.tuple(vec![function.ty, args.ty]),
+                    ExprKind::Tuple(vec![function, args]),
+                );
+                let reason = site.tuple(self, "badarity", vec![pair]);
+                return Ok(site.failed_reply(self, "error", reason, state));
+            }
+            None => {
+                let reason = site.tuple(self, "badfun", vec![function]);
+                return Ok(site.failed_reply(self, "error", reason, state));
+            }
+        }
         let (ty, kind) = self.invoke_values("sys.replace_state", span, function, vec![prior])?;
         let body = site.expr("invoke", ty, kind);
         self.require_sendable(&body)?;
@@ -121,20 +199,7 @@ impl Analyzer<'_> {
                 rescues: vec![],
             },
         );
-        let bad_return = self
-            .shapes
-            .tagged_tuple(vec![Type::ATOM, result], "bad_return_value");
-        Ok(ServerCallback {
-            request,
-            message: self.gen_server_request_message(request),
-            invocation,
-            outcome: ServerOutcome {
-                result,
-                tag: Some("reply".into()),
-                bad_return,
-                thrown: None,
-            },
-        })
+        Ok(invocation)
     }
 
     pub(super) fn replace_state(

@@ -386,3 +386,9 @@ comparison blocks inside the server's state function until the caller
 releases it. A timeout of zero must therefore return to the caller before
 the server can reply. The update still commits and the caller's mailbox
 stays empty after a later query confirms completion.
+
+A nonfunction and a function of the wrong arity reach the destination
+before they fail. The server returns a badfun or badarity reason inside
+the same callback failure as an explicit error. The caller can invoke
+the function recovered from a badarity reason, including its captures.
+A missing destination still exits with noproc.
