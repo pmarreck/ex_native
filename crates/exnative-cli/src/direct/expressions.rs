@@ -230,6 +230,19 @@ pub(super) fn expression(
                     }
                     match list(receiver) {
                         Some([Term::Atom(module), Term::Atom(name)]) => {
+                            if module == "lists"
+                                && name == "map"
+                                && let Some(text) = atom_word_input(args)
+                            {
+                                let value = expression(text, format!("{id}.words"), &span, refs)?;
+                                return Ok(Expr {
+                                    id,
+                                    span,
+                                    node: Node::AtomWords {
+                                        value: Box::new(value),
+                                    },
+                                });
+                            }
                             // The quote type-check marker is an identity operation.
                             // Its argument may contain effects, so lower it once.
                             if module == "elixir_quote"
@@ -447,4 +460,59 @@ fn ansi_names_and_non_fragments() {
     ] {
         assert!(ansi_fragment(name).is_none());
     }
+}
+
+// The expanded interpolated ~w(...)a maps a unary binary_to_atom
+// capture over String.split/1. Preserve the whole input so analysis can
+// prove its finite domain before introducing any atoms.
+fn atom_word_input(args: &[Term]) -> Option<&Term> {
+    let [convert, split] = args else { return None };
+    let (head, _, values) = triple(split)?;
+    let [text] = list(values)? else { return None };
+    let (dot, _, receiver) = triple(head)?;
+    let [module, method] = list(receiver)? else {
+        return None;
+    };
+    if atom(dot) != Some(".")
+        || atom(module) != Some("Elixir.String")
+        || atom(method) != Some("split")
+    {
+        return None;
+    }
+    let (op, _, capture) = triple(convert)?;
+    if atom(op) != Some("&") {
+        return None;
+    }
+    match closures::capture(list(capture)?).ok()? {
+        Node::FunctionRef {
+            module_atom: Some(module),
+            name,
+            arity: 1,
+            ..
+        } if module == "erlang" && name == "binary_to_atom" => Some(text),
+        _ => None,
+    }
+}
+
+#[test]
+fn only_atom_words_require_a_finite_domain() {
+    let source = r#"defmodule Words do
+  def atoms(text), do: ~w(one #{text})a
+  def strings(text), do: ~w(one #{text})s
+  def chars(text), do: ~w(one #{text})c
+end"#;
+    let program = super::lower("words.ex", source, Some(Default::default())).unwrap();
+    let finite: Vec<_> = program
+        .functions
+        .iter()
+        .filter_map(|function| {
+            let crate::wire::Implementation::Direct { body, .. } =
+                function.implementation.as_ref()?
+            else {
+                return None;
+            };
+            matches!(body.node, Node::AtomWords { .. }).then_some(function.name.as_str())
+        })
+        .collect();
+    assert_eq!(finite, ["atoms"]);
 }

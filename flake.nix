@@ -9656,7 +9656,30 @@
         touch "$out"
       '';
       upstreamApplications = upstreamDirectApps;
+      upstreamSigils = pkgs.runCommand "exnative-upstream-sigils" {
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.main()" -- café > builtin-beam.out
+        ${upstreamSourceApps."NativeBuiltinSigils.main/0"} café > builtin-native.out
+        diff -u builtin-beam.out builtin-native.out
+        for argument in empty latin with_nbsp alias integer duplicate invalid long; do
+          elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.atom_words()" -- "$argument" > atom-beam.out
+          ${upstreamSourceApps."NativeBuiltinSigils.atom_words/0"} "$argument" > atom-native.out
+          diff -u atom-beam.out atom-native.out
+        done
+        if exn check ${./tests/upstream/sigils.ex} --native --entry NativeBuiltinSigils.unrestricted_atom_word/0 > atom-check.out 2> atom-check.err; then
+          echo "an unrestricted atom word sigil unexpectedly compiled" >&2
+          exit 1
+        fi
+        grep -F 'statically bounded set of text values' atom-check.err
+        jq -e '.capabilities | has("finite-atom-words")' \
+          ${upstreamSourceApps."NativeBuiltinSigils.atom_words/0".src}/reachability.json
+        touch "$out"
+      '';
       upstream = pkgs.runCommand "exnative-upstream-check" {
+        passthru.sigils = upstreamSigils;
         nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
@@ -10076,19 +10099,7 @@
           ${upstreamSourceApps."NativeStructuredInspect.main/0"} "$size" > collection-native.out
           diff -u collection-beam.out collection-native.out
         done
-        elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.main()" -- café > builtin-beam.out
-        ${upstreamSourceApps."NativeBuiltinSigils.main/0"} café > builtin-native.out
-        diff -u builtin-beam.out builtin-native.out
-        for argument in empty latin with_nbsp alias integer duplicate invalid long; do
-          elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.atom_words()" -- "$argument" > atom-beam.out
-          ${upstreamSourceApps."NativeBuiltinSigils.atom_words/0"} "$argument" > atom-native.out
-          diff -u atom-beam.out atom-native.out
-        done
-        if exn check ${./tests/upstream/sigils.ex} --native --entry NativeBuiltinSigils.unrestricted_atom_word/0 > atom-check.out 2> atom-check.err; then
-          echo "an unrestricted atom word sigil unexpectedly compiled" >&2
-          exit 1
-        fi
-        grep -F 'statically bounded set of text values' atom-check.err
+        test -e ${upstreamSigils}
         for argument in integer float; do
           elixir -r ${./tests/upstream/floor-div.ex} -e "NativeUpstreamFloorDiv.main()" -- "$argument" > floor-beam.out
           ${upstreamSourceApps."NativeUpstreamFloorDiv.main/0"} "$argument" > floor-native.out

@@ -1095,3 +1095,12 @@ callbacks for the source and cleanup. Resolve those callbacks while the
 original function still owns them. The regression lowers a second module
 and checks both stack names on the bridge, which used to leave the next
 module with indexes into an empty vector.
+
+### Interpolated atom word sigils
+
+The Rust frontend recognizes the expanded map of the unary
+binary_to_atom capture over String.split/1. It keeps the input to
+the split as one expression for the backend's finite-domain analysis.
+The original expression still runs with its bindings and effects.
+Unrestricted command-line input fails with EXN-TYPE-UNRESOLVED.
+The string and charlist forms do not require a finite atom domain.
