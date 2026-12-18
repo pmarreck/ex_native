@@ -68,6 +68,11 @@ expander/cases/nested-module.ex Elixir.ExpanderCase.Later
 expander/cases/nested-module.ex Elixir.ExpanderCase.Outer
 expander/cases/nested-module.ex Elixir.ExpanderCase.Outer.Child
 expander/cases/nested-module.ex Elixir.ExpanderCase.Outer.Reader
+expander/cases/overridable.ex Elixir.OverrideAgain
+expander/cases/overridable.ex Elixir.OverrideClient
+expander/cases/overridable.ex Elixir.OverrideDefaults
+expander/cases/overridable.ex Elixir.OverrideExample
+expander/cases/overridable.ex Elixir.OverrideRunner
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
 expander/cases/protocol-targets.ex Elixir.ExpanderCase.After
 expander/cases/protocol-targets.ex Elixir.ExpanderCase.Blue

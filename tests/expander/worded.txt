@@ -1,6 +1,8 @@
 expander/rejects/__cursor__/call.ex
 expander/rejects/__info__/def.ex
 expander/rejects/as_in_multi_alias_call/module-body.ex
+expander/rejects/bad_kind/function.ex
+expander/rejects/bad_kind/macro.ex
 expander/rejects/bad_or_missing_clauses/case-without-arrows.ex
 expander/rejects/bad_unit_argument/variable.ex
 expander/rejects/bittype_float_size/eight.ex
@@ -34,6 +36,8 @@ expander/rejects/function_head/no-clauses.ex
 expander/rejects/function_head/tainted.ex
 expander/rejects/import/ambiguous.ex
 expander/rejects/import_conflict/kernel-function.ex
+expander/rejects/incorrect_dispatch/later.ex
+expander/rejects/incorrect_dispatch/overridable.ex
 expander/rejects/invalid_alias/call-head.ex
 expander/rejects/invalid_alias_for_as/nested-alias.ex
 expander/rejects/invalid_alias_for_as/not-an-alias.ex
@@ -109,6 +113,7 @@ expander/rejects/raises/guard-repeated.ex
 expander/rejects/raises/if-keys.ex
 expander/rejects/raises/macro-runtime.ex
 expander/rejects/raises/module-named-nil.ex
+expander/rejects/raises/overridable.ex
 expander/rejects/raises/pop-in-empty.ex
 expander/rejects/raises/pop-in-field.ex
 expander/rejects/raises/range-zero-step.ex

@@ -195,7 +195,18 @@ impl Walk<'_, '_> {
         let key = (name.to_owned(), arity);
         if let Some((kind, _)) = self.definitions.get(&key) {
             if matches!(*kind, "defmacro" | "defmacrop") {
-                return unsupported("a local call to a macro the module defines");
+                // Macro calls that could expand already did so. A remaining
+                // local call saw no macro at its point of definition.
+                if let Some(found) = self.probe.as_mut() {
+                    *found = true;
+                    return Ok(());
+                }
+                let message = format!("cannot invoke macro {name}/{arity} before its definition");
+                return module_error(
+                    meta,
+                    self.e,
+                    worded("incorrect_dispatch", message).at_identifier(name),
+                );
             }
             return match self.probe {
                 Some(_) => Ok(()),

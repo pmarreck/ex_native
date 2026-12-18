@@ -1460,3 +1460,29 @@ clause, the evaluator can name the underlying definition where Elixir
 reports an interpreted function. The rendered argument list and stack
 trace can differ. An unconditional earlier clause can also trigger a
 later checker warning for an unreachable wrapper that Rust still lacks.
+
+### Replacing definitions by name and arity, 2026-12-17
+
+For a literal list passed to Kernel's `defoverridable`, the expander
+sets aside each named definition. A replacement starts with a fresh
+set of clauses and may change visibility. At module completion it
+restores any untouched implementation with `from_super: false`.
+A macro that is set aside is unavailable to a local call until replaced
+or restored. An earlier local call to a macro defined later also fails.
+
+Setting aside a definition removes its old default argument count from
+the conflict check. The lower arities already generated still forward
+to the replacement. Before this fix the compiler rejected the new
+`bounds/3` in `tests/expander/cases/overridable.ex` for conflicting with
+`bounds/2`. The test calls the retained one-argument wrapper, which
+forwards through the new two-argument wrapper to the three-argument
+definition. It also calls a private replacement with two clauses and a
+restored macro from another module.
+
+The comparison matches 943 modules, all 171 rejection cases and 37
+programs with warnings. The new rejections cover a missing definition,
+both changes between a macro and a function, and calls made before
+a macro is available. The native and actor project checks compare
+`OverrideRunner.main/0` with the pinned compiler. Computed declaration
+lists, declarations by behaviour and explicit `super` calls remain
+unsupported at this stage.

@@ -17,7 +17,6 @@ Module.Behaviour module_does_not_define_behaviour needs @behaviour, a module att
 Module.Behaviour no_behaviours needs @impl, a module attribute the expander declines.
 Module.Behaviour private_function needs @impl, a module attribute the expander declines.
 Module.Behaviour undefined_behaviour needs @behaviour, a module attribute the expander declines.
-Module.Types incorrect_dispatch needs a local macro: defmacro is a macro, which the expander stops on.
 Module.Types unused_clause is not built yet: a clause of a private function that no call reaches.
 Module.Types.Apply badlocal is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
 Module.Types.Apply deprecated is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
@@ -73,5 +72,4 @@ elixir_module bad_macro needs @compile {:inline, ...} naming a macro, which need
 elixir_module module_in_definition needs a module defined inside another, which the expander stops on.
 elixir_module parse_transform needs @compile {:parse_transform, ...}, which the expander declines.
 elixir_module undefined_function needs @compile {:inline, ...} or @on_load naming a function the module does not define, which the expander declines.
-elixir_overridable bad_kind needs defoverridable, a macro the expander stops on.
-elixir_overridable no_super needs defoverridable, a macro the expander stops on.
+elixir_overridable no_super requires an explicit super call, which the expander stops on.

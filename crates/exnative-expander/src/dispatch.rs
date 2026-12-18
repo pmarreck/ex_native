@@ -50,6 +50,16 @@ pub enum Import {
 /// (`elixir_import:record/4`), for a local definition that conflicts
 /// with it.
 pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expanded<Import> {
+    dispatch(meta, name, arity, e, false)
+}
+
+/// Kernel declarations such as defoverridable are interpreted only by the
+/// module body. Reuse ordinary import resolution and lexical tracing.
+pub(crate) fn declaration(meta: &Term, name: &str, arity: usize, e: &Env) -> Expanded<Import> {
+    dispatch(meta, name, arity, e, true)
+}
+
+fn dispatch(meta: &Term, name: &str, arity: usize, e: &Env, declaration: bool) -> Expanded<Import> {
     if is_import(meta, arity) {
         return unsupported("a call quoted with its imports");
     }
@@ -67,7 +77,11 @@ pub fn dispatch_import(meta: &Term, name: &str, arity: usize, e: &Env) -> Expand
         // left to the end of the module, where a local call to one stops
         // the expander (undefined.rs).
         ([], []) => return Ok(Import::Local),
-        ([], [receiver]) if receiver == "Elixir.Kernel" && at_macro::expands(name, arity) => {
+        ([], [receiver])
+            if receiver == "Elixir.Kernel"
+                && ((declaration && name == "defoverridable" && arity == 1)
+                    || at_macro::expands(name, arity)) =>
+        {
             // `{imported_macro, ...}` and `elixir_lexical:record_import/4`.
             e.tracker
                 .borrow_mut()

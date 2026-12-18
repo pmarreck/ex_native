@@ -167,6 +167,10 @@ pub(super) fn compile(
                 e.counter.set(e.counter.get() + 1);
                 steps.push(Step::Guard(item, Box::new(captured)));
             }
+            Some((Term::Atom(name), at, args)) if name == "defoverridable" => {
+                let keys = super::overridable::declarations(at, args, &e)?;
+                steps.push(Step::Override(at.clone(), keys));
+            }
             Some((Term::Atom(name), form_meta, args)) if name == "defimpl" => {
                 let declarations =
                     protocol::declarations(form_meta, list(args).unwrap_or_default(), &e)?;
@@ -316,6 +320,7 @@ pub(super) fn compile(
     }
 
     let mut exception = None;
+    let mut defaults = super::overridable::Overrides::default();
     for mut step in steps {
         // Keep each declaration's lexical snapshot, but make every child
         // compiled up to this point available to the code that runs now.
@@ -333,7 +338,7 @@ pub(super) fn compile(
                     env.compiled = e.compiled.clone();
                 }
             }
-            Step::Eval(_) | Step::Set { .. } | Step::Struct { .. } => {}
+            Step::Override(..) | Step::Eval(_) | Step::Set { .. } | Step::Struct { .. } => {}
         }
         match step {
             Step::Nested(declaration, captured) => {
@@ -355,6 +360,7 @@ pub(super) fn compile(
                     }
                 }
             }
+            Step::Override(at, keys) => defaults.mark(module, &at, keys, &mut definitions)?,
             Step::Eval(value) => {
                 if let Err(stop) = attributes::run(module, &e, &value) {
                     return unsupported(format!("a module expression stopped: {stop:?}"));
@@ -411,6 +417,7 @@ pub(super) fn compile(
     if let Some(exception) = &exception {
         exception.define(module, &mut definitions)?;
     }
+    defaults.restore(module, &mut definitions)?;
     let stored = definitions.stored.take();
     let exports = stored
         .iter()
@@ -437,6 +444,7 @@ pub(super) fn compile(
 /// value, expanded, or a definition, with the environment its `def` or
 /// `defp` captured.
 enum Step {
+    Override(Term, Vec<(String, usize)>),
     Eval(Term),
     Set {
         name: String,

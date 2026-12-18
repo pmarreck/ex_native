@@ -29,7 +29,7 @@ pub(super) fn failure<T>(
             else {
                 return crate::raise("Elixir.RuntimeError");
             };
-            macro_exception(call_meta, "RuntimeError", &String::from_utf8_lossy(bytes))
+            crate::macro_error(call_meta, "RuntimeError", &String::from_utf8_lossy(bytes))
         }
         Stopped::Raised {
             class: exnative_eval::Class::Error,
@@ -47,7 +47,7 @@ pub(super) fn failure<T>(
             ) else {
                 return crate::raise("Elixir.FunctionClauseError");
             };
-            macro_exception(
+            crate::macro_error(
                 call_meta,
                 "FunctionClauseError",
                 &format!("no function clause matching in {module}.{function}/{arity}"),
@@ -61,7 +61,7 @@ pub(super) fn failure<T>(
             && matches!(name, "if" | "unless")
             && reason == "Elixir.ArgumentError" =>
         {
-            macro_exception(
+            crate::macro_error(
                 call_meta,
                 "ArgumentError",
                 &format!(
@@ -106,14 +106,4 @@ pub(super) fn why(stop: Stopped) -> String {
             None => "it raises".to_owned(),
         },
     }
-}
-
-fn macro_exception<T>(call: &Term, kind: &str, message: &str) -> Expanded<T> {
-    let module = format!("Elixir.{kind}");
-    let mut detail = crate::Diagnostic::at(call, module.clone());
-    detail.message = Some(format!("** ({kind}) {message}"));
-    Err(crate::Stop::Raised(crate::Exception {
-        module,
-        detail: Some(Box::new(detail)),
-    }))
 }

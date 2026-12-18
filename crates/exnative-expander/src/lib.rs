@@ -205,6 +205,15 @@ pub(crate) fn raise<T>(exception: &str) -> Expanded<T> {
         detail: None,
     }))
 }
+pub(crate) fn macro_error<T>(call: &Term, kind: &str, message: &str) -> Expanded<T> {
+    let module = format!("Elixir.{kind}");
+    let mut detail = Diagnostic::at(call, module.clone());
+    detail.message = Some(format!("** ({kind}) {message}"));
+    Err(Stop::Raised(Exception {
+        module,
+        detail: Some(Box::new(detail)),
+    }))
+}
 
 /// `elixir_errors:function_error/4`: inside a function, an error logged
 /// for the module to fail at its end, past which expansion goes on;

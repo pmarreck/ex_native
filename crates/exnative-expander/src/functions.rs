@@ -86,6 +86,20 @@ pub(crate) struct Definitions {
     defaults: Vec<(String, usize, usize)>,
 }
 
+impl Definitions {
+    /// Only the declared arity leaves the table. Already generated
+    /// wrappers at lower arities remain callable and can forward to a
+    /// replacement. The old head no longer reserves its default arities.
+    pub(crate) fn take(&mut self, key: &(String, usize)) -> Option<Definition> {
+        let definition = self.stored.borrow_mut().remove(key)?;
+        if definition.max_defaults > 0 {
+            self.defaults
+                .retain(|(name, arity, _)| name != &key.0 || *arity != key.1);
+        }
+        Some(definition)
+    }
+}
+
 /// What a form is, for an unsupported one.
 pub(crate) fn describe(form: &Term) -> String {
     match triple(form) {
