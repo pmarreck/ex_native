@@ -263,3 +263,9 @@ the state after initialization. For explicit raises, the first frame
 contains the arity. The test prints that integer in the other crash
 cases. Keeping both cases in one program catches a type inference
 failure where arbitrary mailbox values leaked into the arity.
+
+A second failed match binds the unknown value without an atom pattern.
+The Erlang client and the monitor must each recover `:unexpected`.
+When several tuple shapes reach a pattern, analysis checks all the
+fields before combining them. This prevents a different exit reason
+from changing which values the monitor can inspect.

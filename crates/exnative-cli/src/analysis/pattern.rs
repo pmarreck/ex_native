@@ -1485,11 +1485,12 @@ impl Analyzer<'_> {
         let accepts = |ty, shapes: &Shapes| {
             matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity
                 && items.iter().zip(fields).all(|(pattern, field)| {
-                    // A struct pattern rules out tuples whose corresponding
-                    // field cannot be that struct. Filter before joining
-                    // sibling fields, e.g. an exception and its stack.
-                    !matches!(pattern.node, PatternNode::Fields { .. })
-                        || shapes.alternatives(field).iter().any(|&ty| alias_layout(pattern, ty, shapes))
+                    // Filter incompatible alternatives before joining sibling
+                    // fields. For example, a pattern for {exception, stack}
+                    // cannot take its stack from {reason, call_context}.
+                    shapes.alternatives(field).iter().any(|&ty| {
+                        alias_layout(pattern, ty, shapes) && alias_tuple_tag(pattern, *field, ty, shapes)
+                    })
                 })
                 && pinned.iter().all(|&(index, expected)| shapes.may_match_exactly(expected, fields[index])))
                 && tag.is_none_or(|tag| shapes.may_have_tuple_tag(subject.ty, ty, tag))

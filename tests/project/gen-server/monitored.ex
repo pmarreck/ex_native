@@ -45,6 +45,25 @@ defmodule MatchServer do
       {:DOWN, ^ref, :process, ^pid, {{:badmatch, term = :bad}, [{MatchServer, :handle_call, 3, _} | _]}} -> IO.inspect({:down, term})
       {:DOWN, ^ref, :process, ^pid, _} -> IO.puts("wrong monitor")
     end
+    observe(:unexpected)
+  end
+
+  # The caller and monitor discover the value from the failure itself.
+  defp observe(initial) do
+    {:ok, pid} = :gen_server.start(__MODULE__, initial, [])
+    ref = :erlang.monitor(:process, pid)
+    try do
+      :gen_server.call(pid, :boom)
+    catch
+      :exit, {{{:badmatch, value}, [_ | _]}, {:gen_server, :call, [^pid, :boom]}} ->
+        IO.inspect({:call_value, value})
+      :exit, _ -> IO.puts("wrong call value")
+    end
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {{:badmatch, value}, [_ | _]}} ->
+        IO.inspect({:monitor_value, value})
+      {:DOWN, ^ref, :process, ^pid, _} -> IO.puts("wrong monitor value")
+    end
   end
 end
 

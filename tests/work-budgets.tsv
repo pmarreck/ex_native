@@ -2744,16 +2744,16 @@ project-actor-identity-text	instructions	7656580	7655577	env -i PATH=/unavailabl
 project-actor-identity-text	instructions	1284266273	1284291368	env ERL_FLAGS=+S 4:4 +SDcpu 1 +SDio 1 elixir -pa WORK/reference -e NativeActorIdentityText.main()
 project-actor-identity-text	instructions	7787284	7786704	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
 project-actor-identity-text	backstop	120	-	ten times the longest command, 3 s: env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-application-concurrent	instructions	3353108824	3353302047	env MIX_BUILD_PATH=WORK/beam-mix mix compile
-project-application-concurrent	instructions	2451887623	2451731298	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 mix run --no-start --no-compile -e NativeConcurrentStartupProbe.main()
-project-application-concurrent	instructions	2472761012	2471539166	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 2:2 +SDcpu 1 +SDio 1 mix run --no-start --no-compile -e NativeConcurrentStartupProbe.main()
-project-application-concurrent	instructions	2478728210	2476902960	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 4:4 +SDcpu 1 +SDio 1 mix run --no-start --no-compile -e NativeConcurrentStartupProbe.main()
-project-application-concurrent	instructions	3756984333	3756981860	env ERL_FLAGS=+S 1:1 MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/concurrent-project --actor --entry NativeConcurrentStartupProbe.main/0 --diagnostics json --out-dir WORK/actor
-project-application-concurrent	instructions	30629716179	30618389492	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-application-concurrent	rust-bytes	950621	950621	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-application-concurrent	instructions	9536276	9540947	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
-project-application-concurrent	instructions	9917202	9930694	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
-project-application-concurrent	instructions	10126672	10134416	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
+project-application-concurrent	instructions	3343712395	3347876765	env MIX_BUILD_PATH=WORK/beam-mix mix compile
+project-application-concurrent	instructions	2451879166	2451865845	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 1:1 +SDcpu 1 +SDio 1 mix run --no-start --no-compile -e NativeConcurrentStartupProbe.main()
+project-application-concurrent	instructions	2471662682	2472658585	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 2:2 +SDcpu 1 +SDio 1 mix run --no-start --no-compile -e NativeConcurrentStartupProbe.main()
+project-application-concurrent	instructions	2477045323	2476892783	env MIX_BUILD_PATH=WORK/beam-mix ERL_FLAGS=+S 4:4 +SDcpu 1 +SDio 1 mix run --no-start --no-compile -e NativeConcurrentStartupProbe.main()
+project-application-concurrent	instructions	3793350010	3793227238	env ERL_FLAGS=+S 1:1 MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/concurrent-project --actor --entry NativeConcurrentStartupProbe.main/0 --diagnostics json --out-dir WORK/actor
+project-application-concurrent	instructions	21872666862	21858561235	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-application-concurrent	rust-bytes	867612	867612	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-application-concurrent	instructions	9493463	9499277	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
+project-application-concurrent	instructions	9872201	9880033	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
+project-application-concurrent	instructions	10092705	10113122	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/actor/target/x86_64-unknown-linux-musl/rele...(72 bytes)
 project-application-concurrent	backstop	360	-	ten times the longest command, 25 s: env ERL_FLAGS=+S 1:1 MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/concurrent-project --actor --entry NativeConcurrentStartupProbe.main/0 --diagnostics json --out-dir WORK/actor
 project-application-dynamic-metadata	instructions	3328872248	3323286307	env MIX_BUILD_PATH=WORK/beam-mix mix compile
 project-application-dynamic-metadata	instructions	2382719223	2382521739	env MIX_BUILD_PATH=WORK/beam-mix mix run --no-start --no-compile -e NativeAppStartup.DynamicMetadata.main() -- project
