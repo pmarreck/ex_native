@@ -158,6 +158,9 @@ pub(super) fn defimpl(
 ) {
     aliased(protocol, Role::Behaviour, None, scope, out);
     let named = |term: &Term| {
+        if is_module_variable(term) {
+            return scope.module.clone();
+        }
         let resolved = resolve(segments_of(term)?, scope).ok()?;
         Some(resolved.module)
     };

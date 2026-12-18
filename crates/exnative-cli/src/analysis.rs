@@ -47,6 +47,7 @@ mod inspection;
 mod io_scan;
 mod iodata;
 pub use iodata::IodataOperation;
+mod characters;
 mod known_atoms;
 mod list_convert;
 mod list_keymap;
@@ -561,6 +562,7 @@ pub enum Adapter {
     },
     BinaryContains,
     StringChars,
+    ListChars,
     OptionalStringChars,
     AtomSpelling,
     MfaText,
@@ -1550,6 +1552,7 @@ impl Adapter {
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
+            ("List.Chars", "to_charlist", 1) => Some(Self::ListChars),
             ("exnative_bif", "string_chars_if_defined", 1) => Some(Self::OptionalStringChars),
             ("exnative_bif", "atom_spelling", 2) => Some(Self::AtomSpelling),
             ("exnative_bif", "mfa_text", 3) => Some(Self::MfaText),
@@ -2143,6 +2146,7 @@ impl Adapter {
                 (true, true) => "Regex.compile!/2",
             },
             Self::StringChars => "String.Chars.to_string/1",
+            Self::ListChars => "List.Chars.to_charlist/1",
             Self::OptionalStringChars => "exnative_bif.string_chars_if_defined/1",
             Self::AtomSpelling => "exnative_bif.atom_spelling/2",
             Self::MfaText => "exnative_bif.mfa_text/3",
@@ -2650,7 +2654,10 @@ impl Adapter {
             Self::PersistentTerm(_) => "persistent-term",
             Self::LoggerPrimary(_) => "logger-primary-configuration",
             Self::CaughtStackPrefix => "caught-stacktrace",
-            Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
+            Self::StringToCharlist
+            | Self::ListToString
+            | Self::ListToCharlist
+            | Self::ListChars => "utf8-chardata",
             Self::OsGetenv(_) | Self::SystemEnv(_) => "os-environment",
             Self::OsEnvironmentList(_) => "os-environment-list",
             Self::SystemEnvironmentList => "system-environment-list",
@@ -6454,11 +6461,6 @@ struct Analyzer<'a> {
     observed_exits: CanonicalTypes,
     atom_inspections: BTreeMap<String, String>,
     ansi_inspections: BTreeMap<String, String>,
-}
-
-enum StringCharsMode {
-    Required,
-    IfDefined,
 }
 
 impl Analyzer<'_> {
@@ -10518,6 +10520,10 @@ impl Analyzer<'_> {
                 self.record_capability("regex", adapter.name());
                 self.compiled_regex(source, options, raising, erlang, span)
             }
+            Adapter::ListChars => {
+                let value = args.next().expect("resolved List.Chars arity");
+                return self.list_chars(value);
+            }
             Adapter::StringChars => {
                 let value = args.next().expect("resolved String.Chars arity");
                 return self.string_chars(value);
@@ -13471,109 +13477,6 @@ impl Analyzer<'_> {
             include_captures: include_captures.unwrap_or(defaults.include_captures),
             on: on.unwrap_or(defaults.on),
         })
-    }
-
-    fn string_chars(&mut self, value: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {
-        match self.shapes.get(value.ty) {
-            Some(Shape::Struct { module, .. }) => {
-                let module = module.strip_prefix("Elixir.").unwrap_or(module);
-                let implementation =
-                    FunctionId::new(&format!("String.Chars.{module}"), "to_string", 1);
-                let span = value.span.clone();
-                if !self.definitions.contains_key(&implementation) {
-                    if module == "Regex" {
-                        return self.regex_string_chars_error(value);
-                    }
-                    return Err(self.reject(
-                        "EXN-PROTOCOL",
-                        format!("no native String.Chars implementation for {module}"),
-                        &span,
-                    ));
-                }
-                let adapter = self.resolve_call(&implementation, true, &span)?;
-                let (ty, kind) = self.lower_call(implementation, adapter, vec![value], &span)?;
-                if !ty.is_binary() {
-                    return Err(self.reject(
-                        "EXN-PROTOCOL",
-                        "String.Chars.to_string/1 must return a binary for native interpolation",
-                        &span,
-                    ));
-                }
-                return Ok((ty, kind));
-            }
-            Some(Shape::Union(members))
-                if members
-                    .iter()
-                    .any(|ty| matches!(self.shapes.get(*ty), Some(Shape::Struct { .. }))) =>
-            {
-                return self.string_chars_variants(
-                    value,
-                    members.clone(),
-                    StringCharsMode::Required,
-                );
-            }
-            _ => {}
-        }
-        if value.ty.is_binary() {
-            return Ok((value.ty, value.kind));
-        }
-        let adapter = Adapter::StringChars.name();
-        for ty in self.shapes.alternatives(&value.ty).to_vec() {
-            match ty {
-                Type::Binary | Type::Atom(_) => {}
-                Type::Integer => self.record_capability("integer-formatting", adapter),
-                Type::Float => self.record_capability("float-formatting", adapter),
-                ty if self.shapes.is_list_domain(ty) && self.shapes.is_chardata(ty) => {
-                    self.record_capability("utf8-chardata", adapter);
-                }
-                _ => {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "native interpolation requires binary, atom, integer, float, or chardata list layouts",
-                        &value.span,
-                    ));
-                }
-            }
-        }
-        Ok((Type::Binary, ExprKind::StringChars(Box::new(value))))
-    }
-
-    fn string_chars_variants(
-        &mut self,
-        value: TypedExpr,
-        members: Vec<Type>,
-        mode: StringCharsMode,
-    ) -> Result<(Type, ExprKind), Diagnostic> {
-        let mut clauses = Vec::with_capacity(members.len());
-        for (member, ty) in members.into_iter().enumerate() {
-            let projected = |ty, steps, suffix| TypedExpr {
-                id: format!("{}.string_chars.{member}.{suffix}", value.id),
-                span: value.span.clone(),
-                ty,
-                kind: ExprKind::CaseValue { subject: 0, steps },
-            };
-            let input = projected(ty, vec![MatchStep::Variant(member)], "value");
-            let (ty, kind) = match mode {
-                StringCharsMode::Required => self.string_chars(input)?,
-                StringCharsMode::IfDefined => self.optional_string_chars(input)?,
-            };
-            clauses.push(CaseClause {
-                checks: vec![MatchCheck::Variant {
-                    value: projected(value.ty, Vec::new(), "subject"),
-                    member,
-                    id: member,
-                }],
-                bindings: Vec::new(),
-                guards: Vec::new(),
-                body: TypedExpr {
-                    id: format!("{}.string_chars.{member}.result", value.id),
-                    span: value.span.clone(),
-                    ty,
-                    kind,
-                },
-            });
-        }
-        Ok(self.case_expression(vec![value], clauses, false, MatchFailure::Unreachable))
     }
 
     fn chardata_value(

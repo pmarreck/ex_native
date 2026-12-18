@@ -79,6 +79,8 @@ impl Pending {
                 self.modules.insert(name.clone());
                 self.modules
                     .insert(format!("Elixir.String.Chars.{}", super::module_name(name)));
+                self.modules
+                    .insert(format!("Elixir.List.Chars.{}", super::module_name(name)));
             }
             self.helpers.extend(file.helpers.iter().copied());
             if file.unicode_conversion {

@@ -118,7 +118,7 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
     matches!(
         (module, name, arity),
         ("Elixir.List", "to_charlist" | "to_string", 1)
-            | ("Elixir.String", "to_charlist", 1)
+            | ("Elixir.String" | "Elixir.List.Chars", "to_charlist", 1)
             | ("Elixir.UnicodeConversionError", "exception", 1)
     )
 }

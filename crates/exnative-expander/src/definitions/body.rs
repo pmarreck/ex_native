@@ -12,7 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::payload::payload;
-use super::{ExpandedModule, Implementation, do_block, exception, fragments, guards, specs};
+use super::{
+    Declaration, ExpandedModule, Implementation, do_block, exception, fragments, guards, protocol,
+    specs,
+};
 use crate::at_macro::{self, At};
 use crate::attributes::{self, Attributes};
 use crate::dispatch::{self, Import};
@@ -54,6 +57,11 @@ pub(super) fn compile(
     if module == "nil" || module == "true" || module == "false" || module.contains(['/', '\\']) {
         // `elixir_module:invalid_module_name/1` raises an ArgumentError.
         return raise("Elixir.ArgumentError");
+    }
+    if let Some(parent) = &e.module
+        && let Some(fields) = e.struct_fields.borrow().as_ref()
+    {
+        Rc::make_mut(&mut e.enclosing_structs).insert(parent.clone(), fields.clone());
     }
     e.module = Some(module.to_owned());
     // `check_module_availability/3`, at the line of the module's metadata
@@ -159,6 +167,14 @@ pub(super) fn compile(
                 e.counter.set(e.counter.get() + 1);
                 steps.push(Step::Guard(item, Box::new(captured)));
             }
+            Some((Term::Atom(name), form_meta, args)) if name == "defimpl" => {
+                let declarations =
+                    protocol::declarations(form_meta, list(args).unwrap_or_default(), &e)?;
+                e.counter.set(e.counter.get() + 1);
+                for declaration in declarations {
+                    steps.push(nested(declaration, form_meta, &e));
+                }
+            }
             Some((Term::Atom(name), form_meta, args)) if name == "defmodule" => {
                 let Some([alias, options]) = list(args) else {
                     return unsupported("a nested module without a body");
@@ -179,14 +195,15 @@ pub(super) fn compile(
                 let child_meta = kernel_macros::defmodule(alias, &e);
                 e.counter.set(e.counter.get() + 1);
                 e.context_modules.insert(0, child.clone());
-                let mut captured = e.clone();
-                captured.line = meta::line(form_meta);
-                captured.imported = Rc::new(RefCell::new(BTreeMap::new()));
-                steps.push(Step::Nested(
-                    child_meta,
-                    child.clone(),
-                    child_body.clone(),
-                    Box::new(captured),
+                steps.push(nested(
+                    Declaration {
+                        meta: child_meta,
+                        module: child.clone(),
+                        body: child_body.clone(),
+                        implementation: None,
+                    },
+                    form_meta,
+                    &e,
                 ));
                 // The declaration implicitly aliases its child in the
                 // parent. The alias does not warn when it goes unused.
@@ -303,7 +320,7 @@ pub(super) fn compile(
         // Keep each declaration's lexical snapshot, but make every child
         // compiled up to this point available to the code that runs now.
         match &mut step {
-            Step::Nested(_, _, _, env)
+            Step::Nested(_, env)
             | Step::Define(_, env)
             | Step::Guard(_, env)
             | Step::Generated(_, env) => {
@@ -319,9 +336,16 @@ pub(super) fn compile(
             Step::Eval(_) | Step::Set { .. } | Step::Struct { .. } => {}
         }
         match step {
-            Step::Nested(meta, name, body, captured) => {
+            Step::Nested(declaration, captured) => {
                 let start = modules.len();
-                let nested = compile(&meta, &name, &body, None, *captured, modules)?;
+                let nested = compile(
+                    &declaration.meta,
+                    &declaration.module,
+                    &declaration.body,
+                    declaration.implementation.as_ref(),
+                    *captured,
+                    modules,
+                )?;
                 modules.push(nested);
                 for done in &modules[start..] {
                     Rc::make_mut(&mut e.loaded).insert(done.name.clone(), done.exports.clone());
@@ -419,7 +443,7 @@ enum Step {
         value: Term,
         line: i64,
     },
-    Nested(Term, String, Term, Box<Env>),
+    Nested(Declaration, Box<Env>),
     Define(Term, Box<Env>),
     Guard(Term, Box<Env>),
     Generated(Term, Box<Env>),
@@ -430,6 +454,13 @@ enum Step {
         fields: Term,
         line: i64,
     },
+}
+
+fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
+    let mut captured = e.clone();
+    captured.line = meta::line(form_meta);
+    captured.imported = Rc::new(RefCell::new(BTreeMap::new()));
+    Step::Nested(declaration, Box::new(captured))
 }
 
 fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Expanded<()> {

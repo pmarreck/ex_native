@@ -157,6 +157,11 @@ m0/independent-capture.ex Elixir.Capture.Right
 m0/independent-clauses.ex Elixir.Independent.Clauses
 m0/independent-closures.ex Elixir.Independent.Closures
 m0/independent-handlers.ex Elixir.Independent.Handlers
+m0/independent-impl.ex Elixir.Inspect.Nested.Sample
+m0/independent-impl.ex Elixir.List.Chars.Nested.Sample
+m0/independent-impl.ex Elixir.Nested.Entry
+m0/independent-impl.ex Elixir.Nested.Sample
+m0/independent-impl.ex Elixir.String.Chars.Nested.Sample
 m0/independent-keys.ex Elixir.BitKeys
 m0/independent-raise.ex Elixir.Independent.Raise
 m0/independent-receivers.ex Elixir.Independent.First

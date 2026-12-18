@@ -1,4 +1,4 @@
-//! Top-level defimpl/3, from the public protocol contract and debug
+//! defimpl/2 and defimpl/3, from the public protocol contract and debug
 //! information recorded for implementations of the standard protocols.
 
 use exnative_syntax::term::Term;
@@ -15,23 +15,33 @@ pub(super) struct Implementation {
     target: Term,
 }
 
-/// One implementation per explicit target. Each module takes
+/// One implementation per target, defaulting to the enclosing module. Each module takes
 /// the line of the macro call, without the column of either alias.
 pub(super) fn declarations(meta: &Term, args: &[Term], e: &Env) -> Expanded<Vec<Declaration>> {
-    let [protocol, options, block] = args else {
-        return unsupported("defimpl without an explicit target and block");
+    let enclosing;
+    let (protocol, target, body) = match args {
+        [protocol, block] if do_block(block).is_some() => {
+            let Some(module) = &e.module else {
+                return unsupported("a top-level defimpl without a target");
+            };
+            enclosing = Term::atom(module);
+            (protocol, &enclosing, do_block(block))
+        }
+        [protocol, options] if list(options).is_some_and(|opts| opts.len() == 2) => {
+            let Some(target) = meta::get(options, "for") else {
+                return unsupported("defimpl without for");
+            };
+            (protocol, target, meta::get(options, "do"))
+        }
+        [protocol, options, block] if list(options).is_some_and(|opts| opts.len() == 1) => {
+            let Some(target) = meta::get(options, "for") else {
+                return unsupported("defimpl without for");
+            };
+            (protocol, target, do_block(block))
+        }
+        _ => return unsupported("defimpl with options other than for"),
     };
-    let Some([Term::Tuple(option)]) = list(options) else {
-        return unsupported("defimpl with options other than for");
-    };
-    let [key, target] = option.as_slice() else {
-        return unsupported("a malformed defimpl option");
-    };
-    if atom(key) != Some("for") {
-        return unsupported("defimpl without for");
-    }
-    let body =
-        do_block(block).ok_or_else(|| Stop::Unsupported("defimpl without a do block".into()))?;
+    let body = body.ok_or_else(|| Stop::Unsupported("defimpl without a do block".into()))?;
     let name = module_name(protocol, e)?;
     if !matches!(
         name.as_str(),
@@ -43,13 +53,17 @@ pub(super) fn declarations(meta: &Term, args: &[Term], e: &Env) -> Expanded<Vec<
     ) {
         return unsupported(format!("defimpl for protocol {name}"));
     }
-    lexical::kernel_macro("defimpl", 3, e);
+    lexical::kernel_macro("defimpl", args.len(), e);
     let targets = list(target).unwrap_or_else(|| std::slice::from_ref(target));
     let body = linify(body, meta::line(meta));
     targets
         .iter()
         .map(|target| {
-            let target = Term::atom(&module_name(target, e)?);
+            let target = if matches!(meta::triple(target), Some((name, _, Term::Atom(_))) if atom(name) == Some("__MODULE__")) {
+                Term::atom(e.module.as_deref().ok_or_else(|| Stop::Unsupported("a top-level defimpl for __MODULE__".into()))?)
+            } else {
+                Term::atom(&module_name(target, e)?)
+            };
             let protocol = Term::atom(&name);
             let module = dispatch::concat(&[protocol.clone(), target.clone()])?;
             Ok(Declaration {

@@ -24,13 +24,21 @@ own hygiene metadata. If one source position expands to different modules,
 the report leaves the resolution unconfirmed.
 
 The separate `parserAliases` comparison checks the syntax walker directly
-and consults the Rust expander for assumptions after `use`. All 18,065
-traced references in 838 test files match pinned Elixir. Eleven still
+and consults the Rust expander for assumptions after `use`. All 18,091
+traced references in 839 test files match pinned Elixir. Eleven still
 assume that `use` did not introduce an alias. In the separate Phoenix
 corpus the individual file comparison still misses the `Layouts` alias
 injected by another module. The independent Mix regression covers that
 pattern with the macro and caller in separate files. It does not establish
 that the compiler can expand the complete Phoenix dependency graph.
+
+Nested `defimpl` declarations retain the enclosing module as their default
+target. The compiler collects struct fields before lowering callbacks, so
+an implementation can construct its enclosing struct. The
+`independent-impl.ex` fixture checks module identities, literal atom equality
+and dispatch through `String.Chars`, `List.Chars` and `Inspect` on both targets.
+The `List.Chars` check also exercises an effectful choice between a struct
+and a binary, Unicode conversion, and identity for proper and improper lists.
 
 ## Steps
 

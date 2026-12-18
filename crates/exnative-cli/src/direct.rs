@@ -248,6 +248,22 @@ fn translate(
     }
     for module in &modules {
         refs.exports.record(module);
+        // Nested protocol implementations finish before the enclosing
+        // module. Collect every struct before lowering their functions.
+        let name = if helper {
+            let Some(public) = helpers::public_name(&module.name) else {
+                continue;
+            };
+            public
+        } else {
+            module.name.as_str()
+        };
+        if !refs.declared.contains_key(name)
+            && let Ok(payload) = &module.payload
+            && let Some(fields) = exnative_expander::structs::payload_fields(payload)
+        {
+            refs.declared.insert(name.to_owned(), fields);
+        }
     }
     let delegates = delegates::Plan::build(&modules);
     refs.source_reducers |= modules.iter().any(|m| enumerable::implementation(&m.name));
@@ -260,9 +276,6 @@ fn translate(
         }
         refs.report.definitions.insert(module.name.clone());
         let payload = module.payload.map_err(|e| source::failure(file, e))?;
-        if let Some(fields) = exnative_expander::structs::payload_fields(&payload) {
-            refs.declared.insert(module.name.clone(), fields);
-        }
         let Some((kind, Term::Map(info), specs)) = triple(&payload) else {
             return Err("invalid expansion".into());
         };

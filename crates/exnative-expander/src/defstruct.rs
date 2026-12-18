@@ -223,6 +223,9 @@ pub(crate) fn fields(module: &str, e: &Env) -> Option<Vec<Field>> {
     if e.module.as_deref() == Some(module) {
         return e.struct_fields.borrow().clone();
     }
+    if let Some(fields) = e.enclosing_structs.get(module) {
+        return Some(fields.clone());
+    }
     let payload = e.compiled.get(module)?;
     payload_fields(payload)
 }

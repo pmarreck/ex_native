@@ -39,6 +39,7 @@ printf 'hello world\n' > expected
 diff -u expected hello.out
 printf 'from a macro\nIndependent.Target\nUnregistered.Name\n' > expected
 diff -u expected independent.out
+bash "$fixtures/independent-characters.sh" "$fixtures" "$ryu"
 # Expansion supplies the alias installed by __using__/1. A later binding
 # shadows it without changing earlier definitions or the quoted function.
 printf 'shadow\nlayout\nlayout\nlayout\ntrue\n' >expected

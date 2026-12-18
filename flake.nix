@@ -594,6 +594,7 @@
         root = ./tests;
         fileset = pkgs.lib.fileset.unions [
           (pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") ./tests/m0)
+          ./tests/m0/independent-characters.sh
           ./tests/m1/cross-target.ex
           ./tests/stdlib/native/process_hibernate.ex
           ./tests/m1/fixtures

@@ -222,6 +222,9 @@ pub struct Env {
     /// The fields of the module being defined once its `defstruct` ran
     /// (crate::defstruct), shared by every environment of the module.
     pub struct_fields: Rc<RefCell<Option<Vec<crate::defstruct::Field>>>>,
+    /// Structs in enclosing modules whose defstruct has already run,
+    /// before the parent module has a completed payload.
+    pub(crate) enclosing_structs: Rc<BTreeMap<String, Vec<crate::defstruct::Field>>>,
     /// The module's definitions stored so far, whose
     /// macros a later local call reaches, shared by every environment of
     /// the module.
@@ -291,6 +294,7 @@ impl Env {
             body_bindings: Rc::default(),
             compiled: Rc::new(BTreeMap::new()),
             struct_fields: Rc::new(RefCell::new(None)),
+            enclosing_structs: Rc::default(),
             defined: Default::default(),
             used_private: Rc::new(RefCell::new(BTreeSet::new())),
             errors: Rc::new(RefCell::new(Vec::new())),

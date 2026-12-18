@@ -1,4 +1,6 @@
-use super::{Analyzer, Diagnostic, ExprKind, FunctionId, Shape, StringCharsMode, Type, TypedExpr};
+use super::{
+    Analyzer, Diagnostic, ExprKind, FunctionId, Shape, Type, TypedExpr, characters::CharsMode,
+};
 
 impl Analyzer<'_> {
     pub(super) fn optional_string_chars(
@@ -7,11 +9,7 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         match self.shapes.get(value.ty) {
             Some(Shape::Union(members)) => {
-                return self.string_chars_variants(
-                    value,
-                    members.clone(),
-                    StringCharsMode::IfDefined,
-                );
+                return self.chars_variants(value, members.clone(), CharsMode::IfDefined);
             }
             Some(Shape::Struct { module, .. })
                 if module.strip_prefix("Elixir.").unwrap_or(module) == "Regex"
