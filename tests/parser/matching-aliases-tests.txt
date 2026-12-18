@@ -108,6 +108,7 @@ tests/m0/independent-capture.ex
 tests/m0/independent-clauses.ex
 tests/m0/independent-closures.ex
 tests/m0/independent-handlers.ex
+tests/m0/independent-impl.ex
 tests/m0/independent-keys.ex
 tests/m0/independent-raise.ex
 tests/m0/independent-receivers.ex

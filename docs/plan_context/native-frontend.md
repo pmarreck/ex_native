@@ -24,7 +24,9 @@ own hygiene metadata. If one source position expands to different modules,
 the report leaves the resolution unconfirmed.
 
 The separate `parserAliases` comparison checks the syntax walker directly
-and consults the Rust expander for assumptions after `use`. All 18,091
+and consults the Rust expander for assumptions after `use`. Every test file
+compiled by the oracle must match. The checked-in list also prevents a
+previously verified file from disappearing from the comparison. All 18,091
 traced references in 839 test files match pinned Elixir. Eleven still
 assume that `use` did not introduce an alias. In the separate Phoenix
 corpus the individual file comparison still misses the `Layouts` alias

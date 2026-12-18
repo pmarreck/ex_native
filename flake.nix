@@ -9065,8 +9065,13 @@
       parserAliases = pkgs.runCommand "exnative-parser-aliases" {
         nativeBuildInputs = [ expanderTools ];
       } ''
+        # Every compiled test file must match immediately. Keep the named
+        # tests too, so a removed file or a skipped compilation still fails.
+        awk -F '\t' '$1 == "compiled" { print $2 }' ${parserAliasOracle}/tests.txt > compiled.txt
+        test -s compiled.txt
+        LC_ALL=C sort -u compiled.txt ${./tests/parser/matching-aliases-tests.txt} > required.txt
         alias-compare --oracle ${parserAliasOracle}/tests.txt \
-          --matching ${./tests/parser/matching-aliases-tests.txt} \
+          --matching required.txt \
           tests=${parserCorpusTests} | sed "s/^/tests: /" | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
         alias-compare --oracle ${parserAliasTrace}/aliases.txt \
