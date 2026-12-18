@@ -5,24 +5,44 @@ use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A direct map already contains its start arguments. With a callback, the
-/// caller first evaluates the input, then computes the startup argument by
-/// calling child_spec/1. Both expressions must be visible to analysis.
-pub struct ChildArguments {
-    pub spec_input: Option<Box<TypedExpr>>,
-    pub startup: Vec<TypedExpr>,
+/// Direct maps already contain the startup arguments. A callback produces
+/// them as a list. Keep each position's type before the list widens it.
+pub enum ChildArguments {
+    Direct(Vec<TypedExpr>),
+    Callback {
+        input: Box<TypedExpr>,
+        list: Box<TypedExpr>,
+        positions: Vec<Type>,
+    },
+}
+
+impl From<Vec<TypedExpr>> for ChildArguments {
+    fn from(args: Vec<TypedExpr>) -> Self {
+        Self::Direct(args)
+    }
 }
 
 impl ChildArguments {
     pub fn inputs(&self) -> &[TypedExpr] {
-        self.spec_input
-            .as_deref()
-            .map(std::slice::from_ref)
-            .unwrap_or(&self.startup)
+        match self {
+            Self::Direct(args) => args,
+            Self::Callback { input, .. } => std::slice::from_ref(input),
+        }
+    }
+
+    pub fn callback(&self) -> Option<(&TypedExpr, &[Type])> {
+        match self {
+            Self::Direct(_) => None,
+            Self::Callback {
+                list, positions, ..
+            } => Some((list, positions)),
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &TypedExpr> {
-        self.spec_input.as_deref().into_iter().chain(&self.startup)
+        self.inputs()
+            .iter()
+            .chain(self.callback().map(|(list, _)| list))
     }
 }
 
@@ -308,7 +328,7 @@ impl Analyzer<'_> {
         id: String,
         policy: (ChildRestart, ChildShutdown),
         target: FunctionId,
-        arguments: Vec<TypedExpr>,
+        arguments: impl Into<ChildArguments>,
         site: &str,
         span: &Span,
     ) -> Result<SupervisorChild, Diagnostic> {
@@ -323,15 +343,23 @@ impl Analyzer<'_> {
                 span,
             ));
         }
-        let mut bindings = Vec::new();
-        for (index, argument) in arguments.iter().enumerate() {
-            self.require_sendable(argument)?;
-            bindings.push(TypedExpr {
+        let arguments = arguments.into();
+        let mut bindings = Vec::with_capacity(target.arity);
+        for index in 0..target.arity {
+            let (ty, at) = match &arguments {
+                ChildArguments::Direct(items) => (items[index].ty, &items[index].span),
+                ChildArguments::Callback {
+                    positions, list, ..
+                } => (positions[index], &list.span),
+            };
+            let binding = TypedExpr {
                 id: format!("{site}.argument.{index}"),
-                span: argument.span.clone(),
-                ty: argument.ty,
+                span: at.clone(),
+                ty,
                 kind: ExprKind::SupervisorArgument(index),
-            });
+            };
+            self.require_sendable(&binding)?;
+            bindings.push(binding);
         }
         let (target, ty) = self.visit(&target, &bindings, span)?;
         let start = TypedExpr {
@@ -344,11 +372,8 @@ impl Analyzer<'_> {
             id,
             restart: policy.0,
             shutdown: policy.1,
-            arguments: ChildArguments {
-                spec_input: None,
-                startup: arguments,
-            },
             start,
+            arguments,
         })
     }
 }

@@ -151,23 +151,49 @@ pub(super) fn emit_child<'a>(
         ChildShutdown::Graceful(time) => format!("supervisor::Shutdown::Graceful({time:?})"),
     };
     rust.push_str("{ ");
-    if let FactoryKind::Supervisor(index) = factory
-        && child.arguments.spec_input.is_some()
-    {
-        write!(rust, "let _start_arg0 = _input{index}_0; ").unwrap();
-    }
-    for (position, arg) in child.arguments.startup.iter().enumerate() {
-        write!(rust, "let _child_arg{position} = ").unwrap();
-        match factory {
-            FactoryKind::Supervisor(index) if child.arguments.spec_input.is_none() => {
-                write!(rust, "_input{index}_{position}").unwrap();
-            }
-            _ => expression(arg, indices, rust, line, mappings, representation),
-        }
+    let arity = if let Some((list, positions)) = child.arguments.callback() {
+        let FactoryKind::Supervisor(index) = factory else {
+            unreachable!("application start/2 takes direct arguments")
+        };
+        write!(rust, "let _start_arg0 = _input{index}_0; let _arguments = ").unwrap();
+        expression(list, indices, rust, line, mappings, representation);
         rust.push_str("; ");
-    }
+        // A literal list has a fixed length. Even an empty list above
+        // must execute child_spec/1 once before creating the factory.
+        if !positions.is_empty() {
+            let shapes = representation.shapes;
+            let element = shapes
+                .list_element(list.ty)
+                .flatten()
+                .expect("nonempty literal argument list");
+            write!(rust,"let (_items, _) = _arguments.match_prefix::<{}>(true).expect(\"child_spec arity\"); ",positions.len()).unwrap();
+            for (position, &ty) in positions.iter().enumerate() {
+                let value = format!("_items[{position}].clone()");
+                let value = if shapes.same_repr(element, ty) {
+                    value
+                } else {
+                    let narrow = super::tail::narrow_result(element, ty, shapes);
+                    format!("{{ let _result = {value}; {narrow} }}")
+                };
+                write!(rust, "let _child_arg{position} = {value}; ").unwrap();
+            }
+        }
+        positions.len()
+    } else {
+        for (position, arg) in child.arguments.inputs().iter().enumerate() {
+            write!(rust, "let _child_arg{position} = ").unwrap();
+            match factory {
+                FactoryKind::Supervisor(index) => write!(rust, "_input{index}_{position}").unwrap(),
+                FactoryKind::Application(_) => {
+                    expression(arg, indices, rust, line, mappings, representation)
+                }
+            }
+            rust.push_str("; ");
+        }
+        child.arguments.inputs().len()
+    };
     write!(rust, "supervisor::ChildSpec {{ id: {:?}, restart: supervisor::Restart::{restart}, shutdown: {shutdown}, start: Box::new(move |_actor| {{ ", child.id).unwrap();
-    for index in 0..child.arguments.startup.len() {
+    for index in 0..arity {
         write!(rust, "let _start_arg{index} = _child_arg{index}.clone(); ").unwrap();
     }
     rust.push_str("Box::pin(async move { ");

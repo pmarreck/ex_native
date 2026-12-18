@@ -299,3 +299,11 @@ Static analysis reads the policy and start target from the lowered function.
 The emitted code runs the callback once and retains the actual start argument
 for restarts. A callback with several possible results needs agreement on
 the policy and target before this optimization can apply.
+
+The [restart comparison](../../tests/project/gen-server/supervised-restart.ex)
+checks zero, two and three startup arguments. The three arguments have
+different types. The zero-argument callback still runs. The permanent
+server sends a ready message from each initializer, so the parent can
+stop the two successive processes without guessing when they started.
+Only one child_spec message appears, even though the PID changes. The
+second stop exceeds the restart limit and shuts down the supervisor.

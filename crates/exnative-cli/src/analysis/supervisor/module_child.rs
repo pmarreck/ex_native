@@ -1,9 +1,10 @@
 //! Supervisor accepts a module or {module, input}. Read static policy and
 //! startup identity from the typed callback. Run that same callback in the
 //! caller to obtain the actual argument, including any effects it performs.
-use super::super::{Adapter, ListAccess};
+use super::super::Adapter;
 use super::{
-    Analyzer, BTreeMap, Diagnostic, ExprKind, FunctionId, SupervisorChild, Type, TypedExpr,
+    Analyzer, BTreeMap, ChildArguments, Diagnostic, ExprKind, FunctionId, SupervisorChild, Type,
+    TypedExpr,
 };
 
 impl Analyzer<'_> {
@@ -65,8 +66,11 @@ impl Analyzer<'_> {
         }
         let (callback, ty) = self.visit(&callback, std::slice::from_ref(&input), span)?;
         let unsupported = || {
-            self.reject("EXN-SUPERVISOR",
-            "child_spec/1 must return a map with static policy and a literal {module, function, [argument]} start",span)
+            self.reject(
+                "EXN-SUPERVISOR",
+                "child_spec/1 needs a static policy and a literal {module, function, args} start",
+                span,
+            )
         };
         let mut spec = BTreeMap::new();
         let body = &self.lowered.get(&callback).ok_or_else(unsupported)?.body;
@@ -85,13 +89,11 @@ impl Analyzer<'_> {
         else {
             return Err(unsupported());
         };
-        if items.len() != 1 {
-            return Err(unsupported());
-        }
+        let positions: Vec<_> = items.iter().map(|item| item.ty).collect();
         let target = FunctionId::new(
             module.strip_prefix("Elixir.").unwrap_or(module),
             function,
-            1,
+            positions.len(),
         );
         let (id, policy) = self.child_policy(spec, span)?;
 
@@ -103,13 +105,12 @@ impl Analyzer<'_> {
             "arguments",
             self.lower_adapter(Adapter::TupleElement, vec![start, index], span)?,
         );
-        let arg = make(
-            "head",
-            self.lower_adapter(Adapter::ListAccess(ListAccess::Head), vec![args], span)?,
-        );
-        let mut plan = self.plan_child(id, policy, target, vec![arg], &child.id, span)?;
-        plan.arguments.spec_input = Some(Box::new(input));
-        Ok(plan)
+        let arguments = ChildArguments::Callback {
+            input: Box::new(input),
+            list: Box::new(args),
+            positions,
+        };
+        self.plan_child(id, policy, target, arguments, &child.id, span)
     }
 }
 

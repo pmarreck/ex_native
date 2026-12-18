@@ -175,7 +175,7 @@ pub(super) fn start<'a>(
         let Some(callback) = &app.callback else {
             continue;
         };
-        let argument = &callback.tree.arguments.startup[1];
+        let argument = &callback.tree.arguments.inputs()[1];
         write!(rust, "{:?} => {{ let _value = ", app.app).unwrap();
         expression(argument, indices, rust, line, mappings, representation);
         let value = shapes.convert("_value", argument.ty, element);
