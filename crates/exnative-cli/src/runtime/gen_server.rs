@@ -200,7 +200,7 @@ pub fn report(
 }
 
 pub enum Event<M, C> {
-    Message(M),
+    Message(M, Option<u64>),
     Timeout,
     Continue(C),
 }
@@ -242,7 +242,7 @@ pub async fn serve<M, R, D, S, C>(
             Next::Receive(milliseconds) => actor
                 .receive(Deadline::after(milliseconds), |message| Some(message.clone()))
                 .await
-                .map_or(Event::Timeout, Event::Message),
+                .map_or(Event::Timeout, |message| Event::Message(message, milliseconds)),
             Next::Continue(continuation) => Event::Continue(continuation),
         };
         match dispatch(actor, event, state).await {

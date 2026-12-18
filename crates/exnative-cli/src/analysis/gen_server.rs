@@ -27,6 +27,8 @@ pub struct GenServerStartPlan {
     pub state: Option<Type>,
     pub callbacks: Vec<ServerCallback>,
     pub stops: Vec<ServerStop>,
+    /// System request and its tagged response, when a state query is reached.
+    pub state_query: Option<(Type, Type)>,
     pub terminate: Option<TypedExpr>,
     pub actions: Option<ServerActions>,
     pub exit_message: Option<Type>,
@@ -99,10 +101,15 @@ impl Analyzer<'_> {
         let mut exits = CanonicalTypes::default();
         let mut callbacks = Vec::new();
         let mut stops = Vec::new();
+        let mut state_query = None;
         if let Some(state) = state {
             self.servers.initializers.insert(init_id.clone(), state);
             for request in self.servers.previous.clone() {
-                if request.kind == RequestKind::Stop {
+                if request.kind == RequestKind::GetState {
+                    let message = self.gen_server_request_message(request);
+                    let reply = self.shapes.tuple(vec![Type::ATOM, state]);
+                    state_query = Some((message, reply));
+                } else if request.kind == RequestKind::Stop {
                     exits.extend(
                         self.shapes
                             .alternatives(&request.payload.ty())
@@ -188,6 +195,7 @@ impl Analyzer<'_> {
                 state,
                 callbacks,
                 stops,
+                state_query,
                 terminate,
                 actions,
                 exit_message,

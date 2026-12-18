@@ -14,6 +14,7 @@ enum Action {
     Call,
     Cast,
     Reply,
+    GetState,
     Stop,
 }
 
@@ -31,12 +32,12 @@ impl Operation {
     pub(crate) fn callback_index(self, arity: usize) -> Option<usize> {
         match self.action {
             Action::Start { .. } => Some(usize::from(self.api == Api::Erlang && arity == 4)),
-            Action::Call | Action::Cast | Action::Reply | Action::Stop => None,
+            Action::Call | Action::Cast | Action::Reply | Action::Stop | Action::GetState => None,
         }
     }
 
     pub fn resolve(id: &FunctionId) -> Option<Self> {
-        if !matches!(id.module.as_str(), "GenServer" | "gen_server") {
+        if !matches!(id.module.as_str(), "GenServer" | "gen_server" | "sys") {
             return None;
         }
         use Action::*;
@@ -54,6 +55,8 @@ impl Operation {
             };
         }
         signatures! {
+            Erlang "sys" "get_state" 1 => GetState,
+            Erlang "sys" "get_state" 2 => GetState,
             Elixir "GenServer" "start" 2 => Start { linked: false },
             Elixir "GenServer" "start" 3 => Start { linked: false },
             Elixir "GenServer" "start_link" 2 => Start { linked: true },
@@ -95,6 +98,22 @@ impl Operation {
                 let argument = args.next().expect("initializer argument");
                 let options = analyzer.start_options(self.api, registration, args.next())?;
                 analyzer.gen_server_start(module, argument, options, self.api, linked, span)
+            }
+            Action::GetState => {
+                let command = TypedExpr {
+                    id: format!("{}.get_state", first.id),
+                    span: span.clone(),
+                    ty: Type::ATOM,
+                    kind: ExprKind::Atom("get_state".into()),
+                };
+                analyzer.server_request(
+                    self.api,
+                    RequestKind::GetState,
+                    first,
+                    command,
+                    args.next(),
+                    span,
+                )
             }
             Action::Reply => analyzer.server_reply(first, args.next().expect("reply"), self.label),
             Action::Stop => analyzer.server_stop(self.api, first, args.next(), args.next(), span),

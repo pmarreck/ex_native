@@ -8,12 +8,12 @@ impl Analyzer<'_> {
         &mut self,
         reason: super::Type,
         receiver: super::Type,
-        payload: super::Type,
+        payload: Option<super::Type>,
         timeout: Option<super::Type>,
     ) -> super::Type {
         let values = self
             .shapes
-            .union([receiver, payload].into_iter().chain(timeout));
+            .union(std::iter::once(receiver).chain(payload).chain(timeout));
         let args = self.shapes.list(Some(values));
         let mfa = self
             .shapes

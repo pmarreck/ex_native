@@ -439,6 +439,8 @@ tests/project/gen-server/monitored.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/gen-server/startup.ex
 tests/project/gen-server/supervised-restart.ex
+tests/project/gen-server/system-state.ex
+tests/project/gen-server/system-wide.ex
 tests/project/gen-server/termination.ex
 tests/project/gen-server/unexpected.ex
 tests/project/io-ansi-sequences/fixture.ex

@@ -74,6 +74,9 @@ pub(in crate::emit) fn request<'a>(
             "crate::ExnShared::new((\"$gen_call\", crate::ExnShared::new((pid, reference)), _payload.clone()))"
         }
         RequestKind::Cast => "crate::ExnShared::new((\"$gen_cast\", _payload))",
+        RequestKind::GetState => {
+            r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), _payload))"#
+        }
         RequestKind::Stop => {
             "crate::ExnShared::new((\"$gen_stop\", crate::ExnShared::new((pid, reference)), _payload.clone()))"
         }
@@ -96,7 +99,14 @@ pub(in crate::emit) fn request<'a>(
         let Some(Shape::Tuple(fields)) = shapes.get(reply) else {
             unreachable!()
         };
-        let response = shapes.convert("signal.1.clone()", fields[1], result);
+        let response = if request.kind == RequestKind::GetState {
+            let Some(Shape::Tuple(ok)) = shapes.get(fields[1]) else {
+                unreachable!()
+            };
+            shapes.convert("signal.1.1.clone()", ok[1], result)
+        } else {
+            shapes.convert("signal.1.clone()", fields[1], result)
+        };
         let pattern = variant_pattern(reply, "signal", representation);
         write!(
             select,
@@ -194,7 +204,7 @@ pub(super) fn run<'a>(
         continuation.map_or_else(|| "()".into(), |layout| representation.rust_type(layout));
     write!(rust, "move |_actor, (_state, _next): ({state_name}, gen_server::Next<{continuation_name}>)| Box::pin(async move {{ gen_server::serve(_actor, _state, _next, move |_actor, _event, _state| Box::pin(async move {{ match _event {{ ").unwrap();
     if let Some(mail) = representation.actor_message {
-        rust.push_str("gen_server::Event::Message(message) => match &message.0 { ");
+        rust.push_str("gen_server::Event::Message(message, _wait) => match &message.0 { ");
 
         if let Some(exit) = plan.exit_message {
             let pattern = variant_pattern(exit, "signal", representation);
@@ -207,6 +217,20 @@ pub(super) fn run<'a>(
                 representation.actor_exit,
             );
             write!(rust, "{pattern} if signal.0 == \"EXIT\" && signal.1 == _server_parent => gen_server::Step::stop(ActorExitReason({reason}), _state), ").unwrap();
+        }
+        if let Some((request, reply)) = plan.state_query {
+            let pattern = variant_pattern(request, "signal", representation);
+            let value = reply_message(
+                r#"crate::ExnShared::new(("ok", _state.clone()))"#,
+                reply,
+                representation,
+            );
+            // OTP resumes the same receive timeout after a system message.
+            write!(
+                rust,
+                r#"{pattern} if signal.0 == "system" && signal.2 == "get_state" => {{ gen_server::reply(_actor, signal.1.0, signal.1.1, ActorMessage({value})); gen_server::Step::Next(_state, gen_server::Next::Receive(_wait)) }}, "#
+            )
+            .unwrap();
         }
         for stop in &plan.stops {
             let pattern = variant_pattern(stop.message, "signal", representation);

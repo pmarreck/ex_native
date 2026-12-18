@@ -307,3 +307,22 @@ server sends a ready message from each initializer, so the parent can
 stop the two successive processes without guessing when they started.
 Only one child_spec message appears, even though the PID changes. The
 second stop exceeds the restart limit and shuts down the supervisor.
+
+### System state queries
+
+OTP 28.5.0.8 sends a system message to the server. The server answers
+with its current state in an ok tuple. The client unwraps that tuple.
+The default wait follows gen:call/3 (5,000 ms). Only explicitly supplied
+timeouts appear in the arguments of a failed sys:get_state call.
+
+The [state query comparison](../../tests/project/gen-server/system-state.ex)
+checks a cast followed by a read, an ordinary message that has the same
+atom as the command, and calls to missing and current processes. A second
+cast waits for a release message. The client sends that release only after
+a zero-timeout query fails. The following successful query proves the
+server processed both requests before the caller checks for leaked replies.
+
+The [layout comparison](../../tests/project/gen-server/system-wide.ex)
+reads two local servers through one helper. One switches from an integer
+to a tuple and the other keeps a map. System messages resume the active
+receive timeout and leave callback state intact.

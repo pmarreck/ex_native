@@ -9,6 +9,7 @@ pub enum RequestKind {
     Call,
     Cast,
     Stop,
+    GetState,
 }
 
 impl RequestKind {
@@ -17,6 +18,7 @@ impl RequestKind {
             Self::Call => "$gen_call",
             Self::Cast => "$gen_cast",
             Self::Stop => "$gen_stop",
+            Self::GetState => "system",
         }
     }
 
@@ -24,6 +26,7 @@ impl RequestKind {
         match self {
             Self::Call => ("handle_call", 3),
             Self::Cast => ("handle_cast", 2),
+            Self::GetState => unreachable!("system queries bypass callbacks"),
             Self::Stop => unreachable!("stop has its own termination callback"),
         }
     }
@@ -301,7 +304,16 @@ impl Analyzer<'_> {
 
         let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
         let mut replies = Vec::new();
-        if kind == RequestKind::Call {
+        if kind == RequestKind::GetState {
+            // Queries can appear before a start in traversal order. The next
+            // pass knows each server's state after casts and continuations.
+            reasons.extend(self.servers.prior_failures.iter());
+            replies.extend(self.servers.previous_states.values().copied());
+            replies.extend(self.servers.initializers.values().copied());
+            if replies.is_empty() {
+                replies.push(Type::ATOM);
+            }
+        } else if kind == RequestKind::Call {
             // A cast, continuation or another request can crash the
             // destination before it processes this call.
             reasons.extend(self.servers.prior_failures.iter());
@@ -328,7 +340,14 @@ impl Analyzer<'_> {
         let reference = self.shapes.actor_reference();
         let messages = replies
             .into_iter()
-            .map(|reply| self.shapes.tuple(vec![reference, reply]))
+            .map(|reply| {
+                let wire = if kind == RequestKind::GetState {
+                    self.shapes.tuple(vec![Type::ATOM, reply])
+                } else {
+                    reply
+                };
+                self.shapes.tuple(vec![reference, wire])
+            })
             .collect::<Vec<_>>();
         self.observed_messages
             .extend(messages.iter().map(|&message| (message, None)));
@@ -345,7 +364,7 @@ impl Analyzer<'_> {
         let (ty, context) = match (api, kind) {
             (super::Api::Erlang, RequestKind::Stop) => {
                 let self_call =
-                    self.server_exit_frame(Type::ATOM, pid, payload.ty, Some(timeout.ty));
+                    self.server_exit_frame(Type::ATOM, pid, Some(payload.ty), Some(timeout.ty));
                 (
                     self.shapes.union([reason, self_call]),
                     FailureContext::ErlangStop {
@@ -367,12 +386,15 @@ impl Analyzer<'_> {
                         },
                         true,
                     ),
+                    super::Api::Erlang if kind == RequestKind::GetState => {
+                        ("sys", "get_state", explicit_timeout)
+                    }
                     super::Api::Erlang => ("gen_server", "call", explicit_timeout),
                 };
                 let frame = self.server_exit_frame(
                     reason,
                     destination.ty,
-                    payload.ty,
+                    (kind != RequestKind::GetState).then_some(payload.ty),
                     include_timeout.then_some(timeout.ty),
                 );
                 (

@@ -28,10 +28,10 @@ pub(super) fn emit(
             .list_element(mfa[2])
             .flatten()
             .expect("call failure arguments");
-        let mut args = vec![
-            shapes.convert(destination, receiver, element),
-            shapes.convert("_payload", request.payload.ty, element),
-        ];
+        let mut args = vec![shapes.convert(destination, receiver, element)];
+        if request.kind != crate::analysis::RequestKind::GetState {
+            args.push(shapes.convert("_payload", request.payload.ty, element));
+        }
         if timeout {
             args.push(shapes.convert("_timeout", call.timeout.ty, element));
         }

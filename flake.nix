@@ -1239,6 +1239,8 @@
         "server-supervised-restart ${./tests/project/gen-server/supervised-restart.ex} actor Restart.run"
         "server-forwarded-start ${./tests/project/gen-server/forwarded-start.ex} actor ForwardedStart.run"
         "server-forwarded-children ${./tests/project/gen-server/forwarded-children.ex} actor SupRoles.run"
+        "server-system-state ${./tests/project/gen-server/system-state.ex} actor StateClient.run"
+        "server-system-wide ${./tests/project/gen-server/system-wide.ex} actor WideClient.run"
         "server-actions ${./tests/project/gen-server/actions.ex} actor NativeGenServerActions.main"
         "server-deferred ${./tests/project/gen-server/deferred.ex} actor NativeGenServerRequests.main"
         "server-termination ${./tests/project/gen-server/termination.ex} actor NativeGenServerTermination.main"
