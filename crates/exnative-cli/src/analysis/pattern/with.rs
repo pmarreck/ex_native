@@ -193,10 +193,9 @@ impl Analyzer<'_> {
                 let versions = plan.bindings.iter().filter_map(|(version, (subject, _))| {
                     subject.steps.is_empty().then_some(*version)
                 });
-                let fields = plan
-                    .bindings
-                    .iter()
-                    .map(|(version, (subject, _))| (*version, subject.steps.as_slice()));
+                let fields = plan.bindings.iter().map(|(version, (subject, _))| {
+                    (*version, subject.index, subject.steps.as_slice())
+                });
                 self.with_pair_fields(fields, &plan.checks, &value, |analyzer| {
                     analyzer.configuration_scope(versions, &value, |analyzer| {
                         analyzer.inspection_scope(pattern, &value, |analyzer| {

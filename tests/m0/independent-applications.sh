@@ -51,6 +51,91 @@ observe logger-app-disabled-default actor NativeLoggerBoot.main logger
 grep -Fx completed "$out/concurrent"
 grep -Fx completed "$out/resource"
 grep -Fx completed "$out/logger"
+
+# Leave the translator list at its application default. Use the same
+# startup probe and check the built-in callback directly on both targets.
+cp -r --no-preserve=mode,ownership "$sources/project/logger-app-disabled-default" logger-builtin
+grep -Fx '  translators: [],' logger-builtin/config/config.exs
+# parser corpus: captured logger-default
+sed -i '/^  translators: /d' logger-builtin/config/config.exs
+if grep -q translators logger-builtin/config/config.exs; then
+  echo 'expected the bundled translator setting' >&2
+  exit 1
+fi
+cat >logger-builtin/lib/reports.ex <<'EX'
+defmodule BuiltinReports do
+  def main do
+    IO.inspect(Logger.Translator.translate(:debug, :info, :report, {:logger, %{value: 7}}))
+    IO.inspect(Logger.Translator.translate(:debug, :info, :report, {:logger, %{label: :custom, value: 7}}))
+    IO.inspect(Logger.Translator.translate(:debug, :info, :format, {~c"~s", ["message"]}))
+    IO.inspect(Logger.Translator.translate(:debug, :info, :report, {:progress, [application: :my_app, started_at: :node]}))
+    IO.inspect(Logger.Translator.translate(:debug, :notice, :report, {{:application_controller, :progress}, [application: :my_app, started_at: :node]}))
+    IO.inspect(Logger.Translator.translate(:debug, :error, :format, {~c"~s ~s ~s ~s", [1, 2, 3, 4]}))
+    IO.inspect(Logger.Translator.translate(:debug, :info, :report, {:std_info, [application: :my_app, exited: :shutdown, type: :temporary]}))
+    IO.inspect(Logger.Translator.translate(:debug, :notice, :report, {{:application_controller, :exit}, [application: :my_app, exited: :stopped, type: :temporary]}))
+    IO.inspect(Logger.Translator.translate(:debug, :error, :format, {[?* | 3], [1, 2, 3, 4]}))
+    IO.inspect(Logger.Translator.translate(:debug, :error, :report, {{Task.Supervisor, :terminating}, %{name: :test}}))
+    IO.inspect(Logger.Translator.translate(:debug, :debug, :report, {:logger, [formatter_error: :test]}))
+    IO.inspect(Logger.Translator.translate(:debug, :debug, :report, {:logger, [formatter_error: :test, caught: {:exit, :closed, []}]}))
+  end
+end
+EX
+if [[ $mode == oracle ]]; then
+  (cd logger-builtin && mix compile)
+else
+  capture_parser_source logger-default logger-builtin/config/config.exs
+  EXN_ALLOW_MISSING_ELSE=1 exn explain-reachability logger-builtin --actor --entry NativeLoggerBoot.main/0 |
+    jq -e '.functions | has("Logger.Translator.translate/4")'
+fi
+observe logger-builtin actor NativeLoggerBoot.main builtin
+diff -u "$out/logger" "$out/builtin"
+for target in native actor; do
+  observe logger-builtin "$target" BuiltinReports.main "reports-$target"
+  cat <<'OUT' | diff -u - "$out/reports-$target"
+:none
+:skip
+:none
+{:ok, ["Application ", "my_app", " started at " | ":node"]}
+{:ok, ["Application ", "my_app", " started at " | ":node"]}
+:none
+{:ok, ["Application ", "my_app", " exited: " | "shutdown"]}
+{:ok, ["Application ", "my_app", " exited: " | ":stopped"]}
+:none
+:none
+:none
+:none
+OUT
+done
+# Unimplemented crash formatters must reject the report before the
+# catch-all label or ordinary-message fallback can swallow it.
+if [[ $mode == rust ]]; then
+  cat >logger-builtin/lib/unsupported.ex <<'EX'
+defmodule UnsupportedReports do
+  def main do
+    check({:logger, %{label: {:gen_server, :terminate}}})
+    check({{:application_controller, :exit}, [application: :my_app, exited: {:shutdown, :x}, type: :temporary]})
+    check({{:proc_lib, :crash}, []})
+  end
+
+  defp check(report) do
+    try do
+      IO.inspect(Logger.Translator.translate(:debug, :error, :report, report))
+    catch
+      :error, reason -> IO.inspect(reason)
+    end
+  end
+end
+EX
+  (
+    out=$PWD/diagnostics
+    mkdir "$out"
+    for target in native actor; do
+      observe logger-builtin "$target" UnsupportedReports.main "unsupported-$target"
+      printf ':unsupported_logger_translation\n%.0s' 1 2 3 | diff -u - "$out/unsupported-$target"
+    done
+  )
+fi
+
 # Run a second lifecycle with translation enabled. The primary policy
 # contains two filters with different arguments. Only the translator
 # receives the configured callback list.

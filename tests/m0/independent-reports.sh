@@ -127,7 +127,7 @@ defmodule Reports.First do
     case Application.fetch_env!(:logger, :translators) do
       [_, _] -> IO.inspect(:wrong_length)
       [_, {module, function}, _] ->
-        IO.inspect({module, module == Reports.First, function == :forward})
+        IO.inspect({module, module == Reports.First, function == :forward, module == Reports.Handler, function == :missing})
         IO.inspect(apply(module, function, [:debug, :info, :report, {:notice, 42}]))
       _ -> IO.inspect(:unexpected_list)
     end
@@ -153,7 +153,7 @@ fi
 for target in native actor; do
   observe chain "$target" Reports.main "chain-$target"
   observe chain "$target" Reports.First.selected "selected-$target"
-  printf '{Reports.First, true, true}\n:skip\n' | diff -u - "$out/selected-$target"
+  printf '{Reports.First, true, true, false, false}\n:skip\n' | diff -u - "$out/selected-$target"
   cat <<'OUT' | diff -u - "$out/chain-$target"
 forward
 :ignore
@@ -199,6 +199,10 @@ if [[ $mode == rust ]]; then
   for update in \
     'Map.put(policy, :translators, [{Reports.First, :missing}])' \
     '%{policy | translators: [{Reports.First, :missing}]}' \
+    'Map.merge(policy, %{translators: [{Reports.First, :missing}]})' \
+    'Map.replace(policy, :translators, [{Reports.First, :missing}])' \
+    'Map.update!(policy, :translators, fn _ -> [{Reports.First, :missing}] end)' \
+    'put_in(policy, [:translators], [{Reports.First, :missing}])' \
     'Map.put(policy, if(System.get_env("ALT"), do: :translators, else: :other), [{Reports.First, :missing}])'
   do
     # parser corpus: captured reports

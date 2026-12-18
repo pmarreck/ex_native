@@ -51,6 +51,7 @@ sources! {
     Logger => "logger_metadata",
     LoggerEvents => "logger_events",
     LoggerUtils => "logger_utils",
+    LoggerTranslator => "logger_translator",
     LoggerReports => "logger_reports",
     LoggerFilters => "logger_filters",
     LoggerStandard => "logger_standard_handler",
@@ -128,6 +129,10 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
 pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: usize) {
     use Helper::*;
     match (module, name) {
+        ("Elixir.Logger.Utils", "translator") if arity == 2 => {
+            refs.helpers.extend([LoggerUtils, LoggerTranslator]);
+            return;
+        }
         ("Elixir.IO", "warn") if arity == 2 => {
             refs.helpers.extend([BinaryDevice, IoWarning]);
             return;
@@ -341,6 +346,7 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.Erlang.LoggerFilters" => "logger_filters",
         "Elixir.ExNative.Std.Logger" => "Elixir.Logger",
         "Elixir.ExNative.Std.Logger.Utils" => "Elixir.Logger.Utils",
+        "Elixir.ExNative.Std.Logger.Translator" => "Elixir.Logger.Translator",
         "Elixir.ExNative.Std.Exception" => "Elixir.Exception",
         "Elixir.ExNative.Std.IO.ANSI" => "Elixir.IO.ANSI",
         "Elixir.ExNative.Std.Logger.Formatter" => "Elixir.Logger.Formatter",
@@ -407,6 +413,7 @@ pub(super) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.LoggerReports" => LoggerReports,
         "Elixir.ExNative.Native.LoggerStandardDevice" => LoggerDevice,
         "Elixir.Logger.Utils" => LoggerUtils,
+        "Elixir.Logger.Translator" => LoggerTranslator,
         "logger_filters" => LoggerFilters,
         "logger_std_h" => LoggerStandard,
         "Elixir.Exception" => ExceptionText,

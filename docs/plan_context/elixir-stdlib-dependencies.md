@@ -865,7 +865,8 @@ A separate entry selects only the second row directly in a `case`. Only
 that row supplies a module reference, even though another row and an
 unrelated setting contain the same module atom. The selected module
 prints as `Reports.First` and compares equal to that alias. The function
-also compares equal to the atom `:forward`.
+also compares equal to the atom `:forward`. Both comparisons return
+false for a different module and function.
 
 The compiler records which configuration cell supplied a list and how
 many rows a pattern consumed. A recursive call on its tail starts at
@@ -880,7 +881,8 @@ A map pattern ignores the process-level filter’s empty list argument.
 A struct can match the same pattern. All matching alternatives must
 agree about the source. If one branch supplies a struct with a different
 callback, both targets reject static dispatch. The replacement checks
-cover map update syntax and both literal and computed keys in `Map.put/3`.
+cover map updates, literal and computed keys in `Map.put/3`, merges,
+`Map.replace/3`, `Map.update!/3` and `put_in/3`.
 
 The actor comparison sends a real report through the installed chain.
 A second project starts Logger twice with the default handler disabled.
@@ -888,9 +890,27 @@ Each run installs a custom translator that skips one report. Stopping
 Logger restores the previous primary settings and removes the filters.
 The comparison against pinned Mix covers both cycles. An application
 environment write before startup must prevent selection of the original
-translator. Omitting the translator setting selects the bundled
-`Logger.Translator`, which is still missing from native builds. The
-default handler and failure formatting need separate verification.
+translator.
+
+With the translator setting omitted, the Logger application resource
+selects `Logger.Translator.translate/4`. The Rust compiler links that
+helper when it sees the filter callback. A reachability check requires
+the bundled function. The two startup cycles must still match pinned
+Mix and restore the original filters. This comparison keeps the default
+handler disabled.
+
+Twelve direct calls on each target cover ordinary reports and formatted
+messages, an unknown label, and application startup and exit events.
+The output retains the binary tail in Logger's iodata. Incomplete
+format prefixes, partial Task reports and formatter reports without
+a thrown error return `:none` as in pinned Elixir.
+
+The native helper raises `:unsupported_logger_translation` for crash
+and supervisor reports, thrown formatter failures and complex application
+exit reasons. Three direct checks per target exercise this limit,
+including a termination label that would otherwise match the skip rule.
+Matching the upstream diagnostics and starting the default handler
+still need work.
 
 For the focused check run
 `nix build .#legacyPackages.x86_64-linux.reportComparison`.

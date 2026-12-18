@@ -3,7 +3,7 @@ observe() {
   case $mode in
     oracle)
       local args=(-e "Logger.configure(level: :none); $entry()")
-      if [[ $project == logger-app-disabled-default || $project == logger-chain ]]; then
+      if [[ $entry == NativeLoggerBoot.main ]]; then
         args=(probe.exs)
       fi
       (cd "$project" && mix run --no-start --no-compile "${args[@]}") >"$out/$name"

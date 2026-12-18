@@ -127,7 +127,7 @@ impl Analyzer<'_> {
 
     pub(in crate::analysis) fn with_pair_fields<'s, T>(
         &mut self,
-        bindings: impl Iterator<Item = (u32, &'s [MatchStep])>,
+        bindings: impl Iterator<Item = (u32, usize, &'s [MatchStep])>,
         checks: &[MatchCheck],
         value: &TypedExpr,
         body: impl FnOnce(&mut Self) -> T,
@@ -144,9 +144,9 @@ impl Analyzer<'_> {
         };
         let params = &mut frame.read_parameters;
         let previous = params.clone();
-        for (version, steps) in bindings {
+        for (version, index, steps) in bindings {
             params.remove(version);
-            params.project_pairs(version, 0, steps, checks, &sources);
+            params.project_pairs(version, index, steps, checks, &sources);
         }
         let result = body(self);
         self.stack
