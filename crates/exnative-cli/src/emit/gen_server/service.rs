@@ -92,7 +92,11 @@ pub(in crate::emit) fn request<'a>(
         return;
     };
 
-    let wait = actor_delay("_timeout.clone()", call.timeout.ty, representation);
+    let wait = if request.kind.system_command().is_some() {
+        system::wait("_timeout.clone()", call.timeout.ty, representation)
+    } else {
+        actor_delay("_timeout.clone()", call.timeout.ty, representation)
+    };
     let down = down_message(call.down, representation);
     write!(rust, "; let _wait = ({wait})?; ").unwrap();
     let mut select = String::from("match &message.0 { ");

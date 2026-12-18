@@ -343,3 +343,17 @@ with calls to sys:suspend/1, sys:get_state/2 and sys:resume/2. An Elixir
 cast waits while the counter is suspended. The Erlang read sees 9 and
 the Elixir read after resume sees 14. The generated application must
 report the four system adapters and no original library code.
+
+### System request timeouts
+
+The [timeout comparison](../../tests/project/gen-server/system-timeout.ex)
+distinguishes the gen:call argument check from the receive limit. A
+negative timeout or a value other than an integer or infinity fails with
+function_clause before lookup. A nonnegative integer above 4,294,967,295
+passes that check. A missing registration still reports noproc. With a
+live server the request goes out before receive raises timeout_value.
+The suspended server answers the next state request. Its earlier reply
+is observable in the mailbox, unlike a normal timed-out request.
+The comparison checks delivery and the error reason. ExNative uses its
+own reference representation and does not reproduce the OTP alias term
+or the complete stack of gen:call/4.

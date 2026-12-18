@@ -1241,6 +1241,7 @@
         "server-forwarded-children ${./tests/project/gen-server/forwarded-children.ex} actor SupRoles.run"
         "server-system-pause ${./tests/project/gen-server/system-pause.ex} actor PauseClient.run"
         "server-system-state ${./tests/project/gen-server/system-state.ex} actor StateClient.run"
+        "server-system-timeout ${./tests/project/gen-server/system-timeout.ex} actor SysInvalid.run"
         "server-system-wide ${./tests/project/gen-server/system-wide.ex} actor WideClient.run"
         "server-actions ${./tests/project/gen-server/actions.ex} actor NativeGenServerActions.main"
         "server-deferred ${./tests/project/gen-server/deferred.ex} actor NativeGenServerRequests.main"

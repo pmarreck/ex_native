@@ -45,3 +45,30 @@ pub(super) fn suspension(plan: &GenServerStartPlan, rust: &mut String, repr: Rep
         write!(rust,r#"{pattern} if signal.0 == "system" && matches!(signal.2, "suspend" | "resume") => {{ gen_server::reply(_actor, signal.1.0, signal.1.1, ActorMessage({reply})); gen_server::Step::System(_state, Some(signal.2 == "suspend")) }}, "#).unwrap();
     }
 }
+
+// gen:call/4 checks the timeout's domain before sending. A nonnegative
+// integer passes this guard even when a later receive cannot represent it.
+pub(super) fn wait(value: &str, ty: Type, repr: Representation<'_>) -> String {
+    use crate::shapes::{Repr, Shape};
+    let error = crate::emit::builtin_function_clause(":gen.call/4");
+    let invalid = format!("Err::<Option<u64>, _>({error})");
+    match repr.shapes.layout(ty) {
+        (Repr::Integer, _) if repr.bigint => format!(
+            "match {value} {{ Integer::Small(n) if n >= 0 => Ok(Some(n as u64)), Integer::Big(n) if n.as_ref() >= &IBig::from(0) => Ok(Some(u64::MAX)), _ => {invalid} }}"
+        ),
+        (Repr::Integer, _) => format!("u64::try_from({value}).map(Some).map_err(|_| {error})"),
+        (Repr::Atom, _) => {
+            format!(r#"if {value} == "infinity" {{ Ok(None) }} else {{ {invalid} }}"#)
+        }
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
+            let mut code = format!("match {value} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let check = wait("_member", member, repr);
+                write!(code, "Shape{id}::V{index}(_member) => {check}, ").unwrap();
+            }
+            code.push('}');
+            code
+        }
+        _ => invalid,
+    }
+}

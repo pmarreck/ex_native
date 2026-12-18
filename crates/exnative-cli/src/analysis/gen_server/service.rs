@@ -375,7 +375,9 @@ impl Analyzer<'_> {
             ty: Type::Integer,
             kind: ExprKind::Integer(5_000),
         });
-        self.server_timeout(&timeout)?;
+        if kind.system_command().is_none() {
+            self.server_timeout(&timeout)?;
+        }
         let reason = self.server_call_reason(kind, &destination, reasons);
         let (ty, context) = match (api, kind) {
             (super::Api::Erlang, RequestKind::Stop) => {

@@ -441,6 +441,7 @@ tests/project/gen-server/startup.ex
 tests/project/gen-server/supervised-restart.ex
 tests/project/gen-server/system-pause.ex
 tests/project/gen-server/system-state.ex
+tests/project/gen-server/system-timeout.ex
 tests/project/gen-server/system-wide.ex
 tests/project/gen-server/termination.ex
 tests/project/gen-server/unexpected.ex

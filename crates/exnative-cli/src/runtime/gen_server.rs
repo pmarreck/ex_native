@@ -133,6 +133,7 @@ pub enum Call<V, R> {
     Exit(R),
     Timeout,
     CallingSelf,
+    InvalidTimeout,
     Missing,
 }
 
@@ -157,7 +158,13 @@ where
     if server == caller.pid() {
         return Ok(Call::CallingSelf);
     }
-    let Some(reference) = caller.monitor_call(server, protocol.down, request)? else {
+    let request = caller.monitor_call(server, protocol.down, request)?;
+    // gen:call validates the receive range after dispatch. The monitor
+    // is still active, so a later reply remains observable by the caller.
+    if milliseconds.is_some_and(|ms| ms > u64::from(u32::MAX)) {
+        return Ok(Call::InvalidTimeout);
+    }
+    let Some(reference) = request else {
         return Ok(Call::Missing);
     };
     let outcome = caller
