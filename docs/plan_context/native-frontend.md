@@ -1007,6 +1007,13 @@ verify which file and line supplied it, including an override after an
 import. The calculated project matched pinned Mix on all six native and
 actor entry runs and three application startups.
 
+The same loader handles `case` and `cond`. Case heads use the evaluator's
+pattern matcher and guards. A pin reads the outer value. A variable
+introduced by the pattern stays inside its clause. The source check
+shadows a handler with an equal atom, then verifies that only the
+selected receiver has the module role, even across an import. The Mix
+comparison exercises a guarded clause, a fallback binding and a default
+clause, plus a separate `cond` with a different result for each profile.
 
 The application comparison runs Mix and the independent compiler in
 separate derivations. Both native and actor programs read nested

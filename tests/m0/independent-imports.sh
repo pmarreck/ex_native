@@ -56,18 +56,41 @@ else
 end
 config app, key, label: MyApp.Missing
 EX
-for profile in dev-host test-host test-board; do
-  case "$profile" in
-    dev-host)  file=/config/config.exs line=4 ;;
-    test-host) file=/sub/test.exs line=2 ;;
-    test-board) file=/config/config.exs line=6 ;;
-  esac
-  MIX_ENV=${profile%-*} MIX_TARGET=${profile#*-} exn explain-reachability imports --native |
-    jq -e --arg file "$file" --argjson line "$line" '
+selected_site() {
+  MIX_ENV=${1%-*} MIX_TARGET=${1#*-} exn explain-reachability imports --native |
+    jq -e --arg file "$2" --argjson line "$3" '
       .source_aliases | map(select(.config_receiver)) |
       length == 1 and (.[0].file | endswith($file)) and .[0].line == $line and
       .[0].atom == "Elixir.MyApp.Other" and .[0].config_path == ["my_app","options","handler"]'
-done
+}
+selected_site dev-host /config/config.exs 4
+selected_site test-host /sub/test.exs 2
+selected_site test-board /config/config.exs 6
+
+# A guarded pattern shadows an outer name with the same atom. The
+# selected branch can suspend and resume in the middle of a clause.
+cat >imports/config/config.exs <<'EX'
+import Config
+handler = MyApp.Other
+case MyApp.Other do
+  handler when is_atom(handler) ->
+    cond do
+      config_env() != :test ->
+        config :my_app, :options, handler: handler
+      config_target() == :board ->
+        import_config "sub/test.exs"
+        config :my_app, :options, handler: handler
+      true ->
+        import_config "sub/test.exs"
+    end
+  _ ->
+    import_config "unreachable.exs"
+end
+config :my_app, :options, label: handler
+EX
+selected_site dev-host /config/config.exs 3
+selected_site test-host /sub/test.exs 2
+selected_site test-board /config/config.exs 3
 
 invalid_import() {
   if MIX_ENV=test exn check imports --native >stdout 2>stderr; then

@@ -113,6 +113,45 @@ pub(crate) fn compile_env(
 mod tests {
     use super::*;
     #[test]
+    fn guarded_config_clauses_use_local_bindings_and_stop_at_the_first_match() {
+        let source = r#"
+        import Config
+        target = :host
+        selected = :outer
+        case {config_env(), config_target()} do
+          {selected, ^target} when is_integer(selected) ->
+            import_config "failed-guard.exs"
+          {selected, ^target} ->
+            cond do
+              selected == :test -> config :sample, :inside, selected
+              true -> import_config "not-selected.exs"
+            end
+          _ -> import_config "not-selected.exs"
+        end
+        config :sample, :after, selected
+        "#;
+        let settings = Settings::read(source, "test", &Library::default()).unwrap();
+        assert_eq!(
+            settings.entries().unwrap(),
+            vec![
+                ("sample".into(), "after".into(), Term::atom("outer")),
+                ("sample".into(), "inside".into(), Term::atom("test"))
+            ]
+        );
+    }
+
+    #[test]
+    fn unmatched_configuration_clauses_are_not_empty_writes() {
+        for source in [
+            "import Config\ncase :a do\n :b -> config :sample, k: 1\nend",
+            "import Config\ncond do\n nil -> config :sample, k: 1\nend",
+        ] {
+            assert!(matches!(Settings::read(source, "dev", &Library::default()),
+                Err(Stop::Unsupported(reason)) if reason == "no configuration clause matched"));
+        }
+    }
+
+    #[test]
     fn only_selected_config_statements_write_and_branch_bindings_do_not_escape() {
         let source = r#"
         import Config, warn: false

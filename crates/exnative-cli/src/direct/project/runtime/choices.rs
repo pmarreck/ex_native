@@ -393,6 +393,19 @@ impl SettingSites {
         self.locals.build_settings = true;
         match step {
             ConfigStep::Bind(pattern, value) => assign(&mut self.locals, pattern, value),
+            ConfigStep::Pattern(head, source) => {
+                let pattern = match triple(head) {
+                    Some((op, _, args)) if atom(op) == Some("when") => {
+                        list(args).and_then(|args| args.first()).unwrap_or(head)
+                    }
+                    _ => head,
+                };
+                if variable(pattern).is_some() {
+                    assign(&mut self.locals, pattern, source);
+                } else {
+                    shadow(&mut self.locals, pattern);
+                }
+            }
             ConfigStep::Expression(value) => invalidate(&mut self.locals, value),
             ConfigStep::Enter => self.parents.push(self.locals.clone()),
             ConfigStep::Leave => {

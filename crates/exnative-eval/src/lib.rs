@@ -35,6 +35,25 @@ mod with;
 pub use program::{Host, Program};
 pub use value::Value;
 
+/// Match an expanded clause head without running its body. A caller
+/// that must suspend at an import can continue in the resulting scope.
+/// Bindings from a failed pattern or guard never escape the attempt.
+pub fn match_head_in(
+    program: &Program,
+    module: &str,
+    head: &[exnative_syntax::term::Term],
+    args: &[Value],
+    bindings: &value::Bindings,
+) -> Evaluated<Option<value::Bindings>> {
+    let (patterns, guard) = ast::head(head);
+    let mut frame = eval::Frame::new(program, module, bindings.clone());
+    if frame.match_all(patterns, args)? && frame.guard(guard)? {
+        Ok(Some(frame.bindings))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Evaluates `expr`, expanded code, as code of `module` outside any of its
 /// functions, such as its body, with no variable bound.
 pub fn evaluate(

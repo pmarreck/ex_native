@@ -1,5 +1,6 @@
 //! Interpret a build configuration in source order. Each file and each
 //! selected branch owns its lexical state. Only settings cross scopes.
+mod clauses;
 use super::{
     Env, ExState, Expanded, Library, Settings, Stop, Term, Value, expand, merge, unsupported,
 };
@@ -11,6 +12,7 @@ use std::collections::BTreeSet;
 /// and key are evaluated atoms, while the value retains its syntax.
 pub enum ConfigStep<'a> {
     Bind(&'a Term, &'a Term),
+    Pattern(&'a Term, &'a Term),
     Expression(&'a Term),
     Enter,
     Leave,
@@ -95,6 +97,31 @@ impl ConfigFile {
                 return unsupported("a configuration statement");
             };
             let args = list(args).unwrap_or_default();
+            if matches!(name.as_str(), "case" | "cond") {
+                let (subject, options) = match (name.as_str(), args) {
+                    ("case", [source, options]) => {
+                        let (scope, value) = self.current.eval(
+                            &program,
+                            source,
+                            "an unevaluable configuration case subject",
+                        )?;
+                        self.current = scope;
+                        observe(ConfigStep::Expression(source));
+                        (Some((source, value)), options)
+                    }
+                    ("cond", [options]) => (None, options),
+                    _ => return unsupported("invalid configuration branch"),
+                };
+                let child = self.current.select(
+                    &program,
+                    subject.as_ref().map(|(source, value)| (*source, value)),
+                    options,
+                    &mut observe,
+                )?;
+                self.parents
+                    .push(std::mem::replace(&mut self.current, child));
+                continue;
+            }
             if name == "import"
                 && let [module, options @ ..] = args
                 && (options.is_empty()
@@ -141,12 +168,7 @@ impl ConfigFile {
                 };
                 self.current = parent;
                 if let Some(body) = branch {
-                    let child = Scope {
-                        forms: forms(body.clone()),
-                        env: self.current.env.clone(),
-                        state: self.current.state.clone(),
-                        bindings: self.current.bindings.clone(),
-                    };
+                    let child = self.current.branch(body);
                     self.parents
                         .push(std::mem::replace(&mut self.current, child));
                     observe(ConfigStep::Enter);

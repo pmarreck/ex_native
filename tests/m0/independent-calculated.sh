@@ -79,6 +79,23 @@ key = :options
 config :calculated, key, retry: [max: limit]
 config :calculated, first: :main_first, second: :main_second
 config :helper, first: :dep_first, second: :dep_second
+target = :host
+case {config_env(), config_target()} do
+  {env, ^target} when env == :test ->
+    config :calculated, :matched, {:guard, env}
+  {:test, target} ->
+    config :calculated, :matched, {:fallback, target}
+  _ ->
+    config :calculated, :matched, {:default, target}
+end
+cond do
+  config_target() != target ->
+    config :calculated, :selected, :device
+  config_env() == :test ->
+    config :calculated, :selected, :testing
+  true ->
+    config :calculated, :selected, :development
+end
 EX
 cat >calculated/settings/profiles/dev.exs <<'EX'
 import Config
@@ -132,6 +149,7 @@ defmodule Calculated do
     IO.inspect({@minimum, @maximum, @region, @note, @missing})
     IO.inspect({@built, Application.fetch_env!(:calculated, :startup)})
     IO.inspect({Application.get_env(:calculated, :branch), Application.get_env(:helper, :branch)})
+    IO.inspect({Application.fetch_env!(:calculated, :matched), Application.fetch_env!(:calculated, :selected)})
     IO.inspect(Application.spec(:calculated, :applications))
     IO.inspect(Application.spec(:calculated, :optional_applications))
     IO.inspect(Application.get_application(Helper))
@@ -179,6 +197,12 @@ for profile in dev test test-board; do
         test-board) branch="{nil, {:device, 77}}" ;;
       esac
       grep -Fx "$branch" "$out/$name"
+      case "$profile" in
+        dev) selected='{{:default, :host}, :development}' ;;
+        test) selected='{{:guard, :test}, :testing}' ;;
+        test-board) selected='{{:fallback, :board}, :device}' ;;
+      esac
+      grep -Fx "$selected" "$out/$name"
       grep -Fx "{{:prod, :$MIX_TARGET}, {:test, :$MIX_TARGET}}" "$out/$name"
       case "$profile" in
         dev) suffix='' ;;
