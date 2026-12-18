@@ -232,7 +232,13 @@
       '';
       floatShort = cRuntime.buildFloatShort pkgs.pkgsMusl;
       dynamicFloatShort = cRuntime.buildFloatShort pkgs;
-      wasiPcre2 = (cRuntime.buildRegexPcre2 pkgs.pkgsCross.wasi32).out;
+      wasiPcre2 = wasiRuntime.out;
+      wasiRuntime = cRuntime.buildRegexPcre2 pkgs.pkgsCross.wasi32;
+      wasiExporter = import ./nix/wasi-regex-export.nix {
+        inherit pkgs;
+        runtime = wasiRuntime;
+        wrapper = ./crates/exnative-expander/regex-export.c;
+      };
       wasiFloatShort = cRuntime.buildFloatShort pkgs.pkgsCross.wasi32;
       gnuLoader = "${pkgs.stdenv.cc.libc}/lib/ld-linux-x86-64.so.2";
       gnuLibraryPath = "${pkgs.stdenv.cc.libc}/lib:${pkgs.stdenv.cc.cc.lib}/lib";
@@ -1316,6 +1322,7 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             portableCompiler arm64Compiler sdkFixture sdkLinuxAmd64 sdkLinuxArm64
+            wasiCompiler wasiCompilerBundle wasiSourceApplication
             applications.hello applications.calls applications.puts
             independentApplications projectSourceNative independentErlang independentErlangFunctions independentErlangManifest erlangNativeApplication
             applications.defaults applications.sigil applications.pruned
@@ -7047,7 +7054,8 @@
         platform = "wasm32-wasip1";
         variant = "wasi";
         toolchain = crossRust;
-        rustflags = [ ];
+        independent = true;
+        rustflags = [ "-Lnative=${(validatorFor wasiRuntime).out}/lib" "-Lnative=${wasiExporter}/lib" ];
         runner = "${pkgs.wasmtime}/bin/wasmtime run -C cache=n -W max-wasm-stack=65536";
         portable = true;
       };
@@ -7056,7 +7064,6 @@
       } ''
         install -Dm755 ${wasiCompiler}/bin/exn.wasm "$out/bin/exn.wasm"
         mkdir -p "$out/share/exnative"
-        cp -R -- ${./frontend} "$out/share/exnative/frontend"
         install -m644 ${./LICENSE} "$out/share/exnative/LICENSE"
         # exn.wasm holds the parser's code adapted from Elixir's and OTP's
         # sources, whose Apache 2.0 license travels with every copy: the
@@ -7064,6 +7071,33 @@
         mkdir -p "$out/share/exnative/notices"
         cp -R -- ${applicationNotices} "$out/share/exnative/notices/applications"
         cp -R -- ${compilerNotices} "$out/share/exnative/notices/compiler"
+        install -Dm644 ${frontendPcre2.src}/LICENCE.md "$out/share/exnative/notices/pcre2-${frontendPcre2.version}/LICENCE.md"
+      '';
+      # This build cannot see the VM, recorded frames or the oracle. Its
+      # consumer compares the executable's output with pinned Elixir.
+      wasiSourceApplication = pkgs.runCommand "exnative-wasi-source-application" {
+        nativeBuildInputs = [ independentCompiler crossRust pkgs.wasmtime ];
+        allowedReferences = [ ];
+        LANG = "C.UTF-8";
+      } ''
+        for tool in elixir erl mix; do test -z "$(command -v "$tool" || true)"; done
+        guest() {
+          wasmtime run -C cache=n --dir=. ${wasiCompilerBundle}/bin/exn.wasm "$@"
+        }
+        cp ${./tests/m1/sdk-macro.ex} macro.ex
+        cp ${./tests/m1/sdk-arm64-macro.ex} digest.ex
+        guest check digest.ex --native
+        cp ${./tests/expander/cases/kernel-regex.ex} regex.ex
+        guest check regex.ex --native --entry ExpanderCase.KernelRegex.exported/0
+        guest check macro.ex --native
+        guest explain-reachability macro.ex --native > guest.json
+        exn explain-reachability macro.ex --native > host.json
+        diff -u host.json guest.json
+        guest emit-rust macro.ex --native --out-dir guest-package
+        exn emit-rust macro.ex --native --out-dir host-package
+        diff -qr host-package guest-package
+        cargo build --manifest-path guest-package/Cargo.toml --frozen --release --target wasm32-wasip1
+        cp guest-package/target/wasm32-wasip1/release/exnative-application.wasm "$out"
       '';
       wasiCompilerProbe = pkgs.runCommand "exnative-wasi-compiler-check" {
         nativeBuildInputs = [ compiler crossRust elixir beam.erlang pkgs.wasmtime ];
@@ -7071,8 +7105,8 @@
         LANG = "C.UTF-8";
       } ''
         bash ${./tests/m1/wasi-compiler.sh} ${wasiCompilerBundle}/bin/exn.wasm \
-          ${wasiCompilerBundle}/share/exnative/frontend ${./tests/m1/sdk-macro.ex} \
-          ${wasiCompilerBundle}/share/exnative/notices ${applicationNotices} ${compilerNotices}
+          ${./frontend} ${./tests/m1/sdk-macro.ex} \
+          ${wasiCompilerBundle}/share/exnative/notices ${applicationNotices} ${compilerNotices} ${wasiSourceApplication}
         touch "$out"
       '';
       macosArm64Target = "aarch64-apple-darwin";

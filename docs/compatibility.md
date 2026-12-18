@@ -136,9 +136,9 @@ and outputs. [Rust target contract](https://doc.rust-lang.org/rustc/platform-sup
 The public build target covers native-mode applications with the debug and
 release profiles. It diagnoses actor mode, native C FFI, and the host-only
 allocator profiles. The application target runs the compiled Elixir program.
-The separate `compiler-wasi` command analyzes and emits Rust from a frame
-created by the pinned Elixir frontend. The host expands the source and links
-and launches applications. [WASI compiler interface](decisions/0005-portable-tooling.md#wasi-compiler-backend)
+The separate `compiler-wasi` command parses and expands supported source,
+analyzes it and emits Rust directly. The host links and runs the application.
+[WASI compiler interface](decisions/0005-portable-tooling.md#wasi-compiler-backend)
 
 The `r387-2ac91d` WASI backend and relocated Linux AMD64 SDK captured,
 generated, linked, and ran a Unicode macro application in an isolated

@@ -345,7 +345,14 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         Action::Check => {}
         Action::Explain => {
             #[cfg(feature = "independent")]
-            let report = direct::explain(&program, &references).map_err(internal)?;
+            // Explicit legacy frames carry no source-role table. Preserve their
+            // original report format, including field order.
+            let report = if options.frontend_frame.is_some() {
+                serde_json::to_string_pretty(&program.reachability)
+            } else {
+                direct::explain(&program, &references)
+            }
+            .map_err(internal)?;
             #[cfg(not(feature = "independent"))]
             let report = serde_json::to_string_pretty(&program.reachability).map_err(internal)?;
             println!("{report}");

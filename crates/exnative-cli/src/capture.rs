@@ -123,7 +123,7 @@ pub(crate) fn capture(
     }
     #[expect(
         clippy::disallowed_methods,
-        reason = "native only: the WASI compiler requires a frontend frame and returns above"
+        reason = "only legacy host compilation needs a scratch directory"
     )]
     let scratch = tempfile::tempdir().map_err(internal)?;
     let frame = scratch.path().join("frontend.frame");

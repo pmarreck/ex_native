@@ -1031,3 +1031,24 @@ their compilers and the portable fixture. Building each package also
 checks the installed tree for VM directories and BEAM files. The
 portable float overflow comparison gets its reference Elixir executable
 separately from the SDK.
+
+### Portable compiler checks
+
+The relocated Linux AMD64 and emulated ARM64 SDKs each built and ran
+native and actor applications in an isolated filesystem. Both portable
+profiles retained all 29 commands. The eleven compiler invocations in
+the default profile used 165,533,016,187 retired instructions in total,
+down from 336,602,539,898 on the same machine. Ten of those commands
+previously started a VM. The manifest error check exits before compilation.
+
+The WASI source application build compares the guest's reachability
+report and entire emitted Cargo package with the independent host compiler.
+Neither build uses an EXNF frame. The separate comparison with Elixir
+also tests explicit frame input. A legacy frame has no alias metadata,
+so its report retains the legacy fields. The direct source path must
+preserve the filename and position of a syntax error through lowering.
+
+The WASI compiler links two static regex libraries. The validator comes
+from the 10.50 fork. For exported patterns the runtime serializer uses
+10.47. The WASI build prefixes the runtime's defined PCRE2 symbols before
+compiling the export wrapper and rejects any that remain unprefixed.

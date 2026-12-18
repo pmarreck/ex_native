@@ -369,7 +369,7 @@ with only the executable mounted. `--small` aborts on a Rust panic.
 | macOS ARM64 | The `r387-2ac91d` SDK built and ran apps on Apple hardware using system Command Line Tools. The test denied access to the Nix store and network. Signed distribution remains open. |
 | Windows AMD64 | The relocated SDK built and ran native and actor apps on Windows 10 AMD64 without Nix. Separate Wine checks cover toolchain and runtime behavior. |
 | Windows ARM64 | The compiler and cross-built apps run in ARM64 Wine. The pinned Windows ARM64 Rust toolchain also built an emitted application in that guest. The pinned frontend and full hosted SDK remain open. |
-| WebAssembly | The `r387-2ac91d` WASI Preview 1 backend emitted Rust from an Elixir frontend frame in an offline test with the Nix store unavailable. The relocated Linux SDK captured source and linked the output. Wasmtime ran the resulting application. |
+| WebAssembly | The WASI Preview 1 compiler checks and emits Rust directly from source. The host uses Cargo to link the application. The [WASI probe](docs/decisions/0005-portable-tooling.md#wasi-compiler-backend) compares its output with pinned Elixir. |
 
 To build a Linux AMD64 SDK archive, use the development checkout.
 

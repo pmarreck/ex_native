@@ -318,7 +318,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
 impl Helper {
     pub(super) fn compile(self) -> Result<Compilation, String> {
         let (file, text) = self.source();
-        let mut helper = lower(file, text, None)?;
+        let mut helper = lower(file, text, None).map_err(|failure| failure.0.message.clone())?;
         for function in &mut helper.functions {
             function.native_helper = true;
         }

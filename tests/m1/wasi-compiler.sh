@@ -7,6 +7,7 @@ fixture=$3
 notices=$4
 application_notices=$5
 compiler_notices=$6
+source_application=$7
 export ERL_FLAGS='+S 2:2'
 work=$(mktemp -d)
 cd "$work"
@@ -31,6 +32,8 @@ diff -r -- "$compiler_notices" "$notices/compiler"
 grep -qF 'Apache License' "$notices/applications/elixir/LICENSE"
 if grep -aqF /nix/store/ "$module"; then exit 1; fi
 guest --about | grep -F 'PF=wasm32-wasip1 VARIANT=wasi'
+# Keep the explicit frame input as a compatibility check. The source build
+# was completed separately before this derivation acquired Elixir.
 capture macro.ex macro.frame
 guest check macro.ex --native --frontend-frame macro.frame
 guest explain-reachability macro.ex --native --frontend-frame macro.frame > guest.json
@@ -44,6 +47,8 @@ cargo build --manifest-path guest-package/Cargo.toml --frozen --release --target
 elixir -r macro.ex -e 'PortableMain.main()' -- café > expected
 wasmtime run -C cache=n guest-package/target/wasm32-wasip1/release/exnative-application.wasm café > actual
 diff -u expected actual
+wasmtime run -C cache=n "$source_application" café > direct
+diff -u expected direct
 
 expect_failure() {
     local expected=$1 status=0
@@ -60,11 +65,13 @@ expect_failure() {
 cat > broken.ex <<'ELIXIR'
 defmodule Incomplete do
 ELIXIR
+expect_failure 1 check broken.ex --native --diagnostics json
+grep -F '"file":"broken.ex"' stderr
 capture broken.ex broken.frame
 expect_failure 1 check broken.ex --native --frontend-frame broken.frame --diagnostics json
 grep -F '"file":"broken.ex"' stderr
-expect_failure 2 check macro.ex --native
-grep -F 'requires --frontend-frame FILE' stderr
+expect_failure 2 check macro.ex --native --frontend-frame
+grep -F -- '--frontend-frame' stderr
 expect_failure 2 build macro.ex --native
 grep -F 'use emit-rust in the WASI compiler' stderr
 printf '%s\n' 'WASI compiler checked and emitted the same Rust as the native compiler'

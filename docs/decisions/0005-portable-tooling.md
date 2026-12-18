@@ -1,7 +1,7 @@
 # Portable compiler and application delivery
 
 The delivered `exn` compiler supports the CLI, including `build` and `run`,
-on a host without Nix. The Elixir frontend, Rust compiler, linker, and needed
+on a host without Nix. The frontend, Rust compiler, linker and required
 application dependencies must be available through a portable toolchain.
 Generated artifacts must work without references to the Nix store. Nix remains
 the canonical build and verification tool for the repository.
@@ -22,14 +22,15 @@ root with glibc 2.36.
 
 The portable compiler build has no Nix store references. It finds its SDK at
 `../lib/exnative/toolchain.json` relative to the compiler executable. The
-version 1 manifest locates the frontend, Elixir, Erlang, Cargo, Rust, vendored
-crates, and target libraries relative to the manifest. The compiler gives
+version 1 manifest locates Cargo, Rust, vendored crates and target
+libraries. Linux SDKs use the built-in Rust frontend. Legacy manifests
+also include paths for the Elixir frontend and Erlang VM. The compiler gives
 Cargo the supplied vendor directory and uses `--frozen` for offline builds.
 An optional dynamic target lets an SDK select its own compiler flags and
 libraries for applications using shared libraries.
 
 The linux-amd64 SDK contains regular files and relative symlinks. Its bundled
-Elixir and Rust launchers use `/bin/sh` and their own musl loaders. The package
+Rust launchers use `/bin/sh` and their own musl loaders. The package
 has an empty Nix reference list. The host check places it at a path with spaces
 in a fresh namespace without `/nix`, a system C compiler, or an ambient linker.
 It exercises macro expansion, UTF-8 arguments, actor workers, static C FFI
@@ -79,29 +80,28 @@ Virtualization framework. The guest had no Nix store or system compiler.
 
 ## WASI compiler backend
 
-The `compiler-wasi` package contains a WASI Preview 1 command
-at `bin/exn.wasm` and the frontend scripts at `share/exnative/frontend`.
-The host invokes pinned Elixir 1.20.5 and OTP 28.5.0.8 to expand source
-and create an EXNF frame. Mount the compilation directory into the WASI
-runtime and pass the same source path used to create the frame.
+The `compiler-wasi` package contains a WASI Preview 1 command at
+`bin/exn.wasm`. Mount a compilation directory containing the source.
+The command parses the file, expands macros and emits Rust without
+invoking a host VM.
 
 ```bash
-# Run from a compilation directory containing hello.ex.
 sdk=/path/to/exnative-wasi-compiler
-frontend="$sdk/share/exnative/frontend"
-elixir -r "$frontend/capture.exs" -r "$frontend/bindings.exs" \
-  -r "$frontend/closures.exs" -r "$frontend/enumerable_delegates.exs" \
-  -r "$frontend/exchange.exs" "$frontend/main.exs" hello.ex hello.frame
 wasmtime run --dir=. "$sdk/bin/exn.wasm" emit-rust hello.ex --native \
-  --frontend-frame hello.frame --out-dir generated
+  --out-dir generated
 ```
 
-This host interface supports checking, reachability reports, and emitting
-native-mode Rust. It takes a frame created by the matching frontend.
-The host still provides Elixir, Cargo, and the tools to link and run
-applications. `nix build .#wasi-compiler-probe` compares the emitted Cargo
-project with the native compiler and runs an application linked from
-the WASI compiler's output.
+The same interface supports `check` and `explain-reachability`. The host
+supplies Cargo, the linker and the runtime for the emitted program.
+An explicit `--frontend-frame FILE` still accepts a matching legacy
+EXNF frame. Frames lack the source roles that the Rust compiler records
+when it reads source directly.
+
+`nix build .#wasi-compiler-probe` checks macro expansion and regex
+validation in the guest, compares its reachability report and generated
+files with the native compiler, and builds the resulting WASI application.
+The comparison step runs that application and pinned Elixir separately.
+It also exercises the legacy frame interface and invalid input diagnostics.
 
 The `r387-2ac91d` WASI compiler bundle also passed an offline workflow with
 the relocated Linux AMD64 SDK. Its pinned Elixir and OTP captured a Unicode

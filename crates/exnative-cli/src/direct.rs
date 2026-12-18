@@ -32,8 +32,9 @@ use exnative_expander::{
     Diagnostic as ExpansionError, Expansion, Stop, definitions::expand_file_from,
 };
 use exnative_syntax::aliases::{references, table::Table};
-use exnative_syntax::parse::{Options, ParseError, string_to_quoted_with_warnings};
+mod source;
 use exnative_syntax::term::{Integer, Term};
+use source::{parse, parse_source};
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
@@ -135,50 +136,13 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, Failure> 
     Ok(result)
 }
 
-fn parse(file: &str, text: &str) -> Result<(Term, Vec<Diagnostic>), String> {
-    parse_source(file, text).map_err(|failure| failure.0.message.clone())
-}
-
-fn parse_source(file: &str, text: &str) -> Result<(Term, Vec<Diagnostic>), Failure> {
-    let options = Options {
-        columns: true,
-        token_metadata: true,
-    };
-    let (parsed, warnings) = string_to_quoted_with_warnings(text, file, options);
-    let forms = parsed.map_err(|error| match error {
-        ParseError::Unsupported(reason) => Failure(Diagnostic::error(
-            "EXN-UNSUPPORTED",
-            format!("{file}: unsupported syntax: {reason}"),
-        )),
-        ParseError::Syntax(reason) => {
-            let mut diagnostic =
-                Diagnostic::error("EXN-SOURCE", format!("{file}: syntax error: {reason}"));
-            if let Some((line, column)) = reason.position() {
-                diagnostic = diagnostic.at(&Span {
-                    file: file.to_owned(),
-                    line: line as u32,
-                    column: column.unwrap_or(1) as u32,
-                    end_line: None,
-                    end_column: None,
-                });
-            }
-            Failure(diagnostic)
-        }
-    })?;
-    let diagnostics: Vec<_> = warnings
-        .into_iter()
-        .map(|w| warning(file, w.line as u32, w.column.map(|c| c as u32), w.message))
-        .collect();
-    Ok((forms, diagnostics))
-}
-
 fn lower(
     file: &str,
     text: &str,
     library: Option<(exnative_expander::library::Library, exports::Exports)>,
-) -> Result<Compilation, String> {
+) -> Result<Compilation, Failure> {
     let helper = library.is_none();
-    let (mut forms, diagnostics) = parse(file, text)?;
+    let (mut forms, diagnostics) = parse_source(file, text)?;
     if !helper {
         crate::explicit_else::check_source(file, &forms)?;
     }
@@ -554,15 +518,3 @@ fn nested_case_subjects_are_lowered_once_per_pass() {
 
 #[cfg(test)]
 mod atom_tests;
-
-#[test]
-fn project_syntax_error_identifies_the_opening_token() {
-    let failure = parse_source("lib/entry.ex", "defmodule Broken do\n  def main(\n").unwrap_err();
-    assert_eq!(failure.0.code, "EXN-SOURCE");
-    assert!(failure.0.message.contains("missing terminator"));
-    let span = failure.0.span.as_ref().unwrap();
-    assert_eq!(
-        (span.file.as_str(), span.line, span.column),
-        ("lib/entry.ex", 2, 11)
-    );
-}

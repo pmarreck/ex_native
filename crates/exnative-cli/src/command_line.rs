@@ -57,14 +57,14 @@ it came from, and where the files live.";
 pub(crate) const WASI_HELP: &str = "ExNative compiler for a WASI Preview 1 host.
 
 Usage:
-  exn check SOURCE --native --frontend-frame FILE
-  exn emit-rust SOURCE --native --frontend-frame FILE --out-dir DIRECTORY
-  exn explain-reachability SOURCE --native --frontend-frame FILE
+  exn check SOURCE --native
+  exn emit-rust SOURCE --native --out-dir DIRECTORY
+  exn explain-reachability SOURCE --native
   exn version [--verbose]
 
-Generate the EXNF frame with the pinned Elixir frontend and give the WASI
-module access to the source, frame, and output directory. The host links and
-runs applications. Use --entry to choose an entry point explicitly,
+Give the WASI module access to the source and output directory. The compiler
+expands source directly in Rust. The host links and runs applications.
+Use --entry to choose an entry point explicitly,
 --diagnostics json for JSON diagnostics and --warnings-as-errors to fail
 on a compile-time warning.";
 
@@ -294,7 +294,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
     let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
     let (target, saved) = resolve_target(target, save, &source)?;
     if cfg!(target_os = "wasi") {
-        if frontend_frame.is_none() {
+        if !cfg!(feature = "independent") && frontend_frame.is_none() {
             return Err(invocation(
                 "the WASI compiler requires --frontend-frame FILE",
             ));
