@@ -2,7 +2,9 @@
 //! The generated loader still evaluates the original expression exactly
 //! once. A dynamic alternative cannot be justified by a literal sibling.
 use super::{BootValue, BootWrite, Term, atom, get, list, literal, triple, tuple};
+use exnative_syntax::aliases::table::Table;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 // Case patterns introduce fresh bindings. Pinned names and guard reads
 // still refer to the surrounding scope unless rebound in the pattern.
@@ -38,8 +40,39 @@ pub(super) fn shadow(locals: &mut Locals, pattern: &Term) {
 
 #[derive(Clone, Default)]
 pub(super) struct Locals {
+    aliases: Rc<BTreeMap<(usize, usize), String>>,
     bindings: BTreeMap<String, Vec<BootWrite>>,
     build_settings: bool,
+}
+impl Locals {
+    // Configuration expressions retain their original alias syntax for
+    // expansion. Use the same source table as the reachability report to
+    // identify each value, including names shadowed inside a branch.
+    pub(super) fn from_source(table: &Table) -> Self {
+        let mut aliases = BTreeMap::new();
+        for (module, facts) in &table.modules {
+            for fact in facts {
+                if !fact.assumed && !fact.typespec && !fact.template {
+                    aliases.insert((fact.line, fact.column), module.clone());
+                }
+            }
+        }
+        Self {
+            aliases: Rc::new(aliases),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn literal(&self, term: &Term) -> Option<String> {
+        if let Some((op, meta, _)) = triple(term)
+            && atom(op) == Some("__aliases__")
+            && let Some(site) = crate::direct::receivers::position(meta)
+            && let Some(module) = self.aliases.get(&site)
+        {
+            return Some(module.clone());
+        }
+        literal(term)
+    }
 }
 
 pub(super) fn variable(term: &Term) -> Option<&str> {
@@ -208,7 +241,7 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         && atom(dot) == Some(".")
         && let Some([module, function]) = list(receiver)
         && atom(function) == Some("put")
-        && literal(module).as_deref() == Some("Elixir.Keyword")
+        && locals.literal(module).as_deref() == Some("Elixir.Keyword")
         && let Some([options, key, value]) = list(args)
         && let Some(keys) = keys(locals, key)
     {
@@ -278,7 +311,7 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         }
         return;
     }
-    let value = if let Some(name) = literal(term) {
+    let value = if let Some(name) = locals.literal(term) {
         let site = triple(term).and_then(|(_, meta, _)| crate::direct::receivers::position(meta));
         BootValue::Choices(vec![(name, site)])
     } else {
@@ -384,13 +417,21 @@ pub(in crate::direct::project) struct SettingSites {
 }
 
 impl SettingSites {
+    pub(in crate::direct::project) fn new(table: &Table) -> Self {
+        let mut locals = Locals::from_source(table);
+        locals.build_settings = true;
+        Self {
+            locals,
+            parents: Vec::new(),
+        }
+    }
+
     pub(in crate::direct::project) fn observe(
         &mut self,
         step: exnative_expander::settings::ConfigStep<'_>,
         writes: &mut Vec<BootWrite>,
     ) {
         use exnative_expander::settings::ConfigStep;
-        self.locals.build_settings = true;
         match step {
             ConfigStep::Bind(pattern, value) => assign(&mut self.locals, pattern, value),
             ConfigStep::Pattern(head, source) => {

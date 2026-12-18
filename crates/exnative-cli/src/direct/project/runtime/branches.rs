@@ -48,6 +48,20 @@ impl Clause<'_> {
 }
 
 impl Script {
+    // A selector known at build time still introduces a lexical scope.
+    // Reuse the single-clause case lowering to return only the writes
+    // from the selected body. Its local bindings stay inside the clause.
+    pub(super) fn selected_branch(&mut self, meta: &Term, body: &Term) -> Result<(), String> {
+        let wildcard = Term::call(Term::atom("_"), meta.clone(), Term::atom("nil"));
+        let arm = Term::call(
+            Term::atom("->"),
+            meta.clone(),
+            Term::list(vec![Term::list(vec![wildcard]), body.clone()]),
+        );
+        let options = Term::keywords(vec![("do", Term::list(vec![arm]))]);
+        self.conditional("case", meta, &[Term::atom("ok")], &options)
+    }
+
     /// All branches return the same tuple of staged writes. An empty
     /// list leaves a setting untouched, including its build-time default.
     pub(super) fn conditional(

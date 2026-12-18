@@ -41,10 +41,11 @@ fn load(
         let mut refs = References::default();
         refs.source.files.push(file.into());
         refs.source.add(0, config_references(&forms));
+        let sites = runtime::SettingSites::new(&refs.source);
         let reference = out.references.len();
         out.references.push(refs);
         Ok(Input {
-            sites: Default::default(),
+            sites,
             file: ConfigFile::new(forms, file, &profile.environment, &profile.target, library),
             path,
             reference,

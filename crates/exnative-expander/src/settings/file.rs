@@ -122,6 +122,11 @@ impl ConfigFile {
                     .push(std::mem::replace(&mut self.current, child));
                 continue;
             }
+            if name == "alias" {
+                (_, self.current.state, self.current.env) =
+                    expand(&form, self.current.state, self.current.env)?;
+                continue;
+            }
             if name == "import"
                 && let [module, options @ ..] = args
                 && (options.is_empty()

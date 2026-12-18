@@ -156,3 +156,55 @@ other
 MyApp.Other
 OUT
 run_branches branches-block
+
+# A build-selected startup branch exports writes, never its own lexical
+# bindings. A receiver and a label can use the same local or alias name.
+mkdir -p scoped/{config,lib}
+cp optional/mix.exs scoped/
+cp optional/lib/main.ex scoped/lib/
+cat >scoped/config/config.exs <<'EX'
+import Config
+alias MyApp.{Other, Handler}
+active = Handler
+config :my_app, :handler, active
+config :my_app, :label, Other
+EX
+scoped_handler() {
+  MIX_ENV=test exn explain-reachability scoped --native |
+    jq -e --arg file "$1" --argjson line "$2" '
+      .source_aliases | map(select(.config_receiver)) |
+      length == 1 and (.[0].file | endswith($file)) and .[0].line == $line and
+      .[0].atom == "Elixir.MyApp.Handler" and .[0].config_path == ["my_app","handler"]'
+}
+scoped_handler /config/config.exs 3
+cat >scoped/config/runtime.exs <<'EX'
+import Config
+handler = MyApp.Handler
+if config_env() == :test do
+  handler = MyApp.Other
+  config :my_app, :label, handler
+else
+  config :my_app, :label, :ordinary
+end
+config :my_app, :handler, handler
+EX
+scoped_handler /config/runtime.exs 2
+cat >scoped/config/runtime.exs <<'EX'
+import Config
+alias MyApp.Handler, as: Active
+if config_env() == :test do
+  alias MyApp.Other, as: Active
+  config :my_app, :label, Active
+else
+  config :my_app, :label, MyApp.Missing
+end
+config :my_app, :handler, Active
+EX
+scoped_handler /config/runtime.exs 9
+for target in native actor; do
+  name="scoped-$target"
+  MIX_ENV=test exn emit-rust scoped "--$target" --out-dir "$name"
+  cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+  env -i PATH=/unavailable "$name/target/debug/exnative-application" >actual
+  printf 'handler\nMyApp.Other\n' | diff -u - actual
+done

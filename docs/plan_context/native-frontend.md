@@ -1273,6 +1273,15 @@ Elixir 1.20.5 with the two files read and merged by `Config.Reader`.
 
 ### Branches in runtime configuration
 
+A startup branch selected by `config_env()` or `config_target()` still
+has its own lexical scope. The generated loader returns its settings
+through one case clause, so local rebindings and alias directives cannot
+change later statements. Build and startup configuration both use the
+source alias table for the module named at each position. The regression
+covers grouped aliases and an alias rebound inside a selected branch.
+Both native and actor executables matched pinned `Config.Reader` and
+reported the outer handler as the receiver and the inner value as data.
+
 A `case` or `cond` can choose an application, a key or a module. It can
 also contain a sequence of configuration statements. At startup the
 loader evaluates the subject once, runs the selected body in source

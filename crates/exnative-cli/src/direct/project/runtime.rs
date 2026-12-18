@@ -138,14 +138,15 @@ impl Script {
                 }
             }
             ("import", [name, opts])
-                if literal(name).as_deref() == Some("Elixir.Config")
+                if self.locals.literal(name).as_deref() == Some("Elixir.Config")
                     && matches!(list(opts), Some([pair]) if matches!(tuple(pair), [key, flag] if atom(key) == Some("warn") && matches!(atom(flag),Some("true" | "false")))) =>
             {
                 self.imported = true
             }
-            ("import", [name]) if literal(name).as_deref() == Some("Elixir.Config") => {
+            ("import", [name]) if self.locals.literal(name).as_deref() == Some("Elixir.Config") => {
                 self.imported = true
             }
+            ("alias", _) => self.steps.push(term.clone()),
             ("=", [variable, value]) => {
                 choices::assign(&mut self.locals, variable, value);
                 self.steps.push(term.clone());
@@ -158,7 +159,7 @@ impl Script {
                         "else"
                     };
                     if let Some(body) = get(branches, branch) {
-                        self.statement(body)?
+                        self.selected_branch(meta, body)?
                     }
                 } else {
                     let mut condition = condition.clone();
@@ -281,16 +282,17 @@ pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> R
     let (forms, warnings) = super::super::parse_source(file, &text)?;
     crate::explicit_else::check_source(file, &forms)?;
     out.warnings.extend(warnings);
-    let mut script = Script::default();
+    let mut refs = References::default();
+    refs.source.files.push(file.into());
+    refs.source.add(0, config_references(&forms));
+    let mut script = Script {
+        locals: choices::Locals::from_source(&refs.source),
+        ..Default::default()
+    };
     script
         .statement(&forms)
         .map_err(|e| Failure(Diagnostic::error("EXN-UNSUPPORTED", format!("{file}: {e}"))))?;
-    let mut refs = References {
-        boot: std::mem::take(&mut script.boot),
-        ..Default::default()
-    };
-    refs.source.files.push(file.into());
-    refs.source.add(0, config_references(&forms));
+    refs.boot = std::mem::take(&mut script.boot);
     out.references.push(refs);
     let (mut module, _) = parse(file, SKELETON)?;
     out.project.runtime_settings = Some(script.values.keys().cloned().collect());
