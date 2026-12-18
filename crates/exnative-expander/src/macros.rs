@@ -21,9 +21,10 @@
 
 use std::rc::Rc;
 
-use exnative_eval::{Program, Stop as Stopped, Value};
-use exnative_syntax::diff::elixir_like;
+mod failures;
+use exnative_eval::{Program, Value};
 use exnative_syntax::term::{Integer, Term};
+use failures::why;
 
 use crate::expand::{Out, expand};
 use crate::kernel_source::{self, KERNEL};
@@ -306,60 +307,7 @@ pub(crate) fn run_quoted(
     let host = crate::macro_expand::host(e, &caller);
     let result = match program.run_macro(receiver, name, values, caller, Some(host)) {
         Ok(result) => result,
-        Err(Stopped::Raised {
-            class: exnative_eval::Class::Error,
-            reason: Value::Map(fields),
-            ..
-        }) if exnative_eval::value::get(&fields, &Value::atom("__exception__"))
-            .is_some_and(|tag| matches!(tag, Value::Atom(name) if name == "true"))
-            && matches!(exnative_eval::value::get(&fields, &Value::atom("__struct__")),
-                Some(Value::Atom(name)) if name == "Elixir.RuntimeError") =>
-        {
-            let Some(Value::Binary(bytes)) =
-                exnative_eval::value::get(&fields, &Value::atom("message"))
-            else {
-                return crate::raise("Elixir.RuntimeError");
-            };
-            let module = "Elixir.RuntimeError".to_owned();
-            let mut detail = crate::Diagnostic::at(call_meta, module.clone());
-            detail.message = Some(format!(
-                "** (RuntimeError) {}",
-                String::from_utf8_lossy(bytes)
-            ));
-            return Err(crate::Stop::Raised(crate::Exception {
-                module,
-                detail: Some(Box::new(detail)),
-            }));
-        }
-        Err(Stopped::Raised {
-            class: exnative_eval::Class::Error,
-            reason: Value::Atom(reason),
-            ..
-        }) if receiver == KERNEL
-            && matches!(
-                (name, reason.as_str()),
-                ("sigil_r" | "sigil_R", "Elixir.Regex.CompileError")
-                    | (
-                        "get_in"
-                            | "pop_in"
-                            | "..//"
-                            | "sigil_D"
-                            | "sigil_T"
-                            | "sigil_N"
-                            | "sigil_U",
-                        "Elixir.ArgumentError"
-                    )
-            ) =>
-        {
-            return crate::raise(&reason);
-        }
-        Err(stop) => {
-            return unsupported(format!(
-                "cannot evaluate {receiver}.{name}/{arity}: {}",
-                why(stop),
-                arity = args.len()
-            ));
-        }
+        Err(stop) => return failures::failure(stop, receiver, name, args.len(), call_meta),
     };
     if receiver == KERNEL && name == "sigil_R" && args.len() == 2 {
         e.warnings
@@ -452,16 +400,6 @@ fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Value {
         ));
     }
     Value::map(fields)
-}
-
-fn why(stop: Stopped) -> String {
-    match stop {
-        Stopped::Unsupported(why) => why,
-        Stopped::Raised { reason, .. } => match reason.to_term() {
-            Some(reason) => format!("it raises {}", elixir_like(&reason)),
-            None => "it raises".to_owned(),
-        },
-    }
 }
 
 /// `stop_generated/1` for an argument.

@@ -260,3 +260,16 @@ an index that crosses the signed machine integer boundary, a range with
 a step larger than 64 bits and a nested list that must remain nested
 after a single flattening pass. The separate application comparison
 calls all 41 generated names from a native executable.
+
+### Default argument forwarding, 2026-12-17
+
+The evaluator runs compiler-generated default wrappers for functions
+and macros. It evaluates arguments once and forwards the resulting
+values to the higher arity, retaining the macro caller's environment.
+The generated call must have default metadata and lead to the same
+name and definition kind. General `super` remains unsupported.
+
+`tests/evaluator/cases/defaults.ex` covers computed and nontrailing
+defaults, private macros and guards, explicit clauses before generated
+ones and defaults introduced in a later clause. All 64 modules in the
+14 evaluator cases agree with pinned Elixir.

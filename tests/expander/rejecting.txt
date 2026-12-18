@@ -15,6 +15,7 @@ expander/rejects/block_expr_in_capture/block.ex
 expander/rejects/capture_arg_outside_of_capture/body.ex
 expander/rejects/capture_arg_without_predecessor/second-only.ex
 expander/rejects/changed_kind/def-then-defp.ex
+expander/rejects/changed_kind/default-clause.ex
 expander/rejects/circular_module/own-module.ex
 expander/rejects/clauses_with_different_arities/fn.ex
 expander/rejects/defaults_in_args/fn.ex
@@ -101,8 +102,11 @@ expander/rejects/raises/calendar-offset.ex
 expander/rejects/raises/calendar-time.ex
 expander/rejects/raises/for-option-not-a-pair.ex
 expander/rejects/raises/get-in-empty.ex
+expander/rejects/raises/guard-default-pattern.ex
 expander/rejects/raises/guard-multiple.ex
 expander/rejects/raises/guard-pattern.ex
+expander/rejects/raises/guard-repeated.ex
+expander/rejects/raises/if-keys.ex
 expander/rejects/raises/macro-runtime.ex
 expander/rejects/raises/module-named-nil.ex
 expander/rejects/raises/pop-in-empty.ex
@@ -117,6 +121,7 @@ expander/rejects/raises/regex-uppercase.ex
 expander/rejects/raises/struct-missing-enforced-key-of-file.ex
 expander/rejects/raises/struct-missing-enforced-key.ex
 expander/rejects/raises/struct-unknown-key.ex
+expander/rejects/raises/unless-keys.ex
 expander/rejects/recursive/case-head.ex
 expander/rejects/recursive/cycle.ex
 expander/rejects/recursive/depends.ex

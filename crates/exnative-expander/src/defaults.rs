@@ -65,13 +65,6 @@ pub(crate) fn store(
     let required = arity - defaults.len();
     let location = keep_location(def_meta);
     for given in required..arity {
-        if definitions
-            .stored
-            .borrow()
-            .contains_key(&(name.to_owned(), given))
-        {
-            return unsupported("defaults that conflict with another definition");
-        }
         let mut fun_env = e.clone();
         fun_env.function = Some((name.to_owned(), given));
         let mut s = ExState {
@@ -117,14 +110,22 @@ pub(crate) fn store(
             Term::list(vec![]),
             body,
         ]);
-        definitions.stored.borrow_mut().insert(
-            (name.to_owned(), given),
-            Definition::generated(
-                kind,
-                meta::prepend(&location, "context", Term::atom("elixir_def")),
-                vec![clause],
-            ),
-        );
+        // A lower arity can have explicit clauses before the default
+        // wrapper. Try them in source order before supplying defaults.
+        let mut table = definitions.stored.borrow_mut();
+        if let Some(earlier) = table.get_mut(&(name.to_owned(), given)) {
+            earlier.check_kind(def_meta, e, kind, name, given)?;
+            earlier.clauses.push(clause);
+        } else {
+            table.insert(
+                (name.to_owned(), given),
+                Definition::generated(
+                    kind,
+                    meta::prepend(&location, "context", Term::atom("elixir_def")),
+                    vec![clause],
+                ),
+            );
+        }
     }
     Ok(())
 }

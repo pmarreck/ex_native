@@ -1311,8 +1311,8 @@ about unused parameters.
 The comparison includes `tests/m3/guards.ex`, the public and private
 macros in `tests/expander/cases/guard-macros.ex`, a call with a side
 effect, and four invalid definitions. All 664 module payloads and 155
-rejections match. Default argument values and repeated parameter names
-in guard definitions are still unsupported.
+rejections match. The later guard tests below cover default values
+and repeated parameter names.
 
 ### Pattern matching programs, 2026-12-16
 
@@ -1435,3 +1435,28 @@ argument and equality test retain distinct source roles. The other uses
 an aliased prefix and two grouped targets. Both native and actor outputs
 matched the reference for both programs. The comparison now covers 930
 modules across 561 standalone programs, the library and 21 project inputs.
+
+### Guard defaults and overlapping clauses, 2026-12-17
+
+The expander validates the variables in a guard head and keeps the
+original defaults for definition storage. Repeated parameters must
+match the same quoted argument. Two copies of a side effect passed to
+a repeated parameter run twice outside a guard. A single argument used
+in two tests runs once. The native and actor targets for
+`tests/m0/independent-guards.ex` check both counts against pinned Elixir.
+
+A lower-arity clause can precede a generated wrapper of the same kind.
+A later clause can introduce defaults while retaining the first clause's
+location and emitting the mixed-defaults warning. The negative tests cover
+changing kind, conflicts between defaults, invalid guard heads and a
+repeated parameter that fails to match at a macro invocation. Invalid
+option keys to `if` and `unless` raise `ArgumentError` at the call.
+ExNative's separate requirement for an explicit `else` still applies.
+
+The pinned comparison matches 938 expanded modules and 166 rejected
+programs. The direct tests also check the option errors' full primary
+message and position. For a failure inside a helper or a forwarding
+clause, the evaluator can name the underlying definition where Elixir
+reports an interpreted function. The rendered argument list and stack
+trace can differ. An unconditional earlier clause can also trigger a
+later checker warning for an unreachable wrapper that Rust still lacks.

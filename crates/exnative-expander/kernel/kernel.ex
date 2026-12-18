@@ -40,12 +40,16 @@ defmacro if(condition, [do: do_clause, else: else_clause]) do
   truthiness(:if, condition, else_clause, do_clause)
 end
 
+defmacro if(_, _), do: :erlang.error(ArgumentError)
+
 # `unless(condition, do: a, else: b)`: `a` when the condition is falsy, else `b`.
 defmacro unless(condition, [do: do_clause]), do: truthiness(:unless, condition, do_clause, nil)
 
 defmacro unless(condition, [do: do_clause, else: else_clause]) do
   truthiness(:unless, condition, do_clause, else_clause)
 end
+
+defmacro unless(_, _), do: :erlang.error(ArgumentError)
 
 # The comparisons, which `!` negates as booleans.
 defp comparison?(op), do: :lists.member(op, [:==, :!=, :===, :!==, :<, :>, :<=, :>=])

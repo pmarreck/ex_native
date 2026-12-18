@@ -18,6 +18,9 @@ comprehensions.ex Elixir.EvalCase.ForRaises
 control.ex Elixir.EvalCase.Case
 control.ex Elixir.EvalCase.Patterns
 control.ex Elixir.EvalCase.Recursion
+defaults.ex Elixir.EvalCase.Defaults
+defaults.ex Elixir.EvalCase.LaterDefaults
+defaults.ex Elixir.EvalCase.MacroDefaults
 errors.ex Elixir.EvalCase.BadArg
 errors.ex Elixir.EvalCase.BadArith
 errors.ex Elixir.EvalCase.BadFun

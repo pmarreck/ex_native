@@ -8,9 +8,10 @@ use std::rc::Rc;
 
 use exnative_syntax::term::{Integer, Term};
 
+use crate::ast::{atom, keyword, list, triple};
 use crate::eval::Frame;
 use crate::value::{Bindings, Value};
-use crate::{Evaluated, Origin, Stop, error, unsupported};
+use crate::{Evaluated, Origin, Stop, unsupported};
 
 /// How deep calls of interpreted functions may nest: the interpreter
 /// recurses as the code does, on the compiler's own stack.
@@ -33,6 +34,17 @@ pub struct Definition {
     pub public: bool,
     pub callable: bool,
     pub clauses: Vec<Clause>,
+}
+
+impl Definition {
+    fn kind(&self) -> &'static str {
+        match (self.callable, self.public) {
+            (true, true) => "def",
+            (true, false) => "defp",
+            (false, true) => "defmacro",
+            (false, false) => "defmacrop",
+        }
+    }
 }
 
 type Module = BTreeMap<(String, usize), Definition>;
@@ -152,10 +164,8 @@ impl Program {
             function: function.to_owned(),
             arity: args.len(),
         };
-        let clauses = match definitions.get(&(function.to_owned(), args.len())) {
-            Some(definition) if definition.callable && (local || definition.public) => {
-                &definition.clauses
-            }
+        let definition = match definitions.get(&(function.to_owned(), args.len())) {
+            Some(definition) if definition.callable && (local || definition.public) => definition,
             _ => return raise(Value::atom("undef"), origin()),
         };
         let depth = self.depth.get();
@@ -163,7 +173,7 @@ impl Program {
             return unsupported(format!("calls nested more than {MAX_DEPTH} deep"));
         }
         self.depth.set(depth + 1);
-        let result = self.run_clauses(module, clauses, &args);
+        let result = self.run_clauses(module, function, definition, &args);
         self.depth.set(depth);
         match result {
             Err(Stop::Raised {
@@ -205,7 +215,7 @@ impl Program {
         }
         self.depth.set(depth + 1);
         let outer = self.caller.replace(Some(Caller { env: caller, host }));
-        let result = self.run_clauses(module, &definition.clauses, &args);
+        let result = self.run_clauses(module, name, definition, &args);
         self.caller.replace(outer);
         self.depth.set(depth);
         result
@@ -226,8 +236,14 @@ impl Program {
             .is_some_and(|definitions| definitions.contains_key(&(name.to_owned(), arity)))
     }
 
-    fn run_clauses(&self, module: &str, clauses: &[Clause], args: &[Value]) -> Evaluated<Value> {
-        for clause in clauses {
+    fn run_clauses(
+        &self,
+        module: &str,
+        name: &str,
+        definition: &Definition,
+        args: &[Value],
+    ) -> Evaluated<Value> {
+        for clause in &definition.clauses {
             let mut frame = Frame::new(self, module, Bindings::new());
             if !frame.match_all(&clause.args, args)? {
                 continue;
@@ -235,9 +251,47 @@ impl Program {
             if !clause.guards.is_empty() && !frame.any_guard(&clause.guards)? {
                 continue;
             }
+            // Default-argument wrappers forward to the full definition. A
+            // macro still receives syntax and retains its original caller.
+            // Other super calls require overridable definitions.
+            if let Some((head, meta, terms)) = triple(&clause.body)
+                && atom(head) == Some("super")
+                && keyword(meta, "default").and_then(atom) == Some("true")
+                && let Some(Term::Tuple(target)) = keyword(meta, "super")
+                && let [kind, function] = target.as_slice()
+                && atom(function) == Some(name)
+                && atom(kind) == Some(definition.kind())
+                && let Some(terms) = list(terms)
+                && terms.len() > args.len()
+            {
+                let supplied = terms
+                    .iter()
+                    .map(|term| frame.expr(term))
+                    .collect::<Evaluated<Vec<_>>>()?;
+                if definition.callable {
+                    return self.call(module, name, supplied, true);
+                }
+                let (caller, host) = {
+                    let current = self.caller.borrow();
+                    let Some(caller) = current.as_ref() else {
+                        return unsupported("a macro default outside a macro call");
+                    };
+                    (caller.env.clone(), caller.host.clone())
+                };
+                return self.run_macro(module, name, supplied, caller, host);
+            }
             return frame.expr(&clause.body);
         }
-        error(Value::atom("function_clause"))
+        // Keep the actual failing definition, even when reached through
+        // a generated default clause or a helper called from a macro.
+        raise(
+            Value::atom("function_clause"),
+            Origin::Function {
+                module: module.to_owned(),
+                function: name.to_owned(),
+                arity: args.len(),
+            },
+        )
     }
 }
 

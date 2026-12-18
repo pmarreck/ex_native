@@ -1,8 +1,10 @@
 //! ExNative's guard macros, from the defguard documentation and the
 //! definitions recorded by the pinned compiler. Expand the test once in
 //! guard context. A guard call substitutes its arguments directly. Outside
-//! a guard, bind each used argument to a fresh variable before evaluating the
-//! test, so repeated uses or short circuiting never change its effects.
+//! a guard, bind each used argument position before evaluating the test.
+//! Reusing a parameter in the test evaluates its argument just once.
+//! A repeated name in the head is different: its two positions must match
+//! as syntax, and each position contributes its own evaluation.
 
 use crate::clauses;
 use crate::functions::{self, Definitions};
@@ -113,18 +115,20 @@ pub(super) fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Ex
     }
     let mut names = Vec::new();
     let mut bindings = Vec::new();
-    for param in params {
+    // Validate the variables in the test without the default expressions.
+    // Keep the original head for store_definition so it can build the same
+    // forwarding clauses as an ordinary macro. Repeated parameters share
+    // their binding and must still match in the actual macro clause.
+    let (variables, _) = crate::defaults::split(params);
+    for param in &variables {
         let Some((Term::Atom(name), arg_meta, context)) = triple(param) else {
             return raise("Elixir.ArgumentError");
         };
-        if name == "\\\\" {
-            return unsupported("a guard with default arguments");
-        }
         if list(context).is_some() {
             return raise("Elixir.ArgumentError");
         }
-        if atom(context) != Some("nil") || names.contains(&name) {
-            return unsupported("guard parameters must be distinct variables");
+        if atom(context) != Some("nil") {
+            return unsupported("a guard parameter with a non-nil context");
         }
         names.push(name);
         // These bindings only validate the test. The actual macro

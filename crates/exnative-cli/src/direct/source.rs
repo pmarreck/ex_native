@@ -177,3 +177,42 @@ end"#;
     assert_eq!(output.severity, "info");
     assert_eq!(output.message, "stdout: compile phase");
 }
+
+#[test]
+fn repeated_guard_argument_mismatch_reports_the_invocation() {
+    let source = "defmodule BadGuard do\n  defguard repeated(x, x) when x > 0\n  def run, do: repeated(1, 2)\nend";
+    let failure = super::lower("guard.ex", source, Some(Default::default()))
+        .err()
+        .unwrap();
+    assert_eq!(failure.0.code, "EXN-SOURCE");
+    assert_eq!(
+        failure.0.message,
+        "guard.ex:3:16: ** (FunctionClauseError) no function clause matching in BadGuard.repeated/2"
+    );
+    let span = failure.0.span.as_ref().unwrap();
+    assert_eq!((span.line, span.column), (3, 16));
+}
+
+#[test]
+fn invalid_conditional_keys_report_argument_errors_at_the_call() {
+    for name in ["if", "unless"] {
+        for keys in [
+            "oops: 1, else: 2",
+            "else: 1, do: 2",
+            "do: 1, else: 2, else: 3",
+        ] {
+            let text =
+                format!("defmodule Malformed do\n  def main, do: {name}(false, {keys})\nend");
+            let failure = super::lower("options.ex", &text, Some(Default::default()))
+                .err()
+                .unwrap();
+            assert_eq!(failure.0.code, "EXN-SOURCE");
+            assert_eq!(
+                failure.0.message,
+                format!(
+                    "options.ex:2:17: ** (ArgumentError) invalid or duplicate keys for {name}, only \"do\" and an optional \"else\" are permitted"
+                )
+            );
+        }
+    }
+}

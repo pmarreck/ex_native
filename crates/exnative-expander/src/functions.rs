@@ -36,6 +36,27 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
+    pub(crate) fn check_kind(
+        &self,
+        meta: &Term,
+        e: &Env,
+        kind: &str,
+        name: &str,
+        arity: usize,
+    ) -> Expanded<()> {
+        if self.kind == kind {
+            return Ok(());
+        }
+        let line = get(&self.meta, "line")
+            .and_then(quoted::to_string)
+            .unwrap_or_default();
+        let message = format!(
+            "{kind} {name}/{arity} already defined as {} in {}:{line}",
+            self.kind, e.file
+        );
+        file_error(meta, worded("changed_kind", message))
+    }
+
     /// A definition the expander makes of clauses without defaults: a
     /// default's, or a struct's.
     pub(crate) fn generated(kind: &str, meta: Term, clauses: Vec<Term>) -> Self {
@@ -216,16 +237,7 @@ pub(crate) fn store_definition(
     let mut table = definitions.stored.borrow_mut();
     match table.get_mut(&(name.clone(), arity)) {
         Some(stored) => {
-            if stored.kind != kind {
-                let line = get(&stored.meta, "line")
-                    .and_then(quoted::to_string)
-                    .unwrap_or_default();
-                let message = format!(
-                    "{kind} {name}/{arity} already defined as {} in {}:{line}",
-                    stored.kind, e.file
-                );
-                return file_error(&def_meta, worded("changed_kind", message));
-            }
+            stored.check_kind(&def_meta, e, kind, &name, arity)?;
             check_valid_defaults(
                 &def_meta,
                 e,
@@ -236,12 +248,15 @@ pub(crate) fn store_definition(
                 has_body,
             )?;
             if !defaults.is_empty() {
-                return unsupported("defaults in a later clause of a definition");
+                // The first clause still supplies the definition's location.
+                stored.max_defaults = defaults.len();
+                stored.meta =
+                    meta::prepend(&stored.meta, "defaults", Term::int(defaults.len() as i64));
             }
             let last = definitions.last.as_ref();
             check_valid_clause(&def_meta, e, kind, (&name, arity), stored, last, &clauses);
             stored.clauses.extend(clauses);
-            stored.last_defaults = 0;
+            stored.last_defaults = defaults.len();
             stored.last_has_body = has_body;
         }
         None => {
@@ -261,14 +276,14 @@ pub(crate) fn store_definition(
                     last_has_body: has_body,
                 },
             );
-            drop(table);
-            if !defaults.is_empty() {
-                definitions
-                    .defaults
-                    .push((name.clone(), arity, defaults.len()));
-                defaults::store(kind, &name, arity, &def_meta, &defaults, e, definitions)?;
-            }
         }
+    }
+    drop(table);
+    if !defaults.is_empty() {
+        definitions
+            .defaults
+            .push((name.clone(), arity, defaults.len()));
+        defaults::store(kind, &name, arity, &def_meta, &defaults, e, definitions)?;
     }
     definitions.last = Some((name, arity));
     Ok(())

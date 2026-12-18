@@ -107,6 +107,7 @@ expander/cases/warnings-guards.ex Elixir.ExpanderCase.WarningsGuards
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexical
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalHelpers
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalReplaced
+expander/cases/warnings-mixed-defaults.ex Elixir.ExpanderCase.LaterDefaults
 expander/cases/warnings-mixed-defaults.ex Elixir.ExpanderCase.WarningsMixedDefaults
 expander/cases/warnings-module-defined.ex Elixir.ExpanderCase.Redefined
 expander/cases/warnings-module-defined.ex expander_case_redefined
@@ -156,6 +157,8 @@ m0/independent-capture.ex Elixir.Capture.Left
 m0/independent-capture.ex Elixir.Capture.Right
 m0/independent-clauses.ex Elixir.Independent.Clauses
 m0/independent-closures.ex Elixir.Independent.Closures
+m0/independent-guards.ex Elixir.GuardClient
+m0/independent-guards.ex Elixir.GuardProvider
 m0/independent-handlers.ex Elixir.Independent.Handlers
 m0/independent-impl.ex Elixir.Inspect.Nested.Sample
 m0/independent-impl.ex Elixir.List.Chars.Nested.Sample
