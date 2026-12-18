@@ -1,8 +1,8 @@
 # macOS ARM64 SDK qualification
 
-The experimental SDK contains the `exn` compiler, the pinned Elixir and OTP
-frontend, the pinned Rust compiler and Cargo, vendored Rust dependencies, and
-the native PCRE2 and OTP Ryu archives. The package includes component sources
+The SDK contains the Rust-based `exn` compiler, pinned Rust and Cargo,
+vendored Rust dependencies and the native PCRE2 and Ryu archives.
+It needs no Elixir or Erlang installation. The package includes component sources
 and notices where applicable under `share/exnative/notices`. The distribution
 uses the system macOS libraries. Apple Command Line Tools provide the linker
 and platform SDK used to build applications.
@@ -15,8 +15,8 @@ nix build .#sdk-macos-arm64-archive
 ```
 
 Extract `exnative-sdk-macos-arm64.tar.zst` on macOS and invoke `bin/exn` directly.
-Keep `bin`, `lib`, and `share` together. The compiler resolves its frontend
-and Rust tools relative to the executable. Once the Apple developer tools
+Keep `bin`, `lib`, and `share` together. The compiler resolves its Rust tools
+relative to the executable. Once the Apple developer tools
 are selected, use the regular application commands.
 
 ```bash
@@ -31,7 +31,9 @@ capture, and the generated Rust. The link check supplies development-only
 linker inputs on the builder and exercises compiled applications.
 It also checks that a passive UDP send above the kernel's datagram limit
 returns `{:error, :emsgsize}` and that the next valid send reaches the
-receiver. Native loopback probes compare the actor lifecycle and passive
+receiver. The native build and execution finish before a separate check
+runs the pinned Elixir reference with the same datagram size. The
+existing loopback probes compare the actor lifecycle and passive
 TCP and UDP behavior with pinned Elixir at one and four workers.
 
 ```bash

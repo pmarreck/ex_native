@@ -571,9 +571,9 @@
           /usr/bin/codesign --verify --strict "$out/bin/exn"
         '';
       });
-      # Keep the earlier Mix compiler for the compatibility checks and
-      # portable SDKs. Check inputs omit the revision so a new commit
-      # alone does not rebuild every program.
+      # Keep the earlier Mix compiler for explicit comparisons. Check
+      # inputs omit the revision so a new commit alone does not rebuild
+      # every program.
       compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; labeled = false; };
       independentCompilerFor = labeled: compilerFor {
         inherit labeled;
@@ -1323,6 +1323,7 @@
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             portableCompiler arm64Compiler sdkFixture sdkLinuxAmd64 sdkLinuxArm64
             windowsAmd64Compiler windowsAmd64Sdk windowsSdkPrograms
+            macosArm64Compiler macosSdk macosSdkCheck macosSdkLinkPrograms macosArm64App.development
             wasiCompiler wasiCompilerBundle wasiSourceApplication
             cliPreference runtimeCodeEvidence
             applications.hello applications.calls applications.puts
@@ -7154,20 +7155,27 @@
         platform = "macos-arm64";
         variant = "system";
         toolchain = macosRust;
-        rustflags = macosRustFlags;
+        independent = true;
+        rustflags = macosRustFlags ++ [ "-Lnative=${macosValidator.out}/lib" "-Lnative=${macosExporter}/lib" ];
         portable = true;
       };
       macosCRuntime = import ./nix/c-runtime.nix { pkgs = darwin; erlang = macosBeam.erlang; };
+      macosRegex = macosCRuntime.buildRegexPcre2 darwin;
+      macosValidator = validatorFor macosRegex;
+      macosExporter = import ./nix/prefixed-regex-export.nix {
+        pkgs = darwin;
+        runtime = macosRegex;
+        wrapper = ./crates/exnative-expander/regex-export.c;
+      };
       macosSdk = import ./nix/sdk-macos-arm64.nix {
         pkgs = darwin;
         inherit compilerNotices;
         compiler = macosArm64Compiler;
-        frontend = ./frontend;
-        beam = macosPortableOtp;
+        validator = macosValidator;
         rust = macosPortableRust;
         vendor = sdkVendor;
         coreMath = coreMathSourceWith darwin;
-        pcre2 = (macosCRuntime.buildRegexPcre2 darwin).out;
+        pcre2 = macosRegex.out;
         ryu = macosCRuntime.buildFloatShort darwin;
         notices = applicationNotices;
         rustflags = macosRustFlags;
@@ -7175,21 +7183,40 @@
       macosSdkCheck = import ./nix/macos-sdk-check.nix {
         pkgs = darwin;
         sdk = macosSdk;
+        inherit compilerNotices;
         cargoChannel = "release: 1.102.0-nightly";
       };
-      macosSdkLinkCheck = import ./nix/macos-sdk-check.nix {
+      macosSdkLinkPrograms = import ./nix/macos-sdk-check.nix {
         pkgs = darwin;
         sdk = macosSdk;
+        inherit compilerNotices;
         cargoChannel = "release: 1.102.0-nightly";
         withDevelopmentLinker = true;
       };
+      # Only the comparison runs the pinned VM. The preceding build
+      # constructs, signs and exercises the native application in isolation.
+      macosSdkLinkCheck = darwin.runCommand "exnative-macos-sdk-link-comparison" {
+        allowSubstitutes = false;
+        allowedReferences = [ ];
+        __darwinAllowLocalNetworking = true;
+      } ''
+        mkdir "$out" home temp
+        cp -R --no-preserve=mode ${macosSdkLinkPrograms}/. "$out/"
+        max_datagram=$(/usr/sbin/sysctl -n net.inet.udp.maxdgram)
+        test "$max_datagram" = "$(cat "$out/udp-kernel-limit.txt")"
+        cp ${./tests/networking/darwin-udp-limit.ex} udp.ex
+        env -i PATH="${macosPortableOtp}/erlang/bin:/usr/bin:/bin" HOME="$PWD/home" \
+          TMPDIR="$PWD/temp" LANG=en_US.UTF-8 ERL_FLAGS='+S 2:2' ERL_CRASH_DUMP_SECONDS=0 \
+          "${macosPortableOtp}/elixir/bin/elixir" -r udp.ex -e 'NativeDarwinUdpLimit.main()' \
+          -- "$((max_datagram + 1))" > "$out/udp.beam.txt"
+        diff -u "$out/udp.beam.txt" "$out/udp.native.txt"
+      '';
       macosArm64App = import ./nix/macos-arm64-probe.nix {
         pkgs = darwin;
         rust = macosRust;
         compiler = macosArm64Compiler;
         elixir = macosElixir;
         erlang = macosBeam.erlang;
-        frontend = ./frontend;
         vendor = sdkVendor;
         coreMath = coreMathSourceWith darwin;
         triple = macosArm64Target;

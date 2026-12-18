@@ -1,4 +1,4 @@
-{ pkgs, sdk, cargoChannel, withDevelopmentLinker ? false }:
+{ pkgs, sdk, compilerNotices, cargoChannel, withDevelopmentLinker ? false }:
 let
   files = {
     macro = ../tests/m1/macos-arm64-macro.ex;
@@ -23,6 +23,7 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   exn="$root/bin/exn"
   mkdir -p "$out" "$root" home temp
   cp -pR ${sdk}/. "$root/"
+  diff -r -- ${compilerNotices} "$root/share/exnative/notices/compiler"
   cp -p ${files.macro} macro.ex
   cp -p ${files.argv} argv.ex
   cp -p ${files.runtime} runtime.ex
@@ -104,10 +105,7 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   # This SDK propagates libiconv separately. The clean linker environment supplies it explicitly.
   development_path=${pkgs.lib.makeBinPath [ networkLinker pkgs.stdenv.cc ]}
   development "$exn" build udp.ex --actor --release --workers 1 --out udp-app
-  clean env PATH="$sdk/erlang/bin:/usr/bin:/bin" "$sdk/elixir/bin/elixir" \
-    -r udp.ex -e 'NativeDarwinUdpLimit.main()' -- "$size" > "$out/udp.beam.txt"
   clean ./udp-app "$size" > "$out/udp.native.txt"
-  diff -u "$out/udp.beam.txt" "$out/udp.native.txt"
   printf '%s\n' '{:error, :emsgsize}' 'received ok' | diff -u - "$out/udp.native.txt"
   /usr/bin/codesign --verify --strict udp-app
   otool -L udp-app | tail -n +2 > "$out/udp.dylibs.txt"

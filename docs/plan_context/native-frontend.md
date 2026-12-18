@@ -1203,3 +1203,24 @@ test derivations. Package checks reject VM directories and BEAM files.
 The extracted toolchain manifest has no frontend, Elixir or Erlang path.
 This evidence is from Wine. The archived native Windows results in the
 platform guide describe earlier releases.
+
+### macOS ARM64 source compiler and SDK
+
+The macOS compiler reads source with the embedded Rust frontend.
+The SDK and development toolchain omit the VM, the Elixir installation
+and external frontend sources. The runtime serializer and pinned
+validator use separate PCRE2 symbols. The isolation check accounts for
+the leading underscore in Mach-O symbols before comparing their names.
+
+On Apple ARM64 hardware the compiler and native probe passed ad hoc
+signature checks. The relocated SDK expanded and ran the Unicode macro,
+passed the argument and runtime tests, and built the UDP actor application
+with the development linker. With a kernel send limit of 9,216 bytes a
+9,217-byte send returned `{:error, :emsgsize}`. The following send reached
+its receiver. A separate macOS reference run using pinned
+Elixir and OTP produced identical output.
+
+The SDK check compares its compiler notice directory with the generated
+notice set. The independent build check covers the macOS SDK, compiler,
+development toolchain and both native SDK tests. The final comparison
+depends on the reference runtime separately.

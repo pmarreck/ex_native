@@ -1,12 +1,9 @@
 {
-  pkgs, rust, compiler, elixir, erlang, frontend, vendor, coreMath, triple, rustflags,
+  pkgs, rust, compiler, elixir, erlang, vendor, coreMath, triple, rustflags,
 }:
 let
   layout = pkgs.writeText "exnative-macos-arm64-toolchain.json" (builtins.toJSON {
     version = 1;
-    frontend = "frontend";
-    elixir = "elixir/bin/elixir";
-    erlang_bin = "erlang/bin";
     cargo = "rust/bin/cargo";
     rustc = "rust/bin/rustc";
     vendor = "vendor";
@@ -17,9 +14,6 @@ let
     inputs="$sdk/lib/exnative"
     install -Dm755 ${compiler}/bin/exn "$sdk/bin/exn"
     install -Dm644 ${layout} "$inputs/toolchain.json"
-    ln -s ${frontend} "$inputs/frontend"
-    ln -s ${elixir} "$inputs/elixir"
-    ln -s ${erlang} "$inputs/erlang"
     ln -s ${rust} "$inputs/rust"
     ln -s ${vendor} "$inputs/vendor"
     ln -s ${coreMath} "$inputs/core-math"

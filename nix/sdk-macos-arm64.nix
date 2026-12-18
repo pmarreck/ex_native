@@ -1,13 +1,10 @@
 {
-  pkgs, compiler, frontend, beam, rust, vendor, coreMath, pcre2, ryu, notices, compilerNotices,
+  pkgs, compiler, validator, rust, vendor, coreMath, pcre2, ryu, notices, compilerNotices,
   rustflags,
 }:
 let
   layout = pkgs.writeText "exnative-macos-arm64-toolchain.json" (builtins.toJSON {
     version = 1;
-    frontend = "frontend";
-    elixir = "elixir/bin/elixir";
-    erlang_bin = "erlang/bin";
     cargo = "rust/bin/cargo";
     rustc = "rust/bin/rustc";
     vendor = "vendor";
@@ -26,8 +23,6 @@ pkgs.runCommand "exnative-sdk-macos-arm64" {
   sdk="$out/lib/exnative"
   install -Dm755 ${compiler}/bin/exn "$out/bin/exn"
   install -Dm644 ${layout} "$sdk/toolchain.json"
-  cp -pR ${frontend} "$sdk/frontend"
-  cp -pR ${beam}/elixir ${beam}/erlang "$sdk/"
   cp -pR ${rust} "$sdk/rust"
   cp -pRL ${vendor} "$sdk/vendor"
   cp -pR ${coreMath} "$sdk/core-math"
@@ -36,7 +31,11 @@ pkgs.runCommand "exnative-sdk-macos-arm64" {
   mkdir -p "$out/share/exnative/notices"
   cp -pR ${notices} "$out/share/exnative/notices/applications"
   cp -pR ${compilerNotices} "$out/share/exnative/notices/compiler"
-  cp -pR ${beam}/share "$out/share/exnative/notices/frontend"
+  install -Dm644 ${validator.src}/LICENCE.md "$out/share/exnative/notices/pcre2-${validator.version}/LICENCE.md"
+  for component in frontend elixir erlang; do
+    test ! -e "$sdk/$component"
+  done
+  test -z "$(find "$out" -iname '*.beam' -print -quit)"
 
   while IFS= read -r -d "" symlink; do
     target=$(readlink -- "$symlink")
