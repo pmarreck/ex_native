@@ -373,3 +373,8 @@ three exception classes. One comparison uses a valid state shaped exactly
 like a callback failure. The outer ok or error tag determines its meaning.
 The native type analysis still considers all reachable server layouts
 when specializing the function.
+
+The mixed counter now performs a second suspension after the ordinary
+call sequence. Erlang captures a delta of 7 in an anonymous function
+passed to sys:replace_state/3. Both the Erlang reply and the Elixir
+state query must report 23 before the server resumes.

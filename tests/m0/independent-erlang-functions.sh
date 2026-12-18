@@ -120,6 +120,10 @@ defmodule Folding do
     IO.inspect(:otp_counter.read(pid))
     IO.inspect(GenServer.call(pid, :thrown))
     IO.inspect(:otp_counter.read(pid))
+    :ok = :otp_counter.pause(pid)
+    IO.inspect({:replaced, :otp_counter.replace(pid, 7)})
+    IO.inspect({:read_back, :sys.get_state(pid)})
+    :ok = :otp_counter.resume(pid)
     IO.inspect(GenServer.stop(pid))
   end
 
@@ -196,7 +200,7 @@ else
   jq -e '.original == {} and .original_macro_expansions == {} and
     .unmeasured_macro_functions == [] and
     (.adapters | has("gen_server.start/3") and has("gen_server.reply/2") and
-      has("sys.suspend/1") and has("sys.get_state/2") and has("sys.resume/2") and has("sys.get_state/1") and
+      has("sys.replace_state/3") and has("sys.suspend/1") and has("sys.get_state/2") and has("sys.resume/2") and has("sys.get_state/1") and
       has("gen_server.cast/2") and has("gen_server.call/2"))' server/reachability.json >/dev/null
   cargo build --manifest-path server/Cargo.toml --offline --frozen
   for workers in 1 2 4; do
@@ -204,7 +208,7 @@ else
   done
 fi
 for workers in 1 2 4; do
-  diff -u <(printf '9\n{:suspended, 9}\n{:resumed, 14}\n14\n15\n16\n:ok\n') "$out/server-$workers"
+  diff -u <(printf '9\n{:suspended, 9}\n{:resumed, 14}\n14\n15\n16\n{:replaced, 23}\n{:read_back, 23}\n:ok\n') "$out/server-$workers"
 done
 
 # The call failure and a separately installed monitor must both carry
