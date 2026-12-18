@@ -50,7 +50,8 @@ defmodule ExNative.Std.Logger.Utils do
   defp translated(event, metadata, text), do: %{event | msg: {:string, text}, meta: metadata}
 
   defp translated_report(report, text) when is_list(report), do: [{:elixir_translation, text} | report]
-  defp translated_report(report, text), do: Map.put(report, :elixir_translation, text)
+  defp translated_report(report, text) when is_map(report), do: Map.put(report, :elixir_translation, text)
+  defp translated_report(report, _text), do: :erlang.error({:badmap, report})
 
   def translated_cb(%{elixir_translation: text}), do: {[?~, ?t, ?s], [text]}
   def translated_cb(report) when is_list(report), do: {[?~, ?t, ?s], [Keyword.get(report, :elixir_translation)]}

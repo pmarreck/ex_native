@@ -843,8 +843,8 @@ A sorted map inspection can now retain the fields of both inputs to
 arithmetic in the generated program. The negative control rejects
 inspection when a computed key could supply a struct tag. The default
 Logger startup check still reaches a callback failure whose map lacks
-this information. Dispatch of a configured report translator also
-needs a resolved function name.
+this information. The following comparison covers dispatch through
+configured report translators.
 
 ### Configured Logger report translation
 
@@ -863,15 +863,34 @@ A marker printed by the middle callback checks that a successful result
 stops the chain and a forwarded event runs that callback exactly once.
 A separate entry selects only the second row directly in a `case`. Only
 that row supplies a module reference, even though another row and an
-unrelated setting contain the same module atom.
+unrelated setting contain the same module atom. The selected module
+prints as `Reports.First` and compares equal to that alias. The function
+also compares equal to the atom `:forward`.
 
 The compiler records which configuration cell supplied a list and how
 many rows a pattern consumed. A recursive call on its tail starts at
 the next row. The length of an immutable source list rules out a match
 past its end. A write or deletion prevents using the initial contents
-as proof. The filter is still invoked directly. Failure formatting and
-retaining the callback across primary filter installation need coverage
-before default startup can be claimed.
+as proof.
+
+An installed primary filter carries its literal policy fields through
+Logger storage. The compiler identifies those fields by application,
+key and row offset. It checks immutable configuration again at dispatch.
+A map pattern ignores the process-level filter’s empty list argument.
+A struct can match the same pattern. All matching alternatives must
+agree about the source. If one branch supplies a struct with a different
+callback, both targets reject static dispatch. The replacement checks
+cover map update syntax and both literal and computed keys in `Map.put/3`.
+
+The actor comparison sends a real report through the installed chain.
+A second project starts Logger twice with the default handler disabled.
+Each run installs a custom translator that skips one report. Stopping
+Logger restores the previous primary settings and removes the filters.
+The comparison against pinned Mix covers both cycles. An application
+environment write before startup must prevent selection of the original
+translator. Omitting the translator setting selects the bundled
+`Logger.Translator`, which is still missing from native builds. The
+default handler and failure formatting need separate verification.
 
 For the focused check run
 `nix build .#legacyPackages.x86_64-linux.reportComparison`.

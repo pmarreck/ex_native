@@ -28,6 +28,7 @@ struct StorageKey {
     first_tuple_atom: Option<String>,
     tuple_tags: BTreeMap<Repr, BTreeSet<String>>,
     io_scan_callback: Option<(String, String)>,
+    configured_fields: Option<super::ConfiguredFields>,
     iso_inspection: bool,
     distinct_float_keys: bool,
 }
@@ -64,6 +65,7 @@ impl Storage {
             first_tuple_atom,
             tuple_tags,
             io_scan_callback,
+            configured_fields,
             recursive_map,
             iso_inspection,
             distinct_float_keys,
@@ -94,6 +96,7 @@ impl Storage {
                 .map(|(ty, names)| (self.repr(ty.ty()), names.clone()))
                 .collect(),
             io_scan_callback: io_scan_callback.clone(),
+            configured_fields: configured_fields.clone(),
             iso_inspection: *iso_inspection,
             distinct_float_keys: *distinct_float_keys,
         };

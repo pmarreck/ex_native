@@ -68,11 +68,19 @@ Each module is verified four ways before its capture is disabled:
    bug: native analysis accepted `Process.whereis/1` through our Process's
    definition, and the emitted Rust named the actor runtime.
 
-   The gate also exercises three controls against the same compiler-produced
-   reports. Dropping the native Keyword report must identify its now-missing
-   `Keyword.size/1`. Adding that function to the pending list must produce a
-   stale-entry error. Adding a nonexistent Map export must produce an
-   unknown-entry error. Each control requires exit status 1 and its diagnostic.
+   On 2026-12-17, `stdlibNativeCoverage` counted all 529 public functions
+   with zero pending. Each count requires at least one supported use. It
+   says nothing about other combinations of inputs. The collection check
+   also verified 244 arities across 40 native reports with zero original
+   code. The pending probe now returns an empty JSON object.
+
+   Removing the Keyword, process information or Logger lifecycle report
+   must identify the missing `Keyword.size/1`, `Process.info/1` or
+   `Logger.App.stop/0` respectively. Removing the timer report must expose
+   missing `Stream.timer/1` coverage. Adding a covered function to the
+   pending list must produce a stale-entry error. Adding a nonexistent
+   Map export must produce an unknown-entry error. Each control requires
+   exit status 1 and its diagnostic.
 
    Run `nix run .#stdlib-pending-probe` to obtain a JSON report for both
    targets on a representative call for every pending label. It includes the

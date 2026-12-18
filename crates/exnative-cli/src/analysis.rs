@@ -7652,10 +7652,8 @@ impl Analyzer<'_> {
                         value.is_finite() && keys.insert(if value == 0.0 { 0 } else { bits })
                     })
                 };
-                (
-                    self.shapes.map_literal(fields, atoms, distinct_float_keys),
-                    ExprKind::Map(typed),
-                )
+                let layout = self.shapes.map_literal(fields, atoms, distinct_float_keys);
+                (self.configured_map(layout, &typed), ExprKind::Map(typed))
             }
             Node::MapUpdate { map, key, value } => {
                 let map = self.expression(map, caller, params)?;

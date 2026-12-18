@@ -2,15 +2,16 @@ defmodule ExNative.Std.Logger.App do
   @moduledoc false
 
   def start(:normal, []) do
-    case {Application.get_env(:logger, :default_handler),
-          Application.fetch_env!(:logger, :translators),
-          :logger.get_handler_config(:default)} do
-      {false, [], {:error, {:not_found, :default}}} -> start_without_default_handler()
+    handler = Application.get_env(:logger, :default_handler)
+    translators = Application.fetch_env!(:logger, :translators)
+    case {handler, :logger.get_handler_config(:default)} do
+      {false, {:error, {:not_found, :default}}} when is_list(translators) ->
+        start_without_default_handler(translators)
       _ -> {:error, :unsupported_logger_configuration}
     end
   end
 
-  defp start_without_default_handler do
+  defp start_without_default_handler(translators) do
     previous = :logger.get_primary_config()
     :ok = :logger.set_primary_config(:level, Application.get_env(:logger, :level, :debug))
 
@@ -22,7 +23,7 @@ defmodule ExNative.Std.Logger.App do
     policy = %{
       otp: Application.fetch_env!(:logger, :handle_otp_reports),
       sasl: Application.fetch_env!(:logger, :handle_sasl_reports),
-      translators: []
+      translators: translators
     }
 
     :ok = :logger.add_primary_filter(:logger_process_level, {&Logger.Utils.process_level/2, []})

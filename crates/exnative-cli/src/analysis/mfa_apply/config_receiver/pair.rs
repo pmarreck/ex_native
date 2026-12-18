@@ -37,6 +37,38 @@ impl Analyzer<'_> {
         }
     }
 
+    // Use the source app and key here. Cell numbers are local to an
+    // analysis pass and can change when a stored callback becomes reachable.
+    pub(in crate::analysis) fn configured_map(
+        &mut self,
+        layout: super::super::Type,
+        entries: &[(TypedExpr, TypedExpr)],
+    ) -> super::super::Type {
+        if self.env.cells.is_empty() {
+            return layout;
+        }
+        let fields: Vec<_> = self
+            .map_pair_sources(entries)
+            .into_iter()
+            .filter_map(|(name, source)| {
+                let EnvKey::Application(app, key) = &self.env.cells[source.cell].name else {
+                    return None;
+                };
+                Some(crate::shapes::ConfiguredField {
+                    name: name?,
+                    app: app.clone(),
+                    key: key.clone(),
+                    offset: source.offset,
+                })
+            })
+            .collect();
+        if fields.is_empty() {
+            layout
+        } else {
+            self.shapes.retain_configured_fields(layout, fields.into())
+        }
+    }
+
     // Accept either a list or one level of literal map keys. Each unknown
     // key can replace any earlier entry, including a known callback list.
     pub(in crate::analysis) fn pair_sources(&self, value: &TypedExpr) -> Sources {
@@ -49,23 +81,45 @@ impl Analyzer<'_> {
                     return previous.clone();
                 }
             }
-            ExprKind::Map(entries) => {
-                for (key, field) in entries {
-                    let ExprKind::Atom(name) = &key.kind else {
-                        sources.clear();
-                        continue;
-                    };
-                    if let Some(cell) = self.pair_list(field) {
-                        sources.insert(Some(name.clone()), cell);
-                    } else if !sources.is_empty() {
-                        sources.remove(&Some(name.clone()));
-                    }
-                }
-            }
+            ExprKind::Map(entries) => return self.map_pair_sources(entries),
             _ => {
                 if let Some(cell) = self.pair_list(value) {
                     sources.insert(None, cell);
                 }
+            }
+        }
+        if let Some(fields) = self.shapes.configured_fields(value.ty) {
+            for field in fields {
+                let key = EnvKey::Application(field.app.clone(), field.key.clone());
+                if let Some(&cell) = self.env.index.get(&key)
+                    && let Some(items) = self.fixed_pairs(cell)
+                    && field.offset <= items.len()
+                {
+                    sources.insert(
+                        Some(field.name.clone()),
+                        PairSource {
+                            cell,
+                            offset: field.offset,
+                            end: items.len(),
+                        },
+                    );
+                }
+            }
+        }
+        sources
+    }
+
+    fn map_pair_sources(&self, entries: &[(TypedExpr, TypedExpr)]) -> Sources {
+        let mut sources = Sources::new();
+        for (key, field) in entries {
+            let ExprKind::Atom(name) = &key.kind else {
+                sources.clear();
+                continue;
+            };
+            if let Some(cell) = self.pair_list(field) {
+                sources.insert(Some(name.clone()), cell);
+            } else if !sources.is_empty() {
+                sources.remove(&Some(name.clone()));
             }
         }
         sources
@@ -92,7 +146,7 @@ impl Analyzer<'_> {
         let previous = params.clone();
         for (version, steps) in bindings {
             params.remove(version);
-            params.project_pairs(version, steps, checks, &sources);
+            params.project_pairs(version, 0, steps, checks, &sources);
         }
         let result = body(self);
         self.stack
@@ -170,13 +224,13 @@ impl Analyzer<'_> {
 
     // Stop specializing a recursive consumer when the configured list
     // runs out. A mutable cell must never prune a clause using its seed.
-    pub(in crate::analysis) fn possible_pair_prefixes(
+    pub(in crate::analysis) fn mismatched_pair_subject(
         &self,
         subjects: &BTreeMap<usize, Sources>,
         checks: &[MatchCheck],
-    ) -> bool {
+    ) -> Option<usize> {
         if subjects.is_empty() {
-            return true;
+            return None;
         }
         for check in checks {
             let MatchCheck::ListPrefix {
@@ -189,16 +243,16 @@ impl Analyzer<'_> {
                 continue;
             };
             if let Some(sources) = subjects.get(subject)
-                && let Some(source) = list_source(steps, checks, sources)
+                && let Some(source) = list_source(*subject, steps, checks, sources)
                 && let Some(items) = self.fixed_pairs(source.cell)
             {
                 let left = items.len().saturating_sub(source.offset);
                 if left < *len || (*exact && left != *len) {
-                    return false;
+                    return Some(*subject);
                 }
             }
         }
-        true
+        None
     }
 
     pub(in crate::analysis) fn callback_function(&self, operand: &TypedExpr) -> Option<String> {
@@ -239,6 +293,7 @@ impl ReadParameters {
     pub(in crate::analysis) fn project_pairs(
         &mut self,
         version: u32,
+        subject: usize,
         steps: &[MatchStep],
         checks: &[MatchCheck],
         sources: &Sources,
@@ -251,13 +306,13 @@ impl ReadParameters {
                 MatchStep::ListItem { index, prefix },
                 MatchStep::Field(column),
             ] => {
-                if let Some((source, _)) = prefix_cell(*prefix, checks, sources) {
+                if let Some((source, _)) = prefix_cell(subject, *prefix, checks, sources) {
                     self.pair_fields
                         .insert(version, (source.cell, source.offset + index, *column));
                 }
             }
             [MatchStep::ListTail { prefix }] => {
-                if let Some((mut source, len)) = prefix_cell(*prefix, checks, sources) {
+                if let Some((mut source, len)) = prefix_cell(subject, *prefix, checks, sources) {
                     // Assignment patterns can run outside a clause. Do not
                     // create an unbounded stream of new specialization keys
                     // when a pattern has already consumed the entire list.
@@ -270,7 +325,7 @@ impl ReadParameters {
                 }
             }
             _ => {
-                if let Some(source) = list_source(steps, checks, sources) {
+                if let Some(source) = list_source(subject, steps, checks, sources) {
                     self.pair_sources
                         .insert(version, Sources::from([(None, source)]));
                 }
@@ -282,19 +337,22 @@ impl ReadParameters {
 // Prefix slots are local to a pattern. The row number alone cannot
 // distinguish the outer source list from an unrelated nested list.
 fn prefix_cell(
+    subject: usize,
     prefix: usize,
     checks: &[MatchCheck],
     sources: &Sources,
 ) -> Option<(PairSource, usize)> {
     checks.iter().find_map(|check| match check {
-        MatchCheck::ListPrefix { value, id, len, .. } if *id == prefix => {
-            Some((list_source(root_path(value)?, checks, sources)?, *len))
-        }
+        MatchCheck::ListPrefix { value, id, len, .. } if *id == prefix => Some((
+            list_source(subject, root_path(value, subject)?, checks, sources)?,
+            *len,
+        )),
         _ => None,
     })
 }
 
 fn list_source(
+    subject: usize,
     steps: &[MatchStep],
     checks: &[MatchCheck],
     sources: &Sources,
@@ -308,7 +366,7 @@ fn list_source(
                 else {
                     return None;
                 };
-                if id != slot || !root_path(value)?.is_empty() {
+                if id != slot || !root_path(value, subject)?.is_empty() {
                     return None;
                 }
                 let ExprKind::Atom(name) = &key.kind else {
@@ -321,9 +379,9 @@ fn list_source(
     }
 }
 
-fn root_path(value: &TypedExpr) -> Option<&[MatchStep]> {
+fn root_path(value: &TypedExpr, expected: usize) -> Option<&[MatchStep]> {
     match &value.kind {
-        ExprKind::CaseValue { steps, .. } => Some(steps),
+        ExprKind::CaseValue { subject, steps } if *subject == expected => Some(steps),
         _ => None,
     }
 }

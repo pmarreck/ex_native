@@ -114,9 +114,20 @@ config :reports, label: Reports.First
 EX
 cat >chain/lib/first.ex <<'EX'
 defmodule Reports.First do
+  def installed do
+    :ok = :logger.set_primary_config(:level, :debug)
+    policy = %{otp: true, sasl: false, translators: Application.fetch_env!(:logger, :translators)}
+    :ok = :logger.add_primary_filter(:custom, {&Logger.Utils.translator/2, policy})
+    :ok = :logger.log(:info, %{label: :notice, report: 44}, %{})
+    :ok = :logger.remove_primary_filter(:custom)
+    IO.puts("complete")
+  end
+
   def selected do
     case Application.fetch_env!(:logger, :translators) do
+      [_, _] -> IO.inspect(:wrong_length)
       [_, {module, function}, _] ->
+        IO.inspect({module, module == Reports.First, function == :forward})
         IO.inspect(apply(module, function, [:debug, :info, :report, {:notice, 42}]))
       _ -> IO.inspect(:unexpected_list)
     end
@@ -126,6 +137,10 @@ defmodule Reports.First do
   def check(:debug, :info, _, _), do: :none
 
   def forward(:debug, :info, :report, {:notice, 42}), do: :skip
+  def forward(:debug, :info, :report, {:notice, 44}) do
+    IO.puts("installed")
+    :skip
+  end
   def forward(:debug, :info, _, _) do
     IO.puts("forward")
     :none
@@ -138,7 +153,7 @@ fi
 for target in native actor; do
   observe chain "$target" Reports.main "chain-$target"
   observe chain "$target" Reports.First.selected "selected-$target"
-  echo ":skip" | diff -u - "$out/selected-$target"
+  printf '{Reports.First, true, true}\n:skip\n' | diff -u - "$out/selected-$target"
   cat <<'OUT' | diff -u - "$out/chain-$target"
 forward
 :ignore
@@ -164,7 +179,66 @@ OUT
   fi
 done
 
+observe chain actor Reports.First.installed installed
+printf 'installed\ncomplete\n' | diff -u - "$out/installed"
+
 if [[ $mode == rust ]]; then
+  exn explain-reachability chain --actor --entry Reports.First.installed/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver) | .line] | sort == [3,4,5]'
+
+  # A replaced field has the same atom-pair layout. The old source must
+  # not be used after the policy has passed through filter storage.
+  reject_stale_callback() {
+    if exn check "$@" >replaced.out 2>replaced.err; then
+      echo "replaced filter policy reused configured callbacks in $*" >&2
+      exit 1
+    fi
+    grep -F 'error[EXN-TYPE-UNRESOLVED]: apply/3 needs a statically resolved function' replaced.err
+  }
+  cp chain/lib/first.ex original
+  for update in \
+    'Map.put(policy, :translators, [{Reports.First, :missing}])' \
+    '%{policy | translators: [{Reports.First, :missing}]}' \
+    'Map.put(policy, if(System.get_env("ALT"), do: :translators, else: :other), [{Reports.First, :missing}])'
+  do
+    # parser corpus: captured reports
+    sed "/^    :ok = :logger.add_primary_filter/i\\    policy = $update" original >chain/lib/first.ex
+    capture_parser_source reports chain/lib/first.ex
+    reject_stale_callback chain --actor --entry Reports.First.installed/0
+  done
+
+  # A struct also matches %{callbacks: ...}. Inferring the plain map's
+  # receiver here used to call first/0 for both runtime branches.
+  mkdir -p callbacks/{lib,config}
+  cp reports/mix.exs callbacks/mix.exs
+cat >callbacks/lib/reports.ex <<'EX'
+defmodule Reports.Policy do
+  defstruct [:callbacks]
+end
+defmodule Reports.First do
+  def first, do: "first"
+  def second, do: "second"
+end
+defmodule Reports do
+  def main do
+    policy = if System.get_env("OTHER") do
+      %Reports.Policy{callbacks: [{Reports.First, :second}]}
+    else
+      %{callbacks: Application.fetch_env!(:reports, :callbacks)}
+    end
+    IO.puts(call(policy))
+  end
+  defp call(%{callbacks: [{module, function}]}), do: apply(module, function, [])
+end
+EX
+cat >callbacks/config/config.exs <<'EX'
+import Config
+config :reports, callbacks: [{Reports.First, :first}]
+EX
+  for target in native actor; do
+    reject_stale_callback callbacks "--$target"
+  done
+
   # The same layout does not establish the same callback. A branch that
   # can replace this setting must still invalidate static selection.
   # parser corpus: captured reports

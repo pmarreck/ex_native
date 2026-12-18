@@ -51,6 +51,50 @@ observe logger-app-disabled-default actor NativeLoggerBoot.main logger
 grep -Fx completed "$out/concurrent"
 grep -Fx completed "$out/resource"
 grep -Fx completed "$out/logger"
+# Run a second lifecycle with translation enabled. The primary policy
+# contains two filters with different arguments. Only the translator
+# receives the configured callback list.
+cp -r --no-preserve=mode,ownership "$sources/project/logger-app-disabled-default" logger-chain
+cat >logger-chain/config/config.exs <<'EX'
+import Config
+config :logger,
+  default_handler: false,
+  translators: [{BootFilter, :translate}],
+  handle_otp_reports: false,
+  handle_sasl_reports: false,
+  metadata: [boot: :configured],
+  level: :debug
+EX
+cat >logger-chain/lib/filter.ex <<'EX'
+defmodule BootFilter do
+  def translate(:debug, :info, :report, {:logger, %{contract: :elixir}}) do
+    IO.puts("translated")
+    :skip
+  end
+end
+EX
+if [[ $mode == oracle ]]; then
+  (cd logger-chain && mix compile)
+else
+  EXN_ALLOW_MISSING_ELSE=1 exn explain-reachability logger-chain --actor --entry NativeLoggerBoot.main/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver) | [.atom, .config_path]] ==
+      [["Elixir.BootFilter", ["logger", "translators"]]]'
+fi
+observe logger-chain actor NativeLoggerBoot.main translated
+test "$(grep -Fxc translated "$out/translated")" = 2
+test "$(grep -Fxc '{:elixir, false}' "$out/translated")" = 2
+test "$(grep -Fxc '{:stopped, :notice, 17, nil, [], false}' "$out/translated")" = 2
+grep -Fx completed "$out/translated"
+if [[ $mode == rust ]]; then
+  # parser corpus: captured logger-overwrite
+  sed -i '/^  def main do/a\    Application.put_env(:logger, :translators, [{BootFilter, :other}])' logger-chain/lib/boot.ex
+  capture_parser_source logger-overwrite logger-chain/lib/boot.ex
+  if EXN_ALLOW_MISSING_ELSE=1 exn check logger-chain --actor --entry NativeLoggerBoot.main/0 >overwrite.out 2>overwrite.err; then
+    echo 'Logger startup reused an overwritten translator list' >&2
+    exit 1
+  fi
+  grep -F 'error[EXN-TYPE-UNRESOLVED]: apply/3 needs a statically resolved function' overwrite.err
+fi
 
 source "$sources/m0/independent-routing.sh"
 

@@ -1134,9 +1134,16 @@ impl Analyzer<'_> {
                     pattern_ends.push(plan.checks.len());
                 }
             }
-            if !self.possible_pair_prefixes(&pair_subjects, &plan.checks)
-                || !self.refine_guard(&clause.guards, &mut plan)
-            {
+            if let Some(index) = self.mismatched_pair_subject(&pair_subjects, &plan.checks) {
+                failure.record_attempt(
+                    clause,
+                    ClauseChecks::Rejected {
+                        pattern: Some(index),
+                    },
+                );
+                continue;
+            }
+            if !self.refine_guard(&clause.guards, &mut plan) {
                 failure.record_attempt(clause, ClauseChecks::Rejected { pattern: None });
                 continue;
             }
@@ -1166,6 +1173,7 @@ impl Analyzer<'_> {
                     } else if let Some(sources) = pair_subjects.get(&subject.index) {
                         frame.read_parameters.project_pairs(
                             *version,
+                            subject.index,
                             &subject.steps,
                             &plan.checks,
                             sources,

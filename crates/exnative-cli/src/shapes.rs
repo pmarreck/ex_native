@@ -122,6 +122,16 @@ struct FunctionMetadata {
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ConfiguredField {
+    pub name: String,
+    pub app: String,
+    pub key: String,
+    pub offset: usize,
+}
+
+pub(crate) type ConfiguredFields = std::sync::Arc<[ConfiguredField]>;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ShapeLayout<T = Type> {
     shape: Shape<T>,
     first_tuple_atom: Option<String>,
@@ -129,6 +139,9 @@ struct ShapeLayout<T = Type> {
     // These facts constrain the alternative without changing its storage.
     tuple_tags: BTreeMap<TypeKey, BTreeSet<String>>,
     io_scan_callback: Option<(String, String)>,
+    // Keep literal map fields distinct when they carry a configured list
+    // through storage. A new map layout starts without the old evidence.
+    configured_fields: Option<ConfiguredFields>,
     recursive_map: Option<Box<RecursiveMapKey>>,
     // Retain the ISO inspection proof without changing the runtime struct fields.
     iso_inspection: bool,
@@ -269,6 +282,7 @@ impl Shapes {
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             io_scan_callback: None,
+            configured_fields: None,
             recursive_map: Some(Box::new(RecursiveMapKey {
                 source,
                 arguments: arguments.into_iter().map(Type::canonical_key).collect(),
@@ -1178,6 +1192,7 @@ impl Shapes {
                     .filter_map(|(ty, tags)| tags.map(|tags| (ty.canonical_key(), tags)))
                     .collect(),
                 io_scan_callback: None,
+                configured_fields: None,
                 recursive_map: None,
                 iso_inspection: false,
                 distinct_float_keys: false,
@@ -1265,10 +1280,34 @@ impl Shapes {
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             io_scan_callback: None,
+            configured_fields: None,
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys,
         })
+    }
+
+    pub(crate) fn retain_configured_fields(&mut self, map: Type, fields: ConfiguredFields) -> Type {
+        let Type::Shape(id) = map else { unreachable!() };
+        let mut layout = self.shapes[id.0].clone();
+        debug_assert!(matches!(layout.shape, Shape::Map(..)));
+        layout.configured_fields = Some(fields);
+        self.intern_layout(layout)
+    }
+
+    pub(crate) fn configured_fields(&self, map: Type) -> Option<&[ConfiguredField]> {
+        // A map pattern excludes arguments such as [], but can match a
+        // struct. Every possible map must agree on the field's origin.
+        let mut candidates = self.alternatives(&map).iter().filter_map(|&ty| {
+            let Type::Shape(id) = ty else { return None };
+            let layout = &self.shapes[id.0];
+            matches!(layout.shape, Shape::Map(..) | Shape::Struct { .. })
+                .then_some(layout.configured_fields.as_deref())
+        });
+        let fields = candidates.next()??;
+        candidates
+            .all(|other| other == Some(fields))
+            .then_some(fields)
     }
 
     pub fn tuple(&mut self, fields: Vec<Type>) -> Type {
@@ -1282,6 +1321,7 @@ impl Shapes {
             first_tuple_atom: Some(tag.to_owned()),
             tuple_tags: BTreeMap::new(),
             io_scan_callback: None,
+            configured_fields: None,
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
@@ -1295,6 +1335,7 @@ impl Shapes {
             first_tuple_atom: Some("get_until".into()),
             tuple_tags: BTreeMap::new(),
             io_scan_callback: Some((module, function)),
+            configured_fields: None,
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
@@ -1434,6 +1475,7 @@ impl Shapes {
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             io_scan_callback: None,
+            configured_fields: None,
             recursive_map: None,
             iso_inspection,
             distinct_float_keys: false,
@@ -1520,6 +1562,7 @@ impl Shapes {
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             io_scan_callback: None,
+            configured_fields: None,
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
