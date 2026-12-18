@@ -111,7 +111,7 @@ grep -F 'exn emit-rust SOURCE' "$out/help.txt"
 grep -Fx 'Elixir 1.20.5 / OTP 28.5.0.8' "$out/version.txt"
 grep -Fx 'Rust nightly-2026-11-15 / x86_64-pc-windows-gnu' "$out/version.txt"
 
-if [[ $mode == frontend || $mode == sdk || $mode == sdk-actors ]]; then
+if [[ $mode == frontend ]]; then
     runtime="$sdk/lib/exnative/erlang"
     otp_bins=("$runtime"/erts-*/bin/beam.smp.dll)
     (( ${#otp_bins[@]} == 1 ))
@@ -131,7 +131,33 @@ if [[ $mode == frontend || $mode == sdk || $mode == sdk-actors ]]; then
     run_windows "$win_erl" -noshell -elixir_root "$elixir_lib" -pa "$elixir_lib\elixir\ebin" \
         -s elixir start_cli -extra --version | tr -d '\r' > "$out/elixir.txt"
     grep -E '^Elixir 1\.20\.5 \(' "$out/elixir.txt"
+    # This prefix contains only the pinned comparison distribution.
+    # Run the reference programs here. The SDK tests use another prefix.
+    reference() {
+        local file=$1 source=$2 entry=$3
+        shift 3
+        cp -- "$file" "$source"
+        run_windows "$win_erl" -noshell -elixir_root "$elixir_lib" -pa "$elixir_lib\elixir\ebin" \
+            -s elixir start_cli -extra -r "C:\\$source" -e "$entry" "$@" | tr -d '\r'
+    }
+    argument=$'cafe\u0301🍊'
+    reference "$5" 'Windows app café.ex' 'WindowsSdkApp.main()' -- "$argument" > "$out/beam.stdout"
+    printf '5\n%s\ntrue\n0.125\n' "$argument" | diff -u - "$out/beam.stdout"
+    reference "$6" 'Actor lifecycle.ex' 'ExNativeActorLifecycle.main()' > "$out/actor.beam.stdout"
+    printf '%s\n' 'worker ready' 'hellohello' 'worker stopped' | diff -u - "$out/actor.beam.stdout"
+    reference "$7" 'Shared TCP listener.ex' 'NativeSharedTcpListener.main()' > "$out/tcp.beam.stdout"
+    grep -Fx 'listener accepted another connection after the worker exited' "$out/tcp.beam.stdout"
+    reference "$8" 'Passive UDP.ex' 'NativeWindowsPassiveUdp.main()' > "$out/udp.beam.stdout"
+    test "$(grep -Fxc '{:error, :emsgsize}' "$out/udp.beam.stdout")" = 2
+else
+    for component in frontend elixir erlang; do
+        test ! -e "$sdk/lib/exnative/$component"
+    done
+    test -z "$(find "$sdk" -iname '*.beam' -print -quit)"
 
+fi
+
+if [[ $mode == compiler || $mode == frontend || $mode == sdk || $mode == sdk-actors ]]; then
     cp -- "$fixture" "$WINEPREFIX/drive_c/macro café.ex"
     source='C:\macro café.ex'
     generated='C:\generated café'
@@ -167,21 +193,17 @@ if [[ $mode == sdk || $mode == sdk-actors ]]; then
     cp -- "$app_fixture" "$WINEPREFIX/drive_c/Windows app café.ex"
     source='C:\Windows app café.ex'
     argument=$'cafe\u0301🍊'
-    run_windows "$win_erl" -noshell -elixir_root "$elixir_lib" -pa "$elixir_lib\elixir\ebin" \
-        -s elixir start_cli -extra -r "$source" -e 'WindowsSdkApp.main()' -- "$argument" |
-        tr -d '\r' > "$out/beam.stdout"
-    printf '5\n%s\n' "$argument" | diff -u - "$out/beam.stdout"
     if ! run_windows_build "$exe" build "$source" --native --release --out 'C:\Windows app.exe' 2> build.stderr; then
         cat build.stderr >&2
         exit 1
     fi
     run_windows 'C:\Windows app.exe' "$argument" | tr -d '\r' > "$out/app.stdout"
-    diff -u "$out/beam.stdout" "$out/app.stdout"
+    printf '5\n%s\ntrue\n0.125\n' "$argument" | diff -u - "$out/app.stdout"
     if ! run_windows_build "$exe" run "$source" --native -- "$argument" 2> run.stderr | tr -d '\r' > "$out/run.stdout"; then
         cat run.stderr >&2
         exit 1
     fi
-    diff -u "$out/beam.stdout" "$out/run.stdout"
+    diff -u "$out/app.stdout" "$out/run.stdout"
     audit_application 'Windows app.exe' app
     install -Dm755 'Windows app.exe' "$out/bin/application.exe"
 fi
@@ -191,26 +213,17 @@ if [[ $mode == sdk-actors ]]; then
     tcp_fixture=${7:?shared TCP listener fixture}
     udp_fixture=${8:?passive UDP fixture}
 
-    actor_oracle() {
-        local source=$1 entry=$2
-        run_windows "$win_erl" -noshell -elixir_root "$elixir_lib" -pa "$elixir_lib\\elixir\\ebin" \
-            -s elixir start_cli -extra -r "$source" -e "$entry" | tr -d '\r'
-    }
 
     cp -- "$lifecycle_fixture" 'Actor lifecycle.ex'
     actor_source='C:\Actor lifecycle.ex'
     actor_exe='C:\Actor lifecycle.exe'
-    actor_oracle "$actor_source" 'ExNativeActorLifecycle.main()' > "$out/actor.beam.stdout"
-    printf '%s\n' 'worker ready' 'hellohello' 'worker stopped' | diff -u - "$out/actor.beam.stdout"
     if ! run_windows_build "$exe" build "$actor_source" --actor --release --workers 2 --out "$actor_exe" 2> actor-build.stderr; then
         cat actor-build.stderr >&2
         exit 1
     fi
     limited 10m env -u ERL_FLAGS wine "$actor_exe" | tr -d '\r' > "$out/actor.default.stdout"
-    diff -u "$out/actor.beam.stdout" "$out/actor.default.stdout"
     limited 10m env -u ERL_FLAGS EXN_WORKER_THREADS=1 wine "$actor_exe" |
         tr -d '\r' > "$out/actor.app.stdout"
-    diff -u "$out/actor.beam.stdout" "$out/actor.app.stdout"
     worker_status=0
     EXN_WORKER_THREADS=0 run_windows "$actor_exe" > "$out/actor.invalid.stdout" 2> "$out/actor.invalid.stderr" || worker_status=$?
     test "$worker_status" = 1
@@ -221,20 +234,18 @@ if [[ $mode == sdk-actors ]]; then
         cat actor-run.stderr >&2
         exit 1
     fi
-    diff -u "$out/actor.beam.stdout" "$out/actor.run.stdout"
 
     cp -- "$tcp_fixture" 'Shared TCP listener.ex'
     tcp_source='C:\Shared TCP listener.ex'
     tcp_exe='C:\Shared TCP listener.exe'
-    actor_oracle "$tcp_source" 'NativeSharedTcpListener.main()' > "$out/tcp.beam.stdout"
-    grep -Fx 'listener accepted another connection after the worker exited' "$out/tcp.beam.stdout"
     if ! run_windows_build "$exe" build "$tcp_source" --actor --release --workers 1 --out "$tcp_exe" 2> tcp-build.stderr; then
         cat tcp-build.stderr >&2
         exit 1
     fi
     limited 10m env -u ERL_FLAGS wine "$tcp_exe" | tr -d '\r' > "$out/tcp.app.stdout"
-    diff -u "$out/tcp.beam.stdout" "$out/tcp.app.stdout"
 
+    diff -u "$out/actor.default.stdout" "$out/actor.app.stdout"
+    diff -u "$out/actor.default.stdout" "$out/actor.run.stdout"
     audit_application 'Actor lifecycle.exe' actor
     audit_application 'Shared TCP listener.exe' tcp
     grep -Fx 'ws2_32.dll' "$out/tcp.imports.txt"
@@ -242,14 +253,11 @@ if [[ $mode == sdk-actors ]]; then
     cp -- "$udp_fixture" 'Passive UDP.ex'
     udp_source='C:\Passive UDP.ex'
     udp_exe='C:\Passive UDP.exe'
-    actor_oracle "$udp_source" 'NativeWindowsPassiveUdp.main()' > "$out/udp.beam.stdout"
-    test "$(grep -Fxc '{:error, :emsgsize}' "$out/udp.beam.stdout")" = 2
     if ! run_windows_build "$exe" build "$udp_source" --actor --release --workers 1 --out "$udp_exe" 2> udp-build.stderr; then
         cat udp-build.stderr >&2
         exit 1
     fi
     limited 10m env -u ERL_FLAGS wine "$udp_exe" | tr -d '\r' > "$out/udp.app.stdout"
-    diff -u "$out/udp.beam.stdout" "$out/udp.app.stdout"
     audit_application 'Passive UDP.exe' udp
     grep -Fx 'ws2_32.dll' "$out/udp.imports.txt"
 fi

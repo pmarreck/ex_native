@@ -384,7 +384,7 @@ with only the executable mounted. `--small` aborts on a Rust panic.
 | Linux AMD64 | Relocated SDK builds and runs static native and actor apps without Nix. A separate check qualifies dynamically linked GNU apps. |
 | Linux ARM64 | The relocated SDK built and ran apps on Apple ARM64 hardware in a hardware-virtualized Linux guest without Nix, a system compiler, or external network access. Separate QEMU checks cover emulated execution. |
 | macOS ARM64 | The `r387-2ac91d` SDK built and ran apps on Apple hardware using system Command Line Tools. The test denied access to the Nix store and network. Signed distribution remains open. |
-| Windows AMD64 | The relocated SDK built and ran native and actor apps on Windows 10 AMD64 without Nix. Separate Wine checks cover toolchain and runtime behavior. |
+| Windows AMD64 | The [SDK](docs/windows-sdk.md) builds native and actor programs without Elixir or Erlang under Wine. The native Windows 10 results cover earlier SDK archives. |
 | Windows ARM64 | The compiler and cross-built apps run in ARM64 Wine. The pinned Windows ARM64 Rust toolchain also built an emitted application in that guest. The pinned frontend and full hosted SDK remain open. |
 | WebAssembly | The WASI Preview 1 compiler checks and emits Rust directly from source. The host uses Cargo to link the application. The [WASI probe](docs/decisions/0005-portable-tooling.md#wasi-compiler-backend) compares its output with pinned Elixir. |
 

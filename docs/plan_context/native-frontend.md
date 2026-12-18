@@ -1179,3 +1179,27 @@ Four native programs run with three startup inputs each. Their output
 matched separate runs using Elixir 1.20.5 and `Config.Reader`. The tests
 check the source sites of possible receivers and reject both a missing
 receiver in a different arm and a pattern with an unknown module name.
+
+### Windows AMD64 source compiler and SDK
+
+The Windows compiler uses the Rust frontend. It embeds the library
+sources and links the validator from the pinned PCRE2 10.50 fork.
+The compiler's serializer uses PCRE2 10.47 with prefixed symbols so
+the validator and serializer cannot resolve to each other. Generated
+applications link the ordinary 10.47 archive. The SDK also ships the
+Ryu archive and its license texts and provenance.
+
+The old compiler alone failed the Unicode macro check under Wine with
+`EXN-INVOCATION` because it searched for an external frontend. The new
+compiler checked and emitted the macro with only the moved executable.
+The SDK ran the native fixture in debug and release modes and exercised
+actor startup, worker selection, shared TCP and passive UDP. A separate
+Windows OTP fixture supplied the reference outputs. The native program
+also matched when the SDK used the independently built GNU linker and
+import tool.
+
+The independent frontend check walks the compiler, SDK and SDK program
+test derivations. Package checks reject VM directories and BEAM files.
+The extracted toolchain manifest has no frontend, Elixir or Erlang path.
+This evidence is from Wine. The archived native Windows results in the
+platform guide describe earlier releases.

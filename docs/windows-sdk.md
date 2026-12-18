@@ -1,9 +1,10 @@
 # Relocatable Windows AMD64 SDK
 
-The `sdk-mswin-amd64` package contains the Windows ExNative compiler, pinned
-Windows BEAM and Elixir, Windows-hosted Rust and Cargo, the matching GNU linker
-and import libraries, and the vendored Cargo dependencies. The package can be
-moved as a directory. Keep `bin`, `lib`, and `share` together.
+The `sdk-mswin-amd64` package includes the Rust frontend in `exn.exe`.
+It reads Elixir source directly. The SDK contains Windows-hosted Rust and
+Cargo, the matching GNU linker and import libraries, vendored Cargo
+dependencies, PCRE2 and the Ryu float formatter. It needs no Elixir or
+Erlang installation. Keep `bin`, `lib`, and `share` together when moving it.
 
 ```bash
 nix build .#sdk-mswin-amd64-archive
@@ -19,19 +20,16 @@ from PowerShell.
 .\app.exe
 ```
 
-The Windows binaries use the portable toolchain beside the compiler. Stock OTP
-requires the Microsoft Visual C++ Redistributable on a conventional Windows
-system. The qualification runs under pinned Wine 11.0 on Linux AMD64 with
-Wine's built-in equivalents. The archive was also tested on Windows with
-the redistributable already installed.
-[Microsoft Visual C++ runtime documentation](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+The standalone compiler and the SDK each check and expand a Unicode
+macro in a relocated directory under Wine. The test verifies the
+generated SHA-256 literal. It also checks that the original host input
+becomes inaccessible after removing Wine's host drive mapping.
 
-The Wine check moves the SDK into a path with spaces and excludes the host
-drive after verifying that its original Nix input was reachable through that
-drive. It verifies the actual Windows Elixir and OTP releases, UTF-8 macro
-capture, Windows-hosted Rust, Cargo and GNU ld. It builds an AMD64 PE in
-release mode and runs the same source in debug mode. Both results are
-compared with pinned Windows BEAM using a decomposed Unicode argument.
+The SDK builds a release executable and runs the same source in debug
+mode. The fixture passes a decomposed Unicode argument, matches a regular
+expression and prints a float. A separate Windows installation in another
+Wine prefix runs Elixir 1.20.5 on OTP 28.5.0.8. Only the comparison step
+receives both sets of outputs.
 
 The same check builds and runs the actor lifecycle example and a passive
 TCP listener on IPv4 loopback. It exercises a compiled worker default,
@@ -47,7 +45,7 @@ beyond IPv4's UDP send limit returns the same error. A subsequent valid
 datagram is delivered normally. Winsock error code 10054 maps to
 `{:error, :econnreset}` when the socket reports a connection reset.
 
-## Native Windows verification
+## Native Windows verification of earlier archives
 
 The `r387-2ac91d` archive passed on Windows 10 AMD64 build 19045. Its
 decoded TAR digest matched the original release asset before extraction.

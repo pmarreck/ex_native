@@ -234,7 +234,7 @@
       dynamicFloatShort = cRuntime.buildFloatShort pkgs;
       wasiPcre2 = wasiRuntime.out;
       wasiRuntime = cRuntime.buildRegexPcre2 pkgs.pkgsCross.wasi32;
-      wasiExporter = import ./nix/wasi-regex-export.nix {
+      wasiExporter = import ./nix/prefixed-regex-export.nix {
         inherit pkgs;
         runtime = wasiRuntime;
         wrapper = ./crates/exnative-expander/regex-export.c;
@@ -1322,6 +1322,7 @@
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
             portableCompiler arm64Compiler sdkFixture sdkLinuxAmd64 sdkLinuxArm64
+            windowsAmd64Compiler windowsAmd64Sdk windowsSdkPrograms
             wasiCompiler wasiCompilerBundle wasiSourceApplication
             cliPreference runtimeCodeEvidence
             applications.hello applications.calls applications.puts
@@ -1339,7 +1340,7 @@
             ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
             ++ pkgs.lib.concatMap builtins.attrValues closureFamilies)}
         bash ${./nix/derivation-closure.sh} roots > inputs
-        if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-frontend|exnative-compiled-frontend|exnative-parser-oracle|exnative-parser-alias-join-frames|exnative-evaluator-recordings|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
+        if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-windows-amd64-frontend-fixture|exnative-frontend|exnative-compiled-frontend|exnative-parser-oracle|exnative-parser-alias-join-frames|exnative-evaluator-recordings|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
@@ -7214,18 +7215,27 @@
         head -1 ${macosElixir}/bin/elixir |
           sed -E 's@/nix/store/[a-z0-9]+-@<nix>:@g' >"$out/elixir-shebang.txt"
       '';
-      windowsHostCompiler = arch: import ./nix/windows-compiler-host.nix {
-        inherit pkgs rustSpec compilerSources compilerVendor unicodeCaseData otpRelease coreApplications arch;
+      windowsRegex = cRuntime.buildRegexPcre2 pkgs.pkgsCross.mingw-msvcrt-x86_64;
+      windowsExporter = import ./nix/prefixed-regex-export.nix {
+        inherit pkgs;
+        runtime = windowsRegex;
+        wrapper = ./crates/exnative-expander/regex-export.c;
+      };
+      windowsHostCompiler = { arch, independent }: import ./nix/windows-compiler-host.nix {
+        inherit pkgs rustSpec compilerVendor unicodeCaseData otpRelease coreApplications arch independent;
+        compilerSources = sourcesFor independent;
+        sources = if independent then librarySources else null;
+        frontendFlags = pkgs.lib.optionalString independent " -Lnative=${(validatorFor windowsRegex).out}/lib -Lnative=${windowsExporter}/lib";
         revision = if self ? revCount && self ? shortRev
           then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
           else "revision unavailable";
       };
-      windowsAmd64Compiler = windowsHostCompiler "amd64";
-      windowsArm64Compiler = windowsHostCompiler "arm64";
+      windowsAmd64Compiler = windowsHostCompiler { arch = "amd64"; independent = true; };
+      windowsArm64Compiler = windowsHostCompiler { arch = "arm64"; independent = false; };
       windowsAmd64Frontend = import ./nix/windows-frontend-fixture.nix {
         inherit pkgs elixir;
         erlang = beam.erlang;
-        compiler = windowsAmd64Compiler;
+        compiler = windowsHostCompiler { arch = "amd64"; independent = false; };
       };
       windowsAmd64WineCheck = mode: product: pkgs.runCommand "exnative-mswin-amd64-${mode}-wine-check" {
         nativeBuildInputs = [ pkgs.wine64Packages.minimal pkgs.llvmPackages.llvm ];
@@ -7236,11 +7246,36 @@
       } ''
         bash ${./tests/m1/check-windows-host.sh} ${mode} ${product} "$out" ${./tests/m1/windows-host-macro.ex} \
           ${./tests/m1/windows-sdk-app.ex} \
-          ${pkgs.lib.optionalString (mode == "sdk-actors") ''
+          ${pkgs.lib.optionalString (mode == "sdk-actors" || mode == "frontend") ''
             ${./examples/actor-lifecycle.ex} ${./tests/networking/shared-listener.ex} ${./tests/networking/windows-passive-udp.ex}
           ''}
       '';
       windowsAmd64Rust = import ./nix/sdk-rust-windows.nix { inherit pkgs rustSpec; };
+      # Keep Windows OTP and the comparison compiler out of the SDK and
+      # its build and run tests. Only this comparison sees both outputs.
+      windowsReference = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
+      windowsSdkPrograms = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;
+      windowsCompare = name: programs: actors:
+        pkgs.runCommand "exnative-mswin-amd64-${name}-comparison" {
+          allowedReferences = [ ];
+        } ''
+          mkdir "$out"
+          cp -r --no-preserve=mode ${programs}/. "$out/"
+          for file in beam.stdout ${pkgs.lib.optionalString actors "actor.beam.stdout tcp.beam.stdout udp.beam.stdout"}; do
+            cp ${windowsReference}/"$file" "$out/$file"
+          done
+          diff -u "$out/beam.stdout" "$out/app.stdout"
+          diff -u "$out/beam.stdout" "$out/run.stdout"
+          ${pkgs.lib.optionalString actors ''
+            for file in actor.default actor.app actor.run; do
+              diff -u "$out/actor.beam.stdout" "$out/$file.stdout"
+            done
+            for name in tcp udp; do
+              diff -u "$out/$name.beam.stdout" "$out/$name.app.stdout"
+            done
+          ''}
+        '';
+      windowsSdkComparison = windowsCompare "sdk" windowsSdkPrograms true;
       windowsArm64Rust = import ./nix/sdk-rust-windows.nix {
         inherit pkgs rustSpec;
         arch = "arm64";
@@ -7250,8 +7285,11 @@
         paths = [ bigintVendor networkVendor graphemeVendor mathVendor smallAllocatorVendor ];
       };
       windowsAmd64Sdk = import ./nix/sdk-windows-amd64.nix {
-        inherit pkgs compilerNotices;
-        fixture = windowsAmd64Frontend;
+        inherit pkgs compilerNotices elixir;
+        compiler = windowsAmd64Compiler;
+        pcre2 = windowsRegex;
+        validator = validatorFor windowsRegex;
+        ryu = cRuntime.buildFloatShort pkgs.pkgsCross.mingw-msvcrt-x86_64;
         rust = windowsAmd64Rust;
         cargo = rust;
         vendor = sdkVendor;
@@ -7264,7 +7302,7 @@
       };
       windowsAmd64SourceBinutils = import ./nix/windows-source-built-binutils.nix { inherit pkgs; };
       windowsAmd64SourceBinutilsCheck = import ./nix/windows-source-built-binutils-check.nix {
-        inherit pkgs;
+        inherit pkgs compilerNotices;
         sdk = windowsAmd64Sdk;
         binutils = windowsAmd64SourceBinutils;
       };
@@ -10538,11 +10576,15 @@
         sdk-mswin-amd64-archive = sdkArchive pkgs "mswin-amd64" windowsAmd64Sdk;
         sdk-mswin-amd64-gnu-source-materials = windowsAmd64GnuSources;
         binutils-mswin-amd64-source-probe = windowsAmd64SourceBinutils;
-        sdk-mswin-amd64-source-built-binutils-check = windowsAmd64SourceBinutilsCheck;
-        sdk-mswin-amd64-wine-check = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;
-        frontend-mswin-amd64-fixture = windowsAmd64Frontend;
+        sdk-mswin-amd64-source-built-binutils-check = windowsCompare "binutils" windowsAmd64SourceBinutilsCheck false;
+        sdk-mswin-amd64-wine-check = windowsSdkComparison;
+        compiler = windowsAmd64Compiler;
+        inherit elixir;
+        pcre2 = windowsRegex;
+        validator = validatorFor windowsRegex;
+        ryu = cRuntime.buildFloatShort pkgs.pkgsCross.mingw-msvcrt-x86_64;
         compiler-mswin-amd64-wine-check = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
-        frontend-mswin-amd64-wine-check = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
+        frontend-mswin-amd64-wine-check = windowsReference;
         compiler-wasi = wasiCompilerBundle;
         wasi-compiler-probe = wasiCompilerProbe;
         application-notices = applicationNotices;
@@ -10644,8 +10686,8 @@
         inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison independentFrontend unicodeTables upstreamNotices;
         inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
-        windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
-        windowsSdk = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;
+        windowsFrontend = windowsReference;
+        windowsSdk = windowsSdkComparison;
       };
     };
       build = preference: buildWith { inherit preference; };

@@ -1,12 +1,19 @@
-# WebAssembly has no ELF symbol localization. Prefix the exact symbols
-# defined by the runtime archive when rebuilding it for the compiler.
+# COFF and WebAssembly cannot use the ELF symbol localization step.
+# Prefix every PCRE2 symbol defined by the runtime archive so only the
+# validation fork supplies the normal names when linking the compiler.
 # The application itself still links the ordinary, unmodified archive.
 { pkgs, runtime, wrapper }:
 runtime.overrideAttrs (_: old: {
-  pname = "exnative-wasi-regex-export";
+  pname = "exnative-isolated-regex-export";
+  outputs = [ "out" ];
+  buildPhase = ''
+    runHook preBuild
+    make -j"$NIX_BUILD_CORES" libpcre2-8.la
+    runHook postBuild
+  '';
   nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.llvmPackages.llvm ];
   preBuild = (old.preBuild or "") + ''
-    llvm-nm --extern-only --defined-only --format=posix ${runtime}/lib/libpcre2-8.a |
+    llvm-nm --extern-only --defined-only --format=posix ${runtime.out}/lib/libpcre2-8.a |
       awk '$1 ~ /^_?pcre2_[[:alnum:]_]+$/ { print "#define", $1, "exn_runtime_" $1 }' |
       sort -u > export-symbols.h
     grep -qx '#define pcre2_compile_8 exn_runtime_pcre2_compile_8' export-symbols.h
@@ -14,7 +21,7 @@ runtime.overrideAttrs (_: old: {
     cp export-symbols.h src/
   '';
   postBuild = (old.postBuild or "") + ''
-    "$CC" -O2 -std=c11 -Wall -Wextra -Werror -Isrc \
+    "$CC" -DPCRE2_STATIC -O2 -std=c11 -Wall -Wextra -Werror -Isrc \
       -c ${wrapper} -o export.o
     "$AR" rcs .libs/libpcre2-8.a export.o
     llvm-nm --defined-only --extern-only --format=posix .libs/libpcre2-8.a > exported

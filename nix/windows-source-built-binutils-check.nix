@@ -1,7 +1,8 @@
-{ pkgs, sdk, binutils }:
+{ pkgs, sdk, binutils, compilerNotices }:
 pkgs.runCommand "exnative-mswin-amd64-source-built-binutils-check" {
   nativeBuildInputs = [ pkgs.wine64Packages.minimal pkgs.llvmPackages.llvm ];
   allowedReferences = [ ];
+  EXN_COMPILER_NOTICES = compilerNotices;
   EXN_PROGRESS_LIMIT = ../tests/progress-limit.sh;
   EXN_CLI_HELPERS = ../tests/cli-helpers.sh;
 } ''
