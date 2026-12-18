@@ -208,3 +208,58 @@ for target in native actor; do
   env -i PATH=/unavailable "$name/target/debug/exnative-application" >actual
   printf 'handler\nMyApp.Other\n' | diff -u - actual
 done
+
+# Bind a module in a nested build pattern and a startup tuple. Keep
+# the source of the outer alias after the clause and in the fallback.
+mkdir -p projected-case/{config,lib}
+cp configured-handler/mix.exs projected-case/mix.exs
+cat >projected-case/lib/main.ex <<'EX'
+defmodule MyApp.Other do
+  def run, do: "outer"
+end
+defmodule MyApp.Handler do
+  def run, do: "inner"
+end
+defmodule MyApp do
+  def main do
+    IO.puts(apply(Application.fetch_env!(:my_app, :build), :run, []))
+    IO.puts(apply(Application.fetch_env!(:my_app, :startup), :run, []))
+    IO.puts(apply(Application.fetch_env!(:my_app, :after_case), :run, []))
+  end
+end
+EX
+cat >projected-case/config/config.exs <<'EX'
+import Config
+handler = MyApp.Other
+case {:ok, %{key: MyApp.Handler}, 42} do
+  {:ok, %{key: handler}, _} = _tuple when is_atom(handler) ->
+    config :my_app, :build, handler
+  _ -> config :my_app, :build, MyApp.Other
+end
+config :my_app, :after_case, handler
+EX
+cat >projected-case/config/runtime.exs <<'EX'
+import Config
+handler = MyApp.Other
+case {MyApp.Handler, System.get_env("EXN_SELECT"), :ok} do
+  {handler, "run", _} -> config :my_app, :startup, handler
+  _ -> config :my_app, :startup, handler
+end
+EX
+for target in native actor; do
+  app=projected-case-$target
+  exn emit-rust projected-case "--$target" --out-dir "$app"
+  exn explain-reachability projected-case "--$target" >"$app.json"
+  jq -e '
+    [.source_aliases[] | select(.config_receiver) |
+      [.config_path[1], .line, .atom]] | sort == [
+      ["after_case",2,"Elixir.MyApp.Other"],
+      ["build",3,"Elixir.MyApp.Handler"],
+      ["startup",2,"Elixir.MyApp.Other"],
+      ["startup",3,"Elixir.MyApp.Handler"]]' "$app.json"
+  cargo build --manifest-path "$app/Cargo.toml" --offline --frozen
+  env -i PATH=/unavailable EXN_SELECT=run "$app/target/debug/exnative-application" >"$app.run"
+  env -i PATH=/unavailable "$app/target/debug/exnative-application" >"$app.other"
+  printf 'inner\ninner\nouter\n' | diff -u - "$app.run"
+  printf 'inner\nouter\nouter\n' | diff -u - "$app.other"
+done

@@ -28,10 +28,17 @@ pub(super) fn clauses(options: &Term) -> Option<Vec<Clause<'_>>> {
 }
 
 impl Clause<'_> {
-    pub(super) fn scope(&self, locals: &choices::Locals, op: &str) -> choices::Locals {
+    pub(super) fn scope(
+        &self,
+        locals: &choices::Locals,
+        subject: Option<&Term>,
+    ) -> choices::Locals {
         let mut scoped = locals.clone();
-        if op == "case" {
-            choices::shadow(&mut scoped, self.head);
+        if let Some(source) = subject {
+            let [head] = list(self.head).expect("clause head") else {
+                unreachable!()
+            };
+            choices::bind(&mut scoped, head, source);
         } else {
             choices::invalidate(&mut scoped, self.head);
         }
@@ -93,7 +100,7 @@ impl Script {
         };
         let branches = if let Some(arms) = &arms {
             arms.iter()
-                .map(|arm| branch(arm.scope(&self.locals, op), Some(arm.body)))
+                .map(|arm| branch(arm.scope(&self.locals, prefix.first()), Some(arm.body)))
                 .collect::<Result<Vec<_>, _>>()?
         } else {
             let yes = get(options, "do").ok_or("runtime configuration needs a do branch")?;

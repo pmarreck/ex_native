@@ -6,37 +6,8 @@ use exnative_syntax::aliases::table::Table;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-// Case patterns introduce fresh bindings. Pinned names and guard reads
-// still refer to the surrounding scope unless rebound in the pattern.
-pub(super) fn shadow(locals: &mut Locals, pattern: &Term) {
-    if let Some(name) = variable(pattern) {
-        locals.bindings.remove(name);
-        return;
-    }
-    if let Some((op, _, args)) = triple(pattern) {
-        match atom(op) {
-            Some("^") => return,
-            Some("when") => {
-                if let Some([head, ..]) = list(args) {
-                    shadow(locals, head);
-                }
-                return;
-            }
-            _ => {}
-        }
-    }
-    if let Term::Tuple(parts) | Term::List { items: parts, .. } = pattern {
-        for part in parts {
-            shadow(locals, part);
-        }
-    }
-    if let Term::List {
-        tail: Some(tail), ..
-    } = pattern
-    {
-        shadow(locals, tail);
-    }
-}
+mod pattern;
+pub(super) use pattern::bind;
 
 #[derive(Clone, Default)]
 pub(super) struct Locals {
@@ -204,7 +175,7 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         && let Some(arms) = super::branches::clauses(options)
     {
         let results = arms.iter().map(|arm| {
-            let scoped = arm.scope(locals, name);
+            let scoped = arm.scope(locals, (name == "case").then(|| &args[0]));
             let mut writes = Vec::new();
             record(&scoped, &mut writes, path.clone(), arm.body);
             writes
@@ -434,19 +405,7 @@ impl SettingSites {
         use exnative_expander::settings::ConfigStep;
         match step {
             ConfigStep::Bind(pattern, value) => assign(&mut self.locals, pattern, value),
-            ConfigStep::Pattern(head, source) => {
-                let pattern = match triple(head) {
-                    Some((op, _, args)) if atom(op) == Some("when") => {
-                        list(args).and_then(|args| args.first()).unwrap_or(head)
-                    }
-                    _ => head,
-                };
-                if variable(pattern).is_some() {
-                    assign(&mut self.locals, pattern, source);
-                } else {
-                    shadow(&mut self.locals, pattern);
-                }
-            }
+            ConfigStep::Pattern(head, source) => bind(&mut self.locals, head, source),
             ConfigStep::Expression(value) => invalidate(&mut self.locals, value),
             ConfigStep::Enter => self.parents.push(self.locals.clone()),
             ConfigStep::Leave => {

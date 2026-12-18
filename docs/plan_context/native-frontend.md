@@ -26,7 +26,7 @@ the report leaves the resolution unconfirmed.
 The separate `parserAliases` comparison checks the syntax walker directly
 and consults the Rust expander for assumptions after `use`. Every test file
 compiled by the oracle must match. The checked-in list also prevents a
-previously verified file from disappearing from the comparison. All 18,091
+previously verified file from disappearing from the comparison. All 18,147
 traced references in 839 test files match pinned Elixir. Eleven still
 assume that `use` did not introduce an alias. In the separate Phoenix
 corpus the individual file comparison still misses the `Layouts` alias
@@ -1294,6 +1294,12 @@ each arm. It tracks local assignments up to the final expression and
 discards those bindings on leaving the arm. A pattern variable hides
 an outer variable of the same name. A guarded pattern cannot use the
 outer binding to prove that an arbitrary input names a compiled module.
+When the subject constructs a tuple, proper list or map with literal
+atom keys, nested bindings can carry the alias site from the matching
+value. Both sides of an assignment pattern see the same subject. The
+compiler treats computed map keys conservatively because they can
+replace an earlier field. A native and an actor program verify both
+startup choices and the binding after the case against Config.Reader.
 
 Four native programs run with three startup inputs each. Their output
 matched separate runs using Elixir 1.20.5 and `Config.Reader`. The tests
