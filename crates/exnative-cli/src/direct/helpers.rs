@@ -38,6 +38,7 @@ sources! {
     BadArity => "bad_arity_error",
     Calendar => "datetime",
     Task => "task",
+    ServerReport => "gen_server_report",
     Registry => "registry",
     RegistryStartup => "registry_startup",
     RegistryLock => "registry_lock",
@@ -129,6 +130,10 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
 pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: usize) {
     use Helper::*;
     match (module, name) {
+        ("Elixir.GenServer", "format_report") if arity == 1 => {
+            refs.helpers.insert(ServerReport);
+            return;
+        }
         ("Elixir.Logger.Utils", "translator") if arity == 2 => {
             refs.helpers.extend([LoggerUtils, LoggerTranslator]);
             return;
@@ -340,6 +345,7 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.Calendar" => "Elixir.Calendar",
         "Elixir.ExNative.Std.Registry" => "Elixir.Registry",
         "Elixir.ExNative.Std.Task" => "Elixir.Task",
+        "Elixir.ExNative.Std.GenServer" => "Elixir.GenServer",
         "Elixir.ExNative.Std.FunctionClauseError" => "Elixir.FunctionClauseError",
         "Elixir.ExNative.Std.Erlang.Logger" => "logger",
         "Elixir.ExNative.Std.Erlang.LoggerStdH" => "logger_std_h",
@@ -414,6 +420,7 @@ pub(super) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.LoggerStandardDevice" => LoggerDevice,
         "Elixir.Logger.Utils" => LoggerUtils,
         "Elixir.Logger.Translator" => LoggerTranslator,
+        "Elixir.GenServer" => ServerReport,
         "logger_filters" => LoggerFilters,
         "logger_std_h" => LoggerStandard,
         "Elixir.Exception" => ExceptionText,

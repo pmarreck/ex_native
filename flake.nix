@@ -1231,6 +1231,8 @@
         "server-spec-native ${./tests/project/gen-server/defaults.ex} native Counter.metadata"
         "server-spec-actor ${./tests/project/gen-server/defaults.ex} actor Counter.metadata"
         "server-interop ${./tests/project/gen-server/interop.ex} actor Interop.main"
+        "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
+        "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
         "server-actions ${./tests/project/gen-server/actions.ex} actor NativeGenServerActions.main"
         "server-deferred ${./tests/project/gen-server/deferred.ex} actor NativeGenServerRequests.main"

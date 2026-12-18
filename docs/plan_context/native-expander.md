@@ -1516,5 +1516,14 @@ checks that a later macro sees the definitions emitted by the first.
 compares the complete caller expansion against pinned Elixir. Generated
 defaults have different bodies and source locations. The separate
 `tests/project/gen-server/defaults.ex` exercises them through child
-specifications, code changes, termination and a running actor. It does
-not verify default handle_info logging or arbitrary child options.
+specifications, code changes, termination and a running actor. Arbitrary
+child options still need coverage.
+
+The generated callbacks look up the current registration at the time of
+the call. The [missing callback test](../../tests/project/gen-server/missing-callbacks.ex)
+checks both error messages before registration, while registered and
+after unregistering. The [unexpected message test](../../tests/project/gen-server/unexpected.ex)
+uses a primary Logger filter to verify the report label, domain, error
+tag and message for both named and unnamed servers. The filter invokes
+the report callback and checks its format and arguments. A subsequent
+call verifies that the worker retained its state.

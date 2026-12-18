@@ -1,17 +1,30 @@
 defmodule GenServer do
   defmacro __using__(opts) do
+    # Look up the current name when a callback runs. A process can be
+    # registered or renamed after its initializer returns.
+    identity = quote do
+      case :erlang.process_info(self(), :registered_name) do
+        {:registered_name, registered} -> registered
+        _ -> self()
+      end
+    end
+
     quote do
       @behaviour GenServer
       @before_compile GenServer
       def child_spec(arg), do: unquote(spec(opts))
       def handle_call(_, _, _) do
-        raise "attempted to call GenServer #{inspect(self())} but no handle_call/3 clause was provided"
+        raise "attempted to call GenServer #{inspect(unquote(identity))} but no handle_call/3 clause was provided"
       end
       def handle_cast(_, _) do
-        raise "attempted to cast GenServer #{inspect(self())} but no handle_cast/2 clause was provided"
+        raise "attempted to cast GenServer #{inspect(unquote(identity))} but no handle_cast/2 clause was provided"
       end
       def handle_info(message, state) do
-        :logger.error(~c"~p ~p received unexpected message in handle_info/2: ~p", [__MODULE__, self(), message])
+        name = unquote(identity)
+        report = %{label: {GenServer, :no_handle_info},
+                   report: %{module: __MODULE__, name: name, message: message}}
+        :logger.error(report, %{domain: [:otp, :elixir], error_logger: %{tag: :error_msg},
+                                 report_cb: &GenServer.format_report/1})
         {:noreply, state}
       end
       def terminate(_, _), do: :ok
