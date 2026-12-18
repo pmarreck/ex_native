@@ -1,5 +1,15 @@
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProcessInfoField {
+    ErrorHandler,
+    Priority,
+    GarbageCollection,
+    Suspending,
+    HeapSize,
+    TotalHeapSize,
+    #[cfg(feature = "actor-location")]
+    StackSize,
+    #[cfg(feature = "actor-location")]
+    Reductions,
     RegisteredName,
     TrapExit,
     Links,
@@ -20,6 +30,16 @@ pub enum ProcessInfoField {
 }
 
 pub enum ProcessInfoValue {
+    ErrorHandler(&'static str),
+    Priority(&'static str),
+    GarbageCollection,
+    Suspending,
+    HeapSize(usize),
+    TotalHeapSize(usize),
+    #[cfg(feature = "actor-location")]
+    StackSize(usize),
+    #[cfg(feature = "actor-location")]
+    Reductions(usize),
     RegisteredName(Option<&'static str>),
     TrapExit(bool),
     Links(Vec<ActorId>),
@@ -76,7 +96,9 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }
         let mut rejected = Vec::new();
         let mut tasks = self.system.tasks.lock().unwrap();
-        let count = self.message_count_locked(pid, &mut tasks, &mut rejected);
+        let count = self
+            .mailbox_usage_locked(pid, &mut tasks, Some(&mut rejected))
+            .map(|usage| usage.0);
         drop(tasks);
         drop(rejected);
         count
@@ -92,8 +114,14 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }
         let mut rejected = Vec::new();
         let mut tasks = self.system.tasks.lock().unwrap();
-        let message_count = if fields.contains(&ProcessInfoField::MessageQueueLen) {
-            Some(self.message_count_locked(pid, &mut tasks, &mut rejected)?)
+        let mailbox = if fields.contains(&ProcessInfoField::MessageQueueLen) {
+            Some(self.mailbox_usage_locked(pid, &mut tasks, Some(&mut rejected))?)
+        } else if fields.iter().any(|field| {
+            matches!(field, ProcessInfoField::HeapSize | ProcessInfoField::TotalHeapSize)
+        }) {
+            // Heap inspection must not deliver a pending alias or retire a monitor.
+            // A closed mailbox owns no slots even if its record still exists.
+            Some(self.mailbox_usage_locked(pid, &mut tasks, None).unwrap_or_default())
         } else {
             None
         };
@@ -103,27 +131,76 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         #[cfg(feature = "actor-saved-calls")]
         let mut calls = None;
         #[cfg(feature = "actor-location")]
-        let mut location = None;
+        let mut activity_snapshot = None;
+        #[cfg(feature = "actor-location")]
+        let mut activity =
+            || *activity_snapshot.get_or_insert_with(|| *record.signals.location.lock().unwrap());
+        // Shallow actor-owned storage in machine words. Never charge a
+        // shared payload to every actor that holds a reference to it.
+        let heap_words = |slots: usize| {
+            let bytes = std::mem::size_of_val(record)
+                + std::mem::size_of_val(record.signals.as_ref())
+                + std::mem::size_of_val(record.dictionary.as_ref())
+                + std::mem::size_of::<Mailbox<M>>()
+                + slots * std::mem::size_of::<Message<M>>();
+            bytes.div_ceil(std::mem::size_of::<usize>())
+        };
         let values = fields
             .iter()
             .map(|field| match field {
+                ProcessInfoField::ErrorHandler => ProcessInfoValue::ErrorHandler("error_handler"),
+                ProcessInfoField::Priority => ProcessInfoValue::Priority("normal"),
+                ProcessInfoField::GarbageCollection => ProcessInfoValue::GarbageCollection,
+                ProcessInfoField::Suspending => ProcessInfoValue::Suspending,
+                ProcessInfoField::HeapSize => {
+                    ProcessInfoValue::HeapSize(heap_words(mailbox.expect("heap snapshot").0))
+                }
+                ProcessInfoField::TotalHeapSize => {
+                    ProcessInfoValue::TotalHeapSize(heap_words(mailbox.expect("heap snapshot").1))
+                }
+                #[cfg(feature = "actor-location")]
+                ProcessInfoField::StackSize => ProcessInfoValue::StackSize(activity().frames),
+                #[cfg(feature = "actor-location")]
+                ProcessInfoField::Reductions => ProcessInfoValue::Reductions(activity().entries),
                 ProcessInfoField::RegisteredName => ProcessInfoValue::RegisteredName(record.name),
                 ProcessInfoField::TrapExit => ProcessInfoValue::TrapExit(record.trap_exit),
-                ProcessInfoField::Links => ProcessInfoValue::Links(Self::linked_processes(pid, record)),
-                ProcessInfoField::MonitoredBy => ProcessInfoValue::MonitoredBy(Self::monitor_observers(&tasks, record)),
-                ProcessInfoField::Monitors => ProcessInfoValue::Monitors(Self::monitor_subjects(&tasks, record)),
+                ProcessInfoField::Links => {
+                    ProcessInfoValue::Links(Self::linked_processes(pid, record))
+                }
+                ProcessInfoField::MonitoredBy => {
+                    ProcessInfoValue::MonitoredBy(Self::monitor_observers(&tasks, record))
+                }
+                ProcessInfoField::Monitors => {
+                    ProcessInfoValue::Monitors(Self::monitor_subjects(&tasks, record))
+                }
                 #[cfg(feature = "actor-group-leader")]
                 ProcessInfoField::GroupLeader => ProcessInfoValue::GroupLeader(record.group_leader),
-                ProcessInfoField::MessageQueueLen => ProcessInfoValue::MessageQueueLen(message_count.expect("requested queue length")),
+                ProcessInfoField::MessageQueueLen => {
+                    ProcessInfoValue::MessageQueueLen(mailbox.expect("requested queue length").0)
+                }
                 #[cfg(feature = "actor-location")]
-                ProcessInfoField::CurrentFunction => ProcessInfoValue::CurrentFunction(*location.get_or_insert_with(|| record.signals.current_function())),
+                ProcessInfoField::CurrentFunction => ProcessInfoValue::CurrentFunction(
+                    activity()
+                        .location
+                        .unwrap_or_else(|| record.signals.initial_call()),
+                ),
                 #[cfg(feature = "actor-location")]
-                ProcessInfoField::InitialCall => ProcessInfoValue::InitialCall(record.signals.initial_call()),
-                ProcessInfoField::Dictionary => ProcessInfoValue::Dictionary(record.dictionary.clone()),
+                ProcessInfoField::InitialCall => {
+                    ProcessInfoValue::InitialCall(record.signals.initial_call())
+                }
+                ProcessInfoField::Dictionary => {
+                    ProcessInfoValue::Dictionary(record.dictionary.clone())
+                }
                 #[cfg(feature = "actor-status")]
-                ProcessInfoField::Status => ProcessInfoValue::Status(*status.get_or_insert_with(|| record.signals.status.read())),
+                ProcessInfoField::Status => ProcessInfoValue::Status(
+                    *status.get_or_insert_with(|| record.signals.status.read()),
+                ),
                 #[cfg(feature = "actor-saved-calls")]
-                ProcessInfoField::LastCalls => ProcessInfoValue::LastCalls(calls.get_or_insert_with(|| record.signals.history.lock().unwrap().snapshot()).clone()),
+                ProcessInfoField::LastCalls => ProcessInfoValue::LastCalls(
+                    calls
+                        .get_or_insert_with(|| record.signals.history.lock().unwrap().snapshot())
+                        .clone(),
+                ),
             })
             .collect();
         drop(tasks);
@@ -132,14 +209,22 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     fn linked_processes(pid: ActorId, process: &ProcessRecord<M, R>) -> Vec<ActorId> {
-        process.links.keys().map(|&process| ActorId {
-            runtime: pid.runtime,
-            process,
-        }).collect()
+        process
+            .links
+            .keys()
+            .map(|&process| ActorId {
+                runtime: pid.runtime,
+                process,
+            })
+            .collect()
     }
 
     fn monitor_observers(tasks: &ActorTasks<M, R>, process: &ProcessRecord<M, R>) -> Vec<ActorId> {
-        process.watched_by.iter().map(|id| tasks.monitors[id].observer).collect()
+        process
+            .watched_by
+            .iter()
+            .map(|id| tasks.monitors[id].observer)
+            .collect()
     }
 
     fn monitor_subjects(
@@ -161,12 +246,12 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             .collect()
     }
 
-    fn message_count_locked(
+    fn mailbox_usage_locked(
         &self,
         pid: ActorId,
         tasks: &mut ActorTasks<M, R>,
-        _rejected: &mut Vec<Message<M>>,
-    ) -> Option<usize> {
+        _delivery: Option<&mut Vec<Message<M>>>,
+    ) -> Option<(usize, usize)> {
         let mailbox = tasks
             .endpoints
             .get(&pid.process)?
@@ -176,22 +261,27 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         let mut queue = mailbox.queue.lock().unwrap();
         let pending = queue.as_mut()?;
         #[cfg(not(feature = "actor-aliases"))]
-        let count = pending.len();
+        let usage = (pending.len(), pending.capacity());
         #[cfg(feature = "actor-aliases")]
-        let (count, admission) = {
-            let admission = pending.admit(&self.system.aliases, Deadline::Infinite);
-            let count = pending.ready.iter().map(VecDeque::len).sum();
-            (count, admission)
+        let (usage, admission) = {
+            let admission = _delivery.map(|rejected| {
+                (pending.admit(&self.system.aliases, Deadline::Infinite), rejected)
+            });
+            let count = pending.pending.len()
+                + pending.ready.iter().map(VecDeque::len).sum::<usize>();
+            let capacity = pending.pending.capacity()
+                + pending.ready.iter().map(VecDeque::capacity).sum::<usize>();
+            ((count, capacity), admission)
         };
         drop(queue);
         #[cfg(feature = "actor-aliases")]
-        {
+        if let Some((admission, rejected)) = admission {
             for reference in admission.retired {
                 tasks.remove_monitor(reference.get());
             }
-            _rejected.extend(admission.rejected);
+            rejected.extend(admission.rejected);
         }
-        Some(count)
+        Some(usage)
     }
 
     /// The dictionary of `pid`, or `None` when no such process is alive on
@@ -203,9 +293,9 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     {
         let shared = self.read_process(pid, |_, record| record.dictionary.clone())?;
         Some(
-            shared
-                .downcast::<D>()
-                .unwrap_or_else(|_| unreachable!("every process of a program has its dictionary type")),
+            shared.downcast::<D>().unwrap_or_else(|_| {
+                unreachable!("every process of a program has its dictionary type")
+            }),
         )
     }
 

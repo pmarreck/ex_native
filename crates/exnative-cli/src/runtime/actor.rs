@@ -446,7 +446,7 @@ struct ProcessSignals<R> {
     #[cfg(feature = "actor-location")]
     initial: OnceLock<Location>,
     #[cfg(feature = "actor-location")]
-    location: Mutex<Option<Location>>,
+    location: Mutex<Activity>,
     #[cfg(feature = "actor-status")]
     status: Arc<process_status::Status>,
     #[cfg(feature = "actor-saved-calls")]

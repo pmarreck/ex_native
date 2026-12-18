@@ -1602,12 +1602,12 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 }
             }
             FunctionTail::Ordinary | FunctionTail::Loop => {
+                if looping {
+                    rust.push_str("    'exn_self: loop { ");
+                }
+                // A self tail call reuses its frame but starts a new source invocation.
                 process_info::enter_function(&mut rust, &function.origin, representation);
-                rust.push_str(if looping {
-                    "    'exn_self: loop { return Ok("
-                } else {
-                    "    Ok("
-                });
+                rust.push_str(if looping { "return Ok(" } else { "    Ok(" });
                 let _moved = moves::ClauseScope::enter(moves::single_use_parameters(
                     representation.shapes,
                     &function.body,
@@ -4396,12 +4396,17 @@ fn expression<'a>(
         ExprKind::ProcessInfo(call) => {
             rust.push_str("{ let _pid = ");
             expression(&call.pid, indices, rust, line, mappings, representation);
-            rust.push_str("; let _item = ");
-            expression(&call.item, indices, rust, line, mappings, representation);
+            let arity = if let Some(item) = &call.item {
+                rust.push_str("; let _item = ");
+                expression(item, indices, rust, line, mappings, representation);
+                2
+            } else {
+                1
+            };
             if call.elixir {
-                representation.record_call(rust, "Elixir.Process", "info", 2);
+                representation.record_call(rust, "Elixir.Process", "info", arity);
             }
-            representation.record_call(rust, "erlang", "process_info", 2);
+            representation.record_call(rust, "erlang", "process_info", arity);
             if let Some(snapshot) = &call.snapshot {
                 process_info::snapshot_reader(
                     snapshot,

@@ -1,4 +1,89 @@
 defmodule NativeProcessInfoContract do
+  # Native counters count source invocations, live frames and occupied
+  # mailbox slots. The VM measures different units, so check these separately.
+  def accounting do
+    pid = self()
+    {:reductions, before_count} = Process.info(pid, :reductions)
+    {:stack_size, baseline} = Process.info(pid, :stack_size)
+    {frames, count} = recur(pid, 24)
+    {:stack_size, after_call} = Process.info(pid, :stack_size)
+    IO.inspect({count >= before_count + 25, frames > baseline, after_call == baseline})
+    {:heap_size, initial} = Process.info(pid, :heap_size)
+    send(pid, :one)
+    {:heap_size, queued} = Process.info(pid, :heap_size)
+    receive do :one -> :ok end
+    {:heap_size, final} = Process.info(pid, :heap_size)
+    IO.inspect({queued > initial, initial == final})
+  end
+
+  defp recur(pid, 0) do
+    {:stack_size, frames} = Process.info(pid, :stack_size)
+    {:reductions, count} = Process.info(pid, :reductions)
+    {frames, count}
+  end
+  defp recur(pid, n), do: recur(pid, n - 1)
+
+  @fields [:current_function, :initial_call, :status, :message_queue_len, :links,
+           :dictionary, :trap_exit, :error_handler, :priority, :group_leader,
+           :total_heap_size, :heap_size, :stack_size, :reductions, :garbage_collection,
+           :suspending]
+  defp live(info) when is_list(info), do: info
+  defp default_fields do
+    parent = self()
+    {pid, ref} = spawn_monitor(fn ->
+      Process.put(:test, :ok)
+      send(parent, :ready)
+      receive do :stop -> :ok end
+    end)
+    receive do :ready -> :ok end
+    values = live(Process.info(pid))
+    IO.inspect(Keyword.keys(values) == @fields)
+    IO.inspect(Keyword.get(values, :trap_exit) == false)
+    IO.inspect(Keyword.get(values, :dictionary) == [test: :ok])
+    IO.inspect(Keyword.get(values, :group_leader) == Process.group_leader())
+    IO.inspect(Keyword.get(values, :priority) == :normal)
+    IO.inspect(Keyword.get(values, :error_handler) == :error_handler)
+    IO.inspect(Keyword.get(values, :suspending) == [])
+    Process.register(pid, :default_info_target)
+    named = live(:erlang.process_info(pid))
+    IO.inspect(Keyword.keys(named) == [:registered_name | @fields])
+    IO.inspect(Keyword.get(named, :registered_name) == :default_info_target)
+    send(pid, :queued)
+    IO.inspect(Keyword.get(live(Process.info(pid)), :message_queue_len) == 1)
+    send(pid, :stop)
+    receive do {:DOWN, ^ref, :process, ^pid, :normal} -> :ok end
+    IO.inspect(Process.info(pid))
+    IO.inspect(:erlang.process_info(pid))
+    IO.inspect(Keyword.get(live(Process.info(self())), :current_function))
+    IO.inspect(invalid_default_pid())
+  end
+
+  defp invalid_default_pid do
+    Process.info(:invalid)
+  rescue
+    e in ArgumentError -> Exception.message(e)
+  end
+
+  defp resource_fields do
+    pid = self()
+    [heap_size: heap, total_heap_size: total, stack_size: stack, reductions: count,
+     heap_size: again, reductions: same] = Process.info(pid, [:heap_size, :total_heap_size, :stack_size,
+       :reductions, :heap_size, :reductions])
+    IO.inspect({heap > 0, total >= heap, stack > 0, count >= 0, heap == again, count == same})
+    {:garbage_collection, options} = Process.info(pid, :garbage_collection)
+    IO.inspect(Keyword.keys(options) == [:max_heap_size, :min_bin_vheap_size, :min_heap_size, :fullsweep_after, :minor_gcs])
+    {:priority, priority} = Process.info(pid, :priority)
+    {:suspending, suspended} = Process.info(pid, :suspending)
+    {:error_handler, handler} = Process.info(pid, :error_handler)
+    IO.inspect({priority, suspended, handler})
+    IO.inspect(observe_activity(pid, count))
+  end
+
+  defp observe_activity(pid, before_count) do
+    {:reductions, after_count} = Process.info(pid, :reductions)
+    after_count > before_count
+  end
+
   defp spawn_argument_error(args) do
     {pid, ref} = spawn_monitor(__MODULE__, :wait_for_release, args)
     send(pid, :release)
@@ -111,6 +196,8 @@ defmodule NativeProcessInfoContract do
   end
 
   def main do
+    default_fields()
+    resource_fields()
     flags()
     locations()
     IO.inspect(Process.info(self(), :status))

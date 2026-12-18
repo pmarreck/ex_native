@@ -11,6 +11,10 @@ use crate::analysis::{FunctionId, Type};
 use crate::wire::StructInspection;
 use std::collections::{BTreeMap, BTreeSet};
 
+// The pinned runtime enumerates these fixed heap-limit keys in lexical
+// order. This also permits inspecting them inside default process info.
+pub const HEAP_LIMIT_KEYS: [&str; 4] = ["error_logger", "include_shared_binaries", "kill", "size"];
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum EncodedTerm {
     MapKey,
@@ -699,7 +703,10 @@ impl Shapes {
             }
             Some(Shape::Map(None, _)) => true,
             Some(Shape::Map(Some((key, value)), fields))
-                if (sorted_maps || fields.as_ref().is_some_and(|fields| fields.len() <= 1))
+                if (sorted_maps
+                    || fields.as_ref().is_some_and(|fields| {
+                        fields.len() <= 1 || fields.keys().map(String::as_str).eq(HEAP_LIMIT_KEYS)
+                    }))
                     && (matches!(key, Type::Atom(_) | Type::Integer | Type::Binary)
                         || (sorted_maps
                             && (self.is_inspect_sort_key(*key)

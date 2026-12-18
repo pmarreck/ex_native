@@ -1029,8 +1029,24 @@ a raw self query and a query through the Elixir wrapper. A named spawn
 retains its module, name and argument count before its PID becomes
 visible. A function capture starts at `{:erlang, :apply, 2}`.
 
-Default process information still needs a documented native interpretation
-of VM-specific fields such as heap size, garbage collection and reductions.
-The reference comparison for `Process.info/1` checks the ordered field
-names for a living process, the result for a dead PID and the error for
-invalid input. It omits the registered name on an unnamed process.
+The actor target supports `Process.info/1` and `:erlang.process_info/1`.
+The comparison with pinned Elixir checks field order, the optional leading
+registered name, dictionary and mailbox contents, the wrapper's own current
+function, dead PIDs and invalid input. Explicit requests keep duplicates
+and preserve the caller's order.
+
+Native counters use the same keys as OTP but measure different things.
+`:reductions` counts source function entries, including self tail calls.
+`:stack_size` counts active source frames. The two heap sizes count machine
+words for the actor record, signals, dictionary storage, mailbox and message
+slots. `:heap_size` counts occupied slots and `:total_heap_size` counts
+allocated capacity. These shallow sizes exclude shared payloads, indirect
+allocations and allocator overhead. Reading only heap sizes leaves pending
+alias signals alone. A native regression checks stack unwinding, tail calls
+and mailbox growth and release with one, two and four workers.
+
+The runtime uses reference counting. It reports zero collection counts,
+thresholds and heap limits with all limit flags disabled. These values
+describe the absence of a generational collector and configured limits.
+They differ from BEAM's collection policy. Actors report normal priority,
+the standard error handler and an empty suspension list.

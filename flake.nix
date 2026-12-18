@@ -1078,7 +1078,7 @@
         erlangMatchErrorApp erlangMatchErrorActor processDictionarySnapshotApp processDictionarySnapshotActor;
       runtimeApplications = {
         inherit
-          processAliasApp processMonitorApp processInfoApp processHibernateApp processHibernateRoot
+          processAliasApp processMonitorApp processInfoApp processInfoAccounting processHibernateApp processHibernateRoot
           processInfoAliases processMonitorInformationApp processGroupLeaderApp
           directGroupLeaderApp actorMapKeysApp processSpawnApp
           uniqueIntegerNative uniqueIntegerActors systemInformationActor
@@ -5060,6 +5060,8 @@
         "NativeRootHibernate.main/0" { actorVendor = actorBigintVendor; };
       processInfoApp = applicationTargetWith "actor" ./tests/stdlib/native "process_info"
         "NativeProcessInfoContract.main/0" { actorVendor = actorBigintVendor; };
+      processInfoAccounting = applicationTargetWith "actor" ./tests/stdlib/native "process_info"
+        "NativeProcessInfoContract.accounting/0" { actorVendor = actorBigintVendor; };
       processInfoAliases = applicationTargetWith "actor" ./tests/stdlib/native "process_info"
         "NativeProcessInfoContract.aliases/0" { actorVendor = actorBigintVendor; };
       processMonitorInformationApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor_information"
@@ -5108,7 +5110,10 @@
           -e 'NativeProcessInfoContract.aliases()' > "$out/beam-aliases.out"
         timeout 120 elixir -r ${./tests/stdlib/native/process_group_leader.ex} \
           -e 'NativeProcessGroupLeaderContract.direct()' > "$out/beam-direct-group-leader.out"
+        printf '{true, true, true}\n{true, true}\n' > accounting.expected
         for workers in 1 2 4; do
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoAccounting} > "$out/accounting-$workers.out"
+          diff -u accounting.expected "$out/accounting-$workers.out"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoApp} > "$out/native-$workers.out"
           ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_hibernate.ex} \
             -e 'NativeHibernateContract.main()' > "$out/hibernate-beam-$workers.out"
@@ -5156,6 +5161,7 @@
         mkdir -p "$out/hibernate"
         cp ${processHibernateApp.src}/reachability.json "$out/hibernate/reachability.json"
         jq -e '(.adapters | has("erlang.process_flag/3")) and (.capabilities | has("actor-saved-calls"))' ${processInfoApp.src}/reachability.json
+        jq -e '.adapters | has("Process.info/1") and has("erlang.process_info/1")' ${processInfoApp.src}/reachability.json
         cp ${processInfoApp.src}/reachability.json "$out/reachability.json"
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -6960,7 +6966,7 @@
           ${./tests/stdlib/native}/coverage.exs ${./frontend} ${./tests/stdlib/native/pending.exs} \
           ${stdlibNativeApplications.keyword.src}/reachability.json \
           ${stdlibNativeApplications.stream_cycle_timers.src}/reachability.json \
-          "$logger_report" \
+          "$logger_report" ${processInfoEvidence}/reachability.json \
           ${reachabilityReports stdlibNativeApplications} ${reachabilityReports upstreamApplications} \
           ${binaryBasicsEvidence}/reachability.json ${binaryStringEvidence}/reachability.json \
           ${unicodeNormalizationEvidence}/reachability.json \

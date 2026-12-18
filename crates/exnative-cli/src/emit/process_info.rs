@@ -1,3 +1,4 @@
+mod resources;
 use super::{Representation, Shape, Type, references};
 use crate::analysis::{ProcessInfoCall, ProcessInfoItem};
 use std::fmt::Write;
@@ -48,11 +49,15 @@ pub(super) fn process_info(
             dictionary.cell
         );
     }
-    let item = rep.project_operand("_item", call.item.ty, Type::ATOM);
     if let Some(list) = call.list {
         let output = snapshot(call, list, result, &missing, rep);
         return format!("let _process: actor_runtime::ActorId = {pid}; {output}");
     }
+    let item = rep.project_operand(
+        "_item",
+        call.item.as_ref().expect("single item").ty,
+        Type::ATOM,
+    );
     let mut branches = String::new();
     for &(field, tuple_type) in &call.fields {
         let label = field.label();
@@ -61,6 +66,24 @@ pub(super) fn process_info(
             rep.shapes.convert(&value, tuple_type, result)
         };
         let branch = match field {
+            ProcessInfoItem::HeapSize
+            | ProcessInfoItem::TotalHeapSize
+            | ProcessInfoItem::StackSize
+            | ProcessInfoItem::Reductions
+            | ProcessInfoItem::ErrorHandler
+            | ProcessInfoItem::Priority
+            | ProcessInfoItem::GarbageCollection
+            | ProcessInfoItem::Suspending => {
+                let value = tuple(&resources::render(field, tuple_type, rep));
+                let variant = resources::variant(field);
+                format!("match _actor.process_info_snapshot(_process, &[actor_runtime::ProcessInfoField::{field:?}]) {{
+                    Some(mut items) => match items.pop().unwrap() {{
+                        actor_runtime::ProcessInfoValue::{variant} => {value},
+                        _ => unreachable!(),
+                    }},
+                    None => {missing},
+                }}")
+            }
             ProcessInfoItem::RegisteredName => {
                 let empty = call.unregistered.expect("unregistered empty list");
                 let (name, empty) = if call.elixir {
@@ -89,11 +112,11 @@ pub(super) fn process_info(
             ),
             ProcessInfoItem::InitialCall => format!(
                 "match _actor.initial_call(_process) {{ Some(value) => {}, None => {missing} }}",
-                tuple(&current_function(false, rep))
+                tuple(&current_function(false, false, rep))
             ),
             ProcessInfoItem::CurrentFunction => format!(
                 "match _actor.current_function(_process) {{ Some(value) => {}, None => {missing} }}",
-                tuple(&current_function(call.elixir, rep))
+                tuple(&current_function(call.elixir, false, rep))
             ),
             ProcessInfoItem::Status => format!(
                 "match _actor.process_status(_process) {{ Some(status) => {}, None => {missing} }}",
@@ -182,12 +205,11 @@ fn snapshot(
         )
         .unwrap();
     }
-    let selection = references::variants(
-        "_item",
-        call.item.ty,
-        "_items",
-        rep.shapes,
-        |list, ty| match rep.shapes.list_element(ty) {
+    let selection = if let Some(item) = &call.item {
+        references::variants("_item", item.ty, "_items", rep.shapes, |list, ty| match rep
+            .shapes
+            .list_element(ty)
+        {
             Some(None) => "Vec::new()".into(),
             Some(Some(element)) => {
                 let operand = rep.project_operand("_field", element, Type::ATOM);
@@ -204,8 +226,15 @@ fn snapshot(
                 )
             }
             None => INVALID_ITEM.into(),
-        },
-    );
+        })
+    } else {
+        let mut fields = String::from("vec![");
+        for (field, _) in &call.fields {
+            write!(fields, "actor_runtime::ProcessInfoField::{field:?},").unwrap();
+        }
+        fields.push(']');
+        fields
+    };
     let output = rep.shapes.list_element(list).flatten().map_or_else(
         || EMPTY_LIST.into(),
         |element| snapshot_values(call, element, rep),
@@ -234,14 +263,18 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
                 let empty = rep.shapes.convert(EMPTY_LIST, empty, fields[1]);
                 format!("match value {{ Some(name) => {name}, None => {empty} }}")
             }
+            ProcessInfoItem::HeapSize | ProcessInfoItem::TotalHeapSize |
+            ProcessInfoItem::StackSize | ProcessInfoItem::Reductions |
+            ProcessInfoItem::ErrorHandler | ProcessInfoItem::Priority |
+            ProcessInfoItem::GarbageCollection | ProcessInfoItem::Suspending => resources::render(field, tuple, rep),
             ProcessInfoItem::TrapExit => r#"if value { "true" } else { "false" }"#.into(),
             ProcessInfoItem::Links | ProcessInfoItem::MonitoredBy => {
                 "List::from_values(value.into_iter())".into()
             }
             ProcessInfoItem::Monitors => monitor_list("value", tuple, rep),
             ProcessInfoItem::Dictionary => "_read_dictionary(value.downcast_ref::<ActorDictionary>().expect(\"program dictionary\"))".into(),
-            ProcessInfoItem::CurrentFunction => current_function(call.elixir, rep),
-            ProcessInfoItem::InitialCall => current_function(false, rep),
+            ProcessInfoItem::CurrentFunction => current_function(call.elixir, call.item.is_none(), rep),
+            ProcessInfoItem::InitialCall => current_function(false, false, rep),
             ProcessInfoItem::GroupLeader | ProcessInfoItem::Status => "value".into(),
             ProcessInfoItem::LastCalls => saved_calls(tuple, rep),
             ProcessInfoItem::MessageQueueLen if rep.bigint => "Integer::Small(value as i64)".into(),
@@ -249,17 +282,26 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
         };
         let rendered = format!("crate::ExnShared::new(({label:?}, {value}))");
         let rendered = rep.shapes.convert(&rendered, tuple, element);
+        let variant = resources::variant(field);
         write!(
             arms,
-            "actor_runtime::ProcessInfoValue::{field:?}(value) => {rendered}, "
+            "actor_runtime::ProcessInfoValue::{variant} => {rendered}, "
         )
         .unwrap();
     }
+    let (prefix, filter) = if call.item.is_none() {
+        (
+            "let _unnamed = matches!(_values.first(), Some(actor_runtime::ProcessInfoValue::RegisteredName(None)));",
+            ".skip(usize::from(_unnamed))",
+        )
+    } else {
+        ("", "")
+    };
     format!(
-        "List::from_values(_values.into_iter().map(|value| match value {{
+        "{{ {prefix} List::from_values(_values.into_iter(){filter}.map(|value| match value {{
             {arms}
             _ => unreachable!(\"snapshot returns requested fields\"),
-        }}))"
+        }})) }}"
     )
 }
 
@@ -409,8 +451,10 @@ pub(super) fn enter_function(
     }
 }
 
-fn current_function(elixir: bool, rep: Representation<'_>) -> String {
-    let location = if elixir {
+fn current_function(elixir: bool, defaults: bool, rep: Representation<'_>) -> String {
+    let location = if elixir && defaults {
+        r#"if _actor.pid() == _process { ("Elixir.Process", "info", 1) } else { value }"#
+    } else if elixir {
         r#"if _actor.pid() == _process { ("Elixir.Process", "info", 2) } else { value }"#
     } else {
         "value"

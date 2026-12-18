@@ -350,6 +350,7 @@ pub enum Adapter {
     },
     ActorInfo {
         elixir: bool,
+        defaults: bool,
     },
     ActorMonitor {
         direct: bool,
@@ -1081,8 +1082,14 @@ impl Adapter {
                 names: true,
                 elixir: true,
             }),
-            ("erlang", "process_info", 2) => Some(Self::ActorInfo { elixir: false }),
-            ("Process", "info", 2) => Some(Self::ActorInfo { elixir: true }),
+            ("erlang", "process_info", arity @ (1 | 2)) => Some(Self::ActorInfo {
+                elixir: false,
+                defaults: arity == 1,
+            }),
+            ("Process", "info", arity @ (1 | 2)) => Some(Self::ActorInfo {
+                elixir: true,
+                defaults: arity == 1,
+            }),
             ("Process", "monitor", arity @ (1 | 2)) => Some(Self::ActorMonitor {
                 direct: false,
                 options: arity == 2,
@@ -2324,8 +2331,22 @@ impl Adapter {
                 names: true,
                 elixir: true,
             } => "Process.registered/0",
-            Self::ActorInfo { elixir: false } => "erlang.process_info/2",
-            Self::ActorInfo { elixir: true } => "Process.info/2",
+            Self::ActorInfo {
+                elixir: false,
+                defaults: true,
+            } => "erlang.process_info/1",
+            Self::ActorInfo {
+                elixir: false,
+                defaults: false,
+            } => "erlang.process_info/2",
+            Self::ActorInfo {
+                elixir: true,
+                defaults: true,
+            } => "Process.info/1",
+            Self::ActorInfo {
+                elixir: true,
+                defaults: false,
+            } => "Process.info/2",
             Self::ActorMonitor {
                 direct: false,
                 options: false,
@@ -3957,7 +3978,7 @@ impl TypedExpr {
             ),
             ExprKind::ProcessInfo(call) => (
                 from_ref(call.pid.as_ref()),
-                from_ref(call.item.as_ref()),
+                call.item.as_deref().map_or(&[][..], from_ref),
                 call.snapshot.as_deref(),
             ),
             ExprKind::ActorSetGroupLeader { first, second, .. } => {
@@ -12060,9 +12081,10 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::ActorInfo { elixir } => {
+            Adapter::ActorInfo { elixir, defaults } => {
                 let pid = args.next().expect("resolved process info PID");
-                let item = args.next().expect("resolved process info item");
+                let item = args.next();
+                debug_assert_eq!(defaults, item.is_none());
                 self.record_capability("actor-process-info", adapter.name());
                 self.process_information(pid, item, elixir)?
             }

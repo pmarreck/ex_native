@@ -18,26 +18,54 @@ pub enum ProcessInfoItem {
     Status,
     CurrentFunction,
     InitialCall,
+    ErrorHandler,
+    Priority,
+    TotalHeapSize,
+    HeapSize,
+    StackSize,
+    Reductions,
+    GarbageCollection,
+    Suspending,
 }
 
 impl ProcessInfoItem {
-    const ALL: [Self; 12] = [
+    // OTP's default order. An unnamed process omits the first pair.
+    const DEFAULTS: [Self; 17] = [
         Self::RegisteredName,
-        Self::TrapExit,
-        Self::Links,
-        Self::MonitoredBy,
-        Self::Monitors,
-        Self::GroupLeader,
-        Self::MessageQueueLen,
-        Self::LastCalls,
-        Self::Dictionary,
-        Self::Status,
         Self::CurrentFunction,
         Self::InitialCall,
+        Self::Status,
+        Self::MessageQueueLen,
+        Self::Links,
+        Self::Dictionary,
+        Self::TrapExit,
+        Self::ErrorHandler,
+        Self::Priority,
+        Self::GroupLeader,
+        Self::TotalHeapSize,
+        Self::HeapSize,
+        Self::StackSize,
+        Self::Reductions,
+        Self::GarbageCollection,
+        Self::Suspending,
     ];
+
+    fn all() -> impl Iterator<Item = Self> {
+        Self::DEFAULTS
+            .into_iter()
+            .chain([Self::MonitoredBy, Self::Monitors, Self::LastCalls])
+    }
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::ErrorHandler => "error_handler",
+            Self::Priority => "priority",
+            Self::TotalHeapSize => "total_heap_size",
+            Self::HeapSize => "heap_size",
+            Self::StackSize => "stack_size",
+            Self::Reductions => "reductions",
+            Self::GarbageCollection => "garbage_collection",
+            Self::Suspending => "suspending",
             Self::RegisteredName => "registered_name",
             Self::TrapExit => "trap_exit",
             Self::Links => "links",
@@ -60,11 +88,8 @@ impl ProcessInfoItem {
         "catchlevel",
         "current_location",
         "current_stacktrace",
-        "error_handler",
         "fullsweep_after",
-        "garbage_collection",
         "garbage_collection_info",
-        "heap_size",
         "label",
         "magic_ref",
         "max_heap_size",
@@ -74,20 +99,15 @@ impl ProcessInfoItem {
         "min_bin_vheap_size",
         "min_heap_size",
         "parent",
-        "priority",
         "priority_messages",
-        "reductions",
         "sequential_trace_token",
-        "stack_size",
-        "suspending",
-        "total_heap_size",
         "trace",
     ];
 }
 
 pub struct ProcessInfoCall {
     pub pid: Box<TypedExpr>,
-    pub item: Box<TypedExpr>,
+    pub item: Option<Box<TypedExpr>>,
     pub fields: Vec<(ProcessInfoItem, Type)>,
     pub unregistered: Option<Type>,
     pub list: Option<Type>,
@@ -114,9 +134,12 @@ impl Analyzer<'_> {
     pub(super) fn process_information(
         &mut self,
         pid: TypedExpr,
-        item: TypedExpr,
+        item: Option<TypedExpr>,
         elixir: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let Some(item) = item else {
+            return self.process_fields(pid, None, elixir, true, ProcessInfoItem::DEFAULTS.into());
+        };
         if let ExprKind::Tuple(parts) = &item.kind
             && let [tag, key] = parts.as_slice()
             && matches!(&tag.kind, ExprKind::Atom(name) if name == "dictionary")
@@ -145,12 +168,28 @@ impl Analyzer<'_> {
             }
             _ => self.process_information_items(&item)?,
         };
+        self.process_fields(pid, Some(item), elixir, list, items)
+    }
+
+    fn process_fields(
+        &mut self,
+        pid: TypedExpr,
+        item: Option<TypedExpr>,
+        elixir: bool,
+        list: bool,
+        items: Vec<ProcessInfoItem>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
         let pid_type = self.shapes.actor_pid();
         let mut results = vec![Type::ATOM];
         let mut fields = Vec::new();
         let mut unregistered = None;
         let mut snapshot = None;
-        let span = &item.span;
+        let span = item.as_ref().map_or(&pid.span, |item| &item.span);
+        let adapter = if item.is_some() {
+            "erlang.process_info/2"
+        } else {
+            "erlang.process_info/1"
+        };
         for item in items {
             let value = match item {
                 ProcessInfoItem::RegisteredName => {
@@ -163,7 +202,35 @@ impl Analyzer<'_> {
                         Type::ATOM
                     }
                 }
-                ProcessInfoItem::TrapExit => Type::ATOM,
+                ProcessInfoItem::ErrorHandler
+                | ProcessInfoItem::Priority
+                | ProcessInfoItem::TrapExit => Type::ATOM,
+                ProcessInfoItem::HeapSize | ProcessInfoItem::TotalHeapSize => Type::Integer,
+                ProcessInfoItem::StackSize | ProcessInfoItem::Reductions => {
+                    self.record_capability("actor-location", adapter);
+                    Type::Integer
+                }
+                ProcessInfoItem::Suspending => self.shapes.list(None),
+                ProcessInfoItem::GarbageCollection => {
+                    let option = self.shapes.union([Type::ATOM, Type::Integer]);
+                    let fields = crate::shapes::HEAP_LIMIT_KEYS
+                        .into_iter()
+                        .map(|key| {
+                            let ty = if key == "size" {
+                                Type::Integer
+                            } else {
+                                Type::ATOM
+                            };
+                            (key.to_owned(), ty)
+                        })
+                        .collect();
+                    let limits =
+                        self.shapes
+                            .map_literal(Some((Type::ATOM, option)), Some(fields), false);
+                    let value = self.shapes.union([limits, Type::Integer]);
+                    let pair = self.shapes.tuple(vec![Type::ATOM, value]);
+                    self.shapes.list(Some(pair))
+                }
                 ProcessInfoItem::Links | ProcessInfoItem::MonitoredBy => {
                     self.shapes.list(Some(pid_type))
                 }
@@ -176,12 +243,12 @@ impl Analyzer<'_> {
                     self.shapes.list(Some(monitor))
                 }
                 ProcessInfoItem::GroupLeader => {
-                    self.record_capability("process-group-leader", "erlang.process_info/2");
+                    self.record_capability("process-group-leader", adapter);
                     pid_type
                 }
                 ProcessInfoItem::MessageQueueLen => Type::Integer,
                 ProcessInfoItem::CurrentFunction | ProcessInfoItem::InitialCall => {
-                    self.record_capability("actor-location", "erlang.process_info/2");
+                    self.record_capability("actor-location", adapter);
                     self.shapes
                         .tuple(vec![Type::ATOM, Type::ATOM, Type::Integer])
                 }
@@ -192,11 +259,11 @@ impl Analyzer<'_> {
                     ty
                 }
                 ProcessInfoItem::Status => {
-                    self.record_capability("actor-status", "erlang.process_info/2");
+                    self.record_capability("actor-status", adapter);
                     Type::ATOM
                 }
                 ProcessInfoItem::LastCalls => {
-                    self.record_capability("actor-saved-calls", "erlang.process_info/2");
+                    self.record_capability("actor-saved-calls", adapter);
                     let mfa = self
                         .shapes
                         .tuple(vec![Type::ATOM, Type::ATOM, Type::Integer]);
@@ -222,7 +289,7 @@ impl Analyzer<'_> {
             result,
             ExprKind::ProcessInfo(ProcessInfoCall {
                 pid: Box::new(pid),
-                item: Box::new(item),
+                item: item.map(Box::new),
                 fields,
                 unregistered,
                 list,
@@ -263,7 +330,7 @@ impl Analyzer<'_> {
             result,
             ExprKind::ProcessInfo(ProcessInfoCall {
                 pid: Box::new(pid),
-                item: Box::new(item),
+                item: Some(Box::new(item)),
                 fields: Vec::new(),
                 unregistered: None,
                 list: None,
@@ -306,8 +373,7 @@ impl Analyzer<'_> {
                     &value.span,
                 ))
             }
-            ExprKind::Atom(name) => Ok(ProcessInfoItem::ALL
-                .into_iter()
+            ExprKind::Atom(name) => Ok(ProcessInfoItem::all()
                 .filter(|field| field.label() == name)
                 .collect()),
             // `{dictionary, Key}` is supported on its own, above.
@@ -324,7 +390,7 @@ impl Analyzer<'_> {
                 "process information item {:dictionary, key} computed at run time is not supported; write the tuple with a literal key",
                 &value.span,
             )),
-            _ => Ok(ProcessInfoItem::ALL.into()),
+            _ => Ok(ProcessInfoItem::all().collect()),
         }
     }
 }

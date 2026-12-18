@@ -4,6 +4,4 @@
 # actors, for the actor target (tests/stdlib/native/coverage.exs). Remove
 # an entry once a program that stdlibNative or upstream compares with BEAM
 # calls the function; the check fails while a covered function stays here.
-%{
-  "Process.info/1" => "actor: no native definition or adapter for erlang.process_info/1",
-}
+%{}
