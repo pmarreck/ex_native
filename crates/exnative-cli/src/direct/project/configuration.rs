@@ -1,7 +1,8 @@
 //! Read project configuration in import order, preserving source locations.
 use super::{
-    BTreeSet, Compilation, Path, PathBuf, References, Settings, config_references, fs, manifest,
-    parse, runtime, stopped, utf8,
+    ApplicationEnv, ApplicationSpec, BTreeSet, Compilation, DEFAULT_CONFIG, Lowering, Path,
+    PathBuf, References, Settings, Span, config_references, expression, fs, manifest, parse,
+    runtime, stopped, utf8,
 };
 use exnative_expander::{library::Library, settings::ConfigFile};
 
@@ -12,7 +13,7 @@ struct Input {
     groups: std::vec::IntoIter<Vec<runtime::BootWrite>>,
 }
 
-pub(super) fn load(
+fn load(
     root: &Path,
     source: &Path,
     profile: &manifest::Profile,
@@ -86,6 +87,53 @@ pub(super) fn load(
         } else if input.groups.next().is_some() {
             return Err(format!("{file}: unexpected configuration source sites"));
         }
+    }
+    Ok(settings)
+}
+
+/// Persist the merged values in both the environment and application resources.
+pub(super) fn apply(
+    relative: &Path,
+    profile: &manifest::Profile,
+    root: &Path,
+    lib: &Library,
+    out: &mut Compilation,
+    specs: &mut [ApplicationSpec],
+) -> Result<Settings, String> {
+    let source = root.join(relative);
+    if relative.as_os_str() == DEFAULT_CONFIG && !source.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Settings::default());
+    }
+    let file = utf8(&source)?;
+    let settings = load(root, &source, profile, lib, out)?;
+    let span = Span {
+        file: file.into(),
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    for (app, key, term) in settings.entries().map_err(|e| stopped(file, e))? {
+        let value = expression(
+            &term,
+            format!("application_env.{app}.{key}"),
+            &span,
+            &mut Lowering::default(),
+        )?;
+        if let Some(spec) = specs.iter_mut().find(|spec| spec.app == app) {
+            spec.persisted.insert(
+                key.clone(),
+                expression(
+                    &term,
+                    format!("persistent_application_env.{app}.{key}"),
+                    &span,
+                    &mut Lowering::default(),
+                )?,
+            );
+        }
+        out.project
+            .application_env
+            .push(ApplicationEnv { app, key, value });
     }
     Ok(settings)
 }

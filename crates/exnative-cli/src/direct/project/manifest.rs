@@ -35,7 +35,20 @@ impl Profile {
     }
 }
 
+fn flag(options: &Term, key: &str, default: bool) -> Option<bool> {
+    match get(options, key) {
+        None => Some(default),
+        Some(value) => match atom(value)? {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        },
+    }
+}
+
 pub(super) struct Dependency {
+    pub runtime: bool,
+    pub optional: bool,
     pub app: String,
     pub path: PathBuf,
     pub profile: Profile,
@@ -66,7 +79,10 @@ impl Profile {
             let [dep, opts] = tuple(entry) else {
                 return None;
             };
-            keywords(opts, &["path", "only", "targets", "env"])?;
+            keywords(
+                opts,
+                &["path", "only", "targets", "env", "runtime", "optional"],
+            )?;
             let app = atom(dep)?;
             let path = path(get(opts, "path")?)?;
             let environment = match get(opts, "env") {
@@ -77,8 +93,12 @@ impl Profile {
             // evaluates its own callbacks and dependencies in its env.
             let active = selected(opts, "only", &self.environment)?;
             let targeted = selected(opts, "targets", &self.target)?;
+            let runtime = flag(opts, "runtime", true)?;
+            let optional = flag(opts, "optional", false)?;
             if active && targeted {
                 deps.push(Dependency {
+                    runtime,
+                    optional,
                     app: app.to_owned(),
                     path,
                     profile: Profile {

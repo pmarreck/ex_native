@@ -922,6 +922,20 @@ values in development and test on the host and in test on a second
 target. All six native and actor outputs matched a separate Mix run.
 A missing nested dependency exercises selection before file access.
 
+A selected local dependency with `runtime: false` still supplies its
+modules, application identity and defaults. It does not become a startup
+prerequisite through that edge. The root selects its own optional
+dependencies. A transitive optional edge does not select a project on
+its own. Its name remains in the declaring application’s resource even
+when absent. Startup uses the selected projects after the entire graph
+has been read, including siblings declared later.
+
+Six native and actor comparisons check these settings and application
+resources. Three additional actor runs compare the order returned by
+`Application.ensure_all_started/1`. On the test host an optional
+dependency selected later by the root starts before its dependent.
+On the other target it stays out of the startup order.
+
 The compiler checks `elixir:` against its target language version with
 the Version implementation from the ExNative standard library, expanded
 and evaluated in Rust. Project code cannot replace that implementation.

@@ -25,6 +25,7 @@ pub(super) fn metadata(
     app: &str,
     version: &str,
     dependencies: &[String],
+    optional: &[String],
     included: &[String],
     callback: &Option<(String, Term)>,
     span: &Span,
@@ -41,7 +42,7 @@ pub(super) fn metadata(
         ("maxT", Term::atom("infinity")),
         ("registered", Term::list(vec![])),
         ("included_applications", atoms(included)),
-        ("optional_applications", Term::list(vec![])),
+        ("optional_applications", atoms(optional)),
         ("applications", atoms(dependencies)),
         ("mod", start),
         ("start_phases", Term::atom("undefined")),
@@ -103,6 +104,7 @@ pub(super) fn logger(
         "logger",
         crate::ELIXIR_VERSION,
         &dependencies,
+        &[],
         &[],
         &Some(("Elixir.Logger.App".to_owned(), Term::list(vec![]))),
         &span,
@@ -216,7 +218,7 @@ pub(super) fn core(project: &mut crate::wire::Project, span: &Span) -> Result<()
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let callback = callback.then(|| (app.to_owned(), Term::list(vec![])));
-        let mut metadata = metadata(app, version, &dependencies, &[], &callback, span)?;
+        let mut metadata = metadata(app, version, &dependencies, &[], &[], &callback, span)?;
         for (key, value) in [
             ("description", charlist(description)),
             ("registered", atoms(&names(registered))),

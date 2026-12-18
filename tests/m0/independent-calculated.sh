@@ -12,8 +12,8 @@ defmodule Calculated.MixProject do
   defp mode(_), do: :development
   defp deps do
     [
-      {:helper, path: "packages/helper"},
-      {:extra, path: "packages/extra", only: [:dev, :test], env: :test},
+      {:helper, path: "packages/helper", runtime: Mix.env() == :dev},
+      {:extra, path: "packages/extra", optional: true, only: [:dev, :test], env: :test},
       {:testing, path: "packages/testing", only: :test, targets: :host},
       {:hardware, path: "packages/hardware", only: :test, targets: [:board, :sim]}
     ]
@@ -23,7 +23,7 @@ EX
 cat >calculated/packages/extra/mix.exs <<'EX'
 defmodule Extra.MixProject do
   use Mix.Project
-  def project, do: [app: :extra, version: "0.1.0"]
+  def project, do: [app: :extra, version: "0.1.0", deps: [{:testing, path: "../testing", optional: true}]]
   def application, do: [env: [settings: {Mix.env(), Mix.target()}]]
 end
 EX
@@ -44,7 +44,8 @@ defmodule Helper.MixProject do
   use Mix.Project
   def project do
     [app: :helper, version: "0.1.0",
-     deps: [{:missing, path: "../missing", only: [:test, :dev]}]]
+     deps: [{:missing, path: "../missing", only: [:test, :dev]},
+            {:plugin, path: "../plugin", optional: true}]]
   end
   def application, do: [env: [settings: {Mix.env(), Mix.target()}]]
 end
@@ -104,6 +105,7 @@ config :calculated, :startup, :wrong_runtime
 EX
 cat >calculated/lib/main.ex <<'EX'
 defmodule Calculated do
+  def boot, do: IO.inspect(Application.ensure_all_started(:calculated))
   @built Application.compile_env!(:calculated, :built)
   @minimum Application.compile_env!(:calculated, [:options, :retry, :floor])
   @maximum Application.compile_env!(:calculated, [:options, :retry, :max])
@@ -117,6 +119,9 @@ defmodule Calculated do
     IO.inspect({@minimum, @maximum, @region, @note, @missing})
     IO.inspect({@built, Application.fetch_env!(:calculated, :startup)})
     IO.inspect(Application.spec(:calculated, :applications))
+    IO.inspect(Application.spec(:calculated, :optional_applications))
+    IO.inspect(Application.get_application(Helper))
+    IO.inspect({Application.spec(:helper, :applications), Application.spec(:helper, :optional_applications)})
     IO.inspect({Application.fetch_env!(:helper, :settings), Application.fetch_env!(:extra, :settings)})
     app = if Application.fetch_env!(:calculated, :mode) == :testing, do: :helper, else: :calculated
     key = if Application.fetch_env!(:calculated, :target) == :host, do: :first, else: :second
@@ -143,6 +148,13 @@ for profile in dev test test-board; do
     export MIX_ENV=${profile%-board} MIX_TARGET=host
     if [[ $profile == test-board ]]; then export MIX_TARGET=board; fi
     if [[ $mode == oracle ]]; then (cd calculated && mix compile); fi
+    observe calculated actor Calculated.boot "startup-$profile"
+    case "$profile" in
+      dev) startup="[:helper, :extra, :calculated]" ;;
+      test) startup="[:testing, :extra, :calculated]" ;;
+      test-board) startup="[:extra, :hardware, :calculated]" ;;
+    esac
+    grep -Fx "{:ok, $startup}" "$out/startup-$profile"
     for target in native actor; do
       name="calculated-$profile-$target"
       observe calculated "$target" Calculated.main "$name"
@@ -153,7 +165,12 @@ for profile in dev test test-board; do
         test) suffix=', :testing' ;;
         test-board) suffix=', :hardware' ;;
       esac
-      grep -Fx "[:kernel, :stdlib, :elixir, :helper, :extra$suffix]" "$out/$name"
+      prefix=''
+      if [[ $profile == dev ]]; then prefix=', :helper'; fi
+      grep -Fx "{[:kernel, :stdlib, :elixir, :plugin], [:plugin]}" "$out/$name"
+      grep -Fx "[:kernel, :stdlib, :elixir$prefix, :extra$suffix]" "$out/$name"
+      grep -Fx "[:extra]" "$out/$name"
+      grep -Fx ":helper" "$out/$name"
       case "$profile" in
         dev) result=:main_first ;;
         test) result=:dep_first ;;

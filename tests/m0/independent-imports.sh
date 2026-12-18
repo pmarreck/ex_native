@@ -137,3 +137,43 @@ if exn check absent --native >stdout 2>stderr; then
   exit 1
 fi
 grep -F 'config/config.exs:' stderr
+
+# Optional dependencies must still exist when selected directly. A
+# compile-only edge must be resolved even though startup won't use it.
+mkdir -p flags/lib
+cp absent/lib/main.ex flags/lib/main.ex
+invalid_flag() {
+  if exn check flags --native >stdout 2>stderr; then
+    echo 'unexpected success loading dependency flags' >&2
+    exit 1
+  fi
+  grep -F "$1" stderr
+}
+cat >flags/mix.exs <<'EX'
+defmodule Flags.MixProject do
+  use Mix.Project
+  def project, do: [app: :flags, version: "0.1.0", deps: [{:missing, path: "missing", optional: true}]]
+end
+EX
+invalid_flag 'cannot load project dependencies: missing'
+cat >flags/mix.exs <<'EX'
+defmodule Flags.MixProject do
+  use Mix.Project
+  def project, do: [app: :flags, version: "0.1.0", deps: [{:missing, path: "missing", runtime: false}]]
+end
+EX
+invalid_flag 'cannot load project dependencies: missing'
+cat >flags/mix.exs <<'EX'
+defmodule Flags.MixProject do
+  use Mix.Project
+  def project, do: [app: :flags, version: "0.1.0", deps: [{:bad, path: "bad", runtime: :maybe}]]
+end
+EX
+invalid_flag 'unsupported project options'
+cat >flags/mix.exs <<'EX'
+defmodule Flags.MixProject do
+  use Mix.Project
+  def project, do: [app: :flags, version: "0.1.0", deps: [{:bad, path: "bad", optional: 1}]]
+end
+EX
+invalid_flag 'unsupported project options'

@@ -68,6 +68,7 @@ fn utf8(path: &Path) -> Result<&str, String> {
 struct Graph {
     // Only the root project loads build and runtime configuration.
     config_path: PathBuf,
+    optional: BTreeMap<String, Vec<String>>,
     paths: BTreeMap<String, PathBuf>,
     active: BTreeSet<PathBuf>,
     units: Vec<Unit>,
@@ -116,13 +117,20 @@ impl Graph {
         }
         self.active.insert(root.clone());
         self.paths.insert(app.clone(), root.clone());
-        let mut dependencies = vec![];
-        for dep in manifest.deps {
-            let name = dep.app;
-            if dependencies.contains(&name) {
+        let mut selected = BTreeSet::new();
+        for dep in &manifest.deps {
+            let name = &dep.app;
+            if !selected.insert(name) {
                 return Err(format!("duplicate dependency {name}").into());
             }
-            dependencies.push(self.load(&root.join(dep.path), Some(&name), &dep.profile)?);
+            // A transitive optional edge is recorded in the resource but
+            // leaves selection to another edge in the project graph.
+            if expected.is_some() && dep.optional {
+                continue;
+            }
+            // Compile-only dependencies still provide modules, resources
+            // and application defaults, even when absent from startup.
+            self.load(&root.join(&dep.path), Some(name), &dep.profile)?;
         }
         let mut sources = BTreeSet::new();
         for path in manifest.paths {
@@ -228,27 +236,42 @@ impl Graph {
         // Included applications are loaded by their parent, not started
         // as independent prerequisites by ensure_all_started.
         let included = manifest.application.included;
-        let mut required = vec![
+        let mut applications = vec![
             "kernel".to_owned(),
             "stdlib".to_owned(),
             "elixir".to_owned(),
         ];
-        for name in manifest.application.extra.into_iter().chain(dependencies) {
-            if !included.contains(&name) && !required.contains(&name) {
-                required.push(name);
+        let mut optional = vec![];
+        let extra = manifest.application.extra;
+        for name in &extra {
+            if !included.contains(name) && !applications.contains(name) {
+                applications.push(name.clone());
             }
+        }
+        for dep in manifest.deps {
+            if !dep.runtime || included.contains(&dep.app) || applications.contains(&dep.app) {
+                continue;
+            }
+            if dep.optional {
+                optional.push(dep.app.clone());
+            }
+            applications.push(dep.app);
         }
         let metadata = resources::metadata(
             &app,
             &manifest.version,
-            &required,
+            &applications,
+            &optional,
             &included,
             &manifest.application.start,
             &span,
         )?;
+        if !optional.is_empty() {
+            self.optional.insert(app.clone(), optional);
+        }
         self.specs.push(ApplicationSpec {
             app: app.clone(),
-            dependencies: required,
+            dependencies: applications,
             included,
             start,
             modules: vec![],
@@ -261,52 +284,6 @@ impl Graph {
     }
 }
 
-fn configuration(
-    relative: &Path,
-    profile: &manifest::Profile,
-    root: &Path,
-    lib: &exnative_expander::library::Library,
-    out: &mut Compilation,
-    specs: &mut [ApplicationSpec],
-) -> Result<Settings, String> {
-    let source = root.join(relative);
-    if relative.as_os_str() == DEFAULT_CONFIG && !source.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Settings::default());
-    }
-    let file = utf8(&source)?;
-    let settings = configuration::load(root, &source, profile, lib, out)?;
-    let span = Span {
-        file: file.into(),
-        line: 1,
-        column: 1,
-        end_line: None,
-        end_column: None,
-    };
-    for (app, key, term) in settings.entries().map_err(|e| stopped(file, e))? {
-        let value = expression(
-            &term,
-            format!("application_env.{app}.{key}"),
-            &span,
-            &mut Lowering::default(),
-        )?;
-        if let Some(spec) = specs.iter_mut().find(|spec| spec.app == app) {
-            spec.persisted.insert(
-                key.clone(),
-                expression(
-                    &term,
-                    format!("persistent_application_env.{app}.{key}"),
-                    &span,
-                    &mut Lowering::default(),
-                )?,
-            );
-        }
-        out.project
-            .application_env
-            .push(ApplicationEnv { app, key, value });
-    }
-    Ok(settings)
-}
-
 pub(super) fn compile(
     path: &Path,
     lib: &exnative_expander::library::Library,
@@ -316,6 +293,14 @@ pub(super) fn compile(
     let mut graph = Graph::default();
     let profile = manifest::Profile::root(lib);
     let root = graph.load(path, None, &profile)?;
+    // Keep application metadata intact. Only selected optional apps
+    // participate in startup, even when selected by a later sibling.
+    for spec in &mut graph.specs {
+        if let Some(optional) = graph.optional.get(&spec.app) {
+            spec.dependencies
+                .retain(|name| !optional.contains(name) || graph.paths.contains_key(name));
+        }
+    }
     let mut out = Compilation {
         warnings: std::mem::take(&mut graph.warnings),
         ..Default::default()
@@ -331,7 +316,7 @@ pub(super) fn compile(
             utf8(&path.join("mix.exs"))?.into(),
         )?);
     }
-    let settings = configuration(
+    let settings = configuration::apply(
         &graph.config_path,
         &profile,
         &graph.paths[&root],
