@@ -1,3 +1,4 @@
+mod system;
 use super::{FunctionId, Mapping, Representation, Shape, Type, emit_protected, expression};
 use crate::analysis::{
     ExprKind, GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest,
@@ -74,7 +75,7 @@ pub(in crate::emit) fn request<'a>(
             "crate::ExnShared::new((\"$gen_call\", crate::ExnShared::new((pid, reference)), _payload.clone()))"
         }
         RequestKind::Cast => "crate::ExnShared::new((\"$gen_cast\", _payload))",
-        RequestKind::GetState => {
+        RequestKind::GetState | RequestKind::Suspend | RequestKind::Resume => {
             r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), _payload))"#
         }
         RequestKind::Stop => {
@@ -202,9 +203,10 @@ pub(super) fn run<'a>(
     let continuation = actions.continuation;
     let continuation_name =
         continuation.map_or_else(|| "()".into(), |layout| representation.rust_type(layout));
-    write!(rust, "move |_actor, (_state, _next): ({state_name}, gen_server::Next<{continuation_name}>)| Box::pin(async move {{ gen_server::serve(_actor, _state, _next, move |_actor, _event, _state| Box::pin(async move {{ match _event {{ ").unwrap();
+    let select = system::selector(plan, representation);
+    write!(rust, "move |_actor, (_state, _next): ({state_name}, gen_server::Next<{continuation_name}>)| Box::pin(async move {{ gen_server::serve(_actor, _state, _next, {select}, move |_actor, _event, _state| Box::pin(async move {{ match _event {{ ").unwrap();
     if let Some(mail) = representation.actor_message {
-        rust.push_str("gen_server::Event::Message(message, _wait) => match &message.0 { ");
+        rust.push_str("gen_server::Event::Message(message) => match &message.0 { ");
 
         if let Some(exit) = plan.exit_message {
             let pattern = variant_pattern(exit, "signal", representation);
@@ -228,10 +230,11 @@ pub(super) fn run<'a>(
             // OTP resumes the same receive timeout after a system message.
             write!(
                 rust,
-                r#"{pattern} if signal.0 == "system" && signal.2 == "get_state" => {{ gen_server::reply(_actor, signal.1.0, signal.1.1, ActorMessage({value})); gen_server::Step::Next(_state, gen_server::Next::Receive(_wait)) }}, "#
+                r#"{pattern} if signal.0 == "system" && signal.2 == "get_state" => {{ gen_server::reply(_actor, signal.1.0, signal.1.1, ActorMessage({value})); gen_server::Step::System(_state, None) }}, "#
             )
             .unwrap();
         }
+        system::suspension(plan, rust, representation);
         for stop in &plan.stops {
             let pattern = variant_pattern(stop.message, "signal", representation);
             let reason = representation.shapes.convert(

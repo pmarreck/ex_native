@@ -326,3 +326,13 @@ The [layout comparison](../../tests/project/gen-server/system-wide.ex)
 reads two local servers through one helper. One switches from an integer
 to a tuple and the other keeps a map. System messages resume the active
 receive timeout and leave callback state intact.
+
+### Suspending a server
+
+The [suspension comparison](../../tests/project/gen-server/system-pause.ex)
+suspends a counter twice. A cast adds one and a message doubles the value.
+A state query still returns 20. A single resume lets those messages run
+in order, yielding 42. Resuming again succeeds. The final stop terminates
+the suspended process and frees the registration. This checks both forms
+of the commands without sleeps or a second queue. The application
+controller retains its existing environment mutation queue.

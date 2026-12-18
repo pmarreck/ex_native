@@ -14,7 +14,7 @@ enum Action {
     Call,
     Cast,
     Reply,
-    GetState,
+    System(RequestKind),
     Stop,
 }
 
@@ -32,7 +32,7 @@ impl Operation {
     pub(crate) fn callback_index(self, arity: usize) -> Option<usize> {
         match self.action {
             Action::Start { .. } => Some(usize::from(self.api == Api::Erlang && arity == 4)),
-            Action::Call | Action::Cast | Action::Reply | Action::Stop | Action::GetState => None,
+            Action::Call | Action::Cast | Action::Reply | Action::Stop | Action::System(_) => None,
         }
     }
 
@@ -55,8 +55,10 @@ impl Operation {
             };
         }
         signatures! {
-            Erlang "sys" "get_state" 1 => GetState,
-            Erlang "sys" "get_state" 2 => GetState,
+            Erlang "sys" "get_state" 1 => System(RequestKind::GetState),
+            Erlang "sys" "get_state" 2 => System(RequestKind::GetState),
+            Erlang "sys" "suspend" 2 => System(RequestKind::Suspend),
+            Erlang "sys" "resume" 2 => System(RequestKind::Resume),
             Elixir "GenServer" "start" 2 => Start { linked: false },
             Elixir "GenServer" "start" 3 => Start { linked: false },
             Elixir "GenServer" "start_link" 2 => Start { linked: true },
@@ -99,22 +101,7 @@ impl Operation {
                 let options = analyzer.start_options(self.api, registration, args.next())?;
                 analyzer.gen_server_start(module, argument, options, self.api, linked, span)
             }
-            Action::GetState => {
-                let command = TypedExpr {
-                    id: format!("{}.get_state", first.id),
-                    span: span.clone(),
-                    ty: Type::ATOM,
-                    kind: ExprKind::Atom("get_state".into()),
-                };
-                analyzer.server_request(
-                    self.api,
-                    RequestKind::GetState,
-                    first,
-                    command,
-                    args.next(),
-                    span,
-                )
-            }
+            Action::System(kind) => analyzer.system_request(kind, first, args.next(), span),
             Action::Reply => analyzer.server_reply(first, args.next().expect("reply"), self.label),
             Action::Stop => analyzer.server_stop(self.api, first, args.next(), args.next(), span),
             Action::Call | Action::Cast => {
@@ -137,6 +124,30 @@ impl Operation {
 }
 
 impl Analyzer<'_> {
+    pub(in crate::analysis) fn system_request(
+        &mut self,
+        kind: RequestKind,
+        destination: TypedExpr,
+        timeout: Option<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let name = kind.system_command().expect("system operation");
+        if self.target != crate::analysis::Target::Actor {
+            return Err(self.reject(
+                "EXN-TARGET",
+                format!("sys.{name} requires the actor target; build with --actor"),
+                span,
+            ));
+        }
+        let command = TypedExpr {
+            id: format!("{}.{name}", destination.id),
+            span: span.clone(),
+            ty: Type::ATOM,
+            kind: ExprKind::Atom(name.into()),
+        };
+        self.server_request(Api::Erlang, kind, destination, command, timeout, span)
+    }
+
     fn otp_registration(
         &self,
         registration: Option<TypedExpr>,

@@ -29,7 +29,7 @@ pub(super) fn emit(
             .flatten()
             .expect("call failure arguments");
         let mut args = vec![shapes.convert(destination, receiver, element)];
-        if request.kind != crate::analysis::RequestKind::GetState {
+        if request.kind.system_command().is_none() {
             args.push(shapes.convert("_payload", request.payload.ty, element));
         }
         if timeout {

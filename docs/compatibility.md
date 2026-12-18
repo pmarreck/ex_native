@@ -738,7 +738,7 @@ The runtime counts each restart attempt before starting the affected group. It d
 
 ### GenServer
 
-Local `:sys.get_state/1,2` queries use the GenServer mailbox and accept a PID or registered atom. A pending system request bypasses application callbacks. The caller drops late replies after a timeout. The compiler joins the possible state layouts of reachable servers, which can limit operations on the returned value. Other system commands, invalid timeout exceptions and raw OTP monitor aliases remain outside this comparison. [State queries](../tests/project/gen-server/system-state.ex) and [multiple state layouts](../tests/project/gen-server/system-wide.ex)
+Local `:sys.get_state/1,2`, `:sys.suspend/1,2` and `:sys.resume/1,2` requests use the GenServer mailbox and accept a PID or registered atom. A pending system request bypasses application callbacks. The caller drops late replies after a timeout. The compiler joins the possible state layouts of reachable servers, which can limit operations on the returned value. [Suspended servers](../tests/project/gen-server/system-pause.ex) accept state queries, stops and parent exits while ordinary messages stay queued. Other system commands, invalid timeout exceptions and raw OTP monitor aliases remain outside this comparison. [State queries](../tests/project/gen-server/system-state.ex) and [multiple state layouts](../tests/project/gen-server/system-wide.ex)
 
 The actor target accepts Erlang `gen_server:start/3,4`, `start_link/3,4`,
 `call/2,3`, `cast/2`, `reply/2` with a callback's caller tuple and

@@ -10,6 +10,8 @@ pub enum RequestKind {
     Cast,
     Stop,
     GetState,
+    Suspend,
+    Resume,
 }
 
 impl RequestKind {
@@ -18,7 +20,16 @@ impl RequestKind {
             Self::Call => "$gen_call",
             Self::Cast => "$gen_cast",
             Self::Stop => "$gen_stop",
-            Self::GetState => "system",
+            Self::GetState | Self::Suspend | Self::Resume => "system",
+        }
+    }
+
+    pub fn system_command(self) -> Option<&'static str> {
+        match self {
+            Self::GetState => Some("get_state"),
+            Self::Suspend => Some("suspend"),
+            Self::Resume => Some("resume"),
+            Self::Call | Self::Cast | Self::Stop => None,
         }
     }
 
@@ -26,7 +37,9 @@ impl RequestKind {
         match self {
             Self::Call => ("handle_call", 3),
             Self::Cast => ("handle_cast", 2),
-            Self::GetState => unreachable!("system queries bypass callbacks"),
+            Self::GetState | Self::Suspend | Self::Resume => {
+                unreachable!("system queries bypass callbacks")
+            }
             Self::Stop => unreachable!("stop has its own termination callback"),
         }
     }
@@ -313,6 +326,9 @@ impl Analyzer<'_> {
             if replies.is_empty() {
                 replies.push(Type::ATOM);
             }
+        } else if kind.system_command().is_some() {
+            reasons.extend(self.servers.prior_failures.iter());
+            replies.push(Type::ATOM);
         } else if kind == RequestKind::Call {
             // A cast, continuation or another request can crash the
             // destination before it processes this call.
@@ -386,15 +402,15 @@ impl Analyzer<'_> {
                         },
                         true,
                     ),
-                    super::Api::Erlang if kind == RequestKind::GetState => {
-                        ("sys", "get_state", explicit_timeout)
-                    }
-                    super::Api::Erlang => ("gen_server", "call", explicit_timeout),
+                    super::Api::Erlang => match kind.system_command() {
+                        Some(command) => ("sys", command, explicit_timeout),
+                        None => ("gen_server", "call", explicit_timeout),
+                    },
                 };
                 let frame = self.server_exit_frame(
                     reason,
                     destination.ty,
-                    (kind != RequestKind::GetState).then_some(payload.ty),
+                    kind.system_command().is_none().then_some(payload.ty),
                     include_timeout.then_some(timeout.ty),
                 );
                 (

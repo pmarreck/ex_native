@@ -107,7 +107,17 @@ impl Analyzer<'_> {
             return self.lower_environment_batch(op, app_arg, args.next(), span);
         }
         if matches!(op, EnvOp::Suspend | EnvOp::Resume) {
-            return self.control_application_environment(op, &app_arg);
+            // The application controller has its own queue for environment
+            // mutations. Other local processes use the system protocol.
+            if matches!(&app_arg.kind,ExprKind::Atom(name) if name=="application_controller") {
+                return self.control_application_environment(op, &app_arg);
+            }
+            let kind = if op == EnvOp::Suspend {
+                super::RequestKind::Suspend
+            } else {
+                super::RequestKind::Resume
+            };
+            return self.system_request(kind, app_arg, None, span);
         }
         let ExprKind::Atom(app) = &app_arg.kind else {
             return Err(self.reject(

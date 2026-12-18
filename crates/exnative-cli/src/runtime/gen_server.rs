@@ -200,7 +200,7 @@ pub fn report(
 }
 
 pub enum Event<M, C> {
-    Message(M, Option<u64>),
+    Message(M),
     Timeout,
     Continue(C),
 }
@@ -213,6 +213,9 @@ pub struct FinalReply<M> {
 
 pub enum Step<S, C, R, M> {
     Next(S, Next<C>),
+    /// Leave the active receive timeout intact. A query preserves the
+    /// current mode. Suspend and resume set it, even on repeated calls.
+    System(S, Option<bool>),
     Stop {
         reason: R,
         state: S,
@@ -230,6 +233,7 @@ pub async fn serve<M, R, D, S, C>(
     actor: &Actor<M, R, D>,
     mut state: S,
     mut next: Next<C>,
+    system_message: impl Fn(&M) -> bool,
     mut dispatch: impl for<'a> FnMut(&'a Actor<M, R, D>, Event<M, C>, S) -> Callback<'a, Step<S, C, R, M>>,
     terminate: impl for<'a> FnOnce(&'a Actor<M, R, D>, R, S) -> Callback<'a, R>,
 ) where
@@ -237,15 +241,26 @@ pub async fn serve<M, R, D, S, C>(
     R: ExitReason,
     D: Default,
 {
+    let mut suspended = false;
     loop {
-        let event = match next {
-            Next::Receive(milliseconds) => actor
-                .receive(Deadline::after(milliseconds), |message| Some(message.clone()))
-                .await
-                .map_or(Event::Timeout, |message| Event::Message(message, milliseconds)),
-            Next::Continue(continuation) => Event::Continue(continuation),
+        let (event, wait) = match next {
+            Next::Receive(milliseconds) => {
+                // Select in the mailbox so deferred messages stay in order
+                // and keep their place relative to subsequent sends.
+                let deadline = Deadline::after(if suspended { None } else { milliseconds });
+                let selected = actor.receive(deadline, |message| {
+                    (!suspended || system_message(message)).then(|| message.clone())
+                }).await;
+                (selected.map_or(Event::Timeout, Event::Message), milliseconds)
+            }
+            Next::Continue(continuation) => (Event::Continue(continuation), None),
         };
         match dispatch(actor, event, state).await {
+            Step::System(current, mode) => {
+                state = current;
+                suspended = mode.unwrap_or(suspended);
+                next = Next::Receive(wait);
+            }
             Step::Next(new_state, new_action) => {
                 state = new_state;
                 next = new_action;
