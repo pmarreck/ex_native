@@ -156,7 +156,7 @@ fn lower(
         (forms, None)
     } else {
         exnative_expander::scripts::split_script_entry(&forms, file)
-            .map_err(|e| stopped(file, e))?
+            .map_err(|e| source::failure(file, e))?
     };
     let script_entry = if let Some(entry) = entry {
         Some(crate::wire::ScriptEntry {
@@ -180,7 +180,7 @@ fn lower(
     } else {
         exnative_expander::definitions::expand_file_with(&forms, file, bundled())
     }
-    .map_err(|e| stopped(file, e))?;
+    .map_err(|e| source::failure(file, e))?;
     let mut compilation = translate(file, result, diagnostics, refs, &mut flow, helper)?;
     flow.apply(&mut compilation.functions, &mut compilation.references);
     compilation.script_entry = entry::resolve(file, tag, script_entry, &compilation.functions)?;
@@ -194,24 +194,14 @@ fn translate(
     mut refs: Lowering,
     flow: &mut receivers::Flow,
     helper: bool,
-) -> Result<Compilation, String> {
+) -> Result<Compilation, Failure> {
     let mut functions = Vec::new();
     let (modules, warnings) = match result {
         Expansion::Modules { modules, warnings } => (modules, warnings),
-        Expansion::Rejected(reason) => {
-            let mut errors: Vec<_> = reason
-                .errors
-                .into_iter()
-                .map(|e| expansion_error(file, e))
-                .collect();
-            if let Some(name) = reason.raised {
-                errors.push(format!("{file}: {name} raised during expansion"));
-            }
-            return Err(errors.join("\n"));
-        }
+        Expansion::Rejected(reason) => return Err(source::rejected(file, reason)),
     };
     if let Some(reason) = warnings.unsupported {
-        return Err(format!("{file}: unsupported warning: {reason}"));
+        return Err(format!("{file}: unsupported warning: {reason}").into());
     }
     for w in warnings.list {
         diagnostics.push(warning(
@@ -242,7 +232,7 @@ fn translate(
             module.name = public.to_owned();
         }
         refs.report.definitions.insert(module.name.clone());
-        let payload = module.payload.map_err(|e| stopped(file, e))?;
+        let payload = module.payload.map_err(|e| source::failure(file, e))?;
         if let Some(fields) = exnative_expander::structs::payload_fields(&payload) {
             refs.declared.insert(module.name.clone(), fields);
         }

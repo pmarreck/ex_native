@@ -67,3 +67,59 @@ fn standalone_syntax_error_survives_lowering() {
         ("broken.ex", 1, 22)
     );
 }
+
+pub(super) fn failure(file: &str, error: super::Stop) -> Failure {
+    match error {
+        super::Stop::Error(error) => diagnostic(file, &[error], None),
+        other => super::stopped(file, other).into(),
+    }
+}
+
+pub(super) fn rejected(file: &str, rejection: exnative_expander::Rejection) -> Failure {
+    diagnostic(file, &rejection.errors, rejection.raised.as_deref())
+}
+
+// Keep additional errors in the report. The CLI can highlight one span
+// per diagnostic, so take its location from the first source error.
+fn diagnostic(file: &str, errors: &[super::ExpansionError], raised: Option<&str>) -> Failure {
+    let mut messages: Vec<_> = errors
+        .iter()
+        .cloned()
+        .map(|error| super::expansion_error(file, error))
+        .collect();
+    if let Some(name) = raised {
+        messages.push(format!("{file}: {name} raised during expansion"));
+    }
+    let mut error = Diagnostic::error("EXN-SOURCE", messages.join("\n"));
+    if let Some(first) = errors.first()
+        && let Ok(line) = u32::try_from(first.line)
+        && line != 0
+    {
+        let column = first
+            .column
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(1);
+        let end_column = first.width.and_then(|width| column.checked_add(width));
+        error = error.at(&Span {
+            file: file.to_owned(),
+            line,
+            column,
+            end_line: end_column.map(|_| line),
+            end_column,
+        });
+    }
+    Failure(error)
+}
+
+#[test]
+fn undefined_function_highlights_the_identifier_in_an_unreachable_body() {
+    let text = "defmodule Broken do\n  def main, do: :ok\n  def uncalled, do: missing()\nend";
+    let failure = super::lower("invalid.ex", text, Some(Default::default()))
+        .err()
+        .unwrap();
+    assert_eq!(failure.0.code, "EXN-SOURCE");
+    assert!(failure.0.message.contains("missing/0"));
+    let span = failure.0.span.as_ref().unwrap();
+    assert_eq!((span.line, span.column), (3, 21));
+    assert_eq!((span.end_line, span.end_column), (Some(3), Some(28)));
+}

@@ -86,6 +86,8 @@ pub use definitions::{ExpandedModule, Expansion, Rejection, expand_file, expand_
 /// by what it names.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
+    /// Width of the highlighted token in source columns, when known.
+    pub width: Option<u32>,
     pub line: i64,
     pub column: Option<i64>,
     pub reason: String,
@@ -96,6 +98,7 @@ pub struct Diagnostic {
 
 /// An error's reason and, where the expander words it, Elixir's message.
 pub struct Reason {
+    width: Option<u32>,
     reason: String,
     message: Option<String>,
 }
@@ -109,6 +112,7 @@ impl From<&str> for Reason {
 impl From<String> for Reason {
     fn from(reason: String) -> Self {
         Self {
+            width: None,
             reason,
             message: None,
         }
@@ -119,8 +123,16 @@ impl From<String> for Reason {
 /// what the expander cannot print yet (`quoted::to_string/1`).
 pub(crate) fn worded(reason: impl Into<String>, message: impl Into<Option<String>>) -> Reason {
     Reason {
+        width: None,
         reason: reason.into(),
         message: message.into(),
+    }
+}
+
+impl Reason {
+    pub(crate) fn at_identifier(mut self, identifier: &str) -> Self {
+        self.width = u32::try_from(identifier.chars().count()).ok();
+        self
     }
 }
 
@@ -132,9 +144,14 @@ impl Diagnostic {
             Some(Term::Integer(Integer::Small(column))) => Some(*column),
             _ => None,
         };
-        let Reason { reason, message } = reason.into();
+        let Reason {
+            reason,
+            message,
+            width,
+        } = reason.into();
         Self {
             line: meta::line(meta),
+            width,
             column,
             reason,
             message,

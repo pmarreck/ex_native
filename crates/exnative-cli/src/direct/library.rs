@@ -165,7 +165,7 @@ fn definition(file: String, module: ExpandedModule) -> Result<Compilation, Strin
         &mut flow,
         false,
     )
-    .map_err(|message| format!("{file}: {message}"))?;
+    .map_err(|failure| format!("{file}: {}", failure.0.message))?;
     flow.apply(&mut result.functions, &mut result.references);
     for f in &mut result.functions {
         // Preserve the native adapters for primitive operations.

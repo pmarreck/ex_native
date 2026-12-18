@@ -219,7 +219,11 @@ impl Walk<'_, '_> {
                 )
             })
         };
-        module_error(meta, self.e, worded("undefined_function", message))
+        module_error(
+            meta,
+            self.e,
+            worded("undefined_function", message).at_identifier(name),
+        )
     }
 
     fn all(&mut self, terms: &[Term], mode: Mode) -> Expanded<()> {
