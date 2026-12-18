@@ -286,7 +286,7 @@ impl Analyzer<'_> {
         let thrown = thrown
             .into_iter()
             .map(|(repr, ty)| {
-                let payload = self.shapes.tuple(vec![Type::ATOM, ty]);
+                let payload = self.shapes.tagged_tuple(vec![Type::ATOM, ty], "nocatch");
                 let reason = self.shapes.tuple(vec![payload, stack]);
                 (repr, FailureLayout { payload, reason })
             })

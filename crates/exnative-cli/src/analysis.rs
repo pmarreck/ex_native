@@ -8671,9 +8671,10 @@ impl Analyzer<'_> {
             ) {
                 payload.push(fields[1]);
             }
-            return self.shapes.tuple(payload);
+            return self.shapes.tagged_tuple(payload, exception.erlang_tag());
         }
-        self.shapes.tuple(vec![Type::ATOM, term])
+        self.shapes
+            .tagged_tuple(vec![Type::ATOM, term], exception.erlang_tag())
     }
 
     fn try_success(

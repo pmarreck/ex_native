@@ -38,11 +38,11 @@ defmodule MatchServer do
     try do
       GenServer.call(pid, :boom)
     catch
-      :exit, {{{:badmatch, :bad}, [{MatchServer, :handle_call, 3, _} | _]}, {GenServer, :call, [^pid, :boom, 5000]}} -> IO.puts("matched call")
+      :exit, {{{:badmatch, term = :bad}, [{MatchServer, :handle_call, 3, _} | _]}, {GenServer, :call, [^pid, :boom, 5000]}} -> IO.inspect({:call, term})
       :exit, _ -> IO.puts("call failed")
     end
     receive do
-      {:DOWN, ^ref, :process, ^pid, {{:badmatch, :bad}, [{MatchServer, :handle_call, 3, _} | _]}} -> IO.puts("matched monitor")
+      {:DOWN, ^ref, :process, ^pid, {{:badmatch, term = :bad}, [{MatchServer, :handle_call, 3, _} | _]}} -> IO.inspect({:down, term})
       {:DOWN, ^ref, :process, ^pid, _} -> IO.puts("wrong monitor")
     end
   end

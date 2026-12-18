@@ -239,7 +239,9 @@ The [crash tests](../../tests/project/gen-server/monitored.ex) start
 real actors and check the public error terms for a missing handler, a
 failed match, a helper raising ArgumentError and a cast raising
 RuntimeError. A failed match reaches the caller and its independent
-monitor as `{:badmatch, :bad}`. A raised exception retains its struct.
+monitor as `{:badmatch, :bad}`. Both extract and print the failed value.
+Analysis keeps the error tag so this binding excludes values from other
+exits such as `{:nocatch, term}`. A raised exception retains its struct.
 The check compares the first callback or helper frame with pinned OTP.
 It checks the native report's name, exception text and state separately.
 The report format and complete stack still differ from those of the VM.
