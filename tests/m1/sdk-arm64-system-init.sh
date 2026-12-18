@@ -4,13 +4,13 @@ set -eu
 exec </dev/console >/dev/console 2>&1
 trap '/bin/busybox poweroff -f' EXIT
 export PATH=/bin HOME=/home TMPDIR=/tmp LANG=C.UTF-8
-export ERL_FLAGS='+S 2:2 +SDcpu 1 +SDio 1' ERL_CRASH_DUMP_SECONDS=0 CARGO_NET_OFFLINE=true
+export CARGO_NET_OFFLINE=true
 mount -t proc proc /proc
 test "$(uname -m)" = aarch64
 for path in /nix /usr/bin /lib/ld-musl-aarch64.so.1; do
     test ! -e "$path"
 done
-for tool in nix cc qemu-aarch64; do
+for tool in nix cc qemu-aarch64 elixir erl mix; do
     if command -v "$tool" >/dev/null; then
         printf 'Unexpected host tool in ARM64 guest: %s\n' "$tool" >&2
         exit 1

@@ -55,29 +55,8 @@ while IFS= read -r -d '' tool; do
 done < <(find "$sdk/lib/exnative/rust" -type f -name '*.upstream' -print0)
 (( ${#launchers[@]} > 0 ))
 
-while IFS= read -r -d '' payload; do
-    base=${payload##*/}
-    launcher="${payload%/*}/${base#.}"
-    launcher=${launcher%.elf}
-    relative=${launcher#"$sdk/"}
-    shims="$scratch/shims/$relative"
-    mkdir -p -- "${shims%/*}"
-    grep -Fq 'exec "$runtime/ld-musl-aarch64.so.1"' "$launcher"
-    sed 's@^exec "\$runtime/ld-musl-aarch64.so.1"@exec /test/qemu-aarch64 "$runtime/ld-musl-aarch64.so.1"@' "$launcher" >"$shims"
-    chmod u+x "$shims"
-    launchers+=(--ro-bind "$shims" "$mount/$relative")
-done < <(find "$sdk/lib/exnative/erlang" -type f -name '.*.elf' -print0)
-
-# The frontend runs the compiler's parser as a program, EXN_PARSER, which
-# the compiler sets to itself when it is unset. Here the compiler runs under
-# qemu-user, and the kernel cannot start its ARM64 executable directly, so
-# EXN_PARSER names a launcher that runs it the same way (on an ARM64 host
-# the SDK needs none).
-printf '#!/bin/sh\nexec %s "%s/bin/exn" "$@"\n' "$runner" "$mount" >"$scratch/exn-parser"
-chmod +x "$scratch/exn-parser"
-
 # Every command runs under tests/progress-limit.sh instead of a deadline:
-# the SDK's compiler, and the Rust and Erlang tools it starts, run under
+# the SDK's compiler, and the Rust tools it starts, run under
 # qemu-user here, and at a load average near 180 a healthy release build
 # ran out the 240 s it had. A command ends after 60 s in which it and every
 # process it started used no CPU, or at a backstop of an hour (the actor's
@@ -97,12 +76,12 @@ inside_limited() {
     bash "${EXN_PROGRESS_LIMIT:?}" "${EXN_CLI_HELPERS:?}" 60 60m bwrap --unshare-all --die-with-parent --clearenv --tmpfs / \
         --ro-bind "$scratch/bin" /bin --ro-bind "$busybox" /bin/busybox \
         --ro-bind "$sdk" "$mount" "${launchers[@]}" --ro-bind "$fixtures" /fixtures \
-        --ro-bind "$qemu" "$runner" --ro-bind "$scratch/exn-parser" /test/exn-parser \
-        --setenv EXN_PARSER /test/exn-parser --bind "$scratch/work" /work --chdir /work \
+        --ro-bind "$qemu" "$runner" \
+        --bind "$scratch/work" /work --chdir /work \
         --dev /dev --proc /proc --tmpfs /tmp --dir /home \
         --setenv HOME /home --setenv PATH /bin --setenv TMPDIR /tmp \
-        --setenv LANG C.UTF-8 --setenv ERL_FLAGS '+S 2:2 +SDcpu 1 +SDio 1' \
-        --setenv ERL_CRASH_DUMP_SECONDS 0 --setenv QEMU_GUEST_BASE 0x2000000000 \
+        --setenv LANG C.UTF-8 \
+        --setenv QEMU_GUEST_BASE 0x2000000000 \
         --setenv CARGO_NET_OFFLINE true "$@"
 }
 
@@ -142,6 +121,7 @@ static_elf "$sdk/bin/exn"
 expect '' /bin/sh -c '
     test ! -e /nix && test ! -e /usr/bin &&
     test ! -e /lib/ld-musl-aarch64.so.1 &&
+    ! command -v elixir && ! command -v erl && ! command -v mix &&
     ! command -v nix && ! command -v cc && ! command -v rust-lld &&
     ! command -v qemu-aarch64
 '

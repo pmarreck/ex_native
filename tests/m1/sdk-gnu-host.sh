@@ -58,7 +58,6 @@ build_limited() {
         --ro-bind "$shared_source" /work/shared.ex \
         --chdir /work --dev /dev --proc /proc --tmpfs /tmp --dir /home \
         --setenv HOME /home --setenv PATH /bin --setenv LANG C.UTF-8 \
-        --setenv ERL_FLAGS '+S 2:2' --setenv ERL_CRASH_DUMP_SECONDS 0 \
         /bin/sh -c 'test ! -e /nix && test ! -e /lib64 && test ! -e /usr/bin &&
             ! command -v cc && ! command -v ld && exec "$@"' sh "$sdk_path/bin/exn" \
         build "$@" --native --dynamic --release

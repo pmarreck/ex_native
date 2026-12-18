@@ -14,8 +14,12 @@ use tempfile::{NamedTempFile, TempDir};
 #[serde(deny_unknown_fields)]
 struct Layout {
     version: u32,
+    // Older v1 SDKs included a VM. Only the legacy compiler needs its paths.
+    #[cfg_attr(feature = "independent", serde(default))]
     frontend: PathBuf,
+    #[cfg_attr(feature = "independent", serde(default))]
     elixir: PathBuf,
+    #[cfg_attr(feature = "independent", serde(default))]
     erlang_bin: PathBuf,
     cargo: PathBuf,
     rustc: PathBuf,

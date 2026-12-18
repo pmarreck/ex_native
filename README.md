@@ -120,6 +120,8 @@ are not yet qualified.
 The development compiler invokes Nix during application builds. The
 portable SDKs bundle the frontend, toolchain, and supported libraries for
 offline builds on hosts without a Nix installation.
+The Linux AMD64 and ARM64 SDKs compile supported source with the Rust
+frontend. They need no Elixir installation or BEAM runtime.
 Linux SDK builds and standalone deployment have been tested with the Nix
 store unavailable. A development build can publish an output link into the
 Nix store. To copy that application for deployment, copy the executable

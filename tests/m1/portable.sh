@@ -8,16 +8,21 @@ hello=$3
 actor=$4
 ffi=$5
 libraries=$6
+oracle=$7
 setup portable-builds
 
-if command -v nix >/dev/null; then die 'nix is available to the compiler under test'; fi
+for tool in nix elixir erl mix; do
+    if command -v "$tool" >/dev/null; then die "$tool is available to the compiler under test"; fi
+done
 exn="$work/portable toolchain/bin/exn"
 sdk="$work/portable toolchain/lib/exnative"
 manifest="$sdk/toolchain.json"
 mkdir -p -- "${exn%/*}" "$sdk" || exit
 install -m 755 "$fixture/bin/exn" "$exn" || exit
 install -m 644 "$fixture/lib/exnative/toolchain.json" "$manifest" || exit
-for component in frontend elixir erlang rust vendor pcre2 ryu small-sysroot fast-allocator; do
+jq -e '(has("frontend") or has("elixir") or has("erlang_bin")) | not' "$manifest" >/dev/null ||
+    die 'VM paths in independent SDK layout'
+for component in rust vendor pcre2 ryu small-sysroot fast-allocator; do
     cp -P -- "$fixture/lib/exnative/$component" "$sdk/$component" || exit
 done
 cp -- "$hello" hello.ex && cp -- "$actor" actor.ex && cp -- "$ffi" ffi.ex || exit
@@ -76,7 +81,7 @@ defmodule PortableFloatBlame do
 end
 ELIXIR
 overflow=(1000000000000000.0 1.0e305)
-run 1 "$sdk/elixir/bin/elixir" -r float-blame.ex -e 'PortableFloatBlame.main()' -- "${overflow[@]}"
+run 1 "$oracle" -r float-blame.ex -e 'PortableFloatBlame.main()' -- "${overflow[@]}"
 expect_bytes "$stdout" ''
 head -n 4 "$stderr" > float-blame.expected || exit
 run 0 "$exn" build float-blame.ex --native --release --out float-blame
@@ -111,4 +116,4 @@ run 2 "$exn" check hello.ex --native --diagnostics json
 jq -e '.code == "EXN-INVOCATION" and (.message | endswith("uses unsupported toolchain version 2"))' "$stderr" >/dev/null ||
     die 'unsupported toolchain version was not diagnosed'
 
-printf 'Pinned frontend and offline Cargo built standalone native and actor apps without a nix executable\n'
+printf 'Rust frontend and offline Cargo built standalone native and actor apps without a nix executable\n'

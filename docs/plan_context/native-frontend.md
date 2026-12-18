@@ -1014,3 +1014,20 @@ group. A missing group or a write with no declared coverage still fails
 the check. The initial comparison included 44 distinct variants from
 20 writes, in addition to 160 heredocs. All three parser modes agreed
 with pinned Elixir on those 204 inputs, including seven syntax errors.
+
+### Linux SDK build inputs
+
+All 85 project checks passed in the default and preferSafe profiles.
+The two Linux SDKs now use the same Rust frontend as the development
+compiler. Each links the pinned PCRE2 10.50 validator and the isolated
+runtime serializer for its own architecture. The version 1 manifest
+omits the three VM paths. The Rust frontend can still read older
+version 1 manifests.
+
+The original SDK derivation graphs contained Elixir 1.20.5 and Erlang
+28.5.0.8 on both architectures. Neither compiler or VM appears in the
+new graphs. The independent frontend check traverses both packages,
+their compilers and the portable fixture. Building each package also
+checks the installed tree for VM directories and BEAM files. The
+portable float overflow comparison gets its reference Elixir executable
+separately from the SDK.

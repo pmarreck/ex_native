@@ -2737,45 +2737,35 @@ numeric	instructions	2472494583	2472878724	exn check maybe-nil.ex --entry MaybeN
 numeric	frontend	25297662	25297674	exn check wrong-type.ex --entry WrongType.main/0 --native --warnings-as-errors
 numeric	instructions	4003470242	4003491891	exn check wrong-type.ex --entry WrongType.main/0 --native --warnings-as-errors
 numeric	backstop	120	-	ten times the longest command, 1 s: elixir -r fixtures/bitwise-big.ex -e BigBitwise.main()
-portable-builds	frontend	189837891	189880114	WORK/portable toolchain/bin/exn run hello.ex --native
-portable-builds	instructions	21379855654	21371237982	WORK/portable toolchain/bin/exn run hello.ex --native
-portable-builds	frontend	189863147	189872093	WORK/portable toolchain/bin/exn build hello.ex --native --release --out hello release
-portable-builds	instructions	31262619830	31264414138	WORK/portable toolchain/bin/exn build hello.ex --native --release --out hello release
+portable-builds	instructions	4295724390	4295736351	WORK/portable toolchain/bin/exn run hello.ex --native
+portable-builds	instructions	14187596119	14198999766	WORK/portable toolchain/bin/exn build hello.ex --native --release --out hello release
 portable-builds	instructions	6467986	6467933	readelf -l hello release
 portable-builds	instructions	6400445	6400437	readelf -d hello release
 portable-builds	instructions	9515	9515	./hello release
-portable-builds	frontend	189861660	189855305	WORK/portable toolchain/bin/exn build hello.ex --native --small --out hello small
-portable-builds	instructions	22855188246	22866440968	WORK/portable toolchain/bin/exn build hello.ex --native --small --out hello small
+portable-builds	instructions	5799025650	5797155402	WORK/portable toolchain/bin/exn build hello.ex --native --small --out hello small
 portable-builds	instructions	6464454	6464485	readelf -l hello small
 portable-builds	instructions	6399672	6399700	readelf -d hello small
 portable-builds	instructions	4487	4487	./hello small
-portable-builds	frontend	189866661	189879761	WORK/portable toolchain/bin/exn build hello.ex --native --out hello release --diagnostics json
-portable-builds	instructions	19468492380	19474766585	WORK/portable toolchain/bin/exn build hello.ex --native --out hello release --diagnostics json
-portable-builds	frontend	190442895	190434325	WORK/portable toolchain/bin/exn build actor.ex --actor --release --workers 2 --out actor
-portable-builds	instructions	60944917863	60964773379	WORK/portable toolchain/bin/exn build actor.ex --actor --release --workers 2 --out actor
+portable-builds	instructions	2406024738	2406025114	WORK/portable toolchain/bin/exn build hello.ex --native --out hello release --diagnostics json
+portable-builds	instructions	44396061603	44376485859	WORK/portable toolchain/bin/exn build actor.ex --actor --release --workers 2 --out actor
 portable-builds	instructions	6469523	6469516	readelf -l actor
 portable-builds	instructions	6400882	6400895	readelf -d actor
 portable-builds	instructions	158939	159810	./actor
-portable-builds	frontend	190059945	190045308	WORK/portable toolchain/bin/exn run text.ex --native --fast -- caf??????
-portable-builds	instructions	37295710338	37238723093	WORK/portable toolchain/bin/exn run text.ex --native --fast -- caf??????
-portable-builds	instructions	2143069342	2134899254	WORK/portable toolchain/lib/exnative/elixir/bin/elixir -r float-blame.ex -e PortableFloatBlame.main() -- 1000000000000000.0 1.0e305
-portable-builds	frontend	190061294	190048235	WORK/portable toolchain/bin/exn build float-blame.ex --native --release --out float-blame
-portable-builds	instructions	35520186709	35506595153	WORK/portable toolchain/bin/exn build float-blame.ex --native --release --out float-blame
+portable-builds	instructions	20178417538	20142253509	WORK/portable toolchain/bin/exn run text.ex --native --fast -- caf??????
+portable-builds	instructions	2143069342	2134899254	elixir-1.20.5/bin/elixir -r float-blame.ex -e PortableFloatBlame.main() -- 1000000000000000.0 1.0e305
+portable-builds	instructions	18370911694	18373722355	WORK/portable toolchain/bin/exn build float-blame.ex --native --release --out float-blame
 portable-builds	instructions	50823	50822	./float-blame 1.5 2.0
 portable-builds	instructions	64826	64827	./float-blame 1000000000000000.0 1.0e305
-portable-builds	frontend	190052442	190047250	WORK/portable toolchain/bin/exn build float-blame.ex --native --small --out float-small
-portable-builds	instructions	27280957658	27296053880	WORK/portable toolchain/bin/exn build float-blame.ex --native --small --out float-small
+portable-builds	instructions	10177021015	10176537994	WORK/portable toolchain/bin/exn build float-blame.ex --native --small --out float-small
 portable-builds	instructions	45677	45677	./float-small 1000000000000000.0 1.0e305
 portable-builds	instructions	32031	32023	exnative-c-scalars-0/oracle
-portable-builds	frontend	201955502	201937329	WORK/portable toolchain/bin/exn build ffi.ex --native --release --link-static exnative-c-scalars-0/libexnative-fixture.a --out ffi
-portable-builds	instructions	45207074409	45185601596	WORK/portable toolchain/bin/exn build ffi.ex --native --release --link-static exnative-c-scalars-0/libexnative-fixture.a --out ffi
+portable-builds	instructions	27466081528	27460729143	WORK/portable toolchain/bin/exn build ffi.ex --native --release --link-static exnative-c-scalars-0/libexnative-fixture.a --out ffi
 portable-builds	instructions	6466547	6466547	readelf -l ffi
 portable-builds	instructions	6400460	6400460	readelf -d ffi
 portable-builds	instructions	111673	111673	./ffi
-portable-builds	frontend	190062589	190052349	WORK/portable toolchain/bin/exn build float-blame.ex --native --release --out float-without-ryu
-portable-builds	instructions	35387391753	35382393807	WORK/portable toolchain/bin/exn build float-blame.ex --native --release --out float-without-ryu
+portable-builds	instructions	18255947030	18254065172	WORK/portable toolchain/bin/exn build float-blame.ex --native --release --out float-without-ryu
 portable-builds	instructions	51135	51135	./float-without-ryu 1000000000000000.0 1.0e305
-portable-builds	instructions	145058	145058	WORK/portable toolchain/bin/exn check hello.ex --native --diagnostics json
+portable-builds	instructions	204882	205677	WORK/portable toolchain/bin/exn check hello.ex --native --diagnostics json
 portable-builds	backstop	240	-	ten times the longest command, 19 s: WORK/portable toolchain/bin/exn build actor.ex --actor --release --workers 2 --out actor
 project-access-struct-rejected	instructions	2257358802	2257968047	elixirc -o WORK/reference project/access-struct-rejected/fixture.ex
 project-access-struct-rejected	instructions	1388522156	1389069179	elixir -pa WORK/reference -e NativeAccessStructRejected.main()

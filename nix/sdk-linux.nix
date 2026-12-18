@@ -1,6 +1,6 @@
 {
-  pkgs, compiler, layout, frontend, beam, rust, vendor, coreMath, pcre2, ryu,
-  smallSysroot, fastAllocator, notices, compilerNotices,
+  pkgs, compiler, layout, rust, vendor, coreMath, pcre2, ryu,
+  smallSysroot, fastAllocator, notices, compilerNotices, validator,
   platform, triple,
   gnu ? null, dynamicPcre2 ? null, dynamicRyu ? null, wasi ? null,
 }:
@@ -13,8 +13,6 @@ pkgs.runCommand "exnative-sdk-${platform}" {
   sdk="$out/lib/exnative"
   install -Dm755 ${compiler}/bin/exn "$out/bin/exn"
   install -Dm644 ${layout} "$sdk/toolchain.json"
-  cp -R -- ${frontend} "$sdk/frontend"
-  cp -R -- ${beam}/elixir ${beam}/erlang "$sdk/"
   cp -R -- ${rust} "$sdk/rust"
   chmod -R u+w "$sdk/rust"
   ${pkgs.lib.optionalString (gnu != null) ''
@@ -42,7 +40,11 @@ pkgs.runCommand "exnative-sdk-${platform}" {
   mkdir -p "$out/share/exnative/notices"
   cp -R -- ${notices} "$out/share/exnative/notices/applications"
   cp -R -- ${compilerNotices} "$out/share/exnative/notices/compiler"
-  cp -R -- ${beam}/share "$out/share/exnative/notices/frontend"
+  install -Dm644 ${validator.src}/LICENCE.md "$out/share/exnative/notices/pcre2-${validator.version}/LICENCE.md"
+  for component in frontend elixir erlang; do
+    test ! -e "$sdk/$component" && test ! -L "$sdk/$component" || exit 1
+  done
+  test -z "$(find "$out" -name '*.beam' -print -quit)"
 
   while IFS= read -r -d "" symlink; do
     target=$(readlink -- "$symlink")

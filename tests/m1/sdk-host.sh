@@ -57,8 +57,7 @@ inside_limited() {
         --ro-bind "$sdk" '/portable SDK' --ro-bind "$fixtures" /fixtures \
         --bind "$scratch/work" /work --chdir /work --dev /dev --proc /proc \
         --tmpfs /tmp --dir /home --setenv HOME /home --setenv PATH /bin \
-        --setenv LANG C.UTF-8 --setenv ERL_FLAGS '+S 2:2' \
-        --setenv ERL_CRASH_DUMP_SECONDS 0 "$@"
+        --setenv LANG C.UTF-8 "$@"
 }
 
 expect() {
@@ -78,6 +77,7 @@ expect() {
 exn='/portable SDK/bin/exn'
 expect '' /bin/sh -c '
     test ! -e /nix && test ! -e /usr/bin &&
+    ! command -v elixir && ! command -v erl && ! command -v mix &&
     ! command -v nix && ! command -v cc && ! command -v rust-lld
 '
 expect '' /bin/sh -s <<'SH'

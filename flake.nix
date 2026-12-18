@@ -1315,6 +1315,7 @@
         # tests use Elixir separately and are deliberately outside roots.
         ${pkgs.lib.concatMapStringsSep "\n" (app:
           "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
+            portableCompiler arm64Compiler sdkFixture sdkLinuxAmd64 sdkLinuxArm64
             applications.hello applications.calls applications.puts
             independentApplications projectSourceNative independentErlang independentErlangFunctions independentErlangManifest erlangNativeApplication
             applications.defaults applications.sigil applications.pruned
@@ -1336,15 +1337,16 @@
         fi
         touch "$out"
       '';
+      linuxFrontendFlags = libc: runtime: muslRustFlags ++ [
+        "-Lnative=${(validatorFor runtime).out}/lib"
+        "-Lnative=${exporterFor libc runtime}/lib"
+      ];
       labeledCompiler = compilerFor {
         triple = target;
         platform = "linux-amd64";
         toolchain = rust;
         independent = true;
-        rustflags = muslRustFlags ++ [
-          "-Lnative=${(validatorFor regexPcre2).out}/lib"
-          "-Lnative=${exporterFor pkgs.pkgsMusl regexPcre2}/lib"
-        ];
+        rustflags = linuxFrontendFlags pkgs.pkgsMusl regexPcre2;
       };
       # Run the compiler tests in both configurations without a release
       # build. Each compiler sets library search paths for its own target.
@@ -7033,6 +7035,8 @@
         ln -s ${labeledCompiler} "$out/compiler"
       '';
       portableCompiler = compilerFor {
+        independent = true;
+        rustflags = linuxFrontendFlags pkgs.pkgsMusl regexPcre2;
         triple = target;
         platform = "linux-amd64";
         toolchain = rust;
@@ -7224,9 +7228,6 @@
       };
       sdkLayoutContent = {
         version = 1;
-        frontend = "frontend";
-        elixir = "elixir/bin/elixir";
-        erlang_bin = "erlang/bin";
         cargo = "rust/bin/cargo";
         rustc = "rust/bin/rustc";
         vendor = "vendor";
@@ -7248,9 +7249,6 @@
         mkdir -p "$out/bin" "$sdk"
         install -m755 ${portableCompiler}/bin/exn "$out/bin/exn"
         install -m644 ${sdkLayout} "$sdk/toolchain.json"
-        ln -s ${./frontend} "$sdk/frontend"
-        ln -s ${elixir} "$sdk/elixir"
-        ln -s ${beam.erlang} "$sdk/erlang"
         ln -s ${rust} "$sdk/rust"
         ln -s ${sdkVendor} "$sdk/vendor"
         ln -s ${regexPcre2.out} "$sdk/pcre2"
@@ -7262,7 +7260,7 @@
         nativeBuildInputs = [ pkgs.binutils pkgs.jq ];
       } ''
         bash ${./tests/m1/portable.sh} ${cliHelpersFor "portable-builds"}/cli-helpers.sh ${sdkFixture} \
-          ${./tests/m1/fixtures/hello.ex} ${./examples/actor-lifecycle.ex} ${./tests/ffi/scalars.ex} ${cFixtures}
+          ${./tests/m1/fixtures/hello.ex} ${./examples/actor-lifecycle.ex} ${./tests/ffi/scalars.ex} ${cFixtures} ${elixir}/bin/elixir
         touch "$out"
       '';
       sdkFullLayout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
@@ -7278,13 +7276,12 @@
         }
       ));
       sdkLinuxAmd64 = import ./nix/sdk-linux.nix {
+        validator = frontendPcre2;
         inherit pkgs smallSysroot fastAllocator compilerNotices;
         platform = "linux-amd64";
         triple = target;
         compiler = portableCompiler;
         layout = sdkFullLayout;
-        frontend = ./frontend;
-        beam = import ./nix/portable-otp.nix { inherit pkgs elixir; };
         rust = import ./nix/sdk-rust.nix { inherit pkgs rustSpec; };
         gnu = sdkGnu;
         wasi = sdkWasi;
@@ -7349,13 +7346,13 @@
         export HOME="$TMPDIR/home" XDG_CACHE_HOME="$TMPDIR/cache"
         mkdir -p "$HOME" "$XDG_CACHE_HOME" sdk/bin sdk/lib/exnative
         install -m755 ${compilerPackage}/bin/exn sdk/bin/exn
-        for input in frontend elixir erlang vendor; do
-          cp -P -- "${sdkFixture}/lib/exnative/$input" "sdk/lib/exnative/$input"
-        done
+        cp -P -- "${sdkFixture}/lib/exnative/vendor" sdk/lib/exnative/vendor
         ln -s ${crossRust} sdk/lib/exnative/rust
       '';
       arm64Target = "aarch64-unknown-linux-musl";
       arm64Compiler = compilerFor {
+        independent = true;
+        rustflags = linuxFrontendFlags crossMuslArm64 arm64Pcre2;
         triple = arm64Target;
         platform = "linux-arm64";
         toolchain = crossRust;
@@ -7363,7 +7360,6 @@
         runner = "${pkgs.qemu-user}/bin/qemu-aarch64";
       };
       crossMuslArm64 = pkgs.pkgsCross.aarch64-multiplatform-musl;
-      arm64Otp = import ./nix/arm64-otp-cross.nix { inherit pkgs crossMuslArm64; };
       arm64Pcre2 = cRuntime.buildRegexPcre2 crossMuslArm64;
       arm64Ryu = cRuntime.buildFloatShort crossMuslArm64;
       arm64FastAllocator = crossMuslArm64.mimalloc.overrideAttrs (old: {
@@ -7380,6 +7376,7 @@
         target = arm64Target;
       };
       sdkLinuxArm64 = import ./nix/sdk-linux.nix {
+        validator = frontendPcre2;
         inherit pkgs compilerNotices;
         platform = "linux-arm64";
         triple = arm64Target;
@@ -7389,12 +7386,6 @@
         layout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
           sdkLayoutContent // { native = sdkLayoutContent.native // { triple = arm64Target; }; }
         ));
-        frontend = ./frontend;
-        beam = import ./nix/portable-otp.nix {
-          inherit pkgs elixir;
-          muslPackages = crossMuslArm64;
-          erlang = arm64Otp;
-        };
         rust = import ./nix/sdk-rust.nix {
           inherit pkgs rustSpec;
           hostPackages = crossMuslArm64;
@@ -7405,7 +7396,7 @@
         ryu = arm64Ryu;
         notices = import ./nix/application-notices.nix {
           inherit pkgs rust elixir;
-          erlang = arm64Otp;
+          erlang = beam.erlang;
           regexPcre2 = arm64Pcre2;
           fastAllocator = arm64FastAllocator;
           vendors = [ bigintVendor graphemeVendor mathVendor coreMathVendor smallAllocatorVendor networkVendor ];
@@ -7458,18 +7449,15 @@
       '';
       arm64CompilerProbe = pkgs.runCommand "exnative-linux-arm64-compiler-check" {
         nativeBuildInputs = [ pkgs.binutils pkgs.jq pkgs.qemu-user ];
-        ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
         ${stageCrossSdk arm64Compiler}
         jq '.native |= {triple: "aarch64-unknown-linux-musl", rustflags}' \
           ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
         readelf -h sdk/bin/exn | grep -Eq 'Machine:[[:space:]]+AArch64'
-        # The frontend parses with the compiler (`exn parsed`), which only the
-        # emulator runs here.
-        printf '#!%s\nexec qemu-aarch64 %s "$@"\n' "$(command -v bash)" "$PWD/sdk/bin/exn" > exn-parser
-        chmod +x exn-parser
-        export EXN_PARSER="$PWD/exn-parser"
+        for tool in elixir mix erl; do test -z "$(command -v "$tool" || true)"; done
+        qemu-aarch64 sdk/bin/exn check ${./tests/m1/sdk-arm64-macro.ex} --native
+        qemu-aarch64 sdk/bin/exn check ${./tests/m1/sdk-macro.ex} --native
         qemu-aarch64 sdk/bin/exn --about | grep -F 'PF=linux-arm64 VARIANT=musl'
         qemu-aarch64 sdk/bin/exn version --verbose | grep -F 'aarch64-unknown-linux-musl'
         qemu-aarch64 sdk/bin/exn check ${./tests/m1/cross-target.ex} --native
