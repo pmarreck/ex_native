@@ -56,7 +56,15 @@ env -i "${test_env[@]}" EXN_ELIXIR="$shim" \
     bash -c "$deadline_wrapper" deadline 600 10m exnative check "$source_file" --native \
     > "$stdout" 2> "$stderr" &
 wrapper=$!
-read -r frontend < "$work/ready" || exit
+# This control needs a compiler that actually starts the external
+# frontend. A compiler which exits before the handshake cannot supply
+# the process ancestry this test asserts.
+frontend=$(read_announcement "$work/ready" "$wrapper") || exit
+if [[ ! $frontend =~ ^[0-9]+$ ]]; then
+    wait "$wrapper"
+    cat "$stderr" >&2
+    die 'external frontend did not announce its PID'
+fi
 compiler=$(parent_of "$frontend") || exit
 [[ $(parent_of "$compiler") == "$wrapper" ]] || die 'the held frontend did not belong to the test command'
 cat "/proc/$wrapper/stat" "/proc/$wrapper/cmdline" >> "$work/operations.log" || exit

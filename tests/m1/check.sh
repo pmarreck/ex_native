@@ -8,6 +8,7 @@ fixtures=$2
 paths=$3
 baseline=$4
 frontend=$5
+default_argument_reference=$7
 out=$6
 setup m1
 for variable in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR; do
@@ -159,6 +160,20 @@ check_application() {
     compiler 0 check "$source_file" "$entry"
     expect_bytes "$stdout" ''
     compiler 0 explain-reachability "$source_file" "$entry"
+    # Only the direct CLI has the source occurrence table. Check it
+    # independently of the program graph, which must match in full.
+    check_json "$stdout" --slurpfile expected_graph "$graph" --arg file "$source_file" --arg module "Elixir.$module" '
+        del(.source_aliases) == $expected_graph[0] and
+        (.source_aliases |
+            all(.file == $file and .line > 0 and .column > 0) and
+            any(.atom == $module and .role == "definition" and .confirmed_call == false) and
+            any(.atom == "Elixir.IO" and .role == "call" and .confirmed_call) and
+            all(.[] | select(.confirmed_call); .role == "call"))
+    '
+    if [[ $name == sigil ]]; then
+        check_json "$stdout" '.source_aliases |
+            any(.atom == "Elixir.NativeSigils" and .role == "directive" and .confirmed_call == false)'
+    fi
     if [[ $name == defaults ]]; then
         # Rust supplies the wrapper and expands the attribute itself.
         # Pin both provenance reports and compare every other field.
@@ -166,14 +181,12 @@ check_application() {
             .original == {} and .original_macro_expansions == {} and
             .unmeasured_macro_functions == []
         '
-        check_json "$stdout" --slurpfile expected_graph "$graph" '
+        check_json "$default_argument_reference" --slurpfile expected_graph "$graph" '
             . == ($expected_graph[0] + {
                 original: {"injected:elixir_def": ["Defaults.output/0"]},
                 original_macro_expansions: {"Defaults.output/0": {"Kernel.@/1": 2}}
             })
         '
-    else
-        check_json "$stdout" --slurpfile expected_graph "$graph" '. == $expected_graph[0]'
     fi
     line_count=$(wc -l <"$evidence/main.rs") || exit
     check_json "$evidence/source-map.json" --arg suffix "$name.ex" --argjson lines "$line_count" '
@@ -375,9 +388,9 @@ defmodule Chat do
   def main, do: IO.puts("run phase")
 end
 ELIXIR
-compiler 0 emit-rust "$work/chatter.ex" Chat.main/0 --out-dir "$work/emitted" --diagnostics json
+compiler 0 emit-rust "$work/chatter.ex" Chat.main/0 --out-dir "$work/emitted" --diagnostics json --warnings-as-errors
 expect_bytes "$stdout" ''
-check_json "$stderr" '.message | contains("compile phase")'
+check_json "$stderr" '.code == "EXN-FRONTEND-OUTPUT" and .severity == "info" and .message == "stdout: compile phase"'
 [[ -f emitted/Cargo.toml && -f emitted/src/main.rs ]] || die 'emit-rust did not produce a project'
 printf keep >emitted/do-not-overwrite
 compiler 1 emit-rust "$work/chatter.ex" Chat.main/0 --out-dir "$work/emitted"

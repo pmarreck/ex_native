@@ -1104,3 +1104,40 @@ the split as one expression for the backend's finite-domain analysis.
 The original expression still runs with its bindings and effects.
 Unrestricted command-line input fails with EXN-TYPE-UNRESOLVED.
 The string and charlist forms do not require a finite atom domain.
+
+### Diagnostics from source
+
+The expander keeps an undefined function's identifier width along with
+its line and column. The CLI highlights the call even inside an
+unreachable function. A macro that raises a RuntimeError with a binary
+message supplies its exception class, message and invocation location.
+The evaluator handles the error_info option that Kernel.raise/1 passes
+to erlang.error/3. It reports binary IO.write/1 and IO.puts/1 output
+from module code in evaluation order as EXN-FRONTEND-OUTPUT. This
+informational diagnostic leaves stdout available for command results
+and does not increase the count for --warnings-as-errors.
+
+For a private function consisting of one arithmetic operation, the
+compiler warns at a call whose literal argument is incompatible with
+the operation. It checks which parameters the operation uses. The
+analyzer can still report a separate warning at an operand inside the
+helper. This check does not infer argument restrictions across chains
+of helper calls.
+
+The reachability command has the source occurrence table in addition
+to the emitted program graph. The CLI checks validate the table and
+require exact agreement for every field in the graph. The pinned
+compiler's default argument wrapper and attribute expansion counts
+are checked in a separate reference. The watchdog test deliberately
+uses a compiler that starts an external frontend so it can inspect the
+parent and child processes together.
+
+The arithmetic, value, case, comprehension and C interface tests keep
+1,639 measured commands. Their 64 compiler calls took 172,923,225,542
+retired instructions in the default profile, down from 329,216,615,495.
+The basic CLI tests use the static Linux compiler so short invocations
+remain comparable. Both compiler profiles keep all 79 CLI commands.
+The static independent binary has 9,659 dynamic relocations on Linux
+AMD64, up from 5,167. Across 25 short commands such as help and
+configuration lookup, startup adds 62,976 to 66,222 retired instructions
+in the two profiles. Each command keeps the same relative work limits.

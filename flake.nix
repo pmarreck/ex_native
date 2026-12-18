@@ -1349,13 +1349,16 @@
         "-Lnative=${(validatorFor runtime).out}/lib"
         "-Lnative=${exporterFor libc runtime}/lib"
       ];
-      labeledCompiler = compilerFor {
+      standaloneCompilerFor = labeled: compilerFor {
+        inherit labeled;
         triple = target;
         platform = "linux-amd64";
         toolchain = rust;
         independent = true;
         rustflags = linuxFrontendFlags pkgs.pkgsMusl regexPcre2;
       };
+      labeledCompiler = standaloneCompilerFor true;
+      standaloneCompiler = standaloneCompilerFor false;
       # Run the compiler tests in both configurations without a release
       # build. Each compiler sets library search paths for its own target.
       # Only the independent feature compiles the direct frontend tests.
@@ -7720,20 +7723,31 @@
         bash ${./tests/m1/raise-profiles.sh} ${./README.md} ${raiseProfiles}
         touch "$out"
       '';
+      # Preserve the pinned compiler's default-argument provenance as a
+      # reference. No generated application reads this file.
+      defaultArgumentReference = pkgs.runCommand "exnative-default-argument-reference" {
+        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        exnative explain-reachability ${fixtures}/defaults.ex --entry Defaults.main/0 --target native > "$out"
+      '';
       m1 = pkgs.runCommand "exnative-m1-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
+        nativeBuildInputs = [ standaloneCompiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
         # A compiler that prefers the safe side enables the alternate features.
         EXN_EXPECTED_FEATURES = if preference == "safe" then ''["default","safe-list-cell"]'' else "[]";
       } ''
-        timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex} \
+        # Only the watchdog control holds an external compiler child.
+        # Normal source commands below use the standalone compiler.
+        PATH="${compiler}/bin:$PATH" timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex} \
           ${./tests/progress-limit.sh}
         test -f ${raiseProfilesCheck}
         bash ${./tests/m1/count-work.sh} ${cliHelpersFor "count-work"}/cli-helpers.sh
         bash ${./tests/m1/work-budgets.sh} ${cliHelpersFor "work-budgets"}/cli-helpers.sh
         elixir ${./tests/m1/frontend-work.exs} ${./frontend}/work.exs
-        bash ${./tests/m1/check.sh} ${cliHelpersFor "m1"}/cli-helpers.sh ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
+        bash ${./tests/m1/check.sh} ${cliHelpersFor "m1"}/cli-helpers.sh ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out" ${defaultArgumentReference}
       '';
       numericFixtures = ./tests/m2/fixtures;
       numericApplications = {
@@ -7754,7 +7768,7 @@
         zero-big = applicationFor numericFixtures "zero-big" "BigZeroDivisor.main/0" bigintVendor;
       };
       m2Numeric = pkgs.runCommand "exnative-m2-numeric-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
       } ''
         bash ${./tests/m2/numeric.sh} ${cliHelpersFor "numeric"}/cli-helpers.sh ${numericFixtures} ${applicationPaths "m2-numeric" numericApplications}
@@ -7786,7 +7800,7 @@
         deep-maps-fetch = independentValue "deep-maps" "NativeDeepMaps.missing_fetch/0" bigintVendor;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m2/values.sh} ${cliHelpersFor "values"}/cli-helpers.sh ${valueFixtures} ${applicationPaths "m2-values" independentValues}
         touch "$out"
@@ -7963,7 +7977,7 @@
         with-match-error = applicationFor patternFixtures "with" "NativeWith.bad_assignment/0" null;
       };
       m3Case = pkgs.runCommand "exnative-m3-case-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m3/check.sh} ${cliHelpersFor "case"}/cli-helpers.sh ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
         export ERL_FLAGS="+S 2:2"
@@ -8166,7 +8180,7 @@
         filter-mismatch = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.mismatch/0" null;
       };
       m6Comprehensions = pkgs.runCommand "exnative-m6-comprehensions-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m6/check.sh} ${cliHelpersFor "comprehensions"}/cli-helpers.sh ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications} ${./examples/event-index.ex}
         touch "$out"
@@ -10243,10 +10257,10 @@
         relativeSource = true;
       };
       ffi = pkgs.runCommand "exnative-c-scalar-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
+        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         passthru = { inherit cFixtures sharedLibraries; };
       } ''
-        bash ${./tests/ffi/check.sh} ${cliHelpersFor "ffi"}/cli-helpers.sh ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
+        bash ${./tests/ffi/check.sh} ${cliHelpersFor "ffi"}/cli-helpers.sh ${independentCompiler}/bin/exn ${./tests/ffi/scalars.ex} \
           ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle ${./tests/ffi/callbacks.ex} ${cCallbacks}
         env -i PATH=/unavailable ${rustCrateExample} > rust-crate.actual
         printf '%s\n' 1819 0 2147516416 18446744073709551615 14 1819 true > rust-crate.expected

@@ -530,8 +530,7 @@ case	instructions	2252323516	2253112107	elixir -r m3/case.ex -e NativeCase.compo
 case	instructions	64431	64431	exnative-application-0.0.0 key
 case	instructions	2248975880	2249720893	elixir -r m3/case.ex -e NativeCase.composite_key() -- other
 case	instructions	63935	63934	exnative-application-0.0.0 other
-case	frontend	52907011	53111547	exn check m3/case.ex --native --entry NativeCase.unsupported_key/0 --diagnostics json
-case	instructions	6068517039	6083297775	exn check m3/case.ex --native --entry NativeCase.unsupported_key/0 --diagnostics json
+case	instructions	2755795763	2755768841	exn check m3/case.ex --native --entry NativeCase.unsupported_key/0 --diagnostics json
 case	instructions	2312593139	2311834905	elixir -r m3/functions.ex -e NativeFunctionClauses.main() --
 case	instructions	54686	54686	exnative-application-0.0.0
 case	instructions	2312405073	2312667374	elixir -r m3/functions.ex -e NativeFunctionClauses.main() -- literal
@@ -804,8 +803,7 @@ case	instructions	41079	41079	exnative-application-0.0.0
 case	instructions	2130498070	2130552202	elixir -r m3/bound-catch-all-shadowed.ex -e NativeShadowedCatchAll.main() --
 case	instructions	39659	39659	exnative-application-0.0.0
 case	instructions	2409480831	2408787813	elixir -r m3/bound-catch-all.ex -e NativeBoundCatchAll.unknown()
-case	frontend	52190692	52196412	exn check m3/bound-catch-all.ex --native --entry NativeBoundCatchAll.unknown/0 --diagnostics json
-case	instructions	6055149511	6063226256	exn check m3/bound-catch-all.ex --native --entry NativeBoundCatchAll.unknown/0 --diagnostics json
+case	instructions	2780957206	2780957368	exn check m3/bound-catch-all.ex --native --entry NativeBoundCatchAll.unknown/0 --diagnostics json
 case	instructions	2427468257	2428481469	elixir -r m3/bound-rescue-division.ex -e NativeBoundRescueDivision.small() -- zero
 case	instructions	57360	57361	exnative-application-0.0.0 zero
 case	instructions	2413893902	2413992369	elixir -r m3/bound-rescue-division.ex -e NativeBoundRescueDivision.small() -- normal
@@ -892,12 +890,9 @@ case	instructions	2337323181	2337498485	elixir -r m3/nil-arithmetic.ex -e Native
 case	instructions	53378	53377	exnative-application-0.0.0 float 7 0
 case	instructions	2337821256	2337523295	elixir -r m3/nil-arithmetic.ex -e NativeNilArithmetic.main() -- - 4
 case	instructions	53586	53587	exnative-application-0.0.0 - 4
-case	frontend	51055937	51061559	exn emit-rust WORK/frame-file/src/failure.ex --entry NativeFloatMultiplyBlame.main/0 --native --out-dir generated
-case	instructions	5898532578	5907094815	exn emit-rust WORK/frame-file/src/failure.ex --entry NativeFloatMultiplyBlame.main/0 --native --out-dir generated
-case	frontend	28609942	28609483	exn check m3/bound-rescue-division.ex --native --entry NativeBoundRescueDivision.unproven_parse/0 --diagnostics json
-case	instructions	4310807492	4307682577	exn check m3/bound-rescue-division.ex --native --entry NativeBoundRescueDivision.unproven_parse/0 --diagnostics json
-case	frontend	28609376	28609654	exn check m3/bound-rescue-division.ex --native --entry NativeBoundRescueDivision.unproven_float/0 --diagnostics json
-case	instructions	4308310021	4309349320	exn check m3/bound-rescue-division.ex --native --entry NativeBoundRescueDivision.unproven_float/0 --diagnostics json
+case	instructions	2909940963	2909944132	exn emit-rust WORK/frame-file/src/failure.ex --entry NativeFloatMultiplyBlame.main/0 --native --out-dir generated
+case	instructions	2787377252	2787374570	exn check m3/bound-rescue-division.ex --native --entry NativeBoundRescueDivision.unproven_parse/0 --diagnostics json
+case	instructions	2787419636	2787391489	exn check m3/bound-rescue-division.ex --native --entry NativeBoundRescueDivision.unproven_float/0 --diagnostics json
 case	instructions	2266718367	2266774561	elixir -r m3/bound-rescue-structural.ex -e NativeBoundRescueStructural.main() -- case ordinary
 case	instructions	48837	48837	exnative-application-0.0.0 case ordinary
 case	instructions	2306148670	2306417431	elixir -r m3/bound-rescue-structural.ex -e NativeBoundRescueStructural.main() -- case binary
@@ -910,8 +905,7 @@ case	instructions	2305832601	2305569269	elixir -r m3/bound-rescue-structural.ex 
 case	instructions	72213	72213	exnative-application-0.0.0 assignment binary
 case	instructions	2310106878	2310538065	elixir -r m3/bound-rescue-structural.ex -e NativeBoundRescueStructural.main() -- assignment caf??
 case	instructions	79752	79752	exnative-application-0.0.0 assignment caf??
-case	frontend	27134882	27134874	exn check m3/bound-rescue-structural.ex --native --entry NativeBoundRescueStructural.unproven/0 --diagnostics json
-case	instructions	4153514037	4153300769	exn check m3/bound-rescue-structural.ex --native --entry NativeBoundRescueStructural.unproven/0 --diagnostics json
+case	instructions	2778763250	2778792999	exn check m3/bound-rescue-structural.ex --native --entry NativeBoundRescueStructural.unproven/0 --diagnostics json
 case	instructions	3351620070	3351437983	elixir -r m3/cleanup.ex -e NativeCleanup.rescued_match_terms() -- case binary
 case	instructions	57911	57910	exnative-application-0.0.0 case binary
 case	instructions	3358147679	3356127191	elixir -r m3/cleanup.ex -e NativeCleanup.rescued_match_terms() -- case tuple
@@ -1378,8 +1372,7 @@ comprehensions	instructions	54942	61070	exnative-application-0.0.0
 comprehensions	instructions	2222750191	2222474302	elixir -r m6/comprehensions.ex -e NativeComprehensions.maps() --
 comprehensions	instructions	67006	67004	exnative-application-0.0.0
 comprehensions	instructions	2259193858	2258573108	elixir -r m6/comprehensions.ex -e NativeComprehensions.tagged_map() --
-comprehensions	frontend	51660853	51826964	exn check m6/comprehensions.ex --native --entry NativeComprehensions.tagged_map/0 --diagnostics json
-comprehensions	instructions	5932449083	5960622819	exn check m6/comprehensions.ex --native --entry NativeComprehensions.tagged_map/0 --diagnostics json
+comprehensions	instructions	2749444077	2749445321	exn check m6/comprehensions.ex --native --entry NativeComprehensions.tagged_map/0 --diagnostics json
 comprehensions	instructions	2218908685	2217726294	elixir -r m6/dynamic-generators.ex -e NativeDynamicGenerators.main() --
 comprehensions	instructions	53081	57821	exnative-application-0.0.0
 comprehensions	instructions	2218983432	2219183949	elixir -r m6/dynamic-generators.ex -e NativeDynamicGenerators.external_width() -- 4
@@ -1407,8 +1400,7 @@ comprehensions	instructions	2168243205	2168749800	elixir -r m6/reductions.ex -e 
 comprehensions	instructions	50812	50812	exnative-application-0.0.0 one two
 comprehensions	instructions	2168613694	2168939054	elixir -r m6/reductions.ex -e NativeReductions.layouts() -- one two three
 comprehensions	instructions	52052	52052	exnative-application-0.0.0 one two three
-comprehensions	frontend	26370809	26369622	exn check m6/reductions.ex --native --entry NativeReductions.unbounded_layout/0 --diagnostics json
-comprehensions	instructions	4062374553	4061271780	exn check m6/reductions.ex --native --entry NativeReductions.unbounded_layout/0 --diagnostics json
+comprehensions	instructions	2293262468	2293266328	exn check m6/reductions.ex --native --entry NativeReductions.unbounded_layout/0 --diagnostics json
 comprehensions	instructions	2378599939	2378122746	elixir -r m6/options.ex -e NativeCollectionOptions.unique() --
 comprehensions	instructions	89206	104452	exnative-application-0.0.0
 comprehensions	instructions	2379109800	2378722886	elixir -r m6/options.ex -e NativeCollectionOptions.unique() -- xyz
@@ -1482,18 +1474,15 @@ comprehensions	instructions	53897	53865	exnative-application-0.0.0 empty
 comprehensions	instructions	2354443750	2353535534	elixir -r m6/protocol-delegate.ex -e NativeProtocolDelegate.main() -- error
 comprehensions	instructions	55025	55802	exnative-application-0.0.0 error
 comprehensions	instructions	2368137735	2367470869	elixir -r m6/protocol-delegate.ex -e NativeProtocolDelegate.unsupported() --
-comprehensions	frontend	53808469	53808409	exn check m6/protocol-delegate.ex --native --entry NativeProtocolDelegate.unsupported/0 --diagnostics json
-comprehensions	instructions	5946054486	5946689113	exn check m6/protocol-delegate.ex --native --entry NativeProtocolDelegate.unsupported/0 --diagnostics json
-comprehensions	frontend	81543723	81546358	exn check m6/collectable.ex --native --entry NativeCustomCollection.result_read/0 --diagnostics json
-comprehensions	instructions	8150524157	8149776848	exn check m6/collectable.ex --native --entry NativeCustomCollection.result_read/0 --diagnostics json
+comprehensions	instructions	2746109046	2746105993	exn check m6/protocol-delegate.ex --native --entry NativeProtocolDelegate.unsupported/0 --diagnostics json
+comprehensions	instructions	2936154758	2936160111	exn check m6/collectable.ex --native --entry NativeCustomCollection.result_read/0 --diagnostics json
 comprehensions	instructions	3884423612	3886170356	elixir -r m6/collectable.ex -e NativeCustomCollection.changing_collector() -- all
 comprehensions	instructions	52627	53637	exnative-application-0.0.0 all
 comprehensions	instructions	3888561066	3888040950	elixir -r m6/collectable.ex -e NativeCustomCollection.changing_collector() -- empty
 comprehensions	instructions	49413	50469	exnative-application-0.0.0 empty
 comprehensions	instructions	3900771865	3899983592	elixir -r m6/collectable.ex -e NativeCustomCollection.changing_collector() -- failure
 comprehensions	instructions	52272	53286	exnative-application-0.0.0 failure
-comprehensions	frontend	81551209	81545911	exn check m6/collectable.ex --native --entry NativeCustomCollection.growing_collector/0 --diagnostics json
-comprehensions	instructions	8154812964	8158832424	exn check m6/collectable.ex --native --entry NativeCustomCollection.growing_collector/0 --diagnostics json
+comprehensions	instructions	2937884329	2937885249	exn check m6/collectable.ex --native --entry NativeCustomCollection.growing_collector/0 --diagnostics json
 comprehensions	instructions	2191151514	2191345753	elixir -r m6/string-split.ex -e NativeStringSplit.main() -- binary
 comprehensions	instructions	61335	62502	exnative-application-0.0.0 binary
 comprehensions	instructions	2189832524	2189757130	elixir -r m6/string-split.ex -e NativeStringSplit.main() --  
@@ -1638,8 +1627,7 @@ comprehensions	instructions	2440974514	2441468074	elixir -r m6/mixed-enumerable.
 comprehensions	instructions	64893	64882	exnative-application-0.0.0 empty caf??
 comprehensions	instructions	2442148111	2442206154	elixir -r m6/mixed-enumerable.ex -e NativeMixedEnumerable.main() -- empty fail
 comprehensions	instructions	64877	64866	exnative-application-0.0.0 empty fail
-comprehensions	frontend	52489940	52488164	exn check m6/invalid-delegate.ex --native --entry NativeInvalidDelegate.main/0 --diagnostics json
-comprehensions	instructions	5844465956	5842276827	exn check m6/invalid-delegate.ex --native --entry NativeInvalidDelegate.main/0 --diagnostics json
+comprehensions	instructions	2738441014	2738437587	exn check m6/invalid-delegate.ex --native --entry NativeInvalidDelegate.main/0 --diagnostics json
 comprehensions	instructions	2370177417	2368911697	elixir -r m6/enumerable-result.ex -e NativeEnumerableResult.main() -- plain caf??
 comprehensions	instructions	58812	59676	exnative-application-0.0.0 plain caf??
 comprehensions	instructions	2368587969	2368919552	elixir -r m6/enumerable-result.ex -e NativeEnumerableResult.main() -- list caf??
@@ -1658,8 +1646,7 @@ comprehensions	instructions	2368193298	2368067843	elixir -r m6/enumerable-result
 comprehensions	instructions	66530	67412	exnative-application-0.0.0 range caf??
 comprehensions	instructions	2363711463	2363956450	elixir -r m6/enumerable-result.ex -e NativeEnumerableResult.comprehension() -- empty caf??
 comprehensions	instructions	63317	63335	exnative-application-0.0.0 empty caf??
-comprehensions	frontend	54146270	54145123	exn check m6/enumerable-result.ex --native --entry NativeEnumerableResult.unsupported/0 --diagnostics json
-comprehensions	instructions	5984167850	5983485443	exn check m6/enumerable-result.ex --native --entry NativeEnumerableResult.unsupported/0 --diagnostics json
+comprehensions	instructions	2806971815	2806976111	exn check m6/enumerable-result.ex --native --entry NativeEnumerableResult.unsupported/0 --diagnostics json
 comprehensions	instructions	2433440421	2432263287	elixir -r m6/enumerable-transform.ex -e NativeEnumerableTransform.main() -- plain caf??
 comprehensions	instructions	60242	62270	exnative-application-0.0.0 plain caf??
 comprehensions	instructions	2435280334	2434253398	elixir -r m6/enumerable-transform.ex -e NativeEnumerableTransform.main() -- list caf??
@@ -1680,8 +1667,7 @@ comprehensions	instructions	2442505416	2442527249	elixir -r m6/enumerable-transf
 comprehensions	instructions	71157	71969	exnative-application-0.0.0 cleanup-error caf??
 comprehensions	instructions	2443056738	2442507656	elixir -r m6/enumerable-transform.ex -e NativeEnumerableTransform.main() -- double-error caf??
 comprehensions	instructions	70284	71096	exnative-application-0.0.0 double-error caf??
-comprehensions	frontend	54796830	54794924	exn check m6/enumerable-transform.ex --native --entry NativeEnumerableTransform.unsupported/0 --diagnostics json
-comprehensions	instructions	6053651071	6055445627	exn check m6/enumerable-transform.ex --native --entry NativeEnumerableTransform.unsupported/0 --diagnostics json
+comprehensions	instructions	2813043180	2813044834	exn check m6/enumerable-transform.ex --native --entry NativeEnumerableTransform.unsupported/0 --diagnostics json
 comprehensions	instructions	2521850368	2521431638	elixir -r m6/enumerable-take.ex -e NativeEnumerableTake.main() -- one list
 comprehensions	instructions	69362	70646	exnative-application-0.0.0 one list
 comprehensions	instructions	2522053524	2523010625	elixir -r m6/enumerable-take.ex -e NativeEnumerableTake.main() -- two list
@@ -1713,8 +1699,7 @@ comprehensions	instructions	65858	67408	exnative-application-0.0.0 one cleanup-e
 comprehensions	instructions	2520976982	2521760313	elixir -r m6/enumerable-take.ex -e NativeEnumerableTake.main() -- one double-error
 comprehensions	instructions	66785	68309	exnative-application-0.0.0 one double-error
 comprehensions	instructions	2522378291	2522629248	elixir -r m6/enumerable-take.ex -e NativeEnumerableTake.negative() --
-comprehensions	frontend	56155477	56164937	exn check m6/enumerable-take.ex --native --entry NativeEnumerableTake.negative/0 --diagnostics json
-comprehensions	instructions	6234889481	6237568103	exn check m6/enumerable-take.ex --native --entry NativeEnumerableTake.negative/0 --diagnostics json
+comprehensions	instructions	2767068486	2767079959	exn check m6/enumerable-take.ex --native --entry NativeEnumerableTake.negative/0 --diagnostics json
 comprehensions	instructions	2883942362	2885101463	elixir -r m6/enumerable-slice.ex -e NativeEnumerableSlice.main() -- last ok caf??
 comprehensions	instructions	65088	66238	exnative-application-0.0.0 last ok caf??
 comprehensions	instructions	2884032293	2883700300	elixir -r m6/enumerable-slice.ex -e NativeEnumerableSlice.main() -- two ok caf??
@@ -1857,8 +1842,7 @@ comprehensions	instructions	2708516283	2708808036	elixir -r m6/scoped-enumerable
 comprehensions	instructions	94147	99238	exnative-application-0.0.0 cleanup failure
 comprehensions	instructions	2711447381	2712410258	elixir -r m6/scoped-enumerable.ex -e NativeScopedResultEntry.main() --
 comprehensions	instructions	73492	74326	exnative-application-0.0.0
-comprehensions	frontend	58272629	58273880	exn check m6/scoped-enumerable.ex --native --entry NativeScopedResultEntry.unsupported/0 --diagnostics json
-comprehensions	instructions	6329761469	6324593600	exn check m6/scoped-enumerable.ex --native --entry NativeScopedResultEntry.unsupported/0 --diagnostics json
+comprehensions	instructions	2767075247	2767076691	exn check m6/scoped-enumerable.ex --native --entry NativeScopedResultEntry.unsupported/0 --diagnostics json
 comprehensions	instructions	2341514188	2341813172	elixir -r m6/collector-choice.ex -e NativeCollectorChoiceEntry.main() -- add standard
 comprehensions	instructions	64385	65353	exnative-application-0.0.0 add standard
 comprehensions	instructions	2341098282	2342000619	elixir -r m6/collector-choice.ex -e NativeCollectorChoiceEntry.main() -- add empty
@@ -1908,8 +1892,7 @@ comprehensions	instructions	78192	79250	exnative-application-0.0.0 buffer done
 comprehensions	instructions	2635924253	2636299858	elixir -r m6/collector-union.ex -e NativeCollectorUnionEntry.main() -- buffer halt
 comprehensions	instructions	72464	74048	exnative-application-0.0.0 buffer halt
 comprehensions	instructions	2657286199	2657033568	elixir -r m6/collector-union.ex -e NativeCollectorUnionEntry.unsupported() -- buffer
-comprehensions	frontend	34065439	34065624	exn check m6/collector-union.ex --native --entry NativeCollectorUnionEntry.unsupported/0 --diagnostics json
-comprehensions	instructions	4657252727	4654718013	exn check m6/collector-union.ex --native --entry NativeCollectorUnionEntry.unsupported/0 --diagnostics json
+comprehensions	instructions	2773692734	2773692670	exn check m6/collector-union.ex --native --entry NativeCollectorUnionEntry.unsupported/0 --diagnostics json
 comprehensions	backstop	120	-	ten times the longest command, 3 s: exn check m6/comprehensions.ex --native --entry NativeComprehensions.tagged_map/0 --diagnostics json
 deadline	instructions	19907265882	19907265814	bash -c (for piece in 1 2 3 4 5 6; do for ((n = 0; n < 2...(96 bytes)
 deadline	instructions	19887811025	19887811811	bash -c for piece in 1 2 3 4 5 6; do for ((n = 0; n < 20...(86 bytes)
@@ -1953,42 +1936,24 @@ ffi	instructions	112028	111980	exnative-application-0.0.0
 ffi	instructions	48751	48749	exnative-application-0.0.0 overflow
 ffi	instructions	49719	49719	exnative-application-0.0.0 array-overflow
 ffi	instructions	50246	50245	exnative-application-0.0.0 null
-ffi	frontend	32123029	32123828	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflict/0 --diagnostics json
-ffi	instructions	4423977377	4420778338	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflict/0 --diagnostics json
-ffi	frontend	32123894	32123347	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflicting_records/0 --diagnostics json
-ffi	instructions	4422200513	4421966785	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflicting_records/0 --diagnostics json
-ffi	frontend	32124053	32123738	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.flexible_array/0 --diagnostics json
-ffi	instructions	4417777598	4418790343	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.flexible_array/0 --diagnostics json
-ffi	frontend	32124749	32124204	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_record/0 --diagnostics json
-ffi	instructions	4420884128	4419758451	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_record/0 --diagnostics json
-ffi	frontend	32124290	32123746	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_array/0 --diagnostics json
-ffi	instructions	4420563461	4421372281	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_array/0 --diagnostics json
-ffi	frontend	32123472	32123867	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.mutable_array/0 --diagnostics json
-ffi	instructions	4422788541	4417361774	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.mutable_array/0 --diagnostics json
-ffi	frontend	32124318	32124146	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.unspecified_array/0 --diagnostics json
-ffi	instructions	4421149794	4420145854	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.unspecified_array/0 --diagnostics json
-ffi	frontend	32125156	32125043	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.pointer/0 --diagnostics json
-ffi	instructions	4420901511	4419996548	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.pointer/0 --diagnostics json
-ffi	frontend	32123938	32123743	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.missing_length/0 --diagnostics json
-ffi	instructions	4418063023	4419358254	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.missing_length/0 --diagnostics json
-ffi	frontend	32123942	32123879	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_length/0 --diagnostics json
-ffi	instructions	4413506185	4420046898	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_length/0 --diagnostics json
-ffi	frontend	32123577	32124243	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.mutable_pointer/0 --diagnostics json
-ffi	instructions	4419050205	4418069814	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.mutable_pointer/0 --diagnostics json
-ffi	frontend	32125042	32124099	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_binary/0 --diagnostics json
-ffi	instructions	4418353650	4420055249	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_binary/0 --diagnostics json
-ffi	frontend	32124828	32124788	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_result/0 --diagnostics json
-ffi	instructions	4424466411	4422532124	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_result/0 --diagnostics json
-ffi	frontend	32124410	32124452	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_escape/0 --diagnostics json
-ffi	instructions	4419741664	4419957034	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_escape/0 --diagnostics json
-ffi	frontend	32125075	32124624	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_throw/0 --diagnostics json
-ffi	instructions	4420391312	4420157560	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_throw/0 --diagnostics json
-ffi	frontend	32125622	32124360	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_release/0 --diagnostics json
-ffi	instructions	4421472777	4420133588	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_release/0 --diagnostics json
-ffi	frontend	32124717	32124852	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_release/0 --diagnostics json
-ffi	instructions	4423868190	4420220799	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_release/0 --diagnostics json
-ffi	frontend	32126115	32121969	exnative-0.1.0/bin/exn check scalars.ex --actor --entry NativeCScalars.main/0 --diagnostics json
-ffi	instructions	4426916637	4425938058	exnative-0.1.0/bin/exn check scalars.ex --actor --entry NativeCScalars.main/0 --diagnostics json
+ffi	instructions	2765613300	2765609789	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflict/0 --diagnostics json
+ffi	instructions	2765676009	2765687365	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflicting_records/0 --diagnostics json
+ffi	instructions	2764968845	2764970558	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.flexible_array/0 --diagnostics json
+ffi	instructions	2765024228	2765025577	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_record/0 --diagnostics json
+ffi	instructions	2764979867	2764979995	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_array/0 --diagnostics json
+ffi	instructions	2764961190	2764968304	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.mutable_array/0 --diagnostics json
+ffi	instructions	2764960196	2764960155	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.unspecified_array/0 --diagnostics json
+ffi	instructions	2764941853	2764941300	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.pointer/0 --diagnostics json
+ffi	instructions	2764948601	2764958285	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.missing_length/0 --diagnostics json
+ffi	instructions	2764955243	2764954404	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_length/0 --diagnostics json
+ffi	instructions	2764950405	2765302424	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.mutable_pointer/0 --diagnostics json
+ffi	instructions	2764980075	2764978877	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_binary/0 --diagnostics json
+ffi	instructions	2764953173	2764952324	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_result/0 --diagnostics json
+ffi	instructions	2765062616	2765063970	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_escape/0 --diagnostics json
+ffi	instructions	2765061724	2765063283	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_throw/0 --diagnostics json
+ffi	instructions	2765715493	2765717652	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.handle_release/0 --diagnostics json
+ffi	instructions	2764978889	2764979649	exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.wrong_release/0 --diagnostics json
+ffi	instructions	2769907243	2769908240	exnative-0.1.0/bin/exn check scalars.ex --actor --entry NativeCScalars.main/0 --diagnostics json
 ffi	instructions	6969	6969	exnative-c-scalars-0/oracle callbacks
 ffi	instructions	63268	63220	exnative-application-0.0.0
 ffi	instructions	56337	56337	exnative-application-0.0.0 raise
@@ -1997,14 +1962,10 @@ ffi	instructions	55104	55104	exnative-application-0.0.0 exit
 ffi	instructions	53732	54126	exnative-application-0.0.0 thread
 ffi	instructions	51328	51328	exnative-application-0.0.0 reentry
 ffi	instructions	54078	54078	exnative-application-0.0.0 overflow
-ffi	frontend	27709590	27709481	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.bad_arity/0 --diagnostics json
-ffi	instructions	4188532455	4185967056	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.bad_arity/0 --diagnostics json
-ffi	frontend	27709527	27709300	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.bad_result/0 --diagnostics json
-ffi	instructions	4186541468	4186473979	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.bad_result/0 --diagnostics json
-ffi	frontend	27709581	27709826	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.missing_context/0 --diagnostics json
-ffi	instructions	4185490118	4189950924	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.missing_context/0 --diagnostics json
-ffi	frontend	27709778	27710454	exnative-0.1.0/bin/exn check callbacks.ex --actor --entry NativeCCallback.main/0 --diagnostics json
-ffi	instructions	4190531016	4188874653	exnative-0.1.0/bin/exn check callbacks.ex --actor --entry NativeCCallback.main/0 --diagnostics json
+ffi	instructions	2303887902	2303892497	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.bad_arity/0 --diagnostics json
+ffi	instructions	2303950761	2303952025	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.bad_result/0 --diagnostics json
+ffi	instructions	2303861343	2303864218	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.missing_context/0 --diagnostics json
+ffi	instructions	2751579081	2751578068	exnative-0.1.0/bin/exn check callbacks.ex --actor --entry NativeCCallback.main/0 --diagnostics json
 ffi	backstop	120	-	ten times the longest command, 2 s: exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflict/0 --diagnostics json
 in-place-updates	instructions	1427804	1431209	exnative-application-0.0.0 1000
 in-place-updates	instructions	13754114	13758268	exnative-application-0.0.0 10000
@@ -2720,16 +2681,11 @@ numeric	instructions	2135331471	2135034859	elixir -r fixtures/radix-invalid.ex -
 numeric	instructions	49374	49374	exnative-application-0.0.0 10000000000000000000000000000000000G
 numeric	instructions	2092910626	2092948312	elixir -r fixtures/radix-big.ex -e RadixBigConversions.main() -- +aB
 numeric	instructions	67194	67194	exnative-application-0.0.0 +aB
-numeric	frontend	25349436	25349113	exn check wrong-type.ex --entry WrongType.main/0 --native --diagnostics json
-numeric	instructions	4011948293	4011072423	exn check wrong-type.ex --entry WrongType.main/0 --native --diagnostics json
-numeric	frontend	2289327	2289777	exn check maybe-nil.ex --entry MaybeNil.main/0 --native
-numeric	instructions	2473506515	2472467280	exn check maybe-nil.ex --entry MaybeNil.main/0 --native
-numeric	frontend	2289580	2289859	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --warnings-as-errors
-numeric	instructions	2472006060	2472641671	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --warnings-as-errors
-numeric	frontend	2289914	2289909	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --diagnostics json
-numeric	instructions	2472494583	2472878724	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --diagnostics json
-numeric	frontend	25297662	25297674	exn check wrong-type.ex --entry WrongType.main/0 --native --warnings-as-errors
-numeric	instructions	4003470242	4003491891	exn check wrong-type.ex --entry WrongType.main/0 --native --warnings-as-errors
+numeric	instructions	2277869373	2277868226	exn check wrong-type.ex --entry WrongType.main/0 --native --diagnostics json
+numeric	instructions	2280722815	2280723560	exn check maybe-nil.ex --entry MaybeNil.main/0 --native
+numeric	instructions	2280446693	2280443228	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --warnings-as-errors
+numeric	instructions	2280719360	2280717798	exn check maybe-nil.ex --entry MaybeNil.main/0 --native --diagnostics json
+numeric	instructions	2277588168	2277590039	exn check wrong-type.ex --entry WrongType.main/0 --native --warnings-as-errors
 numeric	backstop	120	-	ten times the longest command, 1 s: elixir -r fixtures/bitwise-big.ex -e BigBitwise.main()
 portable-builds	instructions	4295724390	4295736351	WORK/portable toolchain/bin/exn run hello.ex --native
 portable-builds	instructions	14187596119	14198999766	WORK/portable toolchain/bin/exn build hello.ex --native --release --out hello release
@@ -4797,48 +4753,30 @@ values	instructions	2387366151	2390127169	elixir -r values/sequence.ex -e Native
 values	instructions	90736	111226	exnative-application-0.0.0 -1267650600228229401496703205376
 values	instructions	2255216611	2254664760	elixir -r values/contracts.ex -e ContractValues.main() --
 values	instructions	45015	49430	exnative-application-0.0.0
-values	frontend	51949457	51949914	exn check values/contracts.ex --native --entry ContractValues.bad_argument/0 --diagnostics json
-values	instructions	5941116419	5938923609	exn check values/contracts.ex --native --entry ContractValues.bad_argument/0 --diagnostics json
-values	frontend	51952077	51954140	exn check values/contracts.ex --native --entry ContractValues.bad_result/0 --diagnostics json
-values	instructions	5940072097	5940656385	exn check values/contracts.ex --native --entry ContractValues.bad_result/0 --diagnostics json
-values	frontend	51954981	51947347	exn check values/contracts.ex --native --entry ContractValues.bad_nested/0 --diagnostics json
-values	instructions	5940542758	5939669825	exn check values/contracts.ex --native --entry ContractValues.bad_nested/0 --diagnostics json
-values	frontend	51950504	51953584	exn check values/contracts.ex --native --entry ContractValues.unsupported/0 --diagnostics json
-values	instructions	5938145775	5942548352	exn check values/contracts.ex --native --entry ContractValues.unsupported/0 --diagnostics json
-values	frontend	51955511	51951997	exn check values/contracts.ex --native --entry ContractValues.overload_entry/0 --diagnostics json
-values	instructions	5941275339	5937741629	exn check values/contracts.ex --native --entry ContractValues.overload_entry/0 --diagnostics json
-values	frontend	51949709	51953534	exn check values/contracts.ex --native --entry ContractValues.bad_map/0 --diagnostics json
-values	instructions	5945977362	5939096854	exn check values/contracts.ex --native --entry ContractValues.bad_map/0 --diagnostics json
-values	frontend	51945533	51954808	exn check values/contracts.ex --native --entry ContractValues.unresolved/0 --diagnostics json
-values	instructions	5946728168	5940803852	exn check values/contracts.ex --native --entry ContractValues.unresolved/0 --diagnostics json
+values	instructions	2747857395	2747857976	exn check values/contracts.ex --native --entry ContractValues.bad_argument/0 --diagnostics json
+values	instructions	2747878612	2747875748	exn check values/contracts.ex --native --entry ContractValues.bad_result/0 --diagnostics json
+values	instructions	2747900454	2747886604	exn check values/contracts.ex --native --entry ContractValues.bad_nested/0 --diagnostics json
+values	instructions	2747831833	2747828109	exn check values/contracts.ex --native --entry ContractValues.unsupported/0 --diagnostics json
+values	instructions	2747849892	2747851801	exn check values/contracts.ex --native --entry ContractValues.overload_entry/0 --diagnostics json
+values	instructions	2747908943	2747907258	exn check values/contracts.ex --native --entry ContractValues.bad_map/0 --diagnostics json
+values	instructions	2747907347	2747907150	exn check values/contracts.ex --native --entry ContractValues.unresolved/0 --diagnostics json
 values	instructions	2255279925	2255456985	elixir -r values/contracts.ex -e ContractValues.signed_main() --
 values	instructions	52435	52474	exnative-application-0.0.0
 values	instructions	2255281786	2256453759	elixir -r values/contracts.ex -e ContractValues.signed_main() -- 17
 values	instructions	54437	54438	exnative-application-0.0.0 17
 values	instructions	2255269930	2255363463	elixir -r values/contracts.ex -e ContractValues.signed_main() -- -1
 values	instructions	63335	63336	exnative-application-0.0.0 -1
-values	frontend	51948987	51950327	exn check values/contracts.ex --native --entry ContractValues.cached_sign_violation/0 --diagnostics json
-values	instructions	5951242780	5941530422	exn check values/contracts.ex --native --entry ContractValues.cached_sign_violation/0 --diagnostics json
-values	frontend	51956042	51955886	exn check values/contracts.ex --native --entry ContractValues.nested_sign_violation/0 --diagnostics json
-values	instructions	5943580051	5939402998	exn check values/contracts.ex --native --entry ContractValues.nested_sign_violation/0 --diagnostics json
-values	frontend	52014382	51955589	exn check values/contracts.ex --native --entry ContractValues.invalid_sign_result/0 --diagnostics json
-values	instructions	5953845494	5938223912	exn check values/contracts.ex --native --entry ContractValues.invalid_sign_result/0 --diagnostics json
-values	frontend	51952455	51955571	exn check values/contracts.ex --native --entry ContractValues.branch_sign_violation/0 --diagnostics json
-values	instructions	5950681425	5941798551	exn check values/contracts.ex --native --entry ContractValues.branch_sign_violation/0 --diagnostics json
-values	frontend	51955150	51956947	exn check values/contracts.ex --native --entry ContractValues.assignment_sign_violation/0 --diagnostics json
-values	instructions	5957294393	5941204106	exn check values/contracts.ex --native --entry ContractValues.assignment_sign_violation/0 --diagnostics json
-values	frontend	51949666	51956289	exn check values/contracts.ex --native --entry ContractValues.case_sign_violation/0 --diagnostics json
-values	instructions	5942627539	5939917280	exn check values/contracts.ex --native --entry ContractValues.case_sign_violation/0 --diagnostics json
-values	frontend	51950130	51951017	exn check values/contracts.ex --native --entry ContractValues.cleanup_sign_violation/0 --diagnostics json
-values	instructions	5940486852	5939938424	exn check values/contracts.ex --native --entry ContractValues.cleanup_sign_violation/0 --diagnostics json
-values	frontend	51979967	51955736	exn check values/contracts.ex --native --entry ContractValues.rescued_sign_violation/0 --diagnostics json
-values	instructions	5956410781	5938575561	exn check values/contracts.ex --native --entry ContractValues.rescued_sign_violation/0 --diagnostics json
-values	frontend	51956608	51955885	exn check values/contracts.ex --native --entry ContractValues.comprehension_sign_violation/0 --diagnostics json
-values	instructions	5945675535	5938587075	exn check values/contracts.ex --native --entry ContractValues.comprehension_sign_violation/0 --diagnostics json
-values	frontend	51956200	51956373	exn check values/contracts.ex --native --entry ContractValues.unary_sign_violation/0 --diagnostics json
-values	instructions	5938671233	5939375704	exn check values/contracts.ex --native --entry ContractValues.unary_sign_violation/0 --diagnostics json
-values	frontend	51954323	51956650	exn check values/contracts.ex --native --entry ContractValues.unary_zero_violation/0 --diagnostics json
-values	instructions	5953143213	5938588531	exn check values/contracts.ex --native --entry ContractValues.unary_zero_violation/0 --diagnostics json
+values	instructions	2747883942	2747883023	exn check values/contracts.ex --native --entry ContractValues.cached_sign_violation/0 --diagnostics json
+values	instructions	2747881243	2747877207	exn check values/contracts.ex --native --entry ContractValues.nested_sign_violation/0 --diagnostics json
+values	instructions	2747853538	2747852181	exn check values/contracts.ex --native --entry ContractValues.invalid_sign_result/0 --diagnostics json
+values	instructions	2747912644	2747914079	exn check values/contracts.ex --native --entry ContractValues.branch_sign_violation/0 --diagnostics json
+values	instructions	2747847484	2747826646	exn check values/contracts.ex --native --entry ContractValues.assignment_sign_violation/0 --diagnostics json
+values	instructions	2747869701	2747866664	exn check values/contracts.ex --native --entry ContractValues.case_sign_violation/0 --diagnostics json
+values	instructions	2747865935	2747862466	exn check values/contracts.ex --native --entry ContractValues.cleanup_sign_violation/0 --diagnostics json
+values	instructions	2747864495	2747916067	exn check values/contracts.ex --native --entry ContractValues.rescued_sign_violation/0 --diagnostics json
+values	instructions	2747854070	2747838581	exn check values/contracts.ex --native --entry ContractValues.comprehension_sign_violation/0 --diagnostics json
+values	instructions	2747854905	2747854368	exn check values/contracts.ex --native --entry ContractValues.unary_sign_violation/0 --diagnostics json
+values	instructions	2747853754	2747997901	exn check values/contracts.ex --native --entry ContractValues.unary_zero_violation/0 --diagnostics json
 values	instructions	2255570968	2254677117	elixir -r values/contracts.ex -e ContractValues.unchecked_sign() -- -1
 values	instructions	50244	50279	exnative-application-0.0.0 -1
 values	instructions	2255243425	2255403350	elixir -r values/contracts.ex -e ContractValues.unchecked_sign() -- 4611686018427387909
@@ -4849,10 +4787,8 @@ values	instructions	2173182819	2175307520	elixir -r values/equality.ex -e Struct
 values	instructions	95428	126987	exnative-application-0.0.0
 values	instructions	2355224055	2354937602	elixir -r values/structs.ex -e NativeStructs.main() --
 values	instructions	70468	100262	exnative-application-0.0.0
-values	frontend	53451559	53458251	exn check values/structs.ex --native --entry NativeStructs.missing/0 --diagnostics json
-values	instructions	6140735762	6144987175	exn check values/structs.ex --native --entry NativeStructs.missing/0 --diagnostics json
-values	frontend	53454176	53453292	exn check values/structs.ex --native --entry NativeStructs.updated/0 --diagnostics json
-values	instructions	6142534317	6137105246	exn check values/structs.ex --native --entry NativeStructs.updated/0 --diagnostics json
+values	instructions	2747473579	2747440069	exn check values/structs.ex --native --entry NativeStructs.missing/0 --diagnostics json
+values	instructions	2747410106	2747412484	exn check values/structs.ex --native --entry NativeStructs.updated/0 --diagnostics json
 values	backstop	120	-	ten times the longest command, 3 s: exn check values/contracts.ex --native --entry ContractValues.bad_argument/0 --diagnostics json
 windows	frontend	25333910	-	exnative-0.1.0/bin/exn check cross-target.ex --native --platform mswin-amd64
 windows	instructions	3936379613	-	exnative-0.1.0/bin/exn check cross-target.ex --native --platform mswin-amd64
@@ -4875,8 +4811,7 @@ windows	instructions	3925683327	-	exnative-0.1.0/bin/exn build ../regex.ex --nat
 windows	frontend	25232321	-	exnative-0.1.0/bin/exn build ../float-text.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
 windows	instructions	3926404130	-	exnative-0.1.0/bin/exn build ../float-text.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
 windows	instructions	103988	-	exnative-0.1.0/bin/exn run cross-target.ex --native --platform mswin-amd64 --diagnostics json
-windows	frontend	189984165	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
-windows	instructions	19588551624	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
+windows	instructions	2517935212	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-amd64 --out unsupported.exe --diagnostics json
 windows	frontend	25334160	-	exnative-0.1.0/bin/exn check cross-target.ex --native --platform mswin-arm64
 windows	instructions	3928030395	-	exnative-0.1.0/bin/exn check cross-target.ex --native --platform mswin-arm64
 windows	frontend	25334233	-	exnative-0.1.0/bin/exn build cross-target.ex --native --platform mswin-arm64 --release
@@ -4898,8 +4833,7 @@ windows	instructions	3929752446	-	exnative-0.1.0/bin/exn build ../regex.ex --nat
 windows	frontend	25232186	-	exnative-0.1.0/bin/exn build ../float-text.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
 windows	instructions	3923502671	-	exnative-0.1.0/bin/exn build ../float-text.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
 windows	instructions	103241	-	exnative-0.1.0/bin/exn run cross-target.ex --native --platform mswin-arm64 --diagnostics json
-windows	frontend	190024184	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
-windows	instructions	19590539606	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
+windows	instructions	2517937154	-	exnative-sdk-fixture/bin/exn build cross-target.ex --native --platform mswin-arm64 --out unsupported.exe --diagnostics json
 windows	instructions	6392655491	-	bash check-windows-wine.sh WORK/amd64/cross-target.exe cross-target.ex WORK/wine
 windows	backstop	120	-	ten times the longest command, 7 s: bash check-windows-wine.sh WORK/amd64/cross-target.exe cross-target.ex WORK/wine
 m1	instructions	15587613382	15580878559	elixir -r frontend/capture.exs -r frontend/bindings.exs -r frontend/closures.exs -r frontend/enumerable_delegates.exs -r frontend/exchange.exs frontend/main.exs WORK/wire.ex WORK/first.frame
@@ -4907,108 +4841,78 @@ m1	instructions	15590724625	15574440070	elixir -r WORK/single-file-frontend/capt
 m1	instructions	2084202929	2083353537	elixir -r fixtures/hello.ex -e Hello.main()
 m1	instructions	6955589	6955603	env -i PATH=/unavailable LC_ALL=C exnative-application-0.0.0
 m1	instructions	6533036	6533035	readelf -hlWd exnative-application-0.0.0
-m1	frontend	25315028	25342321	exnative check fixtures/hello.ex --entry Hello.main/0 --target native
-m1	instructions	3987642535	4006519868	exnative check fixtures/hello.ex --entry Hello.main/0 --target native
-m1	frontend	25325822	25315097	exnative explain-reachability fixtures/hello.ex --entry Hello.main/0 --target native
-m1	instructions	3986070507	3991598112	exnative explain-reachability fixtures/hello.ex --entry Hello.main/0 --target native
+m1	instructions	2405957815	2405956720	exnative check fixtures/hello.ex --entry Hello.main/0 --target native
+m1	instructions	2405805505	2405823888	exnative explain-reachability fixtures/hello.ex --entry Hello.main/0 --target native
 m1	instructions	2129446095	2130304923	elixir -r fixtures/pruned.ex -e Hello.main()
 m1	instructions	6955591	6955590	env -i PATH=/unavailable LC_ALL=C exnative-application-0.0.0
 m1	instructions	6530894	6530894	readelf -hlWd exnative-application-0.0.0
-m1	frontend	25729569	25730034	exnative check fixtures/pruned.ex --entry Hello.main/0 --target native
-m1	instructions	4020363139	4016447410	exnative check fixtures/pruned.ex --entry Hello.main/0 --target native
-m1	frontend	25730184	25729848	exnative explain-reachability fixtures/pruned.ex --entry Hello.main/0 --target native
-m1	instructions	4012632234	4019162604	exnative explain-reachability fixtures/pruned.ex --entry Hello.main/0 --target native
+m1	instructions	2409487579	2409490934	exnative check fixtures/pruned.ex --entry Hello.main/0 --target native
+m1	instructions	2409470117	2409468793	exnative explain-reachability fixtures/pruned.ex --entry Hello.main/0 --target native
 m1	instructions	2099896934	2098634542	elixir -r fixtures/puts.ex -e PutCases.main()
 m1	instructions	6960171	6960173	env -i PATH=/unavailable LC_ALL=C exnative-application-0.0.0
 m1	instructions	6530983	6530966	readelf -hlWd exnative-application-0.0.0
-m1	frontend	25485310	25485764	exnative check fixtures/puts.ex --entry PutCases.main/0 --target native
-m1	instructions	4006303091	3997793489	exnative check fixtures/puts.ex --entry PutCases.main/0 --target native
-m1	frontend	25485432	25484236	exnative explain-reachability fixtures/puts.ex --entry PutCases.main/0 --target native
-m1	instructions	3994746884	4000736261	exnative explain-reachability fixtures/puts.ex --entry PutCases.main/0 --target native
+m1	instructions	2409485048	2409486613	exnative check fixtures/puts.ex --entry PutCases.main/0 --target native
+m1	instructions	2409928646	2409932351	exnative explain-reachability fixtures/puts.ex --entry PutCases.main/0 --target native
 m1	instructions	2099264461	2099391118	elixir -r fixtures/calls.ex -e Calls.main()
 m1	instructions	6955643	6955643	env -i PATH=/unavailable LC_ALL=C exnative-application-0.0.0
 m1	instructions	6530894	6530895	readelf -hlWd exnative-application-0.0.0
-m1	frontend	25504736	25505839	exnative check fixtures/calls.ex --entry Calls.main/0 --target native
-m1	instructions	4004841060	3996371972	exnative check fixtures/calls.ex --entry Calls.main/0 --target native
-m1	frontend	25505500	25505548	exnative explain-reachability fixtures/calls.ex --entry Calls.main/0 --target native
-m1	instructions	3993902075	3993055923	exnative explain-reachability fixtures/calls.ex --entry Calls.main/0 --target native
+m1	instructions	2407219775	2407245833	exnative check fixtures/calls.ex --entry Calls.main/0 --target native
+m1	instructions	2407116844	2407175398	exnative explain-reachability fixtures/calls.ex --entry Calls.main/0 --target native
 m1	instructions	2091321458	2093987246	elixir -r fixtures/defaults.ex -e Defaults.main()
 m1	instructions	6956293	6956299	env -i PATH=/unavailable LC_ALL=C exnative-application-0.0.0
 m1	instructions	6530965	6530967	readelf -hlWd exnative-application-0.0.0
-m1	frontend	25386109	25385935	exnative check fixtures/defaults.ex --entry Defaults.main/0 --target native
-m1	instructions	3984848823	3986319229	exnative check fixtures/defaults.ex --entry Defaults.main/0 --target native
-m1	frontend	25385692	25446878	exnative explain-reachability fixtures/defaults.ex --entry Defaults.main/0 --target native
-m1	instructions	3985450016	3992382954	exnative explain-reachability fixtures/defaults.ex --entry Defaults.main/0 --target native
+m1	instructions	2406901778	2406902533	exnative check fixtures/defaults.ex --entry Defaults.main/0 --target native
+m1	instructions	2407139961	2407140686	exnative explain-reachability fixtures/defaults.ex --entry Defaults.main/0 --target native
 m1	instructions	2146883290	2149815463	elixir -r fixtures/sigil.ex -e NativeSigil.main()
 m1	instructions	6955514	6955525	env -i PATH=/unavailable LC_ALL=C exnative-application-0.0.0
 m1	instructions	6530895	6530908	readelf -hlWd exnative-application-0.0.0
-m1	frontend	25542183	25542173	exnative check fixtures/sigil.ex --entry NativeSigil.main/0 --target native
-m1	instructions	4027170875	4028339853	exnative check fixtures/sigil.ex --entry NativeSigil.main/0 --target native
-m1	frontend	25542900	25542932	exnative explain-reachability fixtures/sigil.ex --entry NativeSigil.main/0 --target native
-m1	instructions	4030149098	4033745146	exnative explain-reachability fixtures/sigil.ex --entry NativeSigil.main/0 --target native
-m1	frontend	25317890	25317005	exnative explain-reachability fixtures/hello.ex --native
-m1	instructions	3979159872	3979762207	exnative explain-reachability fixtures/hello.ex --native
-m1	frontend	25489125	25474142	exnative check ambiguous.ex --native --diagnostics json
-m1	instructions	3994449139	3990422176	exnative check ambiguous.ex --native --diagnostics json
-m1	frontend	25473786	25474585	exnative explain-reachability ambiguous.ex --native --entry SecondEntry.main/0
-m1	instructions	3994010184	3995777737	exnative explain-reachability ambiguous.ex --native --entry SecondEntry.main/0
-m1	frontend	2189605	2190615	exnative check no-entry.ex --native --diagnostics json
-m1	instructions	2458177150	2457795852	exnative check no-entry.ex --native --diagnostics json
-m1	frontend	25343285	25342470	exnative explain-reachability script.exs --native
-m1	instructions	3981396989	3988511644	exnative explain-reachability script.exs --native
-m1	frontend	25343016	25391570	exnative explain-reachability script.exs --entry ScriptEntry.main/0 --target native
-m1	instructions	3984455462	3991804488	exnative explain-reachability script.exs --entry ScriptEntry.main/0 --target native
-m1	frontend	2372883	2204678	exnative check fixtures/actor.ex --entry ActorCase.main/0 --target native --diagnostics json
-m1	instructions	2451460789	2449774624	exnative check fixtures/actor.ex --entry ActorCase.main/0 --target native --diagnostics json
-m1	frontend	2361129	2371644	exnative check fixtures/unsupported.ex --entry Unsupported.finite_list/0 --target native
-m1	instructions	2477665524	2480280797	exnative check fixtures/unsupported.ex --entry Unsupported.finite_list/0 --target native
-m1	frontend	2362780	2365505	exnative check fixtures/unsupported.ex --entry Unsupported.main/0 --target native --diagnostics json
-m1	instructions	2477684103	2511787984	exnative check fixtures/unsupported.ex --entry Unsupported.main/0 --target native --diagnostics json
-m1	frontend	1526940	1527253	exnative check WORK/invalid.ex --entry Broken.main/0 --target native --diagnostics json
-m1	instructions	2299149971	2299658630	exnative check WORK/invalid.ex --entry Broken.main/0 --target native --diagnostics json
-m1	frontend	1536645	1526360	exnative check WORK/invalid.ex --entry Broken.main/0 --target native
-m1	instructions	2302279777	2301258563	exnative check WORK/invalid.ex --entry Broken.main/0 --target native
-m1	frontend	2278882	2278447	exnative check WORK/deprecated-sigil.ex --entry DeprecatedSigil.main/0 --target native --diagnostics json
-m1	instructions	2502285899	2503623674	exnative check WORK/deprecated-sigil.ex --entry DeprecatedSigil.main/0 --target native --diagnostics json
+m1	instructions	2407419606	2407394092	exnative check fixtures/sigil.ex --entry NativeSigil.main/0 --target native
+m1	instructions	2407680829	2407678060	exnative explain-reachability fixtures/sigil.ex --entry NativeSigil.main/0 --target native
+m1	instructions	2405940405	2405940646	exnative explain-reachability fixtures/hello.ex --native
+m1	instructions	2406377505	2406378019	exnative check ambiguous.ex --native --diagnostics json
+m1	instructions	2406378898	2406376276	exnative explain-reachability ambiguous.ex --native --entry SecondEntry.main/0
+m1	instructions	2406070946	2406073543	exnative check no-entry.ex --native --diagnostics json
+m1	instructions	2406512415	2406513855	exnative explain-reachability script.exs --native
+m1	instructions	2406440665	2406439900	exnative explain-reachability script.exs --entry ScriptEntry.main/0 --target native
+m1	instructions	2406175978	2406255300	exnative check fixtures/actor.ex --entry ActorCase.main/0 --target native --diagnostics json
+m1	instructions	2407722208	2407722347	exnative check fixtures/unsupported.ex --entry Unsupported.finite_list/0 --target native
+m1	instructions	2408387764	2408396423	exnative check fixtures/unsupported.ex --entry Unsupported.main/0 --target native --diagnostics json
+m1	instructions	2404059248	2404038636	exnative check WORK/invalid.ex --entry Broken.main/0 --target native --diagnostics json
+m1	instructions	2403858611	2403858546	exnative check WORK/invalid.ex --entry Broken.main/0 --target native
+m1	instructions	2406034130	2406033105	exnative check WORK/deprecated-sigil.ex --entry DeprecatedSigil.main/0 --target native --diagnostics json
 m1	instructions	1742414039	1741985650	elixir -r fixtures/duplicate-default.ex -e :ok
-m1	frontend	1536280	1536886	exnative check fixtures/duplicate-default.ex --entry DuplicateDefault.main/0 --target native --diagnostics json
-m1	instructions	2138339857	2136982141	exnative check fixtures/duplicate-default.ex --entry DuplicateDefault.main/0 --target native --diagnostics json
-m1	frontend	1705204	1705822	exnative check WORK/macro-failure.ex --entry BrokenExpansion.main/0 --target native --diagnostics json
-m1	instructions	2289906365	2289393843	exnative check WORK/macro-failure.ex --entry BrokenExpansion.main/0 --target native --diagnostics json
-m1	instructions	97272	97270	exnative check
-m1	instructions	110712	110711	exnative check cfg/app/hello.ex --diagnostics json
-m1	instructions	103460	102592	exnative check cfg/app/hello.ex --save --diagnostics json
-m1	frontend	25317081	25317845	exnative check cfg/app/hello.ex --native --persist --diagnostics json
-m1	instructions	3998484975	3983920392	exnative check cfg/app/hello.ex --native --persist --diagnostics json
-m1	frontend	25317418	25317464	exnative check cfg/app/hello.ex --diagnostics json
-m1	instructions	3985348452	3978693035	exnative check cfg/app/hello.ex --diagnostics json
-m1	instructions	179474	178579	exnative config cfg/app --json
-m1	instructions	207805	207995	exnative configs cfg/app --actor --save-global --json
-m1	instructions	184912	185173	exnative config cfg/app --json
+m1	instructions	2404170828	2404168183	exnative check fixtures/duplicate-default.ex --entry DuplicateDefault.main/0 --target native --diagnostics json
+m1	instructions	2404602002	2404597687	exnative check WORK/macro-failure.ex --entry BrokenExpansion.main/0 --target native --diagnostics json
+m1	instructions	161396	160250	exnative check
+m1	instructions	173688	174834	exnative check cfg/app/hello.ex --diagnostics json
+m1	instructions	167587	166441	exnative check cfg/app/hello.ex --save --diagnostics json
+m1	instructions	2405821081	2405823817	exnative check cfg/app/hello.ex --native --persist --diagnostics json
+m1	instructions	2406087900	2406007946	exnative check cfg/app/hello.ex --diagnostics json
+m1	instructions	244428	244429	exnative config cfg/app --json
+m1	instructions	273752	274217	exnative configs cfg/app --actor --save-global --json
+m1	instructions	249925	251071	exnative config cfg/app --json
 m1	instructions	7128163	7127017	env EXN_TARGET=actor exnative config cfg/app --json
-m1	instructions	182256	182255	exnative config cfg/app --json
-m1	instructions	144623	144622	exnative config cfg/app
+m1	instructions	246962	248108	exnative config cfg/app --json
+m1	instructions	207962	207829	exnative config cfg/app
 m1	instructions	7040927	7041297	env EXN_TARGET=beam exnative check cfg/app/hello.ex --diagnostics json
-m1	instructions	119926	118779	exnative config cfg/app --json
-m1	instructions	222706	222715	exnative config cfg/app --native --save --json
+m1	instructions	183502	183059	exnative config cfg/app --json
+m1	instructions	288891	288891	exnative config cfg/app --native --save --json
 m1	instructions	7038028	7038598	env PF=mswin-arm64 exnative --about
-m1	instructions	128431	128431	exnative check --help
-m1	instructions	128378	128268	exnative check -h
-m1	instructions	130869	130866	exnative build --help
-m1	instructions	129668	130813	exnative build -h
-m1	instructions	129911	130723	exnative run --help
-m1	instructions	130573	130670	exnative run -h
-m1	instructions	133810	134957	exnative emit-rust --help
-m1	instructions	134211	134882	exnative emit-rust -h
-m1	instructions	128971	129434	exnative explain-reachability --help
-m1	instructions	129227	129412	exnative explain-reachability -h
-m1	instructions	128478	128477	exnative config --help
-m1	instructions	128379	128377	exnative config -h
-m1	instructions	128367	127641	exnative version --help
-m1	instructions	127171	128291	exnative version -h
-m1	instructions	111498	111497	exnative frobnicate --help
-m1	frontend	25323570	25322998	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted --diagnostics json
-m1	instructions	4003345690	3990297496	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted --diagnostics json
-m1	frontend	25321729	25323312	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted
-m1	instructions	3982494103	3986732206	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted
+m1	instructions	193411	193411	exnative check --help
+m1	instructions	193359	193358	exnative check -h
+m1	instructions	195847	195782	exnative build --help
+m1	instructions	195794	195377	exnative build -h
+m1	instructions	195704	195704	exnative run --help
+m1	instructions	195651	195575	exnative run -h
+m1	instructions	199936	198790	exnative emit-rust --help
+m1	instructions	199796	198715	exnative emit-rust -h
+m1	instructions	194412	194412	exnative explain-reachability --help
+m1	instructions	194185	193248	exnative explain-reachability -h
+m1	instructions	193458	193458	exnative config --help
+m1	instructions	193358	193358	exnative config -h
+m1	instructions	192201	192201	exnative version --help
+m1	instructions	192126	193272	exnative version -h
+m1	instructions	175273	175834	exnative frobnicate --help
+m1	instructions	2415474209	2415487238	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted --diagnostics json --warnings-as-errors
+m1	instructions	2406110706	2406110436	exnative emit-rust WORK/chatter.ex --entry Chat.main/0 --target native --out-dir WORK/emitted
 m1	backstop	120	-	ten times the longest command, 5 s: elixir -r frontend/capture.exs -r frontend/bindings.exs -r frontend/closures.exs -r frontend/enumerable_delegates.exs -r frontend/exchange.exs frontend/main.exs WORK/wire.ex WORK/first.frame
