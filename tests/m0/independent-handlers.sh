@@ -211,11 +211,13 @@ import Config
 app = :my_app
 config app, greeting: "ignored"
 EX
+exn check runtime-project --native
+sed -i 's/^app = .*/app = String.to_atom(System.get_env("EXN_APP", "my_app"))/' runtime-project/config/runtime.exs
 if exn check runtime-project --native >stdout 2>stderr; then
-  echo 'accepted nonliteral runtime application name' >&2
+  echo 'accepted an unbounded runtime application name' >&2
   exit 1
 fi
-grep -F 'runtime.exs: configuration application is not a literal atom' stderr
+grep -F 'runtime.exs: configuration application is not a literal atom or a finite choice of atoms' stderr
 
 # Startup configuration can replace the compiled handler while retaining
 # its sibling. Only the selected assignment may mark a receiver.

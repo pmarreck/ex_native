@@ -167,6 +167,8 @@ diff -u expected forwarded.out
 bash "$3" "$decision"
 bash "$4"
 bash "$5"
+bash "$7"
+bash "$6"
 
 # The dependency declares two defaults. The project overrides only one.
 cp -r --no-preserve=mode,ownership "$sources/project/appenv" appenv

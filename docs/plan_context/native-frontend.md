@@ -1141,3 +1141,40 @@ The static independent binary has 9,659 dynamic relocations on Linux
 AMD64, up from 5,167. Across 25 short commands such as help and
 configuration lookup, startup adds 62,976 to 66,222 retired instructions
 in the two profiles. Each command keeps the same relative work limits.
+
+### Choosing the destination in runtime.exs
+
+Both forms of `config` accept an application selected from a finite set
+of atoms. The three-argument form can select its key independently.
+The loader evaluates the application, key and values once in source
+order, then applies only the selected writes. If one variable supplies
+both application and key, each possible destination has equal names.
+A write to a different pair cannot turn an ordinary atom into a module
+reference. The compiler rejects destinations it cannot bound.
+
+The independent project check runs one executable with two application
+choices and two keys. A missing module at any possible receiver fails
+compilation, even if the compiler's environment selects a different
+application. A second executable checks the shared variable and a
+keyword write with observable output. The six runs matched the output of
+Elixir 1.20.5 with the two files read and merged by `Config.Reader`.
+
+### Branches in runtime configuration
+
+A `case` or `cond` can choose an application, a key or a module. It can
+also contain a sequence of configuration statements. At startup the
+loader evaluates the subject once, runs the selected body in source
+order and merges only the settings it wrote. Each arm returns its
+writes in the same key order. An omitted setting preserves its previous
+value, even if another arm would assign a module there.
+
+The compiler combines the possible module names from the result of
+each arm. It tracks local assignments up to the final expression and
+discards those bindings on leaving the arm. A pattern variable hides
+an outer variable of the same name. A guarded pattern cannot use the
+outer binding to prove that an arbitrary input names a compiled module.
+
+Four native programs run with three startup inputs each. Their output
+matched separate runs using Elixir 1.20.5 and `Config.Reader`. The tests
+check the source sites of possible receivers and reject both a missing
+receiver in a different arm and a pattern with an unknown module name.

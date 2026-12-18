@@ -4,13 +4,45 @@
 use super::{BootValue, BootWrite, Term, atom, get, list, literal, triple, tuple};
 use std::collections::{BTreeMap, BTreeSet};
 
+// Case patterns introduce fresh bindings. Pinned names and guard reads
+// still refer to the surrounding scope unless rebound in the pattern.
+pub(super) fn shadow(locals: &mut Locals, pattern: &Term) {
+    if let Some(name) = variable(pattern) {
+        locals.bindings.remove(name);
+        return;
+    }
+    if let Some((op, _, args)) = triple(pattern) {
+        match atom(op) {
+            Some("^") => return,
+            Some("when") => {
+                if let Some([head, ..]) = list(args) {
+                    shadow(locals, head);
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    if let Term::Tuple(parts) | Term::List { items: parts, .. } = pattern {
+        for part in parts {
+            shadow(locals, part);
+        }
+    }
+    if let Term::List {
+        tail: Some(tail), ..
+    } = pattern
+    {
+        shadow(locals, tail);
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Locals {
     bindings: BTreeMap<String, Vec<BootWrite>>,
     build_settings: bool,
 }
 
-fn variable(term: &Term) -> Option<&str> {
+pub(super) fn variable(term: &Term) -> Option<&str> {
     let (name, _, context) = triple(term)?;
     (atom(context) == Some("nil")).then_some(atom(name)?)
 }
@@ -39,6 +71,18 @@ pub(super) fn assign(locals: &mut Locals, pattern: &Term, value: &Term) {
 // Unknown nested assignments may rebind a captured value. Forget the
 // affected name instead of validating a later use against a stale value.
 pub(super) fn invalidate(locals: &mut Locals, value: &Term) {
+    // Writes in clause bodies cannot rebind an outer variable. Only
+    // evaluation of the subject can affect subsequent expressions.
+    if let Some((op, _, args)) = triple(value) {
+        match (atom(op), list(args)) {
+            (Some("case" | "if" | "unless"), Some([subject, _])) => {
+                invalidate(locals, subject);
+                return;
+            }
+            (Some("cond"), Some([_])) => return,
+            _ => {}
+        }
+    }
     if locals.bindings.is_empty() {
         return;
     }
@@ -92,6 +136,51 @@ fn append(out: &mut Vec<BootWrite>, prefix: &[String], writes: &[BootWrite]) {
 }
 
 pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String>, term: &Term) {
+    // Only the last expression supplies the result. Earlier assignments
+    // can supply its value, but their bindings stay within this block.
+    if let Some((op, _, args)) = triple(term)
+        && atom(op) == Some("__block__")
+        && let Some((result, preceding)) = list(args).and_then(|items| items.split_last())
+    {
+        let mut scoped = locals.clone();
+        for expr in preceding {
+            if let Some((head, _, args)) = triple(expr)
+                && atom(head) == Some("=")
+                && let Some([pattern, value]) = list(args)
+            {
+                assign(&mut scoped, pattern, value);
+            } else {
+                invalidate(&mut scoped, expr);
+            }
+        }
+        invalidate(&mut scoped, result);
+        record(&scoped, out, path, result);
+        return;
+    }
+    if let Some((op, _, args)) = triple(term)
+        && atom(op) == Some("=")
+        && let Some([_, value]) = list(args)
+    {
+        record(locals, out, path, value);
+        return;
+    }
+    if let Some((op, _, args)) = triple(term)
+        && let Some(name @ ("case" | "cond")) = atom(op)
+        && let Some(args) = list(args)
+        && let Some(options) = args.last()
+        && let Some(arms) = super::branches::clauses(options)
+    {
+        let results = arms.iter().map(|arm| {
+            let scoped = arm.scope(locals, name);
+            let mut writes = Vec::new();
+            record(&scoped, &mut writes, path.clone(), arm.body);
+            writes
+        });
+        if let Some(writes) = results.reduce(join) {
+            out.extend(writes);
+            return;
+        }
+    }
     if let Some(name) = variable(term)
         && let Some(writes) = locals.bindings.get(name)
     {

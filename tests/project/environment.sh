@@ -172,6 +172,10 @@ pushd "$runtime" >/dev/null || exit
 run 0 env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
 expect_bytes "$stdout" "$runtime_expected"
 popd >/dev/null || exit
+# The reference capture above requires literal applications. For the Rust
+# compiler and Mix, also verify the equivalent write through a local binding.
+sed -i 's/^config :native_env,$/app = :native_env\nconfig app,/' "$runtime/config/runtime.exs" || exit
+grep -qx 'config app,' "$runtime/config/runtime.exs" || exit
 # A build with an entry runs config/runtime.exs too, so the functions its
 # loader calls, such as Config's behind config_env/0, are converted beside
 # what the entry reaches. A diagnostic from compiling ExNative's own standard
@@ -196,16 +200,16 @@ run 0 env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-
 cmp -s "$stdout" "$work/env-runtime-actor.native.out" || die 'actor boot differs from Mix'
 popd >/dev/null || exit
 
-# Values config/runtime.exs would set must never be silently skipped: a
-# config call whose application or key is not literal cannot be hydrated.
+# An application name from the environment has no finite set of destinations.
+# Reject the write instead of silently omitting it.
 cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-runtime-dynamic" || exit
 cat > "$work/env-runtime-dynamic/config/runtime.exs" <<'EXS' || exit
 import Config
-app = :native_env
+app = String.to_atom(System.fetch_env!("EXN_RUNTIME_APP"))
 config app, greeting: "runtime"
 EXS
 run 1 exnative check "$work/env-runtime-dynamic" --native --diagnostics json
-check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("runtime.exs")) and (.message | contains("not a literal atom")))'
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("runtime.exs")) and (.message | contains("not a literal atom or a finite choice of atoms")))'
 # env_reject NAME CODE TEXT: the project $work/NAME, the app environment
 # fixture with its entry point written just before, is rejected with CODE
 # and a message containing TEXT.

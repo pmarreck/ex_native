@@ -119,7 +119,7 @@ impl Script {
         }
         let mut resolved;
         let term = if self.imported
-            && matches!(triple(term), Some((op, _, _)) if matches!(atom(op), Some("=" | "config")))
+            && matches!(triple(term), Some((op, _, _)) if matches!(atom(op), Some("=" | "config" | "case" | "cond")))
         {
             resolved = term.clone();
             resolve_selectors(&mut resolved);
@@ -163,177 +163,15 @@ impl Script {
                 } else {
                     let mut condition = condition.clone();
                     resolve_selectors(&mut condition);
-                    self.conditional(op, meta, &condition, branches)?
+                    self.conditional(op, meta, &[condition], branches)?
                 }
             }
-            ("config", [Term::Atom(app), rest @ ..]) if self.imported => {
-                let mut pairs = Vec::new();
-                match rest {
-                    [key, value] if literal(key).is_none() => {
-                        return self.selected_write(app, key, value, meta);
-                    }
-                    [key, value] => pairs.push((
-                        literal(key).ok_or("configuration key is not literal")?,
-                        value.clone(),
-                    )),
-                    [opts] => {
-                        for pair in list(opts).ok_or("expected literal keyword options")? {
-                            let [Term::Atom(key), value] = tuple(pair) else {
-                                return Err("expected a keyword pair".into());
-                            };
-                            pairs.push((key.clone(), value.clone()));
-                        }
-                    }
-                    _ => return Err("invalid config arity".into()),
-                }
-                let mut keys = BTreeSet::new();
-                let mut bindings = Vec::new();
-                let mut inputs = Vec::new();
-                for (key, value) in pairs {
-                    if !keys.insert(key.clone()) {
-                        return Err(format!("repeated configuration key {key}"));
-                    }
-                    choices::invalidate(&mut self.locals, &value);
-                    record(
-                        &self.locals,
-                        &mut self.boot,
-                        vec![app.clone(), key.clone()],
-                        &value,
-                    );
-                    bindings.push(self.bind((app.clone(), key), meta));
-                    inputs.push(Term::list(vec![value]));
-                }
-                if !inputs.is_empty() {
-                    self.steps.push(Term::call(
-                        Term::atom("="),
-                        meta.clone(),
-                        Term::list(vec![call("{}", bindings), call("{}", inputs)]),
-                    ));
-                }
+            ("case", [_, options]) | ("cond", [options]) if self.imported => {
+                self.conditional(op, meta, &args[..args.len() - 1], options)?
             }
-            ("config", _) if self.imported => {
-                return Err("configuration application is not a literal atom".into());
-            }
+            ("config", [app, rest @ ..]) if self.imported => self.config(app, rest, meta)?,
             _ => return Err(format!("unsupported configuration statement {op}")),
         }
-        Ok(())
-    }
-
-    /// Evaluate the computed key and value once, even when several
-    /// destination settings can be selected at startup.
-    fn selected_write(
-        &mut self,
-        app: &str,
-        key: &Term,
-        value: &Term,
-        meta: &Term,
-    ) -> Result<(), String> {
-        let keys = choices::keys(&self.locals, key)
-            .ok_or("configuration key is not literal or a finite choice of atoms")?;
-        choices::invalidate(&mut self.locals, key);
-        choices::invalidate(&mut self.locals, value);
-        let selected = self.fresh(meta);
-        let input = self.fresh(meta);
-        self.steps.push(call(
-            "=",
-            vec![
-                call("{}", vec![selected.clone(), input.clone()]),
-                call("{}", vec![key.clone(), value.clone()]),
-            ],
-        ));
-        let optional = keys.len() > 1;
-        for name in keys {
-            let mut writes = Vec::new();
-            record(
-                &self.locals,
-                &mut writes,
-                vec![app.into(), name.clone()],
-                value,
-            );
-            for mut write in writes {
-                write.optional |= optional;
-                self.boot.push(write);
-            }
-            let condition = call("==", vec![selected.clone(), Term::atom(&name)]);
-            let branch = Term::keywords(vec![
-                ("do", Term::list(vec![input.clone()])),
-                ("else", Term::list(vec![])),
-            ]);
-            let local = self.bind((app.into(), name), meta);
-            self.steps
-                .push(call("=", vec![local, call("if", vec![condition, branch])]));
-        }
-        Ok(())
-    }
-
-    /// Run one branch at boot. Both branches return their staged values
-    /// in the same key order, while the statements inside each branch
-    /// keep their original order and local bindings. The condition and
-    /// every assignment are evaluated once.
-    fn conditional(
-        &mut self,
-        op: &str,
-        meta: &Term,
-        condition: &Term,
-        branches: &Term,
-    ) -> Result<(), String> {
-        choices::invalidate(&mut self.locals, condition);
-        let branch = |label| -> Result<Self, String> {
-            let mut nested = Self {
-                imported: self.imported,
-                locals: self.locals.clone(),
-                next: self.next,
-                ..Default::default()
-            };
-            if let Some(body) = get(branches, label) {
-                nested.statement(body)?;
-            } else if label == "do" {
-                return Err("runtime configuration needs a do branch".into());
-            }
-            Ok(nested)
-        };
-        let yes = branch("do")?;
-        let no = branch("else")?;
-        self.next = yes.next.max(no.next);
-        let keys = yes
-            .values
-            .keys()
-            .chain(no.values.keys())
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        let bindings = keys
-            .iter()
-            .map(|key| self.bind(key.clone(), meta))
-            .collect();
-        let branch_result = |mut branch: Self| {
-            let values = call(
-                "{}",
-                keys.iter()
-                    .map(|key| {
-                        branch
-                            .values
-                            .remove(key)
-                            .unwrap_or_else(|| Term::list(vec![]))
-                    })
-                    .collect(),
-            );
-            branch.steps.push(values);
-            (call("__block__", branch.steps), branch.boot)
-        };
-        let (yes, left) = branch_result(yes);
-        let (no, right) = branch_result(no);
-        self.boot.extend(choices::statements(left, right));
-        let options = Term::keywords(vec![("do", yes), ("else", no)]);
-        let value = Term::call(
-            Term::atom(op),
-            meta.clone(),
-            Term::list(vec![condition.clone(), options]),
-        );
-        self.steps.push(Term::call(
-            Term::atom("="),
-            meta.clone(),
-            Term::list(vec![call("{}", bindings), value]),
-        ));
         Ok(())
     }
 
@@ -350,12 +188,16 @@ impl Script {
 
     fn bind(&mut self, entry: (String, String), meta: &Term) -> Term {
         let local = self.fresh(meta);
+        self.merge_write(entry, local.clone());
+        local
+    }
+
+    fn merge_write(&mut self, entry: (String, String), local: Term) {
         let merged = match self.values.remove(&entry) {
-            Some(old) => call("combine", vec![Term::atom(&entry.1), old, local.clone()]),
-            None => local.clone(),
+            Some(old) => call("combine", vec![Term::atom(&entry.1), old, local]),
+            None => local,
         };
         self.values.insert(entry, merged);
-        local
     }
 
     fn body(mut self, graph: &Graph) -> Term {
@@ -478,8 +320,9 @@ impl BootWrite {
     }
 }
 
+mod branches;
 mod choices;
-use choices::record;
+mod writes;
 pub(super) use choices::setting_sites;
 
 // Match the winning assignment by location even when another branch,
