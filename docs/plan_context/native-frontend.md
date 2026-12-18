@@ -15,6 +15,15 @@ become a plain atom, so the analysis no longer knows that the source wrote it
 as a module name. Our parser keeps that information, and later stages can use
 it.
 
+The Rust alias walker records module references in evaluated quote options
+and in escapes such as `Left.unquote(expr)(args)`. A nested quote owns its
+body, so an escape there does not become a reference in the outer scope.
+The separate `parserAliases` comparison now agrees with pinned Elixir on
+all 18,052 traced references in 836 test files. Eleven resolutions assume
+that `use` introduced no alias. This assumption still fails in the separate
+Phoenix corpus where a helper injects a `Layouts` alias through `__using__/1`.
+Resolving that reference requires the expansion environment at the call site.
+
 ## Steps
 
 1. **Parser oracle harness (tests only).** For each corpus file, record what

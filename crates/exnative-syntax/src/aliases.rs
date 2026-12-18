@@ -4,8 +4,8 @@
 //! compiler's own `alias_reference` traces (tests/parser/alias_oracle.exs and
 //! alias_tracer.exs). Directives are lexically scoped: a function, an
 //! anonymous function or a block of `if`, `case` and similar keeps its
-//! directives to itself. Inside `quote` only `unquote` arguments are
-//! references. A macro can set up aliases this walk cannot see: a reference
+//! directives to itself. Quote options and escapes are evaluated in the
+//! surrounding scope. A macro can set up aliases this walk cannot see: a reference
 //! after `use` that no directive explains is resolved as if the `use` set up
 //! none, and marked as resting on that assumption. Each reference also
 //! records how the alias is used (its `Role`): the facts of the alias fact
@@ -364,44 +364,56 @@ fn walk_list(items: &[Term], scope: &mut Scope, out: &mut Vec<Reference>) {
     items.iter().for_each(|item| walk(item, scope, out));
 }
 
-/// `quote`: its `bind_quoted:` values are evaluated where it is written, its
-/// other options are flags, and in its body only `unquote` arguments are,
-/// unless `unquote: false` leaves them literal (as `bind_quoted:` implies).
+/// Quote options are expanded in the surrounding context. Inside the
+/// body only escapes are evaluated, with bind_quoted disabling them by
+/// default unless the caller explicitly requests unquoting.
 fn quote(args: &[Term], scope: &mut Scope, out: &mut Vec<Reference>) {
-    let literal = args.iter().any(|arg| {
-        keyword(arg, "unquote") == Some(&Term::atom("false"))
-            || keyword(arg, "bind_quoted").is_some()
-    });
+    let enabled = match args.iter().find_map(|arg| keyword(arg, "unquote")) {
+        Some(flag) => flag == &Term::atom("true"),
+        None => !args.iter().any(|arg| keyword(arg, "bind_quoted").is_some()),
+    };
     for arg in args {
         let Term::List { items, .. } = arg else {
-            unquoted(arg, scope, out);
+            walk(arg, scope, out);
             continue;
         };
         for item in items {
             match item {
-                Term::Tuple(pair) if pair.len() == 2 && pair[0] == Term::atom("bind_quoted") => {
-                    walk(&pair[1], scope, out)
-                }
                 Term::Tuple(pair) if pair.len() == 2 && pair[0] == Term::atom("do") => {
-                    if !literal {
-                        unquoted(&pair[1], scope, out)
+                    if enabled {
+                        unquoted(&pair[1], scope, out);
                     }
                 }
-                Term::Tuple(pair) if pair.len() == 2 && matches!(pair[0], Term::Atom(_)) => {}
-                other => unquoted(other, scope, out),
+                Term::Tuple(pair) if pair.len() == 2 => walk(&pair[1], scope, out),
+                other => walk(other, scope, out),
             }
         }
     }
 }
 
-/// Inside `quote`, only the arguments of `unquote` are evaluated where the
-/// quote is written.
 fn unquoted(term: &Term, scope: &mut Scope, out: &mut Vec<Reference>) {
     match call(term) {
         Some(("unquote" | "unquote_splicing", _, args)) => walk_list(args, scope, out),
+        // A nested quote owns its body. Only escapes in its separate
+        // options list belong to this outer quote.
+        Some(("quote", _, [opts, _])) => unquoted(opts, scope, out),
+        Some(("quote", _, [_])) => {}
         _ => match term {
             Term::List { items, .. } => items.iter().for_each(|item| unquoted(item, scope, out)),
-            Term::Tuple(parts) => parts.iter().for_each(|part| unquoted(part, scope, out)),
+            Term::Tuple(parts) => {
+                // In Left.unquote(expr)(args), expr is evaluated now.
+                // Left and args remain quoted except for their own escapes.
+                if let [head, _, Term::List { items, tail: None }] = parts.as_slice()
+                    && let Some((".", _, [left, Term::Atom(name)])) = call(head)
+                    && name == "unquote"
+                    && let [expr] = items.as_slice()
+                {
+                    unquoted(left, scope, out);
+                    walk(expr, scope, out);
+                } else {
+                    parts.iter().for_each(|part| unquoted(part, scope, out));
+                }
+            }
             _ => {}
         },
     }

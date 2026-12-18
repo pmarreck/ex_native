@@ -312,3 +312,30 @@ fn conditional_settings_keep_their_path_only_on_results() {
         ]
     );
 }
+
+#[test]
+fn quote_context_and_dotted_escapes_keep_their_source_roles() {
+    let source = r#"
+quote(context: Other, do: Quoted)
+quote(do: Kernel.unquote(id(Elixir.String)))
+quote(do: T.unquote(Names.pick())(Ignored, unquote(Argument)))
+quote(unquote: false, do: T.unquote(Literal))
+quote(do: quote(do: unquote(Inner)))
+quote(bind_quoted: [x: Outer], unquote: true, do: unquote(Explicit))
+"#;
+    let found: Vec<_> = roles(source, false)
+        .into_iter()
+        .map(|(line, _, role, module)| (line, role, module))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (2, Role::Value, "Elixir.Other".into()),
+            (3, Role::Value, "Elixir.String".into()),
+            (4, Role::Call, "Elixir.Names".into()),
+            (4, Role::Value, "Elixir.Argument".into()),
+            (7, Role::Value, "Elixir.Outer".into()),
+            (7, Role::Value, "Elixir.Explicit".into()),
+        ]
+    );
+}
