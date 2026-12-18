@@ -99,7 +99,6 @@ defmodule CallbackReturns do
   def handle_cast(:add, n), do: throw({:noreply, n + 4})
   @impl GenServer
   def handle_info(:inc, n), do: throw({:noreply, n + 8})
-  def handle_info(_, n), do: {:noreply, n}
   @impl GenServer
   def handle_call(:manual, from, n) do
     :ok = :gen_server.reply(from, n)
@@ -143,6 +142,13 @@ defmodule CallbackReturns do
     :ok = GenServer.cast(next, :done)
     receive do
       {:DOWN, ^down, :process, ^next, reason} -> IO.inspect(reason == :normal)
+    end
+    {:ok, other} = :gen_server.start(__MODULE__, 0, [])
+    watch = Process.monitor(other)
+    send(other, :unknown)
+    receive do
+      {:DOWN, ^watch, :process, ^other, {:function_clause, [{CallbackReturns, :handle_info, [:unknown, 2], _} | _]}} -> IO.puts("function arguments")
+      {:DOWN, ^watch, :process, ^other, _} -> IO.puts("wrong frame")
     end
   end
 end

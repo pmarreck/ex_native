@@ -49,6 +49,7 @@ fn alias_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
         PatternNode::List { tail, .. } => {
             shapes.is_flattenable_list(ty) || (tail.is_some() && shapes.is_elixir_list(ty))
         }
+        PatternNode::Literal { .. } if pattern_atom(pattern).is_some() => ty.is_atom(),
         PatternNode::Segments { .. } => ty.is_bit_sequence(),
         _ => true,
     }
@@ -1483,6 +1484,13 @@ impl Analyzer<'_> {
             .collect();
         let accepts = |ty, shapes: &Shapes| {
             matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity
+                && items.iter().zip(fields).all(|(pattern, field)| {
+                    // A struct pattern rules out tuples whose corresponding
+                    // field cannot be that struct. Filter before joining
+                    // sibling fields, e.g. an exception and its stack.
+                    !matches!(pattern.node, PatternNode::Fields { .. })
+                        || shapes.alternatives(field).iter().any(|&ty| alias_layout(pattern, ty, shapes))
+                })
                 && pinned.iter().all(|&(index, expected)| shapes.may_match_exactly(expected, fields[index])))
                 && tag.is_none_or(|tag| shapes.may_have_tuple_tag(subject.ty, ty, tag))
         };

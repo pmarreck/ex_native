@@ -255,3 +255,11 @@ stop reaches a monitor as a normal exit. An invalid result retains the
 value in `{:bad_return_value, value}` on startup, on a call and in the
 monitor notification. The [Erlang server](../../tests/project/gen-server/otp_counter.erl)
 throws a reply and changes its state. A subsequent call reads that state.
+
+The same program also sends an unmatched message to a live server.
+OTP supplies the arguments to the failing function in the first stack
+frame for a function clause error. The monitor checks the message and
+the state after initialization. For explicit raises, the first frame
+contains the arity. The test prints that integer in the other crash
+cases. Keeping both cases in one program catches a type inference
+failure where arbitrary mailbox values leaked into the arity.

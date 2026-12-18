@@ -277,6 +277,10 @@ impl Analyzer<'_> {
                 arguments: function_arguments,
                 reason: self.shapes.tuple(vec![Type::ATOM, stack]),
             });
+        // Explicit raises have a source arity at every depth. Including
+        // function-clause arguments here would let a mailbox value flow
+        // into an unrelated RuntimeError frame.
+        let raised_stack = self.source_stack_layout(Type::Integer).0;
         let raised = raised
             .into_iter()
             .map(|kind| {
@@ -285,7 +289,7 @@ impl Analyzer<'_> {
                     RaiseKind::Argument => "ArgumentError",
                 };
                 let payload = self.exception_shape(class);
-                let reason = self.shapes.tuple(vec![payload, stack]);
+                let reason = self.shapes.tuple(vec![payload, raised_stack]);
                 (kind, FailureLayout { payload, reason })
             })
             .collect();
@@ -302,7 +306,7 @@ impl Analyzer<'_> {
         let exceptions = exceptions
             .into_iter()
             .map(|(repr, ty)| {
-                let reason = self.shapes.tuple(vec![ty, stack]);
+                let reason = self.shapes.tuple(vec![ty, raised_stack]);
                 (
                     repr,
                     FailureLayout {
@@ -329,6 +333,7 @@ impl Analyzer<'_> {
             })
             .collect();
         Some(ActorFailures {
+            raised_stack,
             stack,
             stack_body,
             frame_argument,

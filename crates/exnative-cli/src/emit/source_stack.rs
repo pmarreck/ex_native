@@ -7,7 +7,6 @@ pub(super) fn emit(
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
-    let stack = representation.rust_type(failures.stack);
     let integer = |text: &str| {
         if representation.bigint {
             format!("Integer::Small({text})")
@@ -73,7 +72,7 @@ pub(super) fn emit(
 "#
         )
     };
-    let source_argument = failures.function_clause.as_ref().map_or_else(
+    let argument = failures.function_clause.as_ref().map_or_else(
         || arity.clone(),
         |layout| {
             let mut cases = String::new();
@@ -88,8 +87,8 @@ pub(super) fn emit(
             )
         },
     );
-    let source_argument = if failures.source_arguments.is_empty() {
-        source_argument
+    let argument = if failures.source_arguments.is_empty() {
+        argument
     } else {
         let mut cases = String::new();
         for ty in failures.source_arguments.values() {
@@ -104,10 +103,35 @@ pub(super) fn emit(
             .unwrap();
         }
         format!(
-            "if depth == 0 {{ match failure.origin_arguments.as_deref() {{ {cases} _ => {source_argument}, }} }} else {{ {arity} }}"
+            "if depth == 0 {{ match failure.origin_arguments.as_deref() {{ {cases} _ => {argument}, }} }} else {{ {arity} }}"
         )
     };
-    writeln!(rust, "fn source_stack(failure: &SourceFailure, exception_info: bool, stop_before: Option<&str>) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        if stop_before == Some(origin.module) {{ break; }}\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
+    let frames = |name: &str,
+                  ty: Type,
+                  builtin_frame: &str,
+                  builtin_arguments: &str,
+                  source_argument: &str| {
+        let stack = representation.rust_type(ty);
+        format!(
+            "fn {name}(failure: &SourceFailure, exception_info: bool, stop_before: Option<&str>) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        if stop_before == Some(origin.module) {{ break; }}\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}\n"
+        )
+    };
+    rust.push_str(&frames(
+        "source_stack",
+        failures.stack,
+        &builtin_frame,
+        &builtin_arguments,
+        &argument,
+    ));
+    if !failures.raised.is_empty() || !failures.exceptions.is_empty() {
+        rust.push_str(&frames(
+            "raised_stack",
+            failures.raised_stack,
+            "",
+            "",
+            &integer("origin.arity"),
+        ));
+    }
 }
 
 /// Replace the cause only after the reason has evaluated successfully.

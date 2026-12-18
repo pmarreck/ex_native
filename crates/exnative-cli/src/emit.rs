@@ -11103,7 +11103,7 @@ fn emit_actor_failures(
         };
         let payload = representation.rust_type(layout.payload);
         let reason = shapes.convert("reason", layout.reason, target);
-        writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, source_stack(failure, {metadata}, None))); {reason} }},").unwrap();
+        writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, raised_stack(failure, {metadata}, None))); {reason} }},").unwrap();
     }
     if let Some(layout) = &failures.arithmetic {
         let reason = shapes.convert("reason", layout.reason, target);
@@ -11210,7 +11210,7 @@ fn emit_actor_failures(
             let name = representation.rust_type(ty);
             let reason = shapes.convert("reason", layout.reason, target);
             format!(
-                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), source_stack(failure, false, None))); {reason} }} else "
+                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), raised_stack(failure, false, None))); {reason} }} else "
             )
         };
         let arms: String = failures

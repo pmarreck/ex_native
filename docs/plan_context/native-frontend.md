@@ -26,7 +26,7 @@ the report leaves the resolution unconfirmed.
 The separate `parserAliases` comparison checks the syntax walker directly
 and consults the Rust expander for assumptions after `use`. Every test file
 compiled by the oracle must match. The checked-in list also prevents a
-previously verified file from disappearing from the comparison. All 18,342
+previously verified file from disappearing from the comparison. All 18,372
 traced references in 853 test files match pinned Elixir. Expanding
 `use GenServer` confirms the last eleven sites in `tests/etf/peer.exs`.
 The test comparison now requires independent confirmation after every

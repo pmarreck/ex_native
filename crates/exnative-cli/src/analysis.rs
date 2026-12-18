@@ -3115,6 +3115,7 @@ pub struct Program {
 }
 
 pub struct ActorFailures {
+    pub raised_stack: Type,
     pub stack: Type,
     stack_body: Type,
     pub frame_argument: Type,
