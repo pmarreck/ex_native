@@ -1243,6 +1243,8 @@
         "server-system-replace ${./tests/project/gen-server/system-replace.ex} actor ReplaceClient.run"
         "server-system-replace-collision ${./tests/project/gen-server/system-replace-collision.ex} actor Collision.run"
         "server-system-replace-failure ${./tests/project/gen-server/system-replace-failure.ex} actor FailClient.run"
+        "server-system-replace-queued ${./tests/project/gen-server/system-replace-queued.ex} actor QueuedReplace.run"
+        "server-system-replace-wide ${./tests/project/gen-server/system-replace-wide.ex} actor WidenedReplace.run"
         "server-system-state ${./tests/project/gen-server/system-state.ex} actor StateClient.run"
         "server-system-timeout ${./tests/project/gen-server/system-timeout.ex} actor SysInvalid.run"
         "server-system-wide ${./tests/project/gen-server/system-wide.ex} actor WideClient.run"

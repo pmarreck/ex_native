@@ -443,6 +443,8 @@ tests/project/gen-server/system-pause.ex
 tests/project/gen-server/system-replace.ex
 tests/project/gen-server/system-replace-collision.ex
 tests/project/gen-server/system-replace-failure.ex
+tests/project/gen-server/system-replace-queued.ex
+tests/project/gen-server/system-replace-wide.ex
 tests/project/gen-server/system-state.ex
 tests/project/gen-server/system-timeout.ex
 tests/project/gen-server/system-wide.ex

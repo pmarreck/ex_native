@@ -378,3 +378,11 @@ The mixed counter now performs a second suspension after the ordinary
 call sequence. Erlang captures a delta of 7 in an anonymous function
 passed to sys:replace_state/3. Both the Erlang reply and the Elixir
 state query must report 23 before the server resumes.
+
+Two additional replacement comparisons cover changes of layout. An
+ordinary cast switches an integer state to nil before an identity update.
+A second update returns a tuple and a third reads it back. The timeout
+comparison blocks inside the server's state function until the caller
+releases it. A timeout of zero must therefore return to the caller before
+the server can reply. The update still commits and the caller's mailbox
+stays empty after a later query confirms completion.
