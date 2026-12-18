@@ -36,8 +36,13 @@ pub(super) fn emit(
             args.push(shapes.convert("_timeout", call.timeout.ty, element));
         }
         let args = args.join(", ");
+        let operation = if request.kind == crate::analysis::RequestKind::ReplaceState {
+            r#"crate::ExnShared::new(("replace_state", _payload))"#.to_owned()
+        } else {
+            format!("{operation:?}")
+        };
         let value = format!(
-            "crate::ExnShared::new((_reason, crate::ExnShared::new(({module:?}, {operation:?}, List::from_array([{args}])))))"
+            "crate::ExnShared::new((_reason, crate::ExnShared::new(({module:?}, {operation}, List::from_array([{args}])))))"
         );
         (fields[0], shapes.convert(&value, ty, result))
     };

@@ -75,6 +75,9 @@ pub(in crate::emit) fn request<'a>(
             "crate::ExnShared::new((\"$gen_call\", crate::ExnShared::new((pid, reference)), _payload.clone()))"
         }
         RequestKind::Cast => "crate::ExnShared::new((\"$gen_cast\", _payload))",
+        RequestKind::ReplaceState => {
+            r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), crate::ExnShared::new(("replace_state", _payload.clone()))))"#
+        }
         RequestKind::GetState | RequestKind::Suspend | RequestKind::Resume => {
             r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), _payload))"#
         }
@@ -250,14 +253,22 @@ pub(super) fn run<'a>(
         }
         for callback in &plan.callbacks {
             let pattern = variant_pattern(callback.message, "signal", representation);
+            let replace = callback.request.kind == RequestKind::ReplaceState;
+            let guard = if replace {
+                r#" && signal.2.0 == "replace_state""#
+            } else {
+                ""
+            };
             write!(
                 rust,
-                "{pattern} if signal.0 == {:?} => {{ ",
+                "{pattern} if signal.0 == {:?}{guard} => {{ ",
                 callback.request.kind.tag()
             )
             .unwrap();
             let is_call = callback.request.kind == RequestKind::Call;
-            if is_call {
+            if replace {
+                rust.push_str("let _server_arg0 = signal.2.1.clone(); let _server_arg1 = _state; ");
+            } else if is_call {
                 rust.push_str("let _server_arg0 = signal.2.clone(); let _server_arg1 = signal.1.clone(); let _server_arg2 = _state; ");
             } else {
                 rust.push_str("let _server_arg0 = signal.1.clone(); let _server_arg1 = _state; ");
@@ -282,7 +293,7 @@ pub(super) fn run<'a>(
                 (&callback.outcome, callback.outcome.result),
                 "value",
                 state,
-                is_call,
+                Some(callback.request.kind),
                 continuation,
                 representation,
             );
@@ -370,7 +381,7 @@ fn emit_event<'a>(
         (&event.outcome, event.outcome.result),
         "value",
         plan.state.expect("event runs in an initialized server"),
-        false,
+        None,
         continuation,
         representation,
     );
@@ -411,7 +422,7 @@ fn callback_result(
     (outcome, returned): (&crate::analysis::ServerOutcome, Type),
     value: &str,
     state: Type,
-    is_call: bool,
+    kind: Option<RequestKind>,
     continuation: Option<Type>,
     representation: Representation<'_>,
 ) -> String {
@@ -424,7 +435,7 @@ fn callback_result(
                 (outcome, member),
                 "member",
                 state,
-                is_call,
+                kind,
                 continuation,
                 representation,
             );
@@ -433,6 +444,7 @@ fn callback_result(
         cases.push('}');
         return cases;
     }
+    let is_call = kind == Some(RequestKind::Call);
     let previous = if is_call {
         "_server_arg2"
     } else {
@@ -458,7 +470,7 @@ fn callback_result(
             && shapes.may_have_tuple_tag(result, returned, wanted)
     };
     let mut branches = format!("match {value}.0 {{ ");
-    if is_call
+    if (is_call || kind == Some(RequestKind::ReplaceState))
         && matches!(fields.len(), 3 | 4)
         && tagged("reply")
         && shapes
@@ -468,6 +480,11 @@ fn callback_result(
     {
         let payload = reply_message(&format!("{value}.1.clone()"), fields[1], representation);
         let new_state = shapes.convert(&format!("{value}.2.clone()"), fields[2], state);
+        if kind == Some(RequestKind::ReplaceState) {
+            return format!(
+                "{{ gen_server::reply(_actor, signal.1.0, signal.1.1, ActorMessage({payload})); gen_server::Step::System({new_state}, None) }}"
+            );
+        }
         let next = callback_next(
             value,
             fields.get(3).copied(),

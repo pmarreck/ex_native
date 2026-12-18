@@ -22,6 +22,16 @@ pub(super) fn selector(plan: &GenServerStartPlan, repr: Representation<'_>) -> S
         )
         .unwrap();
     }
+    for callback in &plan.callbacks {
+        if callback.request.kind == super::RequestKind::ReplaceState {
+            let pattern = variant_pattern(callback.message, "signal", repr);
+            write!(
+                code,
+                r#"{pattern} if signal.0 == "system" && signal.2.0 == "replace_state" => true, "#
+            )
+            .unwrap();
+        }
+    }
     for stop in &plan.stops {
         let pattern = variant_pattern(stop.message, "signal", repr);
         write!(code, r#"{pattern} if signal.0 == "$gen_stop" => true, "#).unwrap();

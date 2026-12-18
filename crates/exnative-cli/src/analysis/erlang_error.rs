@@ -5,14 +5,26 @@ use super::{
 use crate::compare::Comparison;
 use crate::shapes::Shape;
 
-struct ErrorOperand<'a> {
+/// A variant of a subject whose leading tag may need a runtime check.
+pub(super) struct ErrorOperand<'a> {
     root: &'a TypedExpr,
     variant: Option<usize>,
     layout: Type,
 }
 
 impl ErrorOperand<'_> {
-    fn value(&self, ty: Type, field: Option<usize>) -> TypedExpr {
+    pub(super) fn member(
+        root: &TypedExpr,
+        variant: Option<usize>,
+        layout: Type,
+    ) -> ErrorOperand<'_> {
+        ErrorOperand {
+            root,
+            variant,
+            layout,
+        }
+    }
+    pub(super) fn value(&self, ty: Type, field: Option<usize>) -> TypedExpr {
         let steps = self
             .variant
             .into_iter()
@@ -36,7 +48,7 @@ impl ErrorOperand<'_> {
         }
     }
 
-    fn clause(
+    pub(super) fn clause(
         &self,
         shapes: &mut crate::shapes::Shapes,
         tag: Option<(&str, Type)>,

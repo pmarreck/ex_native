@@ -357,3 +357,19 @@ is observable in the mailbox, unlike a normal timed-out request.
 The comparison checks delivery and the error reason. ExNative uses its
 own reference representation and does not reproduce the OTP alias term
 or the complete stack of gen:call/4.
+
+### Replacing a suspended server’s state
+
+The system message carries the function. The server invokes it inside a
+protected call. A successful result becomes both the reply and the state.
+Throw, exit and error leave the old state intact. The caller raises the
+tagged callback failure. A transport failure instead puts the original
+request tuple, including the function, in the operation field of the
+sys call frame.
+
+The independent project comparisons check process identity, pending cast
+order, named and captured functions, suspension, a missing name and all
+three exception classes. One comparison uses a valid state shaped exactly
+like a callback failure. The outer ok or error tag determines its meaning.
+The native type analysis still considers all reachable server layouts
+when specializing the function.

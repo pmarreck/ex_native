@@ -10,6 +10,7 @@ pub enum RequestKind {
     Cast,
     Stop,
     GetState,
+    ReplaceState,
     Suspend,
     Resume,
 }
@@ -20,13 +21,14 @@ impl RequestKind {
             Self::Call => "$gen_call",
             Self::Cast => "$gen_cast",
             Self::Stop => "$gen_stop",
-            Self::GetState | Self::Suspend | Self::Resume => "system",
+            Self::GetState | Self::ReplaceState | Self::Suspend | Self::Resume => "system",
         }
     }
 
     pub fn system_command(self) -> Option<&'static str> {
         match self {
             Self::GetState => Some("get_state"),
+            Self::ReplaceState => Some("replace_state"),
             Self::Suspend => Some("suspend"),
             Self::Resume => Some("resume"),
             Self::Call | Self::Cast | Self::Stop => None,
@@ -37,7 +39,7 @@ impl RequestKind {
         match self {
             Self::Call => ("handle_call", 3),
             Self::Cast => ("handle_cast", 2),
-            Self::GetState | Self::Suspend | Self::Resume => {
+            Self::GetState | Self::ReplaceState | Self::Suspend | Self::Resume => {
                 unreachable!("system queries bypass callbacks")
             }
             Self::Stop => unreachable!("stop has its own termination callback"),
@@ -166,6 +168,11 @@ impl Analyzer<'_> {
         request: Request,
         span: &Span,
     ) -> Result<Option<ServerCallback>, Diagnostic> {
+        if request.kind == RequestKind::ReplaceState {
+            let callback = self.state_replacement(request, state, span)?;
+            self.observe_server_states(init, state, callback.outcome.result, Some("reply"));
+            return Ok(Some(callback));
+        }
         let (name, arity) = request.kind.callback();
         let callback = FunctionId::new(&init.module, name, arity);
         if !self
@@ -233,7 +240,11 @@ impl Analyzer<'_> {
         if request.kind != RequestKind::Cast {
             fields.push(self.gen_server_from());
         }
-        fields.push(request.payload.ty());
+        fields.push(if request.kind == RequestKind::ReplaceState {
+            self.shapes.tuple(vec![Type::ATOM, request.payload.ty()])
+        } else {
+            request.payload.ty()
+        });
         self.shapes.tuple(fields)
     }
 
@@ -326,6 +337,14 @@ impl Analyzer<'_> {
             if replies.is_empty() {
                 replies.push(Type::ATOM);
             }
+        } else if kind == RequestKind::ReplaceState {
+            reasons.extend(self.servers.prior_failures.iter());
+            let mut states = self.servers.previous_states.clone();
+            states.extend(self.servers.initializers.clone());
+            for state in states.into_values() {
+                let callback = self.state_replacement(request, state, span)?;
+                self.server_reply_layouts(&callback, &mut replies);
+            }
         } else if kind.system_command().is_some() {
             reasons.extend(self.servers.prior_failures.iter());
             replies.push(Type::ATOM);
@@ -381,8 +400,13 @@ impl Analyzer<'_> {
         let reason = self.server_call_reason(kind, &destination, reasons);
         let (ty, context) = match (api, kind) {
             (super::Api::Erlang, RequestKind::Stop) => {
-                let self_call =
-                    self.server_exit_frame(Type::ATOM, pid, Some(payload.ty), Some(timeout.ty));
+                let self_call = self.server_exit_frame(
+                    Type::ATOM,
+                    Type::ATOM,
+                    pid,
+                    Some(payload.ty),
+                    Some(timeout.ty),
+                );
                 (
                     self.shapes.union([reason, self_call]),
                     FailureContext::ErlangStop {
@@ -409,7 +433,13 @@ impl Analyzer<'_> {
                         None => ("gen_server", "call", explicit_timeout),
                     },
                 };
+                let operation_type = if kind == RequestKind::ReplaceState {
+                    self.shapes.tuple(vec![Type::ATOM, payload.ty])
+                } else {
+                    Type::ATOM
+                };
                 let frame = self.server_exit_frame(
+                    operation_type,
                     reason,
                     destination.ty,
                     kind.system_command().is_none().then_some(payload.ty),

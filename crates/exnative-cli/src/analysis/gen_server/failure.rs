@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 impl Analyzer<'_> {
     pub(super) fn server_exit_frame(
         &mut self,
+        operation: super::Type,
         reason: super::Type,
         receiver: super::Type,
         payload: Option<super::Type>,
@@ -15,9 +16,7 @@ impl Analyzer<'_> {
             .shapes
             .union(std::iter::once(receiver).chain(payload).chain(timeout));
         let args = self.shapes.list(Some(values));
-        let mfa = self
-            .shapes
-            .tuple(vec![super::Type::ATOM, super::Type::ATOM, args]);
+        let mfa = self.shapes.tuple(vec![super::Type::ATOM, operation, args]);
         self.shapes.tuple(vec![reason, mfa])
     }
 
