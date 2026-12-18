@@ -2,26 +2,22 @@
 //! registration is handled by the dependency graph, so the only host
 //! queries available here are the build environment and target.
 use super::{
-    Application, Diagnostic, Manifest, Term, application, atom, call, definition, triple, validate,
+    Application, Diagnostic, Manifest, Profile, Term, application, atom, call, definition, triple,
+    validate,
 };
 use crate::direct::{stopped, warning};
 use exnative_eval::{Evaluated, Host, Program, Value};
 use exnative_expander::{Expansion, definitions::expand_file};
-use std::{env, rc::Rc};
+use std::rc::Rc;
 
-#[derive(Debug)]
-struct Mix;
-
-impl Host for Mix {
+impl Host for Profile {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
-        let (key, default) = match (module, function, args) {
-            ("Elixir.Mix", "env", []) => ("MIX_ENV", "dev"),
-            ("Elixir.Mix", "target", []) => ("MIX_TARGET", "host"),
+        let value = match (module, function, args) {
+            ("Elixir.Mix", "env", []) => &self.environment,
+            ("Elixir.Mix", "target", []) => &self.target,
             _ => return None,
         };
-        Some(Ok(Value::atom(
-            &env::var(key).unwrap_or_else(|_| default.to_owned()),
-        )))
+        Some(Ok(Value::atom(value)))
     }
 }
 
@@ -43,6 +39,7 @@ pub(super) fn evaluate(
     file: &str,
     name: &Term,
     defs: &[Term],
+    profile: &Profile,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Manifest, String> {
     // Do not discard unsupported callbacks, hooks or top-level effects.
@@ -90,7 +87,7 @@ pub(super) fn evaluate(
     }
     let module = modules.pop().expect("checked module count");
     let payload = module.payload.map_err(|reason| stopped(file, reason))?;
-    let mut program = Program::new().with_host(Rc::new(Mix));
+    let mut program = Program::new().with_host(Rc::new(profile.clone()));
     program
         .load(&module.name, &payload)
         .map_err(|err| format!("loading project: {err:?}"))?;
@@ -107,5 +104,5 @@ pub(super) fn evaluate(
     } else {
         Application::default()
     };
-    validate(&options, application).ok_or_else(|| "unsupported project options".into())
+    validate(&options, application, profile).ok_or_else(|| "unsupported project options".into())
 }

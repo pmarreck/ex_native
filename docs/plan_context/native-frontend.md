@@ -911,6 +911,17 @@ The Rust builds run without a VM or a recorded answer. The root manifest
 and build-time configuration follow the same explicit alternative rule
 as application source. Dependencies are exempt.
 
+Local path dependencies accept a single atom or a list for each of
+`only:` and `targets:`. Both filters must match the parent project.
+The compiler validates the options before it opens any child manifest.
+Children inherit the target and evaluate their callbacks in `:prod`
+unless the dependency specifies `env:`. The same rules apply recursively.
+
+The application comparison checks the dependency list and callback
+values in development and test on the host and in test on a second
+target. All six native and actor outputs matched a separate Mix run.
+A missing nested dependency exercises selection before file access.
+
 ### Configuration values and their source locations
 
 The Rust compiler evaluates local bindings in source order and merges

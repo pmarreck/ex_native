@@ -71,7 +71,7 @@ done
 
 # Ask Mix and the independent evaluator to compute the same application
 # defaults, version and local dependency in two build environments.
-mkdir -p calculated/{lib,packages/helper/lib}
+mkdir -p calculated/{lib,packages/{helper,extra,testing,hardware}/lib}
 cat >calculated/mix.exs <<'EX'
 defmodule Calculated.MixProject do
   use Mix.Project
@@ -80,13 +80,43 @@ defmodule Calculated.MixProject do
   def application, do: [env: [mode: mode(Mix.env()), target: Mix.target(), version: @version]]
   defp mode(:test), do: :testing
   defp mode(_), do: :development
-  defp deps, do: [{:helper, path: "packages/helper"}]
+  defp deps do
+    [
+      {:helper, path: "packages/helper"},
+      {:extra, path: "packages/extra", only: [:dev, :test], env: :test},
+      {:testing, path: "packages/testing", only: :test, targets: :host},
+      {:hardware, path: "packages/hardware", only: :test, targets: [:board, :sim]}
+    ]
+  end
+end
+EX
+cat >calculated/packages/extra/mix.exs <<'EX'
+defmodule Extra.MixProject do
+  use Mix.Project
+  def project, do: [app: :extra, version: "0.1.0"]
+  def application, do: [env: [settings: {Mix.env(), Mix.target()}]]
+end
+EX
+cat >calculated/packages/testing/mix.exs <<'EX'
+defmodule Testing.MixProject do
+  use Mix.Project
+  def project, do: [app: :testing, version: "0.1.0"]
+end
+EX
+cat >calculated/packages/hardware/mix.exs <<'EX'
+defmodule Hardware.MixProject do
+  use Mix.Project
+  def project, do: [app: :hardware, version: "0.1.0"]
 end
 EX
 cat >calculated/packages/helper/mix.exs <<'EX'
 defmodule Helper.MixProject do
   use Mix.Project
-  def project, do: [app: :helper, version: "0.1.0"]
+  def project do
+    [app: :helper, version: "0.1.0",
+     deps: [{:missing, path: "../missing", only: [:test, :dev]}]]
+  end
+  def application, do: [env: [settings: {Mix.env(), Mix.target()}]]
 end
 EX
 cat >calculated/packages/helper/lib/helper.ex <<'EX'
@@ -124,6 +154,8 @@ defmodule Calculated do
                 Application.fetch_env!(:calculated, :version), Helper.answer()})
     IO.inspect({@minimum, @maximum, @region, @note, @missing})
     IO.inspect({@built, Application.fetch_env!(:calculated, :startup)})
+    IO.inspect(Application.spec(:calculated, :applications))
+    IO.inspect({Application.fetch_env!(:helper, :settings), Application.fetch_env!(:extra, :settings)})
     app = if Application.fetch_env!(:calculated, :mode) == :testing, do: :helper, else: :calculated
     key = if Application.fetch_env!(:calculated, :target) == :host, do: :first, else: :second
     IO.inspect(Application.fetch_env!(app, key))
@@ -153,6 +185,13 @@ for profile in dev test test-board; do
       name="calculated-$profile-$target"
       observe calculated "$target" Calculated.main "$name"
       grep -Fx "{{:$MIX_ENV, :$MIX_TARGET}, {:$MIX_ENV, :$MIX_TARGET}}" "$out/$name"
+      grep -Fx "{{:prod, :$MIX_TARGET}, {:test, :$MIX_TARGET}}" "$out/$name"
+      case "$profile" in
+        dev) suffix='' ;;
+        test) suffix=', :testing' ;;
+        test-board) suffix=', :hardware' ;;
+      esac
+      grep -Fx "[:kernel, :stdlib, :elixir, :helper, :extra$suffix]" "$out/$name"
       case "$profile" in
         dev) result=:main_first ;;
         test) result=:dep_first ;;

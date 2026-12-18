@@ -50,6 +50,23 @@ capture_parser_source custom custom.exs
 mv custom.exs project/mix.exs
 project_error 'unsupported Mix project definition'
 
+# Evaluate both selectors before following the path. An active dependency
+# must still be loaded. Invalid selectors cannot hide behind a matching atom.
+# parser corpus: captured missing-profile-dependency
+sed 's|deps: \[|deps: [{:absent, path: "missing", only: :test, targets: [:board]}, |' literal.exs >selected.exs
+capture_parser_source missing-profile-dependency selected.exs
+cp selected.exs project/mix.exs
+MIX_ENV=test MIX_TARGET=host exn check project --native
+MIX_ENV=dev MIX_TARGET=board exn check project --native
+MIX_ENV=test MIX_TARGET=board project_error 'cannot load project dependencies: absent'
+for option in 'only: [:dev, 7]' 'targets: [:host, "board"]' 'env: [:prod]' 'unknown: false'; do
+  # parser corpus: captured invalid-dependency-selector
+  sed "s/path: /$option, path: /" literal.exs >invalid-selector.exs
+  capture_parser_source invalid-dependency-selector invalid-selector.exs
+  cp invalid-selector.exs project/mix.exs
+  MIX_ENV=dev MIX_TARGET=host project_error 'unsupported Mix project definition'
+done
+
 # Execute private helpers and expand attributes in the manifest without
 # loading Mix. Both environments select the same dependency graph.
 cp --no-preserve=mode "$fixtures/computed-project/mix.exs" computed.exs

@@ -12,7 +12,79 @@ pub(super) struct Manifest {
     pub application: Application,
     pub paths: Vec<PathBuf>,
     pub erlang_paths: Vec<PathBuf>,
-    pub deps: Vec<(String, PathBuf)>,
+    pub deps: Vec<Dependency>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Profile {
+    pub environment: String,
+    pub target: String,
+}
+
+impl Profile {
+    pub fn root() -> Self {
+        Self {
+            environment: std::env::var("MIX_ENV").unwrap_or_else(|_| "dev".into()),
+            target: std::env::var("MIX_TARGET").unwrap_or_else(|_| "host".into()),
+        }
+    }
+}
+
+pub(super) struct Dependency {
+    pub app: String,
+    pub path: PathBuf,
+    pub profile: Profile,
+}
+
+// Validate every member even when an earlier atom selected the dependency.
+fn selected(options: &Term, key: &str, value: &str) -> Option<bool> {
+    let Some(filter) = get(options, key) else {
+        return Some(true);
+    };
+    if let Some(name) = atom(filter) {
+        return Some(name == value);
+    }
+    let mut matched = false;
+    for item in list(filter)? {
+        matched |= atom(item)? == value;
+    }
+    Some(matched)
+}
+
+impl Profile {
+    fn dependencies(&self, project: &Term) -> Option<Vec<Dependency>> {
+        let mut deps = Vec::new();
+        let Some(entries) = get(project, "deps") else {
+            return Some(deps);
+        };
+        for entry in list(entries)? {
+            let [dep, opts] = tuple(entry) else {
+                return None;
+            };
+            keywords(opts, &["path", "only", "targets", "env"])?;
+            let app = atom(dep)?;
+            let path = path(get(opts, "path")?)?;
+            let environment = match get(opts, "env") {
+                Some(value) => atom(value)?,
+                None => "prod",
+            };
+            // Select the edge in its parent's environment. The child
+            // evaluates its own callbacks and dependencies in its env.
+            let active = selected(opts, "only", &self.environment)?;
+            let targeted = selected(opts, "targets", &self.target)?;
+            if active && targeted {
+                deps.push(Dependency {
+                    app: app.to_owned(),
+                    path,
+                    profile: Profile {
+                        environment: environment.to_owned(),
+                        target: self.target.clone(),
+                    },
+                });
+            }
+        }
+        Some(deps)
+    }
 }
 
 fn call<'a>(term: &'a Term, expected: &str) -> Option<&'a [Term]> {
@@ -163,7 +235,7 @@ fn declarations(forms: &Term) -> Option<(&Term, &[Term])> {
     Some((name, defs))
 }
 
-fn literal(defs: &[Term]) -> Option<Manifest> {
+fn literal(defs: &[Term], profile: &Profile) -> Option<Manifest> {
     let (project, app_options) = match defs {
         [project] => (definition(project, "project")?, Application::default()),
         [first, second] => {
@@ -179,10 +251,10 @@ fn literal(defs: &[Term]) -> Option<Manifest> {
         }
         _ => return None,
     };
-    validate(project, app_options)
+    validate(project, app_options, profile)
 }
 
-fn validate(project: &Term, app_options: Application) -> Option<Manifest> {
+fn validate(project: &Term, app_options: Application, profile: &Profile) -> Option<Manifest> {
     keywords(
         project,
         &["app", "version", "deps", "elixirc_paths", "erlc_paths"],
@@ -193,22 +265,12 @@ fn validate(project: &Term, app_options: Application) -> Option<Manifest> {
         None => Some(vec![PathBuf::from(default)]),
         Some(paths) => list(paths)?.iter().map(path).collect(),
     };
-    let mut deps = vec![];
-    if let Some(entries) = get(project, "deps") {
-        for entry in list(entries)? {
-            let [dep, opts] = tuple(entry) else {
-                return None;
-            };
-            keywords(opts, &["path"])?;
-            deps.push((atom(dep)?.to_owned(), path(get(opts, "path")?)?));
-        }
-    }
     Some(Manifest {
         version,
         app,
         paths: directories("elixirc_paths", "lib")?,
         erlang_paths: directories("erlc_paths", "src")?,
-        deps,
+        deps: profile.dependencies(project)?,
         application: app_options,
     })
 }
@@ -216,6 +278,7 @@ fn validate(project: &Term, app_options: Application) -> Option<Manifest> {
 pub(super) fn read(
     root: &Path,
     application_source: bool,
+    profile: &Profile,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Manifest, String> {
     let file = root.join("mix.exs");
@@ -228,9 +291,9 @@ pub(super) fn read(
     }
     let unsupported = || format!("{file}: unsupported Mix project definition");
     let (name, defs) = declarations(&forms).ok_or_else(unsupported)?;
-    if let Some(manifest) = literal(defs) {
+    if let Some(manifest) = literal(defs, profile) {
         return Ok(manifest);
     }
-    computed::evaluate(file, name, defs, warnings)
+    computed::evaluate(file, name, defs, profile, warnings)
         .map_err(|reason| format!("{} ({reason})", unsupported()))
 }

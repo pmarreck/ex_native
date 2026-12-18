@@ -72,7 +72,12 @@ struct Graph {
 }
 
 impl Graph {
-    fn load(&mut self, path: &Path, expected: Option<&str>) -> Result<String, Failure> {
+    fn load(
+        &mut self,
+        path: &Path,
+        expected: Option<&str>,
+        profile: &manifest::Profile,
+    ) -> Result<String, Failure> {
         let root = path.canonicalize().map_err(|e| match expected {
             Some(name) => Failure(Diagnostic::error(
                 "EXN-SOURCE",
@@ -94,7 +99,7 @@ impl Graph {
             }
             return Ok(name.to_owned());
         }
-        let manifest = manifest::read(&root, expected.is_none(), &mut self.warnings)?;
+        let manifest = manifest::read(&root, expected.is_none(), profile, &mut self.warnings)?;
         let app = manifest.app;
         if let Some(name) = expected
             && name != app
@@ -104,11 +109,12 @@ impl Graph {
         self.active.insert(root.clone());
         self.paths.insert(app.clone(), root.clone());
         let mut dependencies = vec![];
-        for (name, dep) in manifest.deps {
+        for dep in manifest.deps {
+            let name = dep.app;
             if dependencies.contains(&name) {
                 return Err(format!("duplicate dependency {name}").into());
             }
-            dependencies.push(self.load(&root.join(dep), Some(&name))?);
+            dependencies.push(self.load(&root.join(dep.path), Some(&name), &dep.profile)?);
         }
         let mut sources = BTreeSet::new();
         for path in manifest.paths {
@@ -248,6 +254,7 @@ impl Graph {
 }
 
 fn configuration(
+    profile: &manifest::Profile,
     root: &Path,
     lib: &exnative_expander::library::Library,
     out: &mut Compilation,
@@ -270,9 +277,7 @@ fn configuration(
     refs.source.files.push(file.into());
     refs.source.add(0, config_references(&forms));
     out.references.push(refs);
-    let environment = env::var("MIX_ENV").unwrap_or_else(|_| "dev".into());
-    let target = env::var("MIX_TARGET").unwrap_or_else(|_| "host".into());
-    let settings = Settings::from_forms(&forms, file, &environment, &target, lib)
+    let settings = Settings::from_forms(&forms, file, &profile.environment, &profile.target, lib)
         .map_err(|e| stopped(file, e))?;
     let span = Span {
         file: file.into(),
@@ -313,7 +318,8 @@ pub(super) fn compile(
 ) -> Result<Compilation, Failure> {
     let source_path = utf8(path)?;
     let mut graph = Graph::default();
-    let root = graph.load(path, None)?;
+    let profile = manifest::Profile::root();
+    let root = graph.load(path, None, &profile)?;
     let mut out = Compilation {
         warnings: std::mem::take(&mut graph.warnings),
         ..Default::default()
@@ -329,7 +335,13 @@ pub(super) fn compile(
             utf8(&path.join("mix.exs"))?.into(),
         )?);
     }
-    let settings = configuration(&graph.paths[&root], lib, &mut out, &mut graph.specs)?;
+    let settings = configuration(
+        &profile,
+        &graph.paths[&root],
+        lib,
+        &mut out,
+        &mut graph.specs,
+    )?;
     // Loading configuration persists those keys across reloads and
     // replaces any .app default under the same application and key.
     for default in graph.defaults.drain(..) {
