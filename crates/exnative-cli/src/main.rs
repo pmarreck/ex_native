@@ -89,6 +89,8 @@ use std::rc::Rc as ExnShared;
 
 type Failure = (u8, Diagnostic);
 
+const ELIXIR_VERSION: &str = "1.20.5";
+
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args_os().skip(1).collect();
     if args.first().is_some_and(|command| command == "adapted") {
@@ -208,7 +210,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             if args.len() == 2 {
                 let target = option_env!("EXN_BUILD_TARGET").unwrap_or("unpackaged");
                 println!(
-                    "Elixir 1.20.5 / OTP 28.5.0.8\nFrontend protocol 1\nAdapter registry 1\nRust nightly-2026-11-15 / {target}"
+                    "Elixir {ELIXIR_VERSION} / OTP 28.5.0.8\nFrontend protocol 1\nAdapter registry 1\nRust nightly-2026-11-15 / {target}"
                 );
             }
             return Ok(ExitCode::SUCCESS);

@@ -922,6 +922,20 @@ values in development and test on the host and in test on a second
 target. All six native and actor outputs matched a separate Mix run.
 A missing nested dependency exercises selection before file access.
 
+The compiler checks `elixir:` against its target language version with
+the Version implementation from the ExNative standard library, expanded
+and evaluated in Rust. Project code cannot replace that implementation.
+Invalid requirements fail the build. An incompatible root requirement
+fails, while an incompatible dependency emits a warning that
+`--warnings-as-errors` can promote to an error. The requirement parser
+can report deprecated operators without giving project callbacks IO
+access.
+
+A separate comparison with Mix 1.20.5 agreed on all nine root checks,
+including compound ranges, invalid syntax and both forms of the
+pessimistic operator. The application comparison also exercises a
+requirement computed with `Version.match?/2`.
+
 ### Configuration values and their source locations
 
 The Rust compiler evaluates local bindings in source order and merges

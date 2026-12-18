@@ -6,7 +6,7 @@ use super::{
     validate,
 };
 use crate::direct::{stopped, warning};
-use exnative_eval::{Evaluated, Host, Program, Value};
+use exnative_eval::{Evaluated, Host, Value};
 use exnative_expander::{Expansion, definitions::expand_file};
 use std::rc::Rc;
 
@@ -87,7 +87,10 @@ pub(super) fn evaluate(
     }
     let module = modules.pop().expect("checked module count");
     let payload = module.payload.map_err(|reason| stopped(file, reason))?;
-    let mut program = Program::new().with_host(Rc::new(profile.clone()));
+    let mut program = profile
+        .library
+        .program()
+        .with_host(Rc::new(profile.clone()));
     program
         .load(&module.name, &payload)
         .map_err(|err| format!("loading project: {err:?}"))?;

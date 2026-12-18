@@ -76,7 +76,8 @@ cat >calculated/mix.exs <<'EX'
 defmodule Calculated.MixProject do
   use Mix.Project
   @version "0.1.0"
-  def project, do: [app: :calculated, version: @version, deps: deps()]
+  def project, do: [app: :calculated, version: @version, elixir: requirement(), deps: deps()]
+  defp requirement, do: if(Version.match?(@version, "~> 0.1"), do: "~> 1.20", else: "~> 99.0")
   def application, do: [env: [mode: mode(Mix.env()), target: Mix.target(), version: @version]]
   defp mode(:test), do: :testing
   defp mode(_), do: :development

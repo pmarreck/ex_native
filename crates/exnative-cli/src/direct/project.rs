@@ -318,7 +318,7 @@ pub(super) fn compile(
 ) -> Result<Compilation, Failure> {
     let source_path = utf8(path)?;
     let mut graph = Graph::default();
-    let profile = manifest::Profile::root();
+    let profile = manifest::Profile::root(lib);
     let root = graph.load(path, None, &profile)?;
     let mut out = Compilation {
         warnings: std::mem::take(&mut graph.warnings),

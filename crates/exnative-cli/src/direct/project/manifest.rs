@@ -1,6 +1,7 @@
 //! Read Mix.Project definitions. Literal and evaluated options pass
 //! through the same closed set of supported project settings.
 mod computed;
+mod requirement;
 use super::super::{Diagnostic, Term, atom, get, list, parse, triple, tuple};
 use std::collections::BTreeSet;
 use std::fs;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Manifest {
     pub app: String,
     pub version: String,
+    elixir: Option<String>,
     pub application: Application,
     pub paths: Vec<PathBuf>,
     pub erlang_paths: Vec<PathBuf>,
@@ -19,13 +21,15 @@ pub(super) struct Manifest {
 pub(super) struct Profile {
     pub environment: String,
     pub target: String,
+    library: exnative_expander::library::Library,
 }
 
 impl Profile {
-    pub fn root() -> Self {
+    pub fn root(library: &exnative_expander::library::Library) -> Self {
         Self {
             environment: std::env::var("MIX_ENV").unwrap_or_else(|_| "dev".into()),
             target: std::env::var("MIX_TARGET").unwrap_or_else(|_| "host".into()),
+            library: library.clone(),
         }
     }
 }
@@ -79,6 +83,7 @@ impl Profile {
                     profile: Profile {
                         environment: environment.to_owned(),
                         target: self.target.clone(),
+                        library: self.library.clone(),
                     },
                 });
             }
@@ -257,7 +262,14 @@ fn literal(defs: &[Term], profile: &Profile) -> Option<Manifest> {
 fn validate(project: &Term, app_options: Application, profile: &Profile) -> Option<Manifest> {
     keywords(
         project,
-        &["app", "version", "deps", "elixirc_paths", "erlc_paths"],
+        &[
+            "app",
+            "version",
+            "elixir",
+            "deps",
+            "elixirc_paths",
+            "erlc_paths",
+        ],
     )?;
     let app = atom(get(project, "app")?)?.to_owned();
     let version = string(get(project, "version")?)?.to_owned();
@@ -266,6 +278,10 @@ fn validate(project: &Term, app_options: Application, profile: &Profile) -> Opti
         Some(paths) => list(paths)?.iter().map(path).collect(),
     };
     Some(Manifest {
+        elixir: match get(project, "elixir") {
+            None => None,
+            Some(value) => Some(string(value)?.to_owned()),
+        },
         version,
         app,
         paths: directories("elixirc_paths", "lib")?,
@@ -291,9 +307,11 @@ pub(super) fn read(
     }
     let unsupported = || format!("{file}: unsupported Mix project definition");
     let (name, defs) = declarations(&forms).ok_or_else(unsupported)?;
-    if let Some(manifest) = literal(defs, profile) {
-        return Ok(manifest);
-    }
-    computed::evaluate(file, name, defs, profile, warnings)
-        .map_err(|reason| format!("{} ({reason})", unsupported()))
+    let manifest = match literal(defs, profile) {
+        Some(manifest) => manifest,
+        None => computed::evaluate(file, name, defs, profile, warnings)
+            .map_err(|reason| format!("{} ({reason})", unsupported()))?,
+    };
+    requirement::check(file, &manifest, profile, application_source, warnings)?;
+    Ok(manifest)
 }

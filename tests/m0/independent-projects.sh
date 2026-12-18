@@ -67,6 +67,45 @@ for option in 'only: [:dev, 7]' 'targets: [:host, "board"]' 'env: [:prod]' 'unkn
   MIX_ENV=dev MIX_TARGET=host project_error 'unsupported Mix project definition'
 done
 
+# The root's version requirement is mandatory. A path dependency with a
+# different version range warns, and a malformed one is always an error.
+require_version() {
+  # parser corpus: captured elixir-requirement
+  sed "s|version: |elixir: \"$1\", version: |" literal.exs >required.exs
+  capture_parser_source elixir-requirement required.exs
+  cp required.exs project/mix.exs
+}
+for requirement in '~> 1.20' '>= 1.17.0 and < 2.0.0' '~> 0.9 or >= 1.20.0'; do
+  require_version "$requirement"
+  exn check project --native
+done
+require_version '~> 99.0'
+project_error ':native_project requires Elixir ~> 99.0'
+require_version '1.20'
+project_error 'invalid Elixir version requirement'
+require_version '!= 1.0.0'
+exn check project --native >stdout 2>stderr
+grep -F '!= inside Version requirements is deprecated' stderr
+cp literal.exs project/mix.exs
+cp project/packages/helper/mix.exs helper-original.exs
+# parser corpus: captured dependency-requirement
+sed 's/version: /elixir: "~> 99.0", version: /' helper-original.exs >dependency-range.exs
+capture_parser_source dependency-requirement dependency-range.exs
+cp dependency-range.exs project/packages/helper/mix.exs
+exn check project --native >stdout 2>stderr
+grep -F ':project_helper requires Elixir ~> 99.0' stderr
+if exn check project --native --warnings-as-errors >stdout 2>stderr; then
+  echo 'accepted an incompatible dependency with warnings as errors' >&2
+  exit 1
+fi
+grep -F 'EXN-WARNINGS' stderr
+# parser corpus: captured dependency-requirement
+sed 's/version: /elixir: "invalid", version: /' helper-original.exs >bad-range.exs
+capture_parser_source dependency-requirement bad-range.exs
+cp bad-range.exs project/packages/helper/mix.exs
+project_error 'invalid Elixir version requirement'
+cp helper-original.exs project/packages/helper/mix.exs
+
 # Execute private helpers and expand attributes in the manifest without
 # loading Mix. Both environments select the same dependency graph.
 cp --no-preserve=mode "$fixtures/computed-project/mix.exs" computed.exs

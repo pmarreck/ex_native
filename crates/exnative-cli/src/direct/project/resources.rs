@@ -101,7 +101,7 @@ pub(super) fn logger(
     };
     let mut properties = metadata(
         "logger",
-        "1.20.5",
+        crate::ELIXIR_VERSION,
         &dependencies,
         &[],
         &Some(("Elixir.Logger.App".to_owned(), Term::list(vec![]))),
