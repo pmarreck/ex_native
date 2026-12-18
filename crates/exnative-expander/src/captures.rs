@@ -28,9 +28,6 @@ use crate::{Expanded, file_error, unsupported, worded};
 /// `&`.
 pub fn expand_capture(meta: &Term, arg: &Term, s: ExState, e: Env) -> Expanded<Out> {
     assert_no_match_or_guard_scope(meta, "&", &s, &e)?;
-    if is_super(arg) {
-        return unsupported("a capture of super");
-    }
     match capture(meta, arg, s, e)? {
         Captured::Remote {
             remote,
@@ -75,18 +72,6 @@ fn by_arity(meta: &Term, call: Term, arity: usize) -> Term {
         Term::list(vec![call, Term::int(arity as i64)]),
     );
     Term::call(Term::atom("&"), meta.clone(), Term::list(vec![slash]))
-}
-
-/// `&super(...)` and `&super/arity`, which need the overridable function.
-fn is_super(arg: &Term) -> bool {
-    let named_super =
-        |term: &Term| matches!(triple(term), Some((Term::Atom(name), _, _)) if name == "super");
-    match triple(arg) {
-        Some((Term::Atom(name), _, args)) if name == "/" => {
-            list(args).is_some_and(|args| args.first().is_some_and(named_super))
-        }
-        _ => named_super(arg),
-    }
 }
 
 /// What `elixir_fn:capture/4` makes of a capture.
@@ -262,6 +247,26 @@ fn capture_import(expr: &Term, s: ExState, e: Env, args_type: ArgsType) -> Expan
         return file_error(&Term::list(vec![]), "invalid_args_for_capture");
     };
     let arity = list(args).map_or(0, <[Term]>::len);
+    if name == "super" {
+        let (kind, fun) = crate::definitions::overridable::target(import_meta, arity, &e)?;
+        // Macro captures expand to a closure that invokes the macro.
+        // Reordered arguments also need a closure, with a local call to
+        // the private implementation, not a capture of its full arity.
+        if kind == "defmacrop" {
+            return capture_expr(import_meta, expr, s, e, BTreeMap::new(), args_type);
+        }
+        if args_type == ArgsType::NonSequential {
+            let call = Term::call(Term::atom(&fun), import_meta.clone(), args.clone());
+            return capture_expr(import_meta, &call, s, e, BTreeMap::new(), args_type);
+        }
+        return Ok(Captured::Local {
+            fun,
+            arity,
+            local_meta: import_meta.clone(),
+            s,
+            e,
+        });
+    }
     if args_type != ArgsType::NonSequential && !is_special_form(name, arity) {
         return Ok(match dispatch_import(import_meta, name, arity, &e)? {
             Import::Function { receiver, name } => Captured::Remote {

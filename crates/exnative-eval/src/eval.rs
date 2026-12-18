@@ -18,7 +18,6 @@ const NOT_YET: &[&str] = &[
     "quote",
     "unquote",
     "unquote_splicing",
-    "super",
     "__CALLER__",
     "__ENV__",
     "__STACKTRACE__",
@@ -145,6 +144,19 @@ impl<'p> Frame<'p> {
                 ("for", args) => self.comprehension(args),
                 ("<<>>", segments) => self.bitstring(segments),
                 ("fn", clauses) => self.closure(clauses),
+                ("super", args) => {
+                    let Some(Term::Tuple(target)) = keyword(meta, "super") else {
+                        return unsupported("a super call without a target");
+                    };
+                    let [Term::Atom(kind), Term::Atom(name)] = target.as_slice() else {
+                        return unsupported("a malformed super target");
+                    };
+                    if keyword(meta, "default").is_some() {
+                        return unsupported("a default outside a forwarding clause");
+                    }
+                    let args = self.all(args)?;
+                    self.program.call_previous(&self.module, kind, name, args)
+                }
                 ("&", [capture]) => self.capture(capture),
                 (name, _) if NOT_YET.contains(&name) => {
                     unsupported(format!("{name}, a form the evaluator does not run yet"))

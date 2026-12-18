@@ -1226,6 +1226,8 @@
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"
         "override-actor ${./tests/expander/cases/overridable.ex} actor OverrideRunner.main"
+        "super-native ${./tests/expander/cases/super.ex} native Previous.main"
+        "super-actor ${./tests/expander/cases/super.ex} actor Previous.main"
         "logger-handler-exported-native ${./tests/project/logger-handler-exported/fixture.ex} native NativeLoggerHandlerExports.main"
         "logger-handler-exported-actor ${./tests/project/logger-handler-exported/fixture.ex} actor NativeLoggerHandlerExports.main"
         "registry-parallel ${./tests/project/registry-parallel/dispatch.ex} actor NativeRegistryParallelContract.main"

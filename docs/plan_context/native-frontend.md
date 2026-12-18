@@ -26,8 +26,8 @@ the report leaves the resolution unconfirmed.
 The separate `parserAliases` comparison checks the syntax walker directly
 and consults the Rust expander for assumptions after `use`. Every test file
 compiled by the oracle must match. The checked-in list also prevents a
-previously verified file from disappearing from the comparison. All 18,179
-traced references in 842 test files match pinned Elixir. Eleven still
+previously verified file from disappearing from the comparison. All 18,184
+traced references in 845 test files match pinned Elixir. Eleven still
 assume that `use` did not introduce an alias. All eleven are in the ETF
 oracle's worker in `tests/etf/peer.exs`. A probe of that worker with an
 explicit `else: nil` on its cleanup call stops at `GenServer.__using__/1`.
@@ -1101,8 +1101,8 @@ roots, keeping the reference executions outside the audited graph.
 With the external tool path disabled, the Rust compiler emitted all 75
 standalone source programs used by the project checks, 36 native and 39
 actor programs. That probe checked emission. The separate
-`projectSourceComparison` check runs 22 targets, comparing standard
-output and error streams with pinned Elixir. The guard and override examples
+`projectSourceComparison` check runs 24 targets, comparing standard
+output and error streams with pinned Elixir. The guard, override and super examples
 run as native and actor programs. The Registry example also
 runs with one, two and four workers.
 

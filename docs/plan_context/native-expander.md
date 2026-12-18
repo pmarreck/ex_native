@@ -1486,3 +1486,20 @@ a macro is available. The native and actor project checks compare
 `OverrideRunner.main/0` with the pinned compiler. Computed declaration
 lists, declarations by behaviour and explicit `super` calls remain
 unsupported at this stage.
+
+### Explicit super calls and captures, 2026-12-17
+
+An override carries a version number for each name and arity. The first
+`super` call or capture materializes the previous version as a private
+definition. Other calls from the same version share it. A later override
+can call this implementation in turn. The definition table is specific
+to one module, including when source modules are nested. Macro captures
+and calls with reordered arguments use closures.
+
+The oracle matches 947 modules, 176 rejected programs and 37 programs
+with warnings. The new cases check two successive replacements, restored
+overrides, private definitions inside closures, macro captures and
+argument order. Missing targets, wrong arity, a guard and a call outside
+a function have rejection controls. A separate CLI test checks the
+top-level script diagnostic without exposing the generated entry name.
+`tests/expander/cases/super.ex` also runs as a native and actor program.

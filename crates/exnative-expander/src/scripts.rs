@@ -13,6 +13,13 @@ use crate::dispatch;
 use crate::meta::{atom, list, triple};
 use crate::sha256;
 
+pub(crate) fn wrapper_name(file: &str) -> String {
+    format!(
+        "Elixir.ExNative.Script.S{}",
+        sha256::hex_upper(file.as_bytes())
+    )
+}
+
 /// The function a script runs: its module and name.
 #[derive(Debug, PartialEq)]
 pub struct Entry {
@@ -93,10 +100,7 @@ fn script_wrapper(
     metadata: Term,
     file: &str,
 ) -> (Term, Option<Entry>) {
-    let module = format!(
-        "Elixir.ExNative.Script.S{}",
-        sha256::hex_upper(file.as_bytes())
-    );
+    let module = wrapper_name(file);
     let do_block = |body: Term| Term::list(vec![Term::Tuple(vec![Term::atom("do"), body])]);
     let body = Term::call(
         Term::atom("__block__"),

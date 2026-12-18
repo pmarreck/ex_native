@@ -54,6 +54,8 @@ expander/rejects/invalid_def/integer.ex
 expander/rejects/invalid_expr_in_bitsize/case.ex
 expander/rejects/invalid_expr_in_guard/anonymous-call.ex
 expander/rejects/invalid_expr_in_guard/match.ex
+expander/rejects/invalid_expr_in_guard/super.ex
+expander/rejects/invalid_expr_in_scope/outside.ex
 expander/rejects/invalid_function_head/guard.ex
 expander/rejects/invalid_function_head/pattern.ex
 expander/rejects/invalid_guard/guard-definition.ex
@@ -92,6 +94,8 @@ expander/rejects/multiple/two-import-conflicts.ex
 expander/rejects/multiple_after_clauses_in_receive/two.ex
 expander/rejects/nested_capture/nested.ex
 expander/rejects/no_alias/name.ex
+expander/rejects/no_super/empty.ex
+expander/rejects/no_super/other.ex
 expander/rejects/not_kv_pair/map.ex
 expander/rejects/only_and_except_given/lists.ex
 expander/rejects/op_ambiguity/minus.ex
@@ -167,5 +171,6 @@ expander/rejects/unsupported_option/alias.ex
 expander/rejects/unsupported_option/for.ex
 expander/rejects/update_syntax_in_wrong_context/pattern.ex
 expander/rejects/wrong_number_of_args_for_clause/case.ex
+expander/rejects/wrong_number_of_args_for_super/call.ex
 m0/invalid.ex
 m1/fixtures/duplicate-default.ex

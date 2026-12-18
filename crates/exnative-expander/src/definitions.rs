@@ -16,7 +16,7 @@ mod body;
 mod exception;
 mod fragments;
 mod guards;
-mod overridable;
+pub(crate) mod overridable;
 mod payload;
 pub(crate) use payload::entries;
 mod protocol;

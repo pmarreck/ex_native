@@ -175,7 +175,7 @@ fn expand_named(name: &str, meta: &Term, args: &Term, s: ExState, e: Env) -> Exp
             comprehensions::expand_for(meta, items, true, s, e)
         }
         ("with", Some(items)) if !items.is_empty() => with::expand_with(meta, items, s, e),
-        ("super", Some(_)) => unsupported("super"),
+        ("super", Some(items)) => crate::definitions::overridable::call(meta, items, s, e),
         ("^", Some([arg])) => expand_pin(meta, arg, s, e),
         ("_", None) if context => expand_underscore(meta, args, s, e),
         (_, None) if context => expand_var(name, meta, args, s, e),

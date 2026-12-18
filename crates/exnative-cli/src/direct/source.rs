@@ -216,3 +216,15 @@ fn invalid_conditional_keys_report_argument_errors_at_the_call() {
         }
     }
 }
+
+#[test]
+fn script_super_reports_the_source_scope() {
+    let error = super::lower("outside.exs", "super()", Some(Default::default()))
+        .err()
+        .unwrap();
+    assert_eq!(error.0.code, "EXN-SOURCE");
+    assert_eq!(
+        error.0.message,
+        "outside.exs:1:1: cannot invoke super outside module"
+    );
+}

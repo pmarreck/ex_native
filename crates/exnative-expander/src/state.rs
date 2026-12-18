@@ -229,6 +229,7 @@ pub struct Env {
     /// macros a later local call reaches, shared by every environment of
     /// the module.
     pub(crate) defined: crate::functions::SharedDefinitions,
+    pub(crate) overrides: Rc<RefCell<crate::definitions::overridable::Overrides>>,
     /// The module's private macros a call ran, which count as used
     /// (`used_private`), shared by every environment of the module.
     pub used_private: Rc<RefCell<BTreeSet<(String, usize)>>>,
@@ -296,6 +297,7 @@ impl Env {
             struct_fields: Rc::new(RefCell::new(None)),
             enclosing_structs: Rc::default(),
             defined: Default::default(),
+            overrides: Default::default(),
             used_private: Rc::new(RefCell::new(BTreeSet::new())),
             errors: Rc::new(RefCell::new(Vec::new())),
             warnings: Rc::new(RefCell::new(Warnings::default())),

@@ -273,3 +273,12 @@ name and definition kind. General `super` remains unsupported.
 defaults, private macros and guards, explicit clauses before generated
 ones and defaults introduced in a later clause. All 64 modules in the
 14 evaluator cases agree with pinned Elixir.
+
+### Calling a previous implementation, 2026-12-17
+
+Explicit `super` calls now run the private target chosen during expansion.
+The evaluator checks its kind and passes the calling environment through
+a macro chain. Default arguments still use their own forwarding path.
+The new `previous.ex` case checks two nested calls and the original
+`__CALLER__.module` inside an overridden macro. All 65 modules in 15
+cases match pinned Elixir.

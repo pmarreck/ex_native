@@ -43,6 +43,7 @@ integers.ex Elixir.EvalCase.BigShiftsAndPowers
 keyword.ex Elixir.EvalCase.KeywordChange
 keyword.ex Elixir.EvalCase.KeywordRaises
 keyword.ex Elixir.EvalCase.KeywordRead
+previous.ex Elixir.EvalCase.Previous
 quote.ex Elixir.EvalCase.Quote
 try.ex Elixir.EvalCase.Catch
 try.ex Elixir.EvalCase.HandlerOrder

@@ -96,7 +96,7 @@ fn local_calls(term: &Term, calls: &mut Vec<(String, usize)>) {
 }
 
 /// The name of the definition a `super` call names, `super: {kind, name}`.
-fn super_target<'a>(name: &str, meta: &'a Term) -> Option<&'a str> {
+pub(crate) fn super_target<'a>(name: &str, meta: &'a Term) -> Option<&'a str> {
     if name != "super" {
         return None;
     }

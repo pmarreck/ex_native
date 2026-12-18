@@ -100,6 +100,10 @@ expander/cases/script-other-module.exs Elixir.ExNative.Script.S84E2D10CA13817FED
 expander/cases/script-other-module.exs Elixir.ExpanderScriptOtherModule
 expander/cases/specs.ex Elixir.ExpanderCase.Specs
 expander/cases/structs.ex Elixir.ExpanderCase.Structs
+expander/cases/super-captures.ex Elixir.MacroCapture
+expander/cases/super-captures.ex Elixir.Restored
+expander/cases/super-captures.ex Elixir.Sequence
+expander/cases/super.ex Elixir.Previous
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested.Child
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevelUser

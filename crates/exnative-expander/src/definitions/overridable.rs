@@ -1,7 +1,7 @@
 //! A declaration puts the current implementation aside. The next
 //! definition at the same arity starts a fresh set of clauses. Restore
 //! only the defaults for which the module supplied no replacement.
-use crate::functions::{Definition, Definitions, Stored};
+use crate::functions::{Definition, Definitions};
 use crate::state::Env;
 use crate::{Expanded, file_error, imports, meta, quoted, unsupported, worded};
 use exnative_syntax::term::Term;
@@ -25,8 +25,113 @@ pub(super) fn declarations(at: &Term, args: &Term, e: &Env) -> Expanded<Vec<Key>
     Ok(keys)
 }
 
-#[derive(Default)]
-pub(super) struct Overrides(Stored);
+// Keep every version number, but materialize a private implementation
+// only on its first use. A later macro in this module may call it before
+// the module is finished, just like any other local definition.
+#[derive(Debug)]
+struct Previous {
+    version: usize,
+    kind: String,
+    original: Option<Definition>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Overrides {
+    entries: std::collections::BTreeMap<Key, Previous>,
+    order: Vec<Key>,
+}
+
+fn outside_module<T>(at: &Term) -> Expanded<T> {
+    file_error(
+        at,
+        worded(
+            "invalid_expr_in_scope",
+            "cannot invoke super outside module".to_owned(),
+        ),
+    )
+}
+
+pub(crate) fn target(at: &Term, arity: usize, e: &Env) -> Expanded<(&'static str, String)> {
+    let Some(module) = &e.module else {
+        return outside_module(at);
+    };
+    let Some(key) = &e.function else {
+        return file_error(
+            at,
+            worded(
+                "invalid_expr_in_scope",
+                "cannot invoke super outside function".to_owned(),
+            ),
+        );
+    };
+    // A script's synthesized function has no source-level module scope.
+    if key.0 == "__exnative_script__"
+        && key.1 == 0
+        && *module == crate::scripts::wrapper_name(&e.file)
+    {
+        return outside_module(at);
+    }
+    if arity != key.1 {
+        return file_error(
+            at,
+            worded(
+                "wrong_number_of_args_for_super",
+                "super must be called with the same number of arguments as the current definition"
+                    .to_owned(),
+            ),
+        );
+    }
+    let mut overrides = e.overrides.borrow_mut();
+    let Some(previous) = overrides.entries.get_mut(key) else {
+        let names = overrides
+            .order
+            .iter()
+            .map(|(name, arity)| format!("{name}/{arity}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let module = quoted::inspect_atom(module).unwrap_or_else(|| module.clone());
+        return file_error(
+            at,
+            worded(
+                "no_super",
+                format!(
+                    "no super defined for {}/{arity} in module {module}. Overridable functions available are: {names}",
+                    key.0
+                ),
+            ),
+        );
+    };
+    let kind = match previous.kind.as_str() {
+        "def" | "defp" => "defp",
+        "defmacro" | "defmacrop" => "defmacrop",
+        _ => return unsupported("super for an unknown definition kind"),
+    };
+    let name = format!("{} (overridable {})", key.0, previous.version);
+    if let Some(mut def) = previous.original.take() {
+        def.kind = kind.to_owned();
+        def.meta = meta::prepend(&def.meta, "from_super", Term::atom("true"));
+        let mut stored = e.defined.borrow_mut();
+        if stored.contains_key(&(name.clone(), arity)) {
+            return unsupported("a definition colliding with a private super implementation");
+        }
+        stored.insert((name.clone(), arity), def);
+    }
+    Ok((kind, name))
+}
+
+pub(crate) fn call(
+    at: &Term,
+    args: &[Term],
+    s: crate::state::ExState,
+    e: Env,
+) -> Expanded<crate::expand::Out> {
+    crate::scope::assert_no_match_or_guard_scope(at, "super", &s, &e)?;
+    let (kind, name) = target(at, args.len(), &e)?;
+    let (args, s, e) = crate::expand::expand_args(args, s, e)?;
+    let target = Term::tuple(vec![Term::atom(kind), Term::atom(&name)]);
+    let at = meta::prepend(at, "super", target);
+    Ok((Term::call(Term::atom("super"), at, Term::list(args)), s, e))
+}
 
 impl Overrides {
     pub(super) fn mark(
@@ -50,20 +155,31 @@ impl Overrides {
                     ),
                 );
             };
-            if let Some(previous) = self.0.get(&key) {
-                check_kind(module, &key, previous, &current)?;
-            }
-            self.0.insert(key, current);
+            let version = if let Some(previous) = self.entries.get(&key) {
+                check_kind(module, &key, &previous.kind, &current)?;
+                previous.version + 1
+            } else {
+                self.order.push(key.clone());
+                1
+            };
+            self.entries.insert(
+                key,
+                Previous {
+                    version,
+                    kind: current.kind.clone(),
+                    original: Some(current),
+                },
+            );
         }
         Ok(())
     }
 
     pub(super) fn restore(self, module: &str, definitions: &mut Definitions) -> Expanded<()> {
         let mut stored = definitions.stored.borrow_mut();
-        for (key, mut previous) in self.0 {
+        for (key, previous) in self.entries {
             if let Some(current) = stored.get(&key) {
-                check_kind(module, &key, &previous, current)?;
-            } else {
+                check_kind(module, &key, &previous.kind, current)?;
+            } else if let Some(mut previous) = previous.original {
                 previous.meta = meta::prepend(&previous.meta, "from_super", Term::atom("false"));
                 stored.insert(key, previous);
             }
@@ -75,14 +191,14 @@ impl Overrides {
 fn check_kind(
     module: &str,
     (name, arity): &Key,
-    previous: &Definition,
+    previous: &str,
     current: &Definition,
 ) -> Expanded<()> {
-    let describe = |d: &Definition| match d.kind.as_str() {
+    let describe = |d: &str| match d {
         "def" | "defp" => "function (def, defp)",
         _ => "macro (defmacro, defmacrop)",
     };
-    let (before, after) = (describe(previous), describe(current));
+    let (before, after) = (describe(previous), describe(&current.kind));
     if before == after {
         return Ok(());
     }

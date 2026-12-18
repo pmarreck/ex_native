@@ -412,14 +412,21 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
+            ("super", args) => {
+                if self.probe.is_none()
+                    && let Some(target) = crate::reachable::super_target(name, meta)
+                {
+                    self.definition(&(target.to_owned(), args.len()))?;
+                }
+                self.all(args, mode)
+            }
             ("&", [slash]) => match local_capture(slash) {
                 Some((name, arity, meta)) => self.local(name, arity, meta),
                 // A remote capture names no local function.
                 None => Ok(()),
             },
             (
-                "__block__" | "{}" | "%{}" | "%" | "|" | "." | "^" | "super" | "->" | "when" | "<-"
-                | "::",
+                "__block__" | "{}" | "%{}" | "%" | "|" | "." | "^" | "->" | "when" | "<-" | "::",
                 _,
             ) => self.all(args, mode),
             _ => {

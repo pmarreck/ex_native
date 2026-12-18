@@ -115,6 +115,7 @@ pub(super) fn compile(
     e.struct_fields = Rc::new(RefCell::new(None));
     let mut definitions = Definitions::default();
     e.defined = Rc::clone(&definitions.stored);
+    e.overrides = Default::default();
     e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
     let mut s = ExState::new();
     let mut steps = Vec::new();
@@ -320,7 +321,6 @@ pub(super) fn compile(
     }
 
     let mut exception = None;
-    let mut defaults = super::overridable::Overrides::default();
     for mut step in steps {
         // Keep each declaration's lexical snapshot, but make every child
         // compiled up to this point available to the code that runs now.
@@ -360,7 +360,11 @@ pub(super) fn compile(
                     }
                 }
             }
-            Step::Override(at, keys) => defaults.mark(module, &at, keys, &mut definitions)?,
+            Step::Override(at, keys) => {
+                e.overrides
+                    .borrow_mut()
+                    .mark(module, &at, keys, &mut definitions)?
+            }
             Step::Eval(value) => {
                 if let Err(stop) = attributes::run(module, &e, &value) {
                     return unsupported(format!("a module expression stopped: {stop:?}"));
@@ -417,7 +421,7 @@ pub(super) fn compile(
     if let Some(exception) = &exception {
         exception.define(module, &mut definitions)?;
     }
-    defaults.restore(module, &mut definitions)?;
+    e.overrides.take().restore(module, &mut definitions)?;
     let stored = definitions.stored.take();
     let exports = stored
         .iter()

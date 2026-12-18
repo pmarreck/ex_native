@@ -221,6 +221,41 @@ impl Program {
         result
     }
 
+    /// An explicit super call is a local call to the private definition
+    /// selected during expansion. A macro uses the existing caller, even
+    /// if the super call is nested in a larger expression.
+    pub(crate) fn call_previous(
+        &self,
+        module: &str,
+        kind: &str,
+        name: &str,
+        args: Vec<Value>,
+    ) -> Evaluated<Value> {
+        if !self
+            .modules
+            .get(module)
+            .and_then(|m| m.get(&(name.to_owned(), args.len())))
+            .is_some_and(|d| !d.public && d.kind() == kind)
+        {
+            return unsupported("a super call without its private implementation");
+        }
+        if kind == "defp" {
+            self.call(module, name, args, true)
+        } else {
+            self.forward_macro(module, name, args)
+        }
+    }
+
+    fn forward_macro(&self, module: &str, name: &str, args: Vec<Value>) -> Evaluated<Value> {
+        let (caller, host) = {
+            let current = self.caller.borrow();
+            let Some(caller) = current.as_ref() else {
+                return unsupported("a macro super call outside a macro call");
+            };
+            (caller.env.clone(), caller.host.clone())
+        };
+        self.run_macro(module, name, args, caller, host)
+    }
     /// `__CALLER__`, in the body of a macro that runs.
     pub(crate) fn caller(&self) -> Evaluated<Value> {
         match &*self.caller.borrow() {
@@ -271,14 +306,7 @@ impl Program {
                 if definition.callable {
                     return self.call(module, name, supplied, true);
                 }
-                let (caller, host) = {
-                    let current = self.caller.borrow();
-                    let Some(caller) = current.as_ref() else {
-                        return unsupported("a macro default outside a macro call");
-                    };
-                    (caller.env.clone(), caller.host.clone())
-                };
-                return self.run_macro(module, name, supplied, caller, host);
+                return self.forward_macro(module, name, supplied);
             }
             return frame.expr(&clause.body);
         }
