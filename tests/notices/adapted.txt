@@ -129,8 +129,8 @@ crates/exnative-expander/src/quote/quoting.rs elixir:lib/elixir/src/elixir_quote
 crates/exnative-expander/src/quoted.rs elixir:lib/elixir/lib/code/formatter.ex
 crates/exnative-expander/src/quoted.rs elixir:lib/elixir/lib/inspect.ex
 crates/exnative-expander/src/quoted.rs elixir:lib/elixir/src/elixir_utils.erl
-crates/exnative-expander/src/quoted/atoms.rs elixir:lib/elixir/lib/code/identifier.ex
-crates/exnative-expander/src/quoted/atoms.rs elixir:lib/elixir/lib/macro.ex
+crates/exnative-syntax/src/quoted_atoms.rs elixir:lib/elixir/lib/code/identifier.ex
+crates/exnative-syntax/src/quoted_atoms.rs elixir:lib/elixir/lib/macro.ex
 crates/exnative-expander/src/reachable.rs elixir:lib/elixir/lib/module/types.ex
 crates/exnative-expander/src/reachable.rs elixir:lib/elixir/lib/module/types/expr.ex
 crates/exnative-expander/src/rewrite.rs elixir:lib/elixir/src/elixir_rewrite.erl

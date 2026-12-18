@@ -236,7 +236,11 @@ impl Analyzer<'_> {
             return storage;
         };
         let Some(mut fields) = self.complete_map_fields(map) else {
-            return storage;
+            return if atom != "__struct__" && self.shapes.excludes_struct_key(map) {
+                self.shapes.plain_map(storage)
+            } else {
+                storage
+            };
         };
         let Some(Shape::Map(entries, _)) = self.shapes.get(storage) else {
             return storage;
@@ -256,7 +260,13 @@ impl Analyzer<'_> {
         let mut fields = BTreeMap::new();
         for map in [left, right] {
             let Some(known) = self.complete_map_fields(map) else {
-                return storage;
+                return if self.shapes.excludes_struct_key(left)
+                    && self.shapes.excludes_struct_key(right)
+                {
+                    self.shapes.plain_map(storage)
+                } else {
+                    storage
+                };
             };
             fields.extend(known);
         }

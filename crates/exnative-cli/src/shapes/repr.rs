@@ -31,6 +31,7 @@ struct StorageKey {
     configured_fields: Option<super::ConfiguredFields>,
     iso_inspection: bool,
     distinct_float_keys: bool,
+    no_struct_key: bool,
 }
 
 impl Storage {
@@ -69,6 +70,7 @@ impl Storage {
             recursive_map,
             iso_inspection,
             distinct_float_keys,
+            no_struct_key,
         } = layout;
         if recursive_map.is_some() || matches!(shape, Shape::Union(items) if items.is_empty()) {
             self.reserve(id);
@@ -99,6 +101,7 @@ impl Storage {
             configured_fields: configured_fields.clone(),
             iso_inspection: *iso_inspection,
             distinct_float_keys: *distinct_float_keys,
+            no_struct_key: *no_struct_key,
         };
         let storage = *self.ids.entry(key).or_insert_with(|| {
             let next = self.witnesses.len();

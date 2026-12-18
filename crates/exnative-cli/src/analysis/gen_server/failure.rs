@@ -61,3 +61,46 @@ impl Analyzer<'_> {
         }
     }
 }
+
+impl super::ServerAnalysis {
+    // A caught call exit may itself become an exception term and then
+    // appear in another attempt to infer that same call. Use the existing
+    // nominal exit for just these cycles. Other calls keep their own reasons.
+    pub(in crate::analysis) fn find_call_cycles(
+        &mut self,
+        shapes: &mut crate::shapes::Shapes,
+        exceptions: &CanonicalTypes,
+    ) {
+        let layouts: Vec<_> = exceptions.iter().map(|ty| shapes.parameter(ty)).collect();
+        for (site, frames) in &self.call_frames {
+            if frames.iter().any(|frame| {
+                let frame = shapes.parameter(frame);
+                layouts
+                    .iter()
+                    .any(|&ty| shapes.contains_call_frame(ty, frame))
+            }) {
+                self.recursive_calls.insert(site.clone());
+            }
+        }
+    }
+}
+
+impl Analyzer<'_> {
+    pub(super) fn server_call_reason(
+        &mut self,
+        kind: super::RequestKind,
+        destination: &super::TypedExpr,
+        reasons: CanonicalTypes,
+    ) -> super::Type {
+        if kind == super::RequestKind::Call
+            && self.servers.recursive_calls.contains(&destination.id)
+        {
+            // Join new callback reasons into the monitor body on the next
+            // pass. The frame itself always refers to the same recursive
+            // name, including while that body is still growing.
+            self.servers.recursive_reasons.extend(reasons);
+            return self.actor_exit;
+        }
+        self.shapes.union(reasons)
+    }
+}

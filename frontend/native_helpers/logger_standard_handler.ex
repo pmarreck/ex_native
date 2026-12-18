@@ -118,7 +118,11 @@ defmodule ExNative.Std.Erlang.LoggerStdH do
   defp validate(%{type: type} = options) do
     case invalid_option(type, Map.to_list(options)) do
       :none -> {:ok, complete_options(options)}
-      {key, value} -> {:error, {:invalid_config, :logger_std_h, %{key => value}}}
+      {key, _value} ->
+        # Select the rejected entry from the input so its key and value
+        # retain the same constraints as the original options.
+        rejected = :maps.intersect(%{key => true}, options)
+        {:error, {:invalid_config, :logger_std_h, rejected}}
     end
   end
 

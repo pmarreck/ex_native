@@ -9,10 +9,8 @@
 //! Atoms as quoted code shows them: operators, identifiers, and an atom
 //! written as `:name`, `:"name"` or an alias.
 
-use super::{alias_part, string};
-
 /// `Code.Identifier.unary_op/1`.
-pub(super) fn unary(op: &str) -> Option<u32> {
+pub fn unary(op: &str) -> Option<u32> {
     match op {
         "&" | "..." => Some(90),
         "!" | "^" | "not" | "+" | "-" | "~~~" => Some(300),
@@ -22,7 +20,7 @@ pub(super) fn unary(op: &str) -> Option<u32> {
 }
 
 /// `Code.Identifier.binary_op/1`, less `.` and `//`'s own forms.
-pub(super) fn binary(op: &str) -> bool {
+pub fn binary(op: &str) -> bool {
     matches!(
         op,
         "<-" | "\\\\"
@@ -72,7 +70,7 @@ pub(super) fn binary(op: &str) -> bool {
 
 /// An identifier a variable or a local call may be named: ASCII, a
 /// lowercase letter or an underscore first, `?` or `!` last.
-pub(super) fn identifier(name: &str) -> bool {
+pub fn identifier(name: &str) -> bool {
     let body = name.strip_suffix(['?', '!']).unwrap_or(name);
     let mut chars = body.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c == '_')
@@ -165,4 +163,28 @@ pub fn remote_name(name: &str) -> Option<String> {
         Class::Quoted if matches!(name, "::" | "^^^" | "~~~" | "<|>") => Some(name.to_owned()),
         Class::Quoted => string(name.as_bytes()),
     }
+}
+pub fn alias_part(name: &str) -> Option<String> {
+    let mut chars = name.chars();
+    (chars.next()?.is_ascii_uppercase() && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .then(|| name.to_owned())
+}
+
+/// A string literal of printable ASCII, which needs no escape but for a
+/// quote or a backslash; anything else is not printed.
+pub fn string(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if text.contains("#{") || !text.chars().all(|c| (' '..='~').contains(&c)) {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        if c == '"' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    Some(out)
 }

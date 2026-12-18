@@ -92,9 +92,12 @@ impl Analyzer<'_> {
             arity,
         );
         let ty = self.shapes.function(id, true);
+        let inspected = exnative_syntax::quoted_atoms::inspect_atom(module)
+            .zip(exnative_syntax::quoted_atoms::remote_name(name))
+            .map(|(printed, function)| format!("&{printed}.{function}/{arity}"));
         if !self
             .shapes
-            .register_function_metadata(ty, None, Some(module))
+            .register_function_metadata(ty, inspected.as_deref(), Some(module))
         {
             return Err(self.reject("EXN-CALL", "ambiguous external function identity", span));
         }
@@ -198,6 +201,13 @@ impl Analyzer<'_> {
 
         let mut cases = Vec::with_capacity(modules.len() + 1);
         for name in modules {
+            // A matching export is callable here only if the receiver can
+            // evaluate to its exact atom. This says nothing about whether
+            // the source spelled the receiver as an alias or a literal.
+            let atom = self.shapes.atom(&name);
+            if !self.shapes.overlaps(arguments[0].ty, atom) {
+                continue;
+            }
             let receiver = make(
                 "module",
                 arguments[0].ty,
@@ -206,7 +216,7 @@ impl Analyzer<'_> {
                     steps: Vec::new(),
                 },
             );
-            let expected = make(&name, self.shapes.atom(&name), ExprKind::Atom(name.clone()));
+            let expected = make(&name, atom, ExprKind::Atom(name.clone()));
             let equal = ExprKind::Compare(
                 Comparison::ExactEqual,
                 Box::new(receiver),

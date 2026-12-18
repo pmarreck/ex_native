@@ -14,6 +14,7 @@ pub mod etf;
 mod lalr;
 mod lexer;
 pub mod parse;
+pub mod quoted_atoms;
 pub mod term;
 pub mod warnings;
 

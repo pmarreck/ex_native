@@ -1133,12 +1133,12 @@
         touch "$out"
       '';
       independentErlangFunctions = independentTest "erlang-functions" ./tests/m0/independent-erlang-functions.sh
-        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl}" "";
+        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex}" "";
       erlangFunctionsOracle = pkgs.runCommand "exnative-erlang-functions-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
       } ''
-        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl}
+        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex}
       '';
       erlangSourceComparison = pkgs.runCommand "exnative-erlang-source-comparison" {} ''
         diff -ru ${erlangFunctionsOracle} ${independentErlangFunctions}

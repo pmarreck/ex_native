@@ -5968,6 +5968,8 @@ fn lower_functions<'a>(
     let mut server_requests = BTreeSet::<gen_server::Request>::new();
     let mut server_states = BTreeMap::new();
     let mut server_replies = CanonicalTypes::default();
+    let mut server_failures = CanonicalTypes::default();
+    let mut recursive_calls = BTreeSet::new();
     let mut server_continuations = BTreeMap::new();
     // Some functions grow a fresh structural layout on every recursive call.
     // Bound refinement before those layouts reach native code generation.
@@ -6007,6 +6009,8 @@ fn lower_functions<'a>(
                 previous: server_requests.clone(),
                 previous_states: server_states.clone(),
                 prior_replies: server_replies.clone(),
+                prior_failures: server_failures.clone(),
+                recursive_calls: recursive_calls.clone(),
                 prior_continuations: server_continuations.clone(),
                 ..Default::default()
             },
@@ -6083,6 +6087,7 @@ fn lower_functions<'a>(
         if target == Target::Actor || analyzer.stacktrace_requested {
             let mut messages = Messages::default();
             let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
+            reasons.extend(analyzer.servers.recursive_reasons.iter());
             for function in analyzer.lowered.values() {
                 function.body.walk(&mut |expr| match &expr.kind {
                     ExprKind::ActorSend { value, .. } => {
@@ -6150,11 +6155,12 @@ fn lower_functions<'a>(
                 });
             }
             let mut refined_stack = None;
+            let mut exceptions = CanonicalTypes::default();
             if let Some(failures) = analyzer.actor_failures() {
                 if analyzer.stacktrace_requested {
                     refined_stack = Some(failures.stack_body);
                 }
-                reasons.extend(
+                exceptions.extend(
                     failures
                         .raised
                         .values()
@@ -6165,17 +6171,40 @@ fn lower_functions<'a>(
                         .map(|layout| layout.reason),
                 );
                 if let Some(arithmetic) = &failures.arithmetic {
-                    reasons.insert(arithmetic.reason);
+                    exceptions.insert(arithmetic.reason);
                 }
-                reasons.extend(failures.raised_arithmetic);
-                reasons.extend(failures.cond_clause);
-                reasons.extend(failures.timeout_value);
-                reasons.extend(failures.badarg);
-                reasons.extend(failures.erlang_atom);
+                exceptions.extend(failures.raised_arithmetic);
+                exceptions.extend(failures.cond_clause);
+                exceptions.extend(failures.timeout_value);
+                exceptions.extend(failures.badarg);
+                exceptions.extend(failures.erlang_atom);
                 if let Some(layout) = &failures.function_clause {
-                    reasons.insert(layout.reason);
+                    exceptions.insert(layout.reason);
                 }
                 analyzer.actor_failures = Some(failures);
+            }
+            reasons.extend(exceptions.iter());
+            // A synchronous call observes the same terminal event as a
+            // monitor. Refine the exception layouts independently of the
+            // complete exit union, which can already contain a layout
+            // for an unrelated explicit exit with the same shape.
+            if !analyzer.servers.observed.is_empty() {
+                if analyzer
+                    .shapes
+                    .recursive_actor_exit_body(actor_exit)
+                    .is_some()
+                {
+                    analyzer
+                        .servers
+                        .find_call_cycles(&mut analyzer.shapes, &exceptions);
+                }
+                if exceptions != server_failures
+                    || analyzer.servers.recursive_calls != recursive_calls
+                {
+                    recursive_calls = analyzer.servers.recursive_calls.clone();
+                    server_failures = exceptions;
+                    unstable = Some("GenServer exception layouts did not stabilize");
+                }
             }
             let refined =
                 (!messages.is_empty()).then(|| analyzer.shapes.union_with_tags(messages.tagged()));

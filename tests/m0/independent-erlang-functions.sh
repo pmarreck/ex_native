@@ -7,6 +7,7 @@ mkdir -p "$out" project/{lib,src,extra}
 cp "$1" project/src/translation_basics.erl
 cp "$3" project/src/translation_effects.erl
 cp "$4" project/src/otp_counter.erl
+cp "$5" project/lib/server_crashes.ex
 cat >project/mix.exs <<'EX'
 defmodule Folding.MixProject do
   use Mix.Project
@@ -198,6 +199,28 @@ fi
 for workers in 1 2 4; do
   diff -u <(printf '9\n14\n:ok\n') "$out/server-$workers"
 done
+
+# The call failure and a separately installed monitor must both carry
+# the server exception and its stack. The runtimes print different crash
+# reports. Compare the observed terms and check the native report separately.
+if [[ $2 == oracle ]]; then
+  (cd project && mix run --no-start --no-compile -e 'Logger.configure(level: :none); ServerCrashes.run()') >failure.expected
+  for workers in 1 2 4; do
+    cp failure.expected "$out/failure-$workers"
+  done
+else
+  exn emit-rust project --entry ServerCrashes.run/0 --actor --out-dir failure
+  jq -e '.original == {} and .original_macro_expansions == {} and
+    .unmeasured_macro_functions == []' failure/reachability.json >/dev/null
+  cargo build --manifest-path failure/Cargo.toml --offline --frozen
+  for workers in 1 2 4; do
+    env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" failure/target/debug/exnative-application \
+      >"$out/failure-$workers" 2>"report-$workers"
+    grep -Fx 'GenServer :test_server terminating' "report-$workers"
+    grep -F '%RuntimeError{message: "attempted to call GenServer :test_server but no handle_call/3 clause was provided"}' "report-$workers"
+    grep -Fx 'State: :ready' "report-$workers"
+  done
+fi
 
 # A stack has to belong to the current handler. A previously caught
 # stack has the right Rust layout but describes a different failure.

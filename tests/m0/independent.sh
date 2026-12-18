@@ -11,6 +11,19 @@ for choice in left right missing; do
   env -i PATH=/unavailable EXN_CALLBACK="$choice" callback/target/debug/exnative-application >actual
   printf '%s\n' "$choice" | diff -u - actual
 done
+# The maps have different field sets but neither can contain a struct tag.
+exn emit-rust "$fixtures/independent-capture.ex" --native --entry NestedOptions.run/0 --out-dir nested
+cargo build --manifest-path nested/Cargo.toml --offline --frozen
+for choice in atom number; do
+  env -i PATH=/unavailable EXN_CHOICE="$choice" nested/target/debug/exnative-application >actual
+  fields='enabled: true, mode: :normal, type: :first'
+  if [[ $choice == number ]]; then fields='enabled: true, level: 3, mode: :normal, name: :second'; fi
+  printf '{%%{%s}, &:logger_std_h.adding_handler/1}\n&:thing."two words"/0\n' "$fields" | diff -u - actual
+done
+for entry in computed_put computed_merge struct_tag; do
+  if exn check "$fixtures/independent-capture.ex" --native --entry "NestedOptions.$entry/0" --diagnostics json >stdout 2>stderr; then exit 1; fi
+  tail -n1 stderr | jq -e '.code == "EXN-TYPE" and (.message | contains("inspect"))'
+done
 # The query proves only the checked name and arity on this binding.
 for change in "module, :other, 0" "module, :run, 1" "other, :run, 0"; do
   # parser corpus: captured capture-mismatch

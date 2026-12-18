@@ -21,10 +21,8 @@ use exnative_syntax::term::{Integer, Term};
 
 use crate::meta::{atom, is_true, list, triple};
 
-mod atoms;
-
-use atoms::{binary, identifier, unary};
-pub use atoms::{inspect_atom, inspect_key, remote_name};
+use exnative_syntax::quoted_atoms::{alias_part, binary, identifier, string, unary};
+pub use exnative_syntax::quoted_atoms::{inspect_atom, inspect_key, remote_name};
 
 /// `Macro.to_string/1` of `ast`, for the forms this prints. Elixir lays
 /// it out 98 columns wide; a line longer than this prints, which Elixir
@@ -342,31 +340,6 @@ fn alias(parts: &[Term]) -> Option<String> {
         printed.push_str(&alias_part(atom(part)?)?);
     }
     Some(printed)
-}
-
-fn alias_part(name: &str) -> Option<String> {
-    let mut chars = name.chars();
-    (chars.next()?.is_ascii_uppercase() && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'))
-        .then(|| name.to_owned())
-}
-
-/// A string literal of printable ASCII, which needs no escape but for a
-/// quote or a backslash; anything else is not printed.
-fn string(bytes: &[u8]) -> Option<String> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    if text.contains("#{") || !text.chars().all(|c| (' '..='~').contains(&c)) {
-        return None;
-    }
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        if c == '"' || c == '\\' {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
-    Some(out)
 }
 
 /// `elixir_utils:var_info/2`: a variable's name, quoted, with its context

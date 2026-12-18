@@ -13,6 +13,21 @@ impl Analyzer<'_> {
         let mut pending = Vec::new();
         for function in self.lowered.values() {
             function.body.walk(&mut |expr| match &expr.kind {
+                ExprKind::GenServerStart(plan) => {
+                    // A failed callback terminates the server. Callers and
+                    // ordinary monitors both receive the exception and trace.
+                    pending.extend(plan.callbacks.iter().map(|callback| &callback.invocation));
+                    if let Some(actions) = &plan.actions {
+                        pending.extend(
+                            actions
+                                .received
+                                .iter()
+                                .chain(&actions.continued)
+                                .map(|event| &event.invocation),
+                        );
+                    }
+                    pending.extend(plan.terminate.iter());
+                }
                 ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
                     pending.push(body.as_ref())
                 }

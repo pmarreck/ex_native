@@ -212,3 +212,34 @@ Startup options beyond the empty list, distributed registration,
 general system messages, generated error reports and supervisor child
 options still need independent coverage. The existing crash report
 comparison covers the explicit named service in the lifecycle fixture.
+
+### Callback failures
+
+The Rust compiler follows the functions reached from server callbacks
+when inferring the exception and stack types available to monitors.
+A synchronous request can observe a failure from work ahead of it in
+the mailbox. The compiler carries the same exception types to the call
+site and repeats analysis when those types change.
+
+A caught call exit can occur inside another exception, for example
+when a handler calls Logger while its callback is running. The compiler
+tracks the call frames that reappear inside exception terms. These sites
+can reuse the recursive monitor reason while retaining any newly
+discovered callback layouts. Other calls keep their own failure frames.
+
+The [handler lifecycle](../../tests/project/logger-handler-lifecycle.sh)
+and [standard device](../../tests/project/logger-standard-device.sh)
+checks exercise this path with one, two and four actor workers. The
+[inspection fixture](../../tests/m0/independent-capture.ex) also checks
+captured function names and maps with different key sets. A known
+insertion or merge can preserve the absence of a struct tag without
+claiming that any particular field is present.
+
+The [crash tests](../../tests/project/gen-server/monitored.ex) start
+real actors and check the public error terms for a missing handler, a
+failed match, a helper raising ArgumentError and a cast raising
+RuntimeError. A failed match reaches the caller and its independent
+monitor as `{:badmatch, :bad}`. A raised exception retains its struct.
+The check compares the first callback or helper frame with pinned OTP.
+It checks the native report's name, exception text and state separately.
+The report format and complete stack still differ from those of the VM.

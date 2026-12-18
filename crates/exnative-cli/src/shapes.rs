@@ -146,6 +146,8 @@ struct ShapeLayout<T = Type> {
     // Retain the ISO inspection proof without changing the runtime struct fields.
     iso_inspection: bool,
     distinct_float_keys: bool,
+    // A map can keep this proof when its alternatives have different field sets.
+    no_struct_key: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -290,6 +292,7 @@ impl Shapes {
             })),
             iso_inspection: false,
             distinct_float_keys: false,
+            no_struct_key: false,
         })
     }
 
@@ -335,7 +338,20 @@ impl Shapes {
         })
     }
 
-    fn layout_reaches(&self, root: Type, mut predicate: impl FnMut(Type) -> bool) -> bool {
+    fn layout_reaches(&self, root: Type, predicate: impl FnMut(Type) -> bool) -> bool {
+        self.walk_layout(root, predicate, false)
+    }
+
+    pub(crate) fn contains_call_frame(&self, root: Type, frame: Type) -> bool {
+        self.walk_layout(root, |ty| ty.canonical_key() == frame.canonical_key(), true)
+    }
+
+    fn walk_layout(
+        &self,
+        root: Type,
+        mut predicate: impl FnMut(Type) -> bool,
+        stop_at_exit: bool,
+    ) -> bool {
         let mut pending = vec![root];
         let mut visited = BTreeSet::new();
         while let Some(ty) = pending.pop() {
@@ -344,6 +360,9 @@ impl Shapes {
             }
             if predicate(ty) {
                 return true;
+            }
+            if stop_at_exit && self.recursive_actor_exit_body(ty).is_some() {
+                continue;
             }
             match self.get(ty) {
                 Some(
@@ -730,6 +749,7 @@ impl Shapes {
                             .alternatives(value)
                             .iter()
                             .any(|member| member.is_atom())
+                        || self.excludes_struct_key(ty)
                         || fields.as_ref().is_some_and(|fields| {
                             fields.get("__struct__").is_none_or(|ty| {
                                 !self.alternatives(ty).iter().any(|member| member.is_atom())
@@ -1196,6 +1216,7 @@ impl Shapes {
                 recursive_map: None,
                 iso_inspection: false,
                 distinct_float_keys: false,
+                no_struct_key: false,
             }),
         }
     }
@@ -1284,6 +1305,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys,
+            no_struct_key: false,
         })
     }
 
@@ -1325,6 +1347,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
+            no_struct_key: false,
         })
     }
 
@@ -1339,6 +1362,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
+            no_struct_key: false,
         })
     }
 
@@ -1479,6 +1503,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection,
             distinct_float_keys: false,
+            no_struct_key: false,
         })
     }
 
@@ -1566,6 +1591,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
+            no_struct_key: false,
         })
     }
 
@@ -1577,5 +1603,32 @@ impl Shapes {
             id
         });
         Type::Shape(ShapeId(id))
+    }
+}
+
+impl Shapes {
+    // A summary of possible keys suffices for a negative test. It cannot
+    // establish that any one field is present or has a particular type.
+    pub(crate) fn excludes_struct_key(&self, ty: Type) -> bool {
+        self.alternatives(&ty)
+            .iter()
+            .all(|&member| match self.get(member) {
+                Some(Shape::Map(None, _)) => true,
+                Some(Shape::Map(_, Some(fields))) => !fields.contains_key("__struct__"),
+                Some(Shape::Map(_, None)) => {
+                    matches!(member, Type::Shape(index) if self.shapes[index.0].no_struct_key)
+                }
+                _ => false,
+            })
+    }
+
+    pub(crate) fn plain_map(&mut self, ty: Type) -> Type {
+        let Type::Shape(index) = ty else {
+            unreachable!()
+        };
+        let mut layout = self.shapes[index.0].clone();
+        assert!(matches!(layout.shape, Shape::Map(_, None)));
+        layout.no_struct_key = true;
+        self.intern_layout(layout)
     }
 }

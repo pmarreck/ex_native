@@ -37,6 +37,10 @@ pub struct Request {
 
 #[derive(Default)]
 pub struct ServerAnalysis {
+    pub prior_failures: CanonicalTypes,
+    pub recursive_calls: BTreeSet<String>,
+    pub recursive_reasons: CanonicalTypes,
+    pub(in crate::analysis) call_frames: BTreeMap<String, CanonicalTypes>,
     pub previous: BTreeSet<Request>,
     pub observed: BTreeSet<Request>,
     pub initializers: BTreeMap<FunctionId, Type>,
@@ -294,6 +298,9 @@ impl Analyzer<'_> {
         let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
         let mut replies = Vec::new();
         if kind == RequestKind::Call {
+            // A cast, continuation or another request can crash the
+            // destination before it processes this call.
+            reasons.extend(self.servers.prior_failures.iter());
             for (init, state) in self.servers.initializers.clone() {
                 if let Some(callback) = self.server_callback(&init, state, request, span)? {
                     self.server_reply_layouts(&callback, &mut replies);
@@ -340,7 +347,7 @@ impl Analyzer<'_> {
                 &timeout.span,
             ));
         }
-        let reason = self.shapes.union(reasons);
+        let reason = self.server_call_reason(kind, &destination, reasons);
         let (ty, context) = match (api, kind) {
             (super::Api::Erlang, RequestKind::Stop) => {
                 let self_call =
@@ -384,6 +391,13 @@ impl Analyzer<'_> {
                 )
             }
         };
+        if kind == RequestKind::Call {
+            self.servers
+                .call_frames
+                .entry(destination.id.clone())
+                .or_default()
+                .insert(ty);
+        }
         let failure = TypedExpr {
             id: format!("{}.failure", destination.id),
             span: span.clone(),

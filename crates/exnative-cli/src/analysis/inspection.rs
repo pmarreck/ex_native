@@ -336,7 +336,8 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let mut settings = self.inspect_options(options)?;
         let width = (settings.width != usize::MAX).then_some(settings.width);
-        settings.sorted_maps |= self.ordered_map_literal(&value);
+        // IO.inspect orders nested maps even when the item is a bound variable.
+        settings.sorted_maps = true;
         let label = settings.label.clone();
         let evaluate_device = device
             .as_ref()
