@@ -23,9 +23,9 @@ for change in "module, :other, 0" "module, :run, 1" "other, :run, 0"; do
   fi
   grep -F "native make_fun/3 requires a statically resolved module" stderr
 done
-for source in hello independent independent-values independent-clauses independent-closures calls defaults puts sigil; do
+for source in hello independent independent-use independent-use-group independent-values independent-clauses independent-closures calls defaults puts sigil; do
   case "$source" in
-    hello|independent|independent-values|independent-clauses|independent-closures) directory=$fixtures ;;
+    hello|independent|independent-use|independent-use-group|independent-values|independent-clauses|independent-closures) directory=$fixtures ;;
     *) directory=$sdk ;;
   esac
   cp "$directory/$source.ex" .
@@ -39,6 +39,26 @@ printf 'hello world\n' > expected
 diff -u expected hello.out
 printf 'from a macro\nIndependent.Target\nUnregistered.Name\n' > expected
 diff -u expected independent.out
+# Expansion supplies the alias installed by __using__/1. A later binding
+# shadows it without changing earlier definitions or the quoted function.
+printf 'shadow\nlayout\nlayout\nlayout\ntrue\n' >expected
+diff -u expected independent-use.out
+exn emit-rust independent-use.ex --actor --out-dir using-actor
+cargo build --manifest-path using-actor/Cargo.toml --offline --frozen
+using-actor/target/debug/exnative-application | diff -u expected -
+exn explain-reachability independent-use.ex --native >using.json
+jq -e '.source_aliases |
+  any(.atom == "Elixir.Injected.Shadow.Layouts" and .confirmed_call) and
+  any(.atom == "Elixir.Injected.Helpers" and .role == "use" and (.assumed | not)) and
+  (map(select(.atom == "Elixir.Injected.Layouts" and .role != "definition") |
+     [.role, .assumed, .confirmed_call, .receiver_argument]) ==
+    [["call",false,true,false], ["value",false,false,true], ["value",false,false,false]]) and
+  all(.atom != "Elixir.Layouts")' using.json
+printf '{"ok", "ok"}\n' | diff -u - independent-use-group.out
+exn explain-reachability independent-use-group.ex --native >group.json
+jq -e '.source_aliases |
+  any(.atom == "Elixir.Used" and .role == "use") and
+  all(.atom != "Elixir.Left" and .atom != "Elixir.Right")' group.json
 printf '3\n13\ntrue\ntrue\ntrue\nfalse\n' >expected
 diff -u expected independent-values.out
 printf 'true\nfalse\npositive\nnegative\nzero\n6\n' >expected

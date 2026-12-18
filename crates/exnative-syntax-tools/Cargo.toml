@@ -14,10 +14,6 @@ name = "parser-compare"
 path = "src/bin/parser-compare/main.rs"
 
 [[bin]]
-name = "alias-compare"
-path = "src/bin/alias-compare.rs"
-
-[[bin]]
 name = "alias-facts"
 path = "src/bin/alias-facts.rs"
 

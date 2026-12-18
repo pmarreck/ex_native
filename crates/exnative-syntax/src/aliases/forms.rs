@@ -257,6 +257,18 @@ pub(super) fn imported(target: &Term, scope: &mut Scope, out: &mut Vec<Reference
     }
 }
 
+/// In `use Base.{A, B}` only Base is expanded as a source alias. Each
+/// member is a suffix of the resulting module, never a separate value.
+pub(super) fn use_target(target: &Term) -> &Term {
+    if let Term::Tuple(parts) = target
+        && let Some(("{}", _, _)) = target_call(target)
+        && let Some((".", _, [base, _])) = call(&parts[0])
+    {
+        return base;
+    }
+    target
+}
+
 fn target_call(target: &Term) -> Option<(&str, &Term, &[Term])> {
     let Term::Tuple(parts) = target else {
         return None;

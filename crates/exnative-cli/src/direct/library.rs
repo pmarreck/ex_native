@@ -154,6 +154,7 @@ pub(super) fn link(
 fn definition(file: String, module: ExpandedModule) -> Result<Compilation, String> {
     let expanded = Expansion::Modules {
         modules: vec![module],
+        aliases: Default::default(),
         warnings: Default::default(),
     };
     let mut flow = receivers::Flow::default();

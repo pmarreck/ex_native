@@ -167,6 +167,14 @@ m0/independent-resources.ex Elixir.NativeCoreResources
 m0/independent-script-entry.exs Elixir.StandaloneEntry
 m0/independent-script.exs Elixir.ExNative.Script.S39E919F2146153FFF23DBC0D26FEE158317E05D66FC8FCBF736F4BB808F9CF17
 m0/independent-script.exs Elixir.StandaloneScript
+m0/independent-use-group.ex Elixir.Used.Left
+m0/independent-use-group.ex Elixir.Used.Main
+m0/independent-use-group.ex Elixir.Used.Right
+m0/independent-use.ex Elixir.Injected.Empty
+m0/independent-use.ex Elixir.Injected.Entry
+m0/independent-use.ex Elixir.Injected.Helpers
+m0/independent-use.ex Elixir.Injected.Layouts
+m0/independent-use.ex Elixir.Injected.Shadow.Layouts
 m0/independent-values.ex Elixir.Independent.Values
 m0/independent.ex Elixir.Independent.Generator
 m0/independent.ex Elixir.Independent.Main

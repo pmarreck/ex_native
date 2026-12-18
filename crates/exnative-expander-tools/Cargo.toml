@@ -19,5 +19,9 @@ path = "src/bin/expander-compare/main.rs"
 name = "evaluator-compare"
 path = "src/bin/evaluator-compare/main.rs"
 
+[[bin]]
+name = "alias-compare"
+path = "src/bin/alias-compare.rs"
+
 # A workspace of its own, like the parser's (see the root Cargo.toml).
 [workspace]

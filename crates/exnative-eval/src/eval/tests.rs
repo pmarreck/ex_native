@@ -100,3 +100,20 @@ fn codepoints_preserve_invalid_bytes_and_split_combining_marks() {
     ]);
     assert!(exactly_equal(&result, &expected));
 }
+
+#[test]
+fn apply_checks_the_argument_list_and_uses_normal_dispatch() {
+    let value = eval(":erlang.apply(:erlang, :abs, [:erlang.-(7)])").unwrap();
+    assert!(exactly_equal(&value, &Value::Int(7)));
+    for expr in [
+        ":erlang.apply(1, :abs, [:erlang.-(7)])",
+        ":erlang.apply(:erlang, 1, [:erlang.-(7)])",
+        ":erlang.apply(:erlang, :abs, [:erlang.-(7) | :tail])",
+        ":erlang.apply(:not_a_function, :not_a_list)",
+    ] {
+        assert!(
+            matches!(eval(expr), Err(Stop::Raised { reason, .. }) if exactly_equal(&reason, &Value::atom("badarg"))),
+            "{expr}"
+        );
+    }
+}

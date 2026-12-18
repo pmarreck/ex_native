@@ -16,13 +16,21 @@ as a module name. Our parser keeps that information, and later stages can use
 it.
 
 The Rust alias walker records module references in evaluated quote options
-and in escapes such as `Left.unquote(expr)(args)`. A nested quote owns its
-body, so an escape there does not become a reference in the outer scope.
-The separate `parserAliases` comparison now agrees with pinned Elixir on
-all 18,052 traced references in 836 test files. Eleven resolutions assume
-that `use` introduced no alias. This assumption still fails in the separate
-Phoenix corpus where a helper injects a `Layouts` alias through `__using__/1`.
-Resolving that reference requires the expansion environment at the call site.
+and dotted escapes. A nested quote owns its body. When `use` may have
+introduced a binding, the expander can resolve it in the caller's
+environment. Standalone files and Mix projects join those resolutions to
+the source roles by file, line and column. Generated aliases have their
+own hygiene metadata. If one source position expands to different modules,
+the report leaves the resolution unconfirmed.
+
+The separate `parserAliases` comparison checks the syntax walker directly
+and consults the Rust expander for assumptions after `use`. All 18,065
+traced references in 838 test files match pinned Elixir. Eleven still
+assume that `use` did not introduce an alias. In the separate Phoenix
+corpus the individual file comparison still misses the `Layouts` alias
+injected by another module. The independent Mix regression covers that
+pattern with the macro and caller in separate files. It does not establish
+that the compiler can expand the complete Phoenix dependency graph.
 
 ## Steps
 

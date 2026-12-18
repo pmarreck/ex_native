@@ -92,12 +92,6 @@ pub(super) fn compile(
             ),
         }
     }
-    let mut forms = match triple(body) {
-        Some((Term::Atom(name), _, args)) if name == "__block__" => {
-            list(args).unwrap_or_default().to_vec()
-        }
-        _ => vec![body.clone()],
-    };
     // The body expands before it runs: its directives change the
     // environment of what follows, each of its `def` and `defp` macros
     // advances the module's counter and captures the environment, each
@@ -115,24 +109,31 @@ pub(super) fn compile(
     e.defined = Rc::clone(&definitions.stored);
     e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
     let mut s = ExState::new();
-    let mut steps = Vec::with_capacity(forms.len());
+    let mut steps = Vec::new();
     let mut specs = specs::Specs::default();
-    for form in &mut forms {
-        // A required macro can return a definition. Dispatch that result
-        // as a module form before ordinary expression expansion reaches
-        // the generated def. Keep its counter and lexical metadata.
+    // A macro can emit several declarations. Expand them one at a time
+    // in the caller's evolving environment. In particular, use emits a
+    // require followed by a call whose result can itself be a block.
+    let mut pending = vec![(body.clone(), 0)];
+    while let Some((mut item, depth)) = pending.pop() {
+        if let Term::Tuple(parts) = &mut item
+            && let [Term::Atom(op), _, Term::List { items, tail: None }] = parts.as_mut_slice()
+            && op == "__block__"
+        {
+            pending.extend(items.drain(..).rev().map(|form| (form, depth)));
+            continue;
+        }
+        let form = &item;
         if let Some((head, _, _)) = triple(form)
-            && let Some((dot, _, _)) = triple(head)
-            && atom(dot) == Some(".")
+            && (matches!(atom(head), Some("use" | "|>"))
+                || triple(head).is_some_and(|(dot, _, _)| atom(dot) == Some(".")))
             && let Some(result) = macro_expand::once(form, &e)?
         {
-            *form = result;
-        }
-        if let Some((op, _, _)) = triple(form)
-            && atom(op) == Some("|>")
-            && let Some(call) = macro_expand::once(form, &e)?
-        {
-            *form = call;
+            if depth >= 256 {
+                return unsupported("more than 256 successive module macro expansions");
+            }
+            pending.push((result, depth + 1));
+            continue;
         }
         if let Some((template, def_env)) = fragments::each(form, &e)? {
             let (value, next_s, next_e) = expand(&template, s, e)?;
@@ -156,7 +157,7 @@ pub(super) fn compile(
                 let captured = kernel_macros::capture_definition(name, args, &e);
                 // The guard declaration also marks the macro's documentation.
                 e.counter.set(e.counter.get() + 1);
-                steps.push(Step::Guard(form, Box::new(captured)));
+                steps.push(Step::Guard(item, Box::new(captured)));
             }
             Some((Term::Atom(name), form_meta, args)) if name == "defmodule" => {
                 let Some([alias, options]) = list(args) else {
@@ -184,7 +185,7 @@ pub(super) fn compile(
                 steps.push(Step::Nested(
                     child_meta,
                     child.clone(),
-                    child_body,
+                    child_body.clone(),
                     Box::new(captured),
                 ));
                 // The declaration implicitly aliases its child in the
@@ -201,7 +202,7 @@ pub(super) fn compile(
                     (s, e) = (next_s, next_e);
                     steps.push(Step::Generated(value, def_env));
                 } else {
-                    steps.push(Step::Define(form, def_env));
+                    steps.push(Step::Define(item, def_env));
                 }
             }
             Some((Term::Atom(name), _, _)) if name == "for" => {
@@ -257,7 +258,7 @@ pub(super) fn compile(
                 let (value, next_s, next_e) = expand(value, s, e)?;
                 (s, e) = (next_s, next_e);
                 steps.push(Step::Set {
-                    name,
+                    name: name.to_owned(),
                     value,
                     line: meta::line(form_meta),
                 });
@@ -320,7 +321,7 @@ pub(super) fn compile(
         match step {
             Step::Nested(meta, name, body, captured) => {
                 let start = modules.len();
-                let nested = compile(&meta, &name, body, None, *captured, modules)?;
+                let nested = compile(&meta, &name, &body, None, *captured, modules)?;
                 modules.push(nested);
                 for done in &modules[start..] {
                     Rc::make_mut(&mut e.loaded).insert(done.name.clone(), done.exports.clone());
@@ -336,7 +337,7 @@ pub(super) fn compile(
                 }
             }
             Step::Set { name, value, line } => {
-                attributes::set(module, &e, name, &value, line)?;
+                attributes::set(module, &e, &name, &value, line)?;
             }
             Step::Struct {
                 fields,
@@ -349,11 +350,11 @@ pub(super) fn compile(
                 }
             }
             Step::Guard(form, env) => {
-                guards::store(form, &env, &mut definitions)?;
+                guards::store(&form, &env, &mut definitions)?;
                 env.attributes.borrow_mut().consume_doc();
             }
             Step::Define(form, def_env) => {
-                store(form, &def_env, &mut definitions)?;
+                store(&form, &def_env, &mut definitions)?;
             }
             Step::Comprehension(value, envs) => {
                 for group in fragments::evaluate(module, &e, &value)? {
@@ -411,16 +412,16 @@ pub(super) fn compile(
 /// What a module's body does as it runs, in order: an attribute set to its
 /// value, expanded, or a definition, with the environment its `def` or
 /// `defp` captured.
-enum Step<'a> {
+enum Step {
     Eval(Term),
     Set {
-        name: &'a str,
+        name: String,
         value: Term,
         line: i64,
     },
-    Nested(Term, String, &'a Term, Box<Env>),
-    Define(&'a Term, Box<Env>),
-    Guard(&'a Term, Box<Env>),
+    Nested(Term, String, Term, Box<Env>),
+    Define(Term, Box<Env>),
+    Guard(Term, Box<Env>),
     Generated(Term, Box<Env>),
     Comprehension(Term, Vec<Env>),
     /// Expanded fields and, for defexception, the macro invocation counter.

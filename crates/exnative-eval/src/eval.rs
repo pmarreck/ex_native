@@ -409,6 +409,20 @@ impl<'p> Frame<'p> {
         args: Vec<Value>,
         local: bool,
     ) -> Evaluated<Value> {
+        if module == "erlang" && function == "apply" {
+            // apply/3 always performs a remote call, including when
+            // __MODULE__ names this module. Private helpers stay private.
+            return match args.as_slice() {
+                [
+                    Value::Atom(target),
+                    Value::Atom(name),
+                    Value::List { items, tail: None },
+                ] => self.call(target, name, items.clone(), false),
+                [fun, Value::List { items, tail: None }] => self.apply(fun.clone(), items.clone()),
+                [_, _] | [_, _, _] => error(Value::atom("badarg")),
+                _ => unsupported("apply outside arities 2 and 3"),
+            };
+        }
         if module == "binary" && function == "copy" {
             return erlang::copy(args);
         }

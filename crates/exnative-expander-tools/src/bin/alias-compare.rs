@@ -312,7 +312,18 @@ fn compare(file: &str, record: &Record, text: &str, list: bool, totals: &mut Tot
             .any(|&(first, last)| first <= line && line <= last)
     };
     let mut resolved = BTreeMap::new();
-    let all = references(&selected(tree, record.indices.as_deref()));
+    let forms = selected(tree, record.indices.as_deref());
+    let mut all = references(&forms);
+    // Keep testing the syntax walker directly everywhere it can resolve
+    // the module. After use, replay the caller's environment with the Rust
+    // expander. Unsupported files retain their visible assumptions.
+    if all.iter().any(|r| r.assumed)
+        && let Ok(expanded) = exnative_expander::expand_file(&forms, file)
+    {
+        for reference in all.iter_mut().filter(|r| r.assumed) {
+            expanded.resolve_aliases(std::slice::from_mut(reference));
+        }
+    }
     let mut matching = check_definitions(file, record, &all, list, totals);
     for reference in all {
         if reference.role.traced() {

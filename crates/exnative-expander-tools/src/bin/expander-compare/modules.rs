@@ -129,7 +129,9 @@ pub fn compare_source(
         Kind::Program => args.library.expand(&compilation, program, loader(args)),
     };
     let (expanded, warnings) = match result {
-        Ok(Expansion::Modules { modules, warnings }) => (modules, warnings),
+        Ok(Expansion::Modules {
+            modules, warnings, ..
+        }) => (modules, warnings),
         Ok(Expansion::Rejected(rejection)) => {
             println!(
                 "FAILED {program}: the expander rejects a program Elixir compiled: {rejection:?}"

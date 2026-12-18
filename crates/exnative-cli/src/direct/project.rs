@@ -389,7 +389,9 @@ pub(super) fn compile(
             ..Default::default()
         };
         refs.report.source.files.push(unit.file.clone());
-        refs.report.source.add(0, references(&unit.forms));
+        let mut aliases = references(&unit.forms);
+        result.resolve_aliases(&mut aliases);
+        refs.report.source.add(0, aliases);
         let mut file = translate(&unit.file, result, vec![], refs, &mut flow, false)?;
         if unit.app == root {
             for f in &mut file.functions {

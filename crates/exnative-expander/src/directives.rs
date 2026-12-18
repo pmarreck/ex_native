@@ -34,9 +34,6 @@ pub fn expand_directive(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
-    if get(meta, "counter").is_some() {
-        return unsupported(format!("a {kind} a macro wrote"));
-    }
     if let Some((base, refs)) = args.first().and_then(multi_alias) {
         let opts = match &args[1..] {
             [] => Term::list(vec![]),
@@ -361,6 +358,13 @@ fn alias(
         },
         None => return Ok((None, e)),
     };
+    if let Some(counter) = get(meta, "counter") {
+        e.macro_aliases.retain(|(key, _, _)| key != &new);
+        if new != module {
+            e.macro_aliases
+                .push((new.clone(), counter.clone(), module.to_owned()));
+        }
+    }
     if new == module {
         e.aliases.retain(|(key, _)| *key != new);
         return Ok((None, e));

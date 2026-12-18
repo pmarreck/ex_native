@@ -360,7 +360,7 @@ pub(crate) fn expand_aliases(
                 file_warn(meta, &e, Reason::CommonlyMistakenAlias, message);
             }
             if report {
-                lexical::alias_reference(&module, &e);
+                lexical::source_alias(meta, &module, &e);
             }
             Ok((Term::atom(&module), s, e))
         }
@@ -383,7 +383,7 @@ pub(crate) fn expand_aliases(
             all.extend(tail);
             let module = dispatch::concat(&all)?;
             if report {
-                lexical::alias_reference(&module, &e);
+                lexical::source_alias(meta, &module, &e);
             }
             Ok((Term::atom(&module), s, e))
         }

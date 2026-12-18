@@ -27,6 +27,8 @@ const SOURCE: &str = concat!(
     include_str!("../kernel/predicates.ex"),
     "\n",
     include_str!("../kernel/sigils.ex"),
+    "\n",
+    include_str!("../kernel/use.ex"),
     "\nend\n",
 );
 
@@ -95,7 +97,9 @@ pub(crate) fn build() -> Result<Kernel, String> {
     let at = Rc::new([("@".to_owned(), 1)].into_iter().collect());
     e.macros = Rc::new(vec![(KERNEL.to_owned(), at)]);
     let modules = match definitions::expand_in(&forms, e) {
-        Ok(Expansion::Modules { modules, warnings }) if warnings.list.is_empty() => modules,
+        Ok(Expansion::Modules {
+            modules, warnings, ..
+        }) if warnings.list.is_empty() => modules,
         Ok(Expansion::Modules { warnings, .. }) => return Err(format!("warns: {warnings:?}")),
         Ok(Expansion::Rejected(rejection)) => return Err(format!("rejected: {rejection:?}")),
         Err(stop) => return Err(format!("stops: {stop:?}")),
@@ -156,6 +160,8 @@ mod tests {
             ("to_string", 1),
             ("to_charlist", 1),
             ("tap", 2),
+            ("use", 1),
+            ("use", 2),
             ("then", 2),
             ("is_nil", 1),
             ("is_non_struct_map", 1),

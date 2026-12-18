@@ -339,3 +339,11 @@ quote(bind_quoted: [x: Outer], unquote: true, do: unquote(Explicit))
         ]
     );
 }
+
+#[test]
+fn grouped_use_traces_the_expanded_base_and_leaves_suffixes_alone() {
+    assert_eq!(
+        traced("alias Used, as: U\nuse U.{Left, Right}, :option"),
+        vec![(2, 5, "Elixir.Used".into())]
+    );
+}

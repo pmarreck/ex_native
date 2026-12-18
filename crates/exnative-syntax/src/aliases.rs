@@ -299,7 +299,7 @@ fn form(name: &str, meta: &Term, args: &[Term], scope: &mut Scope, out: &mut Vec
         }
         // The used module is a reference, unlike the target of a directive.
         ("use", [target, rest @ ..]) => {
-            aliased(target, Role::Use, None, scope, out);
+            aliased(forms::use_target(target), Role::Use, None, scope, out);
             rest.iter().for_each(|item| walk(item, scope, out));
             scope.after_use = true;
         }

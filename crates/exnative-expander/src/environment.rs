@@ -69,7 +69,18 @@ pub(crate) fn field(name: &str, meta: &Term, s: &ExState, e: &Env) -> Expanded<T
         "functions" => imports(&e.functions),
         "lexical_tracker" => Term::atom("nil"),
         "line" => Term::int(meta::line(meta)),
-        "macro_aliases" | "tracers" => Term::list(vec![]),
+        "macro_aliases" => Term::list(
+            e.macro_aliases
+                .iter()
+                .map(|(key, id, module)| {
+                    Term::tuple(vec![
+                        Term::atom(key),
+                        Term::tuple(vec![id.clone(), Term::atom(module)]),
+                    ])
+                })
+                .collect(),
+        ),
+        "tracers" => Term::list(vec![]),
         "macros" => imports(&e.macros),
         "module" => Term::atom(e.module.as_deref().unwrap_or("nil")),
         "requires" => modules(&e.requires),

@@ -114,6 +114,8 @@ tests/m0/independent-receivers.ex
 tests/m0/independent-resources.ex
 tests/m0/independent-script-entry.exs
 tests/m0/independent-script.exs
+tests/m0/independent-use-group.ex
+tests/m0/independent-use.ex
 tests/m0/independent-values.ex
 tests/m0/independent.ex
 tests/m0/lexical.ex

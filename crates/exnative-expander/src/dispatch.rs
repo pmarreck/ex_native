@@ -346,9 +346,23 @@ pub fn expand_or_concat(meta: &Term, parts: &[Term], e: &Env) -> Expanded<Alias>
         Some("Elixir") => concat(parts).map(Alias::Module),
         Some(first) => match get(meta, "alias") {
             Some(Term::Atom(name)) if name != "false" => Ok(Alias::Module(name.clone())),
-            // `alias: false` looks the alias up in the aliases a macro
-            // defined, which no supported code defines.
-            Some(Term::Atom(_)) => concat(parts).map(Alias::Module),
+            // A quoted alias may use a binding introduced by this same
+            // invocation, never one introduced by an unrelated caller.
+            Some(Term::Atom(_)) => {
+                let lookup = format!("Elixir.{first}");
+                if let Some(counter) = get(meta, "counter")
+                    && let Some((_, _, module)) = e
+                        .macro_aliases
+                        .iter()
+                        .find(|(key, id, _)| key == &lookup && id == counter)
+                {
+                    let mut all = vec![Term::atom(module)];
+                    all.extend(parts[1..].iter().cloned());
+                    concat(&all).map(Alias::Module)
+                } else {
+                    concat(parts).map(Alias::Module)
+                }
+            }
             None => {
                 let lookup = format!("Elixir.{first}");
                 match e.aliases.iter().find(|(new, _)| *new == lookup) {

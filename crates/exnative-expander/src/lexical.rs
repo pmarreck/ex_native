@@ -77,6 +77,69 @@ pub struct Tracker {
     /// defined with `:as`, if any.
     requires: BTreeMap<String, (Term, Option<String>)>,
     references: BTreeMap<String, Mode>,
+    pub(crate) sites: AliasSites,
+}
+
+/// Alias resolutions in one input file, before expansion erases their
+/// spelling. A macro may expand the same argument under different aliases.
+/// In that case a position does not identify a unique module.
+#[derive(Clone, Debug, Default)]
+pub struct AliasSites(BTreeMap<(usize, usize), Option<String>>);
+
+impl AliasSites {
+    fn record(&mut self, meta: &Term, module: &str) {
+        use exnative_syntax::term::Integer;
+        // Quoted aliases carry a hygiene annotation. Their coordinates
+        // can belong to the macro definition or its invocation.
+        if get(meta, "alias").is_some() || crate::meta::is_true(meta, "generated") {
+            return;
+        }
+        let Some(Term::Integer(Integer::Small(column))) = get(meta, "column") else {
+            return;
+        };
+        let line = crate::meta::line(meta);
+        if line > 0 && *column > 0 {
+            self.0
+                .entry((line as usize, *column as usize))
+                .and_modify(|prior| {
+                    if prior.as_deref() != Some(module) {
+                        *prior = None;
+                    }
+                })
+                .or_insert_with(|| Some(module.to_owned()));
+        }
+    }
+}
+
+impl crate::Expansion {
+    /// Keep the roles from source, including value arguments that expansion
+    /// turns into ordinary atoms. Only a traced alias can change a binding.
+    pub fn resolve_aliases(&self, refs: &mut [exnative_syntax::aliases::Reference]) {
+        let Self::Modules { aliases, .. } = self else {
+            return;
+        };
+        for reference in refs {
+            if reference.role.traced()
+                && !reference.typespec
+                && !reference.template
+                && let Some(resolution) = aliases.0.get(&(reference.line, reference.column))
+            {
+                if let Some(module) = resolution {
+                    reference.module = Ok(module.clone());
+                    reference.assumed = false;
+                } else {
+                    reference.assumed = true;
+                }
+            }
+        }
+    }
+}
+
+/// Preserve the source site independently of the dependency tracker,
+/// which omits references inside patterns and guards.
+pub(crate) fn source_alias(meta: &Term, module: &str, e: &Env) {
+    e.tracker.borrow_mut().sites.record(meta, module);
+    alias_reference(module, e);
 }
 
 impl Tracker {
@@ -260,5 +323,29 @@ fn warn(meta: &Term, e: &Env, reason: Reason, message: Option<String>) {
     match message {
         Some(message) => file_warn_in_file(meta, e, reason, message),
         None => warnings::unsupported(e, "a warning whose message the expander cannot word yet"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_alias_site_must_have_one_unambiguous_source_resolution() {
+        let meta = Term::keywords(vec![("line", Term::int(2)), ("column", Term::int(3))]);
+        let mut aliases = AliasSites::default();
+        for flag in ["generated", "alias"] {
+            aliases.record(
+                &crate::meta::prepend(&meta, flag, Term::atom("true")),
+                "Generated",
+            );
+        }
+        assert!(aliases.0.is_empty());
+        aliases.record(&meta, "One");
+        aliases.record(&meta, "One");
+        assert_eq!(aliases.0[&(2, 3)].as_deref(), Some("One"));
+        aliases.record(&meta, "Two");
+        aliases.record(&meta, "One");
+        assert_eq!(aliases.0[&(2, 3)], None);
     }
 }

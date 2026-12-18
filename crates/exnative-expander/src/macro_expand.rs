@@ -192,7 +192,7 @@ pub(crate) fn once(form: &Term, e: &Env) -> Expanded<Option<Term>> {
                     dispatch::concat(&tail)?
                 }
             };
-            lexical::alias_reference(&module, e);
+            lexical::source_alias(meta, &module, e);
             Ok(Some(Term::atom(&module)))
         }
         Some(name) => local(name, meta, args, e),

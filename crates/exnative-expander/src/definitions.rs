@@ -61,6 +61,7 @@ pub enum Expansion {
     /// The modules the file defines, and the warnings its expansion emits.
     Modules {
         modules: Vec<ExpandedModule>,
+        aliases: lexical::AliasSites,
         warnings: Warnings,
     },
     Rejected(Rejection),
@@ -171,9 +172,14 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
             }
         }
     }
+    let aliases = std::mem::take(&mut top.tracker.borrow_mut().sites);
     lexical::warn_unused(&top);
     let warnings = top.warnings.take();
-    Ok(Expansion::Modules { modules, warnings })
+    Ok(Expansion::Modules {
+        modules,
+        warnings,
+        aliases,
+    })
 }
 
 /// What the top level does, in order, once it has expanded.

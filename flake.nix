@@ -1286,6 +1286,7 @@
           ./tests/project/io-ansi-sequences/fixture.ex
           ./tests/project/logger-application-resource
           ./tests/m0/independent-receivers.ex
+          ./tests/m0/independent-use.ex
         ];
       };
       independentEnumerable = independentTest "enumerable" ./tests/m0/independent-enumerable.sh
@@ -8834,7 +8835,7 @@
           done
         '';
         installPhase = ''
-          for tool in upstream-extract parser-compare parser-reductions alias-compare alias-join nfc-check token-text-check; do
+          for tool in upstream-extract parser-compare parser-reductions alias-join nfc-check token-text-check; do
             install -Dm755 "exnative-syntax-tools/target/release/$tool" "$out/bin/$tool"
           done
         '';
@@ -8873,7 +8874,7 @@
           done
         '';
         installPhase = ''
-          for tool in expander-compare evaluator-compare; do
+          for tool in expander-compare evaluator-compare alias-compare; do
             install -Dm755 "exnative-expander-tools/target/release/$tool" "$out/bin/$tool"
           done
         '';
@@ -9059,7 +9060,7 @@
       # traced module, and the files in tests/parser/matching-aliases-*.txt
       # keep matching.
       parserAliases = pkgs.runCommand "exnative-parser-aliases" {
-        nativeBuildInputs = [ parserSyntax ];
+        nativeBuildInputs = [ expanderTools ];
       } ''
         alias-compare --oracle ${parserAliasOracle}/tests.txt \
           --matching ${./tests/parser/matching-aliases-tests.txt} \

@@ -69,6 +69,7 @@ pub(super) fn evaluate(
     let Expansion::Modules {
         mut modules,
         warnings,
+        ..
     } = expansion
     else {
         return Err("project module did not expand".into());

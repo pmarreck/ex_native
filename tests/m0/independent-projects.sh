@@ -164,6 +164,29 @@ forwarded/target/debug/exnative-application >forwarded.out
 printf 'first\nsecond\ntrue\ntrue\ntrue\nfalse\ntrue\n' >expected
 diff -u expected forwarded.out
 
+# Split the same fixture across files, with the caller sorting first.
+mkdir -p injected/lib
+cat >injected/mix.exs <<'EX'
+defmodule Injected.MixProject do
+  use Mix.Project
+  def project, do: [app: :injected, version: "0.1.0"]
+end
+EX
+# parser corpus: captured using-helpers
+sed '/^defmodule Injected.Entry do$/,$d' "$fixtures/independent-use.ex" >injected/lib/helpers.ex
+capture_parser_source using-helpers injected/lib/helpers.ex
+# parser corpus: captured using-entry
+sed -n '/^defmodule Injected.Entry do$/,$p' "$fixtures/independent-use.ex" >injected/lib/entry.ex
+capture_parser_source using-entry injected/lib/entry.ex
+cat injected/lib/helpers.ex injected/lib/entry.ex | diff -u "$fixtures/independent-use.ex" -
+exn explain-reachability injected --native >injected.json
+jq -e '.source_aliases |
+  any(.atom == "Elixir.Injected.Shadow.Layouts" and .confirmed_call) and
+  (map(select(.atom == "Elixir.Injected.Layouts" and .role != "definition")) |
+    all((.file | endswith("/lib/entry.ex")) and (.assumed | not)) and
+    map([.role,.confirmed_call,.receiver_argument]) ==
+      [["call",true,false],["value",false,true],["value",false,false]])' injected.json
+
 bash "$3" "$decision"
 bash "$4"
 bash "$5"

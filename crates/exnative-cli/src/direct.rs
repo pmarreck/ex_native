@@ -152,7 +152,7 @@ fn lower(
     let tag = entry::extract(file, &mut forms)?;
     let mut refs = Lowering::default();
     refs.report.source.files.push(file.to_owned());
-    refs.report.source.add(0, references(&forms));
+    let mut aliases = references(&forms);
     let mut flow = receivers::Flow::default();
     flow.enter(0, &forms);
     let (forms, entry) = if helper {
@@ -184,6 +184,8 @@ fn lower(
         exnative_expander::definitions::expand_file_with(&forms, file, bundled())
     }
     .map_err(|e| source::failure(file, e))?;
+    result.resolve_aliases(&mut aliases);
+    refs.report.source.add(0, aliases);
     let mut compilation = translate(file, result, diagnostics, refs, &mut flow, helper)?;
     flow.apply(&mut compilation.functions, &mut compilation.references);
     compilation.script_entry = entry::resolve(file, tag, script_entry, &compilation.functions)?;
@@ -200,7 +202,9 @@ fn translate(
 ) -> Result<Compilation, Failure> {
     let mut functions = Vec::new();
     let (modules, warnings) = match result {
-        Expansion::Modules { modules, warnings } => (modules, warnings),
+        Expansion::Modules {
+            modules, warnings, ..
+        } => (modules, warnings),
         Expansion::Rejected(reason) => return Err(source::rejected(file, reason)),
     };
     if let Some(reason) = warnings.unsupported {
