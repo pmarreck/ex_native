@@ -36,6 +36,39 @@ config :my_app, :options, handler: handler
 EX
 winner /config/config.exs
 
+# All three names are identical. The selected branch may resume after
+# an import and override its write. A local reassignment stays inside it.
+cat >imports/config/config.exs <<'EX'
+import Config, warn: false
+app = :my_app
+key = :options
+handler = MyApp.Other
+if config_env() == :test do
+  handler = MyApp.Other
+  import_config "sub/test.exs"
+  unless config_target() == :host do
+    config app, key, handler: handler
+  else
+    :ok
+  end
+else
+  config app, key, handler: handler
+end
+config app, key, label: MyApp.Missing
+EX
+for profile in dev-host test-host test-board; do
+  case "$profile" in
+    dev-host)  file=/config/config.exs line=4 ;;
+    test-host) file=/sub/test.exs line=2 ;;
+    test-board) file=/config/config.exs line=6 ;;
+  esac
+  MIX_ENV=${profile%-*} MIX_TARGET=${profile#*-} exn explain-reachability imports --native |
+    jq -e --arg file "$file" --argjson line "$line" '
+      .source_aliases | map(select(.config_receiver)) |
+      length == 1 and (.[0].file | endswith($file)) and .[0].line == $line and
+      .[0].atom == "Elixir.MyApp.Other" and .[0].config_path == ["my_app","options","handler"]'
+done
+
 invalid_import() {
   if MIX_ENV=test exn check imports --native >stdout 2>stderr; then
     echo "accepted invalid configuration import: $1" >&2

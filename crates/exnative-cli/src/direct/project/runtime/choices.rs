@@ -375,41 +375,39 @@ pub(super) fn statements(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<Boo
         .collect()
 }
 
-/// Recover alias sites from config.exs. The evaluated settings supply
-/// the actual values. A local keeps the sites from its assignment even
-/// after rebinding, and a later write can supersede the same atom.
-pub(in crate::direct::project) fn setting_sites(tree: &Term) -> Vec<Vec<BootWrite>> {
-    let forms = match triple(tree) {
-        Some((op, _, body)) if atom(op) == Some("__block__") => list(body).unwrap_or_default(),
-        _ => std::slice::from_ref(tree),
-    };
-    let mut locals = Locals {
-        build_settings: true,
-        ..Default::default()
-    };
-    let mut groups = Vec::new();
-    let mut writes = Vec::new();
-    for form in forms {
-        let Some((head, _, args)) = triple(form) else {
-            continue;
-        };
-        match (atom(head), list(args)) {
-            (Some("="), Some([pattern, value])) => assign(&mut locals, pattern, value),
-            (Some("import_config"), Some([_])) => groups.push(std::mem::take(&mut writes)),
-            (Some("config"), Some([Term::Atom(app), options])) => {
-                invalidate(&mut locals, options);
-                record(&locals, &mut writes, vec![app.clone()], options);
+/// Build-time settings have concrete destinations. Follow only executed
+/// statements, keeping the current bindings suspended across each import.
+#[derive(Default)]
+pub(in crate::direct::project) struct SettingSites {
+    locals: Locals,
+    parents: Vec<Locals>,
+}
+
+impl SettingSites {
+    pub(in crate::direct::project) fn observe(
+        &mut self,
+        step: exnative_expander::settings::ConfigStep<'_>,
+        writes: &mut Vec<BootWrite>,
+    ) {
+        use exnative_expander::settings::ConfigStep;
+        self.locals.build_settings = true;
+        match step {
+            ConfigStep::Bind(pattern, value) => assign(&mut self.locals, pattern, value),
+            ConfigStep::Expression(value) => invalidate(&mut self.locals, value),
+            ConfigStep::Enter => self.parents.push(self.locals.clone()),
+            ConfigStep::Leave => {
+                self.locals = self.parents.pop().expect("balanced configuration scopes")
             }
-            (Some("config"), Some([Term::Atom(app), key, value])) => {
-                let Some(key) = literal(key) else { continue };
-                invalidate(&mut locals, value);
-                record(&locals, &mut writes, vec![app.clone(), key], value);
+            ConfigStep::Write { app, key, value } => {
+                let mut path = vec![app.to_owned()];
+                if let Some(key) = key {
+                    path.push(key.to_owned());
+                }
+                invalidate(&mut self.locals, value);
+                record(&self.locals, writes, path, value);
             }
-            _ => (),
         }
     }
-    groups.push(writes);
-    groups
 }
 
 // Preserve the coordinates of alias literals in a list of pairs. The

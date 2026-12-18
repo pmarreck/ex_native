@@ -997,6 +997,17 @@ line and column in two files and checks which file supplied the handler
 before and after an overriding write. These imports are for build-time
 configuration only.
 
+A build-time `if` or `unless` can select configuration statements and
+imports. The evaluator suspends the current branch across a file import.
+When the branch ends, its local bindings go out of scope and its writes
+remain. The compiler records source locations as statements run, using
+the evaluated application and key to identify each destination. Three
+profiles select different sites for the same receiver atom. The tests
+verify which file and line supplied it, including an override after an
+import. The calculated project matched pinned Mix on all six native and
+actor entry runs and three application startups.
+
+
 The application comparison runs Mix and the independent compiler in
 separate derivations. Both native and actor programs read nested
 compile-time settings with atom and binary keys. The examples distinguish

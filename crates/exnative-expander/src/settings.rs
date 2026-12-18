@@ -3,16 +3,17 @@
 //! machine's own Mix environment or another project's application state.
 
 mod access;
+mod file;
 mod merge;
-use std::collections::{BTreeMap, BTreeSet};
+pub use file::{ConfigFile, ConfigStep};
+use std::collections::BTreeMap;
 
-use exnative_eval::{Evaluated, Value, evaluate_in};
+use exnative_eval::{Evaluated, Value};
 use exnative_syntax::parse::{Options, string_to_quoted};
 use exnative_syntax::term::Term;
 
 use crate::expand::{Out, expand};
 use crate::library::Library;
-use crate::meta::{atom, list, triple};
 use crate::state::{Env, ExState};
 use crate::{Expanded, Stop, unsupported};
 
@@ -44,134 +45,10 @@ impl Settings {
     ) -> Expanded<Self> {
         let mut settings = Self::default();
         let input = ConfigFile::new(tree, path, environment, target, library);
-        if input.evaluate(&mut settings)?.is_some() {
+        if input.evaluate(&mut settings, |_| {})?.is_some() {
             return unsupported("import_config without a project loader");
         }
         Ok(settings)
-    }
-}
-
-/// Lexical state for one configuration file. Imports share the settings,
-/// but start with fresh bindings and a fresh Config import scope.
-pub struct ConfigFile {
-    forms: std::vec::IntoIter<Term>,
-    env: Env,
-    state: ExState,
-    bindings: exnative_eval::value::Bindings,
-    profile: (String, String),
-}
-
-impl ConfigFile {
-    pub fn new(
-        mut tree: Term,
-        path: &str,
-        environment: &str,
-        target: &str,
-        library: &Library,
-    ) -> Self {
-        let forms = if let Term::Tuple(parts) = &mut tree
-            && let [Term::Atom(name), _, Term::List { items, tail: None }] = parts.as_mut_slice()
-            && name == "__block__"
-        {
-            std::mem::take(items)
-        } else {
-            vec![tree]
-        };
-        let mut env = Env::new(path);
-        env.library = library.clone();
-        Self {
-            forms: forms.into_iter(),
-            env,
-            state: ExState::new(),
-            bindings: Default::default(),
-            profile: (environment.to_owned(), target.to_owned()),
-        }
-    }
-
-    /// Yield control to the project loader at an import. Keeping the
-    /// continuation as data lets deeply nested imports use a single
-    /// evaluator stack and report errors in their own source file.
-    pub fn evaluate(mut self, settings: &mut Settings) -> Expanded<Option<(String, Self)>> {
-        let program = self.env.library.program();
-        for form in self.forms.by_ref() {
-            let Some((Term::Atom(name), _, args)) = triple(&form) else {
-                return unsupported("a configuration statement");
-            };
-            let args = list(args).unwrap_or_default();
-            if name == "import"
-                && let [module] = args
-            {
-                let (module, _, _) = expand(module, self.state.clone(), self.env.clone())?;
-                if atom(&module) == Some("Elixir.Config") {
-                    self.env.config_env = Some(self.profile.clone());
-                    continue;
-                }
-            }
-            if name == "=" {
-                let (expression, next, next_env) = expand(&form, self.state, self.env)?;
-                self.state = next;
-                self.env = next_env;
-                if evaluate_in(&program, "Elixir.Config", &expression, &mut self.bindings).is_err()
-                {
-                    return unsupported("an unevaluable configuration binding");
-                }
-                continue;
-            }
-            if self.env.config_env.is_some()
-                && name == "import_config"
-                && let [file] = args
-            {
-                let (expression, next, next_env) = expand(file, self.state, self.env)?;
-                self.state = next;
-                self.env = next_env;
-                let Ok(Value::Binary(bytes)) =
-                    evaluate_in(&program, "Elixir.Config", &expression, &mut self.bindings)
-                else {
-                    return unsupported("import_config without an evaluable binary path");
-                };
-                let Ok(file) = std::str::from_utf8(&bytes) else {
-                    return unsupported("non-UTF-8 configuration path");
-                };
-                return Ok(Some((file.to_owned(), self)));
-            }
-            if self.env.config_env.is_none() || name != "config" {
-                return unsupported(format!("a configuration call to {name}"));
-            }
-            let (application, values) = match args {
-                [Term::Atom(app), values] => (app, values.clone()),
-                [Term::Atom(app), key, value] => (
-                    app,
-                    Term::list(vec![Term::tuple(vec![key.clone(), value.clone()])]),
-                ),
-                _ => return unsupported("a configuration with a dynamic application name"),
-            };
-            let (expression, next, next_env) = expand(&values, self.state, self.env)?;
-            self.state = next;
-            self.env = next_env;
-            let Ok(Value::List { items, tail: None }) =
-                evaluate_in(&program, "Elixir.Config", &expression, &mut self.bindings)
-            else {
-                return unsupported("configuration without evaluable keyword options");
-            };
-            let mut keys = BTreeSet::new();
-            for item in items {
-                let Value::Tuple(pair) = item else {
-                    return unsupported("a non-pair in configuration");
-                };
-                let [Value::Atom(key), value] = pair.as_slice() else {
-                    return unsupported("a configuration key other than an atom");
-                };
-                if !keys.insert(key.clone()) {
-                    return unsupported("a repeated application key in one configuration call");
-                }
-                settings
-                    .0
-                    .entry((application.clone(), key.clone()))
-                    .and_modify(|old| *old = merge::merge(old, value))
-                    .or_insert_with(|| value.clone());
-            }
-        }
-        Ok(None)
     }
 }
 
@@ -235,6 +112,49 @@ pub(crate) fn compile_env(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_selected_config_statements_write_and_branch_bindings_do_not_escape() {
+        let source = r#"
+        import Config, warn: false
+        app = :sample
+        key = :before
+        if config_env() == :test do
+          key = :inside
+          unless nil do
+            config app, key, 2
+          else
+            import_config "not-read.exs"
+          end
+        else
+          import_config "not-read.exs"
+        end
+        config app, key, 3
+        "#;
+        let settings = Settings::read(source, "test", &Library::default()).unwrap();
+        assert_eq!(
+            settings.entries().unwrap(),
+            vec![
+                ("sample".into(), "before".into(), Term::int(3)),
+                ("sample".into(), "inside".into(), Term::int(2))
+            ]
+        );
+        assert!(Settings::read(source, "dev", &Library::default()).is_err());
+    }
+
+    #[test]
+    fn reject_invalid_evaluated_destinations_and_import_options() {
+        for source in [
+            "import Config\napp = 1\nconfig app, k: 1",
+            "import Config\nk = 1\nconfig :sample, k, 1",
+            "import Config, warn: 1\nconfig :sample, k: 1",
+            "import Config\nif true, do: :ok, typo: :ok",
+        ] {
+            assert!(
+                Settings::read(source, "dev", &Library::default()).is_err(),
+                "{source}"
+            );
+        }
+    }
 
     #[test]
     fn a_config_expression_uses_only_the_requested_environment() {

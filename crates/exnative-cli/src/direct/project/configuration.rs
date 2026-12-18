@@ -10,7 +10,7 @@ struct Input {
     path: PathBuf,
     file: ConfigFile,
     reference: usize,
-    groups: std::vec::IntoIter<Vec<runtime::BootWrite>>,
+    sites: runtime::SettingSites,
 }
 
 fn load(
@@ -44,7 +44,7 @@ fn load(
         let reference = out.references.len();
         out.references.push(refs);
         Ok(Input {
-            groups: runtime::setting_sites(&forms).into_iter(),
+            sites: Default::default(),
             file: ConfigFile::new(forms, file, &profile.environment, &profile.target, library),
             path,
             reference,
@@ -55,16 +55,13 @@ fn load(
     let mut inputs = vec![open(source, out)?];
     while let Some(mut input) = inputs.pop() {
         let file = utf8(&input.path)?;
+        let mut writes = Vec::new();
         let next = input
             .file
-            .evaluate(&mut settings)
+            .evaluate(&mut settings, |step| input.sites.observe(step, &mut writes))
             .map_err(|err| stopped(file, err))?;
         // Record only the writes before this import. After the child
         // returns, later writes in the parent can replace its values.
-        let writes = input
-            .groups
-            .next()
-            .ok_or("missing configuration source sites")?;
         for write in writes {
             if write.path.len() >= 2 {
                 out.references[input.reference]
@@ -84,8 +81,6 @@ fn load(
                 ..input
             });
             inputs.push(child);
-        } else if input.groups.next().is_some() {
-            return Err(format!("{file}: unexpected configuration source sites"));
         }
     }
     Ok(settings)

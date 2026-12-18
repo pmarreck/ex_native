@@ -57,13 +57,26 @@ end
 EX
 mkdir -p calculated/settings/profiles
 cat >calculated/settings/build.exs <<'EX'
-import Config
+import Config, warn: false
 limit = if config_env() == :test, do: 5, else: 2
 config :calculated, :options, [retry: [floor: 0, max: 10], location: %{"region" => :west}, note: nil]
 profile = "profiles/#{config_env()}.exs"
-import_config profile
+app = if config_target() == :board, do: :helper, else: :calculated
+if config_env() == :test do
+  limit = 77
+  import_config profile
+  unless config_target() == :host do
+    config app, branch: {:device, limit}
+  else
+    config app, :branch, {:host, limit}
+  end
+else
+  import_config "profiles/dev.exs"
+  config app, :branch, {:default, limit}
+end
 limit = limit + 7
-config :calculated, :options, retry: [max: limit]
+key = :options
+config :calculated, key, retry: [max: limit]
 config :calculated, first: :main_first, second: :main_second
 config :helper, first: :dep_first, second: :dep_second
 EX
@@ -118,6 +131,7 @@ defmodule Calculated do
                 Application.fetch_env!(:calculated, :version), Helper.answer()})
     IO.inspect({@minimum, @maximum, @region, @note, @missing})
     IO.inspect({@built, Application.fetch_env!(:calculated, :startup)})
+    IO.inspect({Application.get_env(:calculated, :branch), Application.get_env(:helper, :branch)})
     IO.inspect(Application.spec(:calculated, :applications))
     IO.inspect(Application.spec(:calculated, :optional_applications))
     IO.inspect(Application.get_application(Helper))
@@ -159,6 +173,12 @@ for profile in dev test test-board; do
       name="calculated-$profile-$target"
       observe calculated "$target" Calculated.main "$name"
       grep -Fx "{{:$MIX_ENV, :$MIX_TARGET}, {:$MIX_ENV, :$MIX_TARGET}}" "$out/$name"
+      case "$profile" in
+        dev) branch="{{:default, 2}, nil}" ;;
+        test) branch="{{:host, 77}, nil}" ;;
+        test-board) branch="{nil, {:device, 77}}" ;;
+      esac
+      grep -Fx "$branch" "$out/$name"
       grep -Fx "{{:prod, :$MIX_TARGET}, {:test, :$MIX_TARGET}}" "$out/$name"
       case "$profile" in
         dev) suffix='' ;;

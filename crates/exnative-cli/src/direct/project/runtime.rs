@@ -335,7 +335,7 @@ impl BootWrite {
 mod branches;
 mod choices;
 mod writes;
-pub(super) use choices::setting_sites;
+pub(super) use choices::SettingSites;
 
 pub(in crate::direct) fn last_setting<'a>(
     files: &'a [References],
