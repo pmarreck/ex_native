@@ -1,4 +1,5 @@
 mod directory;
+mod multi;
 pub use directory::Directory;
 mod actions;
 mod api;

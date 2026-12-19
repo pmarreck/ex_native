@@ -4118,6 +4118,13 @@ impl TypedExpr {
             ExprKind::GenServerStart(plan) => plan.options.directory.as_deref(),
             _ => None,
         };
+        let multi_nodes = match &self.kind {
+            ExprKind::GenServerRequest(request) => request
+                .multi
+                .as_ref()
+                .and_then(|multi| multi.nodes.as_ref()),
+            _ => None,
+        };
         let startup_timeout = match &self.kind {
             ExprKind::GenServerStart(plan) => plan.options.timeout.as_ref(),
             _ => None,
@@ -4135,7 +4142,9 @@ impl TypedExpr {
             _ => None,
         };
         let server_failure = match &self.kind {
-            ExprKind::GenServerRequest(request) => request.call.as_ref().map(|call| &call.failure),
+            ExprKind::GenServerRequest(request) if request.multi.is_none() => {
+                request.call.as_ref().map(|call| &call.failure)
+            }
             _ => None,
         };
         let environment_failures = match &self.kind {
@@ -4166,6 +4175,7 @@ impl TypedExpr {
             .chain(default)
             .chain(nested_diff)
             .chain(startup_timeout)
+            .chain(multi_nodes)
             .chain(
                 directory
                     .into_iter()

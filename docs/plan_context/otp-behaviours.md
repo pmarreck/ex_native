@@ -585,3 +585,19 @@ Elixir and Erlang abcast/2 use the local node. Explicit node lists
 deliver once per local occurrence. Each send precedes a state query
 from the same process. Empty lists, disconnected names and a missing
 local process still return :abcast. No peer connection is attempted.
+
+The standalone multi_call/2, /3 and /4 paths dispatch all requests
+before receiving. A server in multi-together withholds its first reply
+until it gets the second call. The runtime associates each monitor
+reference with its position, consumes replies in arrival order and builds
+both lists in caller order. Missing names, disconnected nodes, crashes
+and timed-out calls go into the unavailable list. A late reply to a
+timed-out call does not reach the caller.
+
+The mailbox test exhausts the reference counter on the second request.
+It covers an earlier reply arriving before cancellation and one after
+cancellation, preserving an unrelated queued reply. Removing cleanup
+fails the pending monitor assertion. The multi-wait program compares
+invalid timeout arguments and the timer range above 32 bits. The backend
+uses the native timer limit. OTP's exact upper bound also depends on
+the VM's elapsed time. Cross-node distribution remains open.

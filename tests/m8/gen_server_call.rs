@@ -152,3 +152,78 @@ fn cancel_start_interrupts_a_trapping_child_outside_receive() {
     })
     .unwrap();
 }
+
+#[test]
+fn partial_multi_call_revokes_pending_tags_and_flushes_only_its_own_replies() {
+    use std::sync::{OnceLock, atomic::Ordering};
+
+    for early in [false, true] {
+        run_actors(move |caller: Actor<Packet>| async move {
+            let server: Actor<Packet> = Actor::new(caller.system.clone()).unwrap();
+            caller
+                .system
+                .tasks
+                .lock()
+                .unwrap()
+                .endpoints
+                .insert(server.pid().process, server.record());
+            let unrelated = caller.make_ref().unwrap();
+            caller.post(caller.pid(), Packet::Reply(unrelated));
+            // The first call gets the last representable reference. The
+            // second allocation fails deterministically in this isolated system.
+            caller
+                .system
+                .next_reference
+                .store(u64::MAX / 2, Ordering::Relaxed);
+            let first = OnceLock::new();
+            let nodes = (0..2).map(|index| {
+                if index == 1 && early {
+                    let tag = *first.get().expect("first call dispatched");
+                    gen_server::reply(&server, caller.pid(), tag, Packet::Reply(tag));
+                }
+                "nonode@nohost"
+            });
+            let result = gen_server::multi_call(
+                &caller,
+                nodes,
+                Some(server.pid()),
+                None,
+                |pid, tag| {
+                    first.set(tag).unwrap();
+                    Packet::Request(pid, tag, false)
+                },
+                CallProtocol {
+                    down: |tag, _, _| Packet::Down(tag),
+                    select: |_, _| Some(Call::Reply(())),
+                },
+                |message| match *message {
+                    Packet::Reply(tag) | Packet::Down(tag) => Some(tag),
+                    _ => None,
+                },
+            )
+            .await;
+            assert!(result.is_err());
+            let tag = *first.get().unwrap();
+            assert!(caller.system.tasks.lock().unwrap().monitors.is_empty());
+            gen_server::reply(&server, caller.pid(), tag, Packet::Reply(tag));
+            let next = caller
+                .receive(Deadline::Immediate, |message| Some(*message))
+                .await;
+            assert!(matches!(next, Some(Packet::Reply(id)) if id == unrelated));
+            assert!(
+                caller
+                    .receive(Deadline::Immediate, |_| Some(()))
+                    .await
+                    .is_none()
+            );
+            caller
+                .system
+                .tasks
+                .lock()
+                .unwrap()
+                .endpoints
+                .remove(&server.pid().process);
+        })
+        .unwrap();
+    }
+}

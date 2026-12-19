@@ -40,7 +40,18 @@ pub(in crate::emit) fn request<'a>(
 ) {
     let shapes = representation.shapes;
     let mailbox = representation.actor_message.expect("GenServer mailbox");
-    rust.push_str("{ use actor_runtime::gen_server; let _destination = ");
+    rust.push_str("{ use actor_runtime::gen_server; ");
+    if let Some(nodes) = request
+        .multi
+        .as_ref()
+        .and_then(|multi| multi.nodes.as_ref())
+    {
+        rust.push_str("let _nodes = ");
+        expression(nodes, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+    }
+    let result = request.multi.as_ref().map_or(result, |multi| multi.reply);
+    rust.push_str("let _destination = ");
     expression(
         &request.destination,
         indices,
@@ -98,7 +109,14 @@ pub(in crate::emit) fn request<'a>(
         return;
     };
 
-    let wait = if request.kind.system_command().is_some() {
+    let wait = if request.multi.is_some() {
+        system::relative_timeout(
+            "_timeout.clone()",
+            call.timeout.ty,
+            representation,
+            ":gen_server.multi_call/4",
+        )
+    } else if request.kind.system_command().is_some() {
         system::wait("_timeout.clone()", call.timeout.ty, representation)
     } else {
         actor_delay("_timeout.clone()", call.timeout.ty, representation)
@@ -106,6 +124,7 @@ pub(in crate::emit) fn request<'a>(
     let down = down_message(call.down, representation);
     write!(rust, "; let _wait = ({wait})?; ").unwrap();
     let mut select = String::from("match &message.0 { ");
+    let mut tag = String::from("match &message.0 { ");
     for &reply in &call.replies {
         let Some(Shape::Tuple(fields)) = shapes.get(reply) else {
             unreachable!()
@@ -119,6 +138,7 @@ pub(in crate::emit) fn request<'a>(
             shapes.convert("signal.1.clone()", fields[1], result)
         };
         let pattern = variant_pattern(reply, "signal", representation);
+        write!(tag, "{pattern} => Some(signal.0), ").unwrap();
         write!(
             select,
             "{pattern} if signal.0 == reference => Some(gen_server::Call::Reply({response})), "
@@ -131,6 +151,22 @@ pub(in crate::emit) fn request<'a>(
     };
     let reason = shapes.convert("signal.4.clone()", fields[4], representation.actor_exit);
     write!(select, "{pattern} if signal.0 == \"DOWN\" && signal.1 == reference => Some(gen_server::Call::Exit(ActorExitReason({reason}))), _ => None }}").unwrap();
+    if let Some(multi) = &request.multi {
+        // multi_call uses a timer, whose range exceeds a receive timeout.
+        rust.push_str("if _wait.is_some_and(|ms| ms > i64::MAX as u64 / 1_000_000) { return Err(RuntimeError::BifArgument(\"\")); } ");
+        write!(
+            tag,
+            "{pattern} if signal.0 == \"DOWN\" => Some(signal.1), _ => None }}"
+        )
+        .unwrap();
+        let nodes = match &multi.nodes {
+            None => r#"["nonode@nohost"].into_iter()"#,
+            Some(nodes) if shapes.is_empty_list(nodes.ty) => "std::iter::empty()",
+            Some(_) => "_nodes.iter().copied()",
+        };
+        write!(rust,"let (_good,_bad)=gen_server::multi_call(_actor, {nodes}, _server, _wait, |pid, reference| ActorMessage({packet}), gen_server::CallProtocol {{down:{down},select:|message, reference| {select}}}, |message| {tag}).await?; crate::ExnShared::new((List::from_values(_good.into_iter().map(crate::ExnShared::new)), List::from_values(_bad.into_iter()))) }}").unwrap();
+        return;
+    }
     let reply = if call.matches_stop.is_some() {
         "()"
     } else {

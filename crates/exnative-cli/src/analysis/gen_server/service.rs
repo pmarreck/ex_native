@@ -93,6 +93,7 @@ pub struct ServerCallback {
 }
 
 pub struct ServerRequest {
+    pub multi: Option<super::multi::MultiCall>,
     pub kind: RequestKind,
     pub destination: TypedExpr,
     pub payload: TypedExpr,
@@ -332,6 +333,7 @@ impl Analyzer<'_> {
             return Ok((
                 Type::ATOM,
                 ExprKind::GenServerRequest(Box::new(ServerRequest {
+                    multi: None,
                     kind,
                     destination,
                     payload,
@@ -516,6 +518,7 @@ impl Analyzer<'_> {
         Ok((
             result,
             ExprKind::GenServerRequest(Box::new(ServerRequest {
+                multi: None,
                 kind,
                 destination,
                 payload,

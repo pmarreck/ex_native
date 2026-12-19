@@ -60,8 +60,17 @@ pub(super) fn suspension(plan: &GenServerStartPlan, rust: &mut String, repr: Rep
 // gen:call/4 checks the timeout's domain before sending. A nonnegative
 // integer passes this guard even when a later receive cannot represent it.
 pub(super) fn wait(value: &str, ty: Type, repr: Representation<'_>) -> String {
+    relative_timeout(value, ty, repr, ":gen.call/4")
+}
+
+pub(super) fn relative_timeout(
+    value: &str,
+    ty: Type,
+    repr: Representation<'_>,
+    origin: &str,
+) -> String {
     use crate::shapes::{Repr, Shape};
-    let error = crate::emit::builtin_function_clause(":gen.call/4");
+    let error = crate::emit::builtin_function_clause(origin);
     let invalid = format!("Err::<Option<u64>, _>({error})");
     match repr.shapes.layout(ty) {
         (Repr::Integer, _) if repr.bigint => format!(
@@ -74,7 +83,7 @@ pub(super) fn wait(value: &str, ty: Type, repr: Representation<'_>) -> String {
         (Repr::Shape(id), Some(Shape::Union(members))) => {
             let mut code = format!("match {value} {{ ");
             for (index, &member) in members.iter().enumerate() {
-                let check = wait("_member", member, repr);
+                let check = relative_timeout("_member", member, repr, origin);
                 write!(code, "Shape{id}::V{index}(_member) => {check}, ").unwrap();
             }
             code.push('}');

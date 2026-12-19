@@ -315,3 +315,78 @@ pub async fn serve<M, R, D, S, C>(
         }
     }
 }
+
+// Send before waiting. Index each call by its monitor identity, so out-of-order
+// replies can be consumed immediately without rescanning all earlier replies.
+// Node positions, including duplicates, determine the order of both outputs.
+pub async fn multi_call<M: Clone, V, R: ExitReason, D: Default>(
+    caller: &Actor<M, R, D>,
+    nodes: impl Iterator<Item = &'static str>,
+    server: Option<ActorId>,
+    milliseconds: Option<u64>,
+    request: impl Fn(ActorId, ActorReference) -> M,
+    protocol: CallProtocol<M, V, R>,
+    tag: fn(&M) -> Option<ActorReference>,
+) -> io::Result<(Vec<(&'static str, V)>, Vec<&'static str>)> {
+    let deadline = Deadline::after(milliseconds);
+    let mut slots = Vec::new();
+    let mut pending = std::collections::BTreeMap::new();
+    let mut failed = None;
+    for node in nodes {
+        if let Some(pid) = server
+            && node == "nonode@nohost"
+        {
+            match caller.monitor_call(pid, protocol.down, &request) {
+                Ok(Some(reference)) => {
+                    pending.insert(reference.identity(), (reference, slots.len()));
+                }
+                Ok(None) => (),
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        slots.push((node, None));
+    }
+    while failed.is_none() && !pending.is_empty() {
+        let outcome = caller.receive(deadline, |message| {
+            let reference = tag(message)?;
+            let (_, index) = *pending.get(&reference.identity())?;
+            Some((index, reference, (protocol.select)(message, reference)?))
+        }).await;
+        let Some((index, reference, response)) = outcome else { break };
+        pending.remove(&reference.identity());
+        caller.demonitor(reference);
+        if let Call::Reply(value) = response {
+            slots[index].1 = Some(value);
+        }
+    }
+    // A partial dispatch and a timeout both revoke outstanding requests
+    // before dropping any notifications that raced with cancellation.
+    for &(reference, _) in pending.values() {
+        caller.demonitor(reference);
+    }
+    if !pending.is_empty() {
+        loop {
+            let mut removed = false;
+            caller.flush_monitor(|message| {
+                removed = tag(message).is_some_and(|r| pending.contains_key(&r.identity()));
+                removed
+            });
+            if !removed { break; }
+        }
+    }
+    if let Some(error) = failed {
+        return Err(error);
+    }
+    let mut replies = Vec::new();
+    let mut unavailable = Vec::new();
+    for (node, result) in slots {
+        match result {
+            Some(value) => replies.push((node, value)),
+            None => unavailable.push(node),
+        }
+    }
+    Ok((replies, unavailable))
+}

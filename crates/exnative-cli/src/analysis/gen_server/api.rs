@@ -19,6 +19,7 @@ pub(in crate::analysis) enum Relation {
 enum Action {
     Start(Relation),
     Call,
+    MultiCall,
     Cast,
     Reply,
     System(RequestKind),
@@ -39,7 +40,12 @@ impl Operation {
     pub(crate) fn callback_index(self, arity: usize) -> Option<usize> {
         match self.action {
             Action::Start(_) => Some(usize::from(self.api == Api::Erlang && arity == 4)),
-            Action::Call | Action::Cast | Action::Reply | Action::Stop | Action::System(_) => None,
+            Action::MultiCall
+            | Action::Call
+            | Action::Cast
+            | Action::Reply
+            | Action::Stop
+            | Action::System(_) => None,
         }
     }
 
@@ -76,6 +82,9 @@ impl Operation {
             Elixir "GenServer" "start_link" 3 => Start(Relation::Linked),
             Elixir "GenServer" "call" 2 => Call,
             Elixir "GenServer" "call" 3 => Call,
+            Elixir "GenServer" "multi_call" 2 => MultiCall,
+            Elixir "GenServer" "multi_call" 3 => MultiCall,
+            Elixir "GenServer" "multi_call" 4 => MultiCall,
             Elixir "GenServer" "cast" 2 => Cast,
             Elixir "GenServer" "reply" 2 => Reply,
             Elixir "GenServer" "stop" 1 => Stop,
@@ -89,6 +98,9 @@ impl Operation {
             Erlang "gen_server" "start_monitor" 4 => Start(Relation::Monitored),
             Erlang "gen_server" "call" 2 => Call,
             Erlang "gen_server" "call" 3 => Call,
+            Erlang "gen_server" "multi_call" 2 => MultiCall,
+            Erlang "gen_server" "multi_call" 3 => MultiCall,
+            Erlang "gen_server" "multi_call" 4 => MultiCall,
             Erlang "gen_server" "cast" 2 => Cast,
             Erlang "gen_server" "reply" 2 => Reply,
             Erlang "gen_server" "stop" 1 => Stop,
@@ -131,6 +143,7 @@ impl Operation {
             ),
             Action::System(kind) => analyzer.system_request(kind, first, args.next(), span),
             Action::Reply => analyzer.server_reply(first, args.next().expect("reply"), self.label),
+            Action::MultiCall => analyzer.multi_call(self.api, first, args, span),
             Action::Stop => analyzer.server_stop(self.api, first, args.next(), args.next(), span),
             Action::Call | Action::Cast => {
                 let kind = if self.action == Action::Call {
