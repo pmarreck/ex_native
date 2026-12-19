@@ -172,6 +172,7 @@ pub(super) fn implementation(
     let mut lowered = Vec::new();
     for (index, clause) in clauses.iter().enumerate() {
         refs.literals.clear();
+        refs.directories.clear();
         let [meta, args, guards, body] = tuple(clause) else {
             return Err("invalid clause".into());
         };

@@ -1261,6 +1261,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-saved-directory ${./tests/project/gen-server/saved-directory.ex} actor SavedClient.run"
         "server-registry ${./tests/project/gen-server/registry.ex} actor RegistryClient.run"
         "server-via ${./tests/project/gen-server/via.ex} actor ViaClient.run"
         "server-start-monitor ${./tests/project/gen-server/start-monitor.ex} actor WatchClient.run"

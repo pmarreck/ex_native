@@ -167,6 +167,9 @@ pub(super) fn expression(
                         return Err("invalid assignment".into());
                     };
                     super::updates::bind(left, right, refs);
+                    super::remote::bind(&mut refs.directories, left, right, |_, module| {
+                        module.clone()
+                    });
                     Node::Assignment {
                         pattern: Box::new(patterns::pattern(
                             left,

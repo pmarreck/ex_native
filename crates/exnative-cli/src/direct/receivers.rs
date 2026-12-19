@@ -246,7 +246,13 @@ impl Flow {
             }
             let param = |term: &Term| variable(term).and_then(|v| params.get(&v)).cloned();
             let mut child_lists = BTreeMap::new();
+            let mut directories = BTreeMap::new();
             walk(body, &mut |head, meta, args| {
+                if atom(head) == Some("=")
+                    && let [left, right] = args
+                {
+                    super::remote::bind(&mut directories, left, right, |origin, _| origin);
+                }
                 if atom(head) == Some("=")
                     && let [left, right] = args
                     && let Some(version) = variable(left)
@@ -271,8 +277,17 @@ impl Flow {
                 } else {
                     return;
                 };
+                let callbacks = if target == "Elixir.GenServer"
+                    && function == "whereis"
+                    && let [tuple] = args
+                    && let Some(origin) = variable(tuple).and_then(|v| directories.get(&v))
+                {
+                    std::slice::from_ref(*origin)
+                } else {
+                    args
+                };
                 if !exports.defines_module(target)
-                    && let Some((tuple_meta, fields)) = callback_tuple(target, function, args)
+                    && let Some((tuple_meta, fields)) = callback_tuple(target, function, callbacks)
                 {
                     let via = target == "Elixir.GenServer";
                     let index = if via { 1 } else { fields.len() - 3 };

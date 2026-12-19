@@ -22,6 +22,11 @@ while (( $# )); do
       elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-saved-directory ]]; then
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.atom == "Elixir.SavedDirectory" and .role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument) == [true, true, false]' >/dev/null
+      fi
       if [[ $name == server-via ]]; then
         # Direct directory, forwarded directory and the same module as data.
         exn explain-reachability "$file" --actor --entry "$entry/0" |

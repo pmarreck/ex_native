@@ -516,3 +516,10 @@ returns :undefined on a miss. GenServer.whereis maps the miss to nil.
 The server-registry comparison uses two partitions, queries before the
 first registration and after removal, and checks the messages from
 unknown and duplicate registries.
+
+A local variable can save a via tuple and pass it through another
+binding before lookup. The compiler retains the module or directory
+parameter by variable version. It reads the key from the original
+tuple, preserving the effects of key construction exactly once.
+The saved-directory comparison covers copying, rebinding to a PID,
+Registry lookup and a second tuple that stays ordinary data.
