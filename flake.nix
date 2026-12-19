@@ -1262,6 +1262,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-request-ids ${./tests/project/gen-server/request-ids.ex} actor RequestIds.run"
         "server-supervised-recovery ${./tests/project/gen-server/supervised-recovery.ex} actor RestartTimeout.run"
         "server-supervised-rollback ${./tests/project/gen-server/supervised-rollback.ex} actor Rollback.run"
         "server-supervised-wide ${./tests/project/gen-server/supervised-wide.ex} actor ShutdownLimit.run"

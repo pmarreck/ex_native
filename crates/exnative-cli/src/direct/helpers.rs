@@ -134,6 +134,15 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.behaviour_queries.insert(module.to_owned());
             return;
         }
+        ("gen_server", name)
+            if matches!(
+                (name, arity),
+                ("reqids_new", 0) | ("reqids_size" | "reqids_to_list", 1) | ("reqids_add", 3)
+            ) =>
+        {
+            refs.helpers.insert(ServerReport);
+            return;
+        }
         ("Elixir.GenServer" | "gen_server", "abcast") if matches!(arity, 2 | 3) => {
             refs.helpers.insert(ServerReport);
             return;

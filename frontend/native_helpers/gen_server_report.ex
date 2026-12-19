@@ -130,6 +130,22 @@ end
 defmodule ExNative.Std.Erlang.GenServer do
   @moduledoc false
 
+  # Reference keys distinguish simultaneous requests with equal labels.
+  def reqids_new, do: %{}
+
+  def reqids_size(ids) when is_map(ids), do: map_size(ids)
+  def reqids_size(_), do: :erlang.error(:badarg)
+
+  def reqids_add(id, label, ids) when is_reference(id) and is_map(ids) do
+    if :erlang.is_map_key(id, ids),
+      do: :erlang.error(:badarg),
+      else: Map.put(ids, id, label)
+  end
+  def reqids_add(_, _, _), do: :erlang.error(:badarg)
+
+  def reqids_to_list(ids) when is_map(ids), do: :maps.to_list(ids)
+  def reqids_to_list(_), do: :erlang.error(:badarg)
+
   # A standalone node has no connected peers. Explicit lists still
   # preserve repeated occurrences of this node, in the caller's order.
   def abcast(name, request) when is_atom(name), do: broadcast([node()], name, request)

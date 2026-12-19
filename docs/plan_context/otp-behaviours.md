@@ -619,3 +619,13 @@ with the invalid wait has already received shutdown. All three programs
 match the separate reference with one, two and four workers. The reference
 disables the variable crash log for these tests only. Further stack
 frames and log text still need comparison.
+
+### Request collections
+
+The Erlang gen_server request collection functions run as independently
+compiled source. The request-ids test compares empty and populated
+collections, equal labels on distinct reference keys, preservation of
+the original collection, and conversion to a list without assuming
+enumeration order. It checks badarg on a duplicate ID, a non-reference
+key, and invalid collection arguments to each operation. A request ID
+need not be a live monitor for any of these operations.
