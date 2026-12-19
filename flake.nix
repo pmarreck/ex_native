@@ -1258,6 +1258,8 @@
         "module-exports-actor ${./tests/project/module-exports.ex} actor ProbeExports.run"
         "forwarded-child-errors-native ${./tests/project/forwarded-child-errors.ex} native ForwardChild.run"
         "forwarded-child-errors-actor ${./tests/project/forwarded-child-errors.ex} actor ForwardChild.run"
+        "receiver-identity-native ${./tests/project/receiver-identity.ex} native ReceiverProbe.run"
+        "receiver-identity-actor ${./tests/project/receiver-identity.ex} actor ReceiverProbe.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"

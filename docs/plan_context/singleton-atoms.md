@@ -632,3 +632,13 @@ Supervisor now consults these exports when a module comes through a
 forwarding function. The comparison includes an absent module, a present
 module without the callback, argument effects, and a successful child.
 Neither the oracle nor its results supply the runtime callback.
+
+### Receiver identity at call sites
+
+With Api.echo/1 defined, the independent compiler used to call it for
+:Api.echo/1, a forwarded :Api receiver and apply(:Api, :echo, [value]).
+The receiver-identity comparison now verifies all three raise
+UndefinedFunctionError with the original module, function and arity.
+The argument prints once before the exception. A call through Api still
+succeeds. Both profiles matched pinned Elixir, including actor runs with
+one, two and four workers.

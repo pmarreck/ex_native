@@ -12,6 +12,15 @@ impl FunctionId {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn receiver_conflict(&self, atom: &str, name: &str, arity: usize) -> bool {
+        let module = atom.strip_prefix("Elixir.").unwrap_or(atom);
+        let id = FunctionId::new(module, name, arity);
+        self.definitions
+            .get(&id)
+            .and_then(|def| def.module_atom.as_deref())
+            .is_some_and(|declared| declared != atom)
+    }
+
     pub(super) fn apply_mfa(
         &mut self,
         module: TypedExpr,
@@ -47,6 +56,10 @@ impl Analyzer<'_> {
             .unwrap_or(&public_module);
 
         if let ExprKind::List { items, tail: None } = arguments.kind {
+            if self.receiver_conflict(&public_module, &name, items.len()) {
+                let operands = [module, function].into_iter().chain(items).collect();
+                return self.dispatch_external_call(operands, 2, &name, vec![], span);
+            }
             let target = FunctionId::new(module_name, &name, items.len());
             let adapter = self.resolve_call(&target, true, span)?;
             let (ty, kind) = self.lower_call(target, adapter, items, span)?;
@@ -68,6 +81,9 @@ impl Analyzer<'_> {
         let arities: Vec<_> = (0..=255)
             .filter(|&arity| {
                 let id = FunctionId::new(module_name, &name, arity);
+                if self.receiver_conflict(&public_module, &name, arity) {
+                    return false;
+                }
                 self.definitions
                     .get(&id)
                     .is_some_and(|function| function.public)

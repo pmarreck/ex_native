@@ -7558,31 +7558,38 @@ impl Analyzer<'_> {
             } => {
                 let target = self.expression(receiver, caller, params)?;
                 if let Some(module) = self.literal_module(&target) {
-                    let module = module.strip_prefix("Elixir.").unwrap_or(&module).to_owned();
-                    self.record_capability(
-                        "literal-module-call",
-                        &format!("{module}.{name}/{arity}"),
-                    );
-                    return self.call(expr, caller, params, Some(&module), name, args);
-                }
-                let checked = matches!(target.kind, ExprKind::Variable(version)
+                    if self.receiver_conflict(&module, name, args.len()) {
+                        let arguments = self.collection_items(args, caller, params)?;
+                        let operands = std::iter::once(target).chain(arguments).collect();
+                        self.dispatch_external_call(operands, 1, name, vec![], &expr.span)?
+                    } else {
+                        let module = module.strip_prefix("Elixir.").unwrap_or(&module).to_owned();
+                        self.record_capability(
+                            "literal-module-call",
+                            &format!("{module}.{name}/{arity}"),
+                        );
+                        return self.call(expr, caller, params, Some(&module), name, args);
+                    }
+                } else {
+                    let checked = matches!(target.kind, ExprKind::Variable(version)
                     if self.stack.last().is_some_and(|frame|
                         frame.exports.contains(&(version, name.clone(), *arity))));
-                if !checked || *arity != args.len() {
-                    return Err(self.reject(
+                    if !checked || *arity != args.len() {
+                        return Err(self.reject(
                         "EXN-TYPE-UNRESOLVED",
                         format!("call to {name}/{arity} needs a statically resolved module. Use a direct module call"),
                         &expr.span,
                     ));
+                    }
+                    let arguments = self.collection_items(args, caller, params)?;
+                    let function = TypedExpr {
+                        id: format!("{}.checked_name", expr.id),
+                        ty: self.shapes.atom(name),
+                        kind: ExprKind::Atom(name.clone()),
+                        span: expr.span.clone(),
+                    };
+                    self.apply_runtime_module(target, function, name, arguments, &expr.span)?
                 }
-                let arguments = self.collection_items(args, caller, params)?;
-                let function = TypedExpr {
-                    id: format!("{}.checked_name", expr.id),
-                    ty: self.shapes.atom(name),
-                    kind: ExprKind::Atom(name.clone()),
-                    span: expr.span.clone(),
-                };
-                self.apply_runtime_module(target, function, name, arguments, &expr.span)?
             }
             Node::List { items, tail } => {
                 let items = self.collection_items(items, caller, params)?;

@@ -461,6 +461,7 @@ tests/project/supervisor-flags.ex
 tests/project/supervisor-callbacks.ex
 tests/project/module-exports.ex
 tests/project/forwarded-child-errors.ex
+tests/project/receiver-identity.ex
 tests/project/gen-server/startup.ex
 tests/project/gen-server/computed-options.ex
 tests/project/gen-server/address-union.ex
