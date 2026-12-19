@@ -7,6 +7,7 @@ expander/cases/guard-macros.ex
 expander/cases/imports.ex
 expander/cases/macros-run-more.ex
 expander/cases/maps.ex
+expander/cases/partial-patterns.ex
 expander/cases/reachability.ex
 expander/cases/require-unknown-macros.ex
 expander/cases/structs.ex

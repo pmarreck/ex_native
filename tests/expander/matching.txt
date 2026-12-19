@@ -99,6 +99,7 @@ expander/cases/override-source.ex Elixir.ScoreClient
 expander/cases/override-source.ex Elixir.ScoreContract
 expander/cases/override-values.ex Elixir.EvaluateOverrides
 expander/cases/override-values.ex Elixir.OverrideKeys
+expander/cases/partial-patterns.ex Elixir.ExpanderCase.PartialPatterns
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
 expander/cases/protocol-targets.ex Elixir.ExpanderCase.After
 expander/cases/protocol-targets.ex Elixir.ExpanderCase.Blue

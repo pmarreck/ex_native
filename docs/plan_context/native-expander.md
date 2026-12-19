@@ -1630,3 +1630,26 @@ The comparison sorts checker messages by position separately from the
 ordered expansion warnings. It compares the complete message, position,
 span and multiplicity. Identical partial patterns and type-based
 redundancy diagnostics have different messages and remain open.
+
+### Partial patterns and nested handlers, 2026-12-18
+
+The independent checker now compares the surviving fields of a pattern
+after matching literal values and constructors. A repeated variable adds
+an equality condition. A guarded wildcard splits a run of literal patterns
+without covering later clauses. Equal list, tuple, map and binary patterns
+can hide a later match. A branch that covers all remaining fields reports
+the first clause it hides.
+
+In a try expression the rescue and catch heads share a dispatch. A plain
+rescue covers errors, including a later error catch. Selecting exception
+types leaves other errors reachable. The oracle exposed four missing
+warnings across three preexisting inputs when the original implementation
+only checked definition heads. The comparison now includes case, receive
+and anonymous function arrows. The partial-patterns fixture has twenty
+checker messages. The location is the definition name or the arrow token.
+
+The focused comparison matches 916 modules across 580 standalone programs
+and the library, all 178 rejections and the warnings of 758 programs.
+The separate project comparison adds 62 modules. Elixir type-based
+redundancy reports are still distinct. Complex overlapping maps and
+bitstrings need additional cases.

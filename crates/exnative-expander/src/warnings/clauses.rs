@@ -1,4 +1,4 @@
-//! Clauses the Erlang compiler drops after an unconditional match.
+//! Clauses the Erlang compiler drops after a covering match.
 //! Work on final definitions so overrides and omitted private functions
 //! have the same effect as in the emitted module.
 
@@ -11,6 +11,8 @@ use crate::functions::Definition;
 use crate::meta::{self, atom, list, triple};
 use crate::state::Env;
 
+mod arrows;
+mod patterns;
 type Key = (String, usize);
 
 pub(crate) fn check_clauses(
@@ -24,18 +26,23 @@ pub(crate) fn check_clauses(
         return;
     }
     for (key, definition) in definitions {
-        if definition.clauses.len() < 2 || unreachable.binary_search(key).is_ok() {
+        if unreachable.binary_search(key).is_ok() {
             continue;
         }
         let (name, arity) = key;
         let mut first = None;
+        let mut partial = patterns::Patterns::default();
         for clause in &definition.clauses {
             let Term::Tuple(fields) = clause else {
                 continue;
             };
-            let [at, args, guards, _] = fields.as_slice() else {
+            let [at, args, guards, body] = fields.as_slice() else {
                 continue;
             };
+            arrows::walk(e, body);
+            if definition.clauses.len() < 2 {
+                continue;
+            }
             if let Some(line) = first {
                 if !meta::is_true(at, "generated") {
                     e.warnings.borrow_mut().checker.push(CheckerWarning {
@@ -49,16 +56,19 @@ pub(crate) fn check_clauses(
                 }
             } else if unconditional(args, guards) {
                 first = Some(meta::line(at));
+            } else if let Some(args) = list(args) {
+                partial.check(e, at, args, unguarded(guards));
             }
         }
     }
 }
 
+fn unguarded(guards: &Term) -> bool {
+    list(guards).is_some_and(|gs| gs.is_empty() || gs.iter().any(|g| atom(g) == Some("true")))
+}
+
 fn unconditional(args: &Term, guards: &Term) -> bool {
-    let Some(guards) = list(guards) else {
-        return false;
-    };
-    if !guards.is_empty() && !guards.iter().any(|guard| atom(guard) == Some("true")) {
+    if !unguarded(guards) {
         return false;
     }
     let mut bound = BTreeSet::new();
@@ -105,5 +115,38 @@ end";
     assert_eq!(
         warning.message,
         "this clause for add/1 cannot match because a previous clause at line 2 always matches"
+    );
+}
+
+#[test]
+fn partial_patterns_respect_guards_and_repeated_variables() {
+    use crate::definitions::{Expansion, expand_file};
+    use exnative_syntax::parse::{Options, string_to_quoted};
+    let source = r"defmodule Partial do
+  def exact({a, a}), do: a
+  def exact({_, _}), do: :pair
+  def exact({:a, :b}), do: :hidden
+  def guarded(:atom), do: 1
+  def guarded(x) when is_integer(x), do: x
+  def guarded(:atom), do: 3
+end";
+    let forms = string_to_quoted(
+        source,
+        "partial.ex",
+        Options {
+            columns: true,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let Expansion::Modules { warnings, .. } = expand_file(&forms, "partial.ex").unwrap() else {
+        panic!("valid definitions rejected")
+    };
+    assert_eq!(warnings.checker.len(), 1);
+    let warning = &warnings.checker[0];
+    assert_eq!((warning.line, warning.column), (4, Some(7)));
+    assert_eq!(
+        warning.message,
+        "this clause cannot match because a previous clause at line 3 matches the same pattern as this clause"
     );
 }
