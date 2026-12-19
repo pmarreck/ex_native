@@ -445,8 +445,8 @@ a supervisor. The supervisor call is the subject of a case.
 
 ### Branch-specific child policies
 
-The compiler checks each returning clause of child_spec/1. The child ID,
-startup module, function and arity must agree. Startup argument types are
+The compiler checks each returning clause of child_spec/1. The child ID
+and startup arity must agree. Startup argument types are
 joined by position. When policies differ, the callback must explicitly
 provide the varying keys in each result. The supervisor reads those keys
 from the same callback result as the arguments. Effects still occur once.
@@ -454,7 +454,7 @@ from the same callback result as the arguments. Effects still occur once.
 In supervised-clauses the temporary child starts once and the permanent
 child starts twice after a sibling exits. Both runs use the same bound
 child list shape. The Rust check also changes the second clause to name
-another function or supply an invalid restart policy. Neither case can
+an undefined function, change the ID or supply an invalid restart policy. Neither case can
 silently use the first clause.
 
 The finite shutdown range currently ends at 4,294,967,295 ms. OTP
@@ -465,3 +465,10 @@ exit still requires the supervisor error frames. Until then both
 literal and varying policies reject an oversized delay at compile time.
 Checks exercise both sides of the boundary and the varying implicit
 shutdown defaults of supervisor and worker children.
+
+The supervised-targets program chooses different modules and functions
+in the two clauses. The analyzer checks each exact pair for a public
+function and records only those pairs in the startup dispatch. The
+supervisor saves the chosen pair alongside the arguments. The permanent
+branch invokes AlternativeStart twice with one call to child_spec/1.
+The temporary branch invokes the other function once.

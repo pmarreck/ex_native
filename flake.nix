@@ -1228,6 +1228,7 @@
         cd "$out"
         file=${./tests/project/gen-server/supervised-clauses.ex}
         sed '/def child_spec({parent, false})/,/^  end/s/:start_link/:other/' "$file" >wrong-start.ex
+        sed '/def child_spec({parent, false})/,/^  end/s/id: :conditional/id: :other/' "$file" >wrong-id.ex
         sed 's/restart: :temporary/restart: :invalid/' "$file" >wrong-policy.ex
         sed 's/shutdown: :infinity/shutdown: 4294967295/' "$file" >last-delay.ex
         sed 's/4294967295/4294967296/' last-delay.ex >wide-delay.ex
@@ -1278,6 +1279,7 @@
         "server-system-reference ${./tests/project/gen-server/system-reference.ex} actor IdentityContract.run"
         "server-system-terminate ${./tests/project/gen-server/system-terminate.ex} actor TerminationOrder.run"
         "server-supervised-shutdown ${./tests/project/gen-server/supervised-shutdown.ex} actor ShutdownPolicy.run"
+        "server-supervised-targets ${./tests/project/gen-server/supervised-targets.ex} actor RestartPolicy.run"
         "server-supervised-bound ${./tests/project/gen-server/supervised-bound.ex} actor BoundSupervisor.run"
         "server-supervised-forward ${./tests/project/gen-server/supervised-forward.ex} actor ForwardedStart.run"
         "server-supervised-branch ${./tests/project/gen-server/supervised-branch.ex} actor ConditionalStart.run"

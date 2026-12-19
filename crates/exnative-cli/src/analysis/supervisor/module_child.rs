@@ -21,15 +21,6 @@ struct Branch {
     has_shutdown: bool,
 }
 
-impl Branch {
-    fn same_target(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.module == other.module
-            && self.function == other.function
-            && self.positions.len() == other.positions.len()
-    }
-}
-
 impl Analyzer<'_> {
     fn child_branch(
         &self,
@@ -159,11 +150,17 @@ impl Analyzer<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let mut branches = branches.into_iter();
         let mut plan = branches.next().ok_or_else(unsupported)?;
+        let mut targets =
+            std::collections::BTreeSet::from([(plan.module.clone(), plan.function.clone())]);
         for branch in branches {
-            if !plan.same_target(&branch) {
-                return Err(self.reject("EXN-SUPERVISOR",
-                    "child_spec/1 branches must agree on child ID and startup module, function and arity", span));
+            if plan.id != branch.id || plan.positions.len() != branch.positions.len() {
+                return Err(self.reject(
+                    "EXN-SUPERVISOR",
+                    "child_spec/1 branches must agree on child ID and startup arity",
+                    span,
+                ));
             }
+            targets.insert((branch.module, branch.function));
             plan.has_restart &= branch.has_restart;
             plan.has_shutdown &= branch.has_shutdown;
             if plan.restart != branch.restart {
@@ -185,11 +182,7 @@ impl Analyzer<'_> {
                 span,
             ));
         }
-        let target = FunctionId::new(
-            plan.module.strip_prefix("Elixir.").unwrap_or(&plan.module),
-            &plan.function,
-            plan.positions.len(),
-        );
+        let select_target = targets.len() > 1;
         let id = plan.id;
         let positions = plan.positions;
         let policy = (plan.restart, plan.shutdown);
@@ -220,6 +213,16 @@ impl Analyzer<'_> {
                 fields.push(make(key, self.dot_field(bound_spec(), key, span)?));
             }
         }
+        if select_target {
+            for (index, field) in [(0, "module"), (1, "function")] {
+                let start = make(field, self.dot_field(bound_spec(), "start", span)?);
+                let index = make(field, (Type::Integer, ExprKind::Integer(index)));
+                fields.push(make(
+                    field,
+                    self.lower_adapter(Adapter::TupleElement, vec![start, index], span)?,
+                ));
+            }
+        }
         let result = if fields.is_empty() {
             args
         } else {
@@ -238,11 +241,12 @@ impl Analyzer<'_> {
             self.case_expression(vec![call], vec![clause], true, MatchFailure::Unreachable),
         );
         let arguments = ChildArguments::Callback {
+            select_target,
             input: Box::new(input),
             list: Box::new(args),
             positions,
         };
-        self.plan_child(id, policy, target, arguments, &child.id, span)
+        self.module_starts(id, policy, targets, arguments, &child.id, span)
     }
 }
 

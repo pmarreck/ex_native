@@ -1,4 +1,5 @@
 mod module_child;
+mod targets;
 use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
 use crate::analysis::CanonicalTypes;
 use crate::diagnostic::{Diagnostic, Span};
@@ -13,6 +14,7 @@ pub enum ChildArguments {
         input: Box<TypedExpr>,
         list: Box<TypedExpr>,
         positions: Vec<Type>,
+        select_target: bool,
     },
 }
 
@@ -30,19 +32,22 @@ impl ChildArguments {
         }
     }
 
-    pub fn callback(&self) -> Option<(&TypedExpr, &[Type])> {
+    pub fn callback(&self) -> Option<(&TypedExpr, &[Type], bool)> {
         match self {
             Self::Direct(_) => None,
             Self::Callback {
-                list, positions, ..
-            } => Some((list, positions)),
+                list,
+                positions,
+                select_target,
+                ..
+            } => Some((list, positions, *select_target)),
         }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &TypedExpr> {
         self.inputs()
             .iter()
-            .chain(self.callback().map(|(list, _)| list))
+            .chain(self.callback().map(|(list, _, _)| list))
     }
 }
 
@@ -343,6 +348,24 @@ impl Analyzer<'_> {
         site: &str,
         span: &Span,
     ) -> Result<SupervisorChild, Diagnostic> {
+        let arguments = arguments.into();
+        let start = self.child_start(target, &arguments, site, span)?;
+        Ok(SupervisorChild {
+            id,
+            restart: policy.0,
+            shutdown: policy.1,
+            start,
+            arguments,
+        })
+    }
+
+    fn child_start(
+        &mut self,
+        target: FunctionId,
+        arguments: &ChildArguments,
+        site: &str,
+        span: &Span,
+    ) -> Result<TypedExpr, Diagnostic> {
         if !self
             .definitions
             .get(&target)
@@ -354,10 +377,9 @@ impl Analyzer<'_> {
                 span,
             ));
         }
-        let arguments = arguments.into();
         let mut bindings = Vec::with_capacity(target.arity);
         for index in 0..target.arity {
-            let (ty, at) = match &arguments {
+            let (ty, at) = match arguments {
                 ChildArguments::Direct(items) => (items[index].ty, &items[index].span),
                 ChildArguments::Callback {
                     positions, list, ..
@@ -373,18 +395,11 @@ impl Analyzer<'_> {
             bindings.push(binding);
         }
         let (target, ty) = self.visit(&target, &bindings, span)?;
-        let start = TypedExpr {
+        Ok(TypedExpr {
             id: format!("{site}.start"),
             span: span.clone(),
             ty,
             kind: ExprKind::Call(target, bindings),
-        };
-        Ok(SupervisorChild {
-            id,
-            restart: policy.0,
-            shutdown: policy.1,
-            start,
-            arguments,
         })
     }
 }

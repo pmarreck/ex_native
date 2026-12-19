@@ -459,6 +459,7 @@ tests/project/gen-server/supervised-policy.ex
 tests/project/gen-server/system-reference.ex
 tests/project/gen-server/system-terminate.ex
 tests/project/gen-server/supervised-shutdown.ex
+tests/project/gen-server/supervised-targets.ex
 tests/project/gen-server/supervised-bound.ex
 tests/project/gen-server/supervised-forward.ex
 tests/project/gen-server/supervised-branch.ex

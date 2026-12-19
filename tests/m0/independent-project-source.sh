@@ -26,10 +26,15 @@ while (( $# )); do
         # Change only the second clause. Inspecting the first map alone
         # would silently plan the wrong function or admit an invalid policy.
         if exn check --actor --entry "$entry/0" wrong-start.ex >wrong-start.log 2>&1; then
-          echo "accepted inconsistent startup functions" >&2
+          echo "accepted an undefined startup function" >&2
           exit 1
         fi
-        grep -F 'child_spec/1 branches must agree' wrong-start.log
+        grep -F 'child startup requires a reachable public function' wrong-start.log
+        if exn check --actor --entry "$entry/0" wrong-id.ex >wrong-id.log 2>&1; then
+          echo "accepted inconsistent child identities" >&2
+          exit 1
+        fi
+        grep -F 'child_spec/1 branches must agree' wrong-id.log
         if exn check --actor --entry "$entry/0" wrong-policy.ex >wrong-policy.log 2>&1; then
           echo "accepted an invalid restart policy" >&2
           exit 1

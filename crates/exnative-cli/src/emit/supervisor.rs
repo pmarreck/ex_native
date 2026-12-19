@@ -153,7 +153,7 @@ pub(super) fn emit_child<'a>(
         ChildShutdown::Graceful(time) => format!("supervisor::Shutdown::Graceful({time:?})"),
     };
     rust.push_str("{ ");
-    let arity = if let Some((list, positions)) = child.arguments.callback() {
+    let arity = if let Some((list, positions, select_target)) = child.arguments.callback() {
         let FactoryKind::Supervisor(index) = factory else {
             unreachable!("application start/2 takes direct arguments")
         };
@@ -162,7 +162,7 @@ pub(super) fn emit_child<'a>(
         rust.push_str("; ");
         let dynamic_restart = matches!(child.restart, ChildRestart::FromSpec);
         let dynamic_shutdown = matches!(child.shutdown, ChildShutdown::FromSpec);
-        let list_type = if dynamic_restart || dynamic_shutdown {
+        let list_type = if dynamic_restart || dynamic_shutdown || select_target {
             let Some(Shape::Tuple(fields)) = representation.shapes.get(list.ty) else {
                 unreachable!("policy and arguments")
             };
@@ -179,6 +179,14 @@ pub(super) fn emit_child<'a>(
                 write!(rust, "let _shutdown = {value}; ").unwrap();
             }
             let position = fields.len() - 1;
+            if select_target {
+                let mfa = position - 2;
+                for field in 0..2 {
+                    let slot = positions.len() + field;
+                    let selector = mfa + field;
+                    write!(rust, "let _child_arg{slot} = _arguments.{selector}; ").unwrap();
+                }
+            }
             write!(rust, "let _arguments = &_arguments.{position}; ").unwrap();
             fields[position]
         } else {
@@ -204,7 +212,7 @@ pub(super) fn emit_child<'a>(
                 write!(rust, "let _child_arg{position} = {value}; ").unwrap();
             }
         }
-        positions.len()
+        positions.len() + if select_target { 2 } else { 0 }
     } else {
         for (position, arg) in child.arguments.inputs().iter().enumerate() {
             write!(rust, "let _child_arg{position} = ").unwrap();
