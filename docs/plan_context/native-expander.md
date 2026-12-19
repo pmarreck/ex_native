@@ -1663,3 +1663,15 @@ in native and actor programs. The pinned expansion comparison matches
 980 modules across 581 standalone programs, the library and 21 projects,
 all 178 rejected programs and the warnings across 759 inputs. The
 executable fixture prints {5, 5, 7} in both profiles.
+
+### Application callbacks
+
+The evaluator runs Application.__using__/1 from independent macro
+source through the ordinary use and require path. The default stop/1
+returns :ok and an override can call super. Both profiles match the
+pinned callback results for application-defaults.ex. A direct expansion
+probe shows why this is a behavior comparison. The kept file and line
+identify the independent application.ex definition, while the pinned
+compiler identifies its own source. The independent-location comparison
+still checks metadata exactly for common input. Starting an application
+tree requires additional runtime support.

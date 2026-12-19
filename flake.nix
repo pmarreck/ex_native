@@ -1238,6 +1238,8 @@
       projectSourceArgs = pkgs.lib.concatStringsSep " " [
         "kept-native ${./tests/m0/independent-location.ex} native KeptDefinition.run"
         "kept-actor ${./tests/m0/independent-location.ex} actor KeptDefinition.run"
+        "app-defaults-native ${./tests/project/application-defaults.ex} native AppClient.run"
+        "app-defaults-actor ${./tests/project/application-defaults.ex} actor AppClient.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"

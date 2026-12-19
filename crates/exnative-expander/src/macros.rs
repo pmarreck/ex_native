@@ -44,10 +44,12 @@ pub(crate) fn external_payload(receiver: &str, e: &Env) -> Option<Rc<Term>> {
     thread_local! {
         static INTEGER: Option<Rc<Term>> = integer_guards();
         static SERVER: Option<Rc<Term>> = builtin("Elixir.GenServer", "gen_server.ex", include_str!("macros/gen_server.ex"));
+        static APPLICATION: Option<Rc<Term>> = builtin("Elixir.Application", "application.ex", include_str!("macros/application.ex"));
     }
     match receiver {
         "Elixir.Integer" => INTEGER.with(Clone::clone),
         "Elixir.GenServer" => SERVER.with(Clone::clone),
+        "Elixir.Application" => APPLICATION.with(Clone::clone),
         _ => None,
     }
 }
