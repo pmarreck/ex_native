@@ -96,7 +96,7 @@ check_determinism() {
 }
 check_determinism
 
-# Native and BEAM must agree on the output and on the key error with its map.
+# Compare output and require the same missing key and all map entries.
 check_deep() {
     local app=$1 entry=$2 status=$3 executable
     executable=$(artifact "$app" executable) || exit
@@ -108,17 +108,19 @@ check_deep() {
     cmp -s deep-beam.out "$stdout" || { diff -u deep-beam.out "$stdout" >&2; die "deep map output differs for $entry"; }
     if ((status)); then
         banner "$stderr" >deep-native.banner
-        [[ -s deep-beam.banner ]] || die "missing oracle KeyError for $entry"
-        cmp -s deep-beam.banner deep-native.banner || {
-            diff -u deep-beam.banner deep-native.banner >&2
-            die "native KeyError differs for $entry"
-        }
+        # A KeyError prints the map in its own iteration order (decision
+        # 0006). Check both banners exactly, including nested maps.
+        local prefix="** (KeyError) key $4 not found in:"$'\n\n    '
+        expect_bytes deep-beam.banner "$prefix$5"$'\n'
+        expect_bytes deep-native.banner "$prefix${6:-$5}"$'\n'
     fi
 }
 check_deep deep-maps main 0
-check_deep deep-maps-inner missing_inner 1
-check_deep deep-maps-update missing_update 1
-check_deep deep-maps-fetch missing_fetch 1
+check_deep deep-maps-inner missing_inner 1 :middle \
+    '%{left: %{m: 2, n: 1}, right: %{m: 4, n: 3}}' \
+    '%{left: %{n: 1, m: 2}, right: %{n: 3, m: 4}}'
+check_deep deep-maps-update missing_update 1 :top '%{m: 2, n: 1}' '%{n: 1, m: 2}'
+check_deep deep-maps-fetch missing_fetch 1 :two '%{one: 1}'
 
 collection_prefix=$'0\n1\npayload\n42\nnone\nmissing\nevaluate default\nfirst\n\n'
 collection_suffix=$'append left\nappend right\nnorth south west east\ntrue\ntrue\ntrue\ntrue\n'

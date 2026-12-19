@@ -105,3 +105,19 @@ to explicit sorting on the same tuple. Both levels have atom keys in
 reverse order. The result of IO.inspect also matches the original input.
 The actor comparison on 2026-12-18 checked the output against explicit
 sorting in pinned Elixir with one, two and four native workers.
+
+### Map rendering, 2026-12-18
+
+Kernel.inspect and diagnostic text now keep iteration order. The output
+call decides whether to sort, so the same renderer can format nested maps
+in either order. IO.inspect uses exact native key order. An explicit
+request for Elixir's sort_maps still requires proof that ordinary term
+order can sort the keys without ties. The negative controls include
+signed zero, equal integer and float keys, and a possible struct tag.
+
+The independent-report program observes the same nested value through
+both calls, both explicit sorting settings and a missing-key error.
+The upstream comparisons request sorting for literals whose insertion
+order differs from the order of an OTP flat map. The separate test of
+VM atom creation order remains in place. The independent program checks
+the raw order of binary keys including a non-UTF-8 key.

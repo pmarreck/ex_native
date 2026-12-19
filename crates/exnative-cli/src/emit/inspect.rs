@@ -5,6 +5,8 @@ use crate::shapes::{Repr, Shape, Shapes};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+mod records;
+use records::*;
 pub(super) fn function(ty: Repr) -> String {
     match ty {
         Repr::Integer => "inspect_integer".into(),
@@ -32,13 +34,7 @@ pub(super) fn emit<'a>(
     let mut custom_layouts = BTreeMap::<_, BTreeMap<_, _>>::new();
     for entry in program.functions.values() {
         entry.body.walk(&mut |expression| {
-            if let ExprKind::InspectValue {
-                value,
-                sorted_maps,
-                custom,
-                ..
-            } = &expression.kind
-            {
+            if let ExprKind::InspectValue { value, custom, .. } = &expression.kind {
                 if let Some(dispatch) = custom {
                     for call in &dispatch.calls {
                         let input = match &call.kind {
@@ -55,7 +51,7 @@ pub(super) fn emit<'a>(
                     }
                 }
                 assert!(
-                    shapes.inspect_layouts(value.ty, &mut layouts, *sorted_maps, &mut |ty| {
+                    shapes.inspect_layouts(value.ty, &mut layouts, false, &mut |ty| {
                         custom_layouts.contains_key(&shapes.repr(ty))
                     })
                 );
@@ -302,7 +298,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             }
             Shape::List(None) => r#"out.colored_text("[]", InspectColor::List);"#.into(),
             Shape::Map(None, _) => r#"out.colored_text("%{", InspectColor::Map); out.colored_text("}", InspectColor::Map);"#.into(),
-            Shape::Map(Some((key, item)), _) => sorted_map(*key, *item, representation),
+            Shape::Map(Some((key, item)), _) => map(*key, *item, representation),
             Shape::ImproperCons { .. } => {
                 let (heads, tail) = representation.shapes.cons_prefix(ty);
                 let tail_fn = function(representation.shapes.repr(tail));
@@ -358,173 +354,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
     }
 }
 
-fn struct_fields<'a>(
-    name: &str,
-    fields: impl Iterator<Item = (usize, &'a str, Type)>,
-    filter: &str,
-    shapes: &Shapes,
-) -> String {
-    let open = format!("%{name}{{");
-    let mut arms = String::new();
-    let mut field_count = 0;
-    for (index, label, ty) in fields {
-        let nested = function(shapes.repr(ty));
-        write!(arms, "{field_count} => {{ out.colored_text({label:?}, InspectColor::Atom); out.text.push(b' '); {nested}(out, &value.{index}); }}, ").unwrap();
-        field_count += 1;
-    }
-    let indices = if filter.is_empty() {
-        format!("0..{field_count}")
-    } else {
-        format!("(0..{field_count}){filter}")
-    };
-    format!(
-        r#"out.sequence({open:?}, "}}", SectionStyle::Strict, {indices}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#
-    )
-}
-
-fn version(
-    fields: &[(String, Type)],
-    order: [usize; 5],
-    representation: Representation<'_>,
-) -> String {
-    let [_, _, _, pre, build] = order;
-    let pre_present = if representation.shapes.is_empty_list(fields[pre].1) {
-        "false".to_owned()
-    } else {
-        format!("value.{pre}.len() != 0")
-    };
-    let build_type = fields[build].1;
-    let build_present = if representation
-        .shapes
-        .alternatives(&build_type)
-        .iter()
-        .any(|member| member.is_atom())
-    {
-        let atom =
-            representation.project_operand(&format!("&value.{build}"), build_type, Type::ATOM);
-        format!("!({atom}).is_some_and(|atom| *atom == \"nil\")")
-    } else {
-        "true".to_owned()
-    };
-    let filter = format!(
-        ".filter(|index| match *index {{ 3 => {pre_present}, 4 => {build_present}, _ => true }})"
-    );
-    let fields = order
-        .into_iter()
-        .zip(["major:", "minor:", "patch:", "pre:", "build:"])
-        .map(|(index, label)| (index, label, fields[index].1));
-    struct_fields("Version", fields, &filter, representation.shapes)
-}
-
-fn iso_year_fits_sigil(year: usize, bigint: bool) -> String {
-    if bigint {
-        format!("matches!(&value.{year}, Integer::Small(-9999..=9999))")
-    } else {
-        format!("(-9999..=9999).contains(&value.{year})")
-    }
-}
-
-fn iso_time_components([hour, minute, second, microsecond]: [usize; 4], bigint: bool) -> String {
-    iso_integer_values(
-        &format!(
-            "&value.{hour}, &value.{minute}, &value.{second}, &value.{microsecond}.0, &value.{microsecond}.1"
-        ),
-        bigint,
-    )
-}
-
-fn iso_integer_values(fields: &str, bigint: bool) -> String {
-    let integers = if bigint {
-        r#".map(|component| match component {
-            Integer::Small(value) => *value,
-            Integer::Big(_) => unreachable!("validated ISO component"),
-        })"#
-    } else {
-        ".map(|component| *component)"
-    };
-    format!("[{fields}]{integers}")
-}
-
-fn regex(
-    source: usize,
-    options: usize,
-    options_ty: Type,
-    representation: Representation<'_>,
-) -> String {
-    let opts = representation
-        .shapes
-        .list_element(options_ty)
-        .expect("regex options list");
-    let modifiers = match opts {
-        Some(ty) => {
-            let option = regex_option(ty, "_option", representation);
-            format!("regex_modifiers(value.{options}.iter().map(|_option| {option}))")
-        }
-        None => "Some(String::new())".into(),
-    };
-    let inspect_options = function(representation.shapes.repr(options_ty));
-    format!(
-        r#"let source = value.{source}.as_bytes();
-        if let Some(modifiers) = {modifiers} {{
-            out.paint(InspectColor::Regex, |out| {{
-                out.text.push_str("~r/");
-                out.text.push_str(&escape_regex_sigil(source));
-                out.text.push(b'/');
-                out.text.push_str(&modifiers);
-            }});
-        }} else {{
-            let remaining = out.remaining;
-            out.text.push_str("Regex.compile!(");
-            out.byte_string(source);
-            out.remaining = remaining;
-            out.text.push_str(", ");
-            {inspect_options}(out, &value.{options});
-            out.remaining = remaining;
-            out.text.push(b')');
-        }}"#
-    )
-}
-
-fn regex_option(ty: Type, value: &str, representation: Representation<'_>) -> String {
-    match representation.shapes.get(ty) {
-        None if ty.is_atom() => format!("RegexInspectOption::Atom(*{value})"),
-        Some(Shape::Union(options)) => {
-            let Repr::Shape(id) = representation.shapes.repr(ty) else {
-                unreachable!()
-            };
-            let mut output = format!("match {value} {{ ");
-            for (index, &option) in options.iter().enumerate() {
-                let tag = regex_option(option, "_option", representation);
-                write!(output, "Shape{id}::V{index}(_option) => {tag}, ").unwrap();
-            }
-            output.push('}');
-            output
-        }
-        Some(Shape::Tuple(fields))
-            if fields.len() == 2
-                && fields.iter().all(|field| {
-                    representation
-                        .shapes
-                        .alternatives(field)
-                        .iter()
-                        .any(|member| member.is_atom())
-                }) =>
-        {
-            let first =
-                representation.project_operand(&format!("&{value}.0"), fields[0], Type::ATOM);
-            let second =
-                representation.project_operand(&format!("&{value}.1"), fields[1], Type::ATOM);
-            format!(
-                r#"if matches!(({first}, {second}), (Some(&"newline"), Some(&"anycrlf"))) {{
-                RegexInspectOption::NewlineAnyCrlf
-            }} else {{ RegexInspectOption::Other }}"#
-            )
-        }
-        _ => "RegexInspectOption::Other".into(),
-    }
-}
-
-fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> String {
+fn map(key: Type, item: Type, representation: Representation<'_>) -> String {
     let order = super::case::map_key_order(key, key, representation);
     let key_fn = function(representation.shapes.repr(key));
     let value_fn = function(representation.shapes.repr(item));
@@ -550,7 +380,7 @@ fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> Stri
         (String::new(), pair)
     };
     format!(
-        "let mut entries: Vec<_> = value.iter().collect(); entries.sort_unstable_by(|(_left, _), (_right, _)| {order}); {keyword} out.sequence(\"%{{\", \"}}\", SectionStyle::Strict, entries.into_iter(), |out, (key, value)| {{ {render} }});"
+        "let mut entries: Vec<_> = value.iter().collect(); if out.sort_maps {{ entries.sort_unstable_by(|(_left, _), (_right, _)| {order}); }} {keyword} out.sequence(\"%{{\", \"}}\", SectionStyle::Strict, entries.into_iter(), |out, (key, value)| {{ {render} }});"
     )
 }
 

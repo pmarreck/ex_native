@@ -736,14 +736,9 @@ impl Shapes {
             }
             Some(Shape::Map(None, _)) => true,
             Some(Shape::Map(Some((key, value)), fields))
-                if (sorted_maps
-                    || fields.as_ref().is_some_and(|fields| {
-                        fields.len() <= 1 || fields.keys().map(String::as_str).eq(HEAP_LIMIT_KEYS)
-                    }))
-                    && (matches!(key, Type::Atom(_) | Type::Integer | Type::Binary)
-                        || (sorted_maps
-                            && (self.is_inspect_sort_key(*key)
-                                || self.has_distinct_float_keys(ty))))
+                if (!sorted_maps
+                    || self.is_inspect_sort_key(*key)
+                    || self.has_distinct_float_keys(ty))
                     && (!self.alternatives(key).iter().any(|member| member.is_atom())
                         || !self
                             .alternatives(value)

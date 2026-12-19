@@ -8977,7 +8977,7 @@ fn expression<'a>(
             colors,
             reset_color,
             custom,
-            ..
+            sorted_maps,
         } => {
             rust.push_str("{ let _inspected = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -8992,7 +8992,7 @@ fn expression<'a>(
                 .collect::<Vec<_>>()
                 .join(", ");
             let site = custom.as_ref().map(|dispatch| dispatch.site);
-            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}, {site:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish()) }}").unwrap();
+            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}, {site:?}); _out.sort_maps = {sorted_maps}; {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish()) }}").unwrap();
         }
         ExprKind::ExceptionMessage { exception, call } => {
             rust.push_str("{ let _exception = ");

@@ -9,6 +9,7 @@ impl InspectionText for Vec<u8> {
 }
 
 struct ValueInspection {
+    sort_maps: bool,
     text: Vec<u8>,
     remaining: usize,
     printable_limit: usize,
@@ -32,6 +33,7 @@ impl ValueInspection {
     ) -> Self {
         Self {
             text: Vec::new(),
+            sort_maps: false,
             remaining,
             printable_limit,
             layout: width.map(InspectionLayout::new),

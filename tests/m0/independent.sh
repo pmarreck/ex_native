@@ -557,4 +557,19 @@ exn emit-rust "$fixtures/independent-report.ex" --native --entry ReportOrder.run
 cargo build --manifest-path report/Cargo.toml --offline --frozen
 env -i PATH=/unavailable report/target/debug/exnative-application >actual
 report='{:report, %{level: :info, meta: %{file: "node.ex", time: 10}, msg: {:string, "ready"}}}'
-printf '%s\n' "$report" "$report" | diff -u - actual
+# Two calls with the same map layout choose different orders. The error
+# also uses the order of the map, including the nested map.
+cat >expected <<EOF_REPORT
+$report
+$report
+%{z: 3, a: %{z: 1, a: 2}}
+%{a: %{a: 2, z: 1}, z: 3}
+%{z: 3, a: %{z: 1, a: 2}}
+%{a: %{a: 2, z: 1}, z: 3}
+key :missing not found in:
+
+    %{z: 3, a: %{z: 1, a: 2}}
+
+%{<<255>> => 2, "a" => 1, <<0>> => 0}
+EOF_REPORT
+diff -u expected actual

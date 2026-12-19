@@ -111,7 +111,7 @@ impl Analyzer<'_> {
         };
         let options = self.inspect_options(options)?;
         let width = (options.pretty && options.width != usize::MAX).then_some(options.width);
-        self.inspect_document(value, options, name, width)
+        self.inspect_document(value, options, name, width, false)
     }
 
     pub(super) fn inspect_to_output(
@@ -121,10 +121,8 @@ impl Analyzer<'_> {
         options: Option<&TypedExpr>,
         name: &str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let mut settings = self.inspect_options(options)?;
+        let settings = self.inspect_options(options)?;
         let width = (settings.width != usize::MAX).then_some(settings.width);
-        // IO.inspect orders nested maps even when the item is a bound variable.
-        settings.sorted_maps = true;
         let label = settings.label.clone();
         let evaluate_device = device
             .as_ref()
@@ -140,7 +138,7 @@ impl Analyzer<'_> {
                 steps: Vec::new(),
             },
         };
-        let (ty, kind) = self.inspect_document(subject(), settings, name, width)?;
+        let (ty, kind) = self.inspect_document(subject(), settings, name, width, true)?;
         let mut rendered = TypedExpr {
             id: format!("{}.rendered", value.id),
             span: value.span.clone(),
@@ -232,49 +230,17 @@ impl Analyzer<'_> {
         self.chardata_value(TypedExpr { id, span, ty, kind }, ChardataMode::Io)
     }
 
-    fn ordered_map_literal(&self, value: &TypedExpr) -> bool {
-        let ExprKind::Map(entries) = &value.kind else {
-            return false;
-        };
-        // Release OTP 28 stores up to 32 entries in a flat map. Only a
-        // comparison of two top-level atoms uses VM atom IDs instead of
-        // exact term order. Atoms inside tuple keys use exact term order.
-        const FLAT_MAP_LIMIT: usize = 32;
-        let Some(Shape::Map(layout, _)) = self.shapes.get(value.ty) else {
-            return false;
-        };
-        entries.len() <= FLAT_MAP_LIMIT
-            && layout.is_none_or(|(key, _)| self.shapes.is_inspect_sort_key(key))
-            && entries
-                .iter()
-                .filter(|(key, _)| {
-                    self.shapes
-                        .alternatives(&key.ty)
-                        .iter()
-                        .any(|member| member.is_atom())
-                })
-                .take(2)
-                .count()
-                <= 1
-            && entries.iter().all(|(key, value)| {
-                let mut layouts = BTreeMap::new();
-                let mut custom = |ty| self.custom_inspection(ty).is_some();
-                self.shapes
-                    .inspect_layouts(key.ty, &mut layouts, false, &mut custom)
-                    && self
-                        .shapes
-                        .inspect_layouts(value.ty, &mut layouts, false, &mut custom)
-            })
-    }
-
     fn inspect_document(
         &mut self,
         value: TypedExpr,
         options: InspectionOptions,
         name: &str,
         width: Option<usize>,
+        output: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let sorted_maps = options.sorted_maps || self.ordered_map_literal(&value);
+        // Explicit sort_maps requires a provable ordering. IO.inspect uses
+        // exact key order, including for maps nested in a shared layout.
+        let sorted_maps = options.sorted_maps || output;
         if let Some(Shape::Struct { module, .. }) = self.shapes.get(value.ty) {
             if module == "Elixir.Date.Range" {
                 let renderer = FunctionId::new("ExNative.Native.CalendarDateRange", "render", 1);
@@ -302,7 +268,7 @@ impl Analyzer<'_> {
         let mut custom = BTreeMap::new();
         let supported =
             self.shapes
-                .inspect_layouts(value.ty, &mut layouts, sorted_maps, &mut |ty| {
+                .inspect_layouts(value.ty, &mut layouts, options.sorted_maps, &mut |ty| {
                     if let Some(implementation) = self.custom_inspection(ty) {
                         custom.insert(ty.canonical_key(), implementation);
                         true
@@ -358,8 +324,12 @@ impl Analyzer<'_> {
             ExprKind::InspectScalar(Box::new(value))
         } else {
             self.record_capability("structured-inspection", name);
-            if sorted_maps {
-                self.record_capability("sorted-map-inspection", "Inspect options");
+            if sorted_maps
+                && layouts
+                    .values()
+                    .any(|ty| matches!(self.shapes.get(*ty), Some(Shape::Map(Some(_), _))))
+            {
+                self.record_capability("sorted-map-inspection", name);
             }
             ExprKind::InspectValue {
                 value: Box::new(value),

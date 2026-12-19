@@ -1,4 +1,4 @@
-use super::{Representation, case::map_key_order};
+use super::Representation;
 use crate::analysis::Type;
 use crate::shapes::Repr;
 use crate::shapes::Shape;
@@ -203,7 +203,6 @@ fn keyword_item_text(value: &str, ty: Type, representation: Representation<'_>) 
 }
 
 fn map_text(value: &str, key: Type, item: Type, representation: Representation<'_>) -> String {
-    let order = map_key_order(key, key, representation);
     let label = match representation.shapes.layout(key) {
         (Repr::Atom, _) => "keyword_label(*_key)".into(),
         (Repr::Shape(id), Some(Shape::Union(members))) => members
@@ -215,7 +214,5 @@ fn map_text(value: &str, key: Type, item: Type, representation: Representation<'
     };
     let key = value_text("_key", key, representation);
     let item = value_text("_item", item, representation);
-    format!(
-        "inspect_map(({value}).iter(), |_left, _right| {order}, |_key| {label}, |_key| {key}, |_item| {item})"
-    )
+    format!("inspect_map(({value}).iter(), |_key| {label}, |_key| {key}, |_item| {item})")
 }

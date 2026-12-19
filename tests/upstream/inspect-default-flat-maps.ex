@@ -18,7 +18,7 @@ defmodule NativeDefaultFlatMaps do
       {:exnative_flatmap_probe_zeta} => "zeta tuple",
       {:exnative_flatmap_probe_alpha} => "alpha tuple",
       <<255>> => "raw key"
-    }))
+    }, custom_options: [sort_maps: true]))
 
     IO.inspect(%{
       {:exnative_flatmap_probe_zeta} => word,
