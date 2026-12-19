@@ -790,7 +790,7 @@ impl Proof<'_> {
                 }
                 Ok(None)
             }
-            ExprKind::Filename(_, arguments) => {
+            ExprKind::Filename(_, arguments) | ExprKind::GlobalName(_, arguments, _) => {
                 for argument in arguments {
                     self.expression(argument, bindings)?;
                 }

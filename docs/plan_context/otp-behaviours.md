@@ -699,3 +699,18 @@ program matches pinned OTP with one, two and four workers. Reachability
 marks all four directory arguments as receivers and leaves the same alias
 in an ordinary equality test unmarked. Dynamic directory selection and
 distributed registration still need coverage.
+
+### Standalone global registrations
+
+The actor runtime has a separate global name index for programs that
+use it. It encodes keys with exact term equality. Under the process
+table lock it checks for both duplicate keys and duplicate owners and
+removes registrations before exit notifications. The default OTP policy
+rejects a second name for one PID. The runtime does not reproduce the
+logger message for that error or distributed conflict resolution.
+
+The global-keys program compares local and global registrations of the
+same atom, exact integer and float list keys, idempotent unregister,
+owner death, dead PID registration and invalid owner errors. The
+unmodified compiler rejected global.register_name/2. The new program
+matches pinned OTP with one, two and four workers.

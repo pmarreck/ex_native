@@ -293,6 +293,8 @@ fn run_actor_runtime<M, R: ExitReason, D: Default + Send + Sync + 'static, T>(
             active: BTreeMap::new(),
             endpoints: BTreeMap::new(),
             names: BTreeMap::new(),
+            #[cfg(feature = "actor-global")]
+            global: GlobalNames::default(),
             monitors: BTreeMap::new(),
             application_failure: None,
             #[cfg(feature = "actor-application-groups")]
@@ -409,6 +411,8 @@ struct ActorTasks<M, R: ExitReason> {
     active: BTreeMap<u64, AbortHandle>,
     endpoints: BTreeMap<u64, ProcessRecord<M, R>>,
     names: BTreeMap<&'static str, ActorId>,
+    #[cfg(feature = "actor-global")]
+    global: GlobalNames,
     monitors: BTreeMap<u64, Monitor<M, R>>,
     application_failure: Option<(&'static str, &'static str, R)>,
     #[cfg(feature = "actor-application-groups")]
@@ -1249,6 +1253,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
         if let Some(name) = process.name {
             tasks.names.remove(name);
         }
+        #[cfg(feature = "actor-global")]
+        tasks.global.release(pid);
         #[cfg(feature = "actor-application-groups")]
         if tasks.departed_application_group(pid, process.group_leader) {
             self.system.application_group_changed.notify_waiters();

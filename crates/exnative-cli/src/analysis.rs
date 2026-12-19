@@ -27,6 +27,8 @@ mod etf;
 pub use ets::{EtsCall, EtsOperation};
 pub use tuple_set::DynamicTupleSet;
 mod ets;
+mod global_names;
+pub use global_names::GlobalName;
 mod ets_projection;
 mod process_info;
 mod process_service;
@@ -508,6 +510,7 @@ pub enum Adapter {
         path: bool,
     },
     Ets(EtsOperation),
+    GlobalName(GlobalName),
     AccessFunction(&'static str),
     KernelPathFunction(&'static str),
     StringUnicodeFunction(&'static str),
@@ -824,6 +827,9 @@ impl Adapter {
         }
         match (id.module.as_str(), id.name.as_str(), id.arity) {
             ("ets", function, arity) => EtsOperation::resolve(function, arity).map(Self::Ets),
+            ("global", "register_name", 2) => Some(Self::GlobalName(GlobalName::Register)),
+            ("global", "whereis_name", 1) => Some(Self::GlobalName(GlobalName::Lookup)),
+            ("global", "unregister_name", 1) => Some(Self::GlobalName(GlobalName::Unregister)),
             ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServe(EtfPayload::Int64)),
             ("ExNative.ETF", "serve_integer", 1) => Some(Self::EtfServe(EtfPayload::Integer)),
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
@@ -2035,6 +2041,7 @@ impl Adapter {
             Self::BinaryFunction(label) => label,
             Self::Filename { operation, path } => operation.name(path),
             Self::Ets(operation) => operation.name(),
+            Self::GlobalName(op) => op.name(),
             Self::AccessFunction(label) => label,
             Self::KernelPathFunction(label) => label,
             Self::StringUnicodeFunction(label) => label,
@@ -2686,6 +2693,7 @@ impl Adapter {
             Self::IoInputDevice => "io-input-device",
             Self::IoScanCallback | Self::IoScanDispatch => "function-apply",
             Self::Ets(_)
+            | Self::GlobalName(_)
             | Self::ActorSelf
             | Self::ActorGroupLeader { .. }
             | Self::ActorSetGroupLeader { .. }
@@ -3411,6 +3419,7 @@ impl TypedExpr {
             | ExprKind::Udp(UdpCall { args: items, .. })
             | ExprKind::ActorTimer(TimerCall { args: items, .. })
             | ExprKind::Filename(_, items)
+            | ExprKind::GlobalName(_, items, _)
             | ExprKind::Ets(EtsCall { args: items, .. })
             | ExprKind::Case {
                 subjects: items, ..
@@ -4612,6 +4621,7 @@ pub enum ExprKind {
         elixir: bool,
     },
     Ets(EtsCall),
+    GlobalName(GlobalName, Vec<TypedExpr>, Type),
     UndefinedMfa {
         module: String,
         function: String,
@@ -10044,6 +10054,7 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::Ets(operation) => return self.lower_ets(operation, args.collect(), span),
+            Adapter::GlobalName(op) => return self.global_name(op, args.collect(), span),
             Adapter::BinaryFunction(label) => {
                 let (_, function) = label
                     .split_once('.')

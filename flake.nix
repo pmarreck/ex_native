@@ -1262,6 +1262,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-global-keys ${./tests/project/gen-server/global-keys.ex} actor GlobalKeys.run"
         "server-async-via ${./tests/project/gen-server/async-via.ex} actor AsyncVia.run"
         "server-async-invalid ${./tests/project/gen-server/async-invalid.ex} actor GroupLimits.run"
         "server-async-cancel ${./tests/project/gen-server/async-cancel.ex} actor CancelMany.run"
@@ -8442,6 +8443,8 @@
         include!("${./crates/exnative-cli/src/runtime/process_alias.rs}");
         #[cfg(feature = "actor-aliases")]
         include!("${./crates/exnative-cli/src/runtime/process_monitor.rs}");
+        #[cfg(feature = "actor-global")]
+        include!("${./crates/exnative-cli/src/runtime/global_names.rs}");
         #[cfg(feature = "actor-timers")]
         include!("${./crates/exnative-cli/src/runtime/process_timer.rs}");
         #[cfg(feature = "actor-ets")]
@@ -8523,6 +8526,7 @@
         ${progressLimit} 60 2m cargo test --frozen --target ${target}
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases,actor-timers,actor-ets
+        ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-global
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-saved-calls
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-status
         touch "$out"

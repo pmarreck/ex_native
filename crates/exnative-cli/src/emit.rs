@@ -134,6 +134,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "tcp",
     "udp",
     "actor-aliases",
+    "actor-global",
     "application-environment-controller",
     "actor-timers",
     "actor-saved-calls",
@@ -1654,6 +1655,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
+        if capabilities.contains_key("actor-global") {
+            rust.push_str(include_str!("runtime/global_names.rs"));
+        }
         if representation.track_function {
             rust.push_str(include_str!("runtime/actor_location.rs"));
         }
@@ -1833,6 +1837,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     if capabilities.contains_key("process-aliases") {
         runtime_features.push("actor-aliases");
+    }
+    if capabilities.contains_key("actor-global") {
+        runtime_features.push("actor-global");
     }
     if capabilities.contains_key("process-timers") {
         runtime_features.push("actor-timers");
@@ -4361,6 +4368,32 @@ fn expression<'a>(
             representation.record_call(rust, "erlang", "register", 2);
             let reserved = builtin_function_clause("Process.register/2");
             write!(rust, "; match _actor.register(_pid, _name) {{ Ok(()) => \"true\", Err(actor_runtime::RegisterError::Reserved) => return Err({reserved}), Err(actor_runtime::RegisterError::Unavailable | actor_runtime::RegisterError::AlreadyNamed | actor_runtime::RegisterError::Taken(_)) => return Err(RuntimeError::ProcessRegistration(_pid.to_string(), _name)), }} }}").unwrap();
+        }
+        ExprKind::GlobalName(op, args, pid) => {
+            use crate::analysis::GlobalName;
+            rust.push_str("{ let _key = ");
+            expression(&args[0], indices, rust, line, mappings, representation);
+            let key = map_keys::identity("&_key", args[0].ty, representation);
+            match op {
+                GlobalName::Lookup => {
+                    let found = representation.shapes.convert("_owner", *pid, expr.ty);
+                    let missing =
+                        representation
+                            .shapes
+                            .convert("\"undefined\"", Type::ATOM, expr.ty);
+                    write!(rust, "; match _actor.global_whereis(&({key}).0) {{ Some(_owner) => {found}, None => {missing} }} }}").unwrap();
+                }
+                GlobalName::Register => {
+                    rust.push_str("; let _pid = ");
+                    expression(&args[1], indices, rust, line, mappings, representation);
+                    let owner = representation.project_operand("_pid", args[1].ty, *pid);
+                    let failure = builtin_function_clause("global.register_name/2");
+                    write!(rust, "; let Some(_owner) = {owner} else {{ return Err({failure}); }}; if _actor.global_register(({key}).0, _owner) {{ \"yes\" }} else {{ \"no\" }} }}").unwrap();
+                }
+                GlobalName::Unregister => {
+                    write!(rust, "; _actor.global_unregister(&({key}).0); \"ok\" }}").unwrap();
+                }
+            }
         }
         ExprKind::ActorUnregister(name) => {
             rust.push_str("{ let _name = ");
