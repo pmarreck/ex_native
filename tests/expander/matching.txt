@@ -84,6 +84,9 @@ expander/cases/override-otp.ex Elixir.ApplicationCallbacks
 expander/cases/override-otp.ex Elixir.CallbackRunner
 expander/cases/override-otp.ex Elixir.ErlangCallbacks
 expander/cases/override-otp.ex Elixir.SupervisorCallbacks
+expander/cases/override-source.ex Elixir.Score
+expander/cases/override-source.ex Elixir.ScoreClient
+expander/cases/override-source.ex Elixir.ScoreContract
 expander/cases/override-values.ex Elixir.EvaluateOverrides
 expander/cases/override-values.ex Elixir.OverrideKeys
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns

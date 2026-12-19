@@ -1228,6 +1228,8 @@
         "override-actor ${./tests/expander/cases/overridable.ex} actor OverrideRunner.main"
         "override-behaviour ${./tests/expander/cases/override-behaviour.ex} actor BehaviourClient.run"
         "override-otp ${./tests/expander/cases/override-otp.ex} actor CallbackRunner.run"
+        "override-source-native ${./tests/expander/cases/override-source.ex} native ScoreClient.run"
+        "override-source-actor ${./tests/expander/cases/override-source.ex} actor ScoreClient.run"
         "override-values-native ${./tests/expander/cases/override-values.ex} native EvaluateOverrides.run"
         "override-values-actor ${./tests/expander/cases/override-values.ex} actor EvaluateOverrides.run"
         "super-native ${./tests/expander/cases/super.ex} native Previous.main"

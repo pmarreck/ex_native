@@ -1538,9 +1538,8 @@ The existing super and restoration machinery handles the selected functions.
 
 The two override fixtures cover an alias for GenServer, the Erlang atom
 gen_server, Application and Supervisor. Both clients build from source
-without pre-expanded definitions. The callback lists are limited to the
-three OTP interfaces and their Erlang counterparts. Source-defined
-callback declarations still require support.
+without pre-expanded definitions. The built-in callback lists cover the
+three OTP interfaces and their Erlang counterparts.
 
 ## Computing override declarations
 
@@ -1555,3 +1554,15 @@ interface used without a preceding behaviour attribute.
 The preceding OTP comparison on December 18 matched all 961 modules,
 all 177 rejections and all 38 programs that warned. The parser resolved
 all 18,692 references across the 878 test inputs in that snapshot.
+
+## Source-defined behaviours
+
+A behaviour module stores callback signatures in the same abstract type
+format as function specs. Overloads share one key. Each optional callback
+is marked at its first signature. Compiling a later module consults that
+payload first. This avoids treating a source module named after a built-in
+behaviour as the built-in. The override-source client exercises both a
+required callback and an optional one while omitting another optional
+implementation. It also checks that an ordinary spec can coexist with
+callback signatures. Computed optional lists and types outside the current
+spec vocabulary still stop expansion.

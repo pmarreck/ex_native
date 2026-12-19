@@ -95,6 +95,7 @@ pub(super) fn payload(
     if let Some(implementation) = implementation {
         specs.add_implementation(meta, implementation)?;
     }
+    let defines_behaviour = specs.defines_behaviour();
     let specs = specs.finish(&definitions, &unreachable)?;
     // `warn_unused_attributes/4`, once the module is compiled.
     e.attributes.borrow().warn_unused(e);
@@ -130,7 +131,10 @@ pub(super) fn payload(
             },
         ),
         (Term::atom("compile_opts"), compile_opts),
-        (Term::atom("defines_behaviour"), Term::atom("false")),
+        (
+            Term::atom("defines_behaviour"),
+            Term::atom(if defines_behaviour { "true" } else { "false" }),
+        ),
         (Term::atom("definitions"), Term::list(entries)),
         (Term::atom("deprecated"), empty()),
         (Term::atom("file"), Term::binary(file)),

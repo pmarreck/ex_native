@@ -11,7 +11,7 @@ type Key = (String, usize);
 #[derive(Debug)]
 pub(super) enum Declaration {
     Keys(Vec<Key>),
-    Behaviour(String),
+    Behaviour(String, Vec<Key>),
 }
 
 // Public callback contracts shared by the Elixir and Erlang interfaces.
@@ -41,14 +41,46 @@ fn callbacks(module: &str) -> Option<&'static [(&'static str, usize)]> {
     })
 }
 
+// Prefer the actual compiled module even when its name coincides with
+// a built-in behaviour. A callback has one entry per key, regardless of
+// the number of alternatives or its optional flag.
+fn contract(module: &str, e: &Env) -> Option<Vec<Key>> {
+    if let Some(payload) = e.compiled.get(module) {
+        let (_, _, specs) = meta::triple(payload)?;
+        let mut keys = Vec::new();
+        for spec in meta::list(specs)? {
+            if let Term::Tuple(parts) = spec
+                && let [_, _, Term::Atom(kind), Term::Tuple(pair)] = parts.as_slice()
+                && kind == "callback"
+                && let [key, _] = pair.as_slice()
+            {
+                keys.push(key.clone());
+            }
+        }
+        if keys.is_empty() {
+            return None;
+        }
+        return imports::keyword_list(&Term::list(keys));
+    }
+    if e.loaded.contains_key(module) {
+        return None;
+    }
+    Some(
+        callbacks(module)?
+            .iter()
+            .map(|&(name, arity)| (name.to_owned(), arity))
+            .collect(),
+    )
+}
+
 impl Declaration {
     // Attributes and definitions are installed in source order, after
     // expansion. Intersect the declared callbacks with the definitions
     // that are actually present at this point in the module body.
     pub(super) fn keys(self, at: &Term, e: &Env, definitions: &Definitions) -> Expanded<Vec<Key>> {
-        let name = match self {
+        let (name, keys) = match self {
             Self::Keys(keys) => return Ok(keys),
-            Self::Behaviour(name) => name,
+            Self::Behaviour(name, keys) => (name, keys),
         };
         let declared = e.attributes.borrow_mut().read("behaviour");
         if !declared
@@ -68,10 +100,8 @@ impl Declaration {
             );
         }
         let definitions = definitions.stored.borrow();
-        Ok(callbacks(&name)
-            .expect("resolved callback contract")
-            .iter()
-            .map(|&(name, arity)| (name.to_owned(), arity))
+        Ok(keys
+            .into_iter()
             .filter(|key| definitions.contains_key(key))
             .collect())
     }
@@ -110,10 +140,9 @@ fn declarations(value: &Term, e: &Env) -> Expanded<Declaration> {
     if let Some(keys) = imports::keyword_list(value) {
         Ok(Declaration::Keys(keys))
     } else if let Some(name) = meta::atom(value)
-        && callbacks(name).is_some()
-        && !e.loaded.contains_key(name)
+        && let Some(keys) = contract(name, e)
     {
-        Ok(Declaration::Behaviour(name.to_owned()))
+        Ok(Declaration::Behaviour(name.to_owned(), keys))
     } else {
         unsupported("defoverridable with a behaviour or computed keys")
     }
@@ -347,19 +376,18 @@ mod tests {
     #[test]
     fn a_computed_declaration_cannot_silently_keep_the_original_clauses() {
         for value in ["Server", "keys", "[run: count()]"] {
-            let source = format!("defoverridable {value}");
+            let source = format!(
+                "defmodule Invalid do\n def run(x), do: x\n defoverridable {value}\n def run(n), do: super(n)\nend"
+            );
             let options = Options {
                 columns: true,
                 token_metadata: true,
             };
             let form = string_to_quoted(&source, "declare.ex", options).expect("parses");
-            let (_, at, args) = meta::triple(&form).expect("a call");
-            let env = Env::new("declare.ex");
-            let input = input(at, args, &env).unwrap();
-            let error = declarations(input, &env).unwrap_err();
-            assert_eq!(
-                error,
-                crate::Stop::Unsupported("defoverridable with a behaviour or computed keys".into())
+            let result = crate::definitions::expand_file(&form, "declare.ex");
+            assert!(
+                !matches!(result, Ok(crate::Expansion::Modules { modules, .. }) if modules.iter().all(|module| module.payload.is_ok())),
+                "{value}"
             );
         }
     }

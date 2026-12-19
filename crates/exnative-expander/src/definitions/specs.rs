@@ -1,7 +1,7 @@
 //! Function specifications in debug information. The forms here follow
 //! the Erlang abstract type format as recorded by the expansion oracle.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use exnative_syntax::term::Term;
 
@@ -13,6 +13,8 @@ use crate::{Expanded, unsupported};
 
 #[derive(Default)]
 pub(super) struct Specs {
+    callbacks: BTreeMap<(String, usize), Signature>,
+    optional: BTreeSet<(String, usize)>,
     entries: BTreeMap<(String, usize), Signature>,
 }
 
@@ -41,7 +43,27 @@ impl Specs {
         Ok(())
     }
 
-    pub(super) fn add(&mut self, spec: &Term, e: &Env) -> Expanded<()> {
+    pub(super) fn defines_behaviour(&self) -> bool {
+        !self.callbacks.is_empty()
+    }
+
+    pub(super) fn add(&mut self, kind: &str, spec: &Term, e: &Env) -> Expanded<()> {
+        let entries = match kind {
+            "spec" => &mut self.entries,
+            "callback" => &mut self.callbacks,
+            "optional_callbacks" => {
+                let Some(keys) = crate::imports::keyword_list(spec) else {
+                    return unsupported("computed optional callback keys");
+                };
+                for key in keys {
+                    if !self.optional.insert(key) {
+                        return unsupported("duplicate optional callback");
+                    }
+                }
+                return Ok(());
+            }
+            _ => return unsupported("unknown typespec attribute"),
+        };
         let Some((Term::Atom(op), _, terms)) = triple(spec) else {
             return unsupported("a spec without a return type");
         };
@@ -55,8 +77,7 @@ impl Specs {
             return unsupported("a spec without an argument list");
         };
         let args = types(args, e)?;
-        let target = self
-            .entries
+        let target = entries
             .entry((name.clone(), args.len()))
             .or_insert_with(|| Signature {
                 line: line(meta),
@@ -74,11 +95,29 @@ impl Specs {
     /// Group alternatives in source order. Specifications of unreachable
     /// private functions are omitted along with their code.
     pub(super) fn finish(
-        self,
+        mut self,
         definitions: &BTreeMap<(String, usize), Definition>,
         unreachable: &[(String, usize)],
     ) -> Expanded<Term> {
         let mut specs = Vec::new();
+        // Erlang groups alternatives by key. An optional flag is a
+        // separate attribute at the first signature's source line.
+        for (key, signature) in self.callbacks.into_iter().rev() {
+            let optional = self.optional.remove(&key);
+            let line = signature.line;
+            specs.push(signature.attribute("callback", &key));
+            if optional {
+                specs.push(Term::tuple(vec![
+                    Term::atom("attribute"),
+                    Term::int(line),
+                    Term::atom("optional_callbacks"),
+                    Term::list(vec![signature_key(&key)]),
+                ]));
+            }
+        }
+        if !self.optional.is_empty() {
+            return unsupported("an optional callback without a signature");
+        }
         for (key, signature) in self.entries.into_iter().rev() {
             let Some(def) = definitions.get(&key) else {
                 return unsupported("a specification for an undefined function");
@@ -89,15 +128,24 @@ impl Specs {
             if unreachable.contains(&key) {
                 continue;
             }
-            let name = Term::tuple(vec![Term::atom(&key.0), Term::int(key.1 as i64)]);
-            specs.push(Term::tuple(vec![
-                Term::atom("attribute"),
-                Term::int(signature.line),
-                Term::atom("spec"),
-                Term::tuple(vec![name, Term::list(signature.alternatives)]),
-            ]));
+            specs.push(signature.attribute("spec", &key));
         }
         Ok(Term::list(specs))
+    }
+}
+
+fn signature_key(key: &(String, usize)) -> Term {
+    Term::tuple(vec![Term::atom(&key.0), Term::int(key.1 as i64)])
+}
+
+impl Signature {
+    fn attribute(self, kind: &str, key: &(String, usize)) -> Term {
+        Term::tuple(vec![
+            Term::atom("attribute"),
+            Term::int(self.line),
+            Term::atom(kind),
+            Term::tuple(vec![signature_key(key), Term::list(self.alternatives)]),
+        ])
     }
 }
 

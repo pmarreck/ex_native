@@ -444,9 +444,9 @@ fn collect(
                     return unsupported("@ that is not Kernel's macro");
                 }
                 let (name, value) = match at_macro::at(args, &e)? {
-                    At::Spec(spec) => {
+                    At::Spec { name, value } => {
                         e.counter.set(e.counter.get() + 1);
-                        specs.add(spec, &e)?;
+                        specs.add(name, value, &e)?;
                         continue;
                     }
                     At::Read { .. } => {

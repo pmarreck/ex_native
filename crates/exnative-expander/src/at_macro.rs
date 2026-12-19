@@ -69,8 +69,8 @@ pub(crate) fn expands(name: &str, arity: usize) -> bool {
 /// What a call of `@` asks for.
 #[derive(Debug, PartialEq)]
 pub(crate) enum At<'a> {
-    /// A function specification written in the module body.
-    Spec(&'a Term),
+    /// A function or behaviour specification written in the module body.
+    Spec { name: &'a str, value: &'a Term },
     /// `@name value`.
     Set { name: &'a str, value: &'a Term },
     /// `@name`.
@@ -97,10 +97,10 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
         return unsupported("@ in a pattern or a guard outside a function, which raises");
     }
     if !function
-        && name == "spec"
+        && matches!(name.as_str(), "spec" | "callback" | "optional_callbacks")
         && let Some([value]) = list(rest)
     {
-        return Ok(At::Spec(value));
+        return Ok(At::Spec { name, value });
     }
     if !function
         && matches!(name.as_str(), "doc" | "before_compile")
@@ -129,7 +129,7 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
 pub(crate) fn expand_call(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Out> {
     let name = match at(args, &e)? {
         At::Read { name } => name,
-        At::Set { .. } | At::Spec(_) => {
+        At::Set { .. } | At::Spec { .. } => {
             return unsupported("an attribute set within code, outside the module's body");
         }
     };
