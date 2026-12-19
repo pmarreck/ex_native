@@ -672,3 +672,19 @@ an active monitor. Now every demonitor with info returns false and
 nothing reaches the mailbox. A missing local name reports noproc in a
 DOWN with the original object. A remote name on this standalone node
 raises badarg. These results match OTP with one, two and four workers.
+
+### Selecting from a request collection
+
+The async-group program queues an unrelated reply ahead of two requests.
+Each collection operation selects only member IDs. With deletion disabled
+the original map survives unchanged. With deletion enabled only the
+selected key disappears. Empty collections return no_request after
+timeout validation. Invalid arguments to the collection APIs distinguish
+function_clause from badarg.
+
+The async-cancel program holds two calls in a separate process. It sends
+a third response before acknowledging the barrier. Once cancellation
+finishes, it sends both late replies and acknowledges a second barrier.
+Neither late reply is visible. The earlier response is still available
+and the mailbox is empty after consuming it. All three programs match
+pinned OTP with one, two and four workers.

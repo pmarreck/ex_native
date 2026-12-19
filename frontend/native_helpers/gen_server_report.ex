@@ -155,7 +155,6 @@ defmodule ExNative.Std.Erlang.GenServer do
 
   def send_request(server, request, label, ids) when is_map(ids),
     do: Map.put(ids, send_request(server, request), label)
-  def send_request(_, _, _, _), do: :erlang.error(:badarg)
 
   def wait_response(id, timeout), do: await_response(id, duration(timeout), :keep)
   def receive_response(id, timeout), do: await_response(id, duration(timeout), :cancel)
@@ -201,6 +200,62 @@ defmodule ExNative.Std.Erlang.GenServer do
   defp finish_reply(id, reply) do
     Process.demonitor(id, [:flush])
     {:reply, reply}
+  end
+
+  def wait_response(ids, time, delete) when is_map(ids) and is_boolean(delete),
+    do: await_any(ids, duration(time), delete, :keep)
+
+  def receive_response(ids, time, delete) when is_map(ids) and is_boolean(delete),
+    do: await_any(ids, duration(time), delete, :cancel)
+
+  defp await_any(ids, _, _, _) when map_size(ids) == 0, do: :no_request
+  defp await_any(ids, time, delete, policy) do
+    receive do
+      {[:alias | id], reply} when :erlang.is_map_key(id, ids) ->
+        labeled(finish_reply(id, reply), id, ids, delete)
+      {:DOWN, id, _, server, reason} when :erlang.is_map_key(id, ids) ->
+        labeled({:error, {reason, server}}, id, ids, delete)
+    after
+      time ->
+        if policy == :cancel do
+          revoke_all(Map.keys(ids))
+          flush_replies(ids)
+        else
+          :timeout
+        end
+    end
+  end
+
+  defp revoke_all([]), do: :ok
+  defp revoke_all([id | rest]) when is_reference(id) do
+    Process.demonitor(id, [:flush])
+    revoke_all(rest)
+  end
+  defp revoke_all(_), do: :erlang.error(:badarg)
+
+  defp flush_replies(ids) do
+    receive do
+      {[:alias | id], _} when :erlang.is_map_key(id, ids) -> flush_replies(ids)
+    after
+      0 -> :timeout
+    end
+  end
+
+  def check_response(message, ids, delete) when is_map(ids) and is_boolean(delete) do
+    case message do
+      _ when map_size(ids) == 0 -> :no_request
+      {[:alias | id], reply} when :erlang.is_map_key(id, ids) ->
+        labeled(finish_reply(id, reply), id, ids, delete)
+      {:DOWN, id, _, server, reason} when :erlang.is_map_key(id, ids) ->
+        labeled({:error, {reason, server}}, id, ids, delete)
+      _ -> :no_reply
+    end
+  end
+
+  defp labeled(response, id, ids, delete) do
+    label = Map.fetch!(ids, id)
+    remaining = if delete, do: Map.delete(ids, id), else: ids
+    {response, label, remaining}
   end
 
   # Reference keys distinguish simultaneous requests with equal labels.

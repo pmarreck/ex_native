@@ -138,7 +138,10 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             if matches!(
                 (name, arity),
                 ("send_request", 2 | 4)
-                    | ("wait_response" | "receive_response" | "check_response", 2)
+                    | (
+                        "wait_response" | "receive_response" | "check_response",
+                        2 | 3
+                    )
             ) =>
         {
             refs.helpers.insert(ServerReport);

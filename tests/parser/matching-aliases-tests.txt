@@ -449,6 +449,9 @@ tests/project/gen-server/missing-callbacks.ex
 tests/project/gen-server/monitored.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/async-invalid.ex
+tests/project/gen-server/async-cancel.ex
+tests/project/gen-server/async-group.ex
 tests/project/gen-server/monitor-self.ex
 tests/project/gen-server/async-names.ex
 tests/project/gen-server/async-client.ex
