@@ -134,6 +134,10 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.behaviour_queries.insert(module.to_owned());
             return;
         }
+        ("Elixir.GenServer" | "gen_server", "abcast") if matches!(arity, 2 | 3) => {
+            refs.helpers.insert(ServerReport);
+            return;
+        }
         ("Elixir.GenServer", "format_report" | "whereis") if arity == 1 => {
             refs.helpers.insert(ServerReport);
             return;
@@ -350,6 +354,7 @@ pub(super) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.Registry" => "Elixir.Registry",
         "Elixir.ExNative.Std.Task" => "Elixir.Task",
         "Elixir.ExNative.Std.GenServer" => "Elixir.GenServer",
+        "Elixir.ExNative.Std.Erlang.GenServer" => "gen_server",
         "Elixir.ExNative.Std.FunctionClauseError" => "Elixir.FunctionClauseError",
         "Elixir.ExNative.Std.Erlang.Logger" => "logger",
         "Elixir.ExNative.Std.Erlang.LoggerStdH" => "logger_std_h",
@@ -424,7 +429,7 @@ pub(super) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.LoggerStandardDevice" => LoggerDevice,
         "Elixir.Logger.Utils" => LoggerUtils,
         "Elixir.Logger.Translator" => LoggerTranslator,
-        "Elixir.GenServer" => ServerReport,
+        "Elixir.GenServer" | "gen_server" => ServerReport,
         "logger_filters" => LoggerFilters,
         "logger_std_h" => LoggerStandard,
         "Elixir.Exception" => ExceptionText,

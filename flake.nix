@@ -1261,6 +1261,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-abcast ${./tests/project/gen-server/abcast.ex} actor BroadcastCounter.run"
         "server-unavailable ${./tests/project/gen-server/unavailable.ex} actor InactiveService.run"
         "server-claims ${./tests/project/gen-server/claims.ex} actor ClaimService.run"
         "server-named ${./tests/project/gen-server/named.ex} actor NamedServer.run"

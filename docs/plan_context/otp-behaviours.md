@@ -126,7 +126,7 @@ when OTP changes. In order:
    PLAN.
 
 Remaining gaps include additional system requests, format_status/1,
-$ancestors and $callers, multi_call and abcast.
+$ancestors and $callers, distributed multi_call and abcast.
 
 The supervised application fixture starts a dependency and two GenServers.
 It parks the replacement in `init/1` until the unaffected sibling answers
@@ -578,3 +578,10 @@ including a disappearing owner, without waiting on a race. The caller
 receives the actual owner term even for a non-PID result. The unavailable
 fixture covers a directory that exits from the initial lookup. In that
 case no owner exists for the compiler to project and no child starts.
+
+### Broadcasting on a standalone node
+
+Elixir and Erlang abcast/2 use the local node. Explicit node lists
+deliver once per local occurrence. Each send precedes a state query
+from the same process. Empty lists, disconnected names and a missing
+local process still return :abcast. No peer connection is attempted.

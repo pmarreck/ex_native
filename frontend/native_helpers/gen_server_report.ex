@@ -1,6 +1,9 @@
 defmodule ExNative.Std.GenServer do
   @moduledoc false
 
+  def abcast(name, request), do: :gen_server.abcast(name, request)
+  def abcast(nodes, name, request), do: :gen_server.abcast(nodes, name, request)
+
   # Returning a PID is independent of liveness. Resolve only local names.
   def whereis(pid) when is_pid(pid), do: pid
   def whereis(name) when is_atom(name), do: Process.whereis(name)
@@ -122,4 +125,20 @@ defmodule ExNative.Native.ServerRegistration do
   end
 
   def release(directory, key), do: directory.unregister_name(key)
+end
+
+defmodule ExNative.Std.Erlang.GenServer do
+  @moduledoc false
+
+  # A standalone node has no connected peers. Explicit lists still
+  # preserve repeated occurrences of this node, in the caller's order.
+  def abcast(name, request) when is_atom(name), do: broadcast([node()], name, request)
+  def abcast(nodes, name, request) when is_list(nodes) and is_atom(name),
+    do: broadcast(nodes, name, request)
+
+  defp broadcast([], _, _), do: :abcast
+  defp broadcast([host | rest], name, request) when is_atom(host) do
+    if host == node(), do: :gen_server.cast(name, request), else: :ok
+    broadcast(rest, name, request)
+  end
 end
