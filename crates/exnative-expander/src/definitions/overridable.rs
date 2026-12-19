@@ -8,7 +8,98 @@ use exnative_syntax::term::Term;
 
 type Key = (String, usize);
 
-pub(super) fn declarations(at: &Term, args: &Term, e: &Env) -> Expanded<Vec<Key>> {
+#[derive(Debug)]
+pub(super) enum Declaration {
+    Keys(Vec<Key>),
+    Behaviour(String),
+}
+
+// Public callback contracts shared by the Elixir and Erlang interfaces.
+// An overridable declaration does not add an absent optional callback.
+fn callbacks(module: &str) -> Option<&'static [(&'static str, usize)]> {
+    Some(match module {
+        "Elixir.GenServer" | "gen_server" => &[
+            ("init", 1),
+            ("handle_call", 3),
+            ("handle_cast", 2),
+            ("handle_info", 2),
+            ("handle_continue", 2),
+            ("terminate", 2),
+            ("code_change", 3),
+            ("format_status", 1),
+            ("format_status", 2),
+        ],
+        "Elixir.Supervisor" | "supervisor" => &[("init", 1)],
+        "Elixir.Application" | "application" => &[
+            ("start", 2),
+            ("stop", 1),
+            ("start_phase", 3),
+            ("prep_stop", 1),
+            ("config_change", 3),
+        ],
+        _ => return None,
+    })
+}
+
+impl Declaration {
+    fn behaviour(value: &Term, e: &Env) -> Expanded<Self> {
+        let unresolved =
+            || crate::Stop::Unsupported("defoverridable with a behaviour or computed keys".into());
+        let name = if let Some(name) = meta::atom(value) {
+            name.to_owned()
+        } else if let Some((Term::Atom(op), meta, args)) = meta::triple(value)
+            && op == "__aliases__"
+            && let Some(parts) = meta::list(args)
+            && let crate::dispatch::Alias::Module(name) =
+                crate::dispatch::expand_or_concat(meta, parts, e)?
+        {
+            crate::lexical::source_alias(meta, &name, e);
+            name
+        } else {
+            return Err(unresolved());
+        };
+        if callbacks(&name).is_none() || e.loaded.contains_key(&name) {
+            return Err(unresolved());
+        }
+        Ok(Self::Behaviour(name))
+    }
+
+    // Attributes and definitions are installed in source order, after
+    // expansion. Intersect the declared callbacks with the definitions
+    // that are actually present at this point in the module body.
+    pub(super) fn keys(self, at: &Term, e: &Env, definitions: &Definitions) -> Expanded<Vec<Key>> {
+        let name = match self {
+            Self::Keys(keys) => return Ok(keys),
+            Self::Behaviour(name) => name,
+        };
+        let declared = e.attributes.borrow_mut().read("behaviour");
+        if !declared
+            .as_ref()
+            .and_then(meta::list)
+            .is_some_and(|names| names.contains(&Term::atom(&name)))
+        {
+            let Some(label) = quoted::inspect_atom(&name) else {
+                return crate::raise("Elixir.ArgumentError");
+            };
+            return crate::macro_error(
+                at,
+                "ArgumentError",
+                &format!(
+                    "cannot pass module {label} as argument to defoverridable/1 because its corresponding behaviour is missing. Did you forget to add @behaviour {label}?"
+                ),
+            );
+        }
+        let definitions = definitions.stored.borrow();
+        Ok(callbacks(&name)
+            .expect("resolved callback contract")
+            .iter()
+            .map(|&(name, arity)| (name.to_owned(), arity))
+            .filter(|key| definitions.contains_key(key))
+            .collect())
+    }
+}
+
+pub(super) fn declarations(at: &Term, args: &Term, e: &Env) -> Expanded<Declaration> {
     let Some([value]) = meta::list(args) else {
         return unsupported("defoverridable without a declaration list");
     };
@@ -18,11 +109,13 @@ pub(super) fn declarations(at: &Term, args: &Term, e: &Env) -> Expanded<Vec<Key>
     ) {
         return unsupported("defoverridable without an unambiguous Kernel import");
     }
-    let Some(keys) = imports::keyword_list(value) else {
-        return unsupported("defoverridable with a behaviour or computed keys");
+    let declaration = if let Some(keys) = imports::keyword_list(value) {
+        Declaration::Keys(keys)
+    } else {
+        Declaration::behaviour(value, e)?
     };
     e.counter.set(e.counter.get() + 1);
-    Ok(keys)
+    Ok(declaration)
 }
 
 // Keep every version number, but materialize a private implementation

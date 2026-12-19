@@ -64,6 +64,8 @@ tests/expander/cases/maps.ex
 tests/expander/cases/module-body.ex
 tests/expander/cases/nested-module.ex
 tests/expander/cases/overridable.ex
+tests/expander/cases/override-behaviour.ex
+tests/expander/cases/override-otp.ex
 tests/expander/cases/patterns.ex
 tests/expander/cases/protocol-targets.ex
 tests/expander/cases/protocol.ex

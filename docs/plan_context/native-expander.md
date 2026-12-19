@@ -1527,3 +1527,17 @@ uses a primary Logger filter to verify the report label, domain, error
 tag and message for both named and unnamed servers. The filter invokes
 the report callback and checks its format and arguments. A subsequent
 call verifies that the worker retained its state.
+
+## Declaring overridable OTP callbacks
+
+Rust resolves the alias at the declaration site. During module evaluation it
+checks the accumulated behaviour attributes and intersects the public OTP
+callback signatures with the definitions already stored. An optional
+callback that was never defined does not acquire an implementation.
+The existing super and restoration machinery handles the selected functions.
+
+The two override fixtures cover an alias for GenServer, the Erlang atom
+gen_server, Application and Supervisor. Both clients build from source
+without pre-expanded definitions. The callback lists are limited to the
+three OTP interfaces and their Erlang counterparts. Source-defined
+callback declarations still require support.

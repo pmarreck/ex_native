@@ -1226,6 +1226,8 @@
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"
         "override-actor ${./tests/expander/cases/overridable.ex} actor OverrideRunner.main"
+        "override-behaviour ${./tests/expander/cases/override-behaviour.ex} actor BehaviourClient.run"
+        "override-otp ${./tests/expander/cases/override-otp.ex} actor CallbackRunner.run"
         "super-native ${./tests/expander/cases/super.ex} native Previous.main"
         "super-actor ${./tests/expander/cases/super.ex} actor Previous.main"
         "server-spec-native ${./tests/project/gen-server/defaults.ex} native Counter.metadata"

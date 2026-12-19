@@ -78,6 +78,12 @@ expander/cases/overridable.ex Elixir.OverrideClient
 expander/cases/overridable.ex Elixir.OverrideDefaults
 expander/cases/overridable.ex Elixir.OverrideExample
 expander/cases/overridable.ex Elixir.OverrideRunner
+expander/cases/override-behaviour.ex Elixir.BehaviourClient
+expander/cases/override-behaviour.ex Elixir.ServerOverrides
+expander/cases/override-otp.ex Elixir.ApplicationCallbacks
+expander/cases/override-otp.ex Elixir.CallbackRunner
+expander/cases/override-otp.ex Elixir.ErlangCallbacks
+expander/cases/override-otp.ex Elixir.SupervisorCallbacks
 expander/cases/patterns.ex Elixir.ExpanderCase.Patterns
 expander/cases/protocol-targets.ex Elixir.ExpanderCase.After
 expander/cases/protocol-targets.ex Elixir.ExpanderCase.Blue

@@ -164,7 +164,8 @@ pub(super) fn compile(
                         }
                     }
                 }
-                Step::Override(at, keys) => {
+                Step::Override(at, declaration) => {
+                    let keys = declaration.keys(&at, &e, &definitions)?;
                     e.overrides
                         .borrow_mut()
                         .mark(module, &at, keys, &mut definitions)?
@@ -265,7 +266,7 @@ pub(super) fn compile(
 /// value, expanded, or a definition, with the environment its `def` or
 /// `defp` captured.
 enum Step {
-    Override(Term, Vec<(String, usize)>),
+    Override(Term, super::overridable::Declaration),
     Eval(Term),
     Set {
         name: String,
