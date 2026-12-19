@@ -244,7 +244,7 @@ fn translate(
             w.message.unwrap_or(w.reason),
         ));
     }
-    for w in warnings.missing_require {
+    for w in warnings.checker {
         diagnostics.push(warning(
             file,
             w.line as u32,

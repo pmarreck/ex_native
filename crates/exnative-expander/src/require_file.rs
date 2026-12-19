@@ -127,7 +127,7 @@ pub(crate) fn require(path: &str, e: &Env) -> Expanded<Vec<ExpandedModule>> {
     match expand_in(&forms, required)? {
         Expansion::Modules {
             modules, warnings, ..
-        } if warnings.list.is_empty() && warnings.missing_require.is_empty() => {
+        } if warnings.list.is_empty() && warnings.checker.is_empty() => {
             if modules.iter().any(|module| module.payload.is_err()) {
                 return unsupported("a required file with a module the expander does not expand");
             }

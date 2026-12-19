@@ -1613,3 +1613,20 @@ definitions. The first native comparison exposed that the check also
 blocked GenServer.behaviour_info/1. The classifier now distinguishes
 that arity from operations like GenServer.call/3. The earlier source
 shadowing test also runs the overridden function in the Rust evaluator.
+
+### Unreachable clauses, 2026-12-18
+
+The checker examines the final definitions, including generated wrappers,
+after override resolution. It ignores unreachable private functions.
+A repeated variable constrains a match, while distinct variables, separate
+underscores and aliases of unconstrained variables leave it unrestricted.
+An ordinary guard can leave later clauses reachable. An explicit
+`@compile :nowarn_nomatch` suppresses the Erlang warning.
+
+The pinned comparison matches 976 modules and 178 rejected programs.
+The hidden-clauses fixture checks seven messages including a macro,
+a zero-argument wrapper and two ordinary clauses after the same catch-all.
+The comparison sorts checker messages by position separately from the
+ordered expansion warnings. It compares the complete message, position,
+span and multiplicity. Identical partial patterns and type-based
+redundancy diagnostics have different messages and remain open.

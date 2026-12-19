@@ -44,6 +44,7 @@ tests/expander/cases/exception.ex
 tests/expander/cases/generated-defs.ex
 tests/expander/cases/guard-macros.ex
 tests/expander/cases/guards.ex
+tests/expander/cases/hidden-clauses.ex
 tests/expander/cases/imported-macros.ex
 tests/expander/cases/imports.ex
 tests/expander/cases/kernel-counters.ex

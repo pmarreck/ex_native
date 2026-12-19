@@ -82,7 +82,7 @@ pub(super) fn evaluate(
             item.message,
         ));
     }
-    if !warnings.missing_require.is_empty() || modules.len() != 1 {
+    if !warnings.checker.is_empty() || modules.len() != 1 {
         return Err("expected a single self-contained project module".into());
     }
     let module = modules.pop().expect("checked module count");

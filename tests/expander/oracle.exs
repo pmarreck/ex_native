@@ -188,12 +188,13 @@ defmodule ExpansionOracle do
     Enum.reverse(warnings)
   end
 
-  # Missing require is a checker warning after expansion. Keep it
+  # Checker warnings arrive after expansion. Keep them
   # separate from the ordered file_warn trace. Parallel checkers can
   # deliver diagnostics in different orders, so compare by location.
-  def missing_require(diagnostics) do
+  def checker_warnings(diagnostics) do
     for %{severity: :warning, message: message, position: at, span: span} <- diagnostics,
-        String.contains?(message, "there is a macro with the same name and arity") do
+        String.contains?(message, "there is a macro with the same name and arity") or
+          Regex.match?(~r"^this clause for .* cannot match because a previous clause at line [0-9]+ always matches$", message) do
       {line, column} = if is_tuple(at), do: at, else: {at, nil}
       {line, column, span, message}
     end
@@ -289,7 +290,7 @@ case System.argv() do
     absent = [Path.expand(frontend), Path.expand(root), File.cwd!()]
     ExpansionOracle.write(out, absent)
     ExpansionOracle.write_warnings(out <> ".warnings", warnings, absent)
-    ExpansionOracle.write_warnings(out <> ".require", ExpansionOracle.missing_require(diagnostics), absent)
+    ExpansionOracle.write_warnings(out <> ".checker", ExpansionOracle.checker_warnings(diagnostics), absent)
 
   ["reject", frontend, root, program, out] ->
     ExpansionOracle.start(frontend)

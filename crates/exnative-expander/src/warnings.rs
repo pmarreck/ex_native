@@ -19,6 +19,9 @@ use exnative_syntax::term::{Integer, Term};
 use crate::meta;
 use crate::state::Env;
 
+mod clauses;
+pub(crate) use clauses::check_clauses;
+
 macro_rules! reasons {
     ($($(#[$doc:meta])* $variant:ident => ($emitter:literal, $name:literal),)*) => {
         /// A warning's reason: the expander emits only these, each named as
@@ -146,13 +149,18 @@ pub struct Warning {
     pub site: Option<(String, String, usize)>,
 }
 
-/// The checker warns when a function call targets a public macro.
+/// A diagnostic reported once the module has compiled.
 /// Compile options can suppress a diagnostic even if they occur later.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MissingRequire {
+pub struct CheckerWarning {
     pub line: i64,
     pub column: Option<i64>,
     pub message: String,
+    missing_require: Option<MissingRequire>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct MissingRequire {
     owner: String,
     target: String,
     name: String,
@@ -170,18 +178,17 @@ pub(crate) fn missing_require(meta: &Term, e: &Env, receiver: &str, name: &str, 
     let message = format!(
         "{module}.{name}/{arity} is undefined or private. However, there is a macro with the same name and arity. Be sure to require {module} if you intend to invoke this macro"
     );
-    e.warnings
-        .borrow_mut()
-        .missing_require
-        .push(MissingRequire {
-            line: meta::line(meta),
-            column: small(meta::get(meta, "column")),
-            message,
+    e.warnings.borrow_mut().checker.push(CheckerWarning {
+        line: meta::line(meta),
+        column: small(meta::get(meta, "column")),
+        message,
+        missing_require: Some(MissingRequire {
             owner: owner.clone(),
             target: receiver.to_owned(),
             name: name.to_owned(),
             arity,
-        });
+        }),
+    });
 }
 
 impl MissingRequire {
@@ -198,7 +205,8 @@ impl MissingRequire {
 
 pub(crate) fn apply_options(e: &Env, module: &str, options: &Term) {
     let opts = meta::list(options).unwrap_or_default();
-    e.warnings.borrow_mut().missing_require.retain(|warning| {
+    e.warnings.borrow_mut().checker.retain(|diagnostic| {
+        let Some(warning) = &diagnostic.missing_require else { return true };
         warning.owner != module || !opts.iter().any(|item| matches!(item, Term::Tuple(fields)
             if matches!(fields.as_slice(), [Term::Atom(key), value] if key == "no_warn_undefined" && warning.suppressed(value))))
     });
@@ -212,8 +220,8 @@ pub struct Warnings {
     /// Diagnostics emitted by a macro during evaluation, separate from
     /// expansion warnings associated with an Erlang compiler emitter.
     pub macro_warnings: Vec<crate::Diagnostic>,
-    /// Missing-require diagnostics, checked after a module compiles.
-    pub missing_require: Vec<MissingRequire>,
+    /// Diagnostics reported after expansion, separate from ordered file warnings.
+    pub checker: Vec<CheckerWarning>,
     pub list: Vec<Warning>,
     /// Why the list may differ from Elixir's even where the expander
     /// follows Elixir: an order or a column that the expander does not

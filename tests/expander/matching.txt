@@ -37,6 +37,8 @@ expander/cases/exception.ex Elixir.ExpanderCase.LabelError
 expander/cases/generated-defs.ex Elixir.ExpanderCase.Generated
 expander/cases/guard-macros.ex Elixir.ExpanderCase.GuardMacros
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
+expander/cases/hidden-clauses.ex Elixir.ExpanderCase.HiddenClauses
+expander/cases/hidden-clauses.ex Elixir.ExpanderCase.HiddenSuppressed
 expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.All
 expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.Conditionals
 expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.Defs

@@ -1,0 +1,109 @@
+//! Clauses the Erlang compiler drops after an unconditional match.
+//! Work on final definitions so overrides and omitted private functions
+//! have the same effect as in the emitted module.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use exnative_syntax::term::Term;
+
+use super::{CheckerWarning, small};
+use crate::functions::Definition;
+use crate::meta::{self, atom, list, triple};
+use crate::state::Env;
+
+type Key = (String, usize);
+
+pub(crate) fn check_clauses(
+    e: &Env,
+    definitions: &BTreeMap<Key, Definition>,
+    unreachable: &[Key],
+    options: &Term,
+) {
+    if list(options).is_some_and(|opts| opts.iter().any(|opt| atom(opt) == Some("nowarn_nomatch")))
+    {
+        return;
+    }
+    for (key, definition) in definitions {
+        if definition.clauses.len() < 2 || unreachable.binary_search(key).is_ok() {
+            continue;
+        }
+        let (name, arity) = key;
+        let mut first = None;
+        for clause in &definition.clauses {
+            let Term::Tuple(fields) = clause else {
+                continue;
+            };
+            let [at, args, guards, _] = fields.as_slice() else {
+                continue;
+            };
+            if let Some(line) = first {
+                if !meta::is_true(at, "generated") {
+                    e.warnings.borrow_mut().checker.push(CheckerWarning {
+                        line: meta::line(at),
+                        column: small(meta::get(at, "column")),
+                        message: format!(
+                            "this clause for {name}/{arity} cannot match because a previous clause at line {line} always matches"
+                        ),
+                        missing_require: None,
+                    });
+                }
+            } else if unconditional(args, guards) {
+                first = Some(meta::line(at));
+            }
+        }
+    }
+}
+
+fn unconditional(args: &Term, guards: &Term) -> bool {
+    let Some(guards) = list(guards) else {
+        return false;
+    };
+    if !guards.is_empty() && !guards.iter().any(|guard| atom(guard) == Some("true")) {
+        return false;
+    }
+    let mut bound = BTreeSet::new();
+    list(args).is_some_and(|args| args.iter().all(|arg| unrestricted(arg, &mut bound)))
+}
+
+// Repeated variables impose equality even across separate arguments.
+// Expanded versions also distinguish hygienic variables with one name.
+fn unrestricted(pattern: &Term, bound: &mut BTreeSet<i64>) -> bool {
+    let Some((Term::Atom(name), at, context)) = triple(pattern) else {
+        return false;
+    };
+    if atom(context).is_some() {
+        return name == "_" || small(meta::get(at, "version")).is_some_and(|v| bound.insert(v));
+    }
+    name == "="
+        && matches!(list(context), Some([left, right])
+        if unrestricted(left, bound) && unrestricted(right, bound))
+}
+
+#[test]
+fn hidden_wrapper_points_at_the_default_declaration() {
+    use crate::definitions::{Expansion, expand_file};
+    use exnative_syntax::parse::{Options, string_to_quoted};
+    let source = r"defmodule Hidden do
+  def add(x), do: x
+  def add(x, y \\ 1), do: x + y
+end";
+    let options = Options {
+        columns: true,
+        ..Options::default()
+    };
+    let forms = string_to_quoted(source, "hidden.ex", options).unwrap();
+    let Expansion::Modules { warnings, .. } = expand_file(&forms, "hidden.ex").unwrap() else {
+        panic!("valid definitions rejected")
+    };
+    let [warning] = warnings.checker.as_slice() else {
+        panic!(
+            "expected only the hidden wrapper warning, got {:?}",
+            warnings.checker
+        );
+    };
+    assert_eq!((warning.line, warning.column), (3, Some(7)));
+    assert_eq!(
+        warning.message,
+        "this clause for add/1 cannot match because a previous clause at line 2 always matches"
+    );
+}
