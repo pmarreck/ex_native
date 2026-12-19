@@ -62,6 +62,8 @@ pub(super) fn directory_operation(module: &str, name: &str, arity: usize) -> Opt
         ("Elixir.GenServer", "whereis", 1) => Some("resolve"),
         ("Elixir.GenServer", "call", 2 | 3) => Some("call"),
         ("gen_server", "call", 2 | 3) => Some("erlang_call"),
+        ("Elixir.GenServer", "stop", 1..=3) => Some("stop"),
+        ("gen_server", "stop", 1 | 3) => Some("erlang_stop"),
         ("Elixir.GenServer" | "gen_server", "cast", 2) => Some("cast"),
         _ => None,
     }

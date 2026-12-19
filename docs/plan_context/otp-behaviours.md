@@ -550,3 +550,9 @@ returns the message on delivery and raises badarg for a missing key.
 The registered-server fixture registers itself in init/1 and handles
 calls and casts from both client APIs. Registration as a startup option
 is a separate operation.
+
+For stops through a via directory, Elixir retains the original name,
+reason and timeout on failure. Erlang returns a bare noproc exit for a
+missing name and identifies sys.terminate with the resolved PID on a
+self-stop. The directory-stop comparison checks each and waits for
+successful stops to finish before checking process liveness.

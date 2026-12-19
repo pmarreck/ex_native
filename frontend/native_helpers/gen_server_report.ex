@@ -80,4 +80,28 @@ defmodule ExNative.Native.ServerDirectory do
     end
     :ok
   end
+
+  def stop(directory, key), do: stop(directory, key, :normal, :infinity)
+  def stop(directory, key, reason), do: stop(directory, key, reason, :infinity)
+  def stop(directory, key, reason, timeout) do
+    server = {:via, directory, key}
+    case resolve(directory, key) do
+      nil -> exit({:noproc, {GenServer, :stop, [server, reason, timeout]}})
+      pid when is_pid(pid) ->
+        try do
+          GenServer.stop(pid, reason, timeout)
+        catch
+          :exit, {failure, {GenServer, :stop, _}} ->
+            exit({failure, {GenServer, :stop, [server, reason, timeout]}})
+        end
+    end
+  end
+
+  def erlang_stop(directory, key), do: erlang_stop(directory, key, :normal, :infinity)
+  def erlang_stop(directory, key, reason, timeout) do
+    case resolve(directory, key) do
+      nil -> exit(:noproc)
+      pid when is_pid(pid) -> :gen_server.stop(pid, reason, timeout)
+    end
+  end
 end

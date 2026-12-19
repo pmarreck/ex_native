@@ -1261,6 +1261,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-directory-stop ${./tests/project/gen-server/directory-stop.ex} actor StopServer.run"
         "server-registered ${./tests/project/gen-server/registered.ex} actor RegisteredServer.run"
         "server-directory-cast ${./tests/project/gen-server/directory-cast.ex} actor CastServer.run"
         "server-packets ${./tests/project/gen-server/packets.ex} actor RawServer.run"
