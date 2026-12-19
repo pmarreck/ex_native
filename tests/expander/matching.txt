@@ -80,6 +80,9 @@ expander/cases/overridable.ex Elixir.OverrideExample
 expander/cases/overridable.ex Elixir.OverrideRunner
 expander/cases/override-behaviour.ex Elixir.BehaviourClient
 expander/cases/override-behaviour.ex Elixir.ServerOverrides
+expander/cases/override-info.ex Elixir.PriceBook
+expander/cases/override-info.ex Elixir.PriceClient
+expander/cases/override-info.ex Elixir.PriceRules
 expander/cases/override-otp.ex Elixir.ApplicationCallbacks
 expander/cases/override-otp.ex Elixir.CallbackRunner
 expander/cases/override-otp.ex Elixir.ErlangCallbacks

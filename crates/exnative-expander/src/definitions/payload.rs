@@ -96,6 +96,9 @@ pub(super) fn payload(
         specs.add_implementation(meta, implementation)?;
     }
     let defines_behaviour = specs.defines_behaviour();
+    if defines_behaviour && definitions.contains_key(&("behaviour_info".into(), 1)) {
+        return unsupported("explicit behaviour_info/1 alongside callback declarations");
+    }
     let specs = specs.finish(&definitions, &unreachable)?;
     // `warn_unused_attributes/4`, once the module is compiled.
     e.attributes.borrow().warn_unused(e);

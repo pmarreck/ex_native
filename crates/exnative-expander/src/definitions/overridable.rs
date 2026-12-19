@@ -47,20 +47,8 @@ fn callbacks(module: &str) -> Option<&'static [(&'static str, usize)]> {
 fn contract(module: &str, e: &Env) -> Option<Vec<Key>> {
     if let Some(payload) = e.compiled.get(module) {
         let (_, _, specs) = meta::triple(payload)?;
-        let mut keys = Vec::new();
-        for spec in meta::list(specs)? {
-            if let Term::Tuple(parts) = spec
-                && let [_, _, Term::Atom(kind), Term::Tuple(pair)] = parts.as_slice()
-                && kind == "callback"
-                && let [key, _] = pair.as_slice()
-            {
-                keys.push(key.clone());
-            }
-        }
-        if keys.is_empty() {
-            return None;
-        }
-        return imports::keyword_list(&Term::list(keys));
+        let interface = exnative_eval::behaviour::Behaviour::from_specs(specs)?;
+        return imports::keyword_list(&interface.callbacks());
     }
     if e.loaded.contains_key(module) {
         return None;

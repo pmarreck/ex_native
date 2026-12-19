@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod ast;
+pub mod behaviour;
 pub mod bigint;
 pub mod binaries;
 pub mod bits;

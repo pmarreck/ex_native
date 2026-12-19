@@ -128,7 +128,11 @@ impl Program {
             return unsupported("a payload without its definitions");
         };
         let mut definitions = BTreeMap::new();
-        for definition in items {
+        let generated = parts
+            .get(2)
+            .and_then(crate::behaviour::Behaviour::from_specs)
+            .map(|interface| interface.definition());
+        for definition in items.iter().chain(generated.iter()) {
             let (name, arity, definition) = definition_parts(definition)?;
             definitions.insert((name, arity), definition);
         }

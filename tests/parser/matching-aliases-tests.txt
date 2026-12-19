@@ -65,6 +65,7 @@ tests/expander/cases/module-body.ex
 tests/expander/cases/nested-module.ex
 tests/expander/cases/overridable.ex
 tests/expander/cases/override-behaviour.ex
+tests/expander/cases/override-info.ex
 tests/expander/cases/override-otp.ex
 tests/expander/cases/override-source.ex
 tests/expander/cases/override-values.ex

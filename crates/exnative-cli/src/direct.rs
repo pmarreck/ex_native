@@ -309,7 +309,9 @@ fn translate(
                 refs.reserved.insert(name.to_owned());
             }
         }
-        for definition in definitions {
+        let generated = exnative_eval::behaviour::Behaviour::from_specs(specs)
+            .map(|interface| interface.definition());
+        for definition in definitions.iter().chain(generated.iter()) {
             let [signature, kind, meta, clauses] = tuple(definition) else {
                 return Err("invalid definition".into());
             };
