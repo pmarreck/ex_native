@@ -9128,6 +9128,16 @@ impl Analyzer<'_> {
             let ty = args[position].ty;
             return Ok((ty, ExprKind::Block(args)));
         }
+        if id.module == "ExNative.Native.ServerDirectory"
+            && id.name == "cast"
+            && let [_, _, payload] = args.as_slice()
+            && self
+                .definitions
+                .get(&id)
+                .is_some_and(|function| function.native_helper)
+        {
+            self.observe_directory_cast(payload);
+        }
         if id.module == "File"
             && matches!(id.name.as_str(), "open" | "open!")
             && matches!(id.arity, 1..=3)

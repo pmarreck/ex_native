@@ -543,3 +543,10 @@ The runtime reserves the low bit of a local reference for that distinction
 so the identity survives copies and ETS storage without keeping retired
 monitors. Additional wire tags and dynamically constructed packets remain
 open.
+
+A via cast invokes the directory's send/2 callback with a $gen_cast
+packet. The caller sees :ok even if the directory exits. Registry.send
+returns the message on delivery and raises badarg for a missing key.
+The registered-server fixture registers itself in init/1 and handles
+calls and casts from both client APIs. Registration as a startup option
+is a separate operation.

@@ -71,4 +71,13 @@ defmodule ExNative.Native.ServerDirectory do
     :exit, reason -> {:failed, reason}
     :error, reason -> {:failed, {reason, __STACKTRACE__}}
   end
+
+  def cast(directory, key, request) do
+    try do
+      directory.send(key, {:"$gen_cast", request})
+    catch
+      _, _ -> :ok
+    end
+    :ok
+  end
 end

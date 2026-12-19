@@ -5,6 +5,16 @@ use super::{Analyzer, ExprKind, Request, RequestKind, TypedExpr};
 use crate::shapes::Shape;
 
 impl Analyzer<'_> {
+    // A via directory can forward the packet intact. Its send/2 callback
+    // may then see a parameter whose tag has already been widened.
+    pub(in crate::analysis) fn observe_directory_cast(&mut self, payload: &TypedExpr) {
+        let payload = self.server_payload_type(payload).canonical_key();
+        self.servers.observed.insert(Request {
+            kind: RequestKind::Cast,
+            payload,
+        });
+    }
+
     pub(in crate::analysis) fn observe_server_packet(&mut self, value: &TypedExpr) {
         let ExprKind::Tuple(fields) = &value.kind else {
             return;

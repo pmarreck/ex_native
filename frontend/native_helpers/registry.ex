@@ -21,6 +21,13 @@ defmodule ExNative.Native.Registry do
     end
   end
 
+  def send(name, message) do
+    case whereis_name(name) do
+      :undefined -> :erlang.error(:badarg)
+      pid when is_pid(pid) -> :erlang.send(pid, message)
+    end
+  end
+
   defp via_mode(registry) do
     registry_mode(registry)
   rescue
@@ -214,7 +221,7 @@ defmodule ExNative.Native.Registry do
     try do
       function.()
     after
-      send(server, {:release_lock, identity, request})
+      :erlang.send(server, {:release_lock, identity, request})
     end
   end
 
@@ -224,7 +231,7 @@ defmodule ExNative.Native.Registry do
 
   defp lock_server(partition) do
     request = Process.monitor(partition)
-    send(partition, {:registry_lock_server, self(), request})
+    :erlang.send(partition, {:registry_lock_server, self(), request})
 
     receive do
       {:registry_lock_ready, ^request, server} when is_pid(server) ->
@@ -444,7 +451,7 @@ defmodule ExNative.Native.Registry do
   defp notify_listeners(registry, message, slot) do
     case :ets.lookup(registry, slot) do
       [{^slot, listener}] when is_atom(listener) ->
-        send(listener, message)
+        :erlang.send(listener, message)
         notify_listeners(registry, message, slot - 1)
       _ -> :ok
     end
