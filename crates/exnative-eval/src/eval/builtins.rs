@@ -41,6 +41,10 @@ impl Frame<'_> {
         args: &[Value],
     ) -> Option<Evaluated<Value>> {
         match (module, name, args) {
+            (_, "behaviour_info", [Value::Atom(query)]) => {
+                let answer = crate::behaviour::Behaviour::otp(module)?.query(query)?;
+                Some(Ok(Value::from_term(&answer)?))
+            }
             ("Elixir.RuntimeError", "exception", [message @ Value::Binary(_)]) => {
                 Some(Ok(Value::map(vec![
                     (Value::atom("__struct__"), Value::atom(module)),

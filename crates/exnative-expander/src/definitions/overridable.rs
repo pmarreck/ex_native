@@ -14,33 +14,6 @@ pub(super) enum Declaration {
     Behaviour(String, Vec<Key>),
 }
 
-// Public callback contracts shared by the Elixir and Erlang interfaces.
-// An overridable declaration does not add an absent optional callback.
-fn callbacks(module: &str) -> Option<&'static [(&'static str, usize)]> {
-    Some(match module {
-        "Elixir.GenServer" | "gen_server" => &[
-            ("init", 1),
-            ("handle_call", 3),
-            ("handle_cast", 2),
-            ("handle_info", 2),
-            ("handle_continue", 2),
-            ("terminate", 2),
-            ("code_change", 3),
-            ("format_status", 1),
-            ("format_status", 2),
-        ],
-        "Elixir.Supervisor" | "supervisor" => &[("init", 1)],
-        "Elixir.Application" | "application" => &[
-            ("start", 2),
-            ("stop", 1),
-            ("start_phase", 3),
-            ("prep_stop", 1),
-            ("config_change", 3),
-        ],
-        _ => return None,
-    })
-}
-
 // Prefer the actual compiled module even when its name coincides with
 // a built-in behaviour. A callback has one entry per key, regardless of
 // the number of alternatives or its optional flag.
@@ -53,12 +26,7 @@ fn contract(module: &str, e: &Env) -> Option<Vec<Key>> {
     if e.loaded.contains_key(module) {
         return None;
     }
-    Some(
-        callbacks(module)?
-            .iter()
-            .map(|&(name, arity)| (name.to_owned(), arity))
-            .collect(),
-    )
+    imports::keyword_list(&exnative_eval::behaviour::Behaviour::otp(module)?.callbacks())
 }
 
 impl Declaration {

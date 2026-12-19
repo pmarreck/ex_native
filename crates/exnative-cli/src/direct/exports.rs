@@ -49,6 +49,15 @@ impl Public {
 }
 
 impl Exports {
+    pub(super) fn reflection(&self, module: &str, function: &str, args: &[Term]) -> Option<Term> {
+        match (function, args) {
+            ("__info__", _) => self.info(module, args),
+            ("behaviour_info", [Term::Atom(query)]) if !self.defines_module(module) => {
+                exnative_eval::behaviour::Behaviour::otp(module)?.query(query)
+            }
+            _ => None,
+        }
+    }
     pub(super) fn default_exception(&self, module: &str) -> bool {
         self.0
             .get(module)

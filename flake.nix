@@ -1227,6 +1227,8 @@
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"
         "override-actor ${./tests/expander/cases/overridable.ex} actor OverrideRunner.main"
         "override-behaviour ${./tests/expander/cases/override-behaviour.ex} actor BehaviourClient.run"
+        "override-contracts-native ${./tests/expander/cases/override-contracts.ex} native OtpContract.run"
+        "override-contracts-actor ${./tests/expander/cases/override-contracts.ex} actor OtpContract.run"
         "override-info-native ${./tests/expander/cases/override-info.ex} native PriceClient.run"
         "override-info-actor ${./tests/expander/cases/override-info.ex} actor PriceClient.run"
         "override-otp ${./tests/expander/cases/override-otp.ex} actor CallbackRunner.run"
