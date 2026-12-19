@@ -1675,3 +1675,17 @@ identify the independent application.ex definition, while the pinned
 compiler identifies its own source. The independent-location comparison
 still checks metadata exactly for common input. Starting an application
 tree requires additional runtime support.
+
+### Child specification macros
+
+Agent, Task, Supervisor and DynamicSupervisor now provide __using__/1
+through independent source modules. The test compares child IDs, start
+tuples, Task restart policy, supervisor type, shutdown and an override
+using super in native and actor programs. The GenServer startup and
+registration comparisons still match across one, two and four workers.
+
+A source module with the helper's name reproduced a dispatch bug in the
+first implementation. Only the bundled providers receive the private
+helper in their evaluator. A lowering test gives the namesake a raising
+body and checks the option's single compile-time output across two calls.
+Full supervisor initialization and computed option lists need further work.

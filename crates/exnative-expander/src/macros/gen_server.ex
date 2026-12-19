@@ -45,24 +45,6 @@ defmodule GenServer do
 
   defp spec(options) do
     base = quote(do: %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}})
-    overrides(options, base)
-  end
-
-  # Preserve the order in which values run, even for repeated keys.
-  defp overrides([], child), do: child
-  defp overrides([{key, value} | rest], child)
-       when key in [:id, :start, :restart, :shutdown, :type, :modules, :significant] do
-    updated = quote(do: Map.put(unquote(child), unquote(key), unquote(at_definition(value))))
-    overrides(rest, updated)
-  end
-
-  defp overrides(opts, child) do
-    quote(do: Supervisor.child_spec(unquote(child), unquote(at_definition(opts))))
-  end
-
-  # A fragment evaluates the option in the using module before storing
-  # child_spec/1. A value that happens to look like code remains data.
-  defp at_definition(value) do
-    {:unquote, [], [quote(do: Macro.escape(unquote(value)))]}
+    ExNative.Macros.ChildSpec.overrides(options, base)
   end
 end

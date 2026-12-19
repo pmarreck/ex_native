@@ -251,3 +251,18 @@ fn generated_server_init_warns_at_the_module() {
     assert!(diagnostic.message.contains("function init/1 required by behaviour GenServer is not implemented (in module ImplicitInit)"));
     assert_eq!(diagnostic.span.as_ref().unwrap().line, 2);
 }
+
+#[test]
+fn child_options_are_captured_once_even_with_a_namesake_helper() {
+    let source = r#"defmodule ExNative.Macros.ChildSpec do
+  def overrides(_, _), do: raise("wrong helper")
+end
+defmodule Once do
+  use Task, id: (IO.puts("defining"); :task)
+  def main, do: {child_spec(:one), child_spec(:two)}
+end"#;
+    let program = super::lower("once.ex", source, Some(Default::default())).unwrap();
+    assert_eq!(program.warnings.len(), 1);
+    assert_eq!(program.warnings[0].code, "EXN-FRONTEND-OUTPUT");
+    assert_eq!(program.warnings[0].message, "stdout: defining");
+}

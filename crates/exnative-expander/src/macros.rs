@@ -21,6 +21,7 @@
 
 use std::rc::Rc;
 
+mod builtins;
 mod failures;
 use exnative_eval::{Program, Value};
 use exnative_syntax::term::{Integer, Term};
@@ -41,51 +42,7 @@ pub(crate) fn external_payload(receiver: &str, e: &Env) -> Option<Rc<Term>> {
     if e.loaded.contains_key(receiver) || e.module.as_deref() == Some(receiver) {
         return None;
     }
-    thread_local! {
-        static INTEGER: Option<Rc<Term>> = integer_guards();
-        static SERVER: Option<Rc<Term>> = builtin("Elixir.GenServer", "gen_server.ex", include_str!("macros/gen_server.ex"));
-        static APPLICATION: Option<Rc<Term>> = builtin("Elixir.Application", "application.ex", include_str!("macros/application.ex"));
-    }
-    match receiver {
-        "Elixir.Integer" => INTEGER.with(Clone::clone),
-        "Elixir.GenServer" => SERVER.with(Clone::clone),
-        "Elixir.Application" => APPLICATION.with(Clone::clone),
-        _ => None,
-    }
-}
-
-fn integer_guards() -> Option<Rc<Term>> {
-    let source = r#"
-      defmodule Integer do
-        defguard is_odd(n) when is_integer(n) and :erlang.band(n, 1) == 1
-        defguard is_even(n) when is_integer(n) and :erlang.band(n, 1) == 0
-      end
-    "#;
-    builtin("Elixir.Integer", "integer_guards.ex", source)
-}
-
-fn builtin(module: &str, file: &str, source: &str) -> Option<Rc<Term>> {
-    use crate::definitions::{self, Expansion};
-    use exnative_syntax::parse::{Options, string_to_quoted};
-    let forms = string_to_quoted(
-        source,
-        file,
-        Options {
-            columns: true,
-            token_metadata: false,
-        },
-    )
-    .ok()?;
-    let Expansion::Modules { modules, .. } = definitions::expand_in(&forms, Env::new(file)).ok()?
-    else {
-        return None;
-    };
-    modules
-        .into_iter()
-        .find(|m| m.name == module)?
-        .payload
-        .ok()
-        .map(Rc::new)
+    builtins::provider(receiver)
 }
 
 /// The kind of the definition `name/arity` among a payload's or a
@@ -351,6 +308,7 @@ fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
             return unsupported(format!("a module the evaluator cannot load: {}", why(stop)));
         }
     }
+    builtins::dependencies(&mut program, receiver, payload)?;
     if let Err(stop) = program.load(receiver, payload) {
         return unsupported(format!(
             "a macro's module the evaluator cannot load: {}",

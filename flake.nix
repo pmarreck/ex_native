@@ -1240,6 +1240,8 @@
         "kept-actor ${./tests/m0/independent-location.ex} actor KeptDefinition.run"
         "app-defaults-native ${./tests/project/application-defaults.ex} native AppClient.run"
         "app-defaults-actor ${./tests/project/application-defaults.ex} actor AppClient.run"
+        "child-defaults-native ${./tests/project/child-defaults.ex} native ChildDefaults.run"
+        "child-defaults-actor ${./tests/project/child-defaults.ex} actor ChildDefaults.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"
