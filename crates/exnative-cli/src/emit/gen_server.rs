@@ -27,6 +27,19 @@ pub(super) fn start<'a>(
     // OTP passes the registration before the callback argument. The
     // Elixir options follow it, and name: nil means no registration.
     let emit_name = |rust: &mut String, mappings: &mut Vec<Mapping<'a>>| {
+        if plan.options.directory.is_some() {
+            rust.push_str("let _directory_key = ");
+            expression(
+                plan.options.name.as_ref().expect("directory key"),
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
+            rust.push_str("; let _server_name: Option<&'static str> = None; ");
+            return;
+        }
         rust.push_str("let _server_name = ");
         if let Some(name) = &plan.options.name {
             rust.push_str("Some(");
@@ -71,6 +84,23 @@ pub(super) fn start<'a>(
     if !plan.options.timeout_first {
         emit_timeout(rust, mappings);
     }
+    // The lookup runs after argument evaluation but before timeout validation.
+    // A directory that always exits has no owner value to project.
+    if let Some(directory) = &plan.options.directory
+        && directory.probe.diverges()
+    {
+        rust.push_str("let _actor_callback = _directory_key; let _ = ");
+        expression(
+            &directory.probe,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
+        rust.push_str("; unreachable!() }");
+        return;
+    }
     let timeout = plan.options.timeout.as_ref().map_or_else(
         || "None".to_owned(),
         |expr| {
@@ -107,12 +137,68 @@ pub(super) fn start<'a>(
     } else {
         "gen_server::Relation::Unlinked".to_owned()
     };
-    write!(rust, "let _server_parent = _actor.pid(); match if let Some(start) = gen_server::registered(_actor, _server_name) {{ start }} else {{ gen_server::start(_actor, _server_name, {relation}, {timeout}, move |_actor| Box::pin(async move {{ match ").unwrap();
+    let error = actor_exit_reason("error", representation);
+    rust.push_str("let _server_parent = _actor.pid(); let _existing = ");
+    if let Some(directory) = &plan.options.directory {
+        rust.push_str("{ let _actor_callback = _directory_key.clone(); let _probe = ");
+        expression(
+            &directory.probe,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
+        rust.push_str(
+            "; (_probe.0 == \"false\").then(|| gen_server::Start::Occupied(_probe.1.clone())) }",
+        );
+    } else {
+        rust.push_str("gen_server::registered(_actor, _server_name)");
+    }
+    write!(rust, "; match if let Some(start) = _existing {{ start }} else {{ gen_server::start(_actor, _server_name, {relation}, {timeout}, move |_actor| Box::pin(async move {{ ").unwrap();
+    if let Some(directory) = &plan.options.directory {
+        rust.push_str("{ let _actor_callback = _directory_key.clone(); match ");
+        emit_protected(
+            &directory.claim,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
+        rust.push_str(" { Ok(\"yes\") => (), Ok(_) => { match ");
+        emit_protected(
+            &directory.probe,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
+        write!(rust," {{ Ok(probe) => return gen_server::Init::Occupied(probe.1.clone()), Err(error) => return gen_server::Init::Reject({error}) }} }}, Err(error) => return gen_server::Init::Reject({error}) }} }} ").unwrap();
+    }
+    rust.push_str("let _outcome = match ");
     emit_protected(&plan.init, indices, rust, line, mappings, representation);
     catch_return(plan.init.ty, &plan.initialization, rust, representation);
     let initialized = init_result(plan, representation);
-    let error = actor_exit_reason("error", representation);
-    write!(rust, " {{ Ok(initialized) => {initialized}, Err(error) => gen_server::Init::Reject({error}) }} }}), ").unwrap();
+    write!(
+        rust,
+        " {{ Ok(initialized) => {initialized}, Err(error) => gen_server::Init::Reject({error}) }}; "
+    )
+    .unwrap();
+    if let Some(directory) = &plan.options.directory {
+        rust.push_str("if !matches!(&_outcome, gen_server::Init::Ready(_)) { let _actor_callback = _directory_key; if let Err(error) = ");
+        emit_protected(
+            &directory.release,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
+        write!(rust, " {{ return gen_server::Init::Reject({error}); }} }} ").unwrap();
+    }
+    rust.push_str("_outcome }), ");
     service::run(plan, indices, rust, line, mappings, representation);
     rust.push_str(").await? } { ");
 
@@ -149,8 +235,16 @@ pub(super) fn start<'a>(
         success_fields[1]
     };
     let taken = owner("pid", pid);
+    let occupied = if let Some(directory) = &plan.options.directory {
+        let Some(Shape::Tuple(fields)) = shapes.get(directory.probe.ty) else {
+            unreachable!("directory probe returns availability and owner")
+        };
+        owner("_occupied", fields[1])
+    } else {
+        "unreachable!()".to_owned()
+    };
     let undefined = owner("\"undefined\"", Type::ATOM);
-    write!(rust, "gen_server::Start::Ready(pid, _monitor) => {started}, gen_server::Start::Ignore => {ignored}, gen_server::Start::Reject(reason) => {rejected}, gen_server::Start::Taken(pid) => {taken}, gen_server::Start::UndefinedName => {undefined} }} }}").unwrap();
+    write!(rust, "gen_server::Start::Ready(pid, _monitor) => {started}, gen_server::Start::Ignore => {ignored}, gen_server::Start::Reject(reason) => {rejected}, gen_server::Start::Taken(pid) => {taken}, gen_server::Start::UndefinedName => {undefined}, gen_server::Start::Occupied(_occupied) => {occupied} }} }}").unwrap();
 }
 
 fn start_failure(

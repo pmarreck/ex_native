@@ -4114,6 +4114,10 @@ impl TypedExpr {
             ExprKind::ApplicationStart(plan) => plan.applications.as_slice(),
             _ => &[],
         };
+        let directory = match &self.kind {
+            ExprKind::GenServerStart(plan) => plan.options.directory.as_deref(),
+            _ => None,
+        };
         let startup_timeout = match &self.kind {
             ExprKind::GenServerStart(plan) => plan.options.timeout.as_ref(),
             _ => None,
@@ -4162,6 +4166,11 @@ impl TypedExpr {
             .chain(default)
             .chain(nested_diff)
             .chain(startup_timeout)
+            .chain(
+                directory
+                    .into_iter()
+                    .flat_map(|d| [&d.probe, &d.claim, &d.release]),
+            )
             .chain(callbacks.iter().map(|callback| &callback.invocation))
             .chain(terminate)
             .chain(

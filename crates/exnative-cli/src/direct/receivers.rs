@@ -276,10 +276,11 @@ impl Flow {
                 } else {
                     return;
                 };
-                let via =
-                    super::remote::directory_operation(target, function, args.len()).is_some();
+                let registration = super::remote::registration(target, function, args);
+                let via = registration.is_some()
+                    || super::remote::directory_operation(target, function, args.len()).is_some();
                 let callback = if via {
-                    let tuple = &args[0];
+                    let tuple = registration.unwrap_or(&args[0]);
                     let tuple = variable(tuple)
                         .and_then(|v| directories.get(&v))
                         .copied()

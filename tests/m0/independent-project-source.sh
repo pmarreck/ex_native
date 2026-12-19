@@ -22,6 +22,13 @@ while (( $# )); do
       elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-named ]]; then
+        # A saved key, an inline option and an Erlang registration all
+        # identify the same module as the directory.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.atom == "Elixir.Registry" and .role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument) == [true, true, true]' >/dev/null
+      fi
       if [[ $name == server-saved-directory ]]; then
         exn explain-reachability "$file" --actor --entry "$entry/0" |
           jq -e '[.source_aliases[] | select(.atom == "Elixir.SavedDirectory" and .role == "value")]

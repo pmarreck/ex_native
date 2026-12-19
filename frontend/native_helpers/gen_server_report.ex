@@ -105,3 +105,21 @@ defmodule ExNative.Native.ServerDirectory do
     end
   end
 end
+
+defmodule ExNative.Native.ServerRegistration do
+  @moduledoc false
+
+  def probe(directory, key) do
+    owner = directory.whereis_name(key)
+    {owner === :undefined, owner}
+  end
+
+  def claim(directory, key) do
+    case directory.register_name(key, self()) do
+      :yes -> :yes
+      :no -> :no
+    end
+  end
+
+  def release(directory, key), do: directory.unregister_name(key)
+end

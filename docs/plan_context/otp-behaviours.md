@@ -548,7 +548,7 @@ A via cast invokes the directory's send/2 callback with a $gen_cast
 packet. The caller sees :ok even if the directory exits. Registry.send
 returns the message on delivery and raises badarg for a missing key.
 The registered-server fixture registers itself in init/1 and handles
-calls and casts from both client APIs. Registration as a startup option
+calls and casts from both client APIs. Registration before init/1
 is a separate operation.
 
 For stops through a via directory, Elixir retains the original name,
@@ -562,3 +562,19 @@ calling process. A unique key returns :no for a second claim, while
 duplicate registries retain each entry. Registry.unregister_name drops
 the caller's entries for either name shape. The owner comparison checks
 the stored value and the default nil as well as both sets of return codes.
+
+### Registration before initialization
+
+The named fixture supplies a saved via tuple, an Elixir name option and
+an Erlang registration. The caller checks the owner after evaluating
+arguments and before spawning. The child claims the name before init/1.
+Ignored and rejected starts unregister before the caller can reuse the
+name. The monitored restart reports its own reference and exit reason.
+The directory owns cleanup after a successful start or an external kill.
+
+The claims fixture forces a conflict by returning different lookup
+results in the parent and child. It checks a second lookup after :no,
+including a disappearing owner, without waiting on a race. The caller
+receives the actual owner term even for a non-PID result. The unavailable
+fixture covers a directory that exits from the initial lookup. In that
+case no owner exists for the compiler to project and no child starts.

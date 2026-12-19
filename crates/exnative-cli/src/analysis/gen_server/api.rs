@@ -111,7 +111,8 @@ impl Operation {
                     (None, first)
                 };
                 let argument = args.next().expect("initializer argument");
-                let options = analyzer.start_options(self.api, registration, args.next())?;
+                let mut options = analyzer.start_options(self.api, registration, args.next())?;
+                analyzer.prepare_directory(&mut options)?;
                 analyzer.gen_server_start(module, argument, options, self.api, relation, span)
             }
             Action::System(RequestKind::Terminate) => analyzer.server_request(
@@ -182,6 +183,9 @@ impl Analyzer<'_> {
         let Some(registration) = registration else {
             return Ok(None);
         };
+        if registration.first_tuple_atom() == Some("via") {
+            return Ok(Some(registration));
+        }
         let invalid = || {
             self.reject(
                 "EXN-GENSERVER",
@@ -202,6 +206,7 @@ impl Analyzer<'_> {
 
 #[derive(Default)]
 pub struct StartOptions {
+    pub directory: Option<Box<super::Directory>>,
     pub name: Option<TypedExpr>,
     pub timeout: Option<TypedExpr>,
     pub timeout_first: bool,
@@ -245,7 +250,11 @@ impl Analyzer<'_> {
                 return Err(unsupported());
             };
             match key.as_str() {
-                "name" if api == Api::Elixir && parsed.name.is_none() && value.ty.is_atom() => {
+                "name"
+                    if api == Api::Elixir
+                        && parsed.name.is_none()
+                        && (value.ty.is_atom() || value.first_tuple_atom() == Some("via")) =>
+                {
                     parsed.name = Some(value);
                 }
                 "timeout" if parsed.timeout.is_none() => {

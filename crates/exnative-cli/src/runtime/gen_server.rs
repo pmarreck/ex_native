@@ -7,13 +7,15 @@ use std::io;
 use std::pin::Pin;
 use tokio::sync::oneshot;
 
-pub enum Init<S, R> {
+pub enum Init<S, R, Owner> {
+    Occupied(Owner),
     Ready(S),
     Ignore,
     Reject(R),
 }
 
-pub enum Start<R> {
+pub enum Start<R, Owner = ()> {
+    Occupied(Owner),
     Ready(ActorId, Option<ActorReference>),
     Ignore,
     Reject(R),
@@ -27,7 +29,8 @@ pub enum Relation<M, R> {
     Monitored(DownMessage<M, R>, fn(&M, ActorReference) -> bool),
 }
 
-enum Acknowledgment {
+enum Acknowledgment<Owner> {
+    Occupied(Owner),
     Ready,
     Ignore,
     Reject,
@@ -61,14 +64,14 @@ pub fn registered<M, R: ExitReason, D: Default>(
     }
 }
 
-pub async fn start<M, R, D, S>(
+pub async fn start<M, R, D, S, Owner: Send + 'static>(
     parent: &Actor<M, R, D>,
     name: Option<&'static str>,
     relation: Relation<M, R>,
     timeout: Option<u64>,
-    init: impl for<'a> FnOnce(&'a Actor<M, R, D>) -> Callback<'a, Init<S, R>> + Send + 'static,
+    init: impl for<'a> FnOnce(&'a Actor<M, R, D>) -> Callback<'a, Init<S, R, Owner>> + Send + 'static,
     run: impl for<'a> FnOnce(&'a Actor<M, R, D>, S) -> Callback<'a, ()> + Send + 'static,
-) -> io::Result<Start<R>>
+) -> io::Result<Start<R, Owner>>
 where
     M: Send + 'static,
     R: ExitReason,
@@ -110,6 +113,7 @@ where
                     run(&child, state).await;
                     return;
                 }
+                Init::Occupied(owner) => Acknowledgment::Occupied(owner),
                 Init::Ignore => Acknowledgment::Ignore,
                 Init::Reject(reason) => {
                     child.mark_exit(reason);
@@ -148,6 +152,7 @@ where
     let reason = completed.await.map_err(io::Error::other)?;
     flush();
     Ok(match startup {
+        Ok(Acknowledgment::Occupied(owner)) => Start::Occupied(owner),
         Ok(Acknowledgment::Ignore) => Start::Ignore,
         Ok(Acknowledgment::Taken(owner)) => Start::Taken(owner),
         Ok(Acknowledgment::Reject) | Err(_) => Start::Reject(reason),

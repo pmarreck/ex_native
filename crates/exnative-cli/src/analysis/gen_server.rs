@@ -1,3 +1,5 @@
+mod directory;
+pub use directory::Directory;
 mod actions;
 mod api;
 pub use api::{Api, Operation};
@@ -176,7 +178,15 @@ impl Analyzer<'_> {
             .transpose()?
             .flatten();
         let pid = self.shapes.actor_pid();
-        let owner = self.shapes.union([Type::ATOM, pid]);
+        let directory_owner = options.directory.as_ref().and_then(|directory| {
+            match self.shapes.get(directory.probe.ty) {
+                Some(Shape::Tuple(fields)) => fields.get(1).copied(),
+                _ => None,
+            }
+        });
+        let owner = self
+            .shapes
+            .union([Type::ATOM, pid].into_iter().chain(directory_owner));
         let already_started = self.shapes.tuple(vec![Type::ATOM, owner]);
         // Startup returns an initializer failure. The completed server can
         // fail with other reasons after the startup call has returned.
