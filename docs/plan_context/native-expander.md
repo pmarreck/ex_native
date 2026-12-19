@@ -1653,3 +1653,13 @@ and the library, all 178 rejections and the warnings of 758 programs.
 The separate project comparison adds 62 modules. Elixir type-based
 redundancy reports are still distinct. Complex overlapping maps and
 bitstrings need additional cases.
+
+### Definition locations in quoted code
+
+The independent-location fixture compares both the caller's definition
+line and the kept file and line inside the macro. It also checks the
+generated flag on a separate definition and executes both definitions
+in native and actor programs. The pinned expansion comparison matches
+980 modules across 581 standalone programs, the library and 21 projects,
+all 178 rejected programs and the warnings across 759 inputs. The
+executable fixture prints {5, 5, 7} in both profiles.

@@ -1236,6 +1236,8 @@
         sed 's/shutdown: :infinity/type: :supervisor/;s/shutdown: :brutal_kill/type: :worker/' "$file" >implicit-delay.ex
       '';
       projectSourceArgs = pkgs.lib.concatStringsSep " " [
+        "kept-native ${./tests/m0/independent-location.ex} native KeptDefinition.run"
+        "kept-actor ${./tests/m0/independent-location.ex} actor KeptDefinition.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"

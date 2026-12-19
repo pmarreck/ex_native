@@ -9,6 +9,7 @@
 //! clause expanded and kept under its name and arity, and the warnings of
 //! a clause apart from the others of its function.
 
+mod location;
 use std::collections::BTreeMap;
 
 use exnative_syntax::term::Term;
@@ -19,7 +20,7 @@ use crate::meta::{self, atom, get, list, triple};
 use crate::quoted;
 use crate::state::{Env, ExState};
 use crate::warnings::{Reason, file_warn_in_file};
-use crate::{Expanded, file_error, module_error, unsupported, worded};
+use crate::{Expanded, file_error, module_error, worded};
 
 /// A definition as `elixir_def` stores it: its kind, the metadata of its
 /// first clause, its expanded clauses, and what `check_valid_defaults/11`
@@ -169,8 +170,8 @@ pub(crate) fn store_definition(
     e: &Env,
     definitions: &mut Definitions,
 ) -> Expanded<()> {
-    let (head, guards) = extract_guards(call);
-    let (name, name_meta, args) = match triple(head) {
+    let (head, mut guards) = extract_guards(call);
+    let (name, name_meta, mut args) = match triple(head) {
         Some((Term::Atom(name), name_meta, Term::Atom(_))) => (name.clone(), name_meta, Vec::new()),
         Some((Term::Atom(name), name_meta, args)) if list(args).is_some() => (
             name.clone(),
@@ -185,10 +186,30 @@ pub(crate) fn store_definition(
             return file_error(&line, worded("invalid_def", message));
         }
     };
-    if get(name_meta, "keep").is_some() || get(name_meta, "generated").is_some() {
-        return unsupported("a definition a macro quoted");
-    }
+    let mut kept_body;
+    let keep = get(name_meta, "keep");
+    let body = if keep.is_some() {
+        for term in args.iter_mut().chain(&mut guards) {
+            location::restore(term);
+        }
+        kept_body = body.cloned();
+        if let Some(value) = &mut kept_body {
+            location::restore(value);
+        }
+        kept_body.as_ref()
+    } else {
+        body
+    };
     let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
+    if let Some(keep) = keep {
+        def_meta.push(Term::tuple(vec![Term::atom("file"), keep.clone()]));
+    }
+    if meta::is_true(name_meta, "generated") {
+        def_meta.push(Term::tuple(vec![
+            Term::atom("generated"),
+            Term::atom("true"),
+        ]));
+    }
     if let Some(column) = get(name_meta, "column") {
         def_meta.push(Term::tuple(vec![Term::atom("column"), column.clone()]));
     }

@@ -203,6 +203,8 @@ m0/independent-impl.ex Elixir.Nested.Entry
 m0/independent-impl.ex Elixir.Nested.Sample
 m0/independent-impl.ex Elixir.String.Chars.Nested.Sample
 m0/independent-keys.ex Elixir.BitKeys
+m0/independent-location.ex Elixir.DefineHere
+m0/independent-location.ex Elixir.KeptDefinition
 m0/independent-quoted-declarations.ex Elixir.DefaultReply
 m0/independent-quoted-declarations.ex Elixir.Responder
 m0/independent-raise.ex Elixir.Independent.Raise
