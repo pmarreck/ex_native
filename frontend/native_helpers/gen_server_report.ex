@@ -130,6 +130,79 @@ end
 defmodule ExNative.Std.Erlang.GenServer do
   @moduledoc false
 
+  def send_request(pid, request) when is_pid(pid) do
+    ref = Process.monitor(pid, alias: :demonitor)
+    send(pid, {:"$gen_call", {self(), [:alias | ref]}, request})
+    ref
+  end
+  def send_request(name, request) when is_atom(name), do: local_request(name, name, request)
+  def send_request({name, host} = server, request) when is_atom(name) and is_atom(host) do
+    if host == node(), do: local_request(name, server, request), else: failed_request(server, {:nodedown, host})
+  end
+
+  defp local_request(name, server, request) do
+    case Process.whereis(name) do
+      nil -> failed_request(server, :noproc)
+      pid when is_pid(pid) -> send_request(pid, request)
+    end
+  end
+
+  defp failed_request(server, reason) do
+    ref = make_ref()
+    send(self(), {:DOWN, ref, :process, server, reason})
+    ref
+  end
+
+  def send_request(server, request, label, ids) when is_map(ids),
+    do: Map.put(ids, send_request(server, request), label)
+  def send_request(_, _, _, _), do: :erlang.error(:badarg)
+
+  def wait_response(id, timeout), do: await_response(id, duration(timeout), :keep)
+  def receive_response(id, timeout), do: await_response(id, duration(timeout), :cancel)
+
+  defp duration(:infinity), do: :infinity
+  defp duration(ms) when is_integer(ms) and ms >= 0 and ms <= 4294967295, do: ms
+  defp duration({:abs, deadline}) when is_integer(deadline) do
+    left = deadline - :erlang.monotonic_time(:millisecond)
+    if left < 0, do: 0, else: duration(left)
+  end
+  defp duration(ms) when is_float(ms) and ms >= 0 and ms <= 4294967295, do: :erlang.error(:timeout_value)
+  defp duration(_), do: :erlang.error(:badarg)
+
+  defp await_response(id, timeout, policy) do
+    receive do
+      {[:alias | ^id], reply} -> finish_reply(id, reply)
+      {:DOWN, ^id, _, server, reason} -> {:error, {reason, server}}
+    after
+      timeout ->
+        if policy == :keep do
+          :timeout
+        else
+          # A reply admitted before revocation still belongs to this request.
+          Process.demonitor(id, [:flush])
+          receive do
+            {[:alias | ^id], reply} -> {:reply, reply}
+          after
+            0 -> :timeout
+          end
+        end
+    end
+  end
+
+  def check_response(message, id) when is_reference(id) do
+    case message do
+      {[:alias | ^id], reply} -> finish_reply(id, reply)
+      {:DOWN, ^id, _, server, reason} -> {:error, {reason, server}}
+      _ -> :no_reply
+    end
+  end
+  def check_response(_, _), do: :erlang.error(:badarg)
+
+  defp finish_reply(id, reply) do
+    Process.demonitor(id, [:flush])
+    {:reply, reply}
+  end
+
   # Reference keys distinguish simultaneous requests with equal labels.
   def reqids_new, do: %{}
 

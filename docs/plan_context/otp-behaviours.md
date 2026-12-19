@@ -644,3 +644,20 @@ reply returned with a stop. It revokes one alias before dispatch and
 checks for leaks after the final response. The mixed-reply test keeps
 a pending caller in the state, using both tag layouts at the same
 GenServer.reply site. Each test matches OTP with one, two and four workers.
+
+### Single asynchronous requests
+
+The compiled helpers implement send_request, wait_response,
+receive_response and check_response. The async-client fixture uses a
+synchronous call to prove the server has saved the caller before testing
+each timeout. It checks the late response on a retained monitor and its
+absence after cancellation. The server also returns a raw message for
+check_response. The same program covers an unregistered name, a server
+that stops without replying and a dead PID.
+
+The async-names fixture checks missing node-qualified destinations,
+including the difference between noproc and nodedown. It compares an
+expired absolute deadline, a poll with an arbitrary ID and invalid
+arguments. An integer outside the receive range raises badarg.
+A floating-point zero reaches OTP's receive and raises timeout_value.
+Both programs match OTP with one, two and four workers.

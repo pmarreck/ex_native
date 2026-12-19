@@ -137,6 +137,16 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
         ("gen_server", name)
             if matches!(
                 (name, arity),
+                ("send_request", 2 | 4)
+                    | ("wait_response" | "receive_response" | "check_response", 2)
+            ) =>
+        {
+            refs.helpers.insert(ServerReport);
+            return;
+        }
+        ("gen_server", name)
+            if matches!(
+                (name, arity),
                 ("reqids_new", 0) | ("reqids_size" | "reqids_to_list", 1) | ("reqids_add", 3)
             ) =>
         {

@@ -1262,6 +1262,8 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-async-names ${./tests/project/gen-server/async-names.ex} actor QualifiedRequest.run"
+        "server-async-client ${./tests/project/gen-server/async-client.ex} actor AsyncClient.run"
         "server-mixed-reply ${./tests/project/gen-server/mixed-reply.ex} actor MixedReply.run"
         "server-tagged-reply ${./tests/project/gen-server/tagged-reply.ex} actor TaggedReply.run"
         "server-alias-packets ${./tests/project/gen-server/alias-packets.ex} actor AliasPackets.run"
