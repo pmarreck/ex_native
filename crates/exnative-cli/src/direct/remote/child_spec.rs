@@ -110,3 +110,51 @@ pub(in crate::direct) fn bind_child(left: &Term, right: &Term, refs: &mut Loweri
         refs.child_modules.insert(v, target);
     }
 }
+
+// Evaluate child arguments and options before calling any child module.
+// Capturing known functions keeps each callback available after the list
+// takes on a common storage layout.
+pub(super) fn prepare_init(args: &[Term], refs: &Lowering) -> Option<Term> {
+    const HELPER: &str = "Elixir.ExNative.Native.Supervisor";
+    let [children, options] = args else {
+        return None;
+    };
+    let unary =
+        |name: &str, args| Term::call(Term::atom(name), Term::list(vec![]), Term::list(args));
+    let mut prepared = Vec::new();
+    let mut callbacks = false;
+    for child in list(children)? {
+        let (module, function, arg) = match tuple(child) {
+            [Term::Atom(module), arg] => (module.as_str(), "child_spec", arg.clone()),
+            _ if let Some(module) = atom(child) => (module, "child_spec", Term::list(vec![])),
+            _ if let Some((op, _, items)) = triple(child)
+                && (atom(op) == Some("%{}")
+                    || atom(op) == Some("{}") && list(items)?.len() == 6) =>
+            {
+                (HELPER, "prepared", child.clone())
+            }
+            _ => return None,
+        };
+        if function == "child_spec" {
+            if refs.exports.exports_function(module, function, 1) != Some(true) {
+                return None;
+            }
+            callbacks = true;
+        }
+        let capture = unary(
+            "&",
+            vec![unary(
+                "/",
+                vec![call(module, function, vec![]), Term::int(1)],
+            )],
+        );
+        prepared.push(Term::tuple(vec![capture, arg]));
+    }
+    callbacks.then(|| {
+        call(
+            HELPER,
+            "init_prepared",
+            vec![Term::list(prepared), options.clone()],
+        )
+    })
+}

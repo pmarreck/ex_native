@@ -1385,3 +1385,10 @@ Supervisor can return a map child unchanged. Calling DynamicSupervisor.init
 requires no actor. DynamicSupervisor.start_link remains a process operation.
 These checks cover callback output. Starting a module-based supervision
 tree still requires a separate integration check.
+
+Static child modules in Supervisor.init/2 are captured as public
+child_spec/1 functions paired with their original inputs. All input
+effects and option expressions precede invocation. A nil strategy raises
+before any child callback. Mixed map and module children keep their list
+positions. Both tests match in native and actor programs. Arbitrary
+runtime lists of module names still need a dispatch table.

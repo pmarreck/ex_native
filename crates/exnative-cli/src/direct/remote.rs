@@ -105,6 +105,13 @@ pub(super) fn call(
         .calls
         .insert((span.line as usize, span.column as usize, module.to_owned()));
     if module == "Elixir.Supervisor"
+        && name == "init"
+        && !refs.exports.defines_module(module)
+        && let Some(spec) = child_spec::prepare_init(args, refs)
+    {
+        return Ok(super::expressions::expression(&spec, id.to_owned(), span, refs)?.node);
+    }
+    if module == "Elixir.Supervisor"
         && name == "child_spec"
         && !refs.exports.defines_module(module)
         && let Some(spec) = child_spec::specialize(args, refs)

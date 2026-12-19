@@ -73,6 +73,13 @@ defmodule ExNative.Native.Supervisor do
   end
 
 
+  def prepared(child), do: child
+
+  def init_prepared(children, options) do
+    {:ok, {flags, _}} = Supervisor.init([], options)
+    {:ok, {flags, Enum.map(children, fn {callback, arg} -> callback.(arg) end)}}
+  end
+
   def from_module(module, arg, overrides) do
     Supervisor.child_spec(module.child_spec(arg), overrides)
   end

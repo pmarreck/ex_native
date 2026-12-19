@@ -151,7 +151,7 @@ impl Flow {
                 _ => {}
             }
             if let [left, right] = args
-                && matches!(name, "start_link" | "=")
+                && matches!(name, "start_link" | "init" | "=")
             {
                 let children = if name == "=" { right } else { left };
                 for (index, module, _) in child_modules(children) {
@@ -304,7 +304,8 @@ impl Flow {
                     self.child_receiver(site, value, &param);
                 }
                 if target == "Elixir.Supervisor"
-                    && function == "start_link"
+                    && matches!(function, "start_link" | "init")
+                    && !exports.defines_module(target)
                     && let [input, _] = args
                 {
                     let (site_meta, children) = variable(input)
