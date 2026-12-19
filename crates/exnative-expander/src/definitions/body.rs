@@ -164,7 +164,8 @@ pub(super) fn compile(
                         }
                     }
                 }
-                Step::Override(at, declaration) => {
+                Step::Override(at, value) => {
+                    let declaration = super::overridable::evaluate(module, &e, &value)?;
                     let keys = declaration.keys(&at, &e, &definitions)?;
                     e.overrides
                         .borrow_mut()
@@ -266,7 +267,7 @@ pub(super) fn compile(
 /// value, expanded, or a definition, with the environment its `def` or
 /// `defp` captured.
 enum Step {
-    Override(Term, super::overridable::Declaration),
+    Override(Term, Term),
     Eval(Term),
     Set {
         name: String,
@@ -363,8 +364,10 @@ fn collect(
                 steps.push(Step::Guard(item, Box::new(captured)));
             }
             Some((Term::Atom(name), at, args)) if name == "defoverridable" => {
-                let keys = super::overridable::declarations(at, args, &e)?;
-                steps.push(Step::Override(at.clone(), keys));
+                let input = super::overridable::input(at, args, &e)?;
+                let (value, next_s, next_e) = expand(input, s, e)?;
+                (s, e) = (next_s, next_e);
+                steps.push(Step::Override(at.clone(), value));
             }
             Some((Term::Atom(name), form_meta, args)) if name == "defimpl" => {
                 let declarations =

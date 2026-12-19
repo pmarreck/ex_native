@@ -66,6 +66,7 @@ tests/expander/cases/nested-module.ex
 tests/expander/cases/overridable.ex
 tests/expander/cases/override-behaviour.ex
 tests/expander/cases/override-otp.ex
+tests/expander/cases/override-values.ex
 tests/expander/cases/patterns.ex
 tests/expander/cases/protocol-targets.ex
 tests/expander/cases/protocol.ex

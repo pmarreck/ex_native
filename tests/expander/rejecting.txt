@@ -116,6 +116,7 @@ expander/rejects/raises/guard-pattern.ex
 expander/rejects/raises/guard-repeated.ex
 expander/rejects/raises/if-keys.ex
 expander/rejects/raises/macro-runtime.ex
+expander/rejects/raises/missing-behaviour.ex
 expander/rejects/raises/module-named-nil.ex
 expander/rejects/raises/overridable.ex
 expander/rejects/raises/pop-in-empty.ex

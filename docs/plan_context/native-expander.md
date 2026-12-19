@@ -1541,3 +1541,17 @@ gen_server, Application and Supervisor. Both clients build from source
 without pre-expanded definitions. The callback lists are limited to the
 three OTP interfaces and their Erlang counterparts. Source-defined
 callback declarations still require support.
+
+## Computing override declarations
+
+The expander expands each declaration in the lexical environment of the
+call and evaluates it alongside attribute reads and module assignments.
+The override-values fixture selects the first implementation through a
+module attribute, then uses a concatenated list to override it again
+along with another function. Both native and actor clients exercise super.
+The missing-behaviour fixture checks the error for a known callback
+interface used without a preceding behaviour attribute.
+
+The preceding OTP comparison on December 18 matched all 961 modules,
+all 177 rejections and all 38 programs that warned. The parser resolved
+all 18,692 references across the 878 test inputs in that snapshot.

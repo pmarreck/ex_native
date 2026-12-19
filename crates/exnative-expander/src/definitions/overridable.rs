@@ -42,28 +42,6 @@ fn callbacks(module: &str) -> Option<&'static [(&'static str, usize)]> {
 }
 
 impl Declaration {
-    fn behaviour(value: &Term, e: &Env) -> Expanded<Self> {
-        let unresolved =
-            || crate::Stop::Unsupported("defoverridable with a behaviour or computed keys".into());
-        let name = if let Some(name) = meta::atom(value) {
-            name.to_owned()
-        } else if let Some((Term::Atom(op), meta, args)) = meta::triple(value)
-            && op == "__aliases__"
-            && let Some(parts) = meta::list(args)
-            && let crate::dispatch::Alias::Module(name) =
-                crate::dispatch::expand_or_concat(meta, parts, e)?
-        {
-            crate::lexical::source_alias(meta, &name, e);
-            name
-        } else {
-            return Err(unresolved());
-        };
-        if callbacks(&name).is_none() || e.loaded.contains_key(&name) {
-            return Err(unresolved());
-        }
-        Ok(Self::Behaviour(name))
-    }
-
     // Attributes and definitions are installed in source order, after
     // expansion. Intersect the declared callbacks with the definitions
     // that are actually present at this point in the module body.
@@ -99,7 +77,7 @@ impl Declaration {
     }
 }
 
-pub(super) fn declarations(at: &Term, args: &Term, e: &Env) -> Expanded<Declaration> {
+pub(super) fn input<'a>(at: &Term, args: &'a Term, e: &Env) -> Expanded<&'a Term> {
     let Some([value]) = meta::list(args) else {
         return unsupported("defoverridable without a declaration list");
     };
@@ -109,13 +87,36 @@ pub(super) fn declarations(at: &Term, args: &Term, e: &Env) -> Expanded<Declarat
     ) {
         return unsupported("defoverridable without an unambiguous Kernel import");
     }
-    let declaration = if let Some(keys) = imports::keyword_list(value) {
-        Declaration::Keys(keys)
-    } else {
-        Declaration::behaviour(value, e)?
-    };
     e.counter.set(e.counter.get() + 1);
-    Ok(declaration)
+    Ok(value)
+}
+
+// Evaluate at the same point in the module body as an attribute write,
+// so earlier assignments are visible and later ones cannot leak back.
+pub(super) fn evaluate(module: &str, e: &Env, value: &Term) -> Expanded<Declaration> {
+    if let Some(keys) = imports::keyword_list(value) {
+        return Ok(Declaration::Keys(keys));
+    }
+    let evaluated = crate::attributes::run(module, e, value).map_err(|reason| {
+        crate::Stop::Unsupported(format!("cannot evaluate defoverridable: {reason:?}"))
+    })?;
+    let Some(value) = evaluated.to_term() else {
+        return unsupported("defoverridable with an unescapable value");
+    };
+    declarations(&value, e)
+}
+
+fn declarations(value: &Term, e: &Env) -> Expanded<Declaration> {
+    if let Some(keys) = imports::keyword_list(value) {
+        Ok(Declaration::Keys(keys))
+    } else if let Some(name) = meta::atom(value)
+        && callbacks(name).is_some()
+        && !e.loaded.contains_key(name)
+    {
+        Ok(Declaration::Behaviour(name.to_owned()))
+    } else {
+        unsupported("defoverridable with a behaviour or computed keys")
+    }
 }
 
 // Keep every version number, but materialize a private implementation
@@ -331,6 +332,19 @@ mod tests {
     use exnative_syntax::parse::{Options, string_to_quoted};
 
     #[test]
+    fn a_computed_invalid_declaration_stops_expansion() {
+        let env = Env::new("declare.ex");
+        let invalid = Term::list(vec![Term::tuple(vec![
+            Term::atom("run"),
+            Term::atom("many"),
+        ])]);
+        assert!(matches!(
+            evaluate("Elixir.Bad", &env, &invalid),
+            Err(crate::Stop::Unsupported(_))
+        ));
+    }
+
+    #[test]
     fn a_computed_declaration_cannot_silently_keep_the_original_clauses() {
         for value in ["Server", "keys", "[run: count()]"] {
             let source = format!("defoverridable {value}");
@@ -340,7 +354,9 @@ mod tests {
             };
             let form = string_to_quoted(&source, "declare.ex", options).expect("parses");
             let (_, at, args) = meta::triple(&form).expect("a call");
-            let error = declarations(at, args, &Env::new("declare.ex")).unwrap_err();
+            let env = Env::new("declare.ex");
+            let input = input(at, args, &env).unwrap();
+            let error = declarations(input, &env).unwrap_err();
             assert_eq!(
                 error,
                 crate::Stop::Unsupported("defoverridable with a behaviour or computed keys".into())
