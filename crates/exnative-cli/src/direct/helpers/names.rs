@@ -9,6 +9,7 @@ pub(in crate::direct) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.Registry" => "Elixir.Registry",
         "Elixir.ExNative.Std.Task" => "Elixir.Task",
         "Elixir.ExNative.Std.Supervisor" => "Elixir.Supervisor",
+        "Elixir.ExNative.Std.DynamicSupervisor" => "Elixir.DynamicSupervisor",
         "Elixir.ExNative.Std.GenServer" => "Elixir.GenServer",
         "Elixir.ExNative.Std.Erlang.GenServer" => "gen_server",
         "Elixir.ExNative.Std.Erlang.Global" => "global",
@@ -86,7 +87,9 @@ pub(in crate::direct) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.LoggerStandardDevice" => LoggerDevice,
         "Elixir.Logger.Utils" => LoggerUtils,
         "Elixir.Logger.Translator" => LoggerTranslator,
-        "Elixir.Supervisor" | "Elixir.ExNative.Native.Supervisor" => Supervisor,
+        "Elixir.Supervisor" | "Elixir.DynamicSupervisor" | "Elixir.ExNative.Native.Supervisor" => {
+            Supervisor
+        }
         "Elixir.GenServer" | "gen_server" | "global" => ServerReport,
         "logger_filters" => LoggerFilters,
         "logger_std_h" => LoggerStandard,

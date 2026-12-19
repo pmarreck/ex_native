@@ -1374,3 +1374,14 @@ passed checking and raised FunctionClauseError at runtime. The bound
 child fixture matches pinned Elixir in native and actor programs,
 including a single print while constructing the pair and the original
 value after the call.
+
+### Supervisor initialization flags
+
+Supervisor.init/2 and DynamicSupervisor.init/1 can build the callback
+return value in both executable profiles. Checked ordinary and dynamic
+defaults, custom restart limits, automatic shutdown, additional arguments,
+first matching strategy and the missing strategy exception. A module using
+Supervisor can return a map child unchanged. Calling DynamicSupervisor.init
+requires no actor. DynamicSupervisor.start_link remains a process operation.
+These checks cover callback output. Starting a module-based supervision
+tree still requires a separate integration check.

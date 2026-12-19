@@ -8,6 +8,8 @@ pub(super) fn is_process_service(id: &FunctionId) -> bool {
         return false;
     }
     match id.module.as_str() {
+        // Building an init result reads options without starting a process.
+        "DynamicSupervisor" if id.name == "init" && id.arity == 1 => false,
         "GenServer"
         | "Agent"
         | "Task"
@@ -42,6 +44,16 @@ mod tests {
 
     #[test]
     fn reflection_does_not_call_the_service() {
+        assert!(!is_process_service(&FunctionId::new(
+            "DynamicSupervisor",
+            "init",
+            1
+        )));
+        assert!(is_process_service(&FunctionId::new(
+            "DynamicSupervisor",
+            "start_link",
+            1
+        )));
         for module in ["GenServer", "gen_server", "supervisor"] {
             assert!(!is_process_service(&FunctionId::new(
                 module,

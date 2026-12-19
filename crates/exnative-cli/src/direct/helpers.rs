@@ -163,7 +163,11 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.helpers.insert(ServerReport);
             return;
         }
-        ("Elixir.Supervisor", "child_spec") if arity == 2 => {
+        ("Elixir.DynamicSupervisor", "init") if arity == 1 => {
+            refs.helpers.insert(Supervisor);
+            return;
+        }
+        ("Elixir.Supervisor", "child_spec" | "init") if arity == 2 => {
             refs.helpers.insert(Supervisor);
             return;
         }
