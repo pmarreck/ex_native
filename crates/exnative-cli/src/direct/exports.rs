@@ -56,6 +56,17 @@ impl Exports {
             .is_some_and(|public| public.default_exception)
     }
 
+    /// Incomplete source modules still shadow the standard library.
+    pub(super) fn exports_function(&self, module: &str, name: &str, arity: usize) -> Option<bool> {
+        if let Some(public) = self.0.get(module) {
+            return public
+                .as_ref()
+                .map(|m| m.functions.iter().any(|(n, a)| n == name && *a == arity));
+        }
+        exnative_expander::kernel::exports(module)
+            .map(|(functions, _)| functions.contains(&(name, arity)))
+    }
+
     pub(super) fn defines_module(&self, module: &str) -> bool {
         self.0.contains_key(module)
     }

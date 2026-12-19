@@ -1712,3 +1712,17 @@ these diagnostics separately from the ordered file warnings. This program
 has zero file warnings and twelve checker warnings. It belongs in the
 matching module list. The initial comparison matched 981 module payloads
 and all checker messages but failed the sort and file-warning manifests.
+
+The corrected hidden-branches comparison matches 981 of 981 modules,
+178 rejections and 760 warning comparisons. Keyword.put during bootstrap
+also confirms the three references after use Agent without assumptions.
+
+### Child callback errors
+
+An absent Elixir module and a known module without a public child_spec/1
+raise distinct ArgumentErrors when supplied directly. The compiler reads
+the actual expanded exports and evaluates both the child argument and
+the overrides before the error helper. The two diagnostics and the
+successful saved and forwarded module calls match pinned Elixir in both
+profiles. Errors through arbitrary forwarding functions, late module
+selection and missing Erlang modules need further comparisons.

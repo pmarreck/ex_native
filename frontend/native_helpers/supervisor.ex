@@ -1,6 +1,9 @@
 defmodule ExNative.Std.Supervisor do
   @moduledoc false
 
+  def child_spec(module, overrides) when is_atom(module),
+    do: ExNative.Native.Supervisor.from_module(module, [], overrides)
+
   def child_spec(child, overrides) when is_map(child) do
     Enum.reduce(overrides, child, fn
       {key, value}, spec when key in [:id, :start, :restart, :shutdown, :type, :modules, :significant] ->
@@ -13,6 +16,46 @@ end
 
 defmodule ExNative.Native.Supervisor do
   @moduledoc false
+
+  def missing_module(module, _arg, _overrides) do
+    raise ArgumentError, "The module #{inspect(module)} was given as a child to a supervisor but it does not exist"
+  end
+
+  def missing_callback(module, _arg, _overrides) do
+    raise ArgumentError, """
+    The module #{inspect(module)} was given as a child to a supervisor
+    but it does not implement child_spec/1.
+
+    If you own the given module, please define a child_spec/1 function
+    that receives an argument and returns a child specification as a map.
+    For example:
+
+        def child_spec(opts) do
+          %{
+            id: __MODULE__,
+            start: {__MODULE__, :start_link, [opts]},
+            type: :worker,
+            restart: :permanent,
+            shutdown: 500
+          }
+        end
+
+    Note that "use Agent", "use GenServer" and so on automatically define
+    this function for you.
+
+    However, if you don't own the given module and it doesn't implement
+    child_spec/1, instead of passing the module name directly as a supervisor
+    child, you will have to pass a child specification as a map:
+
+        %{
+          id: #{inspect(module)},
+          start: {#{inspect(module)}, :start_link, [arg1, arg2]}
+        }
+
+    See the Supervisor documentation for more information
+    """
+  end
+
 
   def from_module(module, arg, overrides) do
     Supervisor.child_spec(module.child_spec(arg), overrides)

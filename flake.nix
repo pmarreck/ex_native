@@ -1246,6 +1246,8 @@
         "child-specifications-actor ${./tests/project/child-specifications.ex} actor ChildChecks.run"
         "bound-child-specs-native ${./tests/project/bound-child-specs.ex} native BoundSpecs.run"
         "bound-child-specs-actor ${./tests/project/bound-child-specs.ex} actor BoundSpecs.run"
+        "child-modules-native ${./tests/project/child-modules.ex} native ChildModules.run"
+        "child-modules-actor ${./tests/project/child-modules.ex} actor ChildModules.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"
