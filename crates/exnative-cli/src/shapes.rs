@@ -44,6 +44,7 @@ pub enum Shape<T = Type> {
     Function {
         id: FunctionId,
         remote: bool,
+        module_atom: Option<String>,
     },
     Closure {
         id: FunctionId,
@@ -1503,7 +1504,17 @@ impl Shapes {
     }
 
     pub fn function(&mut self, id: FunctionId, remote: bool) -> Type {
-        self.intern(Shape::Function { id, remote })
+        self.captured_function(id, remote, None)
+    }
+
+    // Module spelling belongs to the identity, even if two remote targets
+    // have the same shortened backend ID.
+    pub fn captured_function(&mut self, id: FunctionId, remote: bool, atom: Option<&str>) -> Type {
+        self.intern(Shape::Function {
+            id,
+            remote,
+            module_atom: atom.map(str::to_owned),
+        })
     }
 
     pub fn closure(

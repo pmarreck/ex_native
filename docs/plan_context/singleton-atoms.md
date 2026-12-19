@@ -642,3 +642,12 @@ UndefinedFunctionError with the original module, function and arity.
 The argument prints once before the exception. A call through Api still
 succeeds. Both profiles matched pinned Elixir, including actor runs with
 one, two and four workers.
+
+### External function captures
+
+Previously the compiler rejected a program holding both &Api.echo/1 and
+&:Api.echo/1 as ambiguous. Include the actual atom in the function shape
+and its key. The capture-identity comparison checks loose and strict
+equality, :erlang.make_fun/3, Function.info/2, a successful invocation
+and a failed invocation after an observable argument. All outputs matched
+pinned Elixir in native and actor runs with one, two and four workers.

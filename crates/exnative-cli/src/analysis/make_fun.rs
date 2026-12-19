@@ -18,7 +18,11 @@ impl Analyzer<'_> {
                 return None;
             }
             match self.shapes.get(operand.ty) {
-                Some(Shape::Function { remote, id }) => Some((*remote, Some(id))),
+                Some(Shape::Function {
+                    remote,
+                    id,
+                    module_atom,
+                }) => Some((*remote, Some((id, module_atom)))),
                 Some(Shape::Closure { .. }) => Some((false, None)),
                 _ => None,
             }
@@ -91,7 +95,7 @@ impl Analyzer<'_> {
             name,
             arity,
         );
-        let ty = self.shapes.function(id, true);
+        let ty = self.shapes.captured_function(id, true, Some(module));
         let inspected = exnative_syntax::quoted_atoms::inspect_atom(module)
             .zip(exnative_syntax::quoted_atoms::remote_name(name))
             .map(|(printed, function)| format!("&{printed}.{function}/{arity}"));

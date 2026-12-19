@@ -1260,6 +1260,8 @@
         "forwarded-child-errors-actor ${./tests/project/forwarded-child-errors.ex} actor ForwardChild.run"
         "receiver-identity-native ${./tests/project/receiver-identity.ex} native ReceiverProbe.run"
         "receiver-identity-actor ${./tests/project/receiver-identity.ex} actor ReceiverProbe.run"
+        "capture-identity-native ${./tests/project/capture-identity.ex} native CaptureIdentity.run"
+        "capture-identity-actor ${./tests/project/capture-identity.ex} actor CaptureIdentity.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"

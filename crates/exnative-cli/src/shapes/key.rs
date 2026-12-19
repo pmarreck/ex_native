@@ -107,9 +107,14 @@ impl Shape {
                         .collect()
                 }),
             ),
-            Self::Function { id, remote } => Shape::Function {
+            Self::Function {
+                id,
+                remote,
+                module_atom,
+            } => Shape::Function {
                 id: id.clone(),
                 remote: *remote,
+                module_atom: module_atom.clone(),
             },
             Self::Closure {
                 id,

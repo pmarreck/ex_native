@@ -144,7 +144,9 @@ impl Analyzer<'_> {
             )
         };
         let (id, name, arity, remote) = match self.shapes.get(ty) {
-            Some(Shape::Function { id, remote }) => (id, Some(id.name.as_str()), id.arity, *remote),
+            Some(Shape::Function { id, remote, .. }) => {
+                (id, Some(id.name.as_str()), id.arity, *remote)
+            }
             Some(Shape::Closure { id, captures, .. }) => {
                 let name = self
                     .definitions

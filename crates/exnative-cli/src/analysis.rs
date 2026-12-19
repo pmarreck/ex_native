@@ -7513,7 +7513,9 @@ impl Analyzer<'_> {
                 let target =
                     FunctionId::new(module.as_deref().unwrap_or(&caller.module), name, *arity);
                 self.record_capability("function-capture", &target.to_string());
-                let ty = self.shapes.function(target, module.is_some());
+                let ty =
+                    self.shapes
+                        .captured_function(target, module.is_some(), module_atom.as_deref());
                 if !self.shapes.register_function_metadata(
                     ty,
                     inspected.as_deref(),
@@ -8847,7 +8849,7 @@ impl Analyzer<'_> {
 
     fn callable(&self, ty: Type, span: &Span) -> Result<Callable, Diagnostic> {
         match self.shapes.get(ty).cloned() {
-            Some(Shape::Function { id, remote }) => Ok(Callable {
+            Some(Shape::Function { id, remote, .. }) => Ok(Callable {
                 target: id,
                 layout: ty,
                 remote,
@@ -9056,6 +9058,26 @@ impl Analyzer<'_> {
                     arguments: Box::new(arguments),
                     term,
                 },
+            });
+        }
+        if callable.remote
+            && let Some(module) = self.shapes.function_module(callable.layout)
+            && self.receiver_conflict(module, &callable.target.name, arity)
+        {
+            let receiver = TypedExpr {
+                id: format!("{id}.receiver"),
+                span: span.clone(),
+                ty: Type::ATOM,
+                kind: ExprKind::Atom(module.to_owned()),
+            };
+            let operands = std::iter::once(receiver).chain(args).collect();
+            let (ty, kind) =
+                self.dispatch_external_call(operands, 1, &callable.target.name, vec![], span)?;
+            return Ok(TypedExpr {
+                id: id.into(),
+                span: span.clone(),
+                ty,
+                kind,
             });
         }
         let adapter = self.resolve_call(&callable.target, callable.remote, span)?;

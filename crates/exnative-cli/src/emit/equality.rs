@@ -232,12 +232,14 @@ impl Equality {
                 Some(Shape::Function {
                     id: left,
                     remote: a,
+                    module_atom: left_atom,
                 }),
                 Some(Shape::Function {
                     id: right,
                     remote: b,
+                    module_atom: right_atom,
                 }),
-            ) => (left == right && a == b).to_string(),
+            ) => (left == right && a == b && left_atom == right_atom).to_string(),
             (Some(Shape::RegexProgram), Some(Shape::RegexProgram)) => {
                 "_left.same_pattern(_right)".into()
             }
