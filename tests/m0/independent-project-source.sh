@@ -22,6 +22,23 @@ while (( $# )); do
       elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-via ]]; then
+        # Direct directory, forwarded directory and the same module as data.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.atom == "Elixir.PidDirectory" and .role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument) == [true, true, false, true]' >/dev/null
+        cat >own-lookup.ex <<'EX'
+defmodule GenServer do
+  def whereis({:via, directory, key}), do: {directory, key}
+end
+defmodule OwnLookup do
+  def run, do: IO.inspect(GenServer.whereis({:via, MyDirectory, MyKey}))
+end
+EX
+        exn explain-reachability own-lookup.ex --actor --entry OwnLookup.run/0 |
+          jq -e '[.source_aliases[] | select(.role == "value")]
+            | map(.receiver_argument) == [false, false]' >/dev/null
+      fi
       if [[ $name == server-supervised-targets ]]; then
         # The same atom can select an actual start function, appear in an
         # unused callback and occur as a value in an ordinary data tuple.

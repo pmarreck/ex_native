@@ -446,6 +446,7 @@ tests/project/gen-server/missing-callbacks.ex
 tests/project/gen-server/monitored.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/via.ex
 tests/project/gen-server/start-monitor.ex
 tests/project/gen-server/supervised-restart.ex
 tests/project/gen-server/system-pause.ex

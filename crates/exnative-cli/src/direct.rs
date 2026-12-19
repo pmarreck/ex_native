@@ -22,6 +22,7 @@ mod project;
 pub(crate) use project::runtime::{BootValue, BootWrite};
 mod receivers;
 mod regex;
+mod remote;
 mod specs;
 mod structs;
 mod updates;
@@ -348,7 +349,7 @@ fn translate(
             let clauses = constructor
                 .as_ref()
                 .map_or(clauses, |(clause, _)| std::slice::from_ref(clause));
-            flow.definition(module_atom, name, clauses);
+            flow.definition(module_atom, name, clauses, &refs.exports);
             refs.parent = (name.into(), arity);
             refs.next_anonymous = 0;
             let implementation = patterns::implementation(clauses, arity, &id, &span, &mut refs)?;

@@ -1,6 +1,6 @@
 //! Lower expressions after macro expansion. Calls carry the actual receiver,
 //! while source references retain what the user wrote before rewriting.
-use super::{Lowering, closures, location, module_name, patterns, tuple, variable};
+use super::{Lowering, closures, location, patterns, tuple, variable};
 use crate::diagnostic::Span;
 use crate::wire::{Expr, Node};
 use exnative_eval::bigint::Big;
@@ -295,23 +295,7 @@ pub(super) fn expression(
                                 };
                                 return Ok(Expr { id, span, node });
                             }
-                            let args = refs.operands(args, &id, &span)?;
-                            refs.report.exception_message |= module == "Elixir.Exception"
-                                && name == "message"
-                                && args.len() == 1;
-                            refs.report.unicode_conversion |=
-                                super::helpers::unicode(module, name, args.len());
-                            super::helpers::request(&mut refs.report, module, name, args.len());
-                            refs.report.calls.insert((
-                                span.line as usize,
-                                span.column as usize,
-                                module.clone(),
-                            ));
-                            Node::Call {
-                                module: Some(module_name(module).into()),
-                                name: name.clone(),
-                                args,
-                            }
+                            super::remote::call(module, name, args, &id, &span, refs)?
                         }
                         Some([target, Term::Atom(name)]) => {
                             let args = refs.operands(args, &id, &span)?;

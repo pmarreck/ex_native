@@ -13,3 +13,14 @@ defmodule ExNative.Std.GenServer do
     {~c"~p ~p received unexpected message in handle_info/2: ~p~n", [module, name, message]}
   end
 end
+
+defmodule ExNative.Native.ServerDirectory do
+  @moduledoc false
+
+  def resolve(directory, key) do
+    case directory.whereis_name(key) do
+      :undefined -> nil
+      pid when is_pid(pid) -> pid
+    end
+  end
+end

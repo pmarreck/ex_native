@@ -496,3 +496,10 @@ delivers its actual exit reason. A failed start waits for process cleanup
 and consumes only the DOWN for that start. The start-monitor comparison
 keeps an earlier server's DOWN in the mailbox across a rejected start
 and a timed out start, checks name release, and checks for stray messages.
+
+For a literal {:via, directory, key} passed to GenServer.whereis/1, the
+directory receives whereis_name(key). A missing entry returns nil.
+Any other non-PID response raises CaseClauseError with the returned term.
+The directory can be a forwarded module parameter. The source role
+test distinguishes the receiver from an ordinary occurrence of the
+same atom and checks a user-defined GenServer.whereis/1 separately.

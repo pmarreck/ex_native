@@ -74,6 +74,7 @@ fn remote(head: &Term) -> Option<(&Term, &str)> {
     Some((receiver, atom(method)?))
 }
 
+// A :via directory receives whereis_name/1. Its key is ordinary data.
 // Registry dispatch and scanner requests end in a module, function and
 // arguments. A get_until request can also specify its encoding.
 fn callback_tuple<'a>(
@@ -82,6 +83,7 @@ fn callback_tuple<'a>(
     args: &'a [Term],
 ) -> Option<(&'a Term, &'a [Term])> {
     let (request, scanner) = match (target, function, args) {
+        ("Elixir.GenServer", "whereis", _) => return super::remote::via_fields(args),
         ("Elixir.Registry", "dispatch", [_, _, callback] | [_, _, callback, _]) => {
             (callback, false)
         }
@@ -211,7 +213,13 @@ impl Flow {
         });
     }
 
-    pub(super) fn definition(&mut self, module: &str, name: &str, clauses: &[Term]) {
+    pub(super) fn definition(
+        &mut self,
+        module: &str,
+        name: &str,
+        clauses: &[Term],
+        exports: &super::exports::Exports,
+    ) {
         for clause in clauses {
             let [_, patterns, _, body] = tuple(clause) else {
                 continue;
@@ -263,8 +271,11 @@ impl Flow {
                 } else {
                     return;
                 };
-                if let Some((tuple_meta, fields)) = callback_tuple(target, function, args) {
-                    let index = fields.len() - 3;
+                if !exports.defines_module(target)
+                    && let Some((tuple_meta, fields)) = callback_tuple(target, function, args)
+                {
+                    let via = target == "Elixir.GenServer";
+                    let index = if via { 1 } else { fields.len() - 3 };
                     if let Some(receiver) = param(&fields[index]) {
                         self.receivers.insert(receiver);
                     } else if let Some(value) = atom(&fields[index])
@@ -279,7 +290,7 @@ impl Flow {
                     {
                         self.dispatch_sites.push((self.file, alias, value.into()));
                     }
-                    if let Some(selector) = param(&fields[index + 1]) {
+                    if !via && let Some(selector) = param(&fields[index + 1]) {
                         self.specialized.insert(selector);
                     }
                 }
