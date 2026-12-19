@@ -449,6 +449,7 @@ tests/project/gen-server/missing-callbacks.ex
 tests/project/gen-server/monitored.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/mixed-monitor.ex
 tests/project/gen-server/global-forward.ex
 tests/project/gen-server/global-send.ex
 tests/project/gen-server/global-service.ex

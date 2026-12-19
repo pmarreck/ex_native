@@ -1262,6 +1262,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-mixed-monitor ${./tests/project/gen-server/mixed-monitor.ex} actor MixedMonitor.run"
         "server-global-forward ${./tests/project/gen-server/global-forward.ex} actor ForwardGlobal.run"
         "server-global-send ${./tests/project/gen-server/global-send.ex} actor GlobalSend.run"
         "server-global-service ${./tests/project/gen-server/global-service.ex} actor GlobalService.run"
@@ -8479,6 +8480,9 @@
         #[cfg(test)]
         #[path = "${./tests/m8/actor_wake.rs}"]
         mod actor_wake_tests;
+        #[cfg(all(test, feature = "actor-aliases"))]
+        #[path = "${./tests/m8/self_monitor.rs}"]
+        mod self_monitor_tests;
         #[cfg(feature = "actor-saved-calls")]
         include!("${./crates/exnative-cli/src/runtime/saved_calls.rs}");
         #[cfg(all(test, feature = "actor-saved-calls"))]

@@ -738,3 +738,10 @@ The mixed Erlang project previously required the compiler to reject a
 global start. Its positive case now starts the Erlang counter under that
 name, checks ownership and reads the state by name, then verifies release
 after stopping it. The negative case rejects an unknown registration tag.
+
+The mixed-monitor program chooses a dead PID and a missing local name
+at runtime in one loop. Each DOWN includes the original target, with
+the alias revoked. It matches pinned OTP at all three worker counts.
+The mailbox unit test also checks the monitor table before attempting
+to remove any self reference. All references are distinct and none
+delivers an alias message.
