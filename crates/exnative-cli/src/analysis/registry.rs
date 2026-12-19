@@ -290,3 +290,34 @@ fn invalid_registry_projection(analyzer: &Analyzer<'_>, span: &Span) -> Diagnost
         span,
     )
 }
+
+impl Adapter {
+    pub(super) fn registry_function(name: &str, arity: usize) -> Option<Self> {
+        match (name, arity) {
+            ("start_link", 1) => Some(Self::RegistryFunction("Registry.start_link/1")),
+            ("register", 3) => Some(Self::RegistryFunction("Registry.register/3")),
+            ("lookup", 2) => Some(Self::RegistryFunction("Registry.lookup/2")),
+            ("whereis_name", 1) => Some(Self::RegistryFunction("Registry.whereis_name/1")),
+            ("unregister", 2) => Some(Self::RegistryFunction("Registry.unregister/2")),
+            ("keys", 2) => Some(Self::RegistryFunction("Registry.keys/2")),
+            ("values", 3) => Some(Self::RegistryFunction("Registry.values/3")),
+            ("count", 1) => Some(Self::RegistryFunction("Registry.count/1")),
+            ("lock", 3) => Some(Self::RegistryFunction("Registry.lock/3")),
+            ("count_select", 2) => Some(Self::RegistryFunction("Registry.count_select/2")),
+            ("select", 2) => Some(Self::RegistryFunction("Registry.select/2")),
+            ("meta", 2) => Some(Self::RegistryFunction("Registry.meta/2")),
+            ("dispatch", 3) => Some(Self::RegistryFunction("Registry.dispatch/3")),
+            ("dispatch", 4) => Some(Self::RegistryFunction("Registry.dispatch/4")),
+            ("put_meta", 3) => Some(Self::RegistryFunction("Registry.put_meta/3")),
+            ("delete_meta", 2) => Some(Self::RegistryFunction("Registry.delete_meta/2")),
+            ("match", 3) => Some(Self::RegistryFunction("Registry.match/3")),
+            ("match", 4) => Some(Self::RegistryFunction("Registry.match/4")),
+            ("count_match", 3) => Some(Self::RegistryFunction("Registry.count_match/3")),
+            ("count_match", 4) => Some(Self::RegistryFunction("Registry.count_match/4")),
+            ("unregister_match", 3) => Some(Self::RegistryFunction("Registry.unregister_match/3")),
+            ("unregister_match", 4) => Some(Self::RegistryFunction("Registry.unregister_match/4")),
+            ("update_value", 3) => Some(Self::RegistryFunction("Registry.update_value/3")),
+            _ => None,
+        }
+    }
+}

@@ -8,6 +8,25 @@ defmodule ExNative.Native.Registry do
 
   def start_link(options), do: ExNative.Native.RegistryStartup.start_link(options)
 
+  def whereis_name({registry, key, _}), do: whereis_name({registry, key})
+  def whereis_name({registry, key}) when is_atom(registry) do
+    case via_mode(registry) do
+      :unique ->
+        case lookup(registry, key) do
+          [{owner, _}] when is_pid(owner) -> if Process.alive?(owner), do: owner, else: :undefined
+          _ -> :undefined
+        end
+      _ ->
+        :erlang.error(ArgumentError.exception(":via is not supported for duplicate registries"))
+    end
+  end
+
+  defp via_mode(registry) do
+    registry_mode(registry)
+  rescue
+    ArgumentError -> unknown_registry(registry)
+  end
+
   def register(registry, key, value) when is_atom(registry) do
     partitions = partition_count(registry)
     owner = self()

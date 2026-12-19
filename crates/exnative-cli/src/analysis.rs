@@ -1266,42 +1266,7 @@ impl Adapter {
                 | "printable?" | "chunk"),
                 arity,
             ) => StringUtf8Operation::resolve(function, arity).map(Self::StringUtf8),
-            ("Registry", "start_link", 1) => Some(Self::RegistryFunction("Registry.start_link/1")),
-            ("Registry", "register", 3) => Some(Self::RegistryFunction("Registry.register/3")),
-            ("Registry", "lookup", 2) => Some(Self::RegistryFunction("Registry.lookup/2")),
-            ("Registry", "unregister", 2) => Some(Self::RegistryFunction("Registry.unregister/2")),
-            ("Registry", "keys", 2) => Some(Self::RegistryFunction("Registry.keys/2")),
-            ("Registry", "values", 3) => Some(Self::RegistryFunction("Registry.values/3")),
-            ("Registry", "count", 1) => Some(Self::RegistryFunction("Registry.count/1")),
-            ("Registry", "lock", 3) => Some(Self::RegistryFunction("Registry.lock/3")),
-            ("Registry", "count_select", 2) => {
-                Some(Self::RegistryFunction("Registry.count_select/2"))
-            }
-            ("Registry", "select", 2) => Some(Self::RegistryFunction("Registry.select/2")),
-            ("Registry", "meta", 2) => Some(Self::RegistryFunction("Registry.meta/2")),
-            ("Registry", "dispatch", 3) => Some(Self::RegistryFunction("Registry.dispatch/3")),
-            ("Registry", "dispatch", 4) => Some(Self::RegistryFunction("Registry.dispatch/4")),
-            ("Registry", "put_meta", 3) => Some(Self::RegistryFunction("Registry.put_meta/3")),
-            ("Registry", "delete_meta", 2) => {
-                Some(Self::RegistryFunction("Registry.delete_meta/2"))
-            }
-            ("Registry", "match", 3) => Some(Self::RegistryFunction("Registry.match/3")),
-            ("Registry", "match", 4) => Some(Self::RegistryFunction("Registry.match/4")),
-            ("Registry", "count_match", 3) => {
-                Some(Self::RegistryFunction("Registry.count_match/3"))
-            }
-            ("Registry", "count_match", 4) => {
-                Some(Self::RegistryFunction("Registry.count_match/4"))
-            }
-            ("Registry", "unregister_match", 3) => {
-                Some(Self::RegistryFunction("Registry.unregister_match/3"))
-            }
-            ("Registry", "unregister_match", 4) => {
-                Some(Self::RegistryFunction("Registry.unregister_match/4"))
-            }
-            ("Registry", "update_value", 3) => {
-                Some(Self::RegistryFunction("Registry.update_value/3"))
-            }
+            ("Registry", name, arity) => Self::registry_function(name, arity),
             ("String", "equivalent?", 2) => {
                 Some(Self::StringUnicodeFunction("String.equivalent?/2"))
             }

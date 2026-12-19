@@ -510,3 +510,9 @@ retains the source and skips the unreachable iteration. Subsequent
 passes can infer the list when the registration rows become known.
 The generator-failure comparison also checks nested generators, the
 collection seed before the source, and the reduction seed after it.
+
+Registry.whereis_name/1 looks up a live owner for a unique key and
+returns :undefined on a miss. GenServer.whereis maps the miss to nil.
+The server-registry comparison uses two partitions, queries before the
+first registration and after removal, and checks the messages from
+unknown and duplicate registries.
