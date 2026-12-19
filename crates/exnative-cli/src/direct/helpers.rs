@@ -134,7 +134,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.behaviour_queries.insert(module.to_owned());
             return;
         }
-        ("Elixir.GenServer", "format_report") if arity == 1 => {
+        ("Elixir.GenServer", "format_report" | "whereis") if arity == 1 => {
             refs.helpers.insert(ServerReport);
             return;
         }

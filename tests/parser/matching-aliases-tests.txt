@@ -469,6 +469,7 @@ tests/project/gen-server/system-timeout.ex
 tests/project/gen-server/system-wide.ex
 tests/project/gen-server/termination.ex
 tests/project/gen-server/unexpected.ex
+tests/project/gen-server/whereis.ex
 tests/project/io-ansi-sequences/fixture.ex
 tests/project/io-lib-character-lists/fixture.ex
 tests/project/io-lib-format-scan/fixture.ex

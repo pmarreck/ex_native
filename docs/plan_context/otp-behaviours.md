@@ -478,3 +478,12 @@ The reachability report joins the selected startup tuple back to its
 first argument in the original file. In supervised-targets the first
 AlternativeStart alias is a receiver. The same spelling inside a callback
 that no supervisor uses, and as ordinary tuple data, stays a value.
+
+### Lookup by process identity
+
+GenServer.whereis/1 returns a PID unchanged, even after it exits. An
+atom or a name on the local node goes through Process.whereis/1.
+A remote name and node remain a pair. The lookup comparison starts a
+named Erlang server, calls the resolved PID through GenServer and checks
+the difference between nil and Erlang's undefined after the stop.
+This preserves a remote tuple without providing distributed transport.
