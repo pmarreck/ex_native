@@ -714,3 +714,27 @@ same atom, exact integer and float list keys, idempotent unregister,
 owner death, dead PID registration and invalid owner errors. The
 unmodified compiler rejected global.register_name/2. The new program
 matches pinned OTP with one, two and four workers.
+
+### Global server addresses
+
+The compiler routes literal and locally saved global addresses through
+the registration and directory callbacks. It evaluates a saved key once
+and reports the original global tuple on failure. The global-service
+program checks registration during init, ignored initialization, duplicate
+starts, both client APIs, labeled requests and monitored shutdown.
+The global-send program compares delivery, the returned PID and the
+missing name exit. The global-forward program exercises lookup and
+asynchronous requests through a function parameter. The earlier
+implementation raised FunctionClauseError on the first forwarded lookup.
+All three match pinned OTP with one, two and four workers.
+
+A function argument can hide the tag from the source pass. The runtime
+clauses for whereis and send_request check global names before the
+generic node-qualified form. Cover forwarded synchronous operations
+and startup next. Global here refers to the OTP namespace on a
+standalone node. No network replication is involved.
+
+The mixed Erlang project previously required the compiler to reject a
+global start. Its positive case now starts the Erlang counter under that
+name, checks ownership and reads the state by name, then verifies release
+after stopping it. The negative case rejects an unknown registration tag.

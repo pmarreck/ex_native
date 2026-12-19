@@ -125,6 +125,12 @@ defmodule Folding do
     IO.inspect({:read_back, :sys.get_state(pid)})
     :ok = :otp_counter.resume(pid)
     IO.inspect(GenServer.stop(pid))
+    {:ok, outside} = :gen_server.start({:global, :outside}, :otp_counter, 7, [])
+    ^outside = :global.whereis_name(:outside)
+    7 = :gen_server.call({:global, :outside}, :read)
+    :ok = :gen_server.stop({:global, :outside})
+    :undefined = :global.whereis_name(:outside)
+    IO.puts("global released")
   end
 
   def messages do
@@ -208,7 +214,7 @@ else
   done
 fi
 for workers in 1 2 4; do
-  diff -u <(printf '9\n{:suspended, 9}\n{:resumed, 14}\n14\n15\n16\n{:replaced, 23}\n{:read_back, 23}\n:ok\n') "$out/server-$workers"
+  diff -u <(printf '9\n{:suspended, 9}\n{:resumed, 14}\n14\n15\n16\n{:replaced, 23}\n{:read_back, 23}\n:ok\nglobal released\n') "$out/server-$workers"
 done
 
 # The call failure and a separately installed monitor must both carry
@@ -240,18 +246,18 @@ if [[ $2 == rust ]]; then
   cat > unsupported.ex <<'EX'
 defmodule Unsupported do
   def init(n), do: {:ok, n}
-  def global, do: :gen_server.start({:global, :outside}, __MODULE__, 7, [])
+  def invalid_name, do: :gen_server.start({:invalid, :outside}, __MODULE__, 7, [])
   def options, do: :gen_server.start(__MODULE__, 7, [debug: [:trace]])
   def arity, do: :gen_server.stop(:missing, :normal)
 end
 EX
-  for entry in global options arity; do
+  for entry in invalid_name options arity; do
     if exn check unsupported.ex --actor --entry "Unsupported.$entry/0" >stdout 2>stderr; then
       echo "unexpected acceptance of gen_server $entry" >&2
       exit 1
     fi
     case $entry in
-      global) grep -F 'expected a local gen_server registration' stderr ;;
+      invalid_name) grep -F 'expected a local gen_server registration' stderr ;;
       options) grep -F 'gen_server startup accepts an optional timeout' stderr ;;
       arity) grep -F 'gen_server.stop/2' stderr ;;
     esac

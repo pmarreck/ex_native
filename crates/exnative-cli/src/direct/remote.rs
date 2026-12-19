@@ -3,8 +3,52 @@
 use super::variable;
 use super::{Lowering, Term, atom, list, module_name, triple};
 use crate::diagnostic::Span;
-use crate::wire::{Expr, Node};
+use crate::wire::Node;
 use std::collections::BTreeMap;
+
+#[derive(Clone)]
+pub(super) enum Directory {
+    Global,
+    Via(Term),
+}
+
+fn global_key(term: &Term) -> Option<&Term> {
+    match super::tuple(term) {
+        [tag, key] if atom(tag) == Some("global") => Some(key),
+        _ => None,
+    }
+}
+
+// A saved registration must use the evaluated key, including when the
+// original expression has side effects. Rebuild only the address operand.
+fn address(tuple: &Term, refs: &Lowering) -> Option<Term> {
+    let meta = Term::list(vec![]);
+    let global = || Term::atom("Elixir.ExNative.Native.GlobalDirectory");
+    let (directory, key) = if let Some(key) = global_key(tuple) {
+        (global(), key.clone())
+    } else {
+        let (directory, position) = match refs.directories.get(&variable(tuple)?)? {
+            Directory::Via(directory) => (directory.clone(), 3),
+            Directory::Global => (global(), 2),
+        };
+        let selector = Term::call(
+            Term::atom("."),
+            meta.clone(),
+            Term::list(vec![Term::atom("erlang"), Term::atom("element")]),
+        );
+        let key = Term::call(
+            selector,
+            meta.clone(),
+            Term::list(vec![Term::int(position), tuple.clone()]),
+        );
+        (directory, key)
+    };
+    Some(Term::call(
+        Term::atom("{}"),
+        meta,
+        Term::list(vec![Term::atom("via"), directory, key]),
+    ))
+}
 
 pub(super) fn via_fields(args: &[Term]) -> Option<(&Term, &[Term])> {
     let [arg] = args else { return None };
@@ -24,27 +68,8 @@ pub(super) fn call(
 ) -> Result<Node, String> {
     if !refs.exports.defines_module(module)
         && let Some(tuple) = registration(module, name, args)
-        && let Some(directory) = variable(tuple).and_then(|v| refs.directories.get(&v))
+        && let Some(address) = address(tuple, refs)
     {
-        // The evaluated key belongs to the original tuple. Rebuild only
-        // the registration operand, keeping the callback argument and
-        // timeout in their original evaluation positions.
-        let meta = Term::list(vec![]);
-        let selector = Term::call(
-            Term::atom("."),
-            meta.clone(),
-            Term::list(vec![Term::atom("erlang"), Term::atom("element")]),
-        );
-        let key = Term::call(
-            selector,
-            meta.clone(),
-            Term::list(vec![Term::int(3), tuple.clone()]),
-        );
-        let address = Term::call(
-            Term::atom("{}"),
-            meta,
-            Term::list(vec![Term::atom("via"), directory.clone(), key]),
-        );
         let mut rewritten = args.to_vec();
         if module == "gen_server" {
             rewritten[0] = address;
@@ -83,21 +108,10 @@ pub(super) fn call(
         && let Some(operation) = directory_operation(module, name, args.len())
         && let Some((first, rest)) = args.split_first()
     {
+        let saved = address(first, refs);
+        let first = saved.as_ref().unwrap_or(first);
         if let Some((_, fields)) = via_fields(std::slice::from_ref(first)) {
-            return directory_call(
-                operation,
-                (&fields[1], &fields[2]),
-                rest,
-                false,
-                id,
-                span,
-                refs,
-            );
-        }
-        if let Some(version) = variable(first)
-            && let Some(directory) = refs.directories.get(&version).cloned()
-        {
-            return directory_call(operation, (&directory, first), rest, true, id, span, refs);
+            return directory_call(operation, (&fields[1], &fields[2]), rest, id, span, refs);
         }
     }
     Ok(Node::Call {
@@ -124,7 +138,6 @@ fn directory_call(
     operation: &str,
     (directory, key): (&Term, &Term),
     rest: &[Term],
-    bound: bool,
     id: &str,
     span: &Span,
     refs: &mut Lowering,
@@ -135,29 +148,7 @@ fn directory_call(
     refs.report
         .helpers
         .insert(super::helpers::Helper::ServerReport);
-    let mut args = refs.operands([directory, key].into_iter().chain(rest), id, span)?;
-    if bound {
-        let saved = args.remove(1);
-        let index = Expr {
-            id: format!("{id}.index"),
-            span: span.clone(),
-            node: Node::Integer {
-                decimal: "3".into(),
-            },
-        };
-        args.insert(
-            1,
-            Expr {
-                id: format!("{id}.key"),
-                span: span.clone(),
-                node: Node::Call {
-                    module: Some("erlang".into()),
-                    name: "element".into(),
-                    args: vec![index, saved],
-                },
-            },
-        );
-    }
+    let args = refs.operands([directory, key].into_iter().chain(rest), id, span)?;
     Ok(Node::Call {
         module: Some("ExNative.Native.ServerDirectory".into()),
         name: operation.into(),
@@ -172,7 +163,7 @@ pub(super) fn bind<'a, T: Clone>(
     names: &mut BTreeMap<u32, T>,
     left: &Term,
     right: &'a Term,
-    project: impl FnOnce(&'a Term, &'a Term) -> T,
+    project: impl FnOnce(&'a Term, Option<&'a Term>) -> T,
 ) {
     let Some(version) = variable(left) else {
         return;
@@ -180,7 +171,9 @@ pub(super) fn bind<'a, T: Clone>(
     let value = if let Some((_, fields)) = via_fields(std::slice::from_ref(right))
         && (atom(&fields[1]).is_some() || variable(&fields[1]).is_some())
     {
-        Some(project(right, &fields[1]))
+        Some(project(right, Some(&fields[1])))
+    } else if global_key(right).is_some() {
+        Some(project(right, None))
     } else {
         variable(right).and_then(|v| names.get(&v).cloned())
     };

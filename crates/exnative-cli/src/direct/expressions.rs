@@ -168,7 +168,9 @@ pub(super) fn expression(
                     };
                     super::updates::bind(left, right, refs);
                     super::remote::bind(&mut refs.directories, left, right, |_, module| {
-                        module.clone()
+                        module.map_or(super::remote::Directory::Global, |m| {
+                            super::remote::Directory::Via(m.clone())
+                        })
                     });
                     Node::Assignment {
                         pattern: Box::new(patterns::pattern(

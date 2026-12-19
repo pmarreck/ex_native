@@ -7,6 +7,8 @@ defmodule ExNative.Std.GenServer do
   # Returning a PID is independent of liveness. Resolve only local names.
   def whereis(pid) when is_pid(pid), do: pid
   def whereis(name) when is_atom(name), do: Process.whereis(name)
+  def whereis({:global, key}),
+    do: ExNative.Native.ServerDirectory.resolve(ExNative.Native.GlobalDirectory, key)
   def whereis({name, host}) when is_atom(name) and name != :global and is_atom(host) do
     if host == node(), do: Process.whereis(name), else: {name, host}
   end
@@ -19,13 +21,17 @@ end
 
 defmodule ExNative.Native.ServerDirectory do
   @moduledoc false
+  # Keep the public address intact for exits and synthetic DOWN messages.
+  defp address(ExNative.Native.GlobalDirectory, key), do: {:global, key}
+  defp address(directory, key), do: {:via, directory, key}
+
   def send_request(directory, key, request) do
     case directory.whereis_name(key) do
-      :undefined -> failed_request({:via, directory, key}, :noproc)
+      :undefined -> failed_request(address(directory, key), :noproc)
       pid when is_pid(pid) -> :gen_server.send_request(pid, request)
     end
   catch
-    :exit, reason -> failed_request({:via, directory, key}, reason)
+    :exit, reason -> failed_request(address(directory, key), reason)
   end
 
   def send_request(directory, key, request, label, ids) when is_map(ids),
@@ -47,7 +53,7 @@ defmodule ExNative.Native.ServerDirectory do
 
   def call(directory, key, request), do: call(directory, key, request, 5000)
   def call(directory, key, request, timeout) do
-    server = {:via, directory, key}
+    server = address(directory, key)
     case resolve(directory, key) do
       nil -> exit({:noproc, {GenServer, :call, [server, request, timeout]}})
       pid when is_pid(pid) ->
@@ -61,11 +67,11 @@ defmodule ExNative.Native.ServerDirectory do
   end
 
   def erlang_call(directory, key, request) do
-    erlang_call(directory, key, request, 5000, [{:via, directory, key}, request])
+    erlang_call(directory, key, request, 5000, [address(directory, key), request])
   end
 
   def erlang_call(directory, key, request, timeout) do
-    erlang_call(directory, key, request, timeout, [{:via, directory, key}, request, timeout])
+    erlang_call(directory, key, request, timeout, [address(directory, key), request, timeout])
   end
 
   # Erlang catches failures during name resolution as part of gen:call.
@@ -105,7 +111,7 @@ defmodule ExNative.Native.ServerDirectory do
   def stop(directory, key), do: stop(directory, key, :normal, :infinity)
   def stop(directory, key, reason), do: stop(directory, key, reason, :infinity)
   def stop(directory, key, reason, timeout) do
-    server = {:via, directory, key}
+    server = address(directory, key)
     case resolve(directory, key) do
       nil -> exit({:noproc, {GenServer, :stop, [server, reason, timeout]}})
       pid when is_pid(pid) ->
@@ -154,6 +160,8 @@ defmodule ExNative.Std.Erlang.GenServer do
     ref
   end
   def send_request(name, request) when is_atom(name), do: local_request(name, name, request)
+  def send_request({:global, key}, request),
+    do: ExNative.Native.ServerDirectory.send_request(ExNative.Native.GlobalDirectory, key, request)
   def send_request({name, host} = server, request) when is_atom(name) and is_atom(host) do
     if host == node(), do: local_request(name, server, request), else: ExNative.Native.ServerDirectory.failed_request(server, {:nodedown, host})
   end
@@ -297,5 +305,27 @@ defmodule ExNative.Std.Erlang.GenServer do
   defp broadcast([host | rest], name, request) when is_atom(host) do
     if host == node(), do: :gen_server.cast(name, request), else: :ok
     broadcast(rest, name, request)
+  end
+end
+
+defmodule ExNative.Native.GlobalDirectory do
+  @moduledoc false
+
+  def whereis_name(key), do: :global.whereis_name(key)
+  def register_name(key, pid), do: :global.register_name(key, pid)
+  def unregister_name(key), do: :global.unregister_name(key)
+  def send(key, message), do: :global.send(key, message)
+end
+
+defmodule ExNative.Std.Erlang.Global do
+  @moduledoc false
+
+  def send(key, message) do
+    case :global.whereis_name(key) do
+      :undefined -> exit({:badarg, {key, message}})
+      pid when is_pid(pid) ->
+        Kernel.send(pid, message)
+        pid
+    end
   end
 end
