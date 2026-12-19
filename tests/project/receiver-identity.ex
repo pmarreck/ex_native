@@ -4,6 +4,8 @@ end
 
 defmodule ReceiverProbe do
   def send_to(mod), do: mod.echo(:wrong)
+  def unhandled, do: :Api.no_echo_here(:unhandled)
+
   def run do
     IO.inspect(send_to(Api))
     try do
@@ -13,6 +15,12 @@ defmodule ReceiverProbe do
     end
     try do
       IO.inspect(apply(:Api, :echo, [IO.inspect(:apply)]))
+    rescue
+      e in UndefinedFunctionError -> IO.inspect({e.module, e.function, e.arity})
+    end
+    try do
+      args = [IO.inspect(:list)]
+      IO.inspect(apply(:Api, :echo, args))
     rescue
       e in UndefinedFunctionError -> IO.inspect({e.module, e.function, e.arity})
     end

@@ -38,6 +38,18 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == receiver-identity-* ]]; then
+        # This entry alone needs the error runtime. A rescue or even an
+        # IO.inspect in the reachable code could mask missing support.
+        exn emit-rust "$file" "--$target" --entry ReceiverProbe.unhandled/0 --out-dir "$name-error"
+        cargo build --offline --frozen --manifest-path "$name-error/Cargo.toml"
+        rc=0
+        env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-error/target/debug/exnative-application" \
+          >"$name-error/stdout" 2>"$name-error/stderr" || rc=$?
+        test "$rc" = 1
+        test ! -s "$name-error/stdout"
+        grep -Fx '** (UndefinedFunctionError) function :Api.no_echo_here/1 is undefined (module :Api is not available)' "$name-error/stderr"
+      fi
       if [[ $name == server-async-via ]]; then
         exn explain-reachability "$file" --actor --entry "$entry/0" |
           jq -e '[.source_aliases[] | select(.atom == "Elixir.AsyncDirectory" and .role == "value")]

@@ -661,3 +661,17 @@ before dropping the prefix. The adapter-identity comparison exercises
 direct and forwarded receivers, captures, reflection, apply and an
 ordinary :Api call. It matched pinned Elixir natively and with one,
 two and four actor workers.
+
+### Undefined call paths
+
+A variable containing an argument list used to turn an atom mismatch into
+an EXN-CALL compile error. Let the normal list dispatch raise at runtime.
+The list probe now matches pinned Elixir in both profiles. The capture
+probe also checks the order of callee and argument effects and equality
+with a capture built by :erlang.make_fun/3 on the correct module.
+
+An entry consisting solely of a missing call previously generated Rust
+referencing an absent RuntimeError type. Use the error node itself to
+decide whether to include that type. Verify a separate entry with no
+rescue, no printing and no successful branch. The missing no_echo_here/1
+call exits with status 1 and the expected banner with no stdout.

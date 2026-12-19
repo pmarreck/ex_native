@@ -95,10 +95,12 @@ impl Analyzer<'_> {
             ));
         }
 
+        let mut conflicting_target = false;
         let arities: Vec<_> = (0..=255)
             .filter(|&arity| {
                 let id = FunctionId::new(module_name, &name, arity);
                 if self.receiver_conflict(&public_module, &name, arity) {
+                    conflicting_target = true;
                     return false;
                 }
                 self.definitions
@@ -107,7 +109,9 @@ impl Analyzer<'_> {
                     || id.adapter().is_some()
             })
             .collect();
-        if arities.is_empty() {
+        // A different receiver with the same backend ID must reach the
+        // ordinary list length and error handling below.
+        if arities.is_empty() && !conflicting_target {
             return Err(self.reject(
                 "EXN-CALL",
                 format!("no native definition for statically resolved {module_name}.{name}"),

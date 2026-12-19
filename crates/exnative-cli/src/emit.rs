@@ -713,7 +713,9 @@ pub fn package(
     let charlist_graphemes = capabilities.contains_key("raw-charlist-grapheme");
     // A raised exception struct is reported through the structured runtime
     // errors even when nothing else in the program needs them.
+    let undefined_function = needs_undefined_function_message(program);
     let structured_errors = regex
+        || undefined_function
         || capabilities.contains_key("raise-exception")
         || capabilities.contains_key("raise-key-error")
         || capabilities.contains_key("raw-file")
@@ -1284,7 +1286,7 @@ pub fn package(
     }
     if runtime_errors {
         emit_error_runtime(&mut rust, representation, unicode_atom_inspection);
-        emit_undefined_function_message(&mut rust, program);
+        emit_undefined_function_message(&mut rust, program, undefined_function);
         // A root-only entry retains its error values on the caller thread.
         let send = if actor_context { "+ Send" } else { "" };
         rust.push_str(&include_str!("runtime/exception_report.rs").replace("/*exn:send*/", send));
@@ -11777,7 +11779,7 @@ fn missing_key_error(
 /// function's module is available. A module counts as available when a BEAM
 /// node running the project could load it; the table lists those modules only
 /// when the program can raise the error.
-fn emit_undefined_function_message(rust: &mut String, program: &Program) {
+fn needs_undefined_function_message(program: &Program) -> bool {
     let mut needed = program
         .reachability
         .capabilities
@@ -11793,6 +11795,10 @@ fn emit_undefined_function_message(rust: &mut String, program: &Program) {
             };
         });
     }
+    needed
+}
+
+fn emit_undefined_function_message(rust: &mut String, program: &Program, needed: bool) {
     let modules: &[String] = if needed {
         &program.available_modules
     } else {
