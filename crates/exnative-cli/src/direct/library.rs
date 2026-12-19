@@ -62,6 +62,7 @@ pub(super) fn compile() -> Result<(Library, Modules), String> {
 struct Pending {
     application_metadata: bool,
     modules: BTreeSet<String>,
+    behaviour_queries: BTreeSet<String>,
     helpers: BTreeSet<Helper>,
     defined: BTreeSet<String>,
 }
@@ -73,6 +74,8 @@ impl Pending {
             self.modules
                 .extend(file.calls.iter().map(|(_, _, name)| name.clone()));
             self.modules.extend(file.linked_modules.iter().cloned());
+            self.behaviour_queries
+                .extend(file.behaviour_queries.iter().cloned());
             // Raising a struct or interpolating it may reach a callback
             // with no explicit call to the implementing module.
             for (_, _, name) in &file.structs {
@@ -145,12 +148,46 @@ pub(super) fn link(
             });
             result
         } else {
+            for module in pending.behaviour_queries.difference(&pending.defined) {
+                if let Some(interface) = exnative_eval::behaviour::Behaviour::otp(module) {
+                    add_behaviour(out, module, interface)?;
+                }
+            }
             return Ok(pending.application_metadata);
         };
         pending.request(&result.references);
         out.project.static_atoms.extend(result.project.static_atoms);
         out.functions.extend(result.functions);
     }
+}
+
+// Unlike source behaviours, the built-in OTP modules need no user
+// declaration. Link the reflection function only when called or captured.
+fn add_behaviour(
+    out: &mut Compilation,
+    module: &str,
+    interface: exnative_eval::behaviour::Behaviour,
+) -> Result<(), String> {
+    let mut refs = Lowering::default();
+    let id = format!("{}.behaviour_info/1", super::module_name(module));
+    let span = crate::diagnostic::Span {
+        file: "<generated>".into(),
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    let body = super::patterns::implementation(&interface.clauses(), 1, &id, &span, &mut refs)?;
+    let mut function = super::function(module, "behaviour_info", 1, span, body);
+    function.public = true;
+    function.native_helper = true;
+    function.function_mfa = exnative_expander::quoted::inspect_atom(module)
+        .map(|receiver| format!("{receiver}.behaviour_info/1"));
+    refs.literal_atoms.insert(module.to_owned());
+    refs.literal_atoms.insert(function.name.clone());
+    out.project.static_atoms.extend(refs.literal_atoms);
+    out.functions.push(function);
+    Ok(())
 }
 
 fn definition(file: String, module: ExpandedModule) -> Result<Compilation, String> {

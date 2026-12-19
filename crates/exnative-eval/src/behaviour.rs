@@ -44,7 +44,7 @@ impl Behaviour {
 
     /// Both the evaluator and the native backend can use ordinary
     /// function dispatch, including its missing-clause error.
-    pub fn definition(self) -> Term {
+    pub fn clauses(self) -> Vec<Term> {
         let meta = Term::keywords(vec![("generated", Term::atom("true"))]);
         let clause = |query: &str, keys| {
             Term::tuple(vec![
@@ -54,15 +54,19 @@ impl Behaviour {
                 Term::list(keys),
             ])
         };
-        let clauses = vec![
+        vec![
             clause("callbacks", self.callbacks),
             clause("optional_callbacks", self.optional),
-        ];
+        ]
+    }
+
+    pub fn definition(self) -> Term {
+        let meta = Term::keywords(vec![("generated", Term::atom("true"))]);
         Term::tuple(vec![
             Term::tuple(vec![Term::atom("behaviour_info"), Term::int(1)]),
             Term::atom("def"),
             meta,
-            Term::list(clauses),
+            Term::list(self.clauses()),
         ])
     }
 }
@@ -118,13 +122,5 @@ impl Behaviour {
             callbacks: keys(all),
             optional: keys(optional),
         })
-    }
-
-    pub fn query(self, name: &str) -> Option<Term> {
-        match name {
-            "callbacks" => Some(self.callbacks()),
-            "optional_callbacks" => Some(Term::list(self.optional)),
-            _ => None,
-        }
     }
 }

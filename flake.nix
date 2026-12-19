@@ -1234,6 +1234,8 @@
         "override-macro-native ${./tests/expander/cases/override-macro.ex} native RuleClient.run"
         "override-macro-actor ${./tests/expander/cases/override-macro.ex} actor RuleClient.run"
         "override-otp ${./tests/expander/cases/override-otp.ex} actor CallbackRunner.run"
+        "override-query-native ${./tests/expander/cases/override-query.ex} native OtpQueries.run"
+        "override-query-actor ${./tests/expander/cases/override-query.ex} actor OtpQueries.run"
         "override-source-native ${./tests/expander/cases/override-source.ex} native ScoreClient.run"
         "override-source-actor ${./tests/expander/cases/override-source.ex} actor ScoreClient.run"
         "override-values-native ${./tests/expander/cases/override-values.ex} native EvaluateOverrides.run"

@@ -69,6 +69,7 @@ tests/expander/cases/override-contracts.ex
 tests/expander/cases/override-info.ex
 tests/expander/cases/override-macro.ex
 tests/expander/cases/override-otp.ex
+tests/expander/cases/override-query.ex
 tests/expander/cases/override-source.ex
 tests/expander/cases/override-values.ex
 tests/expander/cases/patterns.ex

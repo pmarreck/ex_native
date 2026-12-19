@@ -66,6 +66,7 @@ pub(crate) struct References {
     settings: Vec<(usize, BootWrite)>,
     // Captured functions and adapter dependencies have no remote call site.
     linked_modules: BTreeSet<String>,
+    behaviour_queries: BTreeSet<String>,
     helpers: BTreeSet<helpers::Helper>,
     unicode_conversion: bool,
     exception_message: bool,

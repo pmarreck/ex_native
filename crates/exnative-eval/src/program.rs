@@ -275,6 +275,17 @@ impl Program {
             .is_some_and(|definitions| definitions.contains_key(&(name.to_owned(), arity)))
     }
 
+    /// A compiler-generated export on an OTP module without source definitions.
+    pub(crate) fn run_generated(
+        &self,
+        module: &str,
+        term: Term,
+        args: &[Value],
+    ) -> Evaluated<Value> {
+        let (name, _, definition) = definition_parts(&term)?;
+        self.run_clauses(module, &name, &definition, args)
+    }
+
     fn run_clauses(
         &self,
         module: &str,

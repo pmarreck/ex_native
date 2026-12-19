@@ -130,6 +130,10 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
 pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: usize) {
     use Helper::*;
     match (module, name) {
+        (_, "behaviour_info") if arity == 1 => {
+            refs.behaviour_queries.insert(module.to_owned());
+            return;
+        }
         ("Elixir.GenServer", "format_report") if arity == 1 => {
             refs.helpers.insert(ServerReport);
             return;

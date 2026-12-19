@@ -324,6 +324,48 @@ fn check_kind(
 mod tests {
     use super::*;
     use exnative_syntax::parse::{Options, string_to_quoted};
+    #[test]
+    fn an_earlier_source_behaviour_shadows_the_otp_name() {
+        let source = r#"
+          defmodule GenServer do
+            @callback adjust(integer()) :: integer()
+          end
+          defmodule LocalCallback do
+            @behaviour GenServer
+            @keys GenServer.behaviour_info(:callbacks)
+            def adjust(n), do: n
+            defoverridable @keys
+            def adjust(n), do: super(n + 1)
+            defoverridable GenServer
+            def adjust(n), do: super(n * 2)
+          end
+        "#;
+        let options = Options {
+            columns: true,
+            token_metadata: true,
+        };
+        let form = string_to_quoted(source, "shadow.ex", options).unwrap();
+        let crate::Expansion::Modules { modules, .. } =
+            crate::definitions::expand_file(&form, "shadow.ex").unwrap()
+        else {
+            panic!("source declaration was rejected")
+        };
+        let mut program = exnative_eval::Program::new();
+        for module in modules {
+            program
+                .load(&module.name, &module.payload.unwrap())
+                .unwrap();
+        }
+        let answer = program
+            .call(
+                "Elixir.LocalCallback",
+                "adjust",
+                vec![exnative_eval::Value::Int(20)],
+                false,
+            )
+            .unwrap();
+        assert!(matches!(answer, exnative_eval::Value::Int(41)));
+    }
 
     #[test]
     fn a_computed_invalid_declaration_stops_expansion() {

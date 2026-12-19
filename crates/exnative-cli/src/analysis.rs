@@ -29,6 +29,8 @@ pub use tuple_set::DynamicTupleSet;
 mod ets;
 mod ets_projection;
 mod process_info;
+mod process_service;
+use process_service::is_process_service;
 mod regex_metadata;
 mod regex_raw;
 pub use process_info::{ProcessInfoCall, ProcessInfoItem};
@@ -14837,38 +14839,6 @@ fn effect_free(expr: &TypedExpr) -> bool {
         ExprKind::List { items, tail } => {
             items.iter().all(effect_free) && tail.as_deref().is_none_or(effect_free)
         }
-        _ => false,
-    }
-}
-
-// Calls into OTP behavior modules and the services built on them, which run as
-/// processes whatever their definitions say.
-fn is_process_service(id: &FunctionId) -> bool {
-    match id.module.as_str() {
-        "GenServer"
-        | "Agent"
-        | "Task"
-        | "Task.Supervisor"
-        | "DynamicSupervisor"
-        | "Registry"
-        | "gen_server"
-        | "gen"
-        | "gen_statem"
-        | "gen_event"
-        | "proc_lib"
-        | "supervisor"
-        | "application_controller"
-        | "application_master"
-        | "global"
-        | "pg"
-        | "erpc"
-        | "rpc" => true,
-        // Starting and stopping applications runs their supervision trees;
-        // reading their environment does not.
-        "Application" | "application" => matches!(
-            id.name.as_str(),
-            "start" | "ensure_started" | "ensure_all_started" | "stop" | "started_applications"
-        ),
         _ => false,
     }
 }

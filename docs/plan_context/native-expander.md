@@ -1577,7 +1577,7 @@ Two signatures for compute/1 give one key.
 
 ## OTP callback lists
 
-OTP overrides, evaluated queries and runtime queries with literal
+OTP overrides, evaluated queries and runtime queries with dynamic
 selectors use the same callback lists. Elixir's GenServer requires init/1
 and supplies defaults for calls and casts. The Erlang behaviour requires
 init/1, handle_call/3 and handle_cast/2. Their callback order also differs.
@@ -1600,3 +1600,16 @@ On December 18 the source behaviour comparison matched all 966 modules
 and all 178 rejections, including exact wording for the missing behaviour
 attribute. The two negative expressions in the unit test also check
 the reason and source position of an undefined variable and function.
+
+The override-query client also captures the Erlang function and supplies
+both selectors through a parameter. The linker supplies the same clauses
+as the evaluator for each OTP interface requested by a call or capture.
+A separate Rust test defines a local GenServer behaviour. Both an
+evaluated list and a behaviour declaration select its adjust/1 callback,
+even though the OTP contract contains no such function.
+
+The native target checks process-service calls before entering their
+definitions. The first native comparison exposed that the check also
+blocked GenServer.behaviour_info/1. The classifier now distinguishes
+that arity from operations like GenServer.call/3. The earlier source
+shadowing test also runs the overridden function in the Rust evaluator.

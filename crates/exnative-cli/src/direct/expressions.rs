@@ -257,7 +257,9 @@ pub(super) fn expression(
                                 let node = super::structs::literal(&fields, &id, &span, refs)?;
                                 return Ok(Expr { id, span, node });
                             }
-                            if let Some(value) = refs.exports.reflection(module, name, args) {
+                            if name == "__info__"
+                                && let Some(value) = refs.exports.info(module, args)
+                            {
                                 refs.report.calls.insert((
                                     span.line as usize,
                                     span.column as usize,
