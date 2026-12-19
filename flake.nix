@@ -1308,6 +1308,8 @@
         "io-lib-printable-lists ${./tests/project/io-lib-printable-lists/fixture.ex} native NativePrintableLists.main"
         "io-warn-explicit-stacktrace ${./tests/project/io-warn-explicit-stacktrace/fixture.ex} native NativeWarningText.main"
         "exception-explicit-stacktrace ${./tests/project/exception-explicit-stacktrace/fixture.ex} native NativeExplicitStacktrace.main"
+        "generator-failure ${./tests/project/generator-failure/fixture.ex} native GeneratorFailure.run"
+        "generator-failure-actor ${./tests/project/generator-failure/fixture.ex} actor GeneratorFailure.run"
         "logger-format-otp-report ${./tests/project/logger-format-otp-report/fixture.ex} native NativeLoggerReport.main"
         "macro-atom-spelling ${./tests/project/macro-atom-spelling/fixture.ex} native NativeMacroAtomSpelling.main"
         "string-io-chardata ${./tests/project/string-io-chardata/fixture.ex} actor StringIoChardataOracle.main"

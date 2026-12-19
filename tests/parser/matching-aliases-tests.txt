@@ -429,6 +429,7 @@ tests/project/erlangdep/lib/raising.ex
 tests/project/erlangdep/lib/unreachable.ex
 tests/project/erlangdep/lib/uses_macros.ex
 tests/project/exception-explicit-stacktrace/fixture.ex
+tests/project/generator-failure/fixture.ex
 tests/project/exception-file-location/fixture.ex
 tests/project/exception-format-mfa/fixture.ex
 tests/project/file-helper-overlay/lib/main.ex

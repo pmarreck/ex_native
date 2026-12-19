@@ -503,3 +503,10 @@ Any other non-PID response raises CaseClauseError with the returned term.
 The directory can be a forwarded module parameter. The source role
 test distinguishes the receiver from an ordinary occurrence of the
 same atom and checks a user-defined GenServer.whereis/1 separately.
+
+Registry lookup can reach a generator before the first ETS row layout
+is known. When every clause of the generator source raises, the compiler
+retains the source and skips the unreachable iteration. Subsequent
+passes can infer the list when the registration rows become known.
+The generator-failure comparison also checks nested generators, the
+collection seed before the source, and the reduction seed after it.
