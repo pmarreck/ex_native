@@ -76,7 +76,8 @@ pub(super) fn start<'a>(
             "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"shutdown\", crate::ExnShared::new((\"failed_to_start_child\", id, {reason}))))))"
         ), plan.failure, result);
     let taken = already_started(plan, result, representation);
-    write!(rust, "match supervisor::start_link(_actor, _children, _settings, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
+    let (timeout, rollback) = timeout_paths(plan, result, representation);
+    write!(rust, "match supervisor::start_link(_actor, _children, _settings, {timeout}, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
 }
 
 fn already_started(
@@ -148,7 +149,7 @@ pub(super) fn emit_child<'a>(
         ChildRestart::Temporary => "supervisor::Restart::Temporary",
     };
     let shutdown = match child.shutdown {
-        ChildShutdown::FromSpec => "_shutdown".to_owned(),
+        ChildShutdown::FromSpec { .. } => "_shutdown".to_owned(),
         ChildShutdown::BrutalKill => "supervisor::Shutdown::BrutalKill".to_owned(),
         ChildShutdown::Graceful(time) => format!("supervisor::Shutdown::Graceful({time:?})"),
     };
@@ -161,7 +162,7 @@ pub(super) fn emit_child<'a>(
         expression(list, indices, rust, line, mappings, representation);
         rust.push_str("; ");
         let dynamic_restart = matches!(child.restart, ChildRestart::FromSpec);
-        let dynamic_shutdown = matches!(child.shutdown, ChildShutdown::FromSpec);
+        let dynamic_shutdown = matches!(child.shutdown, ChildShutdown::FromSpec { .. });
         let list_type = if dynamic_restart || dynamic_shutdown || select_target {
             let Some(Shape::Tuple(fields)) = representation.shapes.get(list.ty) else {
                 unreachable!("policy and arguments")
@@ -371,10 +372,10 @@ fn is_shutdown(value: &str, ty: Type, representation: Representation<'_>) -> Str
 // difference between killing immediately and delivering a shutdown exit.
 fn shutdown_value(value: &str, ty: Type, repr: Representation<'_>) -> String {
     match repr.shapes.layout(ty) {
-        (Repr::Integer, _) => format!(
-            "supervisor::Shutdown::Graceful(({})?)",
-            super::actor_delay(value, ty, repr)
+        (Repr::Integer, _) if repr.bigint => format!(
+            "supervisor::Shutdown::Graceful(Some(match {value} {{ Integer::Small(n) => n as u64, Integer::Big(_) => unreachable!(\"checked shutdown literal\") }}))"
         ),
+        (Repr::Integer, _) => format!("supervisor::Shutdown::Graceful(Some({value} as u64))"),
         (Repr::Atom, _) => format!(
             r#"match {value} {{ "infinity"=>supervisor::Shutdown::Graceful(None),"brutal_kill"=>supervisor::Shutdown::BrutalKill,_=>unreachable!("checked shutdown policy") }}"#
         ),
@@ -389,4 +390,52 @@ fn shutdown_value(value: &str, ty: Type, repr: Representation<'_>) -> String {
         }
         _ => unreachable!("checked supervisor shutdown"),
     }
+}
+
+// OTP 28.5.0.8, stdlib 7.3.0.3. The supervised-wide fixture checks
+// the source location against the pinned compiler.
+// The first OTP frame identifies the receive in supervisor:shutdown/1.
+// Construct it in the same representation as other monitored errors.
+fn timeout_paths(
+    plan: &SupervisorPlan,
+    result: Type,
+    repr: Representation<'_>,
+) -> (String, String) {
+    let Some(t) = &plan.timeout else {
+        return (
+            "|| unreachable!(\"bounded supervisor shutdown\")".into(),
+            "unreachable!(\"bounded supervisor rollback\")".into(),
+        );
+    };
+    let integer = |value: &str| {
+        if repr.bigint {
+            format!("Integer::Small({value})")
+        } else {
+            value.to_owned()
+        }
+    };
+    let point = integer("i64::from(point)");
+    let file = repr.shapes.convert(
+        &format!("List::from_values(\"supervisor.erl\".bytes().map(|point| {point}))"),
+        t.file,
+        t.location,
+    );
+    let line = repr
+        .shapes
+        .convert(&integer("1568"), Type::Integer, t.location);
+    let arity = integer("1");
+    let reason = format!(
+        r#"{{
+        let location = List::from_array([crate::ExnShared::new(("file", {file})), crate::ExnShared::new(("line", {line}))]);
+        let stack = List::from_array([crate::ExnShared::new(("supervisor", "shutdown", {arity}, location))]);
+        crate::ExnShared::new(("timeout_value", stack))
+    }}"#
+    );
+    let exit = repr.shapes.convert(&reason, t.reason, repr.actor_exit);
+    let rollback = repr.shapes.convert(
+        &format!("crate::ExnShared::new((\"error\", {reason}))"),
+        t.result,
+        result,
+    );
+    (format!("|| ActorExitReason({exit})"), rollback)
 }

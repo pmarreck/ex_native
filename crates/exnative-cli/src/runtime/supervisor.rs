@@ -53,6 +53,7 @@ pub struct ChildSpec<M, R: ExitReason, D, E = R, T = Option<ActorId>> {
 }
 
 pub enum StartFailure<R> {
+    Timeout,
     Child { id: &'static str, reason: R },
     AlreadyStarted(Option<ActorId>),
 }
@@ -86,6 +87,7 @@ pub async fn start_link<M, R, D>(
     parent: &Actor<M, R, D>,
     specifications: Vec<ChildSpec<M, R, D>>,
     options: Options,
+    timeout: fn() -> R,
     signals: Signals<M, R>,
 ) -> io::Result<Result<ActorId, StartFailure<R>>>
 where
@@ -106,6 +108,7 @@ where
                 parent_id,
                 specifications,
                 options,
+                timeout,
                 signals,
                 report,
             )
@@ -132,6 +135,7 @@ async fn run<M, R, D>(
     parent: ActorId,
     specifications: Vec<ChildSpec<M, R, D>>,
     options: Options,
+    timeout: fn() -> R,
     signals: Signals<M, R>,
     report: oneshot::Sender<Result<(), StartFailure<R>>>,
 ) where
@@ -160,8 +164,13 @@ async fn run<M, R, D>(
             .expect("failed child has a specification")
             .spec
             .id;
-        stop_range(&actor, &mut children, group, &signals).await;
+        let stopped = stop_range(&actor, &mut children, group, &signals).await;
         actor.unlink(parent);
+        if stopped.is_err() {
+            actor.mark_exit(timeout());
+            let _ = report.send(Err(StartFailure::Timeout));
+            return;
+        }
         actor.mark_exit(R::atom("shutdown"));
         let _ = report.send(Err(StartFailure::Child { id, reason }));
         return;
@@ -210,7 +219,10 @@ async fn run<M, R, D>(
                 Strategy::OneForAll => group.clone(),
                 Strategy::RestForOne => failed..group.end,
             };
-            stop_range(&actor, &mut children, affected.clone(), &signals).await;
+            if stop_range(&actor, &mut children, affected.clone(), &signals).await.is_err() {
+                actor.mark_exit(timeout());
+                return;
+            }
             match start_range(&actor, &mut children, affected).await {
                 Ok(()) => break,
                 Err((index, _)) => {
@@ -228,7 +240,10 @@ async fn run<M, R, D>(
             }
         }
     };
-    stop_range(&actor, &mut children, group, &signals).await;
+    let reason = match stop_range(&actor, &mut children, group, &signals).await {
+        Ok(()) => reason,
+        Err(InvalidWait) => timeout(),
+    };
     actor.mark_exit(reason);
 }
 
@@ -276,12 +291,15 @@ where
     Ok(())
 }
 
+#[derive(Debug)]
+struct InvalidWait;
+
 async fn stop_range<M, R, D>(
     actor: &Actor<M, R, D>,
     children: &mut [Option<Child<M, R, D>>],
     range: Range<usize>,
     signals: &Signals<M, R>,
-) where
+) -> Result<(), InvalidWait> where
     M: Clone + Send + 'static,
     R: ExitReason,
     D: Default + Send + Sync + 'static,
@@ -291,12 +309,13 @@ async fn stop_range<M, R, D>(
             continue;
         };
         if let Some(pid) = child.pid.take() {
-            stop_child(actor, pid, child.spec.shutdown, signals).await;
+            stop_checked(actor, pid, child.spec.shutdown, signals).await?;
         }
         if matches!(child.spec.restart, Restart::Temporary) {
             children[index] = None;
         }
     }
+    Ok(())
 }
 
 pub(super) async fn stop_child<M, R, D>(
@@ -309,24 +328,39 @@ pub(super) async fn stop_child<M, R, D>(
     R: ExitReason,
     D: Default + Send + Sync + 'static,
 {
+    // Application.start uses Graceful(None) for its root (analysis/application/startup.rs).
+    stop_checked(actor, pid, shutdown, signals).await.expect("checked application root wait");
+}
+
+async fn stop_checked<M, R, D>(
+    actor: &Actor<M, R, D>, pid: ActorId, shutdown: Shutdown, signals: &Signals<M, R>,
+) -> Result<(), InvalidWait> where
+    M: Clone + Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static,
+{
     let Ok(reference) = actor.monitor(pid, signals.down) else {
-        return;
+        return Ok(());
     };
     let matches = |message: &M| (signals.matches_down)(message, reference).then_some(());
     if let Shutdown::Graceful(milliseconds) = shutdown {
         actor
             .exit_signal(pid, R::atom("shutdown"), signals.exit)
             .await;
+        // OTP validates the receive timeout after monitor and exit,
+        // even if DOWN has already arrived.
+        if milliseconds.is_some_and(|ms| ms > u64::from(u32::MAX)) {
+            return Err(InvalidWait);
+        }
         if actor
             .receive(Deadline::after(milliseconds), matches)
             .await
             .is_some()
         {
             actor.unlink(pid);
-            return;
+            return Ok(());
         }
     }
     actor.exit_signal(pid, R::atom("kill"), signals.exit).await;
     actor.receive(Deadline::Infinite, matches).await;
     actor.unlink(pid);
+    Ok(())
 }

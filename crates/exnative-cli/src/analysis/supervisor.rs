@@ -71,7 +71,7 @@ pub enum ChildRestart {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChildShutdown {
-    FromSpec,
+    FromSpec { wide: bool },
     BrutalKill,
     Graceful(Option<u64>),
 }
@@ -92,6 +92,7 @@ pub struct SupervisorChild {
 }
 
 pub struct SupervisorPlan {
+    pub timeout: Option<ShutdownTimeout>,
     pub children: Vec<SupervisorChild>,
     pub name: Option<TypedExpr>,
     pub strategy: SupervisorStrategy,
@@ -182,17 +183,32 @@ impl Analyzer<'_> {
             self.supervisor_start_errors(&specification, &mut start_errors, &start_span)?;
             specifications.push(specification);
         }
-        self.observed_exits.extend(start_errors.iter());
-        let pid = self.shapes.actor_pid();
-        let reference = self.shapes.actor_reference();
-        let exit_message = self.observe_exit_message(pid);
-        let down_message = self.observe_monitor_message(pid, reference);
         let reason = self
             .shapes
             .union(std::iter::once(Type::ATOM).chain(start_errors.iter()));
         let detail = self.shapes.tuple(vec![Type::ATOM, Type::ATOM, reason]);
         let shutdown = self.shapes.tuple(vec![Type::ATOM, detail]);
         let failure = self.shapes.tuple(vec![Type::ATOM, shutdown]);
+        let timeout = specifications
+            .iter()
+            .any(|child| child.shutdown.can_overflow())
+            .then(|| {
+                let (stack, location, file, _) = self.source_stack_layout(Type::Integer);
+                let reason = self.shapes.tuple(vec![Type::ATOM, stack]);
+                let result = self.shapes.tuple(vec![Type::ATOM, reason]);
+                start_errors.insert(reason);
+                ShutdownTimeout {
+                    reason,
+                    result,
+                    location,
+                    file,
+                }
+            });
+        self.observed_exits.extend(start_errors.iter());
+        let pid = self.shapes.actor_pid();
+        let reference = self.shapes.actor_reference();
+        let exit_message = self.observe_exit_message(pid);
+        let down_message = self.observe_monitor_message(pid, reference);
         let success = self.shapes.tuple(vec![Type::ATOM, pid]);
         let already_started = registered_name.as_ref().map(|_| {
             let owner = self.shapes.union([Type::ATOM, pid]);
@@ -204,9 +220,11 @@ impl Analyzer<'_> {
             self.shapes.union_with_tags(
                 [(success, Some("ok")), (failure, Some("error"))]
                     .into_iter()
+                    .chain(timeout.as_ref().map(|t| (t.result, Some("error"))))
                     .chain(already_started.map(|ty| (ty, Some("error")))),
             ),
             ExprKind::SupervisorStart(Box::new(SupervisorPlan {
+                timeout,
                 children: specifications,
                 name: registered_name,
                 strategy,
@@ -282,11 +300,6 @@ impl Analyzer<'_> {
         };
         let shutdown = match spec.remove("shutdown") {
             None => ChildShutdown::Graceful(default_grace),
-            Some(ExprKind::Integer(wait)) if *wait > i64::from(u32::MAX) => {
-                return Err(self.with_path(invalid(
-                    "child shutdown above 4294967295 ms requires an OTP timeout_value exit",
-                )));
-            }
             Some(ExprKind::Integer(wait)) if *wait >= 0 => {
                 ChildShutdown::Graceful(Some(*wait as u64))
             }
@@ -412,4 +425,21 @@ impl Analyzer<'_> {
             kind: ExprKind::Call(target, bindings),
         })
     }
+}
+
+impl ChildShutdown {
+    fn can_overflow(self) -> bool {
+        match self {
+            Self::FromSpec { wide } => wide,
+            Self::Graceful(Some(time)) => time > u64::from(u32::MAX),
+            Self::Graceful(None) | Self::BrutalKill => false,
+        }
+    }
+}
+
+pub struct ShutdownTimeout {
+    pub reason: Type,
+    pub result: Type,
+    pub location: Type,
+    pub file: Type,
 }

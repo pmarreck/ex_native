@@ -19,7 +19,14 @@ while (( $# )); do
   case $mode in
     oracle)
       elixirc -o "$name" "$file"
-      elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
+      command="$entry()"
+      case $name in
+        server-supervised-wide|server-supervised-recovery|server-supervised-rollback)
+          # Compare monitor and link signals. OTP also logs the crash with
+          # a timestamp and process ID specific to this VM.
+          command="Logger.configure(level: :none); $command" ;;
+      esac
+      elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
       if [[ $name == server-named ]]; then
@@ -80,11 +87,12 @@ EX
         # while shutting down. Never turn that exit into a long timer or
         # move the error to policy evaluation before the child even starts.
         exn check --actor --entry "$entry/0" last-delay.ex
-        if exn check --actor --entry "$entry/0" wide-delay.ex >wide-delay.log 2>&1; then
-          echo "accepted an unrepresentable shutdown timer" >&2
+        exn check --actor --entry "$entry/0" wide-delay.ex
+        if exn check --actor --entry "$entry/0" negative-delay.ex >negative-delay.log 2>&1; then
+          echo "accepted a negative shutdown wait" >&2
           exit 1
         fi
-        grep -F 'requires an OTP timeout_value exit' wide-delay.log
+        grep -F "unsupported child shutdown policy" negative-delay.log
         if exn check --actor --entry "$entry/0" implicit-delay.ex >implicit-delay.log 2>&1; then
           echo "accepted differing defaults without selecting the child type" >&2
           exit 1

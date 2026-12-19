@@ -448,6 +448,9 @@ tests/project/gen-server/missing-callbacks.ex
 tests/project/gen-server/monitored.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/supervised-recovery.ex
+tests/project/gen-server/supervised-rollback.ex
+tests/project/gen-server/supervised-wide.ex
 tests/project/gen-server/multi-wait.ex
 tests/project/gen-server/multi-together.ex
 tests/project/gen-server/multi-call.ex

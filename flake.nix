@@ -1232,6 +1232,7 @@
         sed 's/restart: :temporary/restart: :invalid/' "$file" >wrong-policy.ex
         sed 's/shutdown: :infinity/shutdown: 4294967295/' "$file" >last-delay.ex
         sed 's/4294967295/4294967296/' last-delay.ex >wide-delay.ex
+        sed 's/4294967295/-1/' last-delay.ex >negative-delay.ex
         sed 's/shutdown: :infinity/type: :supervisor/;s/shutdown: :brutal_kill/type: :worker/' "$file" >implicit-delay.ex
       '';
       projectSourceArgs = pkgs.lib.concatStringsSep " " [
@@ -1261,6 +1262,9 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-supervised-recovery ${./tests/project/gen-server/supervised-recovery.ex} actor RestartTimeout.run"
+        "server-supervised-rollback ${./tests/project/gen-server/supervised-rollback.ex} actor Rollback.run"
+        "server-supervised-wide ${./tests/project/gen-server/supervised-wide.ex} actor ShutdownLimit.run"
         "server-multi-wait ${./tests/project/gen-server/multi-wait.ex} actor MultiWait.run"
         "server-multi-together ${./tests/project/gen-server/multi-together.ex} actor MultiTogether.run"
         "server-multi-call ${./tests/project/gen-server/multi-call.ex} actor MultiCounter.run"

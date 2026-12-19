@@ -601,3 +601,21 @@ fails the pending monitor assertion. The multi-wait program compares
 invalid timeout arguments and the timer range above 32 bits. The backend
 uses the native timer limit. OTP's exact upper bound also depends on
 the VM's elapsed time. Cross-node distribution remains open.
+
+### Supervisor waits at the receive boundary
+
+The largest finite receive timeout is 4294967295 ms. A larger nonnegative
+shutdown policy is valid. The supervisor monitors the child and sends
+shutdown before entering the receive that fails with timeout_value.
+The supervised-wide fixture compares both sides of the boundary through a
+computed policy, including the first frame at supervisor.erl line 1568
+in OTP 28.5.0.8. The negative control still rejects a negative wait.
+
+In supervised-rollback, a later child rejects startup. The supervisor
+unlinks from its parent and returns the timeout error from cleanup.
+In supervised-recovery, one_for_all stops children in reverse order.
+The first child in the list receives the linked failure, while the child
+with the invalid wait has already received shutdown. All three programs
+match the separate reference with one, two and four workers. The reference
+disables the variable crash log for these tests only. Further stack
+frames and log text still need comparison.

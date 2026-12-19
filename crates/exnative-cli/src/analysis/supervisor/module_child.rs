@@ -53,21 +53,25 @@ impl Analyzer<'_> {
         let positions: Vec<_> = items.iter().map(|item| item.ty).collect();
         let restart_key = spec.contains_key("restart");
         let shutdown_key = spec.contains_key("shutdown");
-        let selected = spec
-            .get("restart")
-            .is_some_and(|kind| !matches!(kind, ExprKind::Atom(_)) && policy_choice(kind, true));
+        let selected = spec.get("restart").is_some_and(|kind| {
+            !matches!(kind, ExprKind::Atom(_)) && policy_choice(kind, true, false)
+        });
         if selected {
             spec.remove("restart");
         }
-        let shutdown = spec.get("shutdown").is_some_and(|kind| {
-            !matches!(kind, ExprKind::Atom(_) | ExprKind::Integer(_)) && policy_choice(kind, false)
-        });
-        if shutdown {
+        let shutdown = spec
+            .get("shutdown")
+            .filter(|kind| {
+                !matches!(kind, ExprKind::Atom(_) | ExprKind::Integer(_))
+                    && policy_choice(kind, false, true)
+            })
+            .map(|kind| !policy_choice(kind, false, false));
+        if shutdown.is_some() {
             spec.remove("shutdown");
         }
         let (id, mut policy) = self.child_policy(spec, span)?;
-        if shutdown {
-            policy.1 = ChildShutdown::FromSpec;
+        if let Some(wide) = shutdown {
+            policy.1 = ChildShutdown::FromSpec { wide };
         }
         if selected {
             policy.0 = ChildRestart::FromSpec;
@@ -176,14 +180,16 @@ impl Analyzer<'_> {
                 plan.restart = ChildRestart::FromSpec;
             }
             if plan.shutdown != branch.shutdown {
-                plan.shutdown = ChildShutdown::FromSpec;
+                plan.shutdown = ChildShutdown::FromSpec {
+                    wide: plan.shutdown.can_overflow() || branch.shutdown.can_overflow(),
+                };
             }
             for (current, ty) in plan.positions.iter_mut().zip(branch.positions) {
                 *current = self.shapes.union([*current, ty]);
             }
         }
         let selected = matches!(plan.restart, ChildRestart::FromSpec);
-        let shutdown = matches!(plan.shutdown, ChildShutdown::FromSpec);
+        let shutdown = matches!(plan.shutdown, ChildShutdown::FromSpec { .. });
         if (selected && !plan.has_restart) || (shutdown && !plan.has_shutdown) {
             return Err(self.reject(
                 "EXN-SUPERVISOR",
@@ -310,25 +316,28 @@ fn collect_branches<'a>(bodies: impl Iterator<Item = &'a TypedExpr>) -> Option<V
 
 // Only admit a runtime choice when every branch returns a known policy.
 // Conditions, guards and preceding effects still run in child_spec/1.
-fn policy_choice(kind: &ExprKind, restart: bool) -> bool {
+fn policy_choice(kind: &ExprKind, restart: bool, allow_wide: bool) -> bool {
     match kind {
         ExprKind::Atom(name) if restart => {
             matches!(name.as_str(), "temporary" | "permanent" | "transient")
         }
         ExprKind::Atom(name) => matches!(name.as_str(), "brutal_kill" | "infinity"),
-        ExprKind::Integer(ms) => !restart && u32::try_from(*ms).is_ok(),
+        ExprKind::Integer(ms) => !restart && *ms >= 0 && (allow_wide || u32::try_from(*ms).is_ok()),
         ExprKind::Case { clauses, .. } => {
-            !clauses.is_empty() && clauses.iter().all(|c| policy_choice(&c.body.kind, restart))
+            !clauses.is_empty()
+                && clauses
+                    .iter()
+                    .all(|c| policy_choice(&c.body.kind, restart, allow_wide))
         }
         ExprKind::Cond(clauses) => {
             !clauses.is_empty()
                 && clauses
                     .iter()
-                    .all(|(_, body)| policy_choice(&body.kind, restart))
+                    .all(|(_, body)| policy_choice(&body.kind, restart, allow_wide))
         }
         ExprKind::Block(items) => items
             .last()
-            .is_some_and(|item| policy_choice(&item.kind, restart)),
+            .is_some_and(|item| policy_choice(&item.kind, restart, allow_wide)),
         _ => false,
     }
 }
