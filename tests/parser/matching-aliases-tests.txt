@@ -125,6 +125,7 @@ tests/m0/independent-capture.ex
 tests/m0/independent-clauses.ex
 tests/m0/independent-closures.ex
 tests/m0/independent-guards.ex
+tests/m0/independent-guard-location.ex
 tests/m0/independent-location.ex
 tests/m0/independent-handlers.ex
 tests/m0/independent-impl.ex

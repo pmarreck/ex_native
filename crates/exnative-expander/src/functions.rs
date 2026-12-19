@@ -187,7 +187,7 @@ pub(crate) fn store_definition(
         }
     };
     let mut kept_body;
-    let keep = get(name_meta, "keep");
+    let keep = location::kept(name_meta);
     let body = if keep.is_some() {
         for term in args.iter_mut().chain(&mut guards) {
             location::restore(term);
@@ -201,7 +201,7 @@ pub(crate) fn store_definition(
         body
     };
     let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
-    if let Some(keep) = keep {
+    if let Some((keep, _, _)) = keep {
         def_meta.push(Term::tuple(vec![Term::atom("file"), keep.clone()]));
     }
     if meta::is_true(name_meta, "generated") {
@@ -226,6 +226,9 @@ pub(crate) fn store_definition(
         .borrow_mut()
         .record_impl(e, kind, &name, arity, defaults.len());
     let mut fun_env = e.clone();
+    if let Some((_, file, _)) = keep {
+        fun_env.file = location::source_file(file, e.cwd.as_deref());
+    }
     fun_env.function = Some((name.clone(), arity));
     let clauses = match body {
         // `def_to_clauses/6` of a head without a body: Elixir logs each

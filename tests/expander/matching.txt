@@ -195,6 +195,8 @@ m0/independent-capture.ex Elixir.Capture.Right
 m0/independent-capture.ex Elixir.NestedOptions
 m0/independent-clauses.ex Elixir.Independent.Clauses
 m0/independent-closures.ex Elixir.Independent.Closures
+m0/independent-guard-location.ex Elixir.DefinitionOrigin
+m0/independent-guard-location.ex Elixir.OriginClient
 m0/independent-guards.ex Elixir.GuardClient
 m0/independent-guards.ex Elixir.GuardProvider
 m0/independent-handlers.ex Elixir.Independent.Handlers

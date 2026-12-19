@@ -168,6 +168,8 @@ pub struct Env {
     /// The module being defined, as its atom's text.
     pub module: Option<String>,
     pub file: String,
+    /// Explicit compilation root for relative kept files in quoted code.
+    pub(crate) cwd: Option<std::rc::Rc<std::path::Path>>,
     /// Relative to the Mix application compiling the current source.
     pub relative_file: String,
     pub line: i64,
@@ -274,6 +276,7 @@ impl Env {
         Self {
             module: None,
             file: file.to_owned(),
+            cwd: None,
             relative_file: file.to_owned(),
             line: 1,
             function: None,

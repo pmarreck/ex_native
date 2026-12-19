@@ -100,6 +100,7 @@ pub fn expand_file_from(
     library: crate::library::Library,
 ) -> Expanded<Expansion> {
     let mut env = Env::new(file);
+    env.cwd = Some(std::rc::Rc::from(cwd));
     env.library = library;
     if Path::new(file).is_absolute()
         && let Ok(relative) = Path::new(file).strip_prefix(cwd)

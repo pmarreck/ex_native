@@ -1252,6 +1252,8 @@
         "supervisor-flags-actor ${./tests/project/supervisor-flags.ex} actor Flags.run"
         "supervisor-callbacks-native ${./tests/project/supervisor-callbacks.ex} native InitChecks.run"
         "supervisor-callbacks-actor ${./tests/project/supervisor-callbacks.ex} actor InitChecks.run"
+        "guard-location-native ${./tests/m0/independent-guard-location.ex} native OriginClient.run"
+        "guard-location-actor ${./tests/m0/independent-guard-location.ex} actor OriginClient.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"
