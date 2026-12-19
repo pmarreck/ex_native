@@ -832,7 +832,8 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     pub fn make_ref(&self) -> io::Result<ActorReference> {
         Ok(ActorReference {
             runtime: self.system.identity,
-            value: fresh_id(&self.system.next_reference)?,
+            value: fresh_id(&self.system.next_reference)?.checked_mul(2)
+                .ok_or_else(|| io::Error::other("actor reference space exhausted"))?,
         })
     }
 
@@ -1000,7 +1001,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     pub fn monitor(&self, pid: ActorId, message: DownMessage<M, R>) -> io::Result<ActorReference> {
-        self.monitor_and_send(pid, message, |_| None)
+        self.monitor_and_send(pid, message, MonitorKind::Process, |_| None)
             .map(|reference| reference.expect("plain monitor always returns its reference"))
     }
 
@@ -1010,16 +1011,21 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         message: DownMessage<M, R>,
         request: impl FnOnce(ActorId, ActorReference) -> M,
     ) -> io::Result<Option<ActorReference>> {
-        self.monitor_and_send(pid, message, |reference| Some(request(self.pid(), reference)))
+        self.monitor_and_send(pid, message, MonitorKind::Call, |reference| Some(request(self.pid(), reference)))
     }
 
     fn monitor_and_send(
         &self,
         pid: ActorId,
         message: DownMessage<M, R>,
+        kind: MonitorKind,
         request: impl FnOnce(ActorReference) -> Option<M>,
     ) -> io::Result<Option<ActorReference>> {
-        let reference = self.make_ref()?;
+        let mut reference = self.make_ref()?;
+        // Preserve the distinction between a revocable call alias and an ordinary
+        // reply tag even after a timeout removes the monitor. The low bit
+        // travels with the identity through tuples, messages and ETS.
+        if kind == MonitorKind::Call { reference.value |= 1; }
         // Construct outside the lock. Once a call monitor is observable
         // through process_info, the corresponding request must already be
         // in the server mailbox or have been consumed by the server.
@@ -1031,7 +1037,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 observer: self.pid(),
                 subject: pid,
                 notification: MonitorNotification::Standard(message),
-                kind: if request.is_some() { MonitorKind::Call } else { MonitorKind::Process },
+                kind,
             });
             if let Some(request) = request {
                 tasks.endpoints[&pid.process].endpoint.post(request);
@@ -1100,6 +1106,10 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     // duplicate reply cannot reach a caller that already stopped waiting.
     pub(super) fn post_call_reply(&self, caller: ActorId, reference: ActorReference, reply: M) {
         if reference.runtime != self.system.identity {
+            return;
+        }
+        if reference.value & 1 == 0 {
+            self.post(caller, reply);
             return;
         }
         let mut tasks = self.system.tasks.lock().unwrap();

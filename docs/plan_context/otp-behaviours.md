@@ -533,3 +533,13 @@ exits before GenServer handles the call and one that exits inside the
 Erlang call. The latter wraps the failure with the caller's arguments.
 The directory-errors check also asserts the leading callback frame for
 a raised ArgumentError. Complete OTP stack equivalence is still open.
+
+The packet tests send explicit $gen_cast and $gen_call tuples directly
+to a local server. The call uses {pid, reference}. No library call is
+needed to infer the reply layout. The mixed test sends a cast through
+each path. A manual :gen_server.reply using make_ref delivers an ordinary
+message. A revocable call alias still stops receiving replies on timeout.
+The runtime reserves the low bit of a local reference for that distinction
+so the identity survives copies and ETS storage without keeping retired
+monitors. Additional wire tags and dynamically constructed packets remain
+open.

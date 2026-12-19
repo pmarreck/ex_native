@@ -2,6 +2,7 @@ mod actions;
 mod api;
 pub use api::{Api, Operation};
 mod failure;
+mod packet;
 mod replace;
 mod reply;
 mod service;

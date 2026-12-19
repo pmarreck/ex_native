@@ -6061,6 +6061,7 @@ fn lower_functions<'a>(
         }
         if target == Target::Actor || analyzer.stacktrace_requested {
             let mut messages = Messages::default();
+            let mut packet_replies = Vec::new();
             let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
             reasons.extend(analyzer.servers.recursive_reasons.iter());
             for function in analyzer.lowered.values() {
@@ -6120,6 +6121,7 @@ fn lower_functions<'a>(
                         }
                     }
                     ExprKind::GenServerStart(plan) => {
+                        analyzer.packet_replies(plan, &mut packet_replies);
                         messages.extend(plan.exit_message.map(|message| (message, None)));
                         reasons.extend(plan.exits.iter());
                     }
@@ -6128,6 +6130,10 @@ fn lower_functions<'a>(
                     }
                     _ => {}
                 });
+            }
+            for reply in packet_replies {
+                let reference = analyzer.shapes.actor_reference();
+                messages.insert((analyzer.shapes.tuple(vec![reference, reply]), None));
             }
             let mut refined_stack = None;
             let mut exceptions = CanonicalTypes::default();
@@ -12068,6 +12074,7 @@ impl Analyzer<'_> {
                     self.record_capability("process-aliases", adapter.name());
                 }
                 self.require_sendable(&value)?;
+                self.observe_server_packet(&value);
                 self.observed_messages
                     .insert((value.ty, value.first_tuple_atom().map(str::to_owned)));
                 let options =

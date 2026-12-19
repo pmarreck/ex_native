@@ -75,6 +75,7 @@ pub struct ServerAnalysis {
     pub(in crate::analysis) call_frames: BTreeMap<String, CanonicalTypes>,
     pub previous: BTreeSet<Request>,
     pub observed: BTreeSet<Request>,
+    pub(in crate::analysis) raw_calls: BTreeSet<Request>,
     pub initializers: BTreeMap<FunctionId, Type>,
     pub previous_states: BTreeMap<FunctionId, Type>,
     pub observed_states: BTreeMap<FunctionId, Type>,
@@ -267,7 +268,7 @@ impl Analyzer<'_> {
         self.shapes.tuple(fields)
     }
 
-    fn server_reply_layouts(&self, callback: &ServerCallback, replies: &mut Vec<Type>) {
+    pub(super) fn server_reply_layouts(&self, callback: &ServerCallback, replies: &mut Vec<Type>) {
         let result = callback.outcome.result;
         for &member in self.shapes.alternatives(&result) {
             let Some(Shape::Tuple(fields)) = self.shapes.get(member) else {
@@ -318,12 +319,7 @@ impl Analyzer<'_> {
             ));
         }
         self.require_sendable(&payload)?;
-        if let ExprKind::Tuple(_) = &payload.kind
-            && let Some(tag) = payload.first_tuple_atom().map(str::to_owned)
-            && let Some(Shape::Tuple(fields)) = self.shapes.get(payload.ty)
-        {
-            payload.ty = self.shapes.tagged_tuple(fields.clone(), &tag);
-        }
+        payload.ty = self.server_payload_type(&payload);
         let request = Request {
             kind,
             payload: payload.ty.canonical_key(),
