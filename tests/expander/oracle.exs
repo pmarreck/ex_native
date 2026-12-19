@@ -195,6 +195,7 @@ defmodule ExpansionOracle do
     for %{severity: :warning, message: message, position: at, span: span} <- diagnostics,
         String.contains?(message, "there is a macro with the same name and arity") or
           Regex.match?(~r"^this clause cannot match because a previous clause at line [0-9]+ matches the same pattern as this clause$", message) or
+          Regex.match?(~r"^this clause cannot match because a previous clause at line [0-9]+ always matches$", message) or
           Regex.match?(~r"^this clause for .* cannot match because a previous clause at line [0-9]+ always matches$", message) do
       {line, column} = if is_tuple(at), do: at, else: {at, nil}
       {line, column, span, message}

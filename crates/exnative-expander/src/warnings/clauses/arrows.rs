@@ -27,12 +27,12 @@ pub(super) fn walk(e: &Env, term: &Term) {
                         }
                     }
                     if let Some(catches) = meta::get(opts, "catch").and_then(list) {
-                        check(e, catches, errors);
+                        check(e, catches, errors, true);
                     }
                     option(e, opts, "else");
                 }
                 (Some("case"), [_, opts]) | (Some("receive"), [opts]) => option(e, opts, "do"),
-                (Some("fn"), _) => check(e, args, Patterns::default()),
+                (Some("fn"), _) => check(e, args, Patterns::default(), false),
                 _ => {}
             }
         }
@@ -48,7 +48,7 @@ pub(super) fn walk(e: &Env, term: &Term) {
 
 fn option(e: &Env, opts: &Term, key: &str) {
     if let Some(clauses) = meta::get(opts, key).and_then(list) {
-        check(e, clauses, Patterns::default());
+        check(e, clauses, Patterns::default(), false);
     }
 }
 
@@ -61,7 +61,8 @@ fn arrow(term: &Term) -> Option<(&Term, &[Term])> {
     Some((at, list(head)?))
 }
 
-fn check(e: &Env, clauses: &[Term], mut patterns: Patterns) {
+fn check(e: &Env, clauses: &[Term], mut patterns: Patterns, catch: bool) {
+    let mut first = None;
     for clause in clauses {
         let Some((at, args)) = arrow(clause) else {
             continue;
@@ -75,11 +76,28 @@ fn check(e: &Env, clauses: &[Term], mut patterns: Patterns) {
         } else {
             (args, true)
         };
+        if let Some(line) = first {
+            if !meta::is_true(at, "generated") {
+                e.warnings.borrow_mut().checker.push(super::CheckerWarning {
+                    line: meta::line(at),
+                    column: super::small(meta::get(at, "column")),
+                    message: format!("this clause cannot match because a previous clause at line {line} always matches"),
+                    missing_require: None,
+                });
+            }
+            continue;
+        }
+        // A bare catch reason is shorthand for :throw, reason. Even a
+        // wildcard there leaves exits and errors reachable.
+        if catch && let [reason] = args {
+            patterns.check(e, at, &[Term::atom("throw"), reason.clone()], unguarded);
+            continue;
+        }
         let mut bound = BTreeSet::new();
         if unguarded && args.iter().all(|arg| unrestricted(arg, &mut bound)) {
-            // An unconditional branch has its own diagnostic.
-            break;
+            first = Some(meta::line(at));
+        } else {
+            patterns.check(e, at, args, unguarded);
         }
-        patterns.check(e, at, args, unguarded);
     }
 }

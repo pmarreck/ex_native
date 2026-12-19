@@ -45,6 +45,7 @@ tests/expander/cases/generated-defs.ex
 tests/expander/cases/guard-macros.ex
 tests/expander/cases/guards.ex
 tests/expander/cases/hidden-clauses.ex
+tests/expander/cases/hidden-branches.ex
 tests/expander/cases/partial-patterns.ex
 tests/expander/cases/imported-macros.ex
 tests/expander/cases/imports.ex

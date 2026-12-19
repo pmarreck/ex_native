@@ -1702,3 +1702,13 @@ invalid key with a later effect. All five constituent programs matched
 pinned Elixir natively and with one, two and four actor workers. The
 computed-options startup case also matched across all three worker counts.
 Bound module pairs and errors for missing callbacks still need coverage.
+
+### Unreachable arrows
+
+HiddenBranches adds twelve checker diagnostics from case, anonymous
+functions, receive, catch and try else. A single catch pattern matches
+throws, so a following exit or error remains reachable. The oracle checks
+these diagnostics separately from the ordered file warnings. This program
+has zero file warnings and twelve checker warnings. It belongs in the
+matching module list. The initial comparison matched 981 module payloads
+and all checker messages but failed the sort and file-warning manifests.

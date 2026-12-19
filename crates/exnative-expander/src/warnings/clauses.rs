@@ -150,3 +150,44 @@ end";
         "this clause cannot match because a previous clause at line 3 matches the same pattern as this clause"
     );
 }
+
+#[test]
+fn catch_reason_covers_throws_only_but_case_covers_every_later_clause() {
+    use crate::definitions::{Expansion, expand_file};
+    use exnative_syntax::parse::{Options, string_to_quoted};
+    let source = r"defmodule Hidden do
+  def run(x) do
+    case x do
+      _ -> :one
+      :two -> :two
+      _ -> :three
+    end
+  catch
+    _ -> 1
+    :exit, _ -> 2
+    :throw, _ -> 3
+    :error, _ -> 4
+  end
+end";
+    let forms = string_to_quoted(
+        source,
+        "hidden.ex",
+        Options {
+            columns: true,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let Expansion::Modules { warnings, .. } = expand_file(&forms, "hidden.ex").unwrap() else {
+        panic!("valid clauses rejected")
+    };
+    let mut actual = warnings
+        .checker
+        .iter()
+        .map(|w| (w.line, w.message.as_str()))
+        .collect::<Vec<_>>();
+    actual.sort_unstable();
+    let always = "this clause cannot match because a previous clause at line 4 always matches";
+    let same = "this clause cannot match because a previous clause at line 9 matches the same pattern as this clause";
+    assert_eq!(actual, [(5, always), (6, always), (11, same)]);
+}
