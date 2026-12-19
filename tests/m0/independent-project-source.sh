@@ -5,6 +5,8 @@ set -euo pipefail
 mode=$1
 shift
 if [[ $mode == rust ]]; then
+  cp "$1"/*.ex .
+  shift
   export RUSTFLAGS="-L native=$1"
   shift
 fi
@@ -20,6 +22,34 @@ while (( $# )); do
       elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-supervised-clauses ]]; then
+        # Change only the second clause. Inspecting the first map alone
+        # would silently plan the wrong function or admit an invalid policy.
+        if exn check --actor --entry "$entry/0" wrong-start.ex >wrong-start.log 2>&1; then
+          echo "accepted inconsistent startup functions" >&2
+          exit 1
+        fi
+        grep -F 'child_spec/1 branches must agree' wrong-start.log
+        if exn check --actor --entry "$entry/0" wrong-policy.ex >wrong-policy.log 2>&1; then
+          echo "accepted an invalid restart policy" >&2
+          exit 1
+        fi
+        grep -F 'unsupported child restart policy' wrong-policy.log
+        # OTP accepts this value at startup but exits with timeout_value
+        # while shutting down. Never turn that exit into a long timer or
+        # move the error to policy evaluation before the child even starts.
+        exn check --actor --entry "$entry/0" last-delay.ex
+        if exn check --actor --entry "$entry/0" wide-delay.ex >wide-delay.log 2>&1; then
+          echo "accepted an unrepresentable shutdown timer" >&2
+          exit 1
+        fi
+        grep -F 'requires an OTP timeout_value exit' wide-delay.log
+        if exn check --actor --entry "$entry/0" implicit-delay.ex >implicit-delay.log 2>&1; then
+          echo "accepted differing defaults without selecting the child type" >&2
+          exit 1
+        fi
+        grep -F 'a varying child policy must be explicit' implicit-delay.log
+      fi
       if [[ $name == server-supervised-bound || $name == server-supervised-forward ]]; then
         # Check both uses of the same source atom, including the explicit
         # startup tuple and a helper that reorders receiver and data.

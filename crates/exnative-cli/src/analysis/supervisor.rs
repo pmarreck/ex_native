@@ -46,7 +46,7 @@ impl ChildArguments {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChildRestart {
     FromSpec,
     Permanent,
@@ -54,7 +54,7 @@ pub enum ChildRestart {
     Temporary,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChildShutdown {
     FromSpec,
     BrutalKill,
@@ -267,6 +267,11 @@ impl Analyzer<'_> {
         };
         let shutdown = match spec.remove("shutdown") {
             None => ChildShutdown::Graceful(default_grace),
+            Some(ExprKind::Integer(wait)) if *wait > i64::from(u32::MAX) => {
+                return Err(self.with_path(invalid(
+                    "child shutdown above 4294967295 ms requires an OTP timeout_value exit",
+                )));
+            }
             Some(ExprKind::Integer(wait)) if *wait >= 0 => {
                 ChildShutdown::Graceful(Some(*wait as u64))
             }

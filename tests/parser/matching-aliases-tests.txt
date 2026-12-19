@@ -462,6 +462,7 @@ tests/project/gen-server/supervised-shutdown.ex
 tests/project/gen-server/supervised-bound.ex
 tests/project/gen-server/supervised-forward.ex
 tests/project/gen-server/supervised-branch.ex
+tests/project/gen-server/supervised-clauses.ex
 tests/project/gen-server/system-state.ex
 tests/project/gen-server/system-timeout.ex
 tests/project/gen-server/system-wide.ex

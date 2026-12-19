@@ -442,3 +442,26 @@ A nested call can also consume a list bound by an enclosing block.
 The conditional comparison evaluates two map values in source order
 before the branch and invokes child_spec only on the path that starts
 a supervisor. The supervisor call is the subject of a case.
+
+### Branch-specific child policies
+
+The compiler checks each returning clause of child_spec/1. The child ID,
+startup module, function and arity must agree. Startup argument types are
+joined by position. When policies differ, the callback must explicitly
+provide the varying keys in each result. The supervisor reads those keys
+from the same callback result as the arguments. Effects still occur once.
+
+In supervised-clauses the temporary child starts once and the permanent
+child starts twice after a sibling exits. Both runs use the same bound
+child list shape. The Rust check also changes the second clause to name
+another function or supply an invalid restart policy. Neither case can
+silently use the first clause.
+
+The finite shutdown range currently ends at 4,294,967,295 ms. OTP
+28.5 accepts larger values at startup. A 5,000,000,000 ms probe stopped
+the supervisor during the first one_for_all restart with a timeout_value
+exit and a stack beginning in supervisor.shutdown/1. Reproducing that
+exit still requires the supervisor error frames. Until then both
+literal and varying policies reject an oversized delay at compile time.
+Checks exercise both sides of the boundary and the varying implicit
+shutdown defaults of supervisor and worker children.

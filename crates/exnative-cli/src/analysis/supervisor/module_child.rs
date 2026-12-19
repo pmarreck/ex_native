@@ -8,7 +8,89 @@ use super::{
 };
 use super::{ChildRestart, ChildShutdown};
 
+// Check the original module atom before converting it to a backend
+// function ID. Two atoms that lower to the same spelling may be distinct.
+struct Branch {
+    id: String,
+    module: String,
+    function: String,
+    positions: Vec<Type>,
+    restart: ChildRestart,
+    shutdown: ChildShutdown,
+    has_restart: bool,
+    has_shutdown: bool,
+}
+
+impl Branch {
+    fn same_target(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.module == other.module
+            && self.function == other.function
+            && self.positions.len() == other.positions.len()
+    }
+}
+
 impl Analyzer<'_> {
+    fn child_branch(
+        &self,
+        mut spec: Fields<'_>,
+        span: &crate::diagnostic::Span,
+    ) -> Result<Branch, Diagnostic> {
+        let unsupported = || {
+            self.reject(
+                "EXN-SUPERVISOR",
+                "child_spec/1 needs a literal {module, function, args} start",
+                span,
+            )
+        };
+        let Some(ExprKind::Tuple(mfa)) = spec.remove("start") else {
+            return Err(unsupported());
+        };
+        let [module, function, args] = mfa.as_slice() else {
+            return Err(unsupported());
+        };
+        let (
+            ExprKind::Atom(module),
+            ExprKind::Atom(function),
+            ExprKind::List { items, tail: None },
+        ) = (&module.kind, &function.kind, &args.kind)
+        else {
+            return Err(unsupported());
+        };
+        let positions: Vec<_> = items.iter().map(|item| item.ty).collect();
+        let restart_key = spec.contains_key("restart");
+        let shutdown_key = spec.contains_key("shutdown");
+        let selected = spec
+            .get("restart")
+            .is_some_and(|kind| !matches!(kind, ExprKind::Atom(_)) && policy_choice(kind, true));
+        if selected {
+            spec.remove("restart");
+        }
+        let shutdown = spec.get("shutdown").is_some_and(|kind| {
+            !matches!(kind, ExprKind::Atom(_) | ExprKind::Integer(_)) && policy_choice(kind, false)
+        });
+        if shutdown {
+            spec.remove("shutdown");
+        }
+        let (id, mut policy) = self.child_policy(spec, span)?;
+        if shutdown {
+            policy.1 = ChildShutdown::FromSpec;
+        }
+        if selected {
+            policy.0 = ChildRestart::FromSpec;
+        }
+        Ok(Branch {
+            id,
+            module: module.clone(),
+            function: function.clone(),
+            positions,
+            restart: policy.0,
+            shutdown: policy.1,
+            has_restart: restart_key,
+            has_shutdown: shutdown_key,
+        })
+    }
+
     pub(super) fn module_child(&mut self, child: TypedExpr) -> Result<SupervisorChild, Diagnostic> {
         let span = &child.span;
         let make = |suffix: &str, (ty, kind)| TypedExpr {
@@ -65,52 +147,52 @@ impl Analyzer<'_> {
         let unsupported = || {
             self.reject(
                 "EXN-SUPERVISOR",
-                "child_spec/1 needs a static policy and a literal {module, function, args} start",
+                "child_spec/1 must return a known child specification on every branch",
                 span,
             )
         };
-        let mut spec = BTreeMap::new();
         let body = &self.lowered.get(&callback).ok_or_else(unsupported)?.body;
-        collect_fields(body, &mut spec).ok_or_else(unsupported)?;
-        let Some(ExprKind::Tuple(mfa)) = spec.remove("start") else {
-            return Err(unsupported());
-        };
-        let [module, function, args] = mfa.as_slice() else {
-            return Err(unsupported());
-        };
-        let (
-            ExprKind::Atom(module),
-            ExprKind::Atom(function),
-            ExprKind::List { items, tail: None },
-        ) = (&module.kind, &function.kind, &args.kind)
-        else {
-            return Err(unsupported());
-        };
-        let positions: Vec<_> = items.iter().map(|item| item.ty).collect();
+        let branches = collect_fields(body)
+            .ok_or_else(unsupported)?
+            .into_iter()
+            .map(|fields| self.child_branch(fields, span))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut branches = branches.into_iter();
+        let mut plan = branches.next().ok_or_else(unsupported)?;
+        for branch in branches {
+            if !plan.same_target(&branch) {
+                return Err(self.reject("EXN-SUPERVISOR",
+                    "child_spec/1 branches must agree on child ID and startup module, function and arity", span));
+            }
+            plan.has_restart &= branch.has_restart;
+            plan.has_shutdown &= branch.has_shutdown;
+            if plan.restart != branch.restart {
+                plan.restart = ChildRestart::FromSpec;
+            }
+            if plan.shutdown != branch.shutdown {
+                plan.shutdown = ChildShutdown::FromSpec;
+            }
+            for (current, ty) in plan.positions.iter_mut().zip(branch.positions) {
+                *current = self.shapes.union([*current, ty]);
+            }
+        }
+        let selected = matches!(plan.restart, ChildRestart::FromSpec);
+        let shutdown = matches!(plan.shutdown, ChildShutdown::FromSpec);
+        if (selected && !plan.has_restart) || (shutdown && !plan.has_shutdown) {
+            return Err(self.reject(
+                "EXN-SUPERVISOR",
+                "a varying child policy must be explicit in every returning branch",
+                span,
+            ));
+        }
         let target = FunctionId::new(
-            module.strip_prefix("Elixir.").unwrap_or(module),
-            function,
-            positions.len(),
+            plan.module.strip_prefix("Elixir.").unwrap_or(&plan.module),
+            &plan.function,
+            plan.positions.len(),
         );
-        let selected = spec
-            .get("restart")
-            .is_some_and(|kind| !matches!(kind, ExprKind::Atom(_)) && policy_choice(kind, true));
-        if selected {
-            spec.remove("restart");
-        }
-        let shutdown = spec.get("shutdown").is_some_and(|kind| {
-            !matches!(kind, ExprKind::Atom(_) | ExprKind::Integer(_)) && policy_choice(kind, false)
-        });
-        if shutdown {
-            spec.remove("shutdown");
-        }
-        let (id, mut policy) = self.child_policy(spec, span)?;
-        if shutdown {
-            policy.1 = ChildShutdown::FromSpec;
-        }
-        if selected {
-            policy.0 = ChildRestart::FromSpec;
-        }
+        let id = plan.id;
+        let positions = plan.positions;
+        let policy = (plan.restart, plan.shutdown);
 
         let bound = make("input", (input.ty, ExprKind::SupervisorArgument(0)));
         let call = make("spec", (ty, ExprKind::Call(callback, vec![bound])));
@@ -166,37 +248,49 @@ impl Analyzer<'_> {
 
 // Read only the result, keeping the full callback for execution. Map.put
 // overrides from use GenServer are applied in source order.
-fn collect_fields<'a>(
-    body: &'a TypedExpr,
-    fields: &mut BTreeMap<&'a str, &'a ExprKind>,
-) -> Option<()> {
+type Fields<'a> = BTreeMap<&'a str, &'a ExprKind>;
+
+fn collect_fields(body: &TypedExpr) -> Option<Vec<Fields<'_>>> {
     match &body.kind {
-        ExprKind::Block(items) => collect_fields(items.last()?, fields)?,
-        // A single function head can pattern match its argument. Only one
-        // clause can return a specification, so its policy is unambiguous.
-        ExprKind::Case { clauses, .. } if clauses.len() == 1 => {
-            collect_fields(&clauses[0].body, fields)?;
+        ExprKind::Block(items) => collect_fields(items.last()?),
+        ExprKind::Case { clauses, .. } => {
+            collect_branches(clauses.iter().map(|clause| &clause.body))
         }
+        ExprKind::Cond(clauses) => collect_branches(clauses.iter().map(|(_, body)| body)),
         ExprKind::Map(entries) => {
+            let mut fields = Fields::new();
             for (key, value) in entries {
                 let ExprKind::Atom(key) = &key.kind else {
                     return None;
                 };
                 fields.insert(key, &value.kind);
             }
+            Some(vec![fields])
         }
         ExprKind::MapPut {
             map, key, value, ..
         } => {
-            collect_fields(map, fields)?;
+            let mut branches = collect_fields(map)?;
             let ExprKind::Atom(key) = &key.kind else {
                 return None;
             };
-            fields.insert(key, &value.kind);
+            for fields in &mut branches {
+                fields.insert(key, &value.kind);
+            }
+            Some(branches)
         }
-        _ => return None,
+        _ => None,
     }
-    Some(())
+}
+
+fn collect_branches<'a>(bodies: impl Iterator<Item = &'a TypedExpr>) -> Option<Vec<Fields<'a>>> {
+    let mut branches = Vec::new();
+    for body in bodies {
+        if !body.diverges() {
+            branches.extend(collect_fields(body)?);
+        }
+    }
+    Some(branches)
 }
 
 // Only admit a runtime choice when every branch returns a known policy.

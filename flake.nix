@@ -1221,6 +1221,18 @@
       };
       reportComparison = applicationFixtures.reports.comparison;
       projectSourceScript = ./tests/m0/independent-project-source.sh;
+      # Feed the same generated Elixir to the parser corpus and actor
+      # diagnostics without making parser checks compile every project.
+      supervisorVariants = pkgs.runCommand "exnative-supervisor-variants" {} ''
+        mkdir "$out"
+        cd "$out"
+        file=${./tests/project/gen-server/supervised-clauses.ex}
+        sed '/def child_spec({parent, false})/,/^  end/s/:start_link/:other/' "$file" >wrong-start.ex
+        sed 's/restart: :temporary/restart: :invalid/' "$file" >wrong-policy.ex
+        sed 's/shutdown: :infinity/shutdown: 4294967295/' "$file" >last-delay.ex
+        sed 's/4294967295/4294967296/' last-delay.ex >wide-delay.ex
+        sed 's/shutdown: :infinity/type: :supervisor/;s/shutdown: :brutal_kill/type: :worker/' "$file" >implicit-delay.ex
+      '';
       projectSourceArgs = pkgs.lib.concatStringsSep " " [
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
@@ -1262,6 +1274,7 @@
         "server-system-replace-invalid ${./tests/project/gen-server/system-replace-invalid.ex} actor InvalidStateFun.run"
         "server-system-replace-choice ${./tests/project/gen-server/system-replace-choice.ex} actor CallbackChoice.run"
         "server-supervised-policy ${./tests/project/gen-server/supervised-policy.ex} actor RestartPolicy.run"
+        "server-supervised-clauses ${./tests/project/gen-server/supervised-clauses.ex} actor RestartPolicy.run"
         "server-system-reference ${./tests/project/gen-server/system-reference.ex} actor IdentityContract.run"
         "server-system-terminate ${./tests/project/gen-server/system-terminate.ex} actor TerminationOrder.run"
         "server-supervised-shutdown ${./tests/project/gen-server/supervised-shutdown.ex} actor ShutdownPolicy.run"
@@ -1298,7 +1311,7 @@
         "string-io-get-until ${./tests/project/string-io-get-until/get_until.ex} actor NativeStringIoGetUntil.main"
       ];
       projectSourceNative = independentTest "project-source" projectSourceScript
-        "rust ${dynamicFloatShort}/lib ${projectSourceArgs}" "";
+        "rust ${supervisorVariants} ${dynamicFloatShort}/lib ${projectSourceArgs}" "";
       projectSourceOracle = pkgs.runCommand "exnative-project-source-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         LC_ALL = "C.UTF-8";
@@ -9048,6 +9061,7 @@
       } ''
         mkdir "$out"
         mkdir -p corpus/generated
+        cp -r --no-preserve=mode ${supervisorVariants} corpus/generated/supervisor-variants
         for captures in ${pkgs.lib.concatStringsSep " " (map (test: test.scriptSources) [
           independentProjects independentApplications independentStandalone
           independentEnumerable applicationFixtures.reports.native
