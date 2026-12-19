@@ -407,29 +407,11 @@ fn timeout_paths(
             "unreachable!(\"bounded supervisor rollback\")".into(),
         );
     };
-    let integer = |value: &str| {
-        if repr.bigint {
-            format!("Integer::Small({value})")
-        } else {
-            value.to_owned()
-        }
-    };
-    let point = integer("i64::from(point)");
-    let file = repr.shapes.convert(
-        &format!("List::from_values(\"supervisor.erl\".bytes().map(|point| {point}))"),
-        t.file,
-        t.location,
-    );
-    let line = repr
-        .shapes
-        .convert(&integer("1568"), Type::Integer, t.location);
-    let arity = integer("1");
-    let reason = format!(
-        r#"{{
-        let location = List::from_array([crate::ExnShared::new(("file", {file})), crate::ExnShared::new(("line", {line}))]);
-        let stack = List::from_array([crate::ExnShared::new(("supervisor", "shutdown", {arity}, location))]);
-        crate::ExnShared::new(("timeout_value", stack))
-    }}"#
+    let reason = super::otp_frame::failure(
+        "timeout_value",
+        ("supervisor", "shutdown", 1, 1568),
+        (t.file, t.location),
+        repr,
     );
     let exit = repr.shapes.convert(&reason, t.reason, repr.actor_exit);
     let rollback = repr.shapes.convert(

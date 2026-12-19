@@ -68,7 +68,9 @@ pub(super) fn emit(
             let bare = shapes.convert("_reason", reason, result);
             (
                 reason,
-                format!("if _calling_self {{ {self_exit} }} else {{ {bare} }}"),
+                format!(
+                    "if _calling_self {{ let _reason = \"calling_self\"; {self_exit} }} else {{ {bare} }}"
+                ),
             )
         }
     };
@@ -77,6 +79,31 @@ pub(super) fn emit(
     let atom = |label: &str| shapes.convert(label, Type::ATOM, reason);
     let timed_out = atom("\"timeout\"");
     let missing = atom("\"noproc\"");
+    let missing = if let Some(address) = &request.qualified {
+        let disconnected = address.disconnected.map_or_else(
+            || "return Err(RuntimeError::BifArgument(\"\"))".into(),
+            |pair| shapes.convert("crate::ExnShared::new((\"nodedown\", host))", pair, reason),
+        );
+        format!("if let Some(host) = _disconnected {{ {disconnected} }} else {{ {missing} }}")
+    } else {
+        missing
+    };
+    let missing = if let Some(frame) = request
+        .qualified
+        .as_ref()
+        .and_then(|a| a.malformed.as_ref())
+    {
+        let stack = crate::emit::otp_frame::failure(
+            "function_clause",
+            ("gen", "do_for_proc", 2, 574),
+            (frame.file, frame.location),
+            representation,
+        );
+        let exit = shapes.convert(&stack, frame.failure, reason);
+        format!("if _malformed {{ {exit} }} else {{ {missing} }}")
+    } else {
+        missing
+    };
     let self_call = atom("\"calling_self\"");
     write!(rust, "let _calling_self = matches!(&_failed, gen_server::Call::CallingSelf); let _reason = match _failed {{ gen_server::Call::Exit(reason) => {reported}, gen_server::Call::InvalidTimeout => Err(RuntimeError::InvalidTimeout)?, gen_server::Call::Timeout => {timed_out}, gen_server::Call::Missing => {missing}, gen_server::Call::CallingSelf => {self_call}, gen_server::Call::Reply(_) => unreachable!() }}; let _server_failure = {exit}; ").unwrap();
 }

@@ -33,6 +33,7 @@ mod moves;
 mod nested_codepoint;
 mod nested_grapheme;
 mod order;
+mod otp_frame;
 mod path_chardata;
 mod persistent_term;
 mod portable_term_hash;

@@ -745,3 +745,25 @@ the alias revoked. It matches pinned OTP at all three worker counts.
 The mailbox unit test also checks the monitor table before attempting
 to remove any self reference. All references are distinct and none
 delivers an alias message.
+
+### Forwarded pairs in synchronous requests
+
+A single function can receive a PID, a local name, a global pair or a
+node-qualified pair. The actor backend tests the tag at runtime. A global
+key equal to node() stays in the global namespace. The timeout expression
+can unregister that key before the lookup. On a disconnected node, call
+and system requests preserve the host in their exit reason. Erlang stop
+exits with that reason directly. Elixir stop raises badarg. A stop
+directed at the calling process records its PID in the sys frame.
+
+On an invalid node argument the Erlang call wrapper exits with a
+function_clause reason. The invalid-address program compares the first
+frame's module, function and location against OTP 28.5.0.8. The native
+frame carries arity 2 in place of the arguments including OTP's internal
+function. Complete argument and caller frames remain open.
+
+The earlier compiler rejected a forwarded pair in GenServer.cast/2.
+An early implementation also emitted an invalid Rust type for the
+self-stop frame when the possible reasons included a tuple. All four
+address programs now match the pinned run with one, two and four
+workers, as do the self-monitor and wide supervisor timeout controls.

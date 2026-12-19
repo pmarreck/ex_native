@@ -28,6 +28,7 @@ pub use ets::{EtsCall, EtsOperation};
 pub use tuple_set::DynamicTupleSet;
 mod ets;
 mod global_names;
+pub(crate) const LOCAL_NODE: &str = "nonode@nohost";
 pub use global_names::GlobalName;
 mod ets_projection;
 mod process_info;
@@ -11717,8 +11718,8 @@ impl Analyzer<'_> {
             // Every process and reference belongs to the one local node,
             // named as a BEAM node that is not distributed names itself.
             Adapter::Node { argument } => {
-                let local = ExprKind::Atom("nonode@nohost".into());
-                let node_type = self.shapes.atom("nonode@nohost");
+                let local = ExprKind::Atom(LOCAL_NODE.into());
+                let node_type = self.shapes.atom(LOCAL_NODE);
                 if !argument {
                     return Ok((node_type, local));
                 }

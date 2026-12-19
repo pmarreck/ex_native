@@ -97,6 +97,7 @@ pub struct ServerCallback {
 }
 
 pub struct ServerRequest {
+    pub qualified: Option<super::address::QualifiedAddress>,
     pub multi: Option<super::multi::MultiCall>,
     pub kind: RequestKind,
     pub destination: TypedExpr,
@@ -287,18 +288,7 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.record_capability("gen-server", kind.tag());
         let pid = self.shapes.actor_pid();
-        if self
-            .shapes
-            .alternatives(&destination.ty)
-            .iter()
-            .any(|candidate| !candidate.is_atom() && !self.shapes.same_repr(*candidate, pid))
-        {
-            return Err(self.reject(
-                "EXN-GENSERVER",
-                "expected a local PID or registered name",
-                &destination.span,
-            ));
-        }
+        let qualified = self.qualified_address(&destination, api, kind, pid)?;
         self.require_sendable(&payload)?;
         payload.ty = self.server_payload_type(&payload);
         let request = Request {
@@ -313,6 +303,7 @@ impl Analyzer<'_> {
             return Ok((
                 Type::ATOM,
                 ExprKind::GenServerRequest(Box::new(ServerRequest {
+                    qualified,
                     multi: None,
                     kind,
                     destination,
@@ -324,6 +315,10 @@ impl Analyzer<'_> {
         }
 
         let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
+        if let Some(address) = &qualified {
+            reasons.extend(address.disconnected);
+            reasons.extend(address.malformed.as_ref().map(|frame| frame.failure));
+        }
         let mut replies = Vec::new();
         if kind == RequestKind::GetState {
             // Queries can appear before a start in traversal order. The next
@@ -498,6 +493,7 @@ impl Analyzer<'_> {
         Ok((
             result,
             ExprKind::GenServerRequest(Box::new(ServerRequest {
+                qualified,
                 multi: None,
                 kind,
                 destination,

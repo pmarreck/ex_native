@@ -99,7 +99,20 @@ pub(in crate::emit) fn request<'a>(
         rust.push_str("; let _timeout = ");
         expression(&call.timeout, indices, rust, line, mappings, representation);
     }
+    if request.qualified.is_some() {
+        rust.push_str(
+            "; let mut _disconnected: Option<&'static str> = None; let mut _malformed = false",
+        );
+    }
     write!(rust, "; let _server = {recipient}; ").unwrap();
+    if request
+        .qualified
+        .as_ref()
+        .is_some_and(|pair| pair.malformed.is_none())
+    {
+        let failure = crate::emit::builtin_function_clause(":gen.do_for_proc/2");
+        write!(rust, "if _malformed {{ return Err({failure}); }} ").unwrap();
+    }
     let packet = match request.kind {
         RequestKind::AliasCall => unreachable!("alias calls use explicit packets"),
         RequestKind::Call => {
@@ -231,6 +244,23 @@ fn find_recipient(value: &str, ty: Type, representation: Representation<'_>) -> 
         }
         branches.push('}');
         return branches;
+    }
+    // Both namespaces can share a tuple layout. Inspect the tag at runtime,
+    // after evaluating the caller's arguments and before publishing a monitor.
+    if let Some(Shape::Tuple(fields)) = representation.shapes.get(ty) {
+        let key = crate::emit::map_keys::identity("&address.1", fields[1], representation);
+        let host = representation.project_operand("address.1.clone()", fields[1], Type::ATOM);
+        let local = crate::analysis::LOCAL_NODE;
+        return format!(
+            r#"{{ let address = {value};
+                if address.0 == "global" {{
+                    _actor.global_whereis(&({key}).0)
+                }} else if let Some(host) = {host} {{
+                    if host == {local:?} {{ _actor.whereis(address.0) }}
+                    else {{ _disconnected = Some(host); None }}
+                }} else {{ _malformed = true; None }}
+            }}"#
+        );
     }
     format!("Some({value})")
 }

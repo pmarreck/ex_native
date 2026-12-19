@@ -35,14 +35,18 @@ pub(super) fn configured(
         let (target, object) = if ty.is_atom() {
             let target = format!("actor_runtime::MonitorDestination::Registered({value})");
             let object = rep.shapes.convert(
-                &format!("crate::ExnShared::new(({value}, \"nonode@nohost\"))"),
+                &format!(
+                    "crate::ExnShared::new(({value}, {:?}))",
+                    crate::analysis::LOCAL_NODE
+                ),
                 named_subject.expect("registered name layout"),
                 fields[3],
             );
             (target, object)
         } else if matches!(rep.shapes.get(ty), Some(Shape::Tuple(_))) {
+            let local = crate::analysis::LOCAL_NODE;
             let target = format!(
-                r#"{{ if {value}.1 != "nonode@nohost" {{ return Err(RuntimeError::BifArgument("  * 2nd argument: not a pid\n")); }} actor_runtime::MonitorDestination::Registered({value}.0) }}"#
+                r#"{{ if {value}.1 != {local:?} {{ return Err(RuntimeError::BifArgument("  * 2nd argument: not a pid\n")); }} actor_runtime::MonitorDestination::Registered({value}.0) }}"#
             );
             let object = rep
                 .shapes
