@@ -70,6 +70,8 @@ fn tail_position(expr: &mut Expr) {
     }
 }
 
+mod children;
+
 struct Pass(u32);
 
 fn derived(origin: &Expr, suffix: &str, node: Node) -> Expr {
@@ -113,6 +115,7 @@ impl Pass {
         if !items.is_empty() {
             let value = replace(expr, "ordered", Node::Block { items: vec![] });
             items.push(value);
+            children::expose(self, &mut items);
             expr.node = Node::Block { items };
         }
     }

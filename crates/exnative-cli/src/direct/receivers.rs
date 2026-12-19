@@ -32,7 +32,7 @@ pub(super) fn position(meta: &Term) -> Option<Position> {
     ))
 }
 
-fn walk(term: &Term, visit: &mut impl FnMut(&Term, &Term, &[Term])) {
+fn walk<'a>(term: &'a Term, visit: &mut impl FnMut(&'a Term, &'a Term, &'a [Term])) {
     if let Some((head, meta, args)) = triple(term)
         && list(meta).is_some()
     {
@@ -102,19 +102,37 @@ fn callback_tuple<'a>(
 
 // The two-element tuple in a child list carries no source metadata of
 // its own. Join it to the original alias by call site and list position.
-// Explicit maps and the input of a pair are not child_spec receivers.
-fn child_modules(args: &[Term]) -> impl Iterator<Item = (usize, &Term)> {
-    let children = match args {
-        [children, _] => list(children).unwrap_or_default(),
-        _ => &[],
-    };
+// In maps only start selects a module. The ID and arguments are data.
+fn child_modules(children: &Term) -> impl Iterator<Item = (usize, &Term, Option<&Term>)> {
+    let children = list(children).unwrap_or_default();
     children.iter().enumerate().map(|(index, child)| {
+        if let Some((op, _, entries)) = triple(child)
+            && atom(op) == Some("%{}")
+            && let Some((module, function)) =
+                list(entries).and_then(|entries| entries.iter().find_map(start_target))
+        {
+            return (index, module, Some(function));
+        }
         let module = match tuple(child) {
             [module, _] => module,
             _ => child,
         };
-        (index, module)
+        (index, module, None)
     })
+}
+
+fn start_target(entry: &Term) -> Option<(&Term, &Term)> {
+    let [key, start] = tuple(entry) else {
+        return None;
+    };
+    if atom(key) != Some("start") {
+        return None;
+    }
+    let (op, _, args) = triple(start)?;
+    let [module, fun, _] = list(args)? else {
+        return None;
+    };
+    (atom(op) == Some("{}")).then_some((module, fun))
 }
 
 fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
@@ -157,8 +175,11 @@ impl Flow {
                 return;
             };
             let Some(site) = position(meta) else { return };
-            if name == "start_link" {
-                for (index, module) in child_modules(args) {
+            if let [left, right] = args
+                && matches!(name, "start_link" | "=")
+            {
+                let children = if name == "=" { right } else { left };
+                for (index, module, _) in child_modules(children) {
                     if let Some((op, meta, _)) = triple(module)
                         && atom(op) == Some("__aliases__")
                         && let Some(alias) = position(meta)
@@ -212,7 +233,15 @@ impl Flow {
                 });
             }
             let param = |term: &Term| variable(term).and_then(|v| params.get(&v)).cloned();
+            let mut child_lists = BTreeMap::new();
             walk(body, &mut |head, meta, args| {
+                if atom(head) == Some("=")
+                    && let [left, right] = args
+                    && let Some(version) = variable(left)
+                    && list(right).is_some()
+                {
+                    child_lists.insert(version, (meta, right));
+                }
                 let (target, function) = if let Some((receiver, function)) = remote(head) {
                     if let Some(owner) = atom(receiver) {
                         (owner, function)
@@ -250,13 +279,22 @@ impl Flow {
                         self.specialized.insert(selector);
                     }
                 }
-                if target == "Elixir.Supervisor" && function == "start_link" {
-                    for (index, module) in child_modules(args) {
+                if target == "Elixir.Supervisor"
+                    && function == "start_link"
+                    && let [input, _] = args
+                {
+                    let (site_meta, children) = variable(input)
+                        .and_then(|v| child_lists.get(&v).copied())
+                        .unwrap_or((meta, input));
+                    for (index, module, selector) in child_modules(children) {
+                        if let Some(selector) = selector.and_then(param) {
+                            self.specialized.insert(selector);
+                        }
                         if let Some(receiver) = param(module) {
                             self.receivers.insert(receiver);
                         } else if let Some(value) = atom(module)
                             && !is_true(meta, "generated")
-                            && let Some(site) = position(meta)
+                            && let Some(site) = position(site_meta)
                             && let Some(&alias) = self.children.get(&(site, index))
                         {
                             self.dispatch_sites.push((self.file, alias, value.into()));

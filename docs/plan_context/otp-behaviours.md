@@ -427,3 +427,13 @@ A monitor installed before the supervisor receives its parent exit
 distinguishes an immediate kill from a shutdown signal. The two graceful
 cases use a finite delay and infinity. A branch outside the supported
 domain still prevents compilation.
+
+### Bound supervisor children
+
+A local binding can supply a literal list to a direct supervisor call
+or its assignment. The frontend saves effects at the binding and retains
+the list for ordinary reads. A comparison uses the same list twice.
+It observes each input once and each child_spec/1 invocation twice.
+The source report distinguishes a module in a pair or a start tuple
+from an equal atom used as input. The explicit tuple comparison also
+passes the function name through a separate parameter.

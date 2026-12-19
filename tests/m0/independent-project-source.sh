@@ -20,6 +20,20 @@ while (( $# )); do
       elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-supervised-bound || $name == server-supervised-forward ]]; then
+        # Check both uses of the same source atom, including the explicit
+        # startup tuple and a helper that reorders receiver and data.
+        roles="[false, true, false, true]"
+        atom=Elixir.BoundChild
+        if [[ $name == server-supervised-forward ]]; then
+          roles="[false, false, true]"
+          atom=Elixir.ExplicitChild
+        fi
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e --arg atom "$atom" --argjson roles "$roles" '[.source_aliases[] |
+            select(.atom == $atom and .role == "value")] | sort_by(.line, .column) |
+            map(.receiver_argument) == $roles' >/dev/null
+      fi
       if [[ $name == server-forwarded-children ]]; then
         exn explain-reachability "$file" --actor --entry "$entry/0" |
           jq -e '[.source_aliases[] | select(.role == "value" and

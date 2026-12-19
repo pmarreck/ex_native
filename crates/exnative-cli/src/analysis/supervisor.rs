@@ -308,13 +308,17 @@ impl Analyzer<'_> {
             return Err(self.with_path(invalid("invalid child startup tuple arity")));
         };
         let (
-            ExprKind::Atom(module),
-            ExprKind::Atom(function),
+            Some(module),
+            Some(function),
             ExprKind::List {
                 items: arguments,
                 tail: None,
             },
-        ) = (module.kind, function.kind, arguments.kind)
+        ) = (
+            self.literal_module(&module),
+            self.literal_module(&function),
+            arguments.kind,
+        )
         else {
             return Err(self.with_path(invalid(
                 "child startup requires a literal module, function, and argument list",
