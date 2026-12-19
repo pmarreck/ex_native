@@ -87,11 +87,27 @@ pub(super) fn start<'a>(
             )
         },
     );
-    let linked = plan.exit_message.map_or_else(
-        || "None".to_owned(),
-        |message| format!("Some({})", exit_message(message, representation)),
-    );
-    write!(rust, "let _server_parent = _actor.pid(); match if let Some(start) = gen_server::registered(_actor, _server_name) {{ start }} else {{ gen_server::start(_actor, _server_name, {linked}, {timeout}, move |_actor| Box::pin(async move {{ match ").unwrap();
+    let relation = if let Some(message) = plan.down_message {
+        let Some(Shape::Tuple(fields)) = shapes.get(message) else {
+            unreachable!("a monitored start contributes a DOWN tuple")
+        };
+        let down = super::down_message(message, representation);
+        let matches = super::monitor_message_matches(
+            "&message.0",
+            representation.actor_message.expect("DOWN message"),
+            fields[1],
+            shapes,
+        );
+        format!("gen_server::Relation::Monitored({down}, |message, _reference| {matches})")
+    } else if let Some(message) = plan.exit_message {
+        format!(
+            "gen_server::Relation::Linked({})",
+            exit_message(message, representation)
+        )
+    } else {
+        "gen_server::Relation::Unlinked".to_owned()
+    };
+    write!(rust, "let _server_parent = _actor.pid(); match if let Some(start) = gen_server::registered(_actor, _server_name) {{ start }} else {{ gen_server::start(_actor, _server_name, {relation}, {timeout}, move |_actor| Box::pin(async move {{ match ").unwrap();
     emit_protected(&plan.init, indices, rust, line, mappings, representation);
     catch_return(plan.init.ty, &plan.initialization, rust, representation);
     let initialized = init_result(plan, representation);
@@ -100,7 +116,12 @@ pub(super) fn start<'a>(
     service::run(plan, indices, rust, line, mappings, representation);
     rust.push_str(").await? } { ");
 
-    let started = shapes.convert("crate::ExnShared::new((\"ok\", pid))", plan.success, result);
+    let success = if plan.down_message.is_some() {
+        r#"crate::ExnShared::new(("ok", crate::ExnShared::new((pid, _monitor.expect("start monitor")))))"#
+    } else {
+        r#"crate::ExnShared::new(("ok", pid))"#
+    };
+    let started = shapes.convert(success, plan.success, result);
     let ignored = shapes.convert("\"ignore\"", Type::ATOM, result);
     let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
         unreachable!()
@@ -119,9 +140,17 @@ pub(super) fn start<'a>(
         let reason = format!("crate::ExnShared::new((\"already_started\", {owner}))");
         start_failure(&reason, plan.already_started, plan, result, representation)
     };
-    let taken = owner("pid", success_fields[1]);
+    let pid = if plan.down_message.is_some() {
+        let Some(Shape::Tuple(pair)) = shapes.get(success_fields[1]) else {
+            unreachable!("monitored start returns a pair")
+        };
+        pair[0]
+    } else {
+        success_fields[1]
+    };
+    let taken = owner("pid", pid);
     let undefined = owner("\"undefined\"", Type::ATOM);
-    write!(rust, "gen_server::Start::Ready(pid) => {started}, gen_server::Start::Ignore => {ignored}, gen_server::Start::Reject(reason) => {rejected}, gen_server::Start::Taken(pid) => {taken}, gen_server::Start::UndefinedName => {undefined} }} }}").unwrap();
+    write!(rust, "gen_server::Start::Ready(pid, _monitor) => {started}, gen_server::Start::Ignore => {ignored}, gen_server::Start::Reject(reason) => {rejected}, gen_server::Start::Taken(pid) => {taken}, gen_server::Start::UndefinedName => {undefined} }} }}").unwrap();
 }
 
 fn start_failure(

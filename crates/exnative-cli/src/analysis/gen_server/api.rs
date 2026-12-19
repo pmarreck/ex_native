@@ -9,8 +9,15 @@ pub enum Api {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::analysis) enum Relation {
+    Unlinked,
+    Linked,
+    Monitored,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Action {
-    Start { linked: bool },
+    Start(Relation),
     Call,
     Cast,
     Reply,
@@ -31,7 +38,7 @@ impl Operation {
     /// and lowering must agree on the position.
     pub(crate) fn callback_index(self, arity: usize) -> Option<usize> {
         match self.action {
-            Action::Start { .. } => Some(usize::from(self.api == Api::Erlang && arity == 4)),
+            Action::Start(_) => Some(usize::from(self.api == Api::Erlang && arity == 4)),
             Action::Call | Action::Cast | Action::Reply | Action::Stop | Action::System(_) => None,
         }
     }
@@ -63,10 +70,10 @@ impl Operation {
             Erlang "sys" "get_state" 2 => System(RequestKind::GetState),
             Erlang "sys" "suspend" 2 => System(RequestKind::Suspend),
             Erlang "sys" "resume" 2 => System(RequestKind::Resume),
-            Elixir "GenServer" "start" 2 => Start { linked: false },
-            Elixir "GenServer" "start" 3 => Start { linked: false },
-            Elixir "GenServer" "start_link" 2 => Start { linked: true },
-            Elixir "GenServer" "start_link" 3 => Start { linked: true },
+            Elixir "GenServer" "start" 2 => Start(Relation::Unlinked),
+            Elixir "GenServer" "start" 3 => Start(Relation::Unlinked),
+            Elixir "GenServer" "start_link" 2 => Start(Relation::Linked),
+            Elixir "GenServer" "start_link" 3 => Start(Relation::Linked),
             Elixir "GenServer" "call" 2 => Call,
             Elixir "GenServer" "call" 3 => Call,
             Elixir "GenServer" "cast" 2 => Cast,
@@ -74,10 +81,12 @@ impl Operation {
             Elixir "GenServer" "stop" 1 => Stop,
             Elixir "GenServer" "stop" 2 => Stop,
             Elixir "GenServer" "stop" 3 => Stop,
-            Erlang "gen_server" "start" 3 => Start { linked: false },
-            Erlang "gen_server" "start" 4 => Start { linked: false },
-            Erlang "gen_server" "start_link" 3 => Start { linked: true },
-            Erlang "gen_server" "start_link" 4 => Start { linked: true },
+            Erlang "gen_server" "start" 3 => Start(Relation::Unlinked),
+            Erlang "gen_server" "start" 4 => Start(Relation::Unlinked),
+            Erlang "gen_server" "start_link" 3 => Start(Relation::Linked),
+            Erlang "gen_server" "start_link" 4 => Start(Relation::Linked),
+            Erlang "gen_server" "start_monitor" 3 => Start(Relation::Monitored),
+            Erlang "gen_server" "start_monitor" 4 => Start(Relation::Monitored),
             Erlang "gen_server" "call" 2 => Call,
             Erlang "gen_server" "call" 3 => Call,
             Erlang "gen_server" "cast" 2 => Cast,
@@ -95,7 +104,7 @@ impl Operation {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let first = args.next().expect("resolved server operation");
         match self.action {
-            Action::Start { linked } => {
+            Action::Start(relation) => {
                 let (registration, module) = if self.callback_index(args.len() + 1) == Some(1) {
                     (Some(first), args.next().expect("callback module"))
                 } else {
@@ -103,7 +112,7 @@ impl Operation {
                 };
                 let argument = args.next().expect("initializer argument");
                 let options = analyzer.start_options(self.api, registration, args.next())?;
-                analyzer.gen_server_start(module, argument, options, self.api, linked, span)
+                analyzer.gen_server_start(module, argument, options, self.api, relation, span)
             }
             Action::System(RequestKind::Terminate) => analyzer.server_request(
                 self.api,

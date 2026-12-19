@@ -125,9 +125,8 @@ when OTP changes. In order:
    the failure result. The `:permanent` and `:transient` modes remain in
    PLAN.
 
-Known gaps to record as they are reached rather than discover later:
-`:sys` messages and `:sys.get_state/1`, `format_status/1`, `$ancestors`
-and `$callers`, `multi_call`, and `abcast`.
+Remaining gaps include additional system requests, format_status/1,
+$ancestors and $callers, multi_call and abcast.
 
 The supervised application fixture starts a dependency and two GenServers.
 It parks the replacement in `init/1` until the unaffected sibling answers
@@ -487,3 +486,13 @@ A remote name and node remain a pair. The lookup comparison starts a
 named Erlang server, calls the resolved PID through GenServer and checks
 the difference between nil and Erlang's undefined after the stop.
 This preserves a remote tuple without providing distributed transport.
+
+### Starting a monitored server
+
+The Erlang start_monitor/3 and /4 calls install a monitor before the
+child can run. The caller gets the PID and reference together. A server
+that stops in handle_continue/2 immediately after initialization still
+delivers its actual exit reason. A failed start waits for process cleanup
+and consumes only the DOWN for that start. The start-monitor comparison
+keeps an earlier server's DOWN in the mailbox across a rejected start
+and a timed out start, checks name release, and checks for stray messages.

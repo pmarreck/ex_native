@@ -1261,6 +1261,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-start-monitor ${./tests/project/gen-server/start-monitor.ex} actor WatchClient.run"
         "server-whereis ${./tests/project/gen-server/whereis.ex} actor LookupServer.run"
         "server-init-timeout ${./tests/project/gen-server/init-timeout.ex} actor BlockedInit.run"
         "server-children ${./tests/project/gen-server/children.ex} actor Children.run"

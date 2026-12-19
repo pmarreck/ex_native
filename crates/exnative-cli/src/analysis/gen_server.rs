@@ -34,6 +34,7 @@ pub struct GenServerStartPlan {
     pub terminate: Option<TypedExpr>,
     pub actions: Option<ServerActions>,
     pub exit_message: Option<Type>,
+    pub down_message: Option<Type>,
     pub exits: CanonicalTypes,
     pub initialization: ServerOutcome,
     pub already_started: Type,
@@ -48,7 +49,7 @@ impl Analyzer<'_> {
         argument: TypedExpr,
         options: api::StartOptions,
         api: Api,
-        linked: bool,
+        relation: api::Relation,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let Some(module_name) = self.literal_module(&module) else {
@@ -181,9 +182,18 @@ impl Analyzer<'_> {
         let reason = self
             .shapes
             .union([Type::ATOM, already_started].into_iter().chain(init_exits));
-        let success = self.shapes.tuple(vec![Type::ATOM, pid]);
+        let mut down_message = None;
+        let result_pid = if relation == api::Relation::Monitored {
+            let reference = self.shapes.actor_reference();
+            down_message = Some(self.observe_monitor_message(pid, reference));
+            self.shapes.tuple(vec![pid, reference])
+        } else {
+            pid
+        };
+        let success = self.shapes.tuple(vec![Type::ATOM, result_pid]);
         let failure = self.shapes.tuple(vec![Type::ATOM, reason]);
-        let exit_message = linked.then(|| self.observe_exit_message(pid));
+        let exit_message =
+            (relation == api::Relation::Linked).then(|| self.observe_exit_message(pid));
         let result = self.shapes.union_with_tags(vec![
             (Type::ATOM, None),
             (success, Some("ok")),
@@ -205,6 +215,7 @@ impl Analyzer<'_> {
                 terminate,
                 actions,
                 exit_message,
+                down_message,
                 exits,
                 initialization,
                 already_started,

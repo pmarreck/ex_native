@@ -14,11 +14,17 @@ pub enum Init<S, R> {
 }
 
 pub enum Start<R> {
-    Ready(ActorId),
+    Ready(ActorId, Option<ActorReference>),
     Ignore,
     Reject(R),
     Taken(ActorId),
     UndefinedName,
+}
+
+pub enum Relation<M, R> {
+    Unlinked,
+    Linked(ExitMessage<M, R>),
+    Monitored(DownMessage<M, R>, fn(&M, ActorReference) -> bool),
 }
 
 enum Acknowledgment {
@@ -58,7 +64,7 @@ pub fn registered<M, R: ExitReason, D: Default>(
 pub async fn start<M, R, D, S>(
     parent: &Actor<M, R, D>,
     name: Option<&'static str>,
-    link: Option<ExitMessage<M, R>>,
+    relation: Relation<M, R>,
     timeout: Option<u64>,
     init: impl for<'a> FnOnce(&'a Actor<M, R, D>) -> Callback<'a, Init<S, R>> + Send + 'static,
     run: impl for<'a> FnOnce(&'a Actor<M, R, D>, S) -> Callback<'a, ()> + Send + 'static,
@@ -71,7 +77,19 @@ where
 {
     let parent_id = parent.pid();
     let (ready, acknowledged) = oneshot::channel();
-    let (pid, completed) = parent.spawn_confirmed(
+    // Install the monitor as part of spawning. An initializer can send
+    // its acknowledgment and exit before the parent gets scheduled.
+    let (mode, monitor) = match relation {
+        Relation::Unlinked => (super::SpawnMode::Unlinked, None),
+        Relation::Linked(link) => (super::SpawnMode::Linked(link), None),
+        Relation::Monitored(down, matches) => {
+            let reference = parent.make_ref()?;
+            (super::SpawnMode::Monitored(reference, down), Some((reference, matches)))
+        }
+    };
+    let (confirm_exit, completed) = oneshot::channel();
+    let pid = parent.spawn_task(
+        #[cfg(feature = "actor-location")] None,
         move |child| async move {
             if let Some(name) = name
                 && let Err(error) = child.register_server(name)
@@ -101,25 +119,34 @@ where
             child.unlink(parent_id);
             let _ = ready.send(result);
         },
-        link,
+        mode, Some(confirm_exit),
     )?;
+    // Confirmation follows monitor delivery. Only consume this failed
+    // startup’s notification, leaving unrelated monitors undisturbed.
+    let flush = || {
+        if let Some((reference, matches)) = monitor {
+            parent.flush_monitor(|message| matches(message, reference));
+        }
+    };
     let startup = match timeout {
         None => acknowledged.await,
         Some(ms) => match tokio::time::timeout(std::time::Duration::from_millis(ms), acknowledged).await {
             Ok(result) => result,
             Err(_) => {
                 cancel_start(parent, pid, completed).await?;
+                flush();
                 return Ok(Start::Reject(R::atom("timeout")));
             }
         },
     };
     if matches!(startup, Ok(Acknowledgment::Ready)) {
-        return Ok(Start::Ready(pid));
+        return Ok(Start::Ready(pid, monitor.map(|(reference, _)| reference)));
     }
 
     // A failed start returns only after the child releases its name and
     // delivers all terminal notifications. The next start may reuse it.
     let reason = completed.await.map_err(io::Error::other)?;
+    flush();
     Ok(match startup {
         Ok(Acknowledgment::Ignore) => Start::Ignore,
         Ok(Acknowledgment::Taken(owner)) => Start::Taken(owner),
