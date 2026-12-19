@@ -5,6 +5,7 @@ use super::{Lowering, Term, atom, list, module_name, triple};
 use crate::diagnostic::Span;
 use crate::wire::Node;
 use std::collections::BTreeMap;
+mod child_spec;
 
 #[derive(Clone)]
 pub(super) enum Directory {
@@ -90,9 +91,25 @@ pub(super) fn call(
         module == "Elixir.Exception" && name == "message" && args.len() == 1;
     refs.report.unicode_conversion |= super::helpers::unicode(module, name, args.len());
     super::helpers::request(&mut refs.report, module, name, args.len());
+    // Both startup arities lower to the actor runtime. The ordinary
+    // Supervisor source supplies init, child_spec and stop. Only link it
+    // when one of those operations or a separate dependency needs it.
+    if !matches!(
+        (module, name, args.len()),
+        ("Elixir.Supervisor", "start_link", 2 | 3)
+    ) {
+        refs.report.linked_modules.insert(module.to_owned());
+    }
     refs.report
         .calls
         .insert((span.line as usize, span.column as usize, module.to_owned()));
+    if module == "Elixir.Supervisor"
+        && name == "child_spec"
+        && !refs.exports.defines_module(module)
+        && let Some(spec) = child_spec::specialize(args, refs)
+    {
+        return Ok(super::expressions::expression(&spec, id.to_owned(), span, refs)?.node);
+    }
     if !refs.exports.defines_module(module)
         && let Some(input) = registration(module, name, args)
         && let Some((_, fields)) = via_fields(std::slice::from_ref(input))

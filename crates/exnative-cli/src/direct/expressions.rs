@@ -265,6 +265,7 @@ pub(super) fn expression(
                             if name == "__info__"
                                 && let Some(value) = refs.exports.info(module, args)
                             {
+                                refs.report.linked_modules.insert(module.clone());
                                 refs.report.calls.insert((
                                     span.line as usize,
                                     span.column as usize,

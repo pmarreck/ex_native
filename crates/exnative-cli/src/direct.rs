@@ -65,7 +65,8 @@ pub(crate) struct References {
     // provided them separately from possible startup replacements.
     // Sequence numbers interleave writes from nested imports.
     settings: Vec<(usize, BootWrite)>,
-    // Captured functions and adapter dependencies have no remote call site.
+    // Runtime dependencies are separate from source calls. Some calls
+    // lower directly to primitives. Captures can link without a call site.
     linked_modules: BTreeSet<String>,
     behaviour_queries: BTreeSet<String>,
     helpers: BTreeSet<helpers::Helper>,

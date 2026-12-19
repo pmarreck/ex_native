@@ -71,8 +71,6 @@ impl Pending {
     fn request(&mut self, files: &[References]) {
         for file in files {
             self.application_metadata |= file.application_metadata;
-            self.modules
-                .extend(file.calls.iter().map(|(_, _, name)| name.clone()));
             self.modules.extend(file.linked_modules.iter().cloned());
             self.behaviour_queries
                 .extend(file.behaviour_queries.iter().cloned());
@@ -240,6 +238,45 @@ pub(super) fn available(modules: &Modules, files: &[References]) -> Vec<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn supervisor_start_keeps_the_call_site_without_linking_unused_helpers() {
+        let plan = |body: &str| {
+            let source = format!("defmodule Example do\n def run, do: {body}\nend");
+            let compiled = super::super::lower(
+                "example.ex",
+                &source,
+                Some((Library::default(), Default::default())),
+            )
+            .unwrap();
+            assert!(compiled.references.iter().any(|file| {
+                file.calls
+                    .iter()
+                    .any(|(_, _, module)| module == "Elixir.Supervisor")
+            }));
+            let mut pending = Pending::default();
+            pending.request(&compiled.references);
+            pending
+        };
+        for body in [
+            "Supervisor.start_link([], strategy: :one_for_one)",
+            "Supervisor.start_link(Tree, :arg, [])",
+        ] {
+            let pending = plan(body);
+            assert!(!pending.modules.contains("Elixir.Supervisor"));
+            assert!(!pending.helpers.contains(&Helper::Supervisor));
+        }
+        for body in [
+            "Supervisor.stop(self())",
+            "{Supervisor.start_link(Tree, :arg, []), &Supervisor.stop/1}",
+            "Supervisor.init([], strategy: :one_for_one)",
+        ] {
+            let pending = plan(body);
+            assert!(
+                pending.helpers.contains(&Helper::Supervisor)
+                    || pending.modules.contains("Elixir.Supervisor")
+            );
+        }
+    }
 
     #[test]
     fn module_availability_requires_a_definition() {

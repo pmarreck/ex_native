@@ -292,3 +292,10 @@ The GenServer macro evaluates option expressions when the definition is
 stored. `Macro.escape/1` preserves the resulting data in the generated
 function. A CLI check observes the option's output once during expansion.
 Both execution targets call child_spec/1 twice without repeating it.
+
+Keyword.put/3 during bootstrap removes every old pair with the requested
+key, then puts the new pair first. Without it the alias comparison could
+only assume three aliases after use Agent in child-specifications.ex.
+The normal compiler already used the source Keyword module. Keep the
+bootstrap path for the environment before library loading and preserve
+the source module's precedence once loaded.

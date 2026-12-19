@@ -11,6 +11,7 @@
 //! - `fetch/2`: `{:ok, value}` of the first pair of the key, else `:error`.
 //! - `get/2,3`: the value of the first pair of the key, else the default,
 //!   `nil` when not given.
+//! - `put/3`: prepend the new pair after deleting all earlier pairs of the key.
 //! - `delete/2`: the list without any pair of the key.
 //! - `pop/2,3`: the value `get` gives, and the list `delete` gives.
 
@@ -65,6 +66,19 @@ fn without(pairs: &[(&str, &Value)], wanted: &str) -> Value {
 
 /// `Keyword.function(args)`.
 pub(crate) fn call(function: &str, args: &[Value]) -> Evaluated<Value> {
+    if let ("put", [keywords, name, value]) = (function, args) {
+        let entries = pairs(keywords)?;
+        let wanted = key(name)?;
+        let mut updated = Vec::with_capacity(entries.len() + 1);
+        updated.push(Value::tuple(vec![name.clone(), value.clone()]));
+        updated.extend(
+            entries
+                .into_iter()
+                .filter(|(k, _)| *k != wanted)
+                .map(|(k, v)| Value::tuple(vec![Value::atom(k), v.clone()])),
+        );
+        return Ok(Value::list(updated));
+    }
     let (keywords, wanted, default) = match args {
         [keywords, wanted] => (keywords, wanted, Value::nil()),
         [keywords, wanted, default] if matches!(function, "get" | "pop") => {
@@ -139,6 +153,18 @@ mod tests {
         );
         let got = call("get", &[list, Value::atom("b")]).unwrap();
         assert_eq!(text(&got), text(&Value::Int(2)));
+    }
+
+    #[test]
+    fn put_preserves_other_keys_in_order_and_replaces_all_occurrences() {
+        let list = kw(&[("b", 2), ("a", 1), ("c", 4), ("a", 3)]);
+        let updated = call("put", &[list, Value::atom("a"), Value::Int(7)]).unwrap();
+        assert_eq!(text(&updated), text(&kw(&[("a", 7), ("b", 2), ("c", 4)])));
+        assert!(call("put", &[kw(&[]), Value::atom("a")]).is_err());
+        assert!(matches!(
+            call("put", &[kw(&[]), Value::Int(1), Value::nil()]),
+            Err(crate::Stop::Raised { .. })
+        ));
     }
 
     #[test]

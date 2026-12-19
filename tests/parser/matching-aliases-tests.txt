@@ -452,7 +452,9 @@ tests/project/gen-server/monitored.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/application-defaults.ex
 tests/project/child-defaults.ex
+tests/project/child-specifications.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/computed-options.ex
 tests/project/gen-server/address-union.ex
 tests/project/gen-server/invalid-address.ex
 tests/project/gen-server/stop-owner.ex

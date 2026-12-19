@@ -1689,3 +1689,16 @@ first implementation. Only the bundled providers receive the private
 helper in their evaluator. A lowering test gives the namesake a raising
 body and checks the option's single compile-time output across two calls.
 Full supervisor initialization and computed option lists need further work.
+
+### Supervisor child specification overrides
+
+Supervisor.child_spec/2 accepts a map, a literal module or a pair with
+the callback module and its input. Literal overrides on a map keep its
+known fields, so the startup planner can see the start tuple and policy.
+The full program evaluates child inputs and override expressions in order.
+Computed lists use a source helper. The child-specifications fixture checks
+whole maps, duplicate keys, argument effects before the callback and an
+invalid key with a later effect. All five constituent programs matched
+pinned Elixir natively and with one, two and four actor workers. The
+computed-options startup case also matched across all three worker counts.
+Bound module pairs and errors for missing callbacks still need coverage.
