@@ -6,6 +6,7 @@ use crate::diagnostic::Span;
 use crate::wire::Node;
 use std::collections::BTreeMap;
 mod child_spec;
+pub(super) use child_spec::bind_child;
 
 #[derive(Clone)]
 pub(super) enum Directory {

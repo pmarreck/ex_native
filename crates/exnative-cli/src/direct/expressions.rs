@@ -167,6 +167,7 @@ pub(super) fn expression(
                         return Err("invalid assignment".into());
                     };
                     super::updates::bind(left, right, refs);
+                    super::remote::bind_child(left, right, refs);
                     super::remote::bind(&mut refs.directories, left, right, |_, module| {
                         module.map_or(super::remote::Directory::Global, |m| {
                             super::remote::Directory::Via(m.clone())

@@ -1,9 +1,11 @@
 //! Identify function parameters used as module receivers. Follow forwarded
 //! arguments back to the caller, preserving argument positions even when
 //! the same atom is passed to two parameters with different uses.
+mod children;
 use super::{References, number, tuple, variable};
 use crate::analysis::{Adapter, FunctionId};
 use crate::wire::Function;
+use children::child_modules;
 use exnative_expander::meta::{atom, get, is_true, list, triple};
 use exnative_syntax::term::Term;
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,41 +103,6 @@ fn callback_tuple<'a>(
     }
 }
 
-// The two-element tuple in a child list carries no source metadata of
-// its own. Join it to the original alias by call site and list position.
-// In maps only start selects a module. The ID and arguments are data.
-fn child_modules(children: &Term) -> impl Iterator<Item = (usize, &Term, Option<&Term>)> {
-    let children = list(children).unwrap_or_default();
-    children.iter().enumerate().map(|(index, child)| {
-        if let Some((op, _, entries)) = triple(child)
-            && atom(op) == Some("%{}")
-            && let Some((module, function)) =
-                list(entries).and_then(|entries| entries.iter().find_map(start_target))
-        {
-            return (index, module, Some(function));
-        }
-        let module = match tuple(child) {
-            [module, _] => module,
-            _ => child,
-        };
-        (index, module, None)
-    })
-}
-
-fn start_target(entry: &Term) -> Option<(&Term, &Term)> {
-    let [key, start] = tuple(entry) else {
-        return None;
-    };
-    if atom(key) != Some("start") {
-        return None;
-    }
-    let (op, _, args) = triple(start)?;
-    let [module, fun, _] = list(args)? else {
-        return None;
-    };
-    (atom(op) == Some("{}")).then_some((module, fun))
-}
-
 fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
     if let Some(version) = variable(pattern) {
         bind(version);
@@ -161,6 +128,7 @@ pub(super) struct Flow {
     dispatch_sites: Vec<(usize, Position, String)>,
     file: usize,
     source: BTreeMap<Argument, Position>,
+    spec_aliases: BTreeMap<Position, Position>,
     children: BTreeMap<(Position, usize), Position>,
     start_tuples: Vec<(usize, Position, Position)>,
 }
@@ -172,11 +140,16 @@ impl Flow {
         self.file = file;
         self.source.clear();
         self.children.clear();
+        self.spec_aliases.clear();
         walk(forms, &mut |head, meta, args| {
             let Some(name) = atom(head).or_else(|| remote(head).map(|(_, name)| name)) else {
                 return;
             };
             let Some(site) = position(meta) else { return };
+            match (name, args) {
+                ("child_spec", [child, _]) | ("=", [_, child]) => self.child_alias(meta, child),
+                _ => {}
+            }
             if let [left, right] = args
                 && matches!(name, "start_link" | "=")
             {
@@ -244,12 +217,20 @@ impl Flow {
                 });
             }
             let param = |term: &Term| variable(term).and_then(|v| params.get(&v)).cloned();
+            let mut specs = BTreeMap::new();
             let mut child_lists = BTreeMap::new();
             let mut directories = BTreeMap::new();
             walk(body, &mut |head, meta, args| {
                 if atom(head) == Some("=")
                     && let [left, right] = args
                 {
+                    if let Some(v) = variable(left) {
+                        let saved = variable(right)
+                            .and_then(|v| specs.get(&v))
+                            .copied()
+                            .unwrap_or((meta, right));
+                        specs.insert(v, saved);
+                    }
                     super::remote::bind(&mut directories, left, right, |origin, _| origin);
                 }
                 if atom(head) == Some("=")
@@ -310,6 +291,17 @@ impl Flow {
                     if !via && let Some(selector) = param(&fields[index + 1]) {
                         self.specialized.insert(selector);
                     }
+                }
+                if target == "Elixir.Supervisor"
+                    && function == "child_spec"
+                    && !exports.defines_module(target)
+                    && let [child, _] = args
+                {
+                    let (site, value) = variable(child)
+                        .and_then(|v| specs.get(&v))
+                        .copied()
+                        .unwrap_or((meta, child));
+                    self.child_receiver(site, value, &param);
                 }
                 if target == "Elixir.Supervisor"
                     && function == "start_link"

@@ -173,6 +173,7 @@ pub(super) fn implementation(
     for (index, clause) in clauses.iter().enumerate() {
         refs.literals.clear();
         refs.directories.clear();
+        refs.child_modules.clear();
         let [meta, args, guards, body] = tuple(clause) else {
             return Err("invalid clause".into());
         };

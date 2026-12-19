@@ -425,6 +425,7 @@ struct Lowering {
     next: usize,
     literals: std::collections::BTreeMap<u32, exnative_eval::value::Value>,
     directories: std::collections::BTreeMap<u32, remote::Directory>,
+    child_modules: std::collections::BTreeMap<u32, Term>,
     binding_limit: u32,
     source_reducers: bool,
     lifted: Vec<Function>,

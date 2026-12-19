@@ -1362,3 +1362,15 @@ The SDK check compares its compiler notice directory with the generated
 notice set. The independent build check covers the macOS SDK, compiler,
 development toolchain and both native SDK tests. The final comparison
 depends on the reference runtime separately.
+
+### Supervisor child callback roles
+
+The direct compiler joins the first item of a child pair to its source
+alias at the call or assignment. A forwarding parameter has the module
+role only where the callback uses it. The same atom in the argument and
+ID remains data. Reading the second element of a saved pair preserves
+effects from its original binding. Before this change the saved pair
+passed checking and raised FunctionClauseError at runtime. The bound
+child fixture matches pinned Elixir in native and actor programs,
+including a single print while constructing the pair and the original
+value after the call.

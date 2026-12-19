@@ -296,3 +296,32 @@ fn supervisor_child_modules_exclude_inputs_and_names() {
         );
     }
 }
+
+#[test]
+fn child_spec_roles_follow_only_the_callback_module() {
+    let text = r#"defmodule Roles do
+  def main do
+    pair = {Worker, Worker}
+    Supervisor.child_spec(pair, id: Worker)
+    Supervisor.child_spec(Worker, id: Worker)
+    Supervisor.child_spec({Worker, Worker}, id: Worker)
+    Other.child_spec({Worker, Worker}, id: Worker)
+  end
+  def forward(a,b), do: Supervisor.child_spec({b,a}, id: a)
+end"#;
+    let compiled = lower("roles.ex", text, Some(Default::default())).unwrap();
+    let aliases = [3, 5, 6]
+        .into_iter()
+        .map(|line| {
+            let column = text.lines().nth(line - 1).unwrap().find("Worker").unwrap() + 1;
+            (line, column, "Elixir.Worker".into())
+        })
+        .collect();
+    assert_eq!(compiled.references[0].receivers, aliases);
+    let forward = compiled
+        .functions
+        .iter()
+        .find(|f| f.name == "forward")
+        .unwrap();
+    assert_eq!(forward.module_params, vec![1]);
+}

@@ -1,6 +1,6 @@
 //! Preserve a child map's known fields across literal overrides. A
 //! computed list still runs through the source implementation.
-use super::super::tuple;
+use super::super::{tuple, variable};
 use super::{Lowering, Term, atom, list, triple};
 
 fn call(module: &str, name: &str, args: Vec<Term>) -> Term {
@@ -25,14 +25,20 @@ pub(super) fn specialize(args: &[Term], refs: &mut Lowering) -> Option<Term> {
     // Evaluate the argument and all override values before invoking
     // child_spec/1. Keep the receiver separate from the argument tuple.
     let target = match tuple(child) {
-        [module @ Term::Atom(_), arg] => Some((module, arg.clone())),
-        _ => atom(child).map(|_| (child, Term::list(vec![]))),
+        [module, arg] if atom(module).is_some() || variable(module).is_some() => {
+            Some((module.clone(), arg.clone()))
+        }
+        _ if let Some(module) = variable(child).and_then(|v| refs.child_modules.get(&v)) => Some((
+            module.clone(),
+            call("erlang", "element", vec![Term::int(2), child.clone()]),
+        )),
+        _ => atom(child).map(|_| (child.clone(), Term::list(vec![]))),
     };
     if let Some((module, arg)) = target {
         return Some(helper(
             refs,
             "from_module",
-            vec![module.clone(), arg, options.clone()],
+            vec![module, arg, options.clone()],
         ));
     }
     let (head, meta, fields) = triple(child)?;
@@ -61,4 +67,20 @@ pub(super) fn specialize(args: &[Term], refs: &mut Lowering) -> Option<Term> {
         }
     }
     Some(Term::call(head.clone(), meta.clone(), Term::list(entries)))
+}
+
+// Use the bound tuple's second element. Replaying the original argument
+// would evaluate its effects twice and in the wrong position.
+pub(in crate::direct) fn bind_child(left: &Term, right: &Term, refs: &mut Lowering) {
+    let Some(v) = variable(left) else { return };
+    if let [module, _] = tuple(right)
+        && (atom(module).is_some() || variable(module).is_some())
+    {
+        refs.child_modules.insert(v, module.clone());
+    } else if let Some(module) = variable(right)
+        .and_then(|v| refs.child_modules.get(&v))
+        .cloned()
+    {
+        refs.child_modules.insert(v, module);
+    }
 }
