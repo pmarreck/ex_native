@@ -550,3 +550,11 @@ jq -e '
   [.source_aliases[] | select(.atom == "Elixir.NativeWakeTarget" and .role == "value")] |
   sort_by(.column) | map(.receiver_argument) == [true, false]
 ' hibernate.json
+
+# IO.inspect sorts nested maps and returns the value. Ordinary Inspect
+# with an explicit sorting request supplies the same text.
+exn emit-rust "$fixtures/independent-report.ex" --native --entry ReportOrder.run/0 --out-dir report
+cargo build --manifest-path report/Cargo.toml --offline --frozen
+env -i PATH=/unavailable report/target/debug/exnative-application >actual
+report='{:report, %{level: :info, meta: %{file: "node.ex", time: 10}, msg: {:string, "ready"}}}'
+printf '%s\n' "$report" "$report" | diff -u - actual

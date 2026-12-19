@@ -129,6 +129,7 @@ tests/m0/independent-keys.ex
 tests/m0/independent-quoted-declarations.ex
 tests/m0/independent-raise.ex
 tests/m0/independent-receivers.ex
+tests/m0/independent-report.ex
 tests/m0/independent-resources.ex
 tests/m0/independent-script-entry.exs
 tests/m0/independent-script.exs

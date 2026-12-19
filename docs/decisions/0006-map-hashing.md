@@ -99,3 +99,9 @@ Consequences:
 - Replacing the keyed hash with an unkeyed or weakly keyed one is a change
   to this decision and needs the project owner's approval, whatever the
   measured speedup.
+
+The nested report test compares IO.inspect on a tuple containing a map
+to explicit sorting on the same tuple. Both levels have atom keys in
+reverse order. The result of IO.inspect also matches the original input.
+The actor comparison on 2026-12-18 checked the output against explicit
+sorting in pinned Elixir with one, two and four native workers.
