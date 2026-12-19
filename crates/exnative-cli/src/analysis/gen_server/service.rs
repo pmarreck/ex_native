@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RequestKind {
     Call,
+    AliasCall,
     Cast,
     Stop,
     GetState,
@@ -17,9 +18,12 @@ pub enum RequestKind {
 }
 
 impl RequestKind {
+    pub fn is_call(self) -> bool {
+        matches!(self, Self::Call | Self::AliasCall)
+    }
     pub fn tag(self) -> &'static str {
         match self {
-            Self::Call => "$gen_call",
+            Self::Call | Self::AliasCall => "$gen_call",
             Self::Cast => "$gen_cast",
             Self::Stop => "$gen_stop",
             Self::GetState
@@ -37,7 +41,7 @@ impl RequestKind {
             Self::Terminate => Some("terminate"),
             Self::Suspend => Some("suspend"),
             Self::Resume => Some("resume"),
-            Self::Call | Self::Cast | Self::Stop => None,
+            Self::Call | Self::AliasCall | Self::Cast | Self::Stop => None,
         }
     }
 
@@ -47,7 +51,7 @@ impl RequestKind {
 
     fn callback(self) -> (&'static str, usize) {
         match self {
-            Self::Call => ("handle_call", 3),
+            Self::Call | Self::AliasCall => ("handle_call", 3),
             Self::Cast => ("handle_cast", 2),
             Self::GetState
             | Self::Terminate
@@ -205,8 +209,8 @@ impl Analyzer<'_> {
             kind: ExprKind::GenServerInput(index),
         };
         let mut arguments = vec![input(0, request.payload.ty())];
-        if request.kind == RequestKind::Call {
-            let from = self.gen_server_from();
+        if request.kind.is_call() {
+            let from = self.gen_server_from(request.kind);
             arguments.push(input(1, from));
         }
         arguments.push(input(arity - 1, state));
@@ -243,30 +247,6 @@ impl Analyzer<'_> {
             })
             .collect();
         (!states.is_empty()).then(|| self.shapes.union(states))
-    }
-
-    pub(super) fn gen_server_from(&mut self) -> Type {
-        let pid = self.shapes.actor_pid();
-        let reference = self.shapes.actor_reference();
-        self.shapes.tuple(vec![pid, reference])
-    }
-
-    pub(super) fn gen_server_request_message(&mut self, request: Request) -> Type {
-        let mut fields = vec![Type::ATOM];
-        if request.kind != RequestKind::Cast {
-            fields.push(self.gen_server_from());
-        }
-        fields.push(
-            if matches!(
-                request.kind,
-                RequestKind::ReplaceState | RequestKind::Terminate
-            ) {
-                self.shapes.tuple(vec![Type::ATOM, request.payload.ty()])
-            } else {
-                request.payload.ty()
-            },
-        );
-        self.shapes.tuple(fields)
     }
 
     pub(super) fn server_reply_layouts(&self, callback: &ServerCallback, replies: &mut Vec<Type>) {

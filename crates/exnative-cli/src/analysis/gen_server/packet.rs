@@ -22,11 +22,10 @@ impl Analyzer<'_> {
         let (kind, payload) = match (value.first_tuple_atom(), fields.as_slice()) {
             (Some("$gen_cast"), [_, payload]) => (RequestKind::Cast, payload),
             (Some("$gen_call"), [_, from, payload]) => {
-                let expected = self.gen_server_from();
-                if !self.shapes.same_repr(from.ty, expected) {
+                let Some(kind) = self.server_call_kind(from.ty) else {
                     return;
-                }
-                (RequestKind::Call, payload)
+                };
+                (kind, payload)
             }
             _ => return,
         };
@@ -35,9 +34,22 @@ impl Analyzer<'_> {
             payload: self.server_payload_type(payload).canonical_key(),
         };
         self.servers.observed.insert(request);
-        if kind == RequestKind::Call {
+        if kind.is_call() {
             self.servers.raw_calls.insert(request);
         }
+    }
+
+    pub(super) fn server_call_kind(&mut self, from: Type) -> Option<RequestKind> {
+        for kind in [RequestKind::Call, RequestKind::AliasCall] {
+            let expected = self.gen_server_from(kind);
+            if self.shapes.same_repr(from, expected) {
+                if kind == RequestKind::AliasCall {
+                    self.record_capability("process-aliases", "gen_server reply tag");
+                }
+                return Some(kind);
+            }
+        }
+        None
     }
 
     // A raw send and a library request with the same literal payload
@@ -55,14 +67,51 @@ impl Analyzer<'_> {
     pub(in crate::analysis) fn packet_replies(
         &self,
         plan: &super::GenServerStartPlan,
-        replies: &mut Vec<Type>,
+        replies: &mut Vec<(RequestKind, Type)>,
     ) {
         if !self.servers.raw_calls.is_empty() {
             for callback in &plan.callbacks {
                 if self.servers.raw_calls.contains(&callback.request) {
-                    self.server_reply_layouts(callback, replies);
+                    let mut results = Vec::new();
+                    self.server_reply_layouts(callback, &mut results);
+                    replies.extend(results.into_iter().map(|ty| (callback.request.kind, ty)));
                 }
             }
         }
+    }
+}
+
+impl Analyzer<'_> {
+    pub(in crate::analysis) fn server_reply_tag(&mut self, kind: RequestKind) -> Type {
+        let reference = self.shapes.actor_reference();
+        if kind == RequestKind::AliasCall {
+            self.shapes.improper_cons(Type::ATOM, reference)
+        } else {
+            reference
+        }
+    }
+
+    pub(super) fn gen_server_from(&mut self, kind: RequestKind) -> Type {
+        let pid = self.shapes.actor_pid();
+        let tag = self.server_reply_tag(kind);
+        self.shapes.tuple(vec![pid, tag])
+    }
+
+    pub(super) fn gen_server_request_message(&mut self, request: Request) -> Type {
+        let mut fields = vec![Type::ATOM];
+        if request.kind != RequestKind::Cast {
+            fields.push(self.gen_server_from(request.kind));
+        }
+        fields.push(
+            if matches!(
+                request.kind,
+                RequestKind::ReplaceState | RequestKind::Terminate
+            ) {
+                self.shapes.tuple(vec![Type::ATOM, request.payload.ty()])
+            } else {
+                request.payload.ty()
+            },
+        );
+        self.shapes.tuple(fields)
     }
 }

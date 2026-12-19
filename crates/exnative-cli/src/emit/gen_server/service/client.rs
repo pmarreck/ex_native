@@ -16,17 +16,36 @@ pub(in crate::emit) fn reply<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    let mailbox = representation.actor_message.expect("GenServer mailbox");
-    let message = representation.shapes.convert(
-        "crate::ExnShared::new((_from.1, _response))",
-        reply.message,
-        mailbox,
-    );
     rust.push_str("{ let _from = ");
     expression(&reply.from, indices, rust, line, mappings, representation);
     rust.push_str("; let _response = ");
     expression(&reply.value, indices, rust, line, mappings, representation);
-    write!(rust, "; actor_runtime::gen_server::reply(_actor, _from.0, _from.1, ActorMessage({message})); \"ok\" }}").unwrap();
+    rust.push_str("; match _from { ");
+    for route in &reply.routes {
+        use crate::analysis::ReplyTag;
+        let mailbox = representation.actor_message.expect("GenServer mailbox");
+        let pattern = representation
+            .shapes
+            .pattern_for("_from", reply.from.ty, route.input)
+            .expect("reply tag alternative");
+        let packet = representation.shapes.convert(
+            "crate::ExnShared::new((_from.1.clone(), _response))",
+            route.message,
+            mailbox,
+        );
+        let target = match route.tag {
+            ReplyTag::Reference => super::reply_target("_from", false),
+            ReplyTag::AliasList => super::reply_target("_from", true),
+            ReplyTag::Plain => "actor_runtime::gen_server::ReplyTarget::Tagged(_from.0)".into(),
+        };
+        write!(
+            rust,
+            "{pattern} => ({target}).deliver(_actor, ActorMessage({packet})), "
+        )
+        .unwrap();
+    }
+    let error = crate::emit::builtin_function_clause(reply.label);
+    write!(rust, "_ => return Err({error}) }}; \"ok\" }}").unwrap();
 }
 
 pub(in crate::emit) fn request<'a>(
@@ -82,6 +101,7 @@ pub(in crate::emit) fn request<'a>(
     }
     write!(rust, "; let _server = {recipient}; ").unwrap();
     let packet = match request.kind {
+        RequestKind::AliasCall => unreachable!("alias calls use explicit packets"),
         RequestKind::Call => {
             "crate::ExnShared::new((\"$gen_call\", crate::ExnShared::new((pid, reference)), _payload.clone()))"
         }

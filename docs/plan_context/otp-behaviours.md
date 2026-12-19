@@ -629,3 +629,18 @@ the original collection, and conversion to a list without assuming
 enumeration order. It checks badarg on a duplicate ID, a non-reference
 key, and invalid collection arguments to each operation. A request ID
 need not be a live monitor for any of these operations.
+
+### Reply aliases in call packets
+
+An explicit call can supply a reference or an improper list with a
+reference tail. The callback sees the caller's original tag. A head
+of :alias routes the reply through the process alias, so a demonitor
+can revoke it. An ordinary list head sends the tagged reply to the PID.
+The tagged-reply program also checks an atom tag and an invalid caller.
+
+The alias-packets test covers synchronous calls to the same server,
+a reply returned by the callback, an explicit GenServer.reply and a
+reply returned with a stop. It revokes one alias before dispatch and
+checks for leaks after the final response. The mixed-reply test keeps
+a pending caller in the state, using both tag layouts at the same
+GenServer.reply site. Each test matches OTP with one, two and four workers.

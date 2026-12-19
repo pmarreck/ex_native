@@ -1,9 +1,24 @@
+use crate::shapes::Shape;
+
+pub enum ReplyTag {
+    Reference,
+    AliasList,
+    Plain,
+}
+
+pub struct ReplyRoute {
+    pub input: Type,
+    pub message: Type,
+    pub tag: ReplyTag,
+}
+
 use super::{Analyzer, Diagnostic, ExprKind, Type, TypedExpr};
 
 pub struct ServerReply {
     pub from: TypedExpr,
     pub value: TypedExpr,
-    pub message: Type,
+    pub routes: Vec<ReplyRoute>,
+    pub label: &'static str,
 }
 
 impl Analyzer<'_> {
@@ -13,18 +28,33 @@ impl Analyzer<'_> {
         value: TypedExpr,
         label: &'static str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let expected = self.gen_server_from();
-        if !self.shapes.same_repr(from.ty, expected) {
-            return Err(self.reject(
-                "EXN-GENSERVER",
-                "GenServer.reply/2 expects a callback's from tuple",
-                &from.span,
-            ));
-        }
         self.require_sendable(&value)?;
-        let reference = self.shapes.actor_reference();
-        let message = self.shapes.tuple(vec![reference, value.ty]);
-        self.observed_messages.insert((message, None));
+        let mut routes = Vec::new();
+        for member in self.shapes.alternatives(&from.ty).to_vec() {
+            let (tag, wire) = if let Some(kind) = self.server_call_kind(member) {
+                let tag = if kind == super::RequestKind::AliasCall {
+                    ReplyTag::AliasList
+                } else {
+                    ReplyTag::Reference
+                };
+                (tag, self.server_reply_tag(kind))
+            } else if let Some(Shape::Tuple(fields)) = self.shapes.get(member)
+                && let [pid, key] = fields.as_slice()
+                && matches!(self.shapes.get(*pid), Some(Shape::ActorPid))
+                && key.is_atom()
+            {
+                (ReplyTag::Plain, *key)
+            } else {
+                continue;
+            };
+            let message = self.shapes.tuple(vec![wire, value.ty]);
+            self.observed_messages.insert((message, None));
+            routes.push(ReplyRoute {
+                input: member,
+                message,
+                tag,
+            });
+        }
         self.servers.observed_replies.insert(value.ty);
         self.record_capability("gen-server", label);
         Ok((
@@ -32,7 +62,8 @@ impl Analyzer<'_> {
             ExprKind::GenServerReply(Box::new(ServerReply {
                 from,
                 value,
-                message,
+                routes,
+                label,
             })),
         ))
     }

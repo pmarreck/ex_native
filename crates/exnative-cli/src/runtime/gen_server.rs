@@ -244,9 +244,26 @@ pub enum Event<M, C> {
     Continue(C),
 }
 
+pub enum ReplyTarget {
+    Reference(ActorId, ActorReference),
+    Tagged(ActorId),
+    #[cfg(feature = "actor-aliases")]
+    Alias(ActorReference),
+}
+
+impl ReplyTarget {
+    pub fn deliver<M, R: ExitReason, D: Default>(self, actor: &Actor<M, R, D>, response: M) {
+        match self {
+            Self::Reference(pid, reference) => reply(actor, pid, reference, response),
+            Self::Tagged(pid) => { actor.post(pid, response); }
+            #[cfg(feature = "actor-aliases")]
+            Self::Alias(reference) => actor.post_alias(reference, response, false),
+        }
+    }
+}
+
 pub struct FinalReply<M> {
-    pub caller: ActorId,
-    pub reference: ActorReference,
+    pub target: ReplyTarget,
     pub response: M,
 }
 
@@ -306,8 +323,8 @@ pub async fn serve<M, R, D, S, C>(
             }
             Step::Stop { reason, state, reply: final_reply } => {
                 let reason = terminate(actor, reason, state).await;
-                if let Some(FinalReply { caller, reference, response }) = final_reply {
-                    reply(actor, caller, reference, response);
+                if let Some(FinalReply { target, response }) = final_reply {
+                    target.deliver(actor, response);
                 }
                 actor.mark_exit(reason);
                 return;

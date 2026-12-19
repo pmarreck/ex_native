@@ -12,7 +12,7 @@ mod service;
 mod stop;
 
 pub use actions::{ServerActions, ServerEvent};
-pub use reply::ServerReply;
+pub use reply::{ReplyTag, ServerReply};
 pub use stop::ServerStop;
 
 pub use service::{

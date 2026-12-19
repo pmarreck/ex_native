@@ -126,8 +126,8 @@ pub use application::{ApplicationMode, ApplicationPlan, ApplicationStateCase};
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
 pub use gen_server::{
-    FailureContext, GenServerStartPlan, RequestKind, ServerEvent, ServerOutcome, ServerReply,
-    ServerRequest,
+    FailureContext, GenServerStartPlan, ReplyTag, RequestKind, ServerEvent, ServerOutcome,
+    ServerReply, ServerRequest,
 };
 pub use inspection::InspectionDocumentLayout;
 pub use maps::{MapPart, MapsOperation};
@@ -6126,7 +6126,7 @@ fn lower_functions<'a>(
                         reasons.extend(plan.start_errors.iter());
                     }
                     ExprKind::GenServerReply(reply) => {
-                        messages.insert((reply.message, None));
+                        messages.extend(reply.routes.iter().map(|route| (route.message, None)));
                     }
                     ExprKind::EnvironmentCall(call) => {
                         let reply = call.failures.as_ref().and_then(|plan| plan.late_reply);
@@ -6150,8 +6150,8 @@ fn lower_functions<'a>(
                     _ => {}
                 });
             }
-            for reply in packet_replies {
-                let reference = analyzer.shapes.actor_reference();
+            for (kind, reply) in packet_replies {
+                let reference = analyzer.server_reply_tag(kind);
                 messages.insert((analyzer.shapes.tuple(vec![reference, reply]), None));
             }
             let mut refined_stack = None;

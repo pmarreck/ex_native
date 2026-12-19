@@ -89,7 +89,7 @@ pub(super) fn run<'a>(
                 callback.request.kind.tag()
             )
             .unwrap();
-            let is_call = callback.request.kind == RequestKind::Call;
+            let is_call = callback.request.kind.is_call();
             if replace {
                 rust.push_str("let _server_arg0 = signal.2.1.clone(); let _server_arg1 = _state; ");
             } else if is_call {
@@ -268,7 +268,9 @@ fn callback_result(
         cases.push('}');
         return cases;
     }
-    let is_call = kind == Some(RequestKind::Call);
+    let is_call = kind.is_some_and(RequestKind::is_call);
+    let alias_tag = kind == Some(RequestKind::AliasCall);
+    let target = reply_target("signal.1", alias_tag);
     let previous = if is_call {
         "_server_arg2"
     } else {
@@ -302,11 +304,16 @@ fn callback_result(
             .iter()
             .all(|field| shapes.contains_repr(shapes.alternatives(&state), *field))
     {
-        let payload = reply_message(&format!("{value}.1.clone()"), fields[1], representation);
+        let payload = tagged_reply(
+            &format!("{value}.1.clone()"),
+            fields[1],
+            alias_tag,
+            representation,
+        );
         let new_state = shapes.convert(&format!("{value}.2.clone()"), fields[2], state);
         if kind == Some(RequestKind::ReplaceState) {
             return format!(
-                "{{ gen_server::reply(_actor, signal.1.0, signal.1.1, ActorMessage({payload})); gen_server::Step::System({new_state}, None) }}"
+                "{{ ({target}).deliver(_actor, ActorMessage({payload})); gen_server::Step::System({new_state}, None) }}"
             );
         }
         let next = callback_next(
@@ -316,7 +323,7 @@ fn callback_result(
             continuation,
             representation,
         );
-        write!(branches, "\"reply\" => match {next} {{ Some(next) => {{ gen_server::reply(_actor, signal.1.0, signal.1.1, ActorMessage({payload})); gen_server::Step::Next({new_state}, next) }}, None => {invalid} }}, ").unwrap();
+        write!(branches, "\"reply\" => match {next} {{ Some(next) => {{ ({target}).deliver(_actor, ActorMessage({payload})); gen_server::Step::Next({new_state}, next) }}, None => {invalid} }}, ").unwrap();
     }
     if matches!(fields.len(), 2 | 3)
         && tagged("noreply")
@@ -352,8 +359,13 @@ fn callback_result(
             state,
         );
         if fields.len() == 4 {
-            let response = reply_message(&format!("{value}.2.clone()"), fields[2], representation);
-            write!(branches, "\"stop\" => gen_server::Step::Stop {{ reason: ActorExitReason({reason}), state: {state}, reply: Some(gen_server::FinalReply {{ caller: signal.1.0, reference: signal.1.1, response: ActorMessage({response}) }}) }}, ").unwrap();
+            let response = tagged_reply(
+                &format!("{value}.2.clone()"),
+                fields[2],
+                alias_tag,
+                representation,
+            );
+            write!(branches, "\"stop\" => gen_server::Step::Stop {{ reason: ActorExitReason({reason}), state: {state}, reply: Some(gen_server::FinalReply {{ target: {target}, response: ActorMessage({response}) }}) }}, ").unwrap();
         } else {
             write!(
                 branches,
@@ -367,12 +379,38 @@ fn callback_result(
 }
 
 fn reply_message(value: &str, layout: Type, representation: Representation<'_>) -> String {
+    tagged_reply(value, layout, false, representation)
+}
+
+fn tagged_reply(
+    value: &str,
+    layout: Type,
+    alias_tag: bool,
+    representation: Representation<'_>,
+) -> String {
     let shapes = representation.shapes;
     let mailbox = representation.actor_message.expect("GenServer mailbox");
-    let reply = shapes.alternatives(&mailbox).iter().copied().find(|&candidate| matches!(shapes.get(candidate), Some(Shape::Tuple(reply)) if reply.len() == 2 && matches!(shapes.get(reply[0]), Some(Shape::ActorReference)) && shapes.same_repr(reply[1], layout))).expect("callback reply mailbox");
+    let tag_matches = |tag| match shapes.get(tag) {
+        Some(Shape::ActorReference) => !alias_tag,
+        Some(Shape::ImproperCons { head, tail }) => {
+            alias_tag && head.is_atom() && matches!(shapes.get(*tail), Some(Shape::ActorReference))
+        }
+        _ => false,
+    };
+    let reply = shapes.alternatives(&mailbox).iter().copied().find(|&candidate| matches!(shapes.get(candidate), Some(Shape::Tuple(reply)) if reply.len() == 2 && tag_matches(reply[0]) && shapes.same_repr(reply[1], layout))).expect("callback reply mailbox");
     shapes.convert(
-        &format!("crate::ExnShared::new((signal.1.1, {value}))"),
+        &format!("crate::ExnShared::new((signal.1.1.clone(), {value}))"),
         reply,
         mailbox,
     )
+}
+
+fn reply_target(from: &str, alias_tag: bool) -> String {
+    if alias_tag {
+        format!(
+            r#"if {from}.1.0 == "alias" {{ actor_runtime::gen_server::ReplyTarget::Alias({from}.1.1) }} else {{ actor_runtime::gen_server::ReplyTarget::Tagged({from}.0) }}"#
+        )
+    } else {
+        format!("actor_runtime::gen_server::ReplyTarget::Reference({from}.0, {from}.1)")
+    }
 }
