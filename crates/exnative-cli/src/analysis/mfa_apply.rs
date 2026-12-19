@@ -15,10 +15,27 @@ impl Analyzer<'_> {
     pub(super) fn receiver_conflict(&self, atom: &str, name: &str, arity: usize) -> bool {
         let module = atom.strip_prefix("Elixir.").unwrap_or(atom);
         let id = FunctionId::new(module, name, arity);
-        self.definitions
+        if let Some(declared) = self
+            .definitions
             .get(&id)
             .and_then(|def| def.module_atom.as_deref())
-            .is_some_and(|declared| declared != atom)
+        {
+            return declared != atom;
+        }
+        // Primitive adapters need no definition. Compare against the exact
+        // module registry before accepting the shortened backend ID.
+        let known = |name: &str| {
+            self.project
+                .available_modules
+                .binary_search_by(|m| m.as_str().cmp(name))
+                .is_ok()
+        };
+        !known(atom)
+            && if atom == module {
+                known(&format!("Elixir.{module}"))
+            } else {
+                !module.starts_with("Elixir.") && known(module)
+            }
     }
 
     pub(super) fn apply_mfa(

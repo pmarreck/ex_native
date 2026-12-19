@@ -651,3 +651,13 @@ and its key. The capture-identity comparison checks loose and strict
 equality, :erlang.make_fun/3, Function.info/2, a successful invocation
 and a failed invocation after an observable argument. All outputs matched
 pinned Elixir in native and actor runs with one, two and four workers.
+
+### Primitive adapters and reverse collisions
+
+Previously :IO.puts/1 called IO.puts/1, :"Elixir.erlang".is_atom/1
+ran the Erlang BIF and Api.echo/1 found a definition on :Api.
+Consult exact source declarations and the library and adapter inventories
+before dropping the prefix. The adapter-identity comparison exercises
+direct and forwarded receivers, captures, reflection, apply and an
+ordinary :Api call. It matched pinned Elixir natively and with one,
+two and four actor workers.

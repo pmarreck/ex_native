@@ -1262,6 +1262,8 @@
         "receiver-identity-actor ${./tests/project/receiver-identity.ex} actor ReceiverProbe.run"
         "capture-identity-native ${./tests/project/capture-identity.ex} native CaptureIdentity.run"
         "capture-identity-actor ${./tests/project/capture-identity.ex} actor CaptureIdentity.run"
+        "adapter-identity-native ${./tests/project/adapter-identity.ex} native AdapterIdentity.run"
+        "adapter-identity-actor ${./tests/project/adapter-identity.ex} actor AdapterIdentity.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"

@@ -106,9 +106,13 @@ pub(super) fn call(
         .insert((span.line as usize, span.column as usize, module.to_owned()));
     // Backend IDs omit the Elixir prefix. Preserve an explicit atom
     // when stripping the other module's prefix would change the call.
-    if !module.starts_with("Elixir.")
-        && !refs.exports.defines_module(module)
-        && refs.exports.defines_module(&format!("Elixir.{module}"))
+    let known =
+        |atom: &str| refs.exports.defines_module(atom) || super::library::known_module(atom);
+    if !known(module)
+        && match module.strip_prefix("Elixir.") {
+            Some(bare) => !bare.starts_with("Elixir.") && known(bare),
+            None => known(&format!("Elixir.{module}")),
+        }
     {
         let receiver = super::expressions::expression(
             &Term::atom(module),

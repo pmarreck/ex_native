@@ -216,6 +216,11 @@ fn definition(file: String, module: ExpandedModule) -> Result<Compilation, Strin
     Ok(result)
 }
 
+pub(super) fn known_module(atom: &str) -> bool {
+    exnative_expander::kernel::exports(atom).is_some()
+        || ADAPTER_MODULES.iter().any(|(module, ..)| *module == atom)
+}
+
 /// UndefinedFunctionError distinguishes an absent module from a missing
 /// export. Keep declarations even when they have no runtime functions.
 /// A reference, including a raw atom with an Elixir prefix, proves nothing
