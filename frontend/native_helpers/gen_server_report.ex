@@ -19,6 +19,24 @@ end
 
 defmodule ExNative.Native.ServerDirectory do
   @moduledoc false
+  def send_request(directory, key, request) do
+    case directory.whereis_name(key) do
+      :undefined -> failed_request({:via, directory, key}, :noproc)
+      pid when is_pid(pid) -> :gen_server.send_request(pid, request)
+    end
+  catch
+    :exit, reason -> failed_request({:via, directory, key}, reason)
+  end
+
+  def send_request(directory, key, request, label, ids) when is_map(ids),
+    do: Map.put(ids, send_request(directory, key, request), label)
+
+  def failed_request(server, reason) do
+    ref = make_ref()
+    send(self(), {:DOWN, ref, :process, server, reason})
+    ref
+  end
+
 
   def resolve(directory, key) do
     case directory.whereis_name(key) do
@@ -137,21 +155,16 @@ defmodule ExNative.Std.Erlang.GenServer do
   end
   def send_request(name, request) when is_atom(name), do: local_request(name, name, request)
   def send_request({name, host} = server, request) when is_atom(name) and is_atom(host) do
-    if host == node(), do: local_request(name, server, request), else: failed_request(server, {:nodedown, host})
+    if host == node(), do: local_request(name, server, request), else: ExNative.Native.ServerDirectory.failed_request(server, {:nodedown, host})
   end
 
   defp local_request(name, server, request) do
     case Process.whereis(name) do
-      nil -> failed_request(server, :noproc)
+      nil -> ExNative.Native.ServerDirectory.failed_request(server, :noproc)
       pid when is_pid(pid) -> send_request(pid, request)
     end
   end
 
-  defp failed_request(server, reason) do
-    ref = make_ref()
-    send(self(), {:DOWN, ref, :process, server, reason})
-    ref
-  end
 
   def send_request(server, request, label, ids) when is_map(ids),
     do: Map.put(ids, send_request(server, request), label)

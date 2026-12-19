@@ -29,6 +29,11 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-async-via ]]; then
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.atom == "Elixir.AsyncDirectory" and .role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument) == [true, true, true, true, false]' >/dev/null
+      fi
       if [[ $name == server-named ]]; then
         # A saved key, an inline option and an Erlang registration all
         # identify the same module as the directory.

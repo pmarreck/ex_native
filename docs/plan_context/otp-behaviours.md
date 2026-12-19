@@ -688,3 +688,14 @@ finishes, it sends both late replies and acknowledges a second barrier.
 Neither late reply is visible. The earlier response is still available
 and the mailbox is empty after consuming it. All three programs match
 pinned OTP with one, two and four workers.
+
+### Asynchronous via lookups
+
+A saved directory name and a literal name use the same whereis_name/1
+callback. A missing name reports noproc with the original tuple. An exit
+from the callback reports that reason with the tuple, including in a
+labeled collection. A stale PID reports noproc with the PID. The async-via
+program matches pinned OTP with one, two and four workers. Reachability
+marks all four directory arguments as receivers and leaves the same alias
+in an ordinary equality test unmarked. Dynamic directory selection and
+distributed registration still need coverage.

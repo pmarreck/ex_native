@@ -1262,6 +1262,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-async-via ${./tests/project/gen-server/async-via.ex} actor AsyncVia.run"
         "server-async-invalid ${./tests/project/gen-server/async-invalid.ex} actor GroupLimits.run"
         "server-async-cancel ${./tests/project/gen-server/async-cancel.ex} actor CancelMany.run"
         "server-async-group ${./tests/project/gen-server/async-group.ex} actor GroupClient.run"
