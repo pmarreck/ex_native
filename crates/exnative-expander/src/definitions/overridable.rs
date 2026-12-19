@@ -21,7 +21,16 @@ fn contract(module: &str, e: &Env) -> Option<Vec<Key>> {
     if let Some(payload) = e.compiled.get(module) {
         let (_, _, specs) = meta::triple(payload)?;
         let interface = exnative_eval::behaviour::Behaviour::from_specs(specs)?;
-        return imports::keyword_list(&interface.callbacks());
+        let mut keys = imports::keyword_list(&interface.callbacks())?;
+        // Only the behaviour path translates exported macro names. An
+        // explicit keyword declaration already uses source keys.
+        for (name, arity) in &mut keys {
+            if let Some(source) = name.strip_prefix("MACRO-") {
+                *arity = arity.checked_sub(1)?;
+                *name = source.to_owned();
+            }
+        }
+        return Some(keys);
     }
     if e.loaded.contains_key(module) {
         return None;
@@ -340,11 +349,28 @@ mod tests {
                 token_metadata: true,
             };
             let form = string_to_quoted(&source, "declare.ex", options).expect("parses");
-            let result = crate::definitions::expand_file(&form, "declare.ex");
-            assert!(
-                !matches!(result, Ok(crate::Expansion::Modules { modules, .. }) if modules.iter().all(|module| module.payload.is_ok())),
-                "{value}"
-            );
+            match crate::definitions::expand_file(&form, "declare.ex").expect("expanded") {
+                crate::Expansion::Modules { modules, .. } => {
+                    assert_eq!(value, "Server");
+                    assert_eq!(modules.len(), 1);
+                    assert_eq!(
+                        modules[0].payload.as_ref().unwrap_err(),
+                        &crate::Stop::Unsupported(
+                            "defoverridable with a behaviour or computed keys".into()
+                        )
+                    );
+                }
+                crate::Expansion::Rejected(rejection) => {
+                    let (reason, column) = match value {
+                        "keys" => ("undefined_var", 17),
+                        "[run: count()]" => ("undefined_function", 23),
+                        _ => panic!("unexpected rejection {rejection:?}"),
+                    };
+                    let error = &rejection.errors[0];
+                    assert_eq!(error.reason, reason);
+                    assert_eq!((error.line, error.column), (3, Some(column)));
+                }
+            }
         }
     }
 }

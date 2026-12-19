@@ -1231,6 +1231,8 @@
         "override-contracts-actor ${./tests/expander/cases/override-contracts.ex} actor OtpContract.run"
         "override-info-native ${./tests/expander/cases/override-info.ex} native PriceClient.run"
         "override-info-actor ${./tests/expander/cases/override-info.ex} actor PriceClient.run"
+        "override-macro-native ${./tests/expander/cases/override-macro.ex} native RuleClient.run"
+        "override-macro-actor ${./tests/expander/cases/override-macro.ex} actor RuleClient.run"
         "override-otp ${./tests/expander/cases/override-otp.ex} actor CallbackRunner.run"
         "override-source-native ${./tests/expander/cases/override-source.ex} native ScoreClient.run"
         "override-source-actor ${./tests/expander/cases/override-source.ex} actor ScoreClient.run"

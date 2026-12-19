@@ -97,7 +97,10 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
         return unsupported("@ in a pattern or a guard outside a function, which raises");
     }
     if !function
-        && matches!(name.as_str(), "spec" | "callback" | "optional_callbacks")
+        && matches!(
+            name.as_str(),
+            "spec" | "callback" | "macrocallback" | "optional_callbacks"
+        )
         && let Some([value]) = list(rest)
     {
         return Ok(At::Spec { name, value });

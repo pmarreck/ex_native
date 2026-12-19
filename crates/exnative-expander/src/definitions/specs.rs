@@ -18,9 +18,37 @@ pub(super) struct Specs {
     entries: BTreeMap<(String, usize), Signature>,
 }
 
+enum Alternative {
+    Generated(Term),
+    Source {
+        position: Term,
+        args: Vec<Term>,
+        result: Term,
+    },
+}
+
+impl Alternative {
+    fn form(self, macro_callback: bool) -> Term {
+        match self {
+            Self::Generated(term) => term,
+            Self::Source {
+                position,
+                mut args,
+                result,
+            } => {
+                if macro_callback {
+                    args.insert(0, ty(position.clone(), "term", vec![]));
+                }
+                let input = ty(position.clone(), "product", args);
+                ty(position, "fun", vec![input, result])
+            }
+        }
+    }
+}
 struct Signature {
     line: i64,
-    alternatives: Vec<Term>,
+    macro_callback: bool,
+    alternatives: Vec<Alternative>,
 }
 
 impl Specs {
@@ -37,7 +65,12 @@ impl Specs {
             key,
             Signature {
                 line: line(meta),
-                alternatives: implementation.signatures(meta),
+                macro_callback: false,
+                alternatives: implementation
+                    .signatures(meta)
+                    .into_iter()
+                    .map(Alternative::Generated)
+                    .collect(),
             },
         );
         Ok(())
@@ -50,7 +83,7 @@ impl Specs {
     pub(super) fn add(&mut self, kind: &str, spec: &Term, e: &Env) -> Expanded<()> {
         let entries = match kind {
             "spec" => &mut self.entries,
-            "callback" => &mut self.callbacks,
+            "callback" | "macrocallback" => &mut self.callbacks,
             "optional_callbacks" => {
                 let Some(keys) = crate::imports::keyword_list(spec) else {
                     return unsupported("computed optional callback keys");
@@ -81,14 +114,15 @@ impl Specs {
             .entry((name.clone(), args.len()))
             .or_insert_with(|| Signature {
                 line: line(meta),
+                macro_callback: false,
                 alternatives: Vec::new(),
             });
-        let input = ty(annotation(meta)?, "product", args);
-        target.alternatives.push(ty(
-            annotation(meta)?,
-            "fun",
-            vec![input, type_form(result, e)?],
-        ));
+        target.macro_callback |= kind == "macrocallback";
+        target.alternatives.push(Alternative::Source {
+            position: annotation(meta)?,
+            args,
+            result: type_form(result, e)?,
+        });
         Ok(())
     }
 
@@ -104,6 +138,13 @@ impl Specs {
         // separate attribute at the first signature's source line.
         for (key, signature) in self.callbacks.into_iter().rev() {
             let optional = self.optional.remove(&key);
+            // Group and order by the source signature before exposing the
+            // extra caller argument in Erlang callback metadata.
+            let key = if signature.macro_callback {
+                (format!("MACRO-{}", key.0), key.1 + 1)
+            } else {
+                key
+            };
             let line = signature.line;
             specs.push(signature.attribute("callback", &key));
             if optional {
@@ -144,7 +185,15 @@ impl Signature {
             Term::atom("attribute"),
             Term::int(self.line),
             Term::atom(kind),
-            Term::tuple(vec![signature_key(key), Term::list(self.alternatives)]),
+            Term::tuple(vec![
+                signature_key(key),
+                Term::list(
+                    self.alternatives
+                        .into_iter()
+                        .map(|alt| alt.form(self.macro_callback))
+                        .collect(),
+                ),
+            ]),
         ])
     }
 }

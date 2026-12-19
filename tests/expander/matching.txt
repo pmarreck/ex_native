@@ -84,6 +84,9 @@ expander/cases/override-contracts.ex Elixir.OtpContract
 expander/cases/override-info.ex Elixir.PriceBook
 expander/cases/override-info.ex Elixir.PriceClient
 expander/cases/override-info.ex Elixir.PriceRules
+expander/cases/override-macro.ex Elixir.RuleBehaviour
+expander/cases/override-macro.ex Elixir.RuleClient
+expander/cases/override-macro.ex Elixir.RuleImpl
 expander/cases/override-otp.ex Elixir.ApplicationCallbacks
 expander/cases/override-otp.ex Elixir.CallbackRunner
 expander/cases/override-otp.ex Elixir.ErlangCallbacks

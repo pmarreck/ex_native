@@ -1585,3 +1585,18 @@ The override-contracts client prints both lists for each of GenServer,
 Application and Supervisor and their Erlang equivalents. It reads optional
 keys both in a module attribute and inside the client. The comparison
 runs the same source separately on pinned Elixir and OTP.
+
+## Macro callbacks
+
+A macro callback has two signatures. Its exported name begins with
+MACRO- and its arity includes the caller. In the definition table it
+keeps its source name and arity. The compiler groups signatures by
+source key before adding the caller to each alternative. The mixed
+twice/1 declarations in override-macro reproduce this grouping on
+Elixir 1.20.5. The fixture overrides a macro and a function, invokes
+both through super and prints the public and optional callback lists.
+
+On December 18 the source behaviour comparison matched all 966 modules
+and all 178 rejections, including exact wording for the missing behaviour
+attribute. The two negative expressions in the unit test also check
+the reason and source position of an undefined variable and function.
