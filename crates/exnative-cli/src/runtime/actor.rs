@@ -1001,6 +1001,10 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     pub fn monitor(&self, pid: ActorId, message: DownMessage<M, R>) -> io::Result<ActorReference> {
+        // A self monitor allocates an identity but cannot deliver DOWN.
+        if pid == self.pid() {
+            return self.make_ref();
+        }
         self.monitor_and_send(pid, message, MonitorKind::Process, |_| None)
             .map(|reference| reference.expect("plain monitor always returns its reference"))
     }

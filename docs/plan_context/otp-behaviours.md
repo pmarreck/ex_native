@@ -661,3 +661,14 @@ expired absolute deadline, a poll with an arbitrary ID and invalid
 arguments. An integer outside the receive range raises badarg.
 A floating-point zero reaches OTP's receive and raises timeout_value.
 Both programs match OTP with one, two and four workers.
+
+### Monitoring the calling process
+
+OTP returns a fresh reference when monitoring the current process.
+It installs neither a monitor nor an alias. The check exercises a PID,
+a registered name and a node-qualified name, including each of the
+three alias modes. The old runtime accepted delivery and reported
+an active monitor. Now every demonitor with info returns false and
+nothing reaches the mailbox. A missing local name reports noproc in a
+DOWN with the original object. A remote name on this standalone node
+raises badarg. These results match OTP with one, two and four workers.

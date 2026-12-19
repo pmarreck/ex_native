@@ -11871,8 +11871,12 @@ impl Analyzer<'_> {
                 }
                 let target = args.next().expect("resolved monitor target");
                 let targets = self.shapes.alternatives(&target.ty).to_vec();
+                let registered = |ty: Type| {
+                    ty.is_atom()
+                        || matches!(self.shapes.get(ty), Some(Shape::Tuple(parts)) if matches!(parts.as_slice(), [name, host] if name.is_atom() && host.is_atom()))
+                };
                 if !targets.iter().all(|&target| {
-                    target.is_atom() || matches!(self.shapes.get(target), Some(Shape::ActorPid))
+                    registered(target) || matches!(self.shapes.get(target), Some(Shape::ActorPid))
                 }) {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -11882,7 +11886,7 @@ impl Analyzer<'_> {
                 }
                 let named_subject = targets
                     .iter()
-                    .any(|member| member.is_atom())
+                    .any(|member| registered(*member))
                     .then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]));
                 let objects = targets.into_iter().map(|target| {
                     if target.is_atom() {

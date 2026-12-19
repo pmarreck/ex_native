@@ -40,6 +40,14 @@ pub(super) fn configured(
                 fields[3],
             );
             (target, object)
+        } else if matches!(rep.shapes.get(ty), Some(Shape::Tuple(_))) {
+            let target = format!(
+                r#"{{ if {value}.1 != "nonode@nohost" {{ return Err(RuntimeError::BifArgument("  * 2nd argument: not a pid\n")); }} actor_runtime::MonitorDestination::Registered({value}.0) }}"#
+            );
+            let object = rep
+                .shapes
+                .convert(&format!("{value}.clone()"), ty, fields[3]);
+            (target, object)
         } else {
             let target = format!("actor_runtime::MonitorDestination::Process({value})");
             let object = rep
