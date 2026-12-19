@@ -447,6 +447,8 @@ tests/project/gen-server/missing-callbacks.ex
 tests/project/gen-server/monitored.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/directory-errors.ex
+tests/project/gen-server/directory-call.ex
 tests/project/gen-server/saved-directory.ex
 tests/project/gen-server/registry.ex
 tests/project/gen-server/via.ex

@@ -1,7 +1,7 @@
 //! Preserve the directory as a receiver parameter rather than erasing
 //! its identity in the layout of the entire {:via, directory, key} tuple.
+use super::variable;
 use super::{Lowering, Term, atom, list, module_name, triple};
-use super::{expression, variable};
 use crate::diagnostic::Span;
 use crate::wire::{Expr, Node};
 use std::collections::BTreeMap;
@@ -29,27 +29,85 @@ pub(super) fn call(
     refs.report
         .calls
         .insert((span.line as usize, span.column as usize, module.to_owned()));
-    let lookup =
-        module == "Elixir.GenServer" && name == "whereis" && !refs.exports.defines_module(module);
-    if lookup
-        && let [tuple] = args
-        && let Some(version) = variable(tuple)
-        && let Some(directory) = refs.directories.get(&version).cloned()
+    if !refs.exports.defines_module(module)
+        && let Some(operation) = directory_operation(module, name, args.len())
+        && let Some((first, rest)) = args.split_first()
     {
-        return bound_lookup(directory, tuple, id, span, refs);
-    }
-    let (target, name, args) = if lookup && let Some((_, fields)) = via_fields(args) {
-        if let Some(provider) = atom(&fields[1]) {
-            refs.report.linked_modules.insert(provider.to_owned());
+        if let Some((_, fields)) = via_fields(std::slice::from_ref(first)) {
+            return directory_call(
+                operation,
+                (&fields[1], &fields[2]),
+                rest,
+                false,
+                id,
+                span,
+                refs,
+            );
         }
-        ("ExNative.Native.ServerDirectory", "resolve", &fields[1..])
-    } else {
-        (module_name(module), name, args)
-    };
+        if let Some(version) = variable(first)
+            && let Some(directory) = refs.directories.get(&version).cloned()
+        {
+            return directory_call(operation, (&directory, first), rest, true, id, span, refs);
+        }
+    }
     Ok(Node::Call {
-        module: Some(target.into()),
+        module: Some(module_name(module).into()),
         name: name.into(),
         args: refs.operands(args, id, span)?,
+    })
+}
+
+pub(super) fn directory_operation(module: &str, name: &str, arity: usize) -> Option<&'static str> {
+    match (module, name, arity) {
+        ("Elixir.GenServer", "whereis", 1) => Some("resolve"),
+        ("Elixir.GenServer", "call", 2 | 3) => Some("call"),
+        ("gen_server", "call", 2 | 3) => Some("erlang_call"),
+        _ => None,
+    }
+}
+
+fn directory_call(
+    operation: &str,
+    (directory, key): (&Term, &Term),
+    rest: &[Term],
+    bound: bool,
+    id: &str,
+    span: &Span,
+    refs: &mut Lowering,
+) -> Result<Node, String> {
+    if let Some(provider) = atom(directory) {
+        refs.report.linked_modules.insert(provider.to_owned());
+    }
+    refs.report
+        .helpers
+        .insert(super::helpers::Helper::ServerReport);
+    let mut args = refs.operands([directory, key].into_iter().chain(rest), id, span)?;
+    if bound {
+        let saved = args.remove(1);
+        let index = Expr {
+            id: format!("{id}.index"),
+            span: span.clone(),
+            node: Node::Integer {
+                decimal: "3".into(),
+            },
+        };
+        args.insert(
+            1,
+            Expr {
+                id: format!("{id}.key"),
+                span: span.clone(),
+                node: Node::Call {
+                    module: Some("erlang".into()),
+                    name: "element".into(),
+                    args: vec![index, saved],
+                },
+            },
+        );
+    }
+    Ok(Node::Call {
+        module: Some("ExNative.Native.ServerDirectory".into()),
+        name: operation.into(),
+        args,
     })
 }
 
@@ -75,39 +133,4 @@ pub(super) fn bind<'a, T: Clone>(
     if let Some(value) = value {
         names.insert(version, value);
     }
-}
-
-fn bound_lookup(
-    module: Term,
-    tuple: &Term,
-    id: &str,
-    span: &Span,
-    refs: &mut Lowering,
-) -> Result<Node, String> {
-    if let Some(provider) = atom(&module) {
-        refs.report.linked_modules.insert(provider.to_owned());
-    }
-    let directory = expression(&module, format!("{id}.directory"), span, refs)?;
-    let index = Expr {
-        id: format!("{id}.index"),
-        span: span.clone(),
-        node: Node::Integer {
-            decimal: "3".into(),
-        },
-    };
-    let saved = expression(tuple, format!("{id}.tuple"), span, refs)?;
-    let key = Expr {
-        id: format!("{id}.key"),
-        span: span.clone(),
-        node: Node::Call {
-            module: Some("erlang".into()),
-            name: "element".into(),
-            args: vec![index, saved],
-        },
-    };
-    Ok(Node::Call {
-        module: Some("ExNative.Native.ServerDirectory".into()),
-        name: "resolve".into(),
-        args: vec![directory, key],
-    })
 }

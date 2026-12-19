@@ -23,4 +23,52 @@ defmodule ExNative.Native.ServerDirectory do
       pid when is_pid(pid) -> pid
     end
   end
+
+  def call(directory, key, request), do: call(directory, key, request, 5000)
+  def call(directory, key, request, timeout) do
+    server = {:via, directory, key}
+    case resolve(directory, key) do
+      nil -> exit({:noproc, {GenServer, :call, [server, request, timeout]}})
+      pid when is_pid(pid) ->
+        try do
+          GenServer.call(pid, request, timeout)
+        catch
+          :exit, {reason, {GenServer, :call, _}} ->
+            exit({reason, {GenServer, :call, [server, request, timeout]}})
+        end
+    end
+  end
+
+  def erlang_call(directory, key, request) do
+    erlang_call(directory, key, request, 5000, [{:via, directory, key}, request])
+  end
+
+  def erlang_call(directory, key, request, timeout) do
+    erlang_call(directory, key, request, timeout, [{:via, directory, key}, request, timeout])
+  end
+
+  # Erlang catches failures during name resolution as part of gen:call.
+  # Elixir resolves the name before entering its call error handler.
+  defp erlang_call(directory, key, request, timeout, args) do
+    case erlang_resolve(directory, key) do
+      {:failed, reason} -> exit({reason, {:gen_server, :call, args}})
+      pid when is_pid(pid) ->
+        try do
+          :gen_server.call(pid, request, timeout)
+        catch
+          :exit, {reason, {:gen_server, :call, _}} ->
+            exit({reason, {:gen_server, :call, args}})
+        end
+    end
+  end
+
+  defp erlang_resolve(directory, key) do
+    case directory.whereis_name(key) do
+      :undefined -> {:failed, :noproc}
+      pid when is_pid(pid) -> pid
+    end
+  catch
+    :exit, reason -> {:failed, reason}
+    :error, reason -> {:failed, {reason, __STACKTRACE__}}
+  end
 end

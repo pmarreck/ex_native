@@ -523,3 +523,13 @@ parameter by variable version. It reads the key from the original
 tuple, preserving the effects of key construction exactly once.
 The saved-directory comparison covers copying, rebinding to a PID,
 Registry lookup and a second tuple that stays ordinary data.
+
+GenServer.call and :gen_server.call accept literal and locally saved via
+names. The directory receives the lookup after the request and timeout
+expressions run. A missing entry and a dead PID both exit with noproc
+and the original name. Elixir includes the default timeout and Erlang
+keeps the caller's arity. Check the distinction between a lookup that
+exits before GenServer handles the call and one that exits inside the
+Erlang call. The latter wraps the failure with the caller's arguments.
+The directory-errors check also asserts the leading callback frame for
+a raised ArgumentError. Complete OTP stack equivalence is still open.

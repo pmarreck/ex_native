@@ -83,7 +83,6 @@ fn callback_tuple<'a>(
     args: &'a [Term],
 ) -> Option<(&'a Term, &'a [Term])> {
     let (request, scanner) = match (target, function, args) {
-        ("Elixir.GenServer", "whereis", _) => return super::remote::via_fields(args),
         ("Elixir.Registry", "dispatch", [_, _, callback] | [_, _, callback, _]) => {
             (callback, false)
         }
@@ -277,19 +276,21 @@ impl Flow {
                 } else {
                     return;
                 };
-                let callbacks = if target == "Elixir.GenServer"
-                    && function == "whereis"
-                    && let [tuple] = args
-                    && let Some(origin) = variable(tuple).and_then(|v| directories.get(&v))
-                {
-                    std::slice::from_ref(*origin)
+                let via =
+                    super::remote::directory_operation(target, function, args.len()).is_some();
+                let callback = if via {
+                    let tuple = &args[0];
+                    let tuple = variable(tuple)
+                        .and_then(|v| directories.get(&v))
+                        .copied()
+                        .unwrap_or(tuple);
+                    super::remote::via_fields(std::slice::from_ref(tuple))
                 } else {
-                    args
+                    callback_tuple(target, function, args)
                 };
                 if !exports.defines_module(target)
-                    && let Some((tuple_meta, fields)) = callback_tuple(target, function, callbacks)
+                    && let Some((tuple_meta, fields)) = callback
                 {
-                    let via = target == "Elixir.GenServer";
                     let index = if via { 1 } else { fields.len() - 3 };
                     if let Some(receiver) = param(&fields[index]) {
                         self.receivers.insert(receiver);
