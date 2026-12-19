@@ -437,3 +437,8 @@ It observes each input once and each child_spec/1 invocation twice.
 The source report distinguishes a module in a pair or a start tuple
 from an equal atom used as input. The explicit tuple comparison also
 passes the function name through a separate parameter.
+
+A nested call can also consume a list bound by an enclosing block.
+The conditional comparison evaluates two map values in source order
+before the branch and invokes child_spec only on the path that starts
+a supervisor. The supervisor call is the subject of a case.

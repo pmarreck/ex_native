@@ -1253,6 +1253,7 @@
         "server-supervised-shutdown ${./tests/project/gen-server/supervised-shutdown.ex} actor ShutdownPolicy.run"
         "server-supervised-bound ${./tests/project/gen-server/supervised-bound.ex} actor BoundSupervisor.run"
         "server-supervised-forward ${./tests/project/gen-server/supervised-forward.ex} actor ForwardedStart.run"
+        "server-supervised-branch ${./tests/project/gen-server/supervised-branch.ex} actor ConditionalStart.run"
         "server-system-state ${./tests/project/gen-server/system-state.ex} actor StateClient.run"
         "server-system-timeout ${./tests/project/gen-server/system-timeout.ex} actor SysInvalid.run"
         "server-system-wide ${./tests/project/gen-server/system-wide.ex} actor WideClient.run"
