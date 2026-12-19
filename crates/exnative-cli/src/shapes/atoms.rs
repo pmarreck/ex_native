@@ -97,6 +97,13 @@ impl AtomSets {
 }
 
 impl super::Shapes {
+    pub(crate) fn can_be_atom(&self, ty: super::Type, name: &str) -> bool {
+        match ty {
+            super::Type::Atom(set) if set != AtomSet::ANY => self.atoms.names(set).contains(name),
+            _ => true,
+        }
+    }
+
     pub(crate) fn atom(&mut self, name: &str) -> super::Type {
         super::Type::Atom(self.atoms.intern(Names::from([name.to_owned()])))
     }

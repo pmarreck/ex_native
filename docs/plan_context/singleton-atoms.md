@@ -618,3 +618,17 @@ the role pass joins a bare alias or the first element of a pair to its
 source by call site and child index. The pair carries no metadata itself.
 A parameter forwarded into either position selects a child_spec module.
 Its input remains data even if the same alias appears in both positions.
+
+### Export identity and child callbacks
+
+The export probe originally reported Api.echo/1 as exported on the
+unrelated atom :Api. It also missed the implicit module_info exports
+on a source module with no functions. Check the declared atom after
+looking up a backend function ID. Use the module availability table
+for implicit exports. The direct and runtime-selected variants match
+pinned Elixir natively and with one, two and four actor workers.
+
+Supervisor now consults these exports when a module comes through a
+forwarding function. The comparison includes an absent module, a present
+module without the callback, argument effects, and a successful child.
+Neither the oracle nor its results supply the runtime callback.

@@ -81,7 +81,14 @@ defmodule ExNative.Native.Supervisor do
   end
 
   def from_module(module, arg, overrides) do
-    Supervisor.child_spec(module.child_spec(arg), overrides)
+    case :erlang.function_exported(module, :child_spec, 1) do
+      true -> Supervisor.child_spec(module.child_spec(arg), overrides)
+      _ ->
+        case :erlang.function_exported(module, :module_info, 0) do
+          true -> missing_callback(module, arg, overrides)
+          _ -> missing_module(module, arg, overrides)
+        end
+    end
   end
 
   def invalid_key(_child, _overrides, key) do

@@ -36,19 +36,11 @@ pub(super) fn specialize(args: &[Term], refs: &mut Lowering) -> Option<Term> {
         },
     };
     if let Some((module, arg)) = target {
-        // Call the error helper with all the original arguments. Evaluating
-        // those expressions precedes checking for the missing callback.
-        let operation = match atom(&module) {
-            Some(name) => match refs.exports.exports_function(name, "child_spec", 1) {
-                Some(false) => "missing_callback",
-                None if name.starts_with("Elixir.") && !refs.exports.defines_module(name) => {
-                    "missing_module"
-                }
-                _ => "from_module",
-            },
-            None => "from_module",
-        };
-        return Some(helper(refs, operation, vec![module, arg, options.clone()]));
+        return Some(helper(
+            refs,
+            "from_module",
+            vec![module, arg, options.clone()],
+        ));
     }
     let (head, meta, fields) = triple(child)?;
     if atom(head)? != "%{}" {

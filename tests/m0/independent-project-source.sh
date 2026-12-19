@@ -26,6 +26,15 @@ while (( $# )); do
           # a timestamp and process ID specific to this VM.
           command="Logger.configure(level: :none); $command" ;;
       esac
+      if [[ $name == module-exports-* ]]; then
+        # function_exported? never autoloads a BEAM. This fresh VM must
+        # load the two modules linked into the independent executable.
+        command="false = function_exported?(Api, :echo, 1)
+          false = function_exported?(EmptyModule, :module_info, 0)
+          Code.ensure_loaded!(Api)
+          Code.ensure_loaded!(EmptyModule)
+          $command"
+      fi
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)

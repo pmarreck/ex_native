@@ -145,13 +145,25 @@ impl Analyzer<'_> {
                     None => return Err(unresolved("module", &module.span)),
                 };
                 let exported = u8::try_from(arity).is_ok_and(|arity| {
+                    // Every compiled module has module_info/0,1, including
+                    // those with no public definitions in the source.
+                    if name == "module_info" && arity <= 1 {
+                        return self
+                            .project
+                            .available_modules
+                            .binary_search(&module)
+                            .is_ok();
+                    }
                     let id = FunctionId::new(
                         module.strip_prefix("Elixir.").unwrap_or(&module),
                         &name,
                         usize::from(arity),
                     );
-                    self.definitions.get(&id).is_some_and(|def| def.public)
-                        || (module == "erlang" && Adapter::from_call(&id).is_some())
+                    // A backend ID can omit Elixir. while the lookup must
+                    // still distinguish Api from the ordinary atom :Api.
+                    self.definitions.get(&id).is_some_and(|def| {
+                        def.public && def.module_atom.as_deref().unwrap_or(&id.module) == module
+                    }) || (module == "erlang" && Adapter::from_call(&id).is_some())
                 });
                 let result = exported.to_string();
                 (self.shapes.atom(&result), ExprKind::Atom(result))
@@ -179,6 +191,15 @@ impl Analyzer<'_> {
         let mut modules = BTreeSet::new();
         if let Ok(arity) = u8::try_from(arity) {
             let arity = usize::from(arity);
+            if function == "module_info" && arity <= 1 {
+                modules.extend(
+                    self.project
+                        .available_modules
+                        .iter()
+                        .filter(|name| self.shapes.can_be_atom(arguments[0].ty, name))
+                        .cloned(),
+                );
+            }
             modules.extend(
                 self.definitions
                     .iter()
