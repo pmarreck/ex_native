@@ -298,6 +298,8 @@ impl Adapter {
             ("register", 3) => Some(Self::RegistryFunction("Registry.register/3")),
             ("lookup", 2) => Some(Self::RegistryFunction("Registry.lookup/2")),
             ("whereis_name", 1) => Some(Self::RegistryFunction("Registry.whereis_name/1")),
+            ("register_name", 2) => Some(Self::RegistryFunction("Registry.register_name/2")),
+            ("unregister_name", 1) => Some(Self::RegistryFunction("Registry.unregister_name/1")),
             ("send", 2) => Some(Self::RegistryFunction("Registry.send/2")),
             ("unregister", 2) => Some(Self::RegistryFunction("Registry.unregister/2")),
             ("keys", 2) => Some(Self::RegistryFunction("Registry.keys/2")),

@@ -8,6 +8,19 @@ defmodule ExNative.Native.Registry do
 
   def start_link(options), do: ExNative.Native.RegistryStartup.start_link(options)
 
+  def register_name({registry, key}, pid), do: register_name(registry, key, nil, pid)
+  def register_name({registry, key, value}, pid), do: register_name(registry, key, value, pid)
+
+  defp register_name(registry, key, value, pid) when pid == self() do
+    case register(registry, key, value) do
+      {:ok, _} -> :yes
+      {:error, {:already_registered, _}} -> :no
+    end
+  end
+
+  def unregister_name({registry, key}), do: unregister(registry, key)
+  def unregister_name({registry, key, _}), do: unregister(registry, key)
+
   def whereis_name({registry, key, _}), do: whereis_name({registry, key})
   def whereis_name({registry, key}) when is_atom(registry) do
     case via_mode(registry) do

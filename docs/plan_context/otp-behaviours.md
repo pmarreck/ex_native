@@ -556,3 +556,9 @@ reason and timeout on failure. Erlang returns a bare noproc exit for a
 missing name and identifies sys.terminate with the resolved PID on a
 self-stop. The directory-stop comparison checks each and waits for
 successful stops to finish before checking process liveness.
+
+Registry.register_name accepts two- and three-field names owned by the
+calling process. A unique key returns :no for a second claim, while
+duplicate registries retain each entry. Registry.unregister_name drops
+the caller's entries for either name shape. The owner comparison checks
+the stored value and the default nil as well as both sets of return codes.
