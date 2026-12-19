@@ -6,6 +6,26 @@ use serde_json::json;
 pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Result<String> {
     let mut report = serde_json::to_value(&program.reachability)?;
     let mut occurrences = Vec::new();
+    // A tuple may carry the same module atom as data. Only the first
+    // element of a startup tuple actually selected by a supervisor plan
+    // acts as a receiver. Keep the file in the join for Mix projects.
+    let mut startups = std::collections::BTreeSet::new();
+    for function in program.functions.values() {
+        function.body.walk(&mut |expr| {
+            if let crate::analysis::ExprKind::SupervisorStart(plan) = &expr.kind {
+                for child in &plan.children {
+                    for (span, module) in child.arguments.startup_sites() {
+                        startups.insert((
+                            span.file.as_str(),
+                            span.line as usize,
+                            span.column as usize,
+                            module.as_str(),
+                        ));
+                    }
+                }
+            }
+        });
+    }
     for refs in files {
         for (module, facts) in &refs.source.modules {
             for fact in facts {
@@ -28,9 +48,20 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                 let forwarded = fact.role == Role::Value
                     && !fact.assumed
                     && !fact.typespec
-                    && refs
+                    && (refs
                         .receivers
-                        .contains(&(fact.line, fact.column, module.clone()));
+                        .contains(&(fact.line, fact.column, module.clone()))
+                        || refs
+                            .start_tuples
+                            .get(&(fact.line, fact.column))
+                            .is_some_and(|&(line, column)| {
+                                startups.contains(&(
+                                    refs.source.files[fact.file].as_str(),
+                                    line,
+                                    column,
+                                    module.as_str(),
+                                ))
+                            }));
                 let structure = fact.role == Role::Struct
                     && !fact.assumed
                     && fact.site.is_some_and(|(line, column)| {

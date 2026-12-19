@@ -161,6 +161,7 @@ pub(super) struct Flow {
     file: usize,
     source: BTreeMap<Argument, Position>,
     children: BTreeMap<(Position, usize), Position>,
+    start_tuples: Vec<(usize, Position, Position)>,
 }
 
 impl Flow {
@@ -193,6 +194,9 @@ impl Flow {
                     && atom(op) == Some("__aliases__")
                     && let Some(alias) = position(meta)
                 {
+                    if name == "{}" && args.len() == 3 && index == 0 {
+                        self.start_tuples.push((file, site, alias));
+                    }
                     self.source.insert(
                         Argument {
                             site,
@@ -468,6 +472,9 @@ impl Flow {
                     f.module_params.push(index);
                 }
             }
+        }
+        for (file, site, alias) in self.start_tuples {
+            refs[file].start_tuples.insert(alias, site);
         }
         for (file, (line, column), value) in self.dispatch_sites {
             refs[file].receivers.insert((line, column, value));

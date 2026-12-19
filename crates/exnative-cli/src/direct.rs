@@ -76,6 +76,7 @@ pub(crate) struct References {
     // conflate distinct atoms. A macro may generate calls at the same site.
     calls: BTreeSet<(usize, usize, String)>,
     receivers: BTreeSet<(usize, usize, String)>,
+    start_tuples: std::collections::BTreeMap<(usize, usize), (usize, usize)>,
     structs: BTreeSet<(usize, usize, String)>,
 }
 

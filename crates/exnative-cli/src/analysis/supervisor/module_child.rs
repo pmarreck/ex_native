@@ -13,6 +13,8 @@ use super::{ChildRestart, ChildShutdown};
 struct Branch {
     id: String,
     module: String,
+    #[cfg(feature = "independent")]
+    site: crate::diagnostic::Span,
     function: String,
     positions: Vec<Type>,
     restart: ChildRestart,
@@ -73,6 +75,8 @@ impl Analyzer<'_> {
         Ok(Branch {
             id,
             module: module.clone(),
+            #[cfg(feature = "independent")]
+            site: mfa[0].span.clone(),
             function: function.clone(),
             positions,
             restart: policy.0,
@@ -148,6 +152,11 @@ impl Analyzer<'_> {
             .into_iter()
             .map(|fields| self.child_branch(fields, span))
             .collect::<Result<Vec<_>, _>>()?;
+        #[cfg(feature = "independent")]
+        let sites = branches
+            .iter()
+            .map(|b| (b.site.clone(), b.module.clone()))
+            .collect();
         let mut branches = branches.into_iter();
         let mut plan = branches.next().ok_or_else(unsupported)?;
         let mut targets =
@@ -241,6 +250,8 @@ impl Analyzer<'_> {
             self.case_expression(vec![call], vec![clause], true, MatchFailure::Unreachable),
         );
         let arguments = ChildArguments::Callback {
+            #[cfg(feature = "independent")]
+            sites,
             select_target,
             input: Box::new(input),
             list: Box::new(args),

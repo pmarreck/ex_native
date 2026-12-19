@@ -22,6 +22,13 @@ while (( $# )); do
       elixir -pa "$name" -e "$entry()" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-supervised-targets ]]; then
+        # The same atom can select an actual start function, appear in an
+        # unused callback and occur as a value in an ordinary data tuple.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.atom == "Elixir.AlternativeStart" and .role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument) == [true, false, false]' >/dev/null
+      fi
       if [[ $name == server-supervised-clauses ]]; then
         # Change only the second clause. Inspecting the first map alone
         # would silently plan the wrong function or admit an invalid policy.

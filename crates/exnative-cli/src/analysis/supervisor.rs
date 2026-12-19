@@ -15,6 +15,8 @@ pub enum ChildArguments {
         list: Box<TypedExpr>,
         positions: Vec<Type>,
         select_target: bool,
+        #[cfg(feature = "independent")]
+        sites: Vec<(Span, String)>,
     },
 }
 
@@ -25,6 +27,14 @@ impl From<Vec<TypedExpr>> for ChildArguments {
 }
 
 impl ChildArguments {
+    #[cfg(feature = "independent")]
+    pub fn startup_sites(&self) -> &[(Span, String)] {
+        match self {
+            Self::Direct(_) => &[],
+            Self::Callback { sites, .. } => sites,
+        }
+    }
+
     pub fn inputs(&self) -> &[TypedExpr] {
         match self {
             Self::Direct(args) => args,

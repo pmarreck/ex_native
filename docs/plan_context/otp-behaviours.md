@@ -472,3 +472,9 @@ function and records only those pairs in the startup dispatch. The
 supervisor saves the chosen pair alongside the arguments. The permanent
 branch invokes AlternativeStart twice with one call to child_spec/1.
 The temporary branch invokes the other function once.
+
+Startup aliases retain their location and module atom through analysis.
+The reachability report joins the selected startup tuple back to its
+first argument in the original file. In supervised-targets the first
+AlternativeStart alias is a receiver. The same spelling inside a callback
+that no supervisor uses, and as ordinary tuple data, stays a value.
