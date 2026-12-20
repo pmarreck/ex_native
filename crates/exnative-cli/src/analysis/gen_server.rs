@@ -158,6 +158,11 @@ impl Analyzer<'_> {
             .map(|state| self.server_actions(&init_id, state, init_type, span))
             .transpose()?;
         let mut init_exits = CanonicalTypes::default();
+        if let ExprKind::Call(target, _) = &init.kind
+            && let Some(reasons) = self.servers.prior_startup_failures.get(target)
+        {
+            init_exits.extend(reasons.iter());
+        }
         for &alternative in self.shapes.alternatives(&init_type) {
             if let Some(Shape::Tuple(fields)) = self.shapes.get(alternative)
                 && let [Type::Atom(_), reason] = fields.as_slice()

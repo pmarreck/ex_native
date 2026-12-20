@@ -8,14 +8,21 @@ use super::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod sites;
 impl Analyzer<'_> {
     pub(super) fn actor_failures(&mut self) -> Option<ActorFailures> {
         // A callback throw is a return, while an ordinary actor can die
         // with nocatch. The same helper may be reached in both contexts.
         let mut pending = Vec::new();
+        let mut startups = BTreeMap::new();
         for function in self.lowered.values() {
             function.body.walk(&mut |expr| match &expr.kind {
                 ExprKind::GenServerStart(plan) => {
+                    let ExprKind::Call(target, _) = &plan.init.kind else {
+                        unreachable!("init callback")
+                    };
+                    startups.entry(target.clone()).or_insert(&plan.init);
+                    pending.push((&plan.init, false));
                     // A failed callback terminates the server. Callers and
                     // ordinary monitors both receive the exception and trace.
                     pending.extend(
@@ -56,180 +63,27 @@ impl Analyzer<'_> {
             });
         }
 
-        let mut checked = BTreeSet::new();
-        let mut raised = BTreeSet::new();
-        let mut thrown = BTreeMap::new();
-        let mut exceptions = BTreeMap::new();
-        let mut matched = BTreeMap::new();
-        let mut bad_boolean = BTreeMap::new();
-        let mut builtin_arguments = BTreeMap::new();
-        let mut source_arguments = BTreeMap::new();
-        let mut has_arithmetic = false;
-        let mut has_raised_arithmetic = false;
-        let mut has_badarg = false;
-        let mut has_erlang_atom = false;
-        let mut has_cond_clause = false;
-        let mut has_timeout_value = false;
-        let mut function_arguments = BTreeMap::new();
-        // Retain one term per runtime layout. The generated stack and error
-        // dispatchers select variants by storage, never by atom facts.
-        let retained = |ty| (self.shapes.repr(ty), ty);
-        let failure = |(kind, ty)| ((kind, self.shapes.repr(ty)), ty);
-        while let Some((body, uncaught_throw)) = pending.pop() {
-            body.walk(&mut |expr| match &expr.kind {
-                ExprKind::Call(target, _) if checked.insert((target.clone(), uncaught_throw)) => {
-                    pending.push((&self.lowered[target].body, uncaught_throw));
-                }
-                ExprKind::Raise(kind, _, Some(_)) => {
-                    raised.insert(*kind);
-                }
-                ExprKind::BifArgumentError {
-                    origin: Some(_), ..
-                }
-                | ExprKind::ClockTime {
-                    unit: Some(UnitSource::Operand(_)),
-                    origin: Some(_),
-                    ..
-                } => {
-                    has_badarg = true;
-                }
-                ExprKind::FileHandle(call)
-                    if self.target == Target::Actor && call.operation.can_report_wrong_owner() =>
-                {
-                    has_erlang_atom = true;
-                }
-                ExprKind::ErlangAtomRaise { .. } => {
-                    has_erlang_atom = true;
-                }
-                ExprKind::ConvertTimeUnit {
-                    operands,
-                    from,
-                    to,
-                    origin: Some(_),
-                    ..
-                } if !operands[0].ty.is_integer()
-                    || matches!(from, UnitSource::Operand(_))
-                    || matches!(to, UnitSource::Operand(_)) =>
-                {
-                    has_badarg = true;
-                }
-                ExprKind::RaiseKeyError {
-                    exception,
-                    origin: Some(_),
-                }
-                | ExprKind::RaiseException {
-                    exception,
-                    origin: Some(_),
-                    ..
-                } => {
-                    exceptions.extend([retained(exception.ty)]);
-                }
-                ExprKind::Transfer(TransferKind::Throw, value, Some(_))
-                    if uncaught_throw && self.shapes.is_sendable(value.ty) =>
-                {
-                    thrown.extend(self.shapes.alternatives(&value.ty).iter().copied().map(retained));
-                }
-                ExprKind::BadBoolean {
-                    value,
-                    origin: Some(_),
-                    ..
-                } if self.shapes.is_sendable(value.ty) => {
-                    bad_boolean.extend([retained(value.ty)]);
-                }
-                ExprKind::Case {
-                    failure: MatchFailure::Function(_, Some(arguments), _),
-                    exhaustive: false,
-                    ..
-                } => {
-                    function_arguments.extend([retained(*arguments)]);
-                }
-                ExprKind::MapHasKey {
-                    bad_map: Some(term),
-                    actor_arguments: Some(arguments),
-                    ..
-                }
-                | ExprKind::MapSize {
-                    bad_map: Some(term),
-                    actor_arguments: Some(arguments),
-                    ..
-                } => {
-                    builtin_arguments.extend([retained(*arguments)]);
-                    matched.extend([failure((MatchException::BadMap, *term))]);
-                }
-                ExprKind::MapGetRequired {
-                    actor_arguments,
-                    ..
-                } => {
-                    builtin_arguments.extend(actor_arguments.iter().copied().map(retained));
-                    matched.extend(
-                        match_exception_terms(&expr.kind)
-                            .filter(|(_, ty)| self.shapes.is_sendable(*ty)).map(failure),
-                    );
-                }
-                ExprKind::MapReplace(replacement) => {
-                    builtin_arguments.extend(replacement.actor_arguments.map(retained));
-                    matched.extend(
-                        match_exception_terms(&expr.kind)
-                            .filter(|(_, ty)| self.shapes.is_sendable(*ty)).map(failure),
-                    );
-                }
-                ExprKind::ListLength {
-                    actor_arguments: Some(arguments),
-                    ..
-                }
-                | ExprKind::TupleSize {
-                    actor_arguments: Some(arguments),
-                    ..
-                }
-                | ExprKind::Project {
-                    projection: Projection::ActorTupleElement { arguments, .. },
-                    ..
-                }
-                | ExprKind::DynamicTupleElement {
-                    actor_arguments: Some(arguments),
-                    ..
-                }
-                | ExprKind::BitSize {
-                    actor_arguments: Some(arguments),
-                    ..
-                }
-                | ExprKind::BinaryPart {
-                    actor_arguments: Some(arguments),
-                    ..
-                }
-                | ExprKind::AtomToBinary {
-                    actor_arguments: Some(arguments),
-                    ..
-                } => {
-                    builtin_arguments.extend([retained(*arguments)]);
-                    has_badarg = true;
-                }
-                ExprKind::BadMap { value, arguments }
-                    if self.shapes.is_sendable(value.ty) && self.shapes.is_sendable(arguments.ty) =>
-                {
-                    source_arguments.extend([retained(arguments.ty)]);
-                    matched.extend([failure((MatchException::BadMap, value.ty))]);
-                }
-                kind => {
-                    has_arithmetic |= actor_division_name(kind).is_some();
-                    has_raised_arithmetic |= matches!(kind, ExprKind::ErlangRaise { reason, origin: Some(_) }
-                        if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith"))
-                        || matches!(kind, ExprKind::Case { exhaustive: false, failure: MatchFailure::Arithmetic(_), .. });
-                    has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
-                    has_timeout_value |= expr.actor_timeout_failure_span().is_some();
-                    for (exception, ty) in match_exception_terms(kind) {
-                        if (matches!(exception, MatchException::Key | MatchException::MapKey | MatchException::BadFunction | MatchException::BadArity)
-                            || matches!(kind, ExprKind::MapField { .. })
-                            || matches!(kind, ExprKind::ErlangMatchRaise { .. })
-                            || matches!(kind, ExprKind::Case { failure, .. } if failure.actor_exception().is_some()))
-                            && self.shapes.is_sendable(ty)
-                        {
-                            matched.extend([failure((exception, ty))]);
-                        }
-                    }
-                }
-            });
-        }
+        let startups: Vec<_> = startups
+            .into_iter()
+            .map(|(id, init)| (id, self.failure_sites(vec![(init, false)])))
+            .collect();
+        let sites::Sites {
+            raised,
+            thrown,
+            exceptions,
+            matched,
+            bad_boolean,
+            builtin_arguments,
+            source_arguments,
+            function_arguments,
+            has_arithmetic,
+            has_raised_arithmetic,
+            has_badarg,
+            has_erlang_atom,
+            has_cond_clause,
+            has_timeout_value,
+            ..
+        } = self.failure_sites(pending);
         if raised.is_empty()
             && thrown.is_empty()
             && exceptions.is_empty()
@@ -244,6 +98,11 @@ impl Analyzer<'_> {
             && function_arguments.is_empty()
             && !self.stacktrace_requested
         {
+            self.servers.startup_failures = startups
+                .into_iter()
+                .filter(|(_, sites)| !sites.exits.is_empty())
+                .map(|(id, sites)| (id, sites.exits))
+                .collect();
             return None;
         }
 
@@ -332,7 +191,7 @@ impl Analyzer<'_> {
                 (repr, (ty, FailureLayout { payload, reason }))
             })
             .collect();
-        Some(ActorFailures {
+        let all = ActorFailures {
             raised_stack,
             stack,
             stack_body,
@@ -354,7 +213,13 @@ impl Analyzer<'_> {
             cond_clause,
             timeout_value,
             function_clause,
-        })
+        };
+        self.servers.startup_failures = startups
+            .into_iter()
+            .map(|(id, sites)| (id, sites.reasons(&all, &mut self.shapes)))
+            .filter(|(_, reasons)| !reasons.is_empty())
+            .collect();
+        Some(all)
     }
 
     pub(super) fn source_stack_layout(&mut self, frame_argument: Type) -> (Type, Type, Type, Type) {

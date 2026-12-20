@@ -74,6 +74,8 @@ pub struct Request {
 #[derive(Default)]
 pub struct ServerAnalysis {
     pub prior_failures: CanonicalTypes,
+    pub prior_startup_failures: BTreeMap<FunctionId, CanonicalTypes>,
+    pub startup_failures: BTreeMap<FunctionId, CanonicalTypes>,
     pub recursive_calls: BTreeSet<String>,
     pub recursive_reasons: CanonicalTypes,
     pub(in crate::analysis) call_frames: BTreeMap<String, CanonicalTypes>,

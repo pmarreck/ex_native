@@ -67,7 +67,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Independent OTP behavior
 
-- [ ] Verify independently implemented OTP behavior in the supported scope with BEAM differential tests, documenting the cooperative scheduler and fault boundaries (owner direction 2026-11-30; context: docs/plan_context/otp-behaviours.md). (id: 01a22ad2fc807000800db92bcd9b7612)
+- [ ] Verify independently implemented OTP behavior in the supported scope with BEAM differential tests, documenting the cooperative scheduler and fault boundaries. The initializer-errors comparison checks exception messages, top frames, explicit exit reasons and name cleanup through GenServer and :gen_server (owner direction 2026-11-30; context: docs/plan_context/otp-behaviours.md). (id: 01a22ad2fc807000800db92bcd9b7612)
 	- [ ] Bind rescue bindings of classes other than KeyError that the protected code raises both as a struct and natively; catch :error binds raised exception structs and KeyError bindings take either layout since dfab644. (id: 01a249d53f557de99a17db7332f3e767)
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it. (id: 01a249d53f6b7847ac9bd8106f8fa132)
 	- [ ] Infer catch payloads for a recursive call under its own try handler, which reports EXN-TYPE-UNRESOLVED today (id: 01a249abd3587050bb5e83d16c43d3b8)

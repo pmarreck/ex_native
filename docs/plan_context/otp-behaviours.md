@@ -835,3 +835,18 @@ identity, explicit stop and system termination programs matched pinned
 Elixir on one, two and four workers. The module-based compiler path is
 separate work. Compare the callback PID, name visibility, child startup
 and duplicate registration with pinned Elixir.
+
+### Initializer exceptions
+
+Startup can return an error before the first request reaches a server.
+Collect reachable failures separately for each compiled init/1 and
+include their payloads in its startup result. Use the same exception and
+source frame layouts as the process exit signal. Keep explicit exit
+terms intact. A throw remains a callback return.
+
+The initializer-errors program compares linked, unlinked and monitored
+starts. A helper raises a RuntimeError. The caller checks its message
+and the module, function and arity of the first frame, then immediately
+checks the released name. A second clause exits with a tuple. Pinned
+Elixir and the independent actor program agreed on one, two and four
+workers. The oracle disables timestamped crash logs for this comparison.

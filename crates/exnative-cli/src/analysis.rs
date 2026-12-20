@@ -5977,6 +5977,7 @@ fn lower_functions<'a>(
     let mut server_states = BTreeMap::new();
     let mut server_replies = CanonicalTypes::default();
     let mut server_failures = CanonicalTypes::default();
+    let mut startup_failures = BTreeMap::new();
     let mut recursive_calls = BTreeSet::new();
     let mut server_continuations = BTreeMap::new();
     // Some functions grow a fresh structural layout on every recursive call.
@@ -6018,6 +6019,7 @@ fn lower_functions<'a>(
                 previous_states: server_states.clone(),
                 prior_replies: server_replies.clone(),
                 prior_failures: server_failures.clone(),
+                prior_startup_failures: startup_failures.clone(),
                 recursive_calls: recursive_calls.clone(),
                 prior_continuations: server_continuations.clone(),
                 ..Default::default()
@@ -6198,6 +6200,10 @@ fn lower_functions<'a>(
                 analyzer.actor_failures = Some(failures);
             }
             reasons.extend(exceptions.iter());
+            if analyzer.servers.startup_failures != startup_failures {
+                startup_failures = analyzer.servers.startup_failures.clone();
+                unstable = Some("GenServer initializer exception layouts did not stabilize");
+            }
             // A synchronous call observes the same terminal event as a
             // monitor. Refine the exception layouts independently of the
             // complete exit union, which can already contain a layout
