@@ -533,7 +533,36 @@ cannot establish how much work can be shared.
   control and require only its output comparison to fail. Check that
   the earlier binary still produces its original output.
 
-Both proposals need measurements. Retain the two configurations, all
+Measure CPU work for each proposal. Retain the two configurations, all
 worker counts, negative controls, per-entry reports, resource limits
 and platform checks. A combined reachability report can hide an adapter
 that leaked into the wrong entry point.
+
+### Sharing reference runs in isolation
+
+At 2ef2963, 75 of the 185 pairs with different derivation paths
+invoke Elixir inline with `timeout 120 elixir -r` in both profiles.
+Eleven use the same command layout as the tuple update check and have
+identical reference commands across profiles. Matching command text
+cannot rule out dependence on clocks, processes or host state.
+
+For four fixtures with fixed inputs, the pilot moved the exact
+reference commands into separate derivations. Nix evaluation checked
+each command against both original prefixes and required the same
+reference derivation path in both profiles. The two native derivations
+remained distinct. A forced rebuild reproduced each reference.
+
+| Check | Reference lines | Reference bytes |
+| --- | ---: | ---: |
+| tupleUpdateEvidence | 22 | 1,406 |
+| iodataEvidence | 206 | 3,606 |
+| portableTermHashEvidence | 59 | 2,027 |
+| stringSplitOptionsEvidence | 60 | 1,861 |
+
+On an empty cache these four pairs require four reference invocations
+instead of eight. All eight complete evidence directories matched their
+originals byte for byte. In eight separate controls, appending one byte
+to the writable local copy of the reference caused the intended output
+comparison to fail. The pilot left the normal suite unchanged. The
+operation count alone cannot predict the CPU savings of adding four
+derivations to the build graph.
