@@ -1071,3 +1071,10 @@ the final empty reply and the empty state through :sys.get_state/1.
 Both previously stopped with EXN-TYPE-UNRESOLVED. Both now match the
 separate pinned reference with one, two and four workers. The compiler
 still uses the same sixteen-pass limit.
+
+A direct field check missed a state inside a pair nested in a tuple or
+list. Search the reachable layouts with cycle detection. The
+container-stacks program starts both servers together and interleaves
+forty pushes of positive and negative values. It checks each pop from
+each server and reads back both empty states. The independent actor
+matches the pinned reference on one, two and four workers.

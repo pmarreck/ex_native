@@ -90,8 +90,8 @@ impl Shapes {
     }
 }
 
-// Like a mailbox projection, a server state can recur behind a shared
-// tuple. Each initializer needs a separate nominal union, even when the
+// Like a mailbox projection, a server state can recur inside a
+// shared container. Each initializer needs a separate nominal union, even when the
 // initial state and the first transition have identical storage.
 impl Shapes {
     pub(crate) fn server_slot(&self, init: &FunctionId) -> Option<Type> {
@@ -132,11 +132,10 @@ impl Shapes {
                 // union with the same storage may hold unrelated atoms.
                 let parameter = self.parameter(prior).canonical_key();
                 if !self.alternatives(body).iter().any(|&member| {
-                    matches!(self.get(member), Some(Shape::Tuple(fields))
-                    if fields.iter().any(|field| {
-                        let field = field.canonical_key();
-                        field == prior.canonical_key() || field == parameter
-                    }))
+                    self.layout_reaches(member, |field| {
+                        let key = field.canonical_key();
+                        key == prior.canonical_key() || key == parameter
+                    })
                 }) {
                     continue;
                 }
