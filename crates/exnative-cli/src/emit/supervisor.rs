@@ -1,3 +1,4 @@
+mod initializer;
 use super::{
     Mapping, Representation, actor_exit_reason, application, down_message, emit_protected,
     exit_message, expression, monitor_message_matches, tuple_exit_status,
@@ -24,13 +25,30 @@ pub(super) fn start<'a>(
     rust.push_str("{ use actor_runtime::supervisor; ");
     // Evaluate the complete children list and options in the caller before
     // invoking any child_spec/1 callback. Restarts reuse its result.
-    for (index, child) in plan.children.iter().enumerate() {
+    for (index, child) in plan
+        .children
+        .iter()
+        .filter(|_| plan.initialize.is_none())
+        .enumerate()
+    {
         let inputs = child.arguments.inputs();
         for (position, input) in inputs.iter().enumerate() {
             write!(rust, "let _input{index}_{position} = ").unwrap();
             expression(input, indices, rust, line, mappings, representation);
             rust.push_str("; ");
         }
+    }
+    if let Some(init) = &plan.initialize {
+        rust.push_str("let _actor_callback = ");
+        expression(
+            &init.argument,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
+        rust.push_str("; ");
     }
     rust.push_str("let _name = ");
     if let Some(name) = &plan.name {
@@ -41,7 +59,12 @@ pub(super) fn start<'a>(
         rust.push_str("None");
     }
     rust.push_str("; let _children: Vec<supervisor::ChildSpec<ActorMessage, ActorExitReason, ActorDictionary>> = vec![");
-    for (index, child) in plan.children.iter().enumerate() {
+    for (index, child) in plan
+        .children
+        .iter()
+        .filter(|_| plan.initialize.is_none())
+        .enumerate()
+    {
         emit_child(
             child,
             FactoryKind::Supervisor(index),
@@ -82,7 +105,30 @@ pub(super) fn start<'a>(
         ), plan.failure, result);
     let taken = already_started(plan, result, representation);
     let (timeout, rollback) = timeout_paths(plan, result, representation);
-    write!(rust, "match supervisor::start_link(_actor, _name, move |_| Box::pin(async move {{ (_children, _settings) }}), {timeout}, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
+    let mut ignored = String::from("unreachable!()");
+    let mut rejected = String::from("unreachable!()");
+    rust.push_str("match supervisor::start_link(_actor, _name, ");
+    if let Some(init) = &plan.initialize {
+        rust.push_str("move |_actor| Box::pin(async move { match ");
+        emit_protected(&init.call, indices, rust, line, mappings, representation);
+        let error = actor_exit_reason("error", representation);
+        rust.push_str(" { Ok(initialized) => { ");
+        if let Some(flags) = init.flags {
+            initializer::ready(plan, flags, indices, rust, line, mappings, representation);
+        } else {
+            ignored = shapes.convert("\"ignore\"", Type::ATOM, result);
+            rust.push_str("Ok(None)");
+        }
+        rejected = shapes.convert(
+            "crate::ExnShared::new((\"error\", reason.0))",
+            plan.init_failure.expect("init failure"),
+            result,
+        );
+        write!(rust, " }}, Err(error) => Err({error}) }} }})").unwrap();
+    } else {
+        rust.push_str("move |_| Box::pin(async move { Ok(Some((_children, _settings))) })");
+    }
+    write!(rust, ", {timeout}, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Ignore) => {ignored}, Err(supervisor::StartFailure::Init(reason)) => {rejected}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
 }
 
 fn already_started(

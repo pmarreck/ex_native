@@ -173,6 +173,19 @@ EX
             | sort_by(.line, .column) | map(.receiver_argument) ==
               [false, true, false, true, false, false]' >/dev/null
       fi
+      if [[ $name == server-supervisor-init ]]; then
+        # The tree name appears once as ordinary data and twice as the
+        # callback module. Registration can prevent the second invocation.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.role == "value" and .atom == "Elixir.Tree")]
+            | sort_by(.line, .column) | map(.receiver_argument) == [false, true, true]' >/dev/null
+        # Leave the overload in place, removing only the one-argument target.
+        if exn check --actor --entry "$entry/0" missing-arity.ex >missing-arity.log 2>&1; then
+          echo "accepted a startup function at the wrong arity" >&2
+          exit 1
+        fi
+        grep -F 'missing public child start Service.start_link/1' missing-arity.log
+      fi
       # Keep the entire GenServer corpus on the normal branch policy.
       # Some other Elixir compatibility fixtures omit explicit fallbacks.
       (

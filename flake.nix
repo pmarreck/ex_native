@@ -1234,6 +1234,8 @@
         sed 's/4294967295/4294967296/' last-delay.ex >wide-delay.ex
         sed 's/4294967295/-1/' last-delay.ex >negative-delay.ex
         sed 's/shutdown: :infinity/type: :supervisor/;s/shutdown: :brutal_kill/type: :worker/' "$file" >implicit-delay.ex
+        file=${./tests/project/gen-server/supervisor-init.ex}
+        sed '/def start_link(input), do:/d' "$file" >missing-arity.ex
       '';
       projectSourceArgs = pkgs.lib.concatStringsSep " " [
         "kept-native ${./tests/m0/independent-location.ex} native KeptDefinition.run"
@@ -1294,6 +1296,9 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-supervisor-arguments ${./tests/project/gen-server/supervisor-arguments.ex} actor StartTree.run"
+        "server-supervisor-empty ${./tests/project/gen-server/supervisor-empty.ex} actor StartEmpty.run"
+        "server-supervisor-init ${./tests/project/gen-server/supervisor-init.ex} actor StartTree.run"
         "server-startup-exits ${./tests/project/gen-server/startup-exits.ex} actor ExitStart.run"
         "server-initializer-errors ${./tests/project/gen-server/initializer-errors.ex} actor CrashStart.run"
         "server-routing-identity ${./tests/project/gen-server/routing-identity.ex} actor RoutingIdentity.run"

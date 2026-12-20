@@ -832,9 +832,22 @@ registered name before invoking the initializer, in the new supervisor.
 List-based starts still prepare child specifications and settings in
 the caller, then transfer those values at initialization. The supervised
 identity, explicit stop and system termination programs matched pinned
-Elixir on one, two and four workers. The module-based compiler path is
-separate work. Compare the callback PID, name visibility, child startup
-and duplicate registration with pinned Elixir.
+Elixir on one, two and four workers.
+
+Module starts call the compiled init/1 after registration. A second
+attempt at the same name skips the callback. The caller sees :ignore
+only after the old registration has gone. A returned child specification
+selects its public start function by exact arity and captures the evaluated
+argument values for restarts. The startup tuple can contain arguments
+with different layouts. A missing arity fails analysis even when an
+overload exists.
+
+The supervisor-init, supervisor-empty and supervisor-arguments comparisons
+matched pinned Elixir with one, two and four workers. The source role
+check distinguishes the ordinary tree atom from both module arguments.
+This path covers an empty tree or one statically known specification.
+Multiple distinct specifications and runtime-selected startup functions
+still need their own dispatch and rollback tests.
 
 ### Initializer exceptions
 

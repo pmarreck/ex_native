@@ -1,3 +1,5 @@
+mod initializer;
+pub use initializer::Initializer;
 mod module_child;
 mod targets;
 use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
@@ -92,6 +94,8 @@ pub struct SupervisorChild {
 }
 
 pub struct SupervisorPlan {
+    pub initialize: Option<Initializer>,
+    pub init_failure: Option<Type>,
     pub stops: Vec<super::ServerStop>,
     pub timeout: Option<ShutdownTimeout>,
     pub children: Vec<SupervisorChild>,
@@ -112,6 +116,15 @@ impl Analyzer<'_> {
         &mut self,
         children: TypedExpr,
         options: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.supervisor_plan(children, options, None)
+    }
+
+    fn supervisor_plan(
+        &mut self,
+        children: TypedExpr,
+        options: TypedExpr,
+        initialize: Option<Initializer>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let invalid = |text: &'static str, span| self.reject("EXN-SUPERVISOR", text, span);
         let ExprKind::List { items, tail: None } = options.kind else {
@@ -142,7 +155,7 @@ impl Analyzer<'_> {
                 ("name", _) if value.ty.is_atom() => {
                     registered_name = Some(value);
                 }
-                ("strategy", ExprKind::Atom(name)) => {
+                ("strategy", ExprKind::Atom(name)) if initialize.is_none() => {
                     strategy = match name.as_str() {
                         "one_for_one" => Some(SupervisorStrategy::OneForOne),
                         "one_for_all" => Some(SupervisorStrategy::OneForAll),
@@ -150,10 +163,12 @@ impl Analyzer<'_> {
                         _ => return Err(invalid("unsupported supervisor strategy", &value.span)),
                     };
                 }
-                ("max_restarts", ExprKind::Integer(value)) if *value >= 0 => {
+                ("max_restarts", ExprKind::Integer(value))
+                    if initialize.is_none() && *value >= 0 =>
+                {
                     max_restarts = usize::try_from(*value).expect("64-bit supervised target");
                 }
-                ("max_seconds", ExprKind::Integer(value)) if *value > 0 => {
+                ("max_seconds", ExprKind::Integer(value)) if initialize.is_none() && *value > 0 => {
                     max_seconds = *value as u64;
                 }
                 _ => {
@@ -163,6 +178,9 @@ impl Analyzer<'_> {
                     ));
                 }
             }
+        }
+        if initialize.is_some() {
+            strategy = Some(SupervisorStrategy::OneForOne);
         }
         let strategy =
             strategy.ok_or_else(|| invalid("supervisor requires a strategy", &options.span))?;
@@ -175,6 +193,13 @@ impl Analyzer<'_> {
         let mut specifications = Vec::new();
         let mut ids = BTreeSet::new();
         let mut start_errors = CanonicalTypes::default();
+        if let Some(init) = &initialize
+            && let Some(layout) = init.child
+        {
+            let spec = self.returned_child(layout, &init.call.span)?;
+            self.supervisor_start_errors(&spec, &mut start_errors, &init.call.span)?;
+            specifications.push(spec);
+        }
         for child in items {
             let start_span = child.span.clone();
             let specification = self.supervisor_child(child)?;
@@ -205,6 +230,11 @@ impl Analyzer<'_> {
                     file,
                 }
             });
+        if let Some(init) = &initialize
+            && init.flags.is_some()
+        {
+            start_errors.insert(init.error);
+        }
         self.observed_exits.extend(start_errors.iter());
         let pid = self.shapes.actor_pid();
         let reference = self.shapes.actor_reference();
@@ -228,15 +258,31 @@ impl Analyzer<'_> {
                 stops.push(stop);
             }
         }
-        self.record_capability("supervisor", "Supervisor.start_link/2");
+        self.record_capability(
+            "supervisor",
+            initialize
+                .as_ref()
+                .map_or("Supervisor.start_link/2", |init| init.operation),
+        );
+        let ignored = initialize
+            .as_ref()
+            .filter(|init| init.flags.is_none())
+            .map(|_| (self.shapes.atom("ignore"), None));
+        let init_failure = initialize
+            .as_ref()
+            .map(|_| self.shapes.tuple(vec![Type::ATOM, self.actor_exit]));
         Ok((
             self.shapes.union_with_tags(
                 [(success, Some("ok")), (failure, Some("error"))]
                     .into_iter()
+                    .chain(ignored)
+                    .chain(init_failure.map(|ty| (ty, Some("error"))))
                     .chain(timeout.as_ref().map(|t| (t.result, Some("error"))))
                     .chain(already_started.map(|ty| (ty, Some("error")))),
             ),
             ExprKind::SupervisorStart(Box::new(SupervisorPlan {
+                initialize,
+                init_failure,
                 stops,
                 timeout,
                 children: specifications,

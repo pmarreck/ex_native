@@ -1638,3 +1638,20 @@ impl Shapes {
         self.intern_layout(layout)
     }
 }
+impl Shapes {
+    // Lists normally lose their length when all elements have the same
+    // representation. A child start tuple must choose one exact arity.
+    // Keep a closed prefix without changing the list's native storage.
+    pub(crate) fn fixed_arguments(&mut self, list: Type, head: Vec<Type>) -> Type {
+        let Some(Some(element)) = self.list_element(list) else {
+            return list;
+        };
+        if !(1..=255).contains(&head.len()) {
+            return list;
+        }
+        self.intern(Shape::ListPrefix {
+            element,
+            facts: ListFacts { head, rest: None },
+        })
+    }
+}

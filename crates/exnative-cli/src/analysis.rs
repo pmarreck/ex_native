@@ -384,7 +384,9 @@ pub enum Adapter {
     ActorSend {
         options: bool,
     },
-    SupervisorStart,
+    SupervisorStart {
+        three: bool,
+    },
     GenServer(gen_server::Operation),
     Puts {
         device: bool,
@@ -837,7 +839,9 @@ impl Adapter {
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
             ("ExNative.ETF", "serve_atom", 2) => Some(Self::EtfServe(EtfPayload::Atom)),
             ("ExNative.ETF", "serve_term", 2) => Some(Self::EtfServe(EtfPayload::Term)),
-            ("Supervisor", "start_link", 2) => Some(Self::SupervisorStart),
+            ("Supervisor", "start_link", n @ (2 | 3)) => {
+                Some(Self::SupervisorStart { three: n == 3 })
+            }
             ("random", "seed", 1) => Some(Self::Random(RandomOp::LegacySeed)),
             ("random", "uniform", 1) => Some(Self::Random(RandomOp::LegacyUniform)),
             ("rand", "seed", 2) => Some(Self::Random(RandomOp::Seed)),
@@ -2353,7 +2357,8 @@ impl Adapter {
             Self::ActorExitSignal => "erlang.exit/2",
             Self::ActorSend { options: false } => "erlang.send/2",
             Self::ActorSend { options: true } => "erlang.send/3",
-            Self::SupervisorStart => "Supervisor.start_link/2",
+            Self::SupervisorStart { three: false } => "Supervisor.start_link/2",
+            Self::SupervisorStart { three: true } => "Supervisor.start_link/3",
             Self::GenServer(op) => op.label,
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
@@ -2720,7 +2725,7 @@ impl Adapter {
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. }
             | Self::ActorTimer(_)
-            | Self::SupervisorStart
+            | Self::SupervisorStart { .. }
             | Self::ApplicationStart { .. }
             | Self::ApplicationStop { .. }
             | Self::GenServer(_) => "actor-context",
@@ -4118,6 +4123,10 @@ impl TypedExpr {
             ExprKind::SupervisorStart(plan) => plan.children.as_slice(),
             _ => &[],
         };
+        let supervisor_init = match &self.kind {
+            ExprKind::SupervisorStart(plan) => plan.initialize.as_ref(),
+            _ => None,
+        };
         let supervisor_name = match &self.kind {
             ExprKind::SupervisorStart(plan) => plan.name.as_ref(),
             _ => None,
@@ -4226,6 +4235,11 @@ impl TypedExpr {
                     .filter_map(|app| app.callback.as_ref())
                     .flat_map(|callback| &callback.shutdown)
                     .flat_map(|state| state.prepare.iter().chain(&state.stop)),
+            )
+            .chain(
+                supervisor_init
+                    .into_iter()
+                    .flat_map(|init| [&init.argument, &init.call]),
             )
             .chain(supervisor_name)
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
@@ -6633,7 +6647,7 @@ impl Analyzer<'_> {
         }
         let mut args: Vec<_> = inputs
             .iter()
-            .map(|argument| self.shapes.parameter(argument.ty))
+            .map(|argument| self.call_parameter(id, argument.ty))
             .collect();
         // A recursive call that extends an improper-list argument would make a
         // new instance at every depth. Widen the argument to the improper list
@@ -7632,6 +7646,16 @@ impl Analyzer<'_> {
                     let value = self.expression(value, caller, params)?;
                     self.require_map_key(key.ty, "map keys", &key.span)?;
                     typed.push((key, value));
+                }
+                if typed
+                    .iter()
+                    .any(|(key, _)| matches!(&key.kind, ExprKind::Atom(name) if name=="id"))
+                {
+                    for (key, value) in &mut typed {
+                        if matches!(&key.kind, ExprKind::Atom(name) if name=="start") {
+                            self.retain_start_arity(caller, value);
+                        }
+                    }
                 }
                 let fields = if typed.is_empty() {
                     None
@@ -11792,9 +11816,12 @@ impl Analyzer<'_> {
                 };
                 (node_type, ExprKind::Block(vec![value, node]))
             }
-            Adapter::SupervisorStart => {
+            Adapter::SupervisorStart { three } => {
                 let children = args.next().expect("resolved supervisor children");
                 let options = args.next().expect("resolved supervisor options");
+                if three || children.ty.is_atom() {
+                    return self.module_supervisor_start(children, options, args.next(), span);
+                }
                 return self.supervisor_start(children, options);
             }
             Adapter::GenServer(op) => return op.lower(self, args, span),

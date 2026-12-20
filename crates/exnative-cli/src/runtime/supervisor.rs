@@ -62,7 +62,7 @@ impl<M, R> Signals<M, R> {
 }
 
 
-type Initialization<'a, M, R, D> = Pin<Box<dyn Future<Output = (Vec<ChildSpec<M, R, D>>, Options)> + Send + 'a>>;
+type Initialization<'a, M, R, D> = Pin<Box<dyn Future<Output = Result<Option<(Vec<ChildSpec<M, R, D>>, Options)>, R>> + Send + 'a>>;
 type Starting<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 type Factory<M, R, D, T, E> =
     Box<dyn for<'a> Fn(&'a Actor<M, R, D>) -> Starting<'a, T, E> + Send + Sync>;
@@ -75,6 +75,8 @@ pub struct ChildSpec<M, R: ExitReason, D, E = R, T = Option<ActorId>> {
 }
 
 pub enum StartFailure<R> {
+    Ignore,
+    Init(R),
     Timeout,
     Child { id: &'static str, reason: R },
     AlreadyStarted(Option<ActorId>),
@@ -177,7 +179,20 @@ async fn run<M, R, D>(
     }
     // Initialization runs exactly once after registration. A failed name
     // claim cannot execute a user callback or create child processes.
-    let (specifications, options) = initialize(&actor).await;
+    let (specifications, options) = match initialize(&actor).await {
+        Ok(Some(plan)) => plan,
+        Ok(None) => {
+            actor.unlink(parent);
+            let _ = report.send(Err(StartFailure::Ignore));
+            return;
+        }
+        Err(reason) => {
+            actor.unlink(parent);
+            actor.mark_exit(reason.clone());
+            let _ = report.send(Err(StartFailure::Init(reason)));
+            return;
+        }
+    };
     let mut children: Vec<_> = specifications
         .into_iter()
         .map(|spec| Some(Child { spec, pid: None }))

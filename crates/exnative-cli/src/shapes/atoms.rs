@@ -97,6 +97,17 @@ impl AtomSets {
 }
 
 impl super::Shapes {
+    pub(crate) fn singleton_atom(&self, ty: super::Type) -> Option<&str> {
+        if let super::Type::Atom(set) = ty
+            && set != AtomSet::ANY
+        {
+            let names = self.atoms.names(set);
+            if names.len() == 1 {
+                return names.first().map(String::as_str);
+            }
+        }
+        None
+    }
     pub(crate) fn can_be_atom(&self, ty: super::Type, name: &str) -> bool {
         match ty {
             super::Type::Atom(set) if set != AtomSet::ANY => self.atoms.names(set).contains(name),

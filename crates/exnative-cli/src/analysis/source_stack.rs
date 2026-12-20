@@ -17,6 +17,11 @@ impl Analyzer<'_> {
         let mut startups = BTreeMap::new();
         for function in self.lowered.values() {
             function.body.walk(&mut |expr| match &expr.kind {
+                ExprKind::SupervisorStart(plan) => {
+                    if let Some(init) = &plan.initialize {
+                        pending.push((&init.call, false));
+                    }
+                }
                 ExprKind::GenServerStart(plan) => {
                     let ExprKind::Call(target, _) = &plan.init.kind else {
                         unreachable!("init callback")
