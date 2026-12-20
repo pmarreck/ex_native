@@ -9,6 +9,7 @@ defmodule NativeGenServerStartup.Worker do
       :ignore -> :ignore
       :stop -> {:stop, :bad_start}
       :error -> {:error, :rejected}
+      _ -> {:error, :unknown_mode}
     end
   end
 end
@@ -19,6 +20,8 @@ defmodule NativeGenServerStartup do
   def main do
     Process.flag(:trap_exit, true)
     caller = self()
+    IO.inspect(GenServer.start(Worker, {caller, :unknown}))
+    IO.inspect(Process.alive?(initialized(:unknown)))
     name = :exnative_genserver_start
 
     {:ok, linked} = GenServer.start_link(Worker, {caller, :ready}, name: name)

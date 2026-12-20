@@ -13,6 +13,9 @@ defmodule NativeGenServerActions.Worker do
 
       :timeout ->
         {:ok, observer, 0}
+
+      _ ->
+        {:error, :unknown_mode}
     end
   end
 
@@ -45,24 +48,27 @@ defmodule NativeGenServerActions do
   alias NativeGenServerActions.Worker
 
   def main do
-    {:ok, first} = GenServer.start(Worker, {self(), :continue})
+    IO.inspect(start(:unknown))
+    {:ok, first} = start(:continue)
     IO.inspect(event())
     IO.inspect(event())
     :ok = GenServer.stop(first)
     IO.inspect(event())
 
-    {:ok, second} = GenServer.start(Worker, {self(), :queued})
+    {:ok, second} = start(:queued)
     IO.inspect(event())
     :ok = GenServer.cast(second, :barrier)
     IO.inspect(event())
     :ok = GenServer.stop(second)
     IO.inspect(event())
 
-    {:ok, third} = GenServer.start(Worker, {self(), :timeout})
+    {:ok, third} = start(:timeout)
     IO.inspect(event())
     :ok = GenServer.stop(third)
     IO.inspect(event())
   end
+
+  defp start(mode), do: GenServer.start(Worker, {self(), mode})
 
   defp event do
     receive do {:event, value} -> value end

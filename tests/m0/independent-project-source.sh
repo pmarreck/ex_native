@@ -173,9 +173,16 @@ EX
             | sort_by(.line, .column) | map(.receiver_argument) ==
               [false, true, false, true, false, false]' >/dev/null
       fi
-      # These compatibility fixtures include non-exhaustive Elixir cases.
-      EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$file" "--$target" \
-        --entry "$entry/0" --out-dir "$name"
+      # Keep the entire GenServer corpus on the normal branch policy.
+      # Some other Elixir compatibility fixtures omit explicit fallbacks.
+      (
+        if [[ $name == server-* ]]; then
+          unset EXN_ALLOW_MISSING_ELSE
+        else
+          export EXN_ALLOW_MISSING_ELSE=1
+        fi
+        exn emit-rust "$file" "--$target" --entry "$entry/0" --out-dir "$name"
+      )
       jq -e '.original == {} and .original_macro_expansions == {} and
         .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
       cargo build --offline --frozen --manifest-path "$name/Cargo.toml"

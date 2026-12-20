@@ -854,5 +854,11 @@ workers. The oracle disables timestamped crash logs for this comparison.
 The startup-exits comparison exercises the transfer path without a
 raise. Both a monitored start and a linked start preserve the helper's
 shutdown tuple. An exhaustive catch inside init/1 consumes a different
-exit, then the server registers and stops normally. The independent
+exit. The caller checks the registered name and stops the server normally. The independent
 program matched the pinned runtime with one, two and four workers.
+
+The GenServer project fixtures compile with the default branch checks.
+The startup and action tests explicitly handle unknown modes and check
+the returned error. Both programs matched pinned Elixir with one, two
+and four actor workers. Other compatibility fixtures can still use the
+opt-in setting for Elixir's implicit branches.
