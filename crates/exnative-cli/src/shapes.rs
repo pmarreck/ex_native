@@ -131,7 +131,7 @@ pub(crate) struct ConfiguredField {
     pub offset: usize,
 }
 
-pub(super) type StartTargets = BTreeSet<(String, String)>;
+pub(super) type StartTargets = BTreeSet<(String, String, usize)>;
 
 pub(crate) type ConfiguredFields = std::sync::Arc<[ConfiguredField]>;
 
@@ -142,7 +142,7 @@ struct ShapeLayout<T = Type> {
     // A union alternative may have a known set of first tuple elements.
     // These facts constrain the alternative without changing its storage.
     tuple_tags: BTreeMap<TypeKey, BTreeSet<String>>,
-    // Exact pairs from child start tuples. These refine values only.
+    // Exact targets from child start tuples. These refine values only.
     start_targets: Option<Arc<StartTargets>>,
     io_scan_callback: Option<(String, String)>,
     // Keep literal map fields distinct when they carry a configured list

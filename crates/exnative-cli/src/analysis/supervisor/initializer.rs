@@ -2,6 +2,8 @@ use super::{
     Analyzer, ChildArguments, ChildId, Diagnostic, ExprKind, FunctionId, Shape, Span, Type,
     TypedExpr,
 };
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 pub struct Initializer {
     pub argument: TypedExpr,
@@ -17,6 +19,7 @@ pub struct Ready {
     pub result: Type,
     pub flags: Type,
     pub child: Option<Type>,
+    pub factories: Vec<(Type, Range<usize>)>,
 }
 
 impl Analyzer<'_> {
@@ -158,6 +161,7 @@ impl Analyzer<'_> {
                     result,
                     flags,
                     child,
+                    factories: Vec::new(),
                 });
             } else {
                 return Err(self.reject(
@@ -247,13 +251,13 @@ impl Analyzer<'_> {
     }
 
     // A returned child specification is already evaluated. Read its
-    // possible targets as pairs, and its arguments from
+    // possible targets by arity, and its arguments from
     // the actual returned list when constructing the restart factory.
-    pub(super) fn returned_child(
+    pub(super) fn returned_children(
         &mut self,
         layout: Type,
         span: &Span,
-    ) -> Result<super::SupervisorChild, Diagnostic> {
+    ) -> Result<Vec<super::SupervisorChild>, Diagnostic> {
         let unsupported = || {
             self.reject(
                 "EXN-SUPERVISOR",
@@ -288,19 +292,13 @@ impl Analyzer<'_> {
             .shapes
             .start_targets(fields["start"])
             .ok_or_else(unsupported)?;
-        let positions = match self.shapes.get(*arguments) {
-            Some(Shape::List(None)) => &[][..],
-            Some(Shape::ListPrefix { facts, .. }) if facts.rest.is_none() => facts.head.as_slice(),
-            _ => return Err(unsupported()),
-        };
-        for (module, name) in &targets {
-            let target = FunctionId::new(&self.project.module_id(module), name, positions.len());
+        // A target carries its proven argument count even if joining
+        // homogeneous lists erased their different prefix lengths.
+        let mut groups = BTreeMap::new();
+        for (module, name, arity) in targets {
+            let target = FunctionId::new(&self.project.module_id(&module), &name, arity);
             if !self.definitions.get(&target).is_some_and(|def| {
-                def.public
-                    && def
-                        .module_atom
-                        .as_deref()
-                        .is_none_or(|name| name == module.as_str())
+                def.public && def.module_atom.as_deref().is_none_or(|atom| atom == module)
             }) {
                 return Err(self.reject(
                     "EXN-SUPERVISOR",
@@ -308,23 +306,55 @@ impl Analyzer<'_> {
                     span,
                 ));
             }
+            groups
+                .entry(arity)
+                .or_insert_with(BTreeSet::new)
+                .insert((module, name));
         }
-        let inputs = positions
-            .iter()
-            .enumerate()
-            .map(|(index, &ty)| TypedExpr {
-                id: format!("returned.{index}"),
-                span: span.clone(),
-                ty,
-                kind: ExprKind::SupervisorArgument(index),
-            })
-            .collect::<Vec<_>>();
-        let args = if targets.len() > 1 {
-            ChildArguments::ReturnedTargets(inputs)
-        } else {
-            inputs.into()
-        };
-        self.module_starts(ChildId::Returned, policy, targets, args, "returned", span)
+        let arguments = *arguments;
+        let mut factories = Vec::new();
+        for (arity, targets) in groups {
+            let positions = match self.shapes.get(arguments) {
+                Some(Shape::List(None)) if arity == 0 => Vec::new(),
+                Some(Shape::List(Some(element))) => vec![*element; arity],
+                Some(Shape::ListPrefix { facts, .. })
+                    if facts.head.len() == arity && facts.rest.is_none() =>
+                {
+                    facts.head.clone()
+                }
+                _ => {
+                    return Err(self.reject(
+                        "EXN-SUPERVISOR",
+                        "unknown child argument layout",
+                        span,
+                    ));
+                }
+            };
+            let inputs = positions
+                .into_iter()
+                .enumerate()
+                .map(|(index, ty)| TypedExpr {
+                    id: format!("returned.{arity}.{index}"),
+                    span: span.clone(),
+                    ty,
+                    kind: ExprKind::SupervisorArgument(index),
+                })
+                .collect::<Vec<_>>();
+            let args = if targets.len() > 1 {
+                ChildArguments::ReturnedTargets(inputs)
+            } else {
+                inputs.into()
+            };
+            factories.push(self.module_starts(
+                ChildId::Returned,
+                policy,
+                targets,
+                args,
+                &format!("returned.{arity}"),
+                span,
+            )?);
+        }
+        Ok(factories)
     }
 }
 

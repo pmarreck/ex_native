@@ -107,70 +107,83 @@ pub(super) fn ready<'a>(
     let mut children = Vec::new(); "#
     )
     .unwrap();
-    if let Some(layout) = plan
-        .initialize
-        .as_ref()
-        .and_then(|init| init.ready.as_ref()?.child)
+    if let Some(ready) = &init.ready
+        && let Some(layout) = ready.child
     {
-        let variants = repr.shapes.alternatives(&layout);
         let union = match repr.shapes.layout(layout) {
             (Repr::Shape(id), Some(Shape::Union(_))) => Some(id),
             _ => None,
         };
-        assert_eq!(variants.len(), plan.children.len());
         rust.push_str("let mut ids = std::collections::BTreeSet::new(); for child in initialized.1.1.iter() { ");
         if union.is_some() {
             rust.push_str("match child { ");
         }
-        for (factory, (&layout, spec)) in variants.iter().zip(&plan.children).enumerate() {
+        for (variant, (layout, factories)) in ready.factories.iter().enumerate() {
+            let layout = *layout;
             if let Some(id) = union {
-                write!(rust, "Shape{id}::V{factory}(child) => {{ ").unwrap();
+                write!(rust, "Shape{id}::V{variant}(child) => {{ ").unwrap();
             }
             let start = read(layout, "child", "start", None, repr);
-            let arity = spec.arguments.inputs().len();
             let id = read(layout, "child", "id", Some(Type::ATOM), repr);
             let duplicate = atom("_child_id");
             write!(rust, "let _child_id = {id}; if !ids.insert(_child_id) {{ return Err(failure(\"start_spec\", \"duplicate_child_name\", {duplicate})); }} let start = {start}; ").unwrap();
-            if arity > 0 {
-                write!(
+            let select = factories.len() > 1;
+            if select {
+                rust.push_str("match start.2.len() { ");
+            }
+            for factory in factories.clone() {
+                let spec = &plan.children[factory];
+                let arity = spec.arguments.inputs().len();
+                if select {
+                    write!(rust, "{arity} => {{ ").unwrap();
+                }
+                if arity > 0 {
+                    write!(
                     rust,
                     "let (args,_) = start.2.match_prefix::<{arity}>(true).ok_or_else(_invalid)?; "
                 )
                 .unwrap();
-                let Some(Shape::Map(_, Some(fields))) = repr.shapes.get(layout) else {
-                    unreachable!()
-                };
-                let Some(Shape::Tuple(parts)) = repr.shapes.get(fields["start"]) else {
-                    unreachable!()
-                };
-                let element = repr
-                    .shapes
-                    .list_element(parts[2])
-                    .flatten()
-                    .expect("nonempty startup arguments");
-                for (index, input) in spec.arguments.inputs().iter().enumerate() {
-                    let value = format!("args[{index}].clone()");
-                    let value = if repr.shapes.same_repr(element, input.ty) {
-                        value
-                    } else {
-                        let narrow =
-                            super::super::tail::narrow_result(element, input.ty, repr.shapes);
-                        format!("{{ let _result = {value}; {narrow} }}")
+                    let Some(Shape::Map(_, Some(fields))) = repr.shapes.get(layout) else {
+                        unreachable!()
                     };
-                    write!(rust, "let _input{factory}_{index} = {value}; ").unwrap();
+                    let Some(Shape::Tuple(parts)) = repr.shapes.get(fields["start"]) else {
+                        unreachable!()
+                    };
+                    let element = repr
+                        .shapes
+                        .list_element(parts[2])
+                        .flatten()
+                        .expect("nonempty startup arguments");
+                    for (index, input) in spec.arguments.inputs().iter().enumerate() {
+                        let value = format!("args[{index}].clone()");
+                        let value = if repr.shapes.same_repr(element, input.ty) {
+                            value
+                        } else {
+                            let narrow =
+                                super::super::tail::narrow_result(element, input.ty, repr.shapes);
+                            format!("{{ let _result = {value}; {narrow} }}")
+                        };
+                        write!(rust, "let _input{factory}_{index} = {value}; ").unwrap();
+                    }
+                }
+                rust.push_str("children.push(");
+                emit_child(
+                    spec,
+                    FactoryKind::Supervisor(factory),
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    repr,
+                );
+                rust.push_str("); ");
+                if select {
+                    rust.push_str("} ");
                 }
             }
-            rust.push_str("children.push(");
-            emit_child(
-                spec,
-                FactoryKind::Supervisor(factory),
-                indices,
-                rust,
-                line,
-                mappings,
-                repr,
-            );
-            rust.push_str("); ");
+            if select {
+                rust.push_str("_ => return Err(_invalid()), } ");
+            }
             if union.is_some() {
                 rust.push_str("} ");
             }

@@ -229,7 +229,7 @@ impl Analyzer<'_> {
     fn supervisor_plan(
         &mut self,
         children: TypedExpr,
-        initialize: Option<Initializer>,
+        mut initialize: Option<Initializer>,
         policy: Policy,
         registered_name: Option<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
@@ -249,15 +249,19 @@ impl Analyzer<'_> {
         let mut specifications = Vec::new();
         let mut ids = BTreeSet::new();
         let mut start_errors = CanonicalTypes::default();
-        if let Some(init) = &initialize
-            && let Some(layout) = init.ready.as_ref().and_then(|plan| plan.child)
+        if let Some(init) = &mut initialize
+            && let Some(ready) = &mut init.ready
+            && let Some(layout) = ready.child
         {
-            // Match each possible layout to a factory. The actual list
-            // determines order, multiplicity and duplicate IDs at startup.
+            // A list of one PID and a list of two PIDs share storage.
+            // Keep the factory range for each variant in analysis order.
             for layout in self.shapes.alternatives(&layout).to_vec() {
-                let spec = self.returned_child(layout, &init.call.span)?;
-                self.supervisor_start_errors(&spec, &mut start_errors, &init.call.span)?;
-                specifications.push(spec);
+                let first = specifications.len();
+                for spec in self.returned_children(layout, &init.call.span)? {
+                    self.supervisor_start_errors(&spec, &mut start_errors, &init.call.span)?;
+                    specifications.push(spec);
+                }
+                ready.factories.push((layout, first..specifications.len()));
             }
         }
         for child in items {

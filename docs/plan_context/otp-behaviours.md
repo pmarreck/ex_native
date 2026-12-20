@@ -1203,9 +1203,15 @@ reuses the selected pair and arguments. The extra facts affect
 analysis only. Widening an argument or encountering an unknown target
 discards the evidence required for exhaustive dispatch.
 
-The supervisor-restarts comparison uses Worker.first and Other.second.
-Both opposite combinations exist and would raise. The reachability
-check excludes them and distinguishes a third tuple printed as data.
-Stopping the first child triggers one_for_all. Both children restart
-in order with new process IDs. The reference and the actor executable
-matched with one, two and four workers.
+A list of one PID has the same storage as a list of two PIDs. Retain
+the arity when joining child specifications. At startup the length
+of the returned argument list selects a group of possible targets.
+The module and function then select one member of that group. An
+open list of unknown length does not establish any exact arities.
+
+The supervisor-restarts comparison uses Worker.first/1, Other.second/1
+and Worker.first/2. Worker.second/1 and Other.first/1 both exist and
+would raise. The reachability check excludes them and distinguishes
+a tuple printed as data. Stopping the first child triggers one_for_all.
+All three children restart in order with new process IDs. The reference
+and actor executable matched with one, two and four workers.

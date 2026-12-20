@@ -256,8 +256,8 @@ fn startup_pairs_preserve_correlations_without_changing_storage() {
         shapes.start_targets(joined),
         Some(
             [
-                ("Elixir.Worker".into(), "first".into()),
-                ("Elixir.Other".into(), "second".into()),
+                ("Elixir.Worker".into(), "first".into(), 0),
+                ("Elixir.Other".into(), "second".into(), 0),
             ]
             .into()
         )
@@ -285,4 +285,28 @@ fn startup_pair_widening_never_keeps_a_partial_dispatch_table() {
     assert_eq!(shapes.start_targets(exact).unwrap().len(), LIMIT);
     let wide = shapes.union(options);
     assert!(shapes.start_targets(wide).is_none());
+}
+
+#[test]
+fn equal_list_storage_keeps_each_child_start_arity() {
+    let mut shapes = Shapes::default();
+    let module = shapes.atom("Elixir.Worker");
+    let name = shapes.atom("start_link");
+    let list = shapes.list(Some(Type::Integer));
+    let mut starts = Vec::new();
+    for arity in [1, 2] {
+        let arguments = shapes.fixed_arguments(list, vec![Type::Integer; arity]);
+        let tuple = shapes.tuple(vec![module, name, arguments]);
+        starts.push(shapes.retain_start_targets(tuple));
+    }
+    assert!(shapes.same_repr(starts[0], starts[1]));
+    let joined = shapes.union(starts);
+    let targets = shapes.start_targets(joined).unwrap();
+    assert_eq!(
+        targets.into_iter().map(|(_, _, n)| n).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    let open = shapes.tuple(vec![module, name, list]);
+    let unknown = shapes.union([joined, open]);
+    assert!(shapes.start_targets(unknown).is_none());
 }

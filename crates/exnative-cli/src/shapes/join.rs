@@ -258,7 +258,7 @@ impl Shapes {
 }
 
 impl Shapes {
-    // Preserve the module and function together before joining children.
+    // Preserve the module, function and arity before joining children.
     // Their independent atom sets would admit pairs that no child returned.
     pub(crate) fn retain_start_targets(&mut self, tuple: Type) -> Type {
         let Type::Shape(index) = tuple else {
@@ -282,12 +282,18 @@ impl Shapes {
         let Shape::Tuple(parts) = self.get(tuple)? else {
             return None;
         };
-        let [module, function, _] = parts.as_slice() else {
+        let [module, function, arguments] = parts.as_slice() else {
             return None;
+        };
+        let arity = match self.get(*arguments)? {
+            Shape::List(None) => 0,
+            Shape::ListPrefix { facts, .. } if facts.rest.is_none() => facts.head.len(),
+            _ => return None,
         };
         Some(BTreeSet::from([(
             self.singleton_atom(*module)?.to_owned(),
             self.singleton_atom(*function)?.to_owned(),
+            arity,
         )]))
     }
 }
