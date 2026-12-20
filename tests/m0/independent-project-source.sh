@@ -302,8 +302,20 @@ EX
           has("RecursiveCatch.absorb/0") and has("RecursiveCatch.nested_list/1") and
           (has("RecursiveCatch.unreachable/1") | not)' "$name/reachability.json" >/dev/null
       fi
-      cargo build --offline --frozen --manifest-path "$name/Cargo.toml"
+      # Each new package has the same binary name. Share only the Cargo
+      # target directory inside this sandbox, require a new application
+      # from this manifest and save it before building the next one.
+      artifacts="$PWD/cargo-target"
+      cargo build --offline --frozen --manifest-path "$name/Cargo.toml" \
+        --target-dir "$artifacts" --message-format=json-render-diagnostics >"$name/build.jsonl"
+      binary="$artifacts/debug/exnative-application"
+      jq -se --arg manifest "$PWD/$name/Cargo.toml" --arg binary "$binary" '
+        [.[] | select(.reason == "compiler-artifact" and .target.name == "exnative-application")] |
+        length == 1 and .[0].fresh == false and .[0].manifest_path == $manifest and .[0].executable == $binary
+      ' "$name/build.jsonl" >/dev/null
+      mkdir -p "$name/target/debug"
       executable="$PWD/$name/target/debug/exnative-application"
+      cp "$binary" "$executable"
       workers=(1)
       if [[ $target == actor ]]; then
         workers+=(2 4)

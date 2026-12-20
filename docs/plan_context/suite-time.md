@@ -613,6 +613,23 @@ workers. Each replay used one worker and reproduced both streams.
 In a third build the harness inserted one extra output line in the
 generated Rust for server-interop. All four programs rebuilt, with
 the same 13 reused dependencies. Exactly one comparison failed,
-on that line of server-interop stdout. The four-case sample cannot
-establish full corpus parity. Check the complete manifest, including
-the separate negative builds, before changing the suite.
+on that line of server-interop stdout.
+
+### Cargo reuse across the project source checks
+
+The 206-entry pilot built all 206 applications. Cargo built the five
+dependencies once each and reported 470 uses of fresh dependency
+artifacts. The 207-entry project comparison then passed with a shared
+target directory inside the Nix sandbox. This includes the overloaded
+supervisor restart, both output streams and the original actor worker
+counts. The four negative builds still use separate directories.
+
+Every program has the same binary name. Before running it, the test
+requires exactly one application artifact from the current manifest,
+a fresh flag of false and the expected executable path. It copies the
+binary to the program's own directory. In the four-program control,
+the check rejected a cached application, a different manifest, a
+different executable path, a missing record and a duplicate record.
+The single-program mutation still changed just the expected output
+line. The full comparison establishes parity. The CPU measurement
+above covers only the four-program sample.
