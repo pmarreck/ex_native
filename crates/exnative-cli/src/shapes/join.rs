@@ -1,7 +1,8 @@
 //! Each runtime variant can carry several different atom refinements.
 //! Their join loses correlations between fields but must retain every
 //! possible input. A recursive name is nominal and joins only with itself.
-use super::{Repr, Shape, ShapeLayout, Shapes, Type, TypeKey};
+use super::atoms::LIMIT as ATOM_LIMIT;
+use super::{Repr, Shape, ShapeLayout, Shapes, StartTargets, Type, TypeKey};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -90,18 +91,26 @@ impl Shapes {
                     memo.insert(key, joined);
                     return joined;
                 }
-                // Equal storage keys establish identical field order and
-                // non-type metadata. Use the interner's exhaustive traversal
+                // Equal storage keys establish identical field order. Join
+                // target pairs separately below. Use the interner's exhaustive traversal
                 // for both sides so new shape fields cannot be missed here.
                 let layout = self.shapes[a.0].clone();
                 let mut fields = Vec::new();
                 self.shapes[b.0].shape.project(|ty| fields.push(ty));
                 let mut fields = fields.into_iter();
-                let merged = layout.map_fields(|ty| {
+                let mut merged = layout.map_fields(|ty| {
                     let other = fields.next().expect("matching layout field");
                     self.join_fields(ty, other, memo)
                 });
                 assert!(fields.next().is_none());
+                merged.start_targets = self.shapes[a.0]
+                    .start_targets
+                    .as_ref()
+                    .zip(self.shapes[b.0].start_targets.as_ref())
+                    .and_then(|(x, y)| {
+                        let pairs = x.as_ref() | y.as_ref();
+                        (pairs.len() <= ATOM_LIMIT).then(|| pairs.into())
+                    });
                 self.intern_joined(merged)
             }
             _ => unreachable!("distinct scalars only share storage for atom sets"),
@@ -116,6 +125,9 @@ impl ShapeLayout {
     // changes when we join facts or discard them at a call boundary.
     fn map_fields(mut self, field: impl FnMut(Type) -> Type) -> Self {
         let merged = self.shape.project(field);
+        // Argument widening discards correlated facts. A join may restore
+        // them only when both sides supplied complete target information.
+        self.start_targets = None;
         if let (Shape::Union(original), Shape::Union(updated)) = (&self.shape, &merged) {
             self.tuple_tags = original
                 .iter()
@@ -242,5 +254,40 @@ impl Shapes {
         };
         fields[1] = self.atom(provider);
         self.intern_layout(layout)
+    }
+}
+
+impl Shapes {
+    // Preserve the module and function together before joining children.
+    // Their independent atom sets would admit pairs that no child returned.
+    pub(crate) fn retain_start_targets(&mut self, tuple: Type) -> Type {
+        let Type::Shape(index) = tuple else {
+            return tuple;
+        };
+        let Some(targets) = self.start_targets(tuple) else {
+            return tuple;
+        };
+        let mut layout = self.shapes[index.0].clone();
+        layout.start_targets = Some(targets.into());
+        self.intern_layout(layout)
+    }
+
+    pub(crate) fn start_targets(&self, tuple: Type) -> Option<StartTargets> {
+        let Type::Shape(index) = tuple else {
+            return None;
+        };
+        if let Some(pairs) = &self.shapes[index.0].start_targets {
+            return Some(pairs.as_ref().clone());
+        }
+        let Shape::Tuple(parts) = self.get(tuple)? else {
+            return None;
+        };
+        let [module, function, _] = parts.as_slice() else {
+            return None;
+        };
+        Some(BTreeSet::from([(
+            self.singleton_atom(*module)?.to_owned(),
+            self.singleton_atom(*function)?.to_owned(),
+        )]))
     }
 }

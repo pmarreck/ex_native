@@ -65,6 +65,7 @@ impl Storage {
             shape,
             first_tuple_atom,
             tuple_tags,
+            start_targets: _,
             io_scan_callback,
             configured_fields,
             recursive_map,

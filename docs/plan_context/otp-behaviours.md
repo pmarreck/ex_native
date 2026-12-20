@@ -1192,5 +1192,20 @@ select between two supervisor modules. The first uses different
 startup arities. The second uses the same arity and argument types
 for both children. The second refusal names :refusing instead of
 :right. Both results matched pinned Elixir with one, two and four
-workers. Startup modules, function names and arities must still be
-known for each layout.
+workers.
+
+### Returned startup functions
+
+Two child specifications can have identical argument types and call
+different functions. The compiler records each module and function
+together before the specifications reach the same list. A restart
+reuses the selected pair and arguments. The extra facts affect
+analysis only. Widening an argument or encountering an unknown target
+discards the evidence required for exhaustive dispatch.
+
+The supervisor-restarts comparison uses Worker.first and Other.second.
+Both opposite combinations exist and would raise. The reachability
+check excludes them and distinguishes a third tuple printed as data.
+Stopping the first child triggers one_for_all. Both children restart
+in order with new process IDs. The reference and the actor executable
+matched with one, two and four workers.

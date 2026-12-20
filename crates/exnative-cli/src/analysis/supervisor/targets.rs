@@ -1,9 +1,9 @@
-//! The callback selects an exact module and function pair. Store that
+//! A child specification selects an exact module and function pair. Store that
 //! selection with the arguments for all restarts, then dispatch only to
 //! pairs that a returning branch constructed.
 use super::{
-    Analyzer, ChildArguments, ChildRestart, ChildShutdown, Diagnostic, ExprKind, FunctionId, Span,
-    SupervisorChild, Type, TypedExpr,
+    Analyzer, ChildArguments, ChildId, ChildRestart, ChildShutdown, Diagnostic, ExprKind,
+    FunctionId, Span, SupervisorChild, Type, TypedExpr,
 };
 use crate::analysis::{CaseClause, Comparison, MatchCheck, MatchFailure};
 use std::collections::BTreeSet;
@@ -11,19 +11,21 @@ use std::collections::BTreeSet;
 impl Analyzer<'_> {
     pub(super) fn module_starts(
         &mut self,
-        id: String,
+        id: impl Into<ChildId>,
         policy: (ChildRestart, ChildShutdown),
         targets: BTreeSet<(String, String)>,
         arguments: ChildArguments,
         site: &str,
         span: &Span,
     ) -> Result<SupervisorChild, Diagnostic> {
-        let (_, positions, select) = arguments.callback().expect("module child");
-        let arity = positions.len();
+        let arity = arguments.callback().map_or_else(
+            || arguments.inputs().len(),
+            |(_, positions, _)| positions.len(),
+        );
         let project = self.project;
         let target =
             |module: &str, name: &str| FunctionId::new(&project.module_id(module), name, arity);
-        if !select {
+        if targets.len() == 1 {
             let (module, name) = targets.first().expect("at least one returning branch");
             return self.plan_child(id, policy, target(module, name), arguments, site, span);
         }

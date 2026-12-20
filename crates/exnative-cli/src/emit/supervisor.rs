@@ -303,7 +303,18 @@ pub(super) fn emit_child<'a>(
             }
             rust.push_str("; ");
         }
-        child.arguments.inputs().len()
+        let arity = child.arguments.inputs().len();
+        if child.arguments.returned_targets() {
+            write!(
+                rust,
+                "let _child_arg{arity} = start.0; let _child_arg{} = start.1; ",
+                arity + 1
+            )
+            .unwrap();
+            arity + 2
+        } else {
+            arity
+        }
     };
     let id = match &child.id {
         ChildId::Static(name) => format!("{name:?}"),

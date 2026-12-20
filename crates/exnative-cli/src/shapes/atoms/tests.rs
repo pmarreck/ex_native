@@ -235,3 +235,54 @@ fn prefix_facts_survive_storage_sharing_and_join_conservatively() {
         any.canonical_key()
     );
 }
+
+#[test]
+fn startup_pairs_preserve_correlations_without_changing_storage() {
+    let mut shapes = Shapes::default();
+    let empty = shapes.list(None);
+    let worker = shapes.atom("Elixir.Worker");
+    let other = shapes.atom("Elixir.Other");
+    let first = shapes.atom("first");
+    let second = shapes.atom("second");
+    let a = shapes.tuple(vec![worker, first, empty]);
+    let b = shapes.tuple(vec![other, second, empty]);
+    let x = shapes.retain_start_targets(a);
+    let y = shapes.retain_start_targets(b);
+    let joined = shapes.union([x, y, x]);
+    let reversed = shapes.union([y, x]);
+    assert_eq!(joined.canonical_key(), reversed.canonical_key());
+    assert!(shapes.same_repr(a, joined));
+    assert_eq!(
+        shapes.start_targets(joined),
+        Some(
+            [
+                ("Elixir.Worker".into(), "first".into()),
+                ("Elixir.Other".into(), "second".into()),
+            ]
+            .into()
+        )
+    );
+    let widened = shapes.parameter(joined);
+    assert!(shapes.start_targets(widened).is_none());
+    let unknown = shapes.union([x, widened]);
+    assert!(shapes.start_targets(unknown).is_none());
+    let plain = shapes.union([a, b]);
+    assert!(shapes.start_targets(plain).is_none());
+}
+
+#[test]
+fn startup_pair_widening_never_keeps_a_partial_dispatch_table() {
+    let mut shapes = Shapes::default();
+    let empty = shapes.list(None);
+    let start = shapes.atom("start");
+    let mut options = Vec::new();
+    for index in 0..=LIMIT {
+        let module = shapes.atom(&format!("Elixir.Worker{index}"));
+        let tuple = shapes.tuple(vec![module, start, empty]);
+        options.push(shapes.retain_start_targets(tuple));
+    }
+    let exact = shapes.union(options[..LIMIT].iter().copied());
+    assert_eq!(shapes.start_targets(exact).unwrap().len(), LIMIT);
+    let wide = shapes.union(options);
+    assert!(shapes.start_targets(wide).is_none());
+}

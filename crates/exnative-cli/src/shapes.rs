@@ -10,6 +10,7 @@ pub(crate) use repr::Repr;
 use crate::analysis::{FunctionId, Type};
 use crate::wire::StructInspection;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 // The pinned runtime enumerates these fixed heap-limit keys in lexical
 // order. This also permits inspecting them inside default process info.
@@ -130,6 +131,8 @@ pub(crate) struct ConfiguredField {
     pub offset: usize,
 }
 
+pub(super) type StartTargets = BTreeSet<(String, String)>;
+
 pub(crate) type ConfiguredFields = std::sync::Arc<[ConfiguredField]>;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -139,6 +142,8 @@ struct ShapeLayout<T = Type> {
     // A union alternative may have a known set of first tuple elements.
     // These facts constrain the alternative without changing its storage.
     tuple_tags: BTreeMap<TypeKey, BTreeSet<String>>,
+    // Exact pairs from child start tuples. These refine values only.
+    start_targets: Option<Arc<StartTargets>>,
     io_scan_callback: Option<(String, String)>,
     // Keep literal map fields distinct when they carry a configured list
     // through storage. A new map layout starts without the old evidence.
@@ -284,6 +289,7 @@ impl Shapes {
             shape: Shape::Map(None, None),
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
+            start_targets: None,
             io_scan_callback: None,
             configured_fields: None,
             recursive_map: Some(Box::new(RecursiveMapKey {
@@ -1207,6 +1213,7 @@ impl Shapes {
                     .into_values()
                     .filter_map(|(ty, tags)| tags.map(|tags| (ty.canonical_key(), tags)))
                     .collect(),
+                start_targets: None,
                 io_scan_callback: None,
                 configured_fields: None,
                 recursive_map: None,
@@ -1296,6 +1303,7 @@ impl Shapes {
             shape: Shape::Map(fields, facts),
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
+            start_targets: None,
             io_scan_callback: None,
             configured_fields: None,
             recursive_map: None,
@@ -1338,6 +1346,7 @@ impl Shapes {
             shape: Shape::Tuple(fields),
             first_tuple_atom: Some(tag.to_owned()),
             tuple_tags: BTreeMap::new(),
+            start_targets: None,
             io_scan_callback: None,
             configured_fields: None,
             recursive_map: None,
@@ -1353,6 +1362,7 @@ impl Shapes {
             shape: Shape::Tuple(fields),
             first_tuple_atom: Some("get_until".into()),
             tuple_tags: BTreeMap::new(),
+            start_targets: None,
             io_scan_callback: Some((module, function)),
             configured_fields: None,
             recursive_map: None,
@@ -1494,6 +1504,7 @@ impl Shapes {
             },
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
+            start_targets: None,
             io_scan_callback: None,
             configured_fields: None,
             recursive_map: None,
@@ -1592,6 +1603,7 @@ impl Shapes {
             shape,
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
+            start_targets: None,
             io_scan_callback: None,
             configured_fields: None,
             recursive_map: None,

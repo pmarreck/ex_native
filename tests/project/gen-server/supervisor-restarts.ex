@@ -1,0 +1,42 @@
+defmodule Worker do
+  use GenServer
+
+  def first(parent), do: GenServer.start_link(__MODULE__, {parent, :first})
+  def second(_), do: raise("impossible Worker.second")
+  def init({parent, label}) do
+    send(parent, {:started, label, self()})
+    {:ok, label}
+  end
+end
+
+defmodule Other do
+  def first(_), do: raise("impossible Other.first")
+  def second(parent), do: GenServer.start_link(Worker, {parent, :second})
+end
+
+defmodule Tree do
+  use Supervisor
+
+  def init(parent) do
+    IO.inspect({Worker, :first, [:data]})
+    Supervisor.init([
+      %{id: :left, start: {Worker, :first, [parent]}},
+      %{id: :right, start: {Other, :second, [parent]}}
+    ], strategy: :one_for_all)
+  end
+end
+
+defmodule MultipleChildren do
+  def run do
+    {:ok, root} = Supervisor.start_link(Tree, self(), name: :tree)
+    first = receive do {:started, label, pid} -> IO.inspect(label); pid end
+    second = receive do {:started, label, pid} -> IO.inspect(label); pid end
+    IO.inspect({first != second, Process.alive?(first), Process.alive?(second)})
+    :ok = GenServer.stop(first)
+    again = receive do {:started, label, pid} -> IO.inspect(label); pid end
+    last = receive do {:started, label, pid} -> IO.inspect(label); pid end
+    IO.inspect({again != first, last != second, Process.alive?(first), Process.alive?(second)})
+    IO.inspect(Supervisor.stop(root))
+    IO.inspect({Process.alive?(again), Process.alive?(last), Process.whereis(:tree)})
+  end
+end

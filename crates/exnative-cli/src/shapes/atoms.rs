@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-const LIMIT: usize = 64;
+pub(super) const LIMIT: usize = 64;
 
 /// Zero is the top element. The next slot describes the closed set of
 /// compiled module names. Remaining slots name nonempty exact sets.

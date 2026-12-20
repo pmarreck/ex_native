@@ -1,4 +1,7 @@
-use super::{Analyzer, ChildId, Diagnostic, ExprKind, FunctionId, Shape, Span, Type, TypedExpr};
+use super::{
+    Analyzer, ChildArguments, ChildId, Diagnostic, ExprKind, FunctionId, Shape, Span, Type,
+    TypedExpr,
+};
 
 pub struct Initializer {
     pub argument: TypedExpr,
@@ -244,7 +247,7 @@ impl Analyzer<'_> {
     }
 
     // A returned child specification is already evaluated. Read its
-    // concrete target from singleton facts, and its arguments from
+    // possible targets as pairs, and its arguments from
     // the actual returned list when constructing the restart factory.
     pub(super) fn returned_child(
         &mut self,
@@ -278,43 +281,50 @@ impl Analyzer<'_> {
         else {
             return Err(unsupported());
         };
-        let [module, function, arguments] = start.as_slice() else {
+        let [_, _, arguments] = start.as_slice() else {
             return Err(unsupported());
         };
-        let module = self
+        let targets = self
             .shapes
-            .singleton_atom(*module)
-            .ok_or_else(unsupported)?;
-        let name = self
-            .shapes
-            .singleton_atom(*function)
+            .start_targets(fields["start"])
             .ok_or_else(unsupported)?;
         let positions = match self.shapes.get(*arguments) {
             Some(Shape::List(None)) => &[][..],
             Some(Shape::ListPrefix { facts, .. }) if facts.rest.is_none() => facts.head.as_slice(),
             _ => return Err(unsupported()),
         };
-        let target = FunctionId::new(&self.project.module_id(module), name, positions.len());
-        if !self.definitions.get(&target).is_some_and(|def| {
-            def.public && def.module_atom.as_deref().is_none_or(|name| name == module)
-        }) {
-            return Err(self.reject(
-                "EXN-SUPERVISOR",
-                format!("missing public child start {target}"),
-                span,
-            ));
+        for (module, name) in &targets {
+            let target = FunctionId::new(&self.project.module_id(module), name, positions.len());
+            if !self.definitions.get(&target).is_some_and(|def| {
+                def.public
+                    && def
+                        .module_atom
+                        .as_deref()
+                        .is_none_or(|name| name == module.as_str())
+            }) {
+                return Err(self.reject(
+                    "EXN-SUPERVISOR",
+                    format!("missing public child start {target}"),
+                    span,
+                ));
+            }
         }
         let inputs = positions
             .iter()
             .enumerate()
             .map(|(index, &ty)| TypedExpr {
-                id: format!("{target}.returned.{index}"),
+                id: format!("returned.{index}"),
                 span: span.clone(),
                 ty,
                 kind: ExprKind::SupervisorArgument(index),
             })
             .collect::<Vec<_>>();
-        self.plan_child(ChildId::Returned, policy, target, inputs, "returned", span)
+        let args = if targets.len() > 1 {
+            ChildArguments::ReturnedTargets(inputs)
+        } else {
+            inputs.into()
+        };
+        self.module_starts(ChildId::Returned, policy, targets, args, "returned", span)
     }
 }
 
@@ -344,6 +354,7 @@ impl Analyzer<'_> {
             arguments.ty = args;
             value.ty = self.tuple_literal_layout(caller, items);
         }
+        value.ty = self.shapes.retain_start_targets(value.ty);
     }
 }
 
@@ -367,12 +378,11 @@ impl Analyzer<'_> {
                 else {
                     return false;
                 };
-                let [module, function, arguments] = start.as_slice() else {
+                let [_, _, arguments] = start.as_slice() else {
                     return false;
                 };
                 fields.contains_key("id")
-                    && self.shapes.singleton_atom(*module).is_some()
-                    && self.shapes.singleton_atom(*function).is_some()
+                    && self.shapes.start_targets(fields["start"]).is_some()
                     && self.shapes.list_element(*arguments).is_some()
             })
         {

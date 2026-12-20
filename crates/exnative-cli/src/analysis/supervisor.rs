@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// them as a list. Keep each position's type before the list widens it.
 pub enum ChildArguments {
     Direct(Vec<TypedExpr>),
+    // The returned map supplies both the arguments and a target pair.
+    ReturnedTargets(Vec<TypedExpr>),
     Callback {
         input: Box<TypedExpr>,
         list: Box<TypedExpr>,
@@ -29,24 +31,27 @@ impl From<Vec<TypedExpr>> for ChildArguments {
 }
 
 impl ChildArguments {
+    pub fn returned_targets(&self) -> bool {
+        matches!(self, Self::ReturnedTargets(_))
+    }
     #[cfg(feature = "independent")]
     pub fn startup_sites(&self) -> &[(Span, String)] {
         match self {
-            Self::Direct(_) => &[],
+            Self::Direct(_) | Self::ReturnedTargets(_) => &[],
             Self::Callback { sites, .. } => sites,
         }
     }
 
     pub fn inputs(&self) -> &[TypedExpr] {
         match self {
-            Self::Direct(args) => args,
+            Self::Direct(args) | Self::ReturnedTargets(args) => args,
             Self::Callback { input, .. } => std::slice::from_ref(input),
         }
     }
 
     pub fn callback(&self) -> Option<(&TypedExpr, &[Type], bool)> {
         match self {
-            Self::Direct(_) => None,
+            Self::Direct(_) | Self::ReturnedTargets(_) => None,
             Self::Callback {
                 list,
                 positions,
@@ -527,7 +532,9 @@ impl Analyzer<'_> {
         let mut bindings = Vec::with_capacity(target.arity);
         for index in 0..target.arity {
             let (ty, at) = match arguments {
-                ChildArguments::Direct(items) => (items[index].ty, &items[index].span),
+                ChildArguments::Direct(items) | ChildArguments::ReturnedTargets(items) => {
+                    (items[index].ty, &items[index].span)
+                }
                 ChildArguments::Callback {
                     positions, list, ..
                 } => (positions[index], &list.span),

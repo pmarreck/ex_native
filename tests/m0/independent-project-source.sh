@@ -40,6 +40,16 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-supervisor-restarts ]]; then
+        # Only the two startup pairs from the returned children may run.
+        # The tuple printed before Supervisor.init is ordinary data.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '([.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            == [true, false, true, true, true]) and
+            (.functions | has("Worker.first/1") and has("Other.second/1") and
+              (has("Worker.second/1") or has("Other.first/1") | not))' >/dev/null
+      fi
       if [[ $name == server-supervisor-choice || $name == server-supervisor-forward ]]; then
         roles='[true, false, true]'
         if [[ $name == server-supervisor-forward ]]; then

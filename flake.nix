@@ -1298,6 +1298,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-supervisor-restarts ${./tests/project/gen-server/supervisor-restarts.ex} actor MultipleChildren.run"
         "server-supervisor-rollback ${./tests/project/gen-server/supervisor-rollback.ex} actor MultipleFailures.run"
         "server-supervisor-multiple ${./tests/project/gen-server/supervisor-multiple.ex} actor MultipleChildren.run"
         "server-supervisor-forward ${./tests/project/gen-server/supervisor-forward.ex} actor ForwardTree.run"
