@@ -824,3 +824,14 @@ API and reads state through a call after each change. The same sender
 then sends ordinary messages and checks the handle_info state with
 another call. Pinned Elixir and the independent program agreed on both
 states and both stops with one, two and four workers.
+
+### Supervisor initialization order
+
+The supervisor runtime accepts a one-shot initializer. It claims a
+registered name before invoking the initializer, in the new supervisor.
+List-based starts still prepare child specifications and settings in
+the caller, then transfer those values at initialization. The supervised
+identity, explicit stop and system termination programs matched pinned
+Elixir on one, two and four workers. The module-based compiler path is
+separate work. Compare the callback PID, name visibility, child startup
+and duplicate registration with pinned Elixir.

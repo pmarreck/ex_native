@@ -64,7 +64,7 @@ pub(super) fn start<'a>(
         &plan.stops,
         representation,
     );
-    write!(rust, "]; let _settings = supervisor::Options {{ name: _name, strategy: supervisor::Strategy::{strategy}, max_restarts: {}, max_seconds: {} }}; let _signals = {signals}; ", plan.max_restarts, plan.max_seconds).unwrap();
+    write!(rust, "]; let _settings = supervisor::Options {{ strategy: supervisor::Strategy::{strategy}, max_restarts: {}, max_seconds: {} }}; let _signals = {signals}; ", plan.max_restarts, plan.max_seconds).unwrap();
 
     let success = shapes.convert("crate::ExnShared::new((\"ok\", pid))", plan.success, result);
     let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
@@ -82,7 +82,7 @@ pub(super) fn start<'a>(
         ), plan.failure, result);
     let taken = already_started(plan, result, representation);
     let (timeout, rollback) = timeout_paths(plan, result, representation);
-    write!(rust, "match supervisor::start_link(_actor, _children, _settings, {timeout}, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
+    write!(rust, "match supervisor::start_link(_actor, _name, move |_| Box::pin(async move {{ (_children, _settings) }}), {timeout}, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
 }
 
 fn already_started(

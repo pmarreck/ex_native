@@ -26,7 +26,6 @@ pub enum Shutdown {
 }
 
 pub struct Options {
-    pub name: Option<&'static str>,
     pub strategy: Strategy,
     pub max_restarts: usize,
     pub max_seconds: u64,
@@ -63,6 +62,7 @@ impl<M, R> Signals<M, R> {
 }
 
 
+type Initialization<'a, M, R, D> = Pin<Box<dyn Future<Output = (Vec<ChildSpec<M, R, D>>, Options)> + Send + 'a>>;
 type Starting<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 type Factory<M, R, D, T, E> =
     Box<dyn for<'a> Fn(&'a Actor<M, R, D>) -> Starting<'a, T, E> + Send + Sync>;
@@ -107,8 +107,8 @@ impl RestartWindow {
 
 pub async fn start_link<M, R, D>(
     parent: &Actor<M, R, D>,
-    specifications: Vec<ChildSpec<M, R, D>>,
-    options: Options,
+    name: Option<&'static str>,
+    initialize: impl for<'a> FnOnce(&'a Actor<M, R, D>) -> Initialization<'a, M, R, D> + Send + 'static,
     timeout: fn() -> R,
     signals: Signals<M, R>,
 ) -> io::Result<Result<ActorId, StartFailure<R>>>
@@ -117,7 +117,7 @@ where
     R: ExitReason,
     D: Default + Send + Sync + 'static,
 {
-    if options.name == Some("undefined") {
+    if name == Some("undefined") {
         return Ok(Err(StartFailure::AlreadyStarted(None)));
     }
     let parent_id = parent.pid();
@@ -128,8 +128,8 @@ where
             run(
                 supervisor,
                 parent_id,
-                specifications,
-                options,
+                name,
+                initialize,
                 timeout,
                 signals,
                 report,
@@ -155,8 +155,8 @@ where
 async fn run<M, R, D>(
     actor: Actor<M, R, D>,
     parent: ActorId,
-    specifications: Vec<ChildSpec<M, R, D>>,
-    options: Options,
+    name: Option<&'static str>,
+    initialize: impl for<'a> FnOnce(&'a Actor<M, R, D>) -> Initialization<'a, M, R, D> + Send + 'static,
     timeout: fn() -> R,
     signals: Signals<M, R>,
     report: oneshot::Sender<Result<(), StartFailure<R>>>,
@@ -166,7 +166,7 @@ async fn run<M, R, D>(
     D: Default + Send + Sync + 'static,
 {
     actor.trap_exit(true);
-    if let Some(name) = options.name.filter(|&name| name != "nil")
+    if let Some(name) = name.filter(|&name| name != "nil")
         && let Err(error) = actor.register_server(name)
     {
         actor.unlink(parent);
@@ -175,6 +175,9 @@ async fn run<M, R, D>(
         }
         return;
     }
+    // Initialization runs exactly once after registration. A failed name
+    // claim cannot execute a user callback or create child processes.
+    let (specifications, options) = initialize(&actor).await;
     let mut children: Vec<_> = specifications
         .into_iter()
         .map(|spec| Some(Child { spec, pid: None }))
