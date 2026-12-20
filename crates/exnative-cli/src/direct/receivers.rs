@@ -135,7 +135,7 @@ pub(super) struct Flow {
     dispatch_sites: Vec<(usize, Position, String)>,
     file: usize,
     source: BTreeMap<Argument, Position>,
-    literal_returns: BTreeMap<Position, Position>,
+    literal_returns: BTreeMap<Position, Vec<Position>>,
     spec_aliases: BTreeMap<Position, Position>,
     children: BTreeMap<(Position, usize), Position>,
     start_tuples: Vec<(usize, Position, Position)>,
@@ -530,9 +530,11 @@ impl Flow {
                     file: self.file,
                     exports,
                     source: &self.source,
-                    output_alias: position(clause_meta)
+                    output_aliases: position(clause_meta)
                         .filter(|_| !is_true(clause_meta, "generated"))
-                        .and_then(|p| self.literal_returns.get(&p).copied()),
+                        .and_then(|p| self.literal_returns.get(&p))
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
                     params: &params,
                     specs: &specs,
                 },

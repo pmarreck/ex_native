@@ -18,6 +18,39 @@ pub(super) struct Roles {
     uses: Vec<DirectoryUse>,
 }
 
+pub(super) fn result_aliases(result: &Term) -> Vec<Position> {
+    let mut aliases = Vec::new();
+    return_values(result, &mut |value| {
+        if let Some((op, meta, _)) = triple(value)
+            && atom(op) == Some("__aliases__")
+            && let Some(alias) = position(meta)
+        {
+            aliases.push(alias);
+        }
+    });
+    aliases
+}
+
+pub(super) fn record(report: &mut References, sites: &[Position], name: &str) {
+    if sites.is_empty() {
+        return;
+    }
+    let Some(facts) = report.source.modules.get(name) else {
+        return;
+    };
+    for fact in facts {
+        if !fact.assumed
+            && !fact.typespec
+            && fact.role == exnative_syntax::aliases::Role::Value
+            && sites.contains(&(fact.line, fact.column))
+        {
+            report
+                .receivers
+                .insert((fact.line, fact.column, name.to_owned()));
+        }
+    }
+}
+
 impl Roles {
     pub(super) fn reset(&mut self) {
         self.results.clear();
@@ -29,15 +62,7 @@ impl Roles {
             ("{}", [tag, result, _]) if atom(tag) == Some("via") => result,
             _ => return,
         };
-        let mut aliases = Vec::new();
-        return_values(result, &mut |value| {
-            if let Some((op, meta, _)) = triple(value)
-                && atom(op) == Some("__aliases__")
-                && let Some(alias) = position(meta)
-            {
-                aliases.push(alias);
-            }
-        });
+        let aliases = result_aliases(result);
         if !aliases.is_empty() {
             self.results.insert(site, aliases);
         }
@@ -87,20 +112,7 @@ impl Roles {
             }
             let report = &mut refs[file];
             for name in values {
-                let Some(facts) = report.source.modules.get(&name) else {
-                    continue;
-                };
-                for fact in facts {
-                    if !fact.assumed
-                        && !fact.typespec
-                        && fact.role == exnative_syntax::aliases::Role::Value
-                        && sites.contains(&(fact.line, fact.column))
-                    {
-                        report
-                            .receivers
-                            .insert((fact.line, fact.column, name.clone()));
-                    }
-                }
+                record(report, &sites, &name);
             }
         }
     }

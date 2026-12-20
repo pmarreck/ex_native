@@ -8,7 +8,8 @@ use super::super::{
 };
 use super::{
     Argument, BTreeMap, BTreeSet, FunctionId, Parameter, Position, References, Term, atom,
-    directory_roles::return_values, is_true, list, position, remote, triple, variable,
+    directory_roles::{self, return_values},
+    is_true, list, position, remote, triple, variable,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -19,10 +20,11 @@ enum Role {
 
 type Nodes = Vec<usize>;
 
-// Expansion replaces a bare alias in a function body with its atom.
+// Expansion turns literal results into atoms. Index only the final
+// expression of each branch, excluding conditions and pattern operands.
 // The expanded clause retains the definition line and head column.
 // Use both so adjacent clauses can return the same atom in distinct roles.
-pub(super) fn literal_return(line: usize, args: &[Term]) -> Option<(Position, Position)> {
+pub(super) fn literal_return(line: usize, args: &[Term]) -> Option<(Position, Vec<Position>)> {
     let [head, options] = args else { return None };
     let (op, meta, args) = triple(head)?;
     let head_meta = if atom(op) == Some("when") {
@@ -30,16 +32,16 @@ pub(super) fn literal_return(line: usize, args: &[Term]) -> Option<(Position, Po
     } else {
         meta
     };
-    let (op, alias, _) = triple(super::get(options, "do")?)?;
-    if atom(op) != Some("__aliases__") {
+    let sites = directory_roles::result_aliases(super::get(options, "do")?);
+    if sites.is_empty() {
         return None;
     }
-    Some(((line, position(head_meta)?.1), position(alias)?))
+    Some(((line, position(head_meta)?.1), sites))
 }
 
 enum Origin {
     Input(Parameter),
-    Atom(usize, Option<Position>, String),
+    Atoms(usize, Vec<Position>, BTreeSet<String>),
     Via(usize, Nodes),
     Call(FunctionId, Vec<Nodes>),
 }
@@ -56,7 +58,7 @@ pub(super) struct Clause<'a> {
     pub file: usize,
     pub exports: &'a Exports,
     pub source: &'a BTreeMap<Argument, Position>,
-    pub output_alias: Option<Position>,
+    pub output_aliases: &'a [Position],
     pub params: &'a BTreeMap<u32, Parameter>,
     pub specs: &'a BTreeMap<u32, (&'a Term, &'a Term)>,
 }
@@ -125,9 +127,9 @@ impl Returns {
             nodes: &mut self.nodes,
             saved: BTreeMap::new(),
         };
-        let output = builder.values(body, builder.context.output_alias);
+        let output = builder.values(body, builder.context.output_aliases);
         for (callee, term) in uses {
-            for node in builder.values(term, None) {
+            for node in builder.values(term, &[]) {
                 self.uses.push((callee.clone(), node));
             }
         }
@@ -145,9 +147,14 @@ struct Builder<'a, 'b> {
 }
 
 impl Builder<'_, '_> {
-    fn values(&mut self, term: &Term, site: Option<Position>) -> Nodes {
+    fn values(&mut self, term: &Term, sites: &[Position]) -> Nodes {
+        let mut atoms = BTreeSet::new();
         let mut result = Vec::new();
         return_values(term, &mut |value| {
+            if let Some(name) = atom(value) {
+                atoms.insert(name.to_owned());
+                return;
+            }
             if let Some(v) = variable(value) {
                 if let Some(existing) = self.saved.get(&v) {
                     result.extend_from_slice(existing);
@@ -156,17 +163,22 @@ impl Builder<'_, '_> {
                 if let Some(&(meta, rhs)) = self.context.specs.get(&v) {
                     self.saved.insert(v, vec![]);
                     let alias = self.alias(meta, "=", 2, 1);
-                    let nodes = self.values(rhs, alias);
+                    let nodes = self.values(rhs, alias.as_slice());
                     result.extend_from_slice(&nodes);
                     self.saved.insert(v, nodes);
                     return;
                 }
             }
-            if let Some(origin) = self.origin(value, site) {
+            if let Some(origin) = self.origin(value) {
                 result.push(self.nodes.len());
                 self.nodes.push(origin);
             }
         });
+        if !atoms.is_empty() {
+            result.push(self.nodes.len());
+            self.nodes
+                .push(Origin::Atoms(self.context.file, sites.to_vec(), atoms));
+        }
         result
     }
 
@@ -185,18 +197,16 @@ impl Builder<'_, '_> {
             .copied()
     }
 
-    fn origin(&mut self, term: &Term, site: Option<Position>) -> Option<Origin> {
+    fn origin(&mut self, term: &Term) -> Option<Origin> {
         if let Some(v) = variable(term) {
             return Some(Origin::Input(self.context.params.get(&v)?.clone()));
         }
-        if let Some(name) = atom(term) {
-            return Some(Origin::Atom(self.context.file, site, name.to_owned()));
-        }
+
         if let Some((meta, fields)) = super::super::remote::via_fields(std::slice::from_ref(term)) {
             let alias = self.alias(meta, "{}", 3, 1);
             return Some(Origin::Via(
                 self.context.file,
-                self.values(&fields[1], alias),
+                self.values(&fields[1], alias.as_slice()),
             ));
         }
         let Target {
@@ -211,7 +221,7 @@ impl Builder<'_, '_> {
             .enumerate()
             .map(|(index, input)| {
                 let alias = self.alias(meta, &target.name, args.len(), index);
-                self.values(input, alias)
+                self.values(input, alias.as_slice())
             })
             .collect();
         Some(Origin::Call(target, inputs))
@@ -303,15 +313,15 @@ impl Returns {
                         }
                     }
                 }
-                Origin::Atom(file, site, name) => {
+                Origin::Atoms(file, sites, names) => {
                     if role != Role::Directory {
                         continue;
                     }
-                    if let Some(&(line, column)) = site.as_ref() {
-                        refs[*file].receivers.insert((line, column, name.clone()));
-                    }
-                    if let Some(helper) = helpers::provider(name) {
-                        refs[*file].helpers.insert(helper);
+                    for name in names {
+                        directory_roles::record(&mut refs[*file], sites, name);
+                        if let Some(helper) = helpers::provider(name) {
+                            refs[*file].helpers.insert(helper);
+                        }
                     }
                 }
                 Origin::Via(file, providers) => {

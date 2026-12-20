@@ -1036,3 +1036,11 @@ specialized for a particular call retains its known atom when used as
 the result of the helper. Previously that call produced an unrestricted
 atom and the compiler could not resolve whereis_name/1. The resulting
 actor matches pinned Elixir with one, two and four workers.
+
+The provider-choice comparison calls one helper with a final if and
+another with a case. Both worked at runtime but none of the four
+returned aliases had receiver roles. Collect aliases only from branch
+results, then match each expanded atom against the source names at those
+sites. The pattern and both input labels remain data. The provider and
+key each print once, in that order, for each inline lookup. The actor
+matches the pinned reference with one, two and four workers.
