@@ -1160,3 +1160,18 @@ Erlang returned {7, 14} on one, two and four workers. The full Erlang
 source comparison passed with the pinned oracle built separately.
 The test requires both init/1 functions and the forwarding call to
 appear in the independent compiler's reachability report.
+
+### Selecting a supervisor
+
+A callback chosen by a helper can select either ChoiceTree or
+:ChoiceTree. They have different initializers. Both run in the new
+supervisor with its local name already visible. The Elixir name option
+runs last. The Erlang address runs first, even when a helper constructs
+the entire tuple. A marker with the same spelling is ordinary data.
+
+Erlang registers the atom nil in {:local, nil}. Elixir treats name: nil
+as an unnamed start. Handle that distinction when emitting the call.
+The supervisor-forward comparison checks registration, duplicate name
+ownership and cleanup after stopping, then checks the unnamed Elixir
+form. Both comparisons matched the pinned reference on one, two and
+four workers.

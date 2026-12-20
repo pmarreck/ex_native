@@ -38,6 +38,15 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-supervisor-choice || $name == server-supervisor-forward ]]; then
+        roles='[true, false, true]'
+        if [[ $name == server-supervisor-forward ]]; then
+          roles='[true, false, true, false, true, false]'
+        fi
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e --argjson roles "$roles" '[.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument) == $roles' >/dev/null
+      fi
       if [[ $name == server-forwarded-callback ]]; then
         exn explain-reachability "$file" --actor --entry "$entry/0" |
           jq -e '[.source_aliases[] | select(.role == "value")]

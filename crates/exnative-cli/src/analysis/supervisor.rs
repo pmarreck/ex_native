@@ -100,6 +100,7 @@ pub struct SupervisorPlan {
     pub timeout: Option<ShutdownTimeout>,
     pub children: Vec<SupervisorChild>,
     pub name: Option<TypedExpr>,
+    pub otp_registration: bool,
     pub strategy: SupervisorStrategy,
     pub max_restarts: usize,
     pub max_seconds: u64,
@@ -111,22 +112,42 @@ pub struct SupervisorPlan {
     pub already_started: Option<Type>,
 }
 
+#[derive(Clone, Copy)]
+struct Policy {
+    otp_registration: bool,
+    strategy: SupervisorStrategy,
+    max_restarts: usize,
+    max_seconds: u64,
+}
+
+impl Policy {
+    const DEFAULT: Self = Self {
+        otp_registration: false,
+        strategy: SupervisorStrategy::OneForOne,
+        max_restarts: 3,
+        max_seconds: 5,
+    };
+}
+
 impl Analyzer<'_> {
     pub(super) fn supervisor_start(
         &mut self,
         children: TypedExpr,
         options: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        self.supervisor_plan(children, options, None, None)
+        let (policy, name) = self.supervisor_options(options, false)?;
+        self.supervisor_plan(children, None, policy, name)
     }
 
-    fn supervisor_plan(
-        &mut self,
-        children: TypedExpr,
+    fn supervisor_options(
+        &self,
         options: TypedExpr,
-        initialize: Option<Initializer>,
-        mut registered_name: Option<TypedExpr>,
-    ) -> Result<(Type, ExprKind), Diagnostic> {
+        module: bool,
+    ) -> Result<(Policy, Option<TypedExpr>), Diagnostic> {
+        let mut registered_name = None;
+        let mut strategy = module.then_some(Policy::DEFAULT.strategy);
+        let mut max_restarts = Policy::DEFAULT.max_restarts;
+        let mut max_seconds = Policy::DEFAULT.max_seconds;
         let invalid = |text: &'static str, span| self.reject("EXN-SUPERVISOR", text, span);
         let ExprKind::List { items, tail: None } = options.kind else {
             return Err(invalid(
@@ -134,9 +155,6 @@ impl Analyzer<'_> {
                 &options.span,
             ));
         };
-        let mut strategy = None;
-        let mut max_restarts = 3;
-        let mut max_seconds = 5;
         let mut names = BTreeSet::new();
         for item in items {
             let ExprKind::Tuple(fields) = item.kind else {
@@ -155,7 +173,7 @@ impl Analyzer<'_> {
                 ("name", _) if value.ty.is_atom() => {
                     registered_name = Some(value);
                 }
-                ("strategy", ExprKind::Atom(name)) if initialize.is_none() => {
+                ("strategy", ExprKind::Atom(name)) if !module => {
                     strategy = match name.as_str() {
                         "one_for_one" => Some(SupervisorStrategy::OneForOne),
                         "one_for_all" => Some(SupervisorStrategy::OneForAll),
@@ -163,12 +181,10 @@ impl Analyzer<'_> {
                         _ => return Err(invalid("unsupported supervisor strategy", &value.span)),
                     };
                 }
-                ("max_restarts", ExprKind::Integer(value))
-                    if initialize.is_none() && *value >= 0 =>
-                {
+                ("max_restarts", ExprKind::Integer(value)) if !module && *value >= 0 => {
                     max_restarts = usize::try_from(*value).expect("64-bit supervised target");
                 }
-                ("max_seconds", ExprKind::Integer(value)) if initialize.is_none() && *value > 0 => {
+                ("max_seconds", ExprKind::Integer(value)) if !module && *value > 0 => {
                     max_seconds = *value as u64;
                 }
                 _ => {
@@ -179,11 +195,33 @@ impl Analyzer<'_> {
                 }
             }
         }
-        if initialize.is_some() {
-            strategy = Some(SupervisorStrategy::OneForOne);
-        }
         let strategy =
             strategy.ok_or_else(|| invalid("supervisor requires a strategy", &options.span))?;
+        Ok((
+            Policy {
+                otp_registration: false,
+                strategy,
+                max_restarts,
+                max_seconds,
+            },
+            registered_name,
+        ))
+    }
+
+    fn supervisor_plan(
+        &mut self,
+        children: TypedExpr,
+        initialize: Option<Initializer>,
+        policy: Policy,
+        registered_name: Option<TypedExpr>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let Policy {
+            otp_registration,
+            strategy,
+            max_restarts,
+            max_seconds,
+        } = policy;
+        let invalid = |text: &'static str, span| self.reject("EXN-SUPERVISOR", text, span);
         let ExprKind::List { items, tail: None } = children.kind else {
             return Err(invalid(
                 "native supervisor children require a literal list",
@@ -287,6 +325,7 @@ impl Analyzer<'_> {
                 timeout,
                 children: specifications,
                 name: registered_name,
+                otp_registration,
                 strategy,
                 max_restarts,
                 max_seconds,

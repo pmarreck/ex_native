@@ -55,6 +55,11 @@ pub(super) fn start<'a>(
         rust.push_str("Some(");
         expression(name, indices, rust, line, mappings, representation);
         rust.push(')');
+        // Only Elixir treats a nil option as the absence of a name.
+        // Erlang registers the atom in {:local, nil} like any other.
+        if !plan.otp_registration {
+            rust.push_str(".filter(|&name| name != \"nil\")");
+        }
     } else {
         rust.push_str("None");
     }

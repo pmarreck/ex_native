@@ -168,7 +168,7 @@ async fn run<M, R, D>(
     D: Default + Send + Sync + 'static,
 {
     actor.trap_exit(true);
-    if let Some(name) = name.filter(|&name| name != "nil")
+    if let Some(name) = name
         && let Err(error) = actor.register_server(name)
     {
         actor.unlink(parent);

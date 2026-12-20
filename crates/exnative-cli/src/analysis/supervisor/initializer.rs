@@ -26,38 +26,99 @@ impl Analyzer<'_> {
         operation: &'static str,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        // Erlang puts the registration before the callback and input.
-        // Permit only literal local atoms here so evaluation order is unchanged.
-        let name = if let Some(registration) = name {
-            let unsupported = || {
-                self.reject(
-                    "EXN-SUPERVISOR",
-                    "expected a literal local supervisor registration",
-                    &registration.span,
-                )
-            };
-            let ExprKind::Tuple(fields) = registration.kind else {
-                return Err(unsupported());
-            };
-            let Ok([kind, value]) = <[TypedExpr; 2]>::try_from(fields) else {
-                return Err(unsupported());
-            };
-            if !matches!(kind.kind,ExprKind::Atom(tag) if tag=="local")
-                || !matches!(&value.kind,ExprKind::Atom(name) if name!="nil")
-            {
-                return Err(unsupported());
-            }
-            Some(value)
+        let first = name.is_some();
+        let (policy, name) = if let Some(registration) = name {
+            (
+                super::Policy {
+                    otp_registration: true,
+                    ..super::Policy::DEFAULT
+                },
+                Some(self.local_supervisor_name(registration)?),
+            )
+        } else if let Some(options) = options {
+            self.supervisor_options(options, true)?
         } else {
-            None
+            (super::Policy::DEFAULT, None)
         };
-        let module = self.literal_module(&module).ok_or_else(|| {
-            self.reject(
+        let mut module = module;
+        if let Some(atom) = self.literal_module(&module) {
+            if !first || matches!(name.as_ref().map(|n| &n.kind), Some(ExprKind::Atom(_))) {
+                return self.start_tree(atom, argument, name, policy, operation, span);
+            }
+            module.ty = self.shapes.atom(&atom);
+        }
+        if self.shapes.exact_atoms(module.ty).is_none() {
+            return Err(self.reject(
                 "EXN-SUPERVISOR",
                 "expected a supervisor callback module",
                 span,
+            ));
+        }
+
+        // Erlang evaluates the registration first. Elixir evaluates
+        // its name option last. Bind every operand once before init/1.
+        let ty = module.ty;
+        let index = usize::from(first);
+        let mut inputs = vec![module, argument];
+        if let Some(name) = name {
+            inputs.insert(if first { 0 } else { 2 }, name);
+        }
+        self.select_server_module(
+            ty,
+            super::super::gen_server::Selector::Module(index),
+            inputs,
+            |analyzer, atom, mut values| {
+                values.remove(index);
+                let argument = values.remove(index);
+                analyzer.start_tree(atom, argument, values.pop(), policy, operation, span)
+            },
+        )
+    }
+
+    fn local_supervisor_name(&self, mut registration: TypedExpr) -> Result<TypedExpr, Diagnostic> {
+        let unsupported = || {
+            self.reject(
+                "EXN-SUPERVISOR",
+                "expected a local supervisor registration with an atom name",
+                &registration.span,
             )
-        })?;
+        };
+        let Some(Shape::Tuple(fields)) = self.shapes.get(registration.ty) else {
+            return Err(unsupported());
+        };
+        let [tag, name] = fields.as_slice() else {
+            return Err(unsupported());
+        };
+        if self.shapes.singleton_atom(*tag) != Some("local") || !name.is_atom() {
+            return Err(unsupported());
+        }
+        // Only discard the tuple construction when both fields are pure
+        // literals. A helper can return the same shape with side effects.
+        if let ExprKind::Tuple(fields) = &mut registration.kind
+            && fields.iter().all(|f| matches!(f.kind, ExprKind::Atom(_)))
+        {
+            return Ok(fields.remove(1));
+        }
+        Ok(TypedExpr {
+            id: format!("{}.name", registration.id),
+            span: registration.span.clone(),
+            ty: *name,
+            kind: ExprKind::Project {
+                projection: super::super::Projection::TupleElement(1),
+                value: Box::new(registration),
+            },
+        })
+    }
+
+    fn start_tree(
+        &mut self,
+        module: String,
+        argument: TypedExpr,
+        name: Option<TypedExpr>,
+        policy: super::Policy,
+        operation: &'static str,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
         let init = FunctionId::new(&self.project.module_id(&module), "init", 1);
         if !self
             .definitions
@@ -110,8 +171,8 @@ impl Analyzer<'_> {
             kind: ExprKind::Call(target, vec![input]),
         };
         let list = self.shapes.list(None);
-        let empty = |label: &str| TypedExpr {
-            id: format!("{}.init.{label}", argument.id),
+        let children = TypedExpr {
+            id: format!("{}.init.children", argument.id),
             span: span.clone(),
             ty: list,
             kind: ExprKind::List {
@@ -123,8 +184,7 @@ impl Analyzer<'_> {
         let invalid = self.shapes.tuple(vec![Type::ATOM, field]);
         let error = self.shapes.tuple(vec![Type::ATOM, invalid]);
         self.supervisor_plan(
-            empty("children"),
-            options.unwrap_or_else(|| empty("options")),
+            children,
             Some(Initializer {
                 argument,
                 call,
@@ -134,6 +194,7 @@ impl Analyzer<'_> {
                 field,
                 operation,
             }),
+            policy,
             name,
         )
     }

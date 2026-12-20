@@ -225,6 +225,7 @@ pub(super) fn registration<'a>(module: &str, name: &str, args: &'a [Term]) -> Op
             exnative_expander::meta::get(opts, "name")?
         }
         ("gen_server", "start" | "start_link" | "start_monitor", [tuple, _, _, _]) => tuple,
+        ("supervisor", "start_link", [tuple, _, _]) => tuple,
         _ => return None,
     };
     Some(tuple)

@@ -1296,6 +1296,8 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-supervisor-forward ${./tests/project/gen-server/supervisor-forward.ex} actor ForwardTree.run"
+        "server-supervisor-choice ${./tests/project/gen-server/supervisor-choice.ex} actor ChooseTree.run"
         "server-forwarded-callback ${./tests/project/gen-server/forwarded-callback.ex} actor ForwardCallback.run"
         "server-callback-order ${./tests/project/gen-server/callback-order.ex} actor CallbackOrder.run"
         "server-selected-callback ${./tests/project/gen-server/selected-callback.ex} actor SelectServer.run"
