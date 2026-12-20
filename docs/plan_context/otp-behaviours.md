@@ -1128,3 +1128,10 @@ read through :sys.get_state returns the label unchanged. Removing the
 handler module reports EXN-CONFIG-MODULE for the exact handler path.
 A separate pinned Mix build produced the same output as the independent
 actor executable on one, two and four workers.
+
+The callback-order test records each operand evaluation. Both Elixir
+starts print the module and initial argument, followed by the name
+and timeout in the order given. The named Erlang start prints the name
+first. Each of the six starts checks the registered pid and the selected
+state before stopping. All three worker counts matched pinned Elixir
+and Erlang.
