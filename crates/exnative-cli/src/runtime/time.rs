@@ -1,6 +1,6 @@
 // erlang:monotonic_time/0,1, system_time/0,1 and convert_time_unit/3. The
 // native unit is the nanosecond, as on BEAM under Linux. Monotonic time
-// counts from the program's first reading, which erlang allows: its origin
+// counts from program startup, which erlang allows: its origin
 // is unspecified, and only differences between readings mean anything.
 fn exn_monotonic_native() -> i64 {
     i64::try_from(exn_monotonic_origin().elapsed().as_nanos()).unwrap_or(i64::MAX)

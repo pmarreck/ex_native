@@ -65,3 +65,22 @@ pub struct TimerCall {
     pub result: Type,
     pub message: Option<Type>,
 }
+
+#[cfg(test)]
+mod tests {
+    include!("../runtime/timer_range.rs");
+    #[test]
+    fn timer_boundary_depends_on_elapsed_ticks() {
+        use std::time::Duration;
+        let span = 9_223_372_035_000;
+        assert!(exn_relative_timer_fits(span, Duration::ZERO));
+        assert!(!exn_relative_timer_fits(span, Duration::from_nanos(1)));
+        assert!(exn_relative_timer_fits(span - 1, Duration::from_millis(1)));
+        assert!(!exn_relative_timer_fits(
+            span - 1,
+            Duration::from_nanos(1_000_001)
+        ));
+        assert!(exn_relative_timer_fits(0, Duration::from_millis(span)));
+        assert!(!exn_relative_timer_fits(u64::MAX, Duration::MAX));
+    }
+}

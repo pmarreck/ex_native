@@ -186,7 +186,7 @@ pub(in crate::emit) fn request<'a>(
     write!(select, "{pattern} if signal.0 == \"DOWN\" && signal.1 == reference => Some(gen_server::Call::Exit(ActorExitReason({reason}))), _ => None }}").unwrap();
     if let Some(multi) = &request.multi {
         // multi_call uses a timer, whose range exceeds a receive timeout.
-        rust.push_str("if _wait.is_some_and(|ms| ms > i64::MAX as u64 / 1_000_000) { return Err(RuntimeError::BifArgument(\"\")); } ");
+        rust.push_str("if _wait.is_some_and(|ms| !exn_relative_timer_fits(ms, exn_monotonic_origin().elapsed())) { return Err(RuntimeError::BifArgument(\"\")); } ");
         write!(
             tag,
             "{pattern} if signal.0 == \"DOWN\" => Some(signal.1), _ => None }}"

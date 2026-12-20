@@ -48,6 +48,7 @@ impl Analyzer<'_> {
         let ExprKind::GenServerRequest(mut plan) = kind else {
             unreachable!("call request")
         };
+        self.record_capability("time", "gen_server.multi_call/4");
         plan.multi = Some(MultiCall { nodes, reply });
         let pair = self.shapes.tuple(vec![Type::ATOM, reply]);
         let replies = self.shapes.list(Some(pair));

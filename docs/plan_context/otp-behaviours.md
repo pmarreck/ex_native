@@ -598,9 +598,24 @@ The mailbox test exhausts the reference counter on the second request.
 It covers an earlier reply arriving before cancellation and one after
 cancellation, preserving an unrelated queued reply. Removing cleanup
 fails the pending monitor assertion. The multi-wait program compares
-invalid timeout arguments and the timer range above 32 bits. The backend
-uses the native timer limit. OTP's exact upper bound also depends on
-the VM's elapsed time. Cross-node distribution remains open.
+invalid timeout arguments and the timer range above 32 bits. Cross-node
+distribution remains open.
+
+The pinned OTP clock has nanosecond units. The difference between its
+start and end times is 9,223,372,035,000 milliseconds. A relative timer
+adds its delay to the current tick rounded up to a millisecond. The
+clock starts at program startup. The compiler's unit test supplies
+elapsed times of zero, one nanosecond, one millisecond and one
+millisecond plus a nanosecond, checking both sides of the last legal
+deadline without relying on scheduling.
+
+The multi-wait and relative-timers programs check multi_call/4,
+start_timer/3 and send_after/3. Both 9,223,372,035,001 and
+9,223,372,036,854 milliseconds fit the old static limit. The pinned VM
+rejected them. Both programs now agree with the VM on one, two and
+four workers, including acceptance of 9,000,000,000,000 milliseconds.
+The process timers are canceled immediately. A missing server lets
+the multi-call finish without waiting for the timer to expire.
 
 ### Supervisor waits at the receive boundary
 

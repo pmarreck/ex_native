@@ -1036,6 +1036,7 @@ pub fn package(
     }
     if program.reachability.capabilities.contains_key("time") {
         rust.push_str(include_str!("runtime/time.rs"));
+        rust.push_str(include_str!("runtime/timer_range.rs"));
         rust.push('\n');
         if program.uses_bigint() {
             rust.push_str(include_str!("runtime/time_big.rs"));
@@ -1778,6 +1779,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         format!("exn_{entry}()")
     };
     let mut startup = String::new();
+    if capabilities.contains_key("time") {
+        startup.push_str("    let _ = exn_monotonic_origin();\n");
+    }
     if capabilities.contains_key("home-directory") {
         startup.push_str("    initialize_home_directory();\n");
     }

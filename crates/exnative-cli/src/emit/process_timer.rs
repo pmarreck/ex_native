@@ -27,7 +27,8 @@ pub(super) fn operation(call: &TimerCall, rep: Representation<'_>) -> String {
                 "let (absolute, _, _) = {settings};
                 let milliseconds: i64 = {time};
                 if !absolute && milliseconds < 0 {{ {range}; }}
-                if milliseconds.unsigned_abs() > (i64::MAX as u64 / 1_000_000) {{
+                if (absolute && milliseconds.unsigned_abs() > (i64::MAX as u64 / 1_000_000))
+                    || (!absolute && !exn_relative_timer_fits(milliseconds as u64, exn_monotonic_origin().elapsed())) {{
                     {max};
                 }}
                 let origin = if absolute {{
