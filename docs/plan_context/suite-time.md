@@ -566,3 +566,53 @@ to the writable local copy of the reference caused the intended output
 comparison to fail. The pilot left the normal suite unchanged. The
 operation count alone cannot predict the CPU savings of adding four
 derivations to the build graph.
+
+### CPU cost of sharing the four reference runs
+
+Five rounds on Linux amd64 alternated forward and reverse order. Each
+round ran both original evidence commands for each pair, then the
+equivalent set with one reference and two consumers, or the reverse.
+Every output directory matched its original. Bash measured user plus
+system CPU time for each command body and its subprocesses. This
+includes copying the shared output and running both comparisons.
+It excludes Nix setup, scheduling, and storage.
+
+| Round | Original CPU seconds | Shared CPU seconds |
+| --- | ---: | ---: |
+| 1 | 4.793 | 2.514 |
+| 2 | 4.852 | 2.636 |
+| 3 | 5.063 | 2.680 |
+| 4 | 5.093 | 2.769 |
+| 5 | 5.302 | 2.790 |
+
+The median dropped by 2.383 CPU seconds across the four pairs. Keep
+the two native checks distinct. A full gate measurement is needed to
+tell how much of that saving survives the extra derivations.
+
+### Reusing Cargo dependencies inside one sandbox
+
+A separate pilot used super-native, super-actor, server-interop and
+server-unexpected in that order. Each program still ran its own
+compiler, reachability checks and frozen offline Cargo build. Both
+versions saved a separate executable for each program. The shared
+version pointed Cargo at one target directory for this derivation
+only. Cargo's compiler-artifact messages distinguish a fresh artifact
+from one it rebuilt.
+
+| Target directories | Dependency builds | Reused dependencies | Program builds | CPU seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Separate | 18 | 0 | 4 | 42.609 |
+| Shared | 5 | 13 | 4 | 32.210 |
+
+This is a single paired sample on Linux amd64. Both runs included
+artifact collection and a second execution of every saved binary
+after the last build. The original runs compared both output streams
+to pinned Elixir, including the actor checks with one, two and four
+workers. Each replay used one worker and reproduced both streams.
+
+In a third build the harness inserted one extra output line in the
+generated Rust for server-interop. All four programs rebuilt, with
+the same 13 reused dependencies. Exactly one comparison failed,
+on that line of server-interop stdout. The four-case sample cannot
+establish full corpus parity. Check the complete manifest, including
+the separate negative builds, before changing the suite.
