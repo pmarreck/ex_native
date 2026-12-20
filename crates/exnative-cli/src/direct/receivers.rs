@@ -135,6 +135,7 @@ pub(super) struct Flow {
     dispatch_sites: Vec<(usize, Position, String)>,
     file: usize,
     source: BTreeMap<Argument, Position>,
+    literal_returns: BTreeMap<Position, Position>,
     spec_aliases: BTreeMap<Position, Position>,
     children: BTreeMap<(Position, usize), Position>,
     start_tuples: Vec<(usize, Position, Position)>,
@@ -146,6 +147,7 @@ impl Flow {
     pub(super) fn enter(&mut self, file: usize, forms: &Term) {
         self.file = file;
         self.source.clear();
+        self.literal_returns.clear();
         self.children.clear();
         self.spec_aliases.clear();
         self.directory_roles.reset();
@@ -155,6 +157,11 @@ impl Flow {
             };
             let Some(site) = position(meta) else { return };
             self.directory_roles.index(site, name, args);
+            if matches!(name, "def" | "defp")
+                && let Some((clause, alias)) = returns::literal_return(site.0, args)
+            {
+                self.literal_returns.insert(clause, alias);
+            }
             match (name, args) {
                 ("child_spec", [child, _]) | ("=", [_, child]) => self.child_alias(meta, child),
                 _ => {}
@@ -202,7 +209,7 @@ impl Flow {
         exports: &super::exports::Exports,
     ) {
         for clause in clauses {
-            let [_, patterns, _, body] = tuple(clause) else {
+            let [clause_meta, patterns, _, body] = tuple(clause) else {
                 continue;
             };
             let Some(patterns) = list(patterns) else {
@@ -523,6 +530,9 @@ impl Flow {
                     file: self.file,
                     exports,
                     source: &self.source,
+                    output_alias: position(clause_meta)
+                        .filter(|_| !is_true(clause_meta, "generated"))
+                        .and_then(|p| self.literal_returns.get(&p).copied()),
                     params: &params,
                     specs: &specs,
                 },

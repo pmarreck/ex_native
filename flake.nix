@@ -1296,6 +1296,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-provider-helper ${./tests/project/gen-server/provider-helper.ex} actor ReturnedDirectory.run"
         "server-indirect-directory ${./tests/project/gen-server/indirect-directory.ex} actor IndirectAddress.run"
         "server-recursive-directory ${./tests/project/gen-server/recursive-directory.ex} actor RecursiveRoute.run"
         "server-returned-directory ${./tests/project/gen-server/returned-directory.ex} actor ReturnedAddress.run"

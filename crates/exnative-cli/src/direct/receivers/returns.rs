@@ -19,6 +19,24 @@ enum Role {
 
 type Nodes = Vec<usize>;
 
+// Expansion replaces a bare alias in a function body with its atom.
+// The expanded clause retains the definition line and head column.
+// Use both so adjacent clauses can return the same atom in distinct roles.
+pub(super) fn literal_return(line: usize, args: &[Term]) -> Option<(Position, Position)> {
+    let [head, options] = args else { return None };
+    let (op, meta, args) = triple(head)?;
+    let head_meta = if atom(op) == Some("when") {
+        triple(list(args)?.first()?)?.1
+    } else {
+        meta
+    };
+    let (op, alias, _) = triple(super::get(options, "do")?)?;
+    if atom(op) != Some("__aliases__") {
+        return None;
+    }
+    Some(((line, position(head_meta)?.1), position(alias)?))
+}
+
 enum Origin {
     Input(Parameter),
     Atom(usize, Option<Position>, String),
@@ -38,6 +56,7 @@ pub(super) struct Clause<'a> {
     pub file: usize,
     pub exports: &'a Exports,
     pub source: &'a BTreeMap<Argument, Position>,
+    pub output_alias: Option<Position>,
     pub params: &'a BTreeMap<u32, Parameter>,
     pub specs: &'a BTreeMap<u32, (&'a Term, &'a Term)>,
 }
@@ -90,6 +109,8 @@ fn target<'m, 'a: 'm>(
 
 pub(super) fn candidate(term: &Term, module: &str, exports: &Exports) -> bool {
     target(term, module, exports).is_some()
+        || super::super::remote::via_fields(std::slice::from_ref(term))
+            .is_some_and(|(_, fields)| atom(&fields[1]).is_none())
 }
 
 impl Returns {
@@ -104,7 +125,7 @@ impl Returns {
             nodes: &mut self.nodes,
             saved: BTreeMap::new(),
         };
-        let output = builder.values(body, None);
+        let output = builder.values(body, builder.context.output_alias);
         for (callee, term) in uses {
             for node in builder.values(term, None) {
                 self.uses.push((callee.clone(), node));

@@ -1026,3 +1026,13 @@ as an address, follow its callers and activate any pending helper
 results passed at that position. Only the three directory arguments
 are receivers. The printed address and all four keys remain data.
 One, two and four workers match the pinned reference.
+
+A helper can return the directory itself. The provider-helper fixture
+tests both a function returning a module alias and an identity function
+called on the same alias in two contexts. The source report marks the
+function's literal return and the identity argument used in lookup.
+The printed address, keys and pattern remain ordinary data. A receiver
+specialized for a particular call retains its known atom when used as
+the result of the helper. Previously that call produced an unrestricted
+atom and the compiler could not resolve whereis_name/1. The resulting
+actor matches pinned Elixir with one, two and four workers.

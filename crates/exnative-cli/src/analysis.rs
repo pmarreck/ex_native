@@ -7435,6 +7435,19 @@ impl Analyzer<'_> {
                     .iter()
                     .find_map(|(binding, ty)| (binding == version).then_some(*ty))
                     .ok_or_else(|| unsupported("local binding"))?;
+                // A specialized parameter can itself be the result of
+                // an identity helper. Keep its known value in the return
+                // type even when the storage layout accepts any atom.
+                let ty = if ty.is_atom()
+                    && let Some(name) = self
+                        .stack
+                        .last()
+                        .and_then(|frame| frame.receivers.get(version))
+                {
+                    self.shapes.atom(name)
+                } else {
+                    ty
+                };
                 (ty, ExprKind::Variable(*version))
             }
             Node::Block { items }
