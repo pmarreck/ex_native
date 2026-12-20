@@ -1,0 +1,306 @@
+//! Resolve registration addresses returned by source functions. A helper
+//! may also be called by code that only prints its result. Summarize how
+//! its result depends on parameters, then follow only the arguments at
+//! call sites whose result actually flows to an OTP operation.
+use super::super::{
+    exports::Exports,
+    helpers::{self, Helper},
+};
+use super::{
+    Argument, BTreeMap, BTreeSet, FunctionId, Parameter, Position, References, Term, atom,
+    directory_roles::return_values, is_true, list, position, remote, triple, variable,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Role {
+    Address,
+    Directory,
+}
+
+type Nodes = Vec<usize>;
+
+enum Origin {
+    Input(Parameter),
+    Atom(usize, Option<Position>, String),
+    Via(usize, Nodes),
+    Call(FunctionId, Vec<Nodes>),
+}
+
+#[derive(Default)]
+pub(super) struct Returns {
+    nodes: Vec<Origin>,
+    bodies: BTreeMap<FunctionId, Nodes>,
+    uses: Vec<(Option<Parameter>, usize)>,
+}
+
+pub(super) struct Clause<'a> {
+    pub id: FunctionId,
+    pub file: usize,
+    pub exports: &'a Exports,
+    pub source: &'a BTreeMap<Argument, Position>,
+    pub params: &'a BTreeMap<u32, Parameter>,
+    pub specs: &'a BTreeMap<u32, (&'a Term, &'a Term)>,
+}
+
+struct Target<'m, 't> {
+    module: &'m str,
+    name: &'t str,
+    meta: &'t Term,
+    args: &'t [Term],
+}
+
+fn target<'m, 'a: 'm>(
+    term: &'a Term,
+    module: &'m str,
+    exports: &Exports,
+) -> Option<Target<'m, 'a>> {
+    let (head, meta, args) = triple(term)?;
+    let (owner, name) = if let Some((receiver, function)) = remote(head) {
+        (atom(receiver)?, function)
+    } else {
+        (module, atom(head)?)
+    };
+    let args = list(args)?;
+    if !exports.defines_module(owner)
+        || matches!(
+            name,
+            "{}" | "%{}"
+                | "="
+                | "fn"
+                | "->"
+                | "."
+                | "__block__"
+                | "case"
+                | "try"
+                | "receive"
+                | "cond"
+                | "<<"
+                | "<<>>"
+        )
+    {
+        return None;
+    }
+    Some(Target {
+        module: owner,
+        name,
+        meta,
+        args,
+    })
+}
+
+pub(super) fn candidate(term: &Term, module: &str, exports: &Exports) -> bool {
+    target(term, module, exports).is_some()
+}
+
+impl Returns {
+    pub(super) fn clause(
+        &mut self,
+        context: Clause<'_>,
+        body: &Term,
+        uses: Vec<(Option<Parameter>, &Term)>,
+    ) {
+        let mut builder = Builder {
+            context,
+            nodes: &mut self.nodes,
+            saved: BTreeMap::new(),
+        };
+        let output = builder.values(body, None);
+        for (callee, term) in uses {
+            for node in builder.values(term, None) {
+                self.uses.push((callee.clone(), node));
+            }
+        }
+        self.bodies
+            .entry(builder.context.id)
+            .or_default()
+            .extend(output);
+    }
+}
+
+struct Builder<'a, 'b> {
+    context: Clause<'a>,
+    nodes: &'b mut Vec<Origin>,
+    saved: BTreeMap<u32, Nodes>,
+}
+
+impl Builder<'_, '_> {
+    fn values(&mut self, term: &Term, site: Option<Position>) -> Nodes {
+        let mut result = Vec::new();
+        return_values(term, &mut |value| {
+            if let Some(v) = variable(value) {
+                if let Some(existing) = self.saved.get(&v) {
+                    result.extend_from_slice(existing);
+                    return;
+                }
+                if let Some(&(meta, rhs)) = self.context.specs.get(&v) {
+                    self.saved.insert(v, vec![]);
+                    let alias = self.alias(meta, "=", 2, 1);
+                    let nodes = self.values(rhs, alias);
+                    result.extend_from_slice(&nodes);
+                    self.saved.insert(v, nodes);
+                    return;
+                }
+            }
+            if let Some(origin) = self.origin(value, site) {
+                result.push(self.nodes.len());
+                self.nodes.push(origin);
+            }
+        });
+        result
+    }
+
+    fn alias(&self, meta: &Term, name: &str, arity: usize, index: usize) -> Option<Position> {
+        if is_true(meta, "generated") {
+            return None;
+        }
+        self.context
+            .source
+            .get(&Argument {
+                site: position(meta)?,
+                name: name.into(),
+                arity,
+                index,
+            })
+            .copied()
+    }
+
+    fn origin(&mut self, term: &Term, site: Option<Position>) -> Option<Origin> {
+        if let Some(v) = variable(term) {
+            return Some(Origin::Input(self.context.params.get(&v)?.clone()));
+        }
+        if let Some(name) = atom(term) {
+            return Some(Origin::Atom(self.context.file, site, name.to_owned()));
+        }
+        if let Some((meta, fields)) = super::super::remote::via_fields(std::slice::from_ref(term)) {
+            let alias = self.alias(meta, "{}", 3, 1);
+            return Some(Origin::Via(
+                self.context.file,
+                self.values(&fields[1], alias),
+            ));
+        }
+        let Target {
+            module,
+            name,
+            meta,
+            args,
+        } = target(term, &self.context.id.module, self.context.exports)?;
+        let target = FunctionId::new(module, name, args.len());
+        let inputs = args
+            .iter()
+            .enumerate()
+            .map(|(index, input)| {
+                let alias = self.alias(meta, &target.name, args.len(), index);
+                self.values(input, alias)
+            })
+            .collect();
+        Some(Origin::Call(target, inputs))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Specializations {
+    pub addresses: BTreeSet<Parameter>,
+    pub directories: BTreeSet<Parameter>,
+    pub callers: BTreeSet<Parameter>,
+}
+
+type Scope = (FunctionId, Role);
+#[derive(Default)]
+struct Summary {
+    callers: BTreeSet<(Option<Scope>, usize)>,
+    inputs: BTreeSet<(usize, Role)>,
+}
+
+impl Returns {
+    pub(super) fn apply(
+        self,
+        registrations: &BTreeSet<Parameter>,
+        refs: &mut [References],
+    ) -> Specializations {
+        let mut result = Specializations::default();
+        let mut summaries = BTreeMap::<Scope, Summary>::new();
+        let mut seen = BTreeSet::new();
+        let mut pending = Vec::new();
+        for (callee, node) in self.uses {
+            if callee
+                .as_ref()
+                .is_none_or(|slot| registrations.contains(slot))
+            {
+                pending.push((None, Role::Address, node));
+            }
+        }
+        // Each role at a return or input is discovered once. Newly
+        // discovered input dependencies also reach earlier recursive calls.
+        while let Some((scope, role, node)) = pending.pop() {
+            if !seen.insert((scope.clone(), role, node)) {
+                continue;
+            }
+            match &self.nodes[node] {
+                Origin::Input(slot) => {
+                    match role {
+                        Role::Address => result.addresses.insert(slot.clone()),
+                        Role::Directory => result.directories.insert(slot.clone()),
+                    };
+                    let Some(scope) = scope else {
+                        if role == Role::Directory {
+                            result.callers.insert(slot.clone());
+                        }
+                        continue;
+                    };
+                    let summary = summaries.get_mut(&scope).expect("registered call");
+                    if summary.inputs.insert((slot.index, role)) {
+                        for (caller, call) in &summary.callers {
+                            let Origin::Call(_, inputs) = &self.nodes[*call] else {
+                                unreachable!()
+                            };
+                            pending.extend(
+                                inputs[slot.index]
+                                    .iter()
+                                    .map(|&id| (caller.clone(), role, id)),
+                            );
+                        }
+                    }
+                }
+                Origin::Atom(file, site, name) => {
+                    if role != Role::Directory {
+                        continue;
+                    }
+                    if let Some(&(line, column)) = site.as_ref() {
+                        refs[*file].receivers.insert((line, column, name.clone()));
+                    }
+                    if let Some(helper) = helpers::provider(name) {
+                        refs[*file].helpers.insert(helper);
+                    }
+                }
+                Origin::Via(file, providers) => {
+                    if role == Role::Address {
+                        refs[*file].helpers.insert(Helper::ServerReport);
+                        pending.extend(
+                            providers
+                                .iter()
+                                .map(|&id| (scope.clone(), Role::Directory, id)),
+                        );
+                    }
+                }
+                Origin::Call(target, inputs) => {
+                    let key = (target.clone(), role);
+                    let summary = summaries.entry(key.clone()).or_default();
+                    if summary.callers.is_empty()
+                        && let Some(outputs) = self.bodies.get(target)
+                    {
+                        pending.extend(outputs.iter().map(|&id| (Some(key.clone()), role, id)));
+                    }
+                    for &(position, required) in &summary.inputs {
+                        pending.extend(
+                            inputs[position]
+                                .iter()
+                                .map(|&id| (scope.clone(), required, id)),
+                        );
+                    }
+                    summary.callers.insert((scope, node));
+                }
+            }
+        }
+        result
+    }
+}

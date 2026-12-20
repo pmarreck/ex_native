@@ -1,0 +1,78 @@
+use super::{BTreeSet, Flow, Function, Parameter, References};
+impl Flow {
+    pub(in crate::direct) fn apply(mut self, functions: &mut [Function], refs: &mut [References]) {
+        let propagate = |mut pending: BTreeSet<Parameter>| {
+            let mut reached = BTreeSet::new();
+            while let Some(p) = pending.pop_first() {
+                if let Some(callers) = self.forwarded.get(&p) {
+                    pending.extend(callers.difference(&reached).cloned());
+                }
+                reached.insert(p);
+            }
+            reached
+        };
+        let registrations = propagate(self.registrations.inputs);
+        let returned = self.returns.apply(&registrations, refs);
+        self.receivers.extend(returned.callers);
+        self.specialized.extend(returned.directories);
+        self.directory_roles.apply(&registrations, refs);
+        for (callee, directory) in self.registrations.parameters {
+            if registrations.contains(&callee) {
+                self.receivers.insert(directory);
+            }
+        }
+        for (callee, file, alias, value) in self.registrations.sites {
+            if registrations.contains(&callee) {
+                self.dispatch_sites.push((file, alias, value));
+            }
+        }
+        let receivers = propagate(self.receivers);
+        // Module receivers may be bare Erlang atoms. Link the provider
+        // even when the source contains no Elixir alias to report.
+        for receiver in receivers.iter().chain(&registrations) {
+            if let Some(providers) = self.providers.get(receiver) {
+                for &(file, provider) in providers {
+                    refs[file].helpers.insert(provider);
+                }
+            }
+        }
+        let specialized = propagate(self.specialized);
+        let reads = propagate(self.reads);
+        for f in functions {
+            if f.lifted {
+                continue;
+            }
+            let Some(module) = &f.module_atom else {
+                continue;
+            };
+            for index in 0..f.arity {
+                let key = Parameter {
+                    module: module.clone(),
+                    name: f.name.clone(),
+                    arity: f.arity,
+                    index,
+                };
+                if registrations.contains(&key) || returned.addresses.contains(&key) {
+                    f.registration_params.push(index);
+                }
+                if reads.contains(&key) {
+                    f.read_params.push(index);
+                }
+                if receivers.contains(&key) || specialized.contains(&key) {
+                    f.module_params.push(index);
+                }
+            }
+        }
+        for (file, site, alias) in self.start_tuples {
+            refs[file].start_tuples.insert(alias, site);
+        }
+        for (file, (line, column), value) in self.dispatch_sites {
+            refs[file].receivers.insert((line, column, value));
+        }
+        for (callee, file, (line, column), value) in self.arguments {
+            if receivers.contains(&callee) {
+                refs[file].receivers.insert((line, column, value));
+            }
+        }
+    }
+}

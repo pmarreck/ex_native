@@ -995,3 +995,16 @@ as a receiver, even when the key and the callback pattern have the same
 spelling. The actor result matched pinned Elixir on one, two and four
 workers. The mixed-address, mixed-protocol and directory-monitor checks
 cover receiver positions across both startup APIs.
+
+### Addresses returned by helper functions
+
+The returned-directory fixture previously compiled and then raised
+FunctionClauseError in GenServer.whereis. A helper can return a via
+tuple to both a lookup and an ordinary data consumer. Record which
+parameters supply the result directory and follow those parameters
+only at the calls that feed the lookup. The compiler can then preserve
+the directory when specializing those functions. This test exercises
+a fixed tuple, two functions that forward the directory and key, and
+one that returns the whole address unchanged. Of eleven value aliases
+only three serve as receivers. The actor matched pinned Elixir on one,
+two and four workers.

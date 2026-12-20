@@ -38,6 +38,14 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-returned-directory ]]; then
+        # Only the callable directory in fixed/0 and the receiver arguments
+        # passed into the two lookup paths are module references.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.role == "value" and .atom == "Elixir.OwnerDirectory")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            == [false, true, false, false, false, false, false, true, false, true, false]' >/dev/null
+      fi
       if [[ $name == server-mixed-directory || $name == server-mixed-address || $name == server-mixed-protocol || $name == server-directory-monitor ]]; then
         # A pattern and an address key use the same alias as the
         # directory. Only the actual directory argument is a receiver.
