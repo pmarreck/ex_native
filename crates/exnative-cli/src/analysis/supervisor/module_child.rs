@@ -126,11 +126,7 @@ impl Analyzer<'_> {
             )
         };
         let module = module.ok_or_else(|| self.with_path(invalid()))?;
-        let callback = FunctionId::new(
-            module.strip_prefix("Elixir.").unwrap_or(&module),
-            "child_spec",
-            1,
-        );
+        let callback = FunctionId::new(&self.project.module_id(&module), "child_spec", 1);
         if !self
             .definitions
             .get(&callback)

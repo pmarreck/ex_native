@@ -357,8 +357,7 @@ impl Analyzer<'_> {
                 "child startup requires a literal module, function, and argument list",
             )));
         };
-        let module = module.strip_prefix("Elixir.").unwrap_or(&module);
-        let target = FunctionId::new(module, &function, arguments.len());
+        let target = FunctionId::new(&self.project.module_id(&module), &function, arguments.len());
         self.plan_child(id, policy, target, arguments, &child.id, &child.span)
     }
 

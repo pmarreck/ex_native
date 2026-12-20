@@ -778,3 +778,14 @@ checks both spawn/3 and Registry.dispatch/3. Each originally selected
 the wrong function for the raw atom. With the same key selection as
 direct calls, both programs matched pinned Elixir on one, two and four
 workers.
+
+### Supervised module identity
+
+The supervised-identity comparison used to stop at a duplicate child ID
+because Child and :Child selected the same child_spec/1. Select each
+callback and startup function by the original atom. The comparison
+checks the two callbacks and an explicit startup tuple, then observes
+linked shutdown. It matched pinned Elixir on one, two and four workers.
+Supervisor.stop/1 is still rejected by the actor backend. The supervisor
+loop currently selects exit signals only. A stop comparison needs to
+exercise the system request path and confirm termination of children.

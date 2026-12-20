@@ -20,13 +20,9 @@ impl Analyzer<'_> {
     ) -> Result<SupervisorChild, Diagnostic> {
         let (_, positions, select) = arguments.callback().expect("module child");
         let arity = positions.len();
-        let target = |module: &str, name: &str| {
-            FunctionId::new(
-                module.strip_prefix("Elixir.").unwrap_or(module),
-                name,
-                arity,
-            )
-        };
+        let project = self.project;
+        let target =
+            |module: &str, name: &str| FunctionId::new(&project.module_id(module), name, arity);
         if !select {
             let (module, name) = targets.first().expect("at least one returning branch");
             return self.plan_child(id, policy, target(module, name), arguments, site, span);
