@@ -506,3 +506,34 @@ changing anything. Its findings, with what was checked here:
 
 The audit's projections (164 minutes to 60 to 75 after early cutoff,
 evidence tables and shared safe checks) are estimates, not measurements.
+
+## Test suite review, December 18, 2026
+
+The static review covered the runner, push checks, suite controls, Nix
+build definitions and selected comparison scripts at revision 2ef2963.
+The two profiles declared 426 targets with 399 distinct derivations.
+Of 212 default and safe pairs, 27 already shared a derivation. The 149
+paired Evidence checks are candidates for inspection. Their names alone
+cannot establish how much work can be shared.
+
+* Try separating a deterministic reference run from its two evidence
+  checks using the existing application fixture pattern. Preserve its
+  exact inputs, flags, locale, exit status, stderr policy and timeout.
+  Keep host-dependent comparisons inside the original sandbox. Each
+  native profile still runs every case and its own output, reachability
+  and pruning checks. Verify equal reference derivation paths across
+  profiles, rebuild to test reproducibility and count actual reference
+  invocations on a cold build. In a negative control, corrupt the
+  reference output by one byte and require both comparisons to fail.
+* Within a single independent project or application test, try reusing
+  Cargo's target directory for compatible dependencies. Generated
+  binaries have the same name. Preserve each executable separately
+  before building the next program. Count fresh and rebuilt dependency
+  artifacts and measure CPU work. Change one generated program in a
+  control and require only its output comparison to fail. Check that
+  the earlier binary still produces its original output.
+
+Both proposals need measurements. Retain the two configurations, all
+worker counts, negative controls, per-entry reports, resource limits
+and platform checks. A combined reachability report can hide an adapter
+that leaked into the wrong entry point.
