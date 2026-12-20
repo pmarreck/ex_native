@@ -1017,3 +1017,12 @@ when joined with the base clause. Seed the estimate from the same
 receiver facts as the specialized call and use the clause bindings
 when estimating a clause result. The printed tuple stays ordinary data.
 Lookup now matches pinned Elixir with one, two and four workers.
+
+In indirect-directory the lookup passes its own address through a helper
+before calling GenServer.whereis/1. A single traversal of forwarding
+edges missed all three directory roles and the actor raised a function
+clause error. Whenever return analysis discovers a parameter consumed
+as an address, follow its callers and activate any pending helper
+results passed at that position. Only the three directory arguments
+are receivers. The printed address and all four keys remain data.
+One, two and four workers match the pinned reference.

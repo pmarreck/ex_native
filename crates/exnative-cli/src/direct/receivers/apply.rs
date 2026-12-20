@@ -11,8 +11,10 @@ impl Flow {
             }
             reached
         };
-        let registrations = propagate(self.registrations.inputs);
-        let returned = self.returns.apply(&registrations, refs);
+        let mut registrations = self.registrations.inputs;
+        let returned = self
+            .returns
+            .apply(&mut registrations, &self.forwarded, refs);
         self.receivers.extend(returned.callers);
         self.specialized.extend(returned.directories);
         self.directory_roles.apply(&registrations, refs);

@@ -214,24 +214,44 @@ struct Summary {
 impl Returns {
     pub(super) fn apply(
         self,
-        registrations: &BTreeSet<Parameter>,
+        registrations: &mut BTreeSet<Parameter>,
+        forwarded: &BTreeMap<Parameter, BTreeSet<Parameter>>,
         refs: &mut [References],
     ) -> Specializations {
         let mut result = Specializations::default();
         let mut summaries = BTreeMap::<Scope, Summary>::new();
         let mut seen = BTreeSet::new();
         let mut pending = Vec::new();
+        let mut waiting = BTreeMap::<Parameter, Nodes>::new();
         for (callee, node) in self.uses {
-            if callee
-                .as_ref()
-                .is_none_or(|slot| registrations.contains(slot))
-            {
+            if let Some(slot) = callee {
+                waiting.entry(slot).or_default().push(node);
+            } else {
                 pending.push((None, Role::Address, node));
             }
         }
+        // A returned address may reveal another parameter consumed by an
+        // OTP operation. Activate its callers, including other returned
+        // addresses, without treating every call to an identity helper as
+        // an address use.
+        let mut inputs = std::mem::take(registrations);
         // Each role at a return or input is discovered once. Newly
         // discovered input dependencies also reach earlier recursive calls.
-        while let Some((scope, role, node)) = pending.pop() {
+        loop {
+            while let Some(slot) = inputs.pop_first() {
+                if !registrations.insert(slot.clone()) {
+                    continue;
+                }
+                if let Some(callers) = forwarded.get(&slot) {
+                    inputs.extend(callers.difference(registrations).cloned());
+                }
+                if let Some(nodes) = waiting.remove(&slot) {
+                    pending.extend(nodes.into_iter().map(|id| (None, Role::Address, id)));
+                }
+            }
+            let Some((scope, role, node)) = pending.pop() else {
+                break;
+            };
             if !seen.insert((scope.clone(), role, node)) {
                 continue;
             }
@@ -242,9 +262,10 @@ impl Returns {
                         Role::Directory => result.directories.insert(slot.clone()),
                     };
                     let Some(scope) = scope else {
-                        if role == Role::Directory {
-                            result.callers.insert(slot.clone());
-                        }
+                        match role {
+                            Role::Address => inputs.insert(slot.clone()),
+                            Role::Directory => result.callers.insert(slot.clone()),
+                        };
                         continue;
                     };
                     let summary = summaries.get_mut(&scope).expect("registered call");
