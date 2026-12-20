@@ -158,6 +158,9 @@ impl Analyzer<'_> {
             .map(|state| self.server_actions(&init_id, state, init_type, span))
             .transpose()?;
         let mut init_exits = CanonicalTypes::default();
+        for (ty, _) in self.server_transfers(&init, super::TransferKind::Exit)? {
+            init_exits.extend(self.shapes.alternatives(&ty).iter().copied());
+        }
         if let ExprKind::Call(target, _) = &init.kind
             && let Some(reasons) = self.servers.prior_startup_failures.get(target)
         {
@@ -281,7 +284,7 @@ impl Analyzer<'_> {
         // A thrown reply and a noreply with a continuation can have the
         // same arity. Preserve literal tags before joining the values or
         // the reply payload can become part of the server state.
-        let values = self.server_throws(invocation)?;
+        let values = self.server_transfers(invocation, super::TransferKind::Throw)?;
         let tag = self.server_result_tag(target);
         let thrown = (!values.is_empty()).then(|| {
             self.shapes
@@ -308,14 +311,15 @@ impl Analyzer<'_> {
 }
 
 impl Analyzer<'_> {
-    /// Only throws that can reach this OTP boundary are returns. An
-    /// exhaustive catch consumes throws from its body but a handler or
-    /// else branch can still throw. A child actor has its own boundary.
-    fn server_throws(
+    /// Throws reaching the OTP boundary are callback returns. Exits that
+    /// escape init/1 are startup errors. In either case a child actor or an
+    /// exhaustive catch consumes the transfer before it reaches the caller.
+    fn server_transfers(
         &self,
         invocation: &TypedExpr,
+        kind: super::TransferKind,
     ) -> Result<Vec<(Type, Option<String>)>, Diagnostic> {
-        use super::{CatchReason, TransferKind};
+        use super::CatchReason;
         let mut pending = vec![invocation];
         let mut visited = std::collections::BTreeSet::new();
         let mut values = Vec::new();
@@ -328,13 +332,13 @@ impl Analyzer<'_> {
                         pending.push(&function.body);
                     }
                 }
-                ExprKind::Transfer(TransferKind::Throw, value, _) => {
+                ExprKind::Transfer(found, value, _) if *found == kind => {
                     self.require_sendable(value)?;
                     values.push((value.ty, value.first_tuple_atom().map(str::to_owned)));
                 }
                 ExprKind::TryHandle { body, caught, .. }
                     if caught.iter().any(|(reason, handler)| {
-                        matches!(reason, CatchReason::Transfer(TransferKind::Throw))
+                        matches!(reason, CatchReason::Transfer(found) if *found == kind)
                             && matches!(
                                 handler.kind,
                                 ExprKind::Case {

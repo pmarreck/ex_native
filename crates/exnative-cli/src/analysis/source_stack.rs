@@ -98,11 +98,6 @@ impl Analyzer<'_> {
             && function_arguments.is_empty()
             && !self.stacktrace_requested
         {
-            self.servers.startup_failures = startups
-                .into_iter()
-                .filter(|(_, sites)| !sites.exits.is_empty())
-                .map(|(id, sites)| (id, sites.exits))
-                .collect();
             return None;
         }
 

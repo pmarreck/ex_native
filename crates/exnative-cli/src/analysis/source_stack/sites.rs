@@ -19,7 +19,6 @@ pub(super) struct Sites {
     pub(super) has_erlang_atom: bool,
     pub(super) has_cond_clause: bool,
     pub(super) has_timeout_value: bool,
-    pub(super) exits: CanonicalTypes,
 }
 
 impl Sites {
@@ -28,7 +27,7 @@ impl Sites {
         all: &ActorFailures,
         shapes: &mut crate::shapes::Shapes,
     ) -> CanonicalTypes {
-        let mut types = self.exits;
+        let mut types = CanonicalTypes::default();
         types.extend(self.raised.iter().map(|kind| all.raised[kind].reason));
         types.extend(self.exceptions.keys().map(|key| all.exceptions[key].reason));
         types.extend(self.matched.keys().map(|key| all.matched[key].1.reason));
@@ -53,7 +52,6 @@ impl Sites {
 }
 impl Analyzer<'_> {
     pub(super) fn failure_sites<'a>(&'a self, mut pending: Vec<(&'a TypedExpr, bool)>) -> Sites {
-        let mut exits = CanonicalTypes::default();
         let mut checked = BTreeSet::new();
         let mut raised = BTreeSet::new();
         let mut thrown = BTreeMap::new();
@@ -75,8 +73,10 @@ impl Analyzer<'_> {
         let failure = |(kind, ty)| ((kind, self.shapes.repr(ty)), ty);
         while let Some((body, uncaught_throw)) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
-                ExprKind::Call(target, _) if checked.insert((target.clone(), uncaught_throw)) => {
-                    pending.push((&self.lowered[target].body, uncaught_throw));
+                ExprKind::Call(target, _) | ExprKind::TailCall { target, .. } if checked.insert((target.clone(), uncaught_throw)) => {
+                    if let Some(function) = self.lowered.get(target) {
+                        pending.push((&function.body, uncaught_throw));
+                    }
                 }
                 ExprKind::Raise(kind, _, Some(_)) => {
                     raised.insert(*kind);
@@ -122,7 +122,6 @@ impl Analyzer<'_> {
                 } => {
                     exceptions.extend([retained(exception.ty)]);
                 }
-                ExprKind::Transfer(TransferKind::Exit, value, _) => {exits.extend(self.shapes.alternatives(&value.ty).iter().copied());}
                 ExprKind::Transfer(TransferKind::Throw, value, Some(_))
                     if uncaught_throw && self.shapes.is_sendable(value.ty) =>
                 {
@@ -244,7 +243,6 @@ impl Analyzer<'_> {
             has_erlang_atom,
             has_cond_clause,
             has_timeout_value,
-            exits,
         }
     }
 }

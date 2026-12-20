@@ -850,3 +850,9 @@ and the module, function and arity of the first frame, then immediately
 checks the released name. A second clause exits with a tuple. Pinned
 Elixir and the independent actor program agreed on one, two and four
 workers. The oracle disables timestamped crash logs for this comparison.
+
+The startup-exits comparison exercises the transfer path without a
+raise. Both a monitored start and a linked start preserve the helper's
+shutdown tuple. An exhaustive catch inside init/1 consumes a different
+exit, then the server registers and stops normally. The independent
+program matched the pinned runtime with one, two and four workers.
