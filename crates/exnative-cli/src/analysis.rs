@@ -9308,9 +9308,9 @@ impl Analyzer<'_> {
             && self.literal_module(directory).is_none()
             && self.shapes.exact_atoms(directory.ty).is_some()
         {
-            return self.select_directory(
+            return self.select_server_module(
                 directory.ty,
-                None,
+                gen_server::Selector::Module(0),
                 args,
                 |analyzer, name, mut inputs| {
                     inputs[0].ty = analyzer.shapes.atom(&name);

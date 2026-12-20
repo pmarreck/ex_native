@@ -467,6 +467,7 @@ tests/project/adapter-identity.ex
 tests/project/distinct-modules.ex
 tests/project/primitive-modules.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/selected-callback.ex
 tests/project/gen-server/relative-timers.ex
 tests/project/gen-server/map-stack.ex
 tests/project/gen-server/container-stacks.ex

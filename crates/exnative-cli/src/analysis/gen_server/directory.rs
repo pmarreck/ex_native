@@ -3,6 +3,11 @@
 //! their module identity through the usual call specialization.
 use super::{Analyzer, Diagnostic, ExprKind, FunctionId, TypedExpr, api::StartOptions};
 
+pub(in crate::analysis) enum Selector {
+    Module(usize),
+    Via(usize),
+}
+
 pub struct Directory {
     pub probe: TypedExpr,
     pub claim: TypedExpr,
@@ -194,17 +199,22 @@ impl Analyzer<'_> {
         if let Some(name) = self.shapes.singleton_atom(provider) {
             return self.lower_selected_directory(operation, name.to_owned(), key, args, span);
         }
-        self.select_directory(provider, Some(0), args, |analyzer, module, inputs| {
-            analyzer.lower_selected_directory(operation, module, key, inputs, span)
-        })
+        self.select_server_module(
+            provider,
+            Selector::Via(0),
+            args,
+            |analyzer, module, inputs| {
+                analyzer.lower_selected_directory(operation, module, key, inputs, span)
+            },
+        )
     }
 
     // Branch only over a proven finite set. Bind every argument before
     // testing the receiver, so effects and exits occur once in source order.
-    pub(in crate::analysis) fn select_directory(
+    pub(in crate::analysis) fn select_server_module(
         &mut self,
         provider: super::Type,
-        via: Option<usize>,
+        selector: Selector,
         args: Vec<TypedExpr>,
         mut lower: impl FnMut(
             &mut Self,
@@ -213,7 +223,10 @@ impl Analyzer<'_> {
         ) -> Result<(super::Type, ExprKind), Diagnostic>,
     ) -> Result<(super::Type, ExprKind), Diagnostic> {
         use crate::analysis::{CaseClause, Comparison, MatchCheck, MatchFailure, Projection, Type};
-        let first = &args[0];
+        let index = match selector {
+            Selector::Module(i) | Selector::Via(i) => i,
+        };
+        let first = &args[index];
         let Some(names) = self.shapes.exact_atoms(provider).cloned() else {
             return Err(self.reject(
                 "EXN-GENSERVER",
@@ -238,7 +251,7 @@ impl Analyzer<'_> {
         };
         let mut clauses = Vec::with_capacity(names.len());
         for name in names {
-            let selected = if let Some(position) = via {
+            let selected = if let Selector::Via(position) = selector {
                 expr(
                     "provider",
                     provider,
@@ -248,7 +261,7 @@ impl Analyzer<'_> {
                     },
                 )
             } else {
-                input(0)
+                input(index)
             };
             let literal = expr(
                 "name",
@@ -272,7 +285,11 @@ impl Analyzer<'_> {
                 body: expr("branch", ty, kind),
             });
         }
-        Ok(self.case_expression(args, clauses, true, MatchFailure::Unreachable))
+        let receiver = match selector {
+            Selector::Module(index) => Some(index),
+            Selector::Via(_) => None,
+        };
+        Ok(self.case_with_receiver(args, clauses, true, MatchFailure::Unreachable, receiver))
     }
 }
 
@@ -286,6 +303,9 @@ impl Analyzer<'_> {
         relation: super::api::Relation,
         span: &super::Span,
     ) -> Result<(super::Type, ExprKind), Diagnostic> {
+        if self.literal_module(&module).is_none() && self.shapes.exact_atoms(module.ty).is_some() {
+            return self.select_callback(module, argument, options, api, relation, span);
+        }
         let multiple = options.name.as_ref().and_then(|name| {
             let (provider, _) = self.shapes.via_layout(name.ty)?;
             (self.shapes.exact_atoms(provider)?.len() > 1).then_some(provider)
@@ -339,9 +359,9 @@ impl Analyzer<'_> {
             analyzer.start_with_directory(module, argument, options, api, relation, span)
         };
         if let Some(provider) = multiple {
-            return self.select_directory(
+            return self.select_server_module(
                 provider,
-                Some(index),
+                Selector::Via(index),
                 operands,
                 |analyzer, name, mut values| {
                     values[index].ty = analyzer.shapes.selected_directory(values[index].ty, &name);

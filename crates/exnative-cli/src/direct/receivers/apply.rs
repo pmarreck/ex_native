@@ -16,7 +16,7 @@ impl Flow {
             .returns
             .apply(&mut registrations, &self.forwarded, refs);
         self.receivers.extend(returned.callers);
-        self.specialized.extend(returned.directories);
+        self.specialized.extend(returned.modules);
         self.directory_roles.apply(&registrations, refs);
         for (callee, directory) in self.registrations.parameters {
             if registrations.contains(&callee) {

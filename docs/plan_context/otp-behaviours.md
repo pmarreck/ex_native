@@ -1106,3 +1106,17 @@ to push another entry above them and checks all forty-one pops. The
 state query and the extra pop both return :empty. This program, the
 two independent container stacks and the deferred caller stack matched
 the pinned reference on one, two and four workers.
+
+### Choosing a server callback
+
+A start can select a callback from a finite set of module atoms. Bind
+the operands once before dispatch. In the registered Erlang form the
+address runs before the callback. Both APIs evaluate the callback
+before the initial argument. Each branch then follows the ordinary
+startup path for its selected module.
+
+The selected-callback comparison covers a helper return, an inline
+conditional and an assignment. All six branch results are receiver
+sites. The three uses of those same module names as initial data
+remain ordinary atoms. The output, including the evaluation order,
+matched pinned Elixir and Erlang with one, two and four workers.

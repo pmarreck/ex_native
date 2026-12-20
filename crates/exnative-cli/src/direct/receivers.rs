@@ -6,6 +6,7 @@ mod children;
 mod directory_roles;
 mod registrations;
 mod returns;
+mod source;
 use super::{References, number, tuple, variable};
 use crate::analysis::{Adapter, FunctionId};
 use crate::wire::Function;
@@ -134,7 +135,7 @@ pub(super) struct Flow {
     arguments: Vec<(Parameter, usize, Position, String)>,
     dispatch_sites: Vec<(usize, Position, String)>,
     file: usize,
-    source: BTreeMap<Argument, Position>,
+    source: source::Arguments,
     literal_returns: BTreeMap<Position, Vec<Position>>,
     spec_aliases: BTreeMap<Position, Position>,
     children: BTreeMap<(Position, usize), Position>,
@@ -142,65 +143,6 @@ pub(super) struct Flow {
 }
 
 impl Flow {
-    /// The edges are shared by all files. The syntax index covers only
-    /// the current file so equal positions never share an alias.
-    pub(super) fn enter(&mut self, file: usize, forms: &Term) {
-        self.file = file;
-        self.source.clear();
-        self.literal_returns.clear();
-        self.children.clear();
-        self.spec_aliases.clear();
-        self.directory_roles.reset();
-        walk(forms, &mut |head, meta, args| {
-            let Some(name) = atom(head).or_else(|| remote(head).map(|(_, name)| name)) else {
-                return;
-            };
-            let Some(site) = position(meta) else { return };
-            self.directory_roles.index(site, name, args);
-            if matches!(name, "def" | "defp")
-                && let Some((clause, alias)) = returns::literal_return(site.0, args)
-            {
-                self.literal_returns.insert(clause, alias);
-            }
-            match (name, args) {
-                ("child_spec", [child, _]) | ("=", [_, child]) => self.child_alias(meta, child),
-                _ => {}
-            }
-            if let [left, right] = args
-                && matches!(name, "start_link" | "init" | "=")
-            {
-                let children = if name == "=" { right } else { left };
-                for (index, module, _) in child_modules(children) {
-                    if let Some((op, meta, _)) = triple(module)
-                        && atom(op) == Some("__aliases__")
-                        && let Some(alias) = position(meta)
-                    {
-                        self.children.insert((site, index), alias);
-                    }
-                }
-            }
-            for (index, arg) in args.iter().enumerate() {
-                if let Some((op, meta, _)) = triple(arg)
-                    && atom(op) == Some("__aliases__")
-                    && let Some(alias) = position(meta)
-                {
-                    if name == "{}" && args.len() == 3 && index == 0 {
-                        self.start_tuples.push((file, site, alias));
-                    }
-                    self.source.insert(
-                        Argument {
-                            site,
-                            name: name.into(),
-                            arity: args.len(),
-                            index,
-                        },
-                        alias,
-                    );
-                }
-            }
-        });
-    }
-
     pub(super) fn definition(
         &mut self,
         module: &str,
@@ -233,6 +175,7 @@ impl Flow {
                 });
             }
             let mut returned = Vec::new();
+            let mut callbacks = Vec::new();
             let mut specs = BTreeMap::new();
             let mut child_lists = BTreeMap::new();
             walk(body, &mut |head, meta, args| {
@@ -326,7 +269,7 @@ impl Flow {
                     } else if let Some(value) = atom(&fields[index])
                         && !is_true(meta, "generated")
                         && let Some(site) = position(tuple_meta)
-                        && let Some(&alias) = self.source.get(&Argument {
+                        && let Some(&alias) = self.source.literal(&Argument {
                             site,
                             name: "{}".into(),
                             arity: fields.len(),
@@ -461,8 +404,14 @@ impl Flow {
                         }
                         _ => {}
                     }
-                    if server_callback == Some(index) {
+                    if server_callback == Some(index) && !exports.defines_module(target) {
                         self.receivers.insert(callee.clone());
+                        callbacks.push((
+                            arg,
+                            self.source
+                                .results(meta, function, args.len(), index)
+                                .to_vec(),
+                        ));
                     }
                     if indirect {
                         match index {
@@ -517,7 +466,7 @@ impl Flow {
                             arity: args.len(),
                             index,
                         };
-                        if let Some(&alias) = self.source.get(&argument) {
+                        if let Some(&alias) = self.source.literal(&argument) {
                             self.arguments
                                 .push((callee, self.file, alias, value.into()));
                         }
@@ -541,6 +490,7 @@ impl Flow {
                 },
                 body,
                 returned,
+                callbacks,
             );
         }
     }

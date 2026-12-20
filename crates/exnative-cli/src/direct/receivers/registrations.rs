@@ -38,7 +38,7 @@ impl Flow {
                 .insert((self.file, provider));
         }
         if let Some(site) = position(meta)
-            && let Some(&alias) = self.source.get(&Argument {
+            && let Some(&alias) = self.source.literal(&Argument {
                 site,
                 name: "{}".into(),
                 arity: 3,

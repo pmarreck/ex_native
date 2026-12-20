@@ -1,4 +1,4 @@
-//! Resolve registration addresses returned by source functions. A helper
+//! Resolve callback modules and registration addresses returned by source functions. A helper
 //! may also be called by code that only prints its result. Summarize how
 //! its result depends on parameters, then follow only the arguments at
 //! call sites whose result actually flows to an OTP operation.
@@ -7,15 +7,17 @@ use super::super::{
     helpers::{self, Helper},
 };
 use super::{
-    Argument, BTreeMap, BTreeSet, FunctionId, Parameter, Position, References, Term, atom,
+    BTreeMap, BTreeSet, FunctionId, Parameter, Position, References, Term, atom,
     directory_roles::{self, return_values},
-    is_true, list, position, remote, triple, variable,
+    list, position, remote,
+    source::Arguments,
+    triple, variable,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
     Address,
-    Directory,
+    Module,
 }
 
 type Nodes = Vec<usize>;
@@ -51,13 +53,14 @@ pub(super) struct Returns {
     nodes: Vec<Origin>,
     bodies: BTreeMap<FunctionId, Nodes>,
     uses: Vec<(Option<Parameter>, usize)>,
+    callbacks: Nodes,
 }
 
 pub(super) struct Clause<'a> {
     pub id: FunctionId,
     pub file: usize,
     pub exports: &'a Exports,
-    pub source: &'a BTreeMap<Argument, Position>,
+    pub source: &'a Arguments,
     pub directory_roles: &'a directory_roles::Roles,
     pub output_aliases: &'a [Position],
     pub params: &'a BTreeMap<u32, Parameter>,
@@ -122,6 +125,7 @@ impl Returns {
         context: Clause<'_>,
         body: &Term,
         uses: Vec<(Option<Parameter>, &Term)>,
+        callbacks: Vec<(&Term, Vec<Position>)>,
     ) {
         let mut builder = Builder {
             context,
@@ -133,6 +137,9 @@ impl Returns {
             for node in builder.values(term, &[]) {
                 self.uses.push((callee.clone(), node));
             }
+        }
+        for (callback, sites) in callbacks {
+            self.callbacks.extend(builder.values(callback, &sites));
         }
         self.bodies
             .entry(builder.context.id)
@@ -182,21 +189,6 @@ impl Builder<'_, '_> {
         result
     }
 
-    fn alias(&self, meta: &Term, name: &str, arity: usize, index: usize) -> Option<Position> {
-        if is_true(meta, "generated") {
-            return None;
-        }
-        self.context
-            .source
-            .get(&Argument {
-                site: position(meta)?,
-                name: name.into(),
-                arity,
-                index,
-            })
-            .copied()
-    }
-
     fn origin(&mut self, term: &Term) -> Option<Origin> {
         if let Some(v) = variable(term) {
             return Some(Origin::Input(self.context.params.get(&v)?.clone()));
@@ -219,8 +211,11 @@ impl Builder<'_, '_> {
             .iter()
             .enumerate()
             .map(|(index, input)| {
-                let alias = self.alias(meta, &target.name, args.len(), index);
-                self.values(input, alias.as_slice())
+                let aliases = self
+                    .context
+                    .source
+                    .results(meta, &target.name, args.len(), index);
+                self.values(input, aliases)
             })
             .collect();
         Some(Origin::Call(target, inputs))
@@ -230,7 +225,7 @@ impl Builder<'_, '_> {
 #[derive(Default)]
 pub(super) struct Specializations {
     pub addresses: BTreeSet<Parameter>,
-    pub directories: BTreeSet<Parameter>,
+    pub modules: BTreeSet<Parameter>,
     pub callers: BTreeSet<Parameter>,
 }
 
@@ -251,7 +246,11 @@ impl Returns {
         let mut result = Specializations::default();
         let mut summaries = BTreeMap::<Scope, Summary>::new();
         let mut seen = BTreeSet::new();
-        let mut pending = Vec::new();
+        let mut pending: Vec<_> = self
+            .callbacks
+            .into_iter()
+            .map(|id| (None, Role::Module, id))
+            .collect();
         let mut waiting = BTreeMap::<Parameter, Nodes>::new();
         for (callee, node) in self.uses {
             if let Some(slot) = callee {
@@ -289,12 +288,12 @@ impl Returns {
                 Origin::Input(slot) => {
                     match role {
                         Role::Address => result.addresses.insert(slot.clone()),
-                        Role::Directory => result.directories.insert(slot.clone()),
+                        Role::Module => result.modules.insert(slot.clone()),
                     };
                     let Some(scope) = scope else {
                         match role {
                             Role::Address => inputs.insert(slot.clone()),
-                            Role::Directory => result.callers.insert(slot.clone()),
+                            Role::Module => result.callers.insert(slot.clone()),
                         };
                         continue;
                     };
@@ -313,7 +312,7 @@ impl Returns {
                     }
                 }
                 Origin::Atoms(file, sites, names) => {
-                    if role != Role::Directory {
+                    if role != Role::Module {
                         continue;
                     }
                     for name in names {
@@ -329,7 +328,7 @@ impl Returns {
                         pending.extend(
                             providers
                                 .iter()
-                                .map(|&id| (scope.clone(), Role::Directory, id)),
+                                .map(|&id| (scope.clone(), Role::Module, id)),
                         );
                     }
                 }

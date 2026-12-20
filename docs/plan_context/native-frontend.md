@@ -1398,3 +1398,15 @@ effects and option expressions precede invocation. A nil strategy raises
 before any child callback. Mixed map and module children keep their list
 positions. Both tests match in native and actor programs. Arbitrary
 runtime lists of module names still need a dispatch table.
+
+### Alias coverage through the relative timer comparison
+
+The parserAliases check matched all 993 test files against the pinned
+compiler. It resolved all 20,222 traced references without assuming
+anything about aliases introduced by use. It confirmed 18,366 call
+and struct sites and 1,635 definitions.
+
+The separate Phoenix comparison matched 732 of 753 files. Of 19,637
+traced references, 19,636 resolved, including 5,440 that assumed use
+introduced no alias. One reference depended on an alias introduced
+by use. Those results leave 21 files to reconcile.

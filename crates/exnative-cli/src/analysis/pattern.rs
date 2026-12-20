@@ -1314,7 +1314,7 @@ impl Analyzer<'_> {
         self.case_with_receiver(subjects, clauses, true, MatchFailure::Unreachable, Some(0))
     }
 
-    fn case_with_receiver(
+    pub(super) fn case_with_receiver(
         &mut self,
         subjects: Vec<TypedExpr>,
         lowered: Vec<CaseClause>,

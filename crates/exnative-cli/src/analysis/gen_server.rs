@@ -1,4 +1,6 @@
 mod address;
+mod callback;
+pub(super) use directory::Selector;
 mod alternatives;
 mod directory;
 mod multi;
