@@ -6754,6 +6754,14 @@ impl Analyzer<'_> {
             }
             let mut inferred = self.active[&instance].clone();
             if declared.is_none() {
+                // Recursive calls have no lowered result yet. Seed their
+                // return hints with the same literal receivers that identify
+                // this instance, including a directory inside a via tuple.
+                for (index, literal) in &literals {
+                    if args[*index].is_atom() {
+                        args[*index] = self.shapes.atom(literal);
+                    }
+                }
                 let definitions = self.definitions;
                 let hint = match definitions[id].implementation.as_ref() {
                     Some(Implementation::Direct { params, body }) => {

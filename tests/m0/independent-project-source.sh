@@ -38,6 +38,12 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-recursive-directory ]]; then
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            == [false, false, true, false, true, false]' >/dev/null
+      fi
       if [[ $name == server-returned-directory ]]; then
         # Only the callable directory in fixed/0 and the receiver arguments
         # passed into the two lookup paths are module references.

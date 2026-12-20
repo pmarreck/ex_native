@@ -1008,3 +1008,12 @@ a fixed tuple, two functions that forward the directory and key, and
 one that returns the whole address unchanged. Of eleven value aliases
 only three serve as receivers. The actor matched pinned Elixir on one,
 two and four workers.
+
+The recursive-directory program alternates between two helpers with
+opposite argument order. The initial source report identified both
+directory inputs correctly, but the generated actor still failed on
+lookup. The estimate for a recursive return had erased the provider
+when joined with the base clause. Seed the estimate from the same
+receiver facts as the specialized call and use the clause bindings
+when estimating a clause result. The printed tuple stays ordinary data.
+Lookup now matches pinned Elixir with one, two and four workers.

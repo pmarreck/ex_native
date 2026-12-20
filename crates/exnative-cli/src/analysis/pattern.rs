@@ -1191,10 +1191,25 @@ impl Analyzer<'_> {
             if guards.iter().any(|guard| self.statically_true(guard)) {
                 guards.clear();
             }
-            if let MatchFailure::Function(id, _, _) = &failure
-                && let Some(hint) = self.return_hint(&clause.body, &caller.module, &scope)
-            {
-                self.seed_return(id, hint);
+            if let MatchFailure::Function(id, _, _) = &failure {
+                // The call frame has already resolved patterned receiver
+                // aliases. A wider speculative hint would erase these facts
+                // when joined with the actual base-clause result.
+                let mut hints = std::borrow::Cow::Borrowed(scope.as_slice());
+                if let Some(frame) = self.stack.last()
+                    && !frame.receivers.is_empty()
+                {
+                    for (version, ty) in hints.to_mut() {
+                        if ty.is_atom()
+                            && let Some(name) = frame.receivers.get(version)
+                        {
+                            *ty = self.shapes.atom(name);
+                        }
+                    }
+                }
+                if let Some(hint) = self.return_hint(&clause.body, &caller.module, &hints) {
+                    self.seed_return(id, hint);
+                }
             }
             let granted = export.as_ref().filter(|proof| {
                 matches!(clause.patterns.as_slice(), [p] if pattern_atom(p) == Some("true"))
