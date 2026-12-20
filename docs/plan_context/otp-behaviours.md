@@ -801,9 +801,6 @@ because Child and :Child selected the same child_spec/1. Select each
 callback and startup function by the original atom. The comparison
 checks the two callbacks and an explicit startup tuple, then observes
 linked shutdown. It matched pinned Elixir on one, two and four workers.
-Supervisor.stop/1 is still rejected by the actor backend. The supervisor
-loop currently selects exit signals only. A stop comparison needs to
-exercise the system request path and confirm termination of children.
 
 ### Missing initialization callback
 
@@ -860,9 +857,16 @@ overload exists.
 The supervisor-init, supervisor-empty and supervisor-arguments comparisons
 matched pinned Elixir with one, two and four workers. The source role
 check distinguishes the ordinary tree atom from both module arguments.
-This path covers an empty tree or one statically known specification.
-Multiple distinct specifications and runtime-selected startup functions
-still need their own dispatch and rollback tests.
+The supervisor also accepts distinct child layouts from the same list.
+Each map retains the startup function and the argument positions for
+that function. Dispatch on the actual returned element in list order.
+Check the IDs in that order before starting any children.
+
+The supervisor-multiple comparison starts two workers through different
+arities of start_link. The supervisor-rollback comparison checks that
+a refusal by the second child stops the first and releases the name.
+It also checks that a duplicate ID causes no child to start. Both
+programs matched pinned Elixir on one, two and four actor workers.
 
 ### Initializer exceptions
 

@@ -2,6 +2,7 @@ use super::{
     FactoryKind, FunctionId, Mapping, Representation, Shape, SupervisorPlan, Type, emit_child,
 };
 use crate::analysis::MapFieldAccess;
+use crate::shapes::Repr;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -111,50 +112,72 @@ pub(super) fn ready<'a>(
         .as_ref()
         .and_then(|init| init.ready.as_ref()?.child)
     {
-        let spec = &plan.children[0];
-        let start = read(layout, "child", "start", None, repr);
-        let arity = spec.arguments.inputs().len();
-        let duplicate = atom(&format!("{:?}", spec.id));
-        write!(rust, "for child in initialized.1.1.iter() {{ if !children.is_empty() {{ return Err(failure(\"start_spec\", \"duplicate_child_name\", {duplicate})); }} let start = {start}; ").unwrap();
-        if arity > 0 {
-            write!(
-                rust,
-                "let (args,_) = start.2.match_prefix::<{arity}>(true).ok_or_else(_invalid)?; "
-            )
-            .unwrap();
-            let Some(Shape::Map(_, Some(fields))) = repr.shapes.get(layout) else {
-                unreachable!()
-            };
-            let Some(Shape::Tuple(parts)) = repr.shapes.get(fields["start"]) else {
-                unreachable!()
-            };
-            let element = repr
-                .shapes
-                .list_element(parts[2])
-                .flatten()
-                .expect("nonempty startup arguments");
-            for (index, input) in spec.arguments.inputs().iter().enumerate() {
-                let value = format!("args[{index}].clone()");
-                let value = if repr.shapes.same_repr(element, input.ty) {
-                    value
-                } else {
-                    let narrow = super::super::tail::narrow_result(element, input.ty, repr.shapes);
-                    format!("{{ let _result = {value}; {narrow} }}")
+        let variants = repr.shapes.alternatives(&layout);
+        let union = match repr.shapes.layout(layout) {
+            (Repr::Shape(id), Some(Shape::Union(_))) => Some(id),
+            _ => None,
+        };
+        assert_eq!(variants.len(), plan.children.len());
+        rust.push_str("let mut ids = std::collections::BTreeSet::new(); for child in initialized.1.1.iter() { ");
+        if union.is_some() {
+            rust.push_str("match child { ");
+        }
+        for (factory, (&layout, spec)) in variants.iter().zip(&plan.children).enumerate() {
+            if let Some(id) = union {
+                write!(rust, "Shape{id}::V{factory}(child) => {{ ").unwrap();
+            }
+            let start = read(layout, "child", "start", None, repr);
+            let arity = spec.arguments.inputs().len();
+            let duplicate = atom(&format!("{:?}", spec.id));
+            write!(rust, "if !ids.insert({:?}) {{ return Err(failure(\"start_spec\", \"duplicate_child_name\", {duplicate})); }} let start = {start}; ", spec.id).unwrap();
+            if arity > 0 {
+                write!(
+                    rust,
+                    "let (args,_) = start.2.match_prefix::<{arity}>(true).ok_or_else(_invalid)?; "
+                )
+                .unwrap();
+                let Some(Shape::Map(_, Some(fields))) = repr.shapes.get(layout) else {
+                    unreachable!()
                 };
-                write!(rust, "let _input0_{index} = {value}; ").unwrap();
+                let Some(Shape::Tuple(parts)) = repr.shapes.get(fields["start"]) else {
+                    unreachable!()
+                };
+                let element = repr
+                    .shapes
+                    .list_element(parts[2])
+                    .flatten()
+                    .expect("nonempty startup arguments");
+                for (index, input) in spec.arguments.inputs().iter().enumerate() {
+                    let value = format!("args[{index}].clone()");
+                    let value = if repr.shapes.same_repr(element, input.ty) {
+                        value
+                    } else {
+                        let narrow =
+                            super::super::tail::narrow_result(element, input.ty, repr.shapes);
+                        format!("{{ let _result = {value}; {narrow} }}")
+                    };
+                    write!(rust, "let _input{factory}_{index} = {value}; ").unwrap();
+                }
+            }
+            rust.push_str("children.push(");
+            emit_child(
+                spec,
+                FactoryKind::Supervisor(factory),
+                indices,
+                rust,
+                line,
+                mappings,
+                repr,
+            );
+            rust.push_str("); ");
+            if union.is_some() {
+                rust.push_str("} ");
             }
         }
-        rust.push_str("children.push(");
-        emit_child(
-            spec,
-            FactoryKind::Supervisor(0),
-            indices,
-            rust,
-            line,
-            mappings,
-            repr,
-        );
-        rust.push_str("); } ");
+        if union.is_some() {
+            rust.push_str("} ");
+        }
+        rust.push_str("} ");
     }
     rust.push_str("Ok(Some((children,settings)))");
 }

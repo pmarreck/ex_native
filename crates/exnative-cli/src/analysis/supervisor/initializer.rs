@@ -354,16 +354,25 @@ impl Analyzer<'_> {
         let initializer =
             |id: &FunctionId| id.module == "Supervisor" && id.name == "init" && id.arity == 2;
         let item = self.shapes.list_element(ty).flatten().unwrap_or(ty);
-        if let Some(Shape::Map(_, Some(fields))) = self.shapes.get(item)
-            && fields.contains_key("id")
-            && let Some(Shape::Tuple(start)) = fields
-                .get("start")
-                .and_then(|&field| self.shapes.get(field))
-            && let [module, function, arguments] = start.as_slice()
-            && self.shapes.singleton_atom(*module).is_some()
-            && self.shapes.singleton_atom(*function).is_some()
-            && self.shapes.list_element(*arguments).is_some()
-            && (initializer(id) || self.stack.iter().any(|frame| initializer(&frame.source)))
+        if (initializer(id) || self.stack.iter().any(|frame| initializer(&frame.source)))
+            && self.shapes.alternatives(&item).iter().all(|&item| {
+                let Some(Shape::Map(_, Some(fields))) = self.shapes.get(item) else {
+                    return false;
+                };
+                let Some(Shape::Tuple(start)) = fields
+                    .get("start")
+                    .and_then(|&field| self.shapes.get(field))
+                else {
+                    return false;
+                };
+                let [module, function, arguments] = start.as_slice() else {
+                    return false;
+                };
+                fields.contains_key("id")
+                    && self.shapes.singleton_atom(*module).is_some()
+                    && self.shapes.singleton_atom(*function).is_some()
+                    && self.shapes.list_element(*arguments).is_some()
+            })
         {
             return ty;
         }

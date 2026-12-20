@@ -234,9 +234,13 @@ impl Analyzer<'_> {
         if let Some(init) = &initialize
             && let Some(layout) = init.ready.as_ref().and_then(|plan| plan.child)
         {
-            let spec = self.returned_child(layout, &init.call.span)?;
-            self.supervisor_start_errors(&spec, &mut start_errors, &init.call.span)?;
-            specifications.push(spec);
+            // Match each possible layout to a factory. The actual list
+            // determines order, multiplicity and duplicate IDs at startup.
+            for layout in self.shapes.alternatives(&layout).to_vec() {
+                let spec = self.returned_child(layout, &init.call.span)?;
+                self.supervisor_start_errors(&spec, &mut start_errors, &init.call.span)?;
+                specifications.push(spec);
+            }
         }
         for child in items {
             let start_span = child.span.clone();

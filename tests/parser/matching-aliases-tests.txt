@@ -468,6 +468,8 @@ tests/project/adapter-identity.ex
 tests/project/distinct-modules.ex
 tests/project/primitive-modules.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/supervisor-rollback.ex
+tests/project/gen-server/supervisor-multiple.ex
 tests/project/gen-server/supervisor-forward.ex
 tests/project/gen-server/supervisor-choice.ex
 tests/project/gen-server/forwarded-callback.ex
