@@ -2,6 +2,8 @@
 # Compile each program from the same source in two isolated builds. Include
 # stderr in the comparison, especially for IO.warn with explicit frames.
 set -euo pipefail
+# Every comparison entry must compile under the normal branch policy.
+unset EXN_ALLOW_MISSING_ELSE
 mode=$1
 shift
 if [[ $mode == rust ]]; then
@@ -279,16 +281,7 @@ EX
         fi
         grep -F 'missing public child start Service.start_link/1' missing-arity.log
       fi
-      # Keep the entire GenServer corpus on the normal branch policy.
-      # Some other Elixir compatibility fixtures omit explicit fallbacks.
-      (
-        if [[ $name == server-* ]]; then
-          unset EXN_ALLOW_MISSING_ELSE
-        else
-          export EXN_ALLOW_MISSING_ELSE=1
-        fi
-        exn emit-rust "$file" "--$target" --entry "$entry/0" --out-dir "$name"
-      )
+      exn emit-rust "$file" "--$target" --entry "$entry/0" --out-dir "$name"
       jq -e '.original == {} and .original_macro_expansions == {} and
         .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
       cargo build --offline --frozen --manifest-path "$name/Cargo.toml"

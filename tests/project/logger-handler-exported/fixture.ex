@@ -33,7 +33,7 @@ defmodule NativeLoggerHandlerExports do
   defp adding(module, config) do
     case :erlang.function_exported(module, :adding_handler, 1) do
       true -> module.adding_handler(config)
-      false -> {:ok, config}
+      _ -> {:ok, config}
     end
   end
 

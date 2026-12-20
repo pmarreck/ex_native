@@ -58,7 +58,7 @@ defmodule NativeStringIoGetUntil do
           end
         end
 
-      false ->
+      _ ->
         :ok
     end
   end

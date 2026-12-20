@@ -1105,11 +1105,12 @@ roots, keeping the reference executions outside the audited graph.
 
 ### Project compilation and reference execution
 
-With the external tool path disabled, the Rust compiler emitted all 75
-standalone source programs used by the project checks, 36 native and 39
-actor programs. That probe checked emission. The separate
-`projectSourceComparison` check runs 38 targets, comparing standard
-output and error streams with pinned Elixir. The guard, override and super examples
+With the external tool path disabled, the Rust compiler emitted all 202
+project source entries, 41 native and 161 actor, using the default branch
+policy. Each report had empty original function and macro maps and no
+unmeasured macro functions. The separate `projectSourceComparison` check
+compares standard output and error streams with pinned Elixir. The
+guard, override and super examples
 run as native and actor programs. The GenServer example compares child specifications and
 callbacks on both targets. The actor checks run with one, two and four workers.
 They include GenServer startup, initialization timeouts, continuations, deferred replies, stop

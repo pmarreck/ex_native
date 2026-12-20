@@ -22,7 +22,7 @@ defmodule NativeErlangCharacterLists do
     current = check([point])
     case current === previous do
       true -> :ok
-      false -> IO.inspect({point, current})
+      _ -> IO.inspect({point, current})
     end
     scan(point + 1, current)
   end

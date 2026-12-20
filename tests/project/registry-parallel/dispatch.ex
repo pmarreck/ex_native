@@ -86,6 +86,7 @@ defmodule NativeRegistryParallelContract do
     case :ets.lookup(registry, slot) do
       [{^slot, table, _}] when is_reference(table) -> table
       [{^slot, {_, table, _}}] when is_reference(table) -> table
+      _ -> raise "unexpected Registry partition metadata"
     end
   end
 
@@ -126,6 +127,9 @@ defmodule NativeRegistryParallelContract do
       :mfa ->
         :ok =
           Registry.dispatch(registry, key, {__MODULE__, :report, [coordinator]}, parallel: true)
+
+      _ ->
+        raise "unexpected Registry dispatch mode"
     end
 
     receive do
@@ -138,7 +142,7 @@ defmodule NativeRegistryParallelContract do
   defp same_groups?(observed, expected) do
     case observed === expected do
       true -> true
-      false -> Enum.reverse(observed) === expected
+      _ -> Enum.reverse(observed) === expected
     end
   end
 

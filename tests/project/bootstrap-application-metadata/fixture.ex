@@ -18,6 +18,7 @@ defmodule NativeBootstrapApplicationMetadata do
     case :application.get_application(module) do
       {:ok, app} -> IO.inspect({app, :application.get_key(app, :vsn)})
       :undefined -> :ok
+      _ -> raise "unexpected application lookup result"
     end
   end
 end
