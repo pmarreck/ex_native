@@ -965,3 +965,13 @@ two case results are receivers. The compiler follows a copy of the binding,
 checks both source positions against resolved atoms, and waits for the
 forwarding graph to confirm that the tuple reaches a client operation.
 The directory-choice and directory-casts checks also cover if expressions.
+
+### Monitored directory registrations
+
+The directory-monitor program repeats the same :gen_server.start_monitor
+call with two directories. It checks the monitor reference, rejects
+duplicate registration, queries and stops the live server, and then runs
+ignored and rejected starts before consuming the original DOWN message.
+An immediate mailbox check catches any extra monitor notifications.
+The program matched pinned Erlang through Elixir with one, two and four
+workers. Lookup returned nil after each set of failed starts.
