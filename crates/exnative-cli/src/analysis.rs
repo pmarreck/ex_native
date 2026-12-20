@@ -6090,7 +6090,11 @@ fn lower_functions<'a>(
         if analyzer.shapes.finish_message_fields() {
             unstable = Some("recursive mailbox fields did not stabilize");
         }
-        let server_changed = analyzer.servers.observed != server_requests
+        let state_changed = analyzer
+            .shapes
+            .finish_server_states(&server_states, &mut analyzer.servers.observed_states);
+        let server_changed = state_changed
+            || analyzer.servers.observed != server_requests
             || !canonical::stable(&server_states, &analyzer.servers.observed_states)
             || analyzer.servers.observed_replies != server_replies
             || !canonical::stable(

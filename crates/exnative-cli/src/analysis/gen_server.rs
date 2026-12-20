@@ -127,7 +127,7 @@ impl Analyzer<'_> {
                 .unwrap_or(initial);
             let state = self.shapes.union([initial, previous]);
             self.seed_server_state(&init_id, state);
-            state
+            self.shapes.server_slot(&init_id).unwrap_or(state)
         });
         let mut exits = CanonicalTypes::default();
         let mut callbacks = Vec::new();

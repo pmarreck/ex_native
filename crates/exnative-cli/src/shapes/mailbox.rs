@@ -1,12 +1,14 @@
-//! Recursive fields of unfiltered receive tuples. If a worker sends
+//! Recursive server states and unfiltered mailbox projections.
+//! If a worker sends
 //! {Pid, {tag, Received}}, the next pass can see its own reply in the
 //! program-wide mailbox. A union behind a shared tuple is a finite Rust
 //! representation of that recursive field.
-use super::{Shape, Shapes, Type, TypeKey};
+use super::{FunctionId, Shape, ShapeId, Shapes, Type, TypeKey};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Mailbox {
+    servers: BTreeMap<FunctionId, (usize, TypeKey)>,
     fields: BTreeMap<(usize, usize), Projection>,
     slots: BTreeSet<usize>,
 }
@@ -31,7 +33,7 @@ impl Shapes {
         projection.observed = Some(observed);
         projection
             .slot
-            .map_or(body, |slot| Type::Shape(super::ShapeId(slot)))
+            .map_or(body, |slot| Type::Shape(ShapeId(slot)))
     }
 
     // Change slots only between passes. No consumer can make a decision
@@ -88,6 +90,70 @@ impl Shapes {
     }
 }
 
+// Like a mailbox projection, a server state can recur behind a shared
+// tuple. Each initializer needs a separate nominal union, even when the
+// initial state and the first transition have identical storage.
+impl Shapes {
+    pub(crate) fn server_slot(&self, init: &FunctionId) -> Option<Type> {
+        self.mailbox
+            .servers
+            .get(init)
+            .map(|&(id, _)| Type::Shape(ShapeId(id)))
+    }
+
+    pub(crate) fn finish_server_states(
+        &mut self,
+        previous: &BTreeMap<FunctionId, Type>,
+        observed: &mut BTreeMap<FunctionId, Type>,
+    ) -> bool {
+        let mut changed = false;
+        for (init, body) in observed {
+            let Type::Shape(index) = *body else { continue };
+            if !matches!(self.get(*body), Some(Shape::Union(_))) {
+                continue;
+            }
+            let key = body.canonical_key();
+            let slot = if let Some(&(slot, prior)) = self.mailbox.servers.get(init) {
+                if prior != key {
+                    self.shapes[slot] = self.shapes[index.0].clone();
+                    changed = true;
+                }
+                slot
+            } else {
+                let Some(&prior) = previous.get(init) else {
+                    continue;
+                };
+                if key == prior.canonical_key() || !matches!(self.get(prior), Some(Shape::Union(_)))
+                {
+                    continue;
+                }
+                // Calls may widen the state parameter's atoms. Only its
+                // original or widened value establishes recursion. Another
+                // union with the same storage may hold unrelated atoms.
+                let parameter = self.parameter(prior).canonical_key();
+                if !self.alternatives(body).iter().any(|&member| {
+                    matches!(self.get(member), Some(Shape::Tuple(fields))
+                    if fields.iter().any(|field| {
+                        let field = field.canonical_key();
+                        field == prior.canonical_key() || field == parameter
+                    }))
+                }) {
+                    continue;
+                }
+                let slot = self.shapes.len();
+                self.mailbox.slots.insert(slot);
+                self.storage.reserve(slot);
+                self.shapes.push(self.shapes[index.0].clone());
+                changed = true;
+                slot
+            };
+            self.mailbox.servers.insert(init.clone(), (slot, key));
+            *body = Type::Shape(ShapeId(slot));
+        }
+        changed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Shapes, Type};
@@ -139,5 +205,60 @@ mod tests {
         shapes.message_field(2, 0, more);
         assert!(!shapes.finish_message_fields());
         assert!(!shapes.has_mailbox_slots());
+    }
+
+    #[test]
+    fn a_different_atom_set_inside_a_tuple_is_not_recursive_state() {
+        use crate::analysis::FunctionId;
+        use std::collections::BTreeMap;
+
+        let mut shapes = Shapes::default();
+        let init = FunctionId::new("Worker", "init", 1);
+        let empty = shapes.atom("empty");
+        let key = shapes.atom("key");
+        let state = shapes.union([empty, Type::Integer]);
+        let data = shapes.union([key, Type::Integer]);
+        assert!(shapes.same_repr(state, data));
+        let pair = shapes.tuple(vec![Type::Integer, data]);
+        let next = shapes.union([state, pair]);
+        let previous = BTreeMap::from([(init.clone(), state)]);
+        let mut observed = BTreeMap::from([(init.clone(), next)]);
+        assert!(!shapes.finish_server_states(&previous, &mut observed));
+        assert!(shapes.server_slot(&init).is_none());
+    }
+
+    #[test]
+    fn deferred_calls_build_separate_state_unions_for_each_initializer() {
+        use crate::analysis::FunctionId;
+        use std::collections::BTreeMap;
+
+        let mut shapes = Shapes::default();
+        let a = FunctionId::new("First", "init", 1);
+        let b = FunctionId::new("Second", "init", 1);
+        let first = shapes.tuple(vec![Type::Integer, Type::ATOM]);
+        let prior = shapes.union([Type::ATOM, first]);
+        let previous = BTreeMap::from([(a.clone(), prior), (b.clone(), prior)]);
+        let mut observed = previous.clone();
+        assert!(!shapes.finish_server_states(&previous, &mut observed));
+        let wrapped = shapes.tuple(vec![Type::Integer, prior]);
+        let next = shapes.union([prior, wrapped]);
+        observed.insert(a.clone(), next);
+        observed.insert(b.clone(), next);
+        assert!(shapes.finish_server_states(&previous, &mut observed));
+        let left = shapes.server_slot(&a).unwrap();
+        let right = shapes.server_slot(&b).unwrap();
+        assert!(!shapes.same_repr(left, right));
+        assert!(!shapes.same_repr(left, next));
+        let nested = shapes.tuple(vec![Type::Integer, left]);
+        let body = shapes.union([next, nested]);
+        let mut changed = BTreeMap::from([(a.clone(), body)]);
+        assert!(shapes.finish_server_states(&observed, &mut changed));
+        assert!(shapes.layout_contains(left, nested));
+        assert!(!shapes.layout_contains(right, nested));
+        assert!(!shapes.layout_contains(next, nested));
+        assert!(shapes.is_sendable(left));
+        changed.insert(a.clone(), body);
+        assert!(!shapes.finish_server_states(&observed, &mut changed));
+        assert!(shapes.same_repr(changed[&a], left));
     }
 }

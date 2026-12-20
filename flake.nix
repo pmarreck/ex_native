@@ -1296,6 +1296,8 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-value-stack ${./tests/project/gen-server/value-stack.ex} actor ValueStack.run"
+        "server-deferred-stack ${./tests/project/gen-server/deferred-stack.ex} actor DeferredStack.run"
         "server-bound-provider ${./tests/project/gen-server/bound-provider.ex} actor BoundDirectory.run"
         "server-provider-choice ${./tests/project/gen-server/provider-choice.ex} actor PickBook.run"
         "server-provider-helper ${./tests/project/gen-server/provider-helper.ex} actor ReturnedDirectory.run"

@@ -1051,3 +1051,23 @@ compares an input label before selecting a provider. Six source aliases
 are directory results. Neither key, the comparison operand nor the
 caller's labels receive that role. The six lookups match pinned Elixir
 on one, two and four workers.
+
+### Recursive GenServer state
+
+A server may save a deferred caller together with its entire previous
+state. Growing a new tuple type on every analysis pass exhausted the
+refinement limit. Once a tuple field carries the previous union or its
+widened callback parameter, give that initializer a distinct recursive
+type. Update its body only between passes. An unrelated union with
+different atom facts can have the same Rust storage. The unit tests
+distinguish those facts and verify that two different initializers
+cannot change each other's state.
+
+The deferred-stack comparison sends three asynchronous requests, releases
+one, polls the oldest pending caller and releases the other two. The
+observed replies are 30, 20 and 10, with a timeout on the poll. The
+value-stack program pushes forty values by cast and checks every pop,
+the final empty reply and the empty state through :sys.get_state/1.
+Both previously stopped with EXN-TYPE-UNRESOLVED. Both now match the
+separate pinned reference with one, two and four workers. The compiler
+still uses the same sixteen-pass limit.
