@@ -456,6 +456,7 @@ tests/project/application-defaults.ex
 tests/project/child-defaults.ex
 tests/project/recursive-catch.ex
 tests/project/mixed-rescue.ex
+tests/project/boolean-rescue.ex
 tests/project/child-specifications.ex
 tests/project/bound-child-specs.ex
 tests/project/child-modules.ex

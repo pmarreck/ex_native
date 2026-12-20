@@ -1105,8 +1105,8 @@ roots, keeping the reference executions outside the audited graph.
 
 ### Project compilation and reference execution
 
-With the external tool path disabled, the Rust compiler emitted all 209
-project source entries, 43 native and 166 actor, using the default branch
+With the external tool path disabled, the Rust compiler emitted all 211
+project source entries, 44 native and 167 actor, using the default branch
 policy. Each report had empty original function and macro maps and no
 unmeasured macro functions. The separate `projectSourceComparison` check
 compares standard output and error streams with pinned Elixir. The
@@ -1459,3 +1459,12 @@ explicit RuntimeError and a MatchError with an atom term.
 The alias check with this fixture matched all 1,003 test files. It
 resolved 20,456 references without assumptions about use, confirmed
 18,521 call and struct sites and confirmed 1,664 definitions.
+
+The boolean-rescue fixture checks BadBooleanError and CondClauseError.
+The named rescue sees the exception fields and message. A raw catch
+still sees either the explicit struct or the Erlang reason. The custom
+operators include nil and an atom containing a quote. Both targets
+matched the separate Elixir run with all worker counts. Uncaught
+structs also matched the reference exit status and message before
+the stack trace. The alias check resolved all 20,472 references in
+1,004 files with no assumptions about use.

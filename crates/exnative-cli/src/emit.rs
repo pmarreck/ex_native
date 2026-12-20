@@ -9054,12 +9054,11 @@ fn expression<'a>(
                 " }} {{ Ok(_message) => {message}, Err(_error) => Binary::from_buffer(ExceptionMessageFailure::from(_error).describe(&({inspected})).into_bytes()) }} }}"
             ).unwrap();
         }
-        ExprKind::MatchExceptionMessage(exception, value) => {
-            rust.push_str("{ let _term = ");
+        ExprKind::BuiltinExceptionMessage(message, value) => {
+            rust.push_str("{ let _exception = ");
             expression(value, indices, rust, line, mappings, representation);
-            let text = case::value_text("&_term", value.ty, representation);
-            let message = exception::match_message(*exception, &text);
-            write!(rust, "; Binary::from_buffer({message}.into_bytes()) }}").unwrap();
+            let bytes = exception::builtin_message(*message, "_exception", representation);
+            write!(rust, "; Binary::from_buffer({bytes}) }}").unwrap();
         }
         ExprKind::KeyExceptionMessage {
             exception,

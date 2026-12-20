@@ -3540,7 +3540,7 @@ impl TypedExpr {
             | ExprKind::FlattenInspectionDocument { value, .. }
             | ExprKind::RecursiveList(value)
             | ExprKind::RecursiveMapReturn { value, .. }
-            | ExprKind::MatchExceptionMessage(_, value)
+            | ExprKind::BuiltinExceptionMessage(_, value)
             | ExprKind::FunctionClauseMessage {
                 exception: value, ..
             }
@@ -4418,8 +4418,19 @@ pub enum ChardataMode {
 /// read a field of the saved exception when its report is requested.
 pub enum RaisedMessage {
     Callback(FunctionId, Type),
+    Builtin(BuiltinMessage),
+}
+
+/// Field positions are resolved separately for each concrete layout.
+#[derive(Clone, Copy)]
+pub enum BuiltinMessage {
     BinaryField(usize),
     MatchField(MatchException, usize, Type),
+    CondClause,
+    BadBoolean {
+        operator: usize,
+        term: (usize, Type),
+    },
 }
 
 pub enum RescueMessage {
@@ -5513,7 +5524,7 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         field: usize,
     },
-    MatchExceptionMessage(MatchException, Box<TypedExpr>),
+    BuiltinExceptionMessage(BuiltinMessage, Box<TypedExpr>),
     FunctionClauseMessage {
         exception: Box<TypedExpr>,
         fields: [usize; 4],

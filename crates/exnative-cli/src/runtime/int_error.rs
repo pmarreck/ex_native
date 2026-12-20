@@ -666,7 +666,7 @@ impl std::fmt::Display for RuntimeError {
                 write!(formatter, "** ({class}) {message}")
             }
             Self::TryClause(value) => write!(formatter, "** (TryClauseError) no try clause matching:\n\n    {value}\n"),
-            Self::CondClause => formatter.write_str("** (CondClauseError) no cond clause evaluated to a truthy value"),
+            Self::CondClause => write!(formatter, "** (CondClauseError) {COND_CLAUSE_MESSAGE}"),
             Self::InvalidBoolean => formatter.write_str("** (ArgumentError) argument error"),
             Self::InvalidTimeout => formatter.write_str("** (ErlangError) Erlang error: :timeout_value"),
             Self::ProcessArgument(detail) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: {detail}\n"),
@@ -694,8 +694,8 @@ impl std::fmt::Display for RuntimeError {
                 "** (ArgumentError) could not register {pid} with name {} because it is not alive, the name is already taken, or it has already been given another name",
                 inspect_atom(name),
             ),
-            Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value}\n"),
-            Self::TypedBadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value:?}\n"),
+            Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) {}", bad_boolean_message(operation, value)),
+            Self::TypedBadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) {}", bad_boolean_message(operation, &format!("{value:?}"))),
             Self::BifArgument("") => formatter.write_str("** (ArgumentError) argument error"),
             Self::BadArgumentValue(value, _) => {
                 write!(formatter, "** (ArgumentError) argument error: {value}")
@@ -747,6 +747,13 @@ fn bad_function_message(term: &str) -> String {
 
 fn bad_map_message(term: &str) -> String {
     match_exception_message("expected a map, got:", term)
+}
+
+const COND_CLAUSE_MESSAGE: &str = "no cond clause evaluated to a truthy value";
+
+fn bad_boolean_message(operator: &str, term: &str) -> String {
+    let operator = if operator == "nil" { "" } else { operator };
+    format!("expected a boolean on left-side of \"{operator}\", got:\n\n    {term}\n")
 }
 
 fn match_exception_message(description: &str, term: &str) -> String {

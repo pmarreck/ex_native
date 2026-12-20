@@ -3,7 +3,9 @@
 //! KeyError.blame/2 suggests from.
 
 use super::{Representation, case};
-use crate::analysis::{ChardataMode, FunctionId, MatchException, RaisedMessage, Type};
+use crate::analysis::{
+    BuiltinMessage, ChardataMode, FunctionId, MatchException, RaisedMessage, Type,
+};
 use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::fmt::Write;
@@ -45,22 +47,9 @@ pub(super) fn raised(
     representation: Representation<'_>,
 ) -> String {
     let message = match message {
-        RaisedMessage::BinaryField(index) => {
-            let bytes = if representation.owned_binary {
-                ".as_bytes()"
-            } else {
-                ""
-            };
-            format!(
-                "{{ let _raised = _exception.clone(); Box::new(move || Ok(_raised.{index}{bytes}.to_vec())) }}"
-            )
-        }
-        RaisedMessage::MatchField(kind, index, term) => {
-            let text = case::value_text(&format!("&_raised.{index}"), *term, representation);
-            let message = match_message(*kind, &text);
-            format!(
-                "{{ let _raised = _exception.clone(); Box::new(move || Ok({message}.into_bytes())) }}"
-            )
+        RaisedMessage::Builtin(message) => {
+            let bytes = builtin_message(*message, "_raised", representation);
+            format!("{{ let _raised = _exception.clone(); Box::new(move || Ok({bytes})) }}")
         }
         RaisedMessage::Callback(message, message_type) => {
             let message_type = *message_type;
@@ -315,7 +304,39 @@ pub(super) fn unicode_conversion_payload(
     )
 }
 
-pub(super) fn match_message(exception: MatchException, text: &str) -> String {
+pub(super) fn builtin_message(
+    message: BuiltinMessage,
+    value: &str,
+    representation: Representation<'_>,
+) -> String {
+    let text = |index, ty| case::value_text(&format!("&{value}.{index}"), ty, representation);
+    match message {
+        BuiltinMessage::BinaryField(index) => {
+            let bytes = if representation.owned_binary {
+                ".as_bytes()"
+            } else {
+                ""
+            };
+            format!("{value}.{index}{bytes}.to_vec()")
+        }
+        BuiltinMessage::MatchField(kind, index, ty) => {
+            let message = match_message(kind, &text(index, ty));
+            format!("{message}.into_bytes()")
+        }
+        BuiltinMessage::CondClause => "COND_CLAUSE_MESSAGE.as_bytes().to_vec()".into(),
+        BuiltinMessage::BadBoolean {
+            operator,
+            term: (index, ty),
+        } => {
+            format!(
+                "bad_boolean_message({value}.{operator}, &({})).into_bytes()",
+                text(index, ty)
+            )
+        }
+    }
+}
+
+fn match_message(exception: MatchException, text: &str) -> String {
     match exception {
         MatchException::BadMap => format!("bad_map_message(&({text}))"),
         MatchException::BadFunction => format!("bad_function_message(&({text}))"),

@@ -1248,6 +1248,8 @@
         "recursive-catch-actor ${./tests/project/recursive-catch.ex} actor RecursiveCatch.run"
         "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"
         "mixed-rescue-actor ${./tests/project/mixed-rescue.ex} actor MixedRescue.run"
+        "boolean-rescue-native ${./tests/project/boolean-rescue.ex} native BooleanRescue.run"
+        "boolean-rescue-actor ${./tests/project/boolean-rescue.ex} actor BooleanRescue.run"
         "child-specifications-native ${./tests/project/child-specifications.ex} native ChildChecks.run"
         "child-specifications-actor ${./tests/project/child-specifications.ex} actor ChildChecks.run"
         "bound-child-specs-native ${./tests/project/bound-child-specs.ex} native BoundSpecs.run"

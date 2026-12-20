@@ -499,7 +499,7 @@ impl Proof<'_> {
             | ExprKind::InspectScalar(value)
             | ExprKind::FlattenInspectionDocument { value, .. }
             | ExprKind::InspectValue { value, .. }
-            | ExprKind::MatchExceptionMessage(_, value)
+            | ExprKind::BuiltinExceptionMessage(_, value)
             | ExprKind::KeyExceptionMessage {
                 exception: value, ..
             }

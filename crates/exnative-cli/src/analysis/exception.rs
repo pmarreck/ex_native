@@ -20,7 +20,7 @@ use super::{
     Analyzer, ChardataMode, ExprKind, FunctionId, MatchException, Projection, RescueMessage, Shape,
     Target, Type, TypedExpr,
 };
-use super::{CanonicalTypes, RaisedMessage};
+use super::{BuiltinMessage, CanonicalTypes, RaisedMessage, RawErrorKind};
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeSet;
 
@@ -34,6 +34,37 @@ pub(super) fn unicode_conversion_mode(kind: &ExprKind) -> Option<ChardataMode> {
         }
         ExprKind::StringToCharlist(_) | ExprKind::SystemEnv { .. } => Some(ChardataMode::Charlist),
         _ => None,
+    }
+}
+
+/// Use the same formatter when a raised struct escapes or is rescued.
+fn builtin_message(class: &str, fields: &[(String, Type)]) -> Option<BuiltinMessage> {
+    let field = |name: &str| {
+        fields
+            .iter()
+            .enumerate()
+            .find_map(|(index, (key, ty))| (key == name).then_some((index, *ty)))
+    };
+    match class {
+        "RuntimeError" | "ArgumentError" | "ArithmeticError" | "SystemLimitError"
+        | "Regex.CompileError" | "Enum.EmptyError" => {
+            let (index, ty) = field("message")?;
+            ty.is_binary().then_some(BuiltinMessage::BinaryField(index))
+        }
+        "CondClauseError" => Some(BuiltinMessage::CondClause),
+        "BadBooleanError" => {
+            let (operator, ty) = field("operator")?;
+            ty.is_atom().then_some(BuiltinMessage::BadBoolean {
+                operator,
+                term: field("term")?,
+            })
+        }
+        "BadArityError" | "KeyError" => None,
+        class => {
+            let kind = MatchException::from_class(class)?;
+            let (index, ty) = field("term")?;
+            Some(BuiltinMessage::MatchField(kind, index, ty))
+        }
     }
 }
 
@@ -112,15 +143,6 @@ impl Analyzer<'_> {
         let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(value.ty) else {
             return Err(unsupported());
         };
-        if module == "Elixir.CondClauseError" {
-            let message = TypedExpr {
-                id: format!("{}.message", value.id),
-                span: value.span.clone(),
-                ty: Type::Binary,
-                kind: ExprKind::Binary(b"no cond clause evaluated to a truthy value".to_vec()),
-            };
-            return Ok((Type::Binary, ExprKind::Block(vec![value, message])));
-        }
         if module == "Elixir.FunctionClauseError" {
             let positions: Option<Vec<_>> = [
                 ("module", Type::is_atom as fn(Type) -> bool),
@@ -182,48 +204,25 @@ impl Analyzer<'_> {
                 },
             ));
         }
-        let exception = module
-            .strip_prefix("Elixir.")
-            .and_then(MatchException::from_class);
-        let builtin_field = match module.as_str() {
-            _ if exception.is_some() => Some("term"),
-            "Elixir.RuntimeError"
-            | "Elixir.ArithmeticError"
-            | "Elixir.ArgumentError"
-            | "Elixir.Enum.EmptyError"
-            | "Elixir.SystemLimitError"
-            | "Elixir.Regex.CompileError" => Some("message"),
-            _ => None,
-        };
-        if builtin_field.is_none() && fields.iter().any(|(field, _)| field == "__exception__") {
-            let module = module.clone();
-            return self.exception_message_call(&module, value, span);
-        }
-        let field = builtin_field.ok_or_else(unsupported)?;
-        let (_, ty) = fields
-            .iter()
-            .find(|(name, _)| name == field)
-            .ok_or_else(unsupported)?;
-        if field == "message" && !ty.is_binary() {
-            return Err(unsupported());
-        }
-        let projected = TypedExpr {
-            id: format!("{}.exception-{field}", value.id),
-            span: value.span.clone(),
-            ty: *ty,
-            kind: ExprKind::Project {
-                value: Box::new(value),
-                projection: Projection::StructField(field.into()),
-            },
-        };
-        Ok(if let Some(exception) = exception {
-            (
+        let class = module.strip_prefix("Elixir.").unwrap_or(module);
+        match builtin_message(class, fields) {
+            Some(BuiltinMessage::BinaryField(index)) => Ok((
+                fields[index].1,
+                ExprKind::Project {
+                    value: Box::new(value),
+                    projection: Projection::StructField("message".into()),
+                },
+            )),
+            Some(message) => Ok((
                 Type::Binary,
-                ExprKind::MatchExceptionMessage(exception, Box::new(projected)),
-            )
-        } else {
-            (*ty, projected.kind)
-        })
+                ExprKind::BuiltinExceptionMessage(message, Box::new(value)),
+            )),
+            None if fields.iter().any(|(field, _)| field == "__exception__") => {
+                let module = module.clone();
+                self.exception_message_call(&module, value, span)
+            }
+            None => Err(unsupported()),
+        }
     }
 
     /// Exception.message/1 for an UndefinedFunctionError whose message field
@@ -445,28 +444,13 @@ impl Analyzer<'_> {
         }
         let message = FunctionId::new(&name, "message", 1);
         if !self.definitions.contains_key(&message) {
-            let field = |name: &str| fields.iter().enumerate().find(|(_, (key, _))| key == name);
-            let builtin = match name.as_str() {
-                "RuntimeError" | "ArithmeticError" | "SystemLimitError" | "Regex.CompileError"
-                | "Enum.EmptyError" => field("message")
-                    .filter(|(_, (_, ty))| ty.is_binary())
-                    .map(|(index, _)| RaisedMessage::BinaryField(index)),
-                class
-                    if let Some(kind) = MatchException::from_class(class)
-                        && kind != MatchException::BadArity =>
-                {
-                    field("term")
-                        .map(|(index, (_, ty))| RaisedMessage::MatchField(kind, index, *ty))
-                }
-                _ => None,
-            };
-            if let Some(message) = builtin {
+            if let Some(message) = builtin_message(&name, &fields) {
                 self.record_capability("raise-exception", &name);
                 return Ok(Ok((
                     Type::ATOM,
                     ExprKind::RaiseException {
                         module: name,
-                        message,
+                        message: RaisedMessage::Builtin(message),
                         exception: Box::new(reason),
                         origin: self.source_origin(),
                     },
@@ -606,8 +590,18 @@ impl Analyzer<'_> {
         // For ordinary native bindings, let the usual per-class analysis
         // determine the field types. A struct-only match has no native
         // term to infer, so it keeps just its original layouts.
-        if let Some(kind) = MatchException::from_class(class) {
-            if !effects.terms(kind).is_empty() {
+        let native_term = if class == "BadBooleanError" {
+            Some(
+                effects
+                    .errors
+                    .iter()
+                    .any(|error| matches!(error, RawErrorKind::BadBoolean(_))),
+            )
+        } else {
+            MatchException::from_class(class).map(|kind| !effects.terms(kind).is_empty())
+        };
+        if let Some(present) = native_term {
+            if present {
                 return Ok(None);
             }
             return Ok(Some((
@@ -617,7 +611,8 @@ impl Analyzer<'_> {
         }
         if matches!(
             class,
-            "RuntimeError"
+            "CondClauseError"
+                | "RuntimeError"
                 | "ArgumentError"
                 | "ArithmeticError"
                 | "SystemLimitError"
@@ -629,10 +624,7 @@ impl Analyzer<'_> {
         let native = if class == "UndefinedFunctionError" {
             effects.undefined_call
         } else {
-            matches!(
-                class,
-                "BadBooleanError" | "CondClauseError" | "ErlangError" | "Protocol.UndefinedError"
-            )
+            matches!(class, "ErlangError" | "Protocol.UndefinedError")
         };
         if native {
             return Err(self.reject(
