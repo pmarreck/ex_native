@@ -2,6 +2,7 @@
 //! arguments back to the caller, preserving argument positions even when
 //! the same atom is passed to two parameters with different uses.
 mod children;
+mod directory_roles;
 mod registrations;
 use super::{References, number, tuple, variable};
 use crate::analysis::{Adapter, FunctionId};
@@ -120,6 +121,7 @@ fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
 pub(super) struct Flow {
     receivers: BTreeSet<Parameter>,
     registrations: registrations::Registrations,
+    directory_roles: directory_roles::Roles,
     reads: BTreeSet<Parameter>,
     providers: BTreeMap<Parameter, BTreeSet<(usize, super::helpers::Helper)>>,
     // The backend also specializes function names and map keys.
@@ -143,11 +145,13 @@ impl Flow {
         self.source.clear();
         self.children.clear();
         self.spec_aliases.clear();
+        self.directory_roles.reset();
         walk(forms, &mut |head, meta, args| {
             let Some(name) = atom(head).or_else(|| remote(head).map(|(_, name)| name)) else {
                 return;
             };
             let Some(site) = position(meta) else { return };
+            self.directory_roles.index(site, name, args);
             match (name, args) {
                 ("child_spec", [child, _]) | ("=", [_, child]) => self.child_alias(meta, child),
                 _ => {}
@@ -292,6 +296,10 @@ impl Flow {
                     && let Some((tuple_meta, fields)) = callback
                 {
                     let index = if via { 1 } else { fields.len() - 3 };
+                    if via {
+                        self.directory_roles
+                            .observe(self.file, None, tuple_meta, &fields[1], &specs);
+                    }
                     if let Some(receiver) = param(&fields[index]) {
                         self.receivers.insert(receiver);
                     } else if let Some(value) = atom(&fields[index])
@@ -451,6 +459,17 @@ impl Flow {
                         .copied()
                         .unwrap_or(arg);
                     self.record_directory(&callee, address, &param);
+                    if let Some((meta, fields)) =
+                        super::remote::via_fields(std::slice::from_ref(address))
+                    {
+                        self.directory_roles.observe(
+                            self.file,
+                            Some(&callee),
+                            meta,
+                            &fields[1],
+                            &specs,
+                        );
+                    }
                     if let Some(provider) = atom(arg).and_then(super::helpers::provider) {
                         self.providers
                             .entry(callee.clone())
@@ -491,6 +510,7 @@ impl Flow {
             reached
         };
         let registrations = propagate(self.registrations.inputs);
+        self.directory_roles.apply(&registrations, refs);
         for (callee, directory) in self.registrations.parameters {
             if registrations.contains(&callee) {
                 self.receivers.insert(directory);

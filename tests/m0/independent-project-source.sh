@@ -38,6 +38,17 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-directory-roles || $name == server-directory-choice || $name == server-directory-casts ]]; then
+        # The case returns a directory. The printed alias, the key and
+        # the separate tuple printed as data must remain plain values.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e --arg fixture "$name" '
+            [.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            | if $fixture == "server-directory-roles" then . == [false, false, false, true, true, false, false]
+              elif $fixture == "server-directory-choice" then . == [true, true]
+              else . == [true, true, true, true] end' >/dev/null
+      fi
       if [[ $name == server-forwarded-directories ]]; then
         exn explain-reachability "$file" --actor --entry "$entry/0" |
           jq -e '[.source_aliases[] | select(.role == "value" and (.atom == "Elixir.ForwardDirectory" or .atom == "Elixir.SecondDirectory"))]

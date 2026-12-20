@@ -955,4 +955,13 @@ program prints each operand with timeout before name. The directory-casts
 program reverses those options and sends an increment through each provider
 before reading state. The Erlang startup evaluates the name before the
 initialization argument. Both programs verify cleanup with direct global
-lookups. Branch aliases still need source role attribution.
+lookups. The reachability checks below also verify the branch aliases.
+
+### Source roles for conditional directories
+
+The directory-roles program uses the same two aliases in a key, a logged
+value, the two results of a case expression and an unrelated tuple. Only the
+two case results are receivers. The compiler follows a copy of the binding,
+checks both source positions against resolved atoms, and waits for the
+forwarding graph to confirm that the tuple reaches a client operation.
+The directory-choice and directory-casts checks also cover if expressions.

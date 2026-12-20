@@ -467,6 +467,7 @@ tests/project/adapter-identity.ex
 tests/project/distinct-modules.ex
 tests/project/primitive-modules.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/directory-roles.ex
 tests/project/gen-server/directory-casts.ex
 tests/project/gen-server/runtime-directory.ex
 tests/project/gen-server/inline-choice.ex
@@ -486,6 +487,7 @@ tests/project/gen-server/supervisor-arguments.ex
 tests/project/gen-server/supervisor-empty.ex
 tests/project/gen-server/supervisor-init.ex
 tests/project/gen-server/startup-exits.ex
+tests/project/gen-server/directory-roles.ex
 tests/project/gen-server/directory-casts.ex
 tests/project/gen-server/runtime-directory.ex
 tests/project/gen-server/inline-choice.ex
