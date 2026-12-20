@@ -29,10 +29,11 @@ fn constant(def: &Term) -> bool {
     let Some([attr]) = call(def, "@") else {
         return false;
     };
-    let Some((name, _, _)) = triple(attr) else {
+    let Some((name, _, args)) = triple(attr) else {
         return false;
     };
-    matches!(atom(name), Some("version" | "app" | "deps" | "paths"))
+    matches!(super::list(args), Some([_]))
+        && atom(name).is_some_and(exnative_expander::at_macro::ordinary_attribute)
 }
 
 pub(super) fn evaluate(
@@ -108,4 +109,26 @@ pub(super) fn evaluate(
         Application::default()
     };
     validate(&options, application, profile).ok_or_else(|| "unsupported project options".into())
+}
+
+#[test]
+fn manifest_constants_require_one_value_and_an_ordinary_name() {
+    let accepts = |source| constant(&super::parse("mix.exs", source).unwrap().0);
+    assert!(accepts("@project_name :native_project"));
+    assert!(accepts("@roots [\"src\", \"lib\"]"));
+    for source in [
+        "@project_name",
+        "@roots \"src\", \"lib\"",
+        "@before_compile Hook",
+        "@compile :debug_info",
+        "@external_resource \"VERSION\"",
+        "@behaviour Other",
+        "@protocol true",
+        "@impl true",
+        "@on_load :init",
+        "@doc false",
+        "IO.puts(:unexpected)",
+    ] {
+        assert!(!accepts(source), "{source}");
+    }
 }

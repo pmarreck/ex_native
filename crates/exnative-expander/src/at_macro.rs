@@ -60,6 +60,29 @@ const DECLINED: &[&str] = &[
     "vsn",
 ];
 
+/// Ordinary module attributes store user data. Restricted module bodies
+/// such as Mix manifests must exclude compiler directives and hooks even
+/// when the expander supports them in a regular source module. Include
+/// the reserved names from Module.reserved_attributes/0 and Kernel's
+/// special cases.
+pub fn ordinary_attribute(name: &str) -> bool {
+    !DECLINED.contains(&name)
+        && !matches!(
+            name,
+            "__aliases__"
+                | "behaviour"
+                | "compile"
+                | "enforce_keys"
+                | "external_resource"
+                | "fallback_to_any"
+                | "for"
+                | "impl"
+                | "moduledoc"
+                | "protocol"
+                | "undefined_impl_description"
+        )
+}
+
 /// Whether `name/arity` is a Kernel macro the expander expands itself as a
 /// call: `@/1`.
 pub(crate) fn expands(name: &str, arity: usize) -> bool {

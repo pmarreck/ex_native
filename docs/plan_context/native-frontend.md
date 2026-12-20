@@ -914,13 +914,19 @@ For the supported `use Mix.Project` form, the project graph handles
 registration. The compiler reads literal options directly. When the
 options require computation it expands the project module in Rust and
 runs `project/0` and the optional `application/0` in an isolated Rust
-evaluator. It supports private helpers, the attributes `@version`,
-`@app`, `@deps` and `@paths`, and the build queries `Mix.env()`
-and `Mix.target()`. Both paths validate the same set of options.
+evaluator. It supports private helpers, ordinary module attributes and
+the build queries `Mix.env()` and `Mix.target()`. Custom attribute names
+can supply project settings, paths, dependency options and application
+options. Only single-value assignments qualify. Compiler directives,
+hooks and other reserved attributes remain excluded. Both paths validate
+the same set of options.
 Unknown hooks, unsupported expressions and unknown options stop the
 build. This mechanism does not run arbitrary Mix plugins.
 
 The project test changes the source directory through a private helper.
+With user-defined attributes in the manifest, the independent program
+printed 61 in development and 74 in test. Separate pinned Mix builds
+produced the same results.
 The separate application comparison asks Mix for the defaults, version
 and dependency result of the same project in development and test.
 The Rust builds run without a VM or a recorded answer. The root manifest
