@@ -1,6 +1,6 @@
 -module(otp_counter).
 -behaviour(gen_server).
--export([start/1, bump/2, read/1, pause/1, state/1, replace/2, resume/1, init/1, handle_call/3, handle_cast/2]).
+-export([select/2, start/1, bump/2, read/1, pause/1, state/1, replace/2, resume/1, init/1, handle_call/3, handle_cast/2]).
 
 start(N) -> gen_server:start(?MODULE, N, []).
 bump(Pid, N) -> gen_server:cast(Pid, {add, N}).
@@ -16,3 +16,12 @@ handle_call(manual, From, State) ->
     ok = gen_server:reply(From, State),
     {noreply, State}.
 handle_cast({add, N}, State) -> {noreply, State + N}.
+
+select(Flag, N) ->
+    Module = case Flag of
+        true -> ?MODULE;
+        _ -> 'Elixir.AlternateCounter'
+    end,
+    start_selected(Module, N).
+
+start_selected(Module, N) -> gen_server:start(Module, N, []).

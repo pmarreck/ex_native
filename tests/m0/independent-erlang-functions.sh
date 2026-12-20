@@ -47,6 +47,13 @@ fail(exit) -> exit(e);
 fail(error) -> error(r).
 ERL
 cat >project/lib/entry.ex <<'EX'
+defmodule AlternateCounter do
+  use GenServer
+  @impl true
+  def init(number), do: {:ok, number * 2}
+  @impl true
+  def handle_call(:read, _from, state), do: {:reply, state, state}
+end
 defmodule Folding do
   def main do
     tree = {4, {2, :b, {1, :a, nil, nil}, {4, :d, {3, :c, nil, nil}, nil}}}
@@ -131,6 +138,11 @@ defmodule Folding do
     :ok = :gen_server.stop({:global, :outside})
     :undefined = :global.whereis_name(:outside)
     IO.puts("global released")
+    {:ok, first} = :otp_counter.select(true, 7)
+    {:ok, second} = :otp_counter.select(false, 7)
+    IO.inspect({GenServer.call(first, :read), :otp_counter.read(second)})
+    :ok = GenServer.stop(first)
+    :ok = :gen_server.stop(second)
   end
 
   def messages do
@@ -205,6 +217,7 @@ else
   exn emit-rust project --entry Folding.server/0 --actor --out-dir server
   jq -e '.original == {} and .original_macro_expansions == {} and
     .unmeasured_macro_functions == [] and
+    (.functions | has("otp_counter.start_selected/2") and has("otp_counter.init/1") and has("AlternateCounter.init/1")) and
     (.adapters | has("gen_server.start/3") and has("gen_server.reply/2") and
       has("sys.replace_state/3") and has("sys.suspend/1") and has("sys.get_state/2") and has("sys.resume/2") and has("sys.get_state/1") and
       has("gen_server.cast/2") and has("gen_server.call/2"))' server/reachability.json >/dev/null
@@ -214,7 +227,7 @@ else
   done
 fi
 for workers in 1 2 4; do
-  diff -u <(printf '9\n{:suspended, 9}\n{:resumed, 14}\n14\n15\n16\n{:replaced, 23}\n{:read_back, 23}\n:ok\nglobal released\n') "$out/server-$workers"
+  diff -u <(printf '9\n{:suspended, 9}\n{:resumed, 14}\n14\n15\n16\n{:replaced, 23}\n{:read_back, 23}\n:ok\nglobal released\n{7, 14}\n') "$out/server-$workers"
 done
 
 # The call failure and a separately installed monitor must both carry

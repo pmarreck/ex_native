@@ -1150,3 +1150,13 @@ origins when the parameter is used as a module. The forwarded-callback
 test checks the two branches of a helper, a conditional in an argument
 and a saved result. None of the three labels gain a receiver role. The
 six state queries matched the reference on one, two and four workers.
+
+In the mixed source comparison otp_counter.select/2 chooses its own
+module or the Elixir module AlternateCounter with an Erlang case. A
+private Erlang function receives the module and starts the server.
+Both start with 7. The Erlang callback retains 7 and the Elixir callback
+doubles it. Reading the first server from Elixir and the second from
+Erlang returned {7, 14} on one, two and four workers. The full Erlang
+source comparison passed with the pinned oracle built separately.
+The test requires both init/1 functions and the forwarding call to
+appear in the independent compiler's reachability report.
