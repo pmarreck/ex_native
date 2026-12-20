@@ -713,7 +713,7 @@ pub fn package(
     let charlist_graphemes = capabilities.contains_key("raw-charlist-grapheme");
     // A raised exception struct is reported through the structured runtime
     // errors even when nothing else in the program needs them.
-    let undefined_function = needs_undefined_function_message(program);
+    let undefined_function = program.undefined_exports.is_some();
     let structured_errors = regex
         || undefined_function
         || capabilities.contains_key("raise-exception")
@@ -11779,25 +11779,6 @@ fn missing_key_error(
 /// function's module is available. A module counts as available when a BEAM
 /// node running the project could load it; the table lists those modules only
 /// when the program can raise the error.
-fn needs_undefined_function_message(program: &Program) -> bool {
-    let mut needed = program
-        .reachability
-        .capabilities
-        .contains_key("undefined-function-message");
-    for function in program.functions.values() {
-        function.body.walk(&mut |expr| {
-            needed |= match &expr.kind {
-                ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => true,
-                ExprKind::ErlangAtomRaise { reason, .. } => {
-                    matches!(&reason.kind, ExprKind::Atom(name) if name == "undef")
-                }
-                _ => false,
-            };
-        });
-    }
-    needed
-}
-
 fn emit_undefined_function_message(rust: &mut String, program: &Program, needed: bool) {
     let modules: &[String] = if needed {
         &program.available_modules
@@ -11805,6 +11786,13 @@ fn emit_undefined_function_message(rust: &mut String, program: &Program, needed:
         &[]
     };
     writeln!(rust, "const AVAILABLE_MODULES: &[&str] = &{modules:?};").unwrap();
+    let exports = program.undefined_exports.as_deref().unwrap_or_default();
+    writeln!(
+        rust,
+        "const SUGGESTED_EXPORTS: &[(&str, &str, usize)] = &{exports:?};"
+    )
+    .unwrap();
+    rust.push_str(include_str!("runtime/module_hint.rs"));
     rust.push_str(
         r#"fn undefined_function_message(module: &str, function: &str, arity: &str, reason: &str) -> String {
     let formatted = format!("{}.{function}/{arity}", inspect_atom(module));

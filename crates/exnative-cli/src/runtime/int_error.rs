@@ -404,7 +404,14 @@ impl RuntimeError {
                 }
             };
         }
-        /*exn:arithmetic report*/
+        if blame
+            && let Self::UndefinedMfa { module, function, arity } = self.source_error()
+            && let Some(message) = missing_module_hint(module, function, *arity)
+        {
+            eprintln!("{message}");
+        } else {
+            /*exn:arithmetic report*/
+        }
         // A root actor reports the supplied arguments, even when it
         // omits stack frames. Spawned processes use the terse report.
         if blame && let Self::SourceFunctionClause(function, Some(report)) = self.source_error() {

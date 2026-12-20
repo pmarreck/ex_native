@@ -267,6 +267,8 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
             }
             let project = wire::Project {
                 #[cfg(feature = "independent")]
+                source_modules: Default::default(),
+                #[cfg(feature = "independent")]
                 runtime_settings: None,
                 applications,
                 application_specs,

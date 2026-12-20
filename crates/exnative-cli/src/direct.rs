@@ -137,6 +137,11 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, Failure> 
         let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
         lower(file, &text, Some((lib, exports)))?
     };
+    result.project.source_modules = result
+        .references
+        .iter()
+        .flat_map(|file| file.definitions.iter().cloned())
+        .collect();
     result.project.available_modules = library::available(&modules, &result.references);
     let metadata = library::link(modules, &mut result, actor)?;
     project::bootstrap(&mut result, file, metadata)?;

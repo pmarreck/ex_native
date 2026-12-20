@@ -675,3 +675,13 @@ referencing an absent RuntimeError type. Use the error node itself to
 decide whether to include that type. Verify a separate entry with no
 rescue, no printing and no successful branch. The missing no_echo_here/1
 call exits with status 1 and the expected banner with no stdout.
+
+### Reporting a missing module
+
+Pinned Elixir suggests Api.echo/1 in the uncaught :Api.echo/1 banner,
+but Exception.message/1 inside a rescue contains no suggestion.
+The independent build now distinguishes these paths. It retains public
+signatures matching names at possible undefined calls, including functions
+that would otherwise be pruned. A project declaration shadows the library
+even if it exports nothing. The status, stdout and banner matched on native
+and actor builds. Stack frame parity remains separate work.

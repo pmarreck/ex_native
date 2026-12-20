@@ -88,6 +88,7 @@ mod persistent_term;
 mod time_units;
 mod tuple_set;
 mod udp;
+mod undefined;
 mod unicode_adapter;
 mod unicode_codepoint;
 mod unicode_conversion;
@@ -3064,6 +3065,7 @@ pub struct Program {
     pub static_atoms: Vec<String>,
     /// Modules a BEAM node running the project could load.
     pub available_modules: Vec<String>,
+    pub undefined_exports: Option<Vec<(String, String, usize)>>,
     /// The frontend's directory, whose files source-map.json names relative
     /// to it.
     pub frontend_directory: Option<String>,
@@ -5748,6 +5750,7 @@ pub fn analyze(
     let mut program = Program {
         static_atoms: project.static_atoms.clone(),
         available_modules: project.available_modules.clone(),
+        undefined_exports: undefined::exports(&analyzer),
         frontend_directory: project.frontend_directory.clone(),
         target,
         entry,

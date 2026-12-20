@@ -47,6 +47,9 @@ pub struct OkPacket {
 /// A Mix project's applications and the environment a release starts with.
 #[derive(Default)]
 pub struct Project {
+    /// Exact source declarations, including empty modules shadowing the library.
+    #[cfg(feature = "independent")]
+    pub source_modules: std::collections::BTreeSet<String>,
     /// Exact write destinations of a native runtime loader. A captured
     /// loader has no such proof, so keep it distinct from an empty set.
     #[cfg(feature = "independent")]

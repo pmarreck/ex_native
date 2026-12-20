@@ -5,8 +5,14 @@ end
 defmodule ReceiverProbe do
   def send_to(mod), do: mod.echo(:wrong)
   def unhandled, do: :Api.no_echo_here(:unhandled)
+  def suggested, do: :Api.echo(:unhandled)
 
   def run do
+    try do
+      suggested()
+    rescue
+      e in UndefinedFunctionError -> IO.puts(Exception.message(e))
+    end
     IO.inspect(send_to(Api))
     try do
       IO.inspect(:Api.echo(IO.inspect(:direct)))

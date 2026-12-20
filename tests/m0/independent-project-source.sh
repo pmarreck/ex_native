@@ -49,6 +49,21 @@ while (( $# )); do
         test "$rc" = 1
         test ! -s "$name-error/stdout"
         grep -Fx '** (UndefinedFunctionError) function :Api.no_echo_here/1 is undefined (module :Api is not available)' "$name-error/stderr"
+        # Only the uncaught report gets a module suggestion. The ordinary
+        # run entry compares the rescued Exception.message with Elixir.
+        exn emit-rust "$file" "--$target" --entry ReceiverProbe.suggested/0 --out-dir "$name-hint"
+        cargo build --offline --frozen --manifest-path "$name-hint/Cargo.toml"
+        rc=0
+        env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-hint/target/debug/exnative-application" \
+          >"$name-hint/stdout" 2>"$name-hint/stderr" || rc=$?
+        test "$rc" = 1
+        test ! -s "$name-hint/stdout"
+        diff -u - "$name-hint/stderr" <<'BANNER'
+** (UndefinedFunctionError) function :Api.echo/1 is undefined (module :Api is not available). Did you mean:
+
+      * Api.echo/1
+
+BANNER
       fi
       if [[ $name == server-async-via ]]; then
         exn explain-reachability "$file" --actor --entry "$entry/0" |
