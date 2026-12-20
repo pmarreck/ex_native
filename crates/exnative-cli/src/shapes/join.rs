@@ -204,6 +204,18 @@ impl Shapes {
     // registration key as for any ordinary parameter of the same layout.
     pub(crate) fn registration_parameter(&mut self, ty: Type) -> Option<Type> {
         let Type::Shape(index) = ty else { return None };
+        if self.storage.is_nominal(index.0) {
+            return None;
+        }
+        if matches!(self.get(ty), Some(Shape::Union(_))) {
+            let layout = self.shapes[index.0].clone().map_fields(|member| {
+                self.registration_parameter(member)
+                    .unwrap_or_else(|| self.parameter(member))
+            });
+            let joined = self.intern_joined(layout);
+            debug_assert!(self.same_repr(joined, ty));
+            return Some(joined);
+        }
         let field = if let Some((provider, _)) = self.via_layout(ty) {
             self.exact_atoms(provider)?;
             2

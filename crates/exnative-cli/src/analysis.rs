@@ -9257,8 +9257,20 @@ impl Analyzer<'_> {
             let ty = args[position].ty;
             return Ok((ty, ExprKind::Block(args)));
         }
-        if let Some((operation, module, key)) = self.forwarded_directory_operation(&id, &args) {
-            return self.lower_directory_call(operation, module, key, args, span);
+        if let Some(operation) = self.forwarded_directory_operation(&id) {
+            if let Some((provider, key)) = self.shapes.via_layout(args[0].ty) {
+                return self.lower_directory_call(operation, provider, key, args, span);
+            }
+            let layouts = self.shapes.alternatives(&args[0].ty);
+            if layouts.len() > 1
+                && layouts
+                    .iter()
+                    .any(|&ty| self.shapes.via_layout(ty).is_some())
+            {
+                return self.dispatch_addresses(0, args, |analyzer, inputs| {
+                    analyzer.lower_call(id.clone(), adapter, inputs, span)
+                });
+            }
         }
         if id.module == "ExNative.Native.ServerDirectory"
             && self

@@ -975,3 +975,15 @@ ignored and rejected starts before consuming the original DOWN message.
 An immediate mailbox check catches any extra monitor notifications.
 The program matched pinned Erlang through Elixir with one, two and four
 workers. Lookup returned nil after each set of failed starts.
+
+### Different address forms at one call site
+
+A registration parameter retains the protocol of each alternative while
+widening its key. The compiler evaluates inputs once in their original
+order and selects the address layout before resolving any directory.
+The mixed-address program previously failed to compile a startup wrapper.
+It now checks duplicate registration, lookup, calls, stops and cleanup.
+The mixed-protocol program passes Erlang registrations through one
+:gen_server.start call and checks actual ownership under the same key for
+local, global and two via choices. Key evaluation is visible in the output.
+Both programs matched pinned Elixir with one, two and four workers.

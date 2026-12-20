@@ -134,8 +134,7 @@ impl Analyzer<'_> {
     pub(in crate::analysis) fn forwarded_directory_operation(
         &self,
         id: &FunctionId,
-        args: &[TypedExpr],
-    ) -> Option<(&'static str, super::Type, super::Type)> {
+    ) -> Option<&'static str> {
         let module = match id.module.as_str() {
             "GenServer" => "Elixir.GenServer",
             "gen_server" => "gen_server",
@@ -149,8 +148,7 @@ impl Analyzer<'_> {
         if self.definitions.get(id).is_some_and(|f| !f.native_helper) {
             return None;
         }
-        let (provider, key) = self.shapes.via_layout(args.first()?.ty)?;
-        Some((operation, provider, key))
+        Some(operation)
     }
 
     pub(in crate::analysis) fn lower_selected_directory(
@@ -292,7 +290,11 @@ impl Analyzer<'_> {
             let (provider, _) = self.shapes.via_layout(name.ty)?;
             (self.shapes.exact_atoms(provider)?.len() > 1).then_some(provider)
         });
-        let Some(provider) = multiple else {
+        let mixed = options
+            .name
+            .as_ref()
+            .is_some_and(|name| self.shapes.alternatives(&name.ty).len() > 1);
+        if !mixed && multiple.is_none() {
             self.prepare_directory(api, &mut options)?;
             return self.gen_server_start(module, argument, options, api, relation, span);
         };
@@ -318,30 +320,35 @@ impl Analyzer<'_> {
         } else {
             1
         };
-        operands.insert(index, options.name.expect("via address"));
-        self.select_directory(
-            provider,
-            Some(index),
-            operands,
-            |analyzer, name, mut values| {
-                let mut address = values.remove(index);
-                address.ty = analyzer.shapes.selected_directory(address.ty, &name);
-                let argument = values.remove(0);
-                let mut options = StartOptions {
-                    name: Some(address),
-                    timeout: values.pop(),
-                    timeout_first: first,
-                    directory: None,
-                };
-                analyzer.prepare_directory(api, &mut options)?;
-                let module = TypedExpr {
-                    id: module.id.clone(),
-                    span: module.span.clone(),
-                    ty: module.ty,
-                    kind: ExprKind::Atom(callback.clone()),
-                };
-                analyzer.gen_server_start(module, argument, options, api, relation, span)
-            },
-        )
+        operands.insert(index, options.name.expect("registration address"));
+        let start = |analyzer: &mut Self, mut values: Vec<TypedExpr>| {
+            let address = values.remove(index);
+            let argument = values.remove(0);
+            let options = StartOptions {
+                name: Some(address),
+                timeout: values.pop(),
+                timeout_first: first,
+                directory: None,
+            };
+            let module = TypedExpr {
+                id: module.id.clone(),
+                span: module.span.clone(),
+                ty: module.ty,
+                kind: ExprKind::Atom(callback.clone()),
+            };
+            analyzer.start_with_directory(module, argument, options, api, relation, span)
+        };
+        if let Some(provider) = multiple {
+            return self.select_directory(
+                provider,
+                Some(index),
+                operands,
+                |analyzer, name, mut values| {
+                    values[index].ty = analyzer.shapes.selected_directory(values[index].ty, &name);
+                    start(analyzer, values)
+                },
+            );
+        }
+        self.dispatch_addresses(index, operands, start)
     }
 }
