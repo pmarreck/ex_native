@@ -9271,7 +9271,7 @@ impl Analyzer<'_> {
         {
             return self.select_directory(
                 directory.ty,
-                false,
+                None,
                 args,
                 |analyzer, name, mut inputs| {
                     inputs[0].ty = analyzer.shapes.atom(&name);

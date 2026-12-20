@@ -196,7 +196,7 @@ impl Analyzer<'_> {
         if let Some(name) = self.shapes.singleton_atom(provider) {
             return self.lower_selected_directory(operation, name.to_owned(), key, args, span);
         }
-        self.select_directory(provider, true, args, |analyzer, module, inputs| {
+        self.select_directory(provider, Some(0), args, |analyzer, module, inputs| {
             analyzer.lower_selected_directory(operation, module, key, inputs, span)
         })
     }
@@ -206,7 +206,7 @@ impl Analyzer<'_> {
     pub(in crate::analysis) fn select_directory(
         &mut self,
         provider: super::Type,
-        via: bool,
+        via: Option<usize>,
         args: Vec<TypedExpr>,
         mut lower: impl FnMut(
             &mut Self,
@@ -240,13 +240,13 @@ impl Analyzer<'_> {
         };
         let mut clauses = Vec::with_capacity(names.len());
         for name in names {
-            let selected = if via {
+            let selected = if let Some(position) = via {
                 expr(
                     "provider",
                     provider,
                     ExprKind::Project {
                         projection: Projection::TupleElement(1),
-                        value: Box::new(input(0)),
+                        value: Box::new(input(position)),
                     },
                 )
             } else {
@@ -275,5 +275,73 @@ impl Analyzer<'_> {
             });
         }
         Ok(self.case_expression(args, clauses, true, MatchFailure::Unreachable))
+    }
+}
+
+impl Analyzer<'_> {
+    pub(super) fn start_with_directory(
+        &mut self,
+        module: TypedExpr,
+        argument: TypedExpr,
+        mut options: StartOptions,
+        api: super::Api,
+        relation: super::api::Relation,
+        span: &super::Span,
+    ) -> Result<(super::Type, ExprKind), Diagnostic> {
+        let multiple = options.name.as_ref().and_then(|name| {
+            let (provider, _) = self.shapes.via_layout(name.ty)?;
+            (self.shapes.exact_atoms(provider)?.len() > 1).then_some(provider)
+        });
+        let Some(provider) = multiple else {
+            self.prepare_directory(api, &mut options)?;
+            return self.gen_server_start(module, argument, options, api, relation, span);
+        };
+        let Some(callback) = self.literal_module(&module) else {
+            return Err(self.reject(
+                "EXN-GENSERVER",
+                "GenServer needs a literal callback module",
+                &module.span,
+            ));
+        };
+
+        // Erlang passes the address first. In Elixir the init argument
+        // precedes the options, which keep their own source order.
+        let mut operands = vec![argument];
+        let first = options.timeout_first;
+        if let Some(timeout) = options.timeout {
+            operands.push(timeout);
+        }
+        let index = if api == super::Api::Erlang {
+            0
+        } else if first {
+            2
+        } else {
+            1
+        };
+        operands.insert(index, options.name.expect("via address"));
+        self.select_directory(
+            provider,
+            Some(index),
+            operands,
+            |analyzer, name, mut values| {
+                let mut address = values.remove(index);
+                address.ty = analyzer.shapes.selected_directory(address.ty, &name);
+                let argument = values.remove(0);
+                let mut options = StartOptions {
+                    name: Some(address),
+                    timeout: values.pop(),
+                    timeout_first: first,
+                    directory: None,
+                };
+                analyzer.prepare_directory(api, &mut options)?;
+                let module = TypedExpr {
+                    id: module.id.clone(),
+                    span: module.span.clone(),
+                    ty: module.ty,
+                    kind: ExprKind::Atom(callback.clone()),
+                };
+                analyzer.gen_server_start(module, argument, options, api, relation, span)
+            },
+        )
     }
 }

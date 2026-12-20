@@ -218,3 +218,17 @@ impl Shapes {
         Some(self.intern_layout(layout))
     }
 }
+
+impl Shapes {
+    pub(crate) fn selected_directory(&mut self, ty: Type, provider: &str) -> Type {
+        let Type::Shape(index) = ty else {
+            unreachable!("via address")
+        };
+        let mut layout = self.shapes[index.0].clone();
+        let Shape::Tuple(fields) = &mut layout.shape else {
+            unreachable!("via tuple")
+        };
+        fields[1] = self.atom(provider);
+        self.intern_layout(layout)
+    }
+}

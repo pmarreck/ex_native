@@ -123,9 +123,8 @@ impl Operation {
                     (None, first)
                 };
                 let argument = args.next().expect("initializer argument");
-                let mut options = analyzer.start_options(self.api, registration, args.next())?;
-                analyzer.prepare_directory(self.api, &mut options)?;
-                analyzer.gen_server_start(module, argument, options, self.api, relation, span)
+                let options = analyzer.start_options(self.api, registration, args.next())?;
+                analyzer.start_with_directory(module, argument, options, self.api, relation, span)
             }
             Action::System(RequestKind::Terminate) => analyzer.server_request(
                 self.api,

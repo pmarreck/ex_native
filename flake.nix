@@ -1296,6 +1296,8 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-directory-casts ${./tests/project/gen-server/directory-casts.ex} actor SelectStart.run"
+        "server-runtime-directory ${./tests/project/gen-server/runtime-directory.ex} actor SelectStart.run"
         "server-inline-choice ${./tests/project/gen-server/inline-choice.ex} actor SelectDirectory.run"
         "server-directory-choice ${./tests/project/gen-server/directory-choice.ex} actor SelectDirectory.run"
         "server-forwarded-missing ${./tests/project/gen-server/forwarded-missing.ex} actor MissClient.run"

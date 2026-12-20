@@ -945,3 +945,14 @@ name. A branch selects the directory while the call site stays the same.
 Both cases match the pinned output on one, two and four workers, including
 one key evaluation per call. Dispatch tests exact runtime atom values.
 Widened module inventories cannot establish an exhaustive set of choices.
+
+### Choosing a registration directory at runtime
+
+Two startup programs switch the same local and Erlang call sites between
+two directory modules and reuse the same key. Both programs ran with one,
+two and four actor workers and matched pinned Elixir. The runtime-directory
+program prints each operand with timeout before name. The directory-casts
+program reverses those options and sends an increment through each provider
+before reading state. The Erlang startup evaluates the name before the
+initialization argument. Both programs verify cleanup with direct global
+lookups. Branch aliases still need source role attribution.
