@@ -97,6 +97,15 @@ impl AtomSets {
 }
 
 impl super::Shapes {
+    // Only exact sets can drive exhaustive runtime dispatch. The compiled
+    // module inventory also contains unreachable modules after widening.
+    pub(crate) fn exact_atoms(&self, ty: super::Type) -> Option<&BTreeSet<String>> {
+        match ty {
+            super::Type::Atom(set) if set.0 >= AtomSet::FIRST => Some(self.atoms.names(set)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn singleton_atom(&self, ty: super::Type) -> Option<&str> {
         if let super::Type::Atom(set) = ty
             && set != AtomSet::ANY

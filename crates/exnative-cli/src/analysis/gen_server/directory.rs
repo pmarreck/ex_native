@@ -135,7 +135,7 @@ impl Analyzer<'_> {
         &self,
         id: &FunctionId,
         args: &[TypedExpr],
-    ) -> Option<(&'static str, String, super::Type)> {
+    ) -> Option<(&'static str, super::Type, super::Type)> {
         let module = match id.module.as_str() {
             "GenServer" => "Elixir.GenServer",
             "gen_server" => "gen_server",
@@ -149,18 +149,11 @@ impl Analyzer<'_> {
         if self.definitions.get(id).is_some_and(|f| !f.native_helper) {
             return None;
         }
-        let registration = self.shapes.registration(args.first()?.ty)?;
-        if registration.index != 2 {
-            return None;
-        }
-        Some((
-            operation,
-            registration.directory?.to_owned(),
-            registration.key,
-        ))
+        let (provider, key) = self.shapes.via_layout(args.first()?.ty)?;
+        Some((operation, provider, key))
     }
 
-    pub(in crate::analysis) fn lower_directory_call(
+    pub(in crate::analysis) fn lower_selected_directory(
         &mut self,
         operation: &str,
         module: String,
@@ -188,5 +181,99 @@ impl Analyzer<'_> {
         let target = FunctionId::new("ExNative.Native.ServerDirectory", operation, args.len());
         let adapter = self.resolve_call(&target, true, span)?;
         self.lower_call(target, adapter, args, span)
+    }
+}
+
+impl Analyzer<'_> {
+    pub(in crate::analysis) fn lower_directory_call(
+        &mut self,
+        operation: &str,
+        provider: super::Type,
+        key: super::Type,
+        args: Vec<TypedExpr>,
+        span: &super::Span,
+    ) -> Result<(super::Type, ExprKind), Diagnostic> {
+        if let Some(name) = self.shapes.singleton_atom(provider) {
+            return self.lower_selected_directory(operation, name.to_owned(), key, args, span);
+        }
+        self.select_directory(provider, true, args, |analyzer, module, inputs| {
+            analyzer.lower_selected_directory(operation, module, key, inputs, span)
+        })
+    }
+
+    // Branch only over a proven finite set. Bind every argument before
+    // testing the receiver, so effects and exits occur once in source order.
+    pub(in crate::analysis) fn select_directory(
+        &mut self,
+        provider: super::Type,
+        via: bool,
+        args: Vec<TypedExpr>,
+        mut lower: impl FnMut(
+            &mut Self,
+            String,
+            Vec<TypedExpr>,
+        ) -> Result<(super::Type, ExprKind), Diagnostic>,
+    ) -> Result<(super::Type, ExprKind), Diagnostic> {
+        use crate::analysis::{CaseClause, Comparison, MatchCheck, MatchFailure, Projection, Type};
+        let first = &args[0];
+        let Some(names) = self.shapes.exact_atoms(provider).cloned() else {
+            return Err(self.reject(
+                "EXN-GENSERVER",
+                "expected a known set of via directories",
+                &first.span,
+            ));
+        };
+        let expr = |suffix: &str, ty, kind| TypedExpr {
+            id: format!("{}.directory.{suffix}", first.id),
+            span: first.span.clone(),
+            ty,
+            kind,
+        };
+        let input = |subject: usize| TypedExpr {
+            id: format!("{}.input", args[subject].id),
+            span: args[subject].span.clone(),
+            ty: args[subject].ty,
+            kind: ExprKind::CaseValue {
+                subject,
+                steps: Vec::new(),
+            },
+        };
+        let mut clauses = Vec::with_capacity(names.len());
+        for name in names {
+            let selected = if via {
+                expr(
+                    "provider",
+                    provider,
+                    ExprKind::Project {
+                        projection: Projection::TupleElement(1),
+                        value: Box::new(input(0)),
+                    },
+                )
+            } else {
+                input(0)
+            };
+            let literal = expr(
+                "name",
+                self.shapes.atom(&name),
+                ExprKind::Atom(name.clone()),
+            );
+            let check = expr(
+                "matches",
+                Type::ATOM,
+                ExprKind::Compare(
+                    Comparison::ExactEqual,
+                    Box::new(selected),
+                    Box::new(literal),
+                ),
+            );
+            let (ty, kind) = lower(self, name, (0..args.len()).map(input).collect())?;
+            clauses.push(CaseClause {
+                checks: vec![MatchCheck::Predicate(check)],
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body: expr("branch", ty, kind),
+            });
+        }
+        Ok(self.case_expression(args, clauses, true, MatchFailure::Unreachable))
     }
 }

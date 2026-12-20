@@ -9261,6 +9261,26 @@ impl Analyzer<'_> {
             return self.lower_directory_call(operation, module, key, args, span);
         }
         if id.module == "ExNative.Native.ServerDirectory"
+            && self
+                .definitions
+                .get(&id)
+                .is_some_and(|function| function.native_helper)
+            && let Some(directory) = args.first()
+            && self.literal_module(directory).is_none()
+            && self.shapes.exact_atoms(directory.ty).is_some()
+        {
+            return self.select_directory(
+                directory.ty,
+                false,
+                args,
+                |analyzer, name, mut inputs| {
+                    inputs[0].ty = analyzer.shapes.atom(&name);
+                    inputs[0].kind = ExprKind::Atom(name);
+                    analyzer.lower_call(id.clone(), adapter, inputs, span)
+                },
+            );
+        }
+        if id.module == "ExNative.Native.ServerDirectory"
             && id.name == "cast"
             && let [_, _, payload] = args.as_slice()
             && self

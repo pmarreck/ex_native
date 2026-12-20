@@ -936,3 +936,12 @@ stops the server and observes cleanup. The forwarded-missing program checks
 key evaluation and the original names, arities and timeouts on failure.
 Both matched pinned Elixir with one, two and four workers. The same live
 client sequence also matched with a global registration.
+
+### Runtime directory choice
+
+The directory-choice and inline-choice programs use the same key with two
+providers. One returns the current process and the other reports an absent
+name. A branch selects the directory while the call site stays the same.
+Both cases match the pinned output on one, two and four workers, including
+one key evaluation per call. Dispatch tests exact runtime atom values.
+Widened module inventories cannot establish an exhaustive set of choices.

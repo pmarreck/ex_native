@@ -165,6 +165,18 @@ pub(crate) struct Registration<'a> {
 impl Shapes {
     // Only a proven tuple tag selects a registration protocol. Unknown
     // or mixed choices must never borrow the first caller's directory.
+    pub(crate) fn via_layout(&self, ty: Type) -> Option<(Type, Type)> {
+        let Shape::Tuple(fields) = self.get(ty)? else {
+            return None;
+        };
+        match fields.as_slice() {
+            [tag, provider, key] if self.singleton_atom(*tag) == Some("via") => {
+                Some((*provider, *key))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn registration(&self, ty: Type) -> Option<Registration<'_>> {
         let Shape::Tuple(fields) = self.get(ty)? else {
             return None;
@@ -192,7 +204,12 @@ impl Shapes {
     // registration key as for any ordinary parameter of the same layout.
     pub(crate) fn registration_parameter(&mut self, ty: Type) -> Option<Type> {
         let Type::Shape(index) = ty else { return None };
-        let field = self.registration(ty)?.index;
+        let field = if let Some((provider, _)) = self.via_layout(ty) {
+            self.exact_atoms(provider)?;
+            2
+        } else {
+            self.registration(ty)?.index
+        };
         let mut layout = self.shapes[index.0].clone();
         let Shape::Tuple(fields) = &mut layout.shape else {
             unreachable!()
