@@ -9,8 +9,8 @@ shift
 if [[ $mode == rust ]]; then
   cp "$1"/*.ex .
   shift
-  export RUSTFLAGS="-L native=$1"
-  shift
+  export RUSTFLAGS="-L native=$1 -L native=$2"
+  shift 2
 fi
 mkdir "$out"
 export HOME=$PWD

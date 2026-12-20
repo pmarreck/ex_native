@@ -1105,8 +1105,8 @@ roots, keeping the reference executions outside the audited graph.
 
 ### Project compilation and reference execution
 
-With the external tool path disabled, the Rust compiler emitted all 207
-project source entries, 42 native and 165 actor, using the default branch
+With the external tool path disabled, the Rust compiler emitted all 209
+project source entries, 43 native and 166 actor, using the default branch
 policy. Each report had empty original function and macro maps and no
 unmeasured macro functions. The separate `projectSourceComparison` check
 compares standard output and error streams with pinned Elixir. The
@@ -1442,3 +1442,20 @@ with one, two and four workers.
 The two supervisor comparisons added after the 204-entry check cover
 multiple returned child specifications, rollback, and the distinction
 between a startup argument layout and a child ID.
+
+### Mixed rescue bindings
+
+The mixed-rescue comparison raises an explicit exception struct and
+a native error in the same function. For six classes the struct carries
+an atom and the native reason carries an integer. The handler inspects
+the term and the message for each. Six more classes exercise custom
+and native messages, including the error from an invalid regex.
+
+All 24 results matched pinned Elixir on the native target and on the
+actor target with one, two and four workers. Separate uncaught probes
+matched the exit status and message before the stack trace for an
+explicit RuntimeError and a MatchError with an atom term.
+
+The alias check with this fixture matched all 1,003 test files. It
+resolved 20,456 references without assumptions about use, confirmed
+18,521 call and struct sites and confirmed 1,664 definitions.

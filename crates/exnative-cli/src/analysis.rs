@@ -4399,6 +4399,9 @@ pub struct RescueHandler {
 }
 
 pub struct RescueBinding {
+    /// When the handler also binds explicitly raised structs, build a
+    /// native exception at its own type before injecting it into ty.
+    pub mixed_native: Option<Type>,
     pub version: u32,
     pub ty: Type,
     pub message: RescueMessage,
@@ -4409,6 +4412,14 @@ pub enum ChardataMode {
     Io,
     Binary,
     Charlist,
+}
+
+/// Only a source callback becomes a reached function. Built-in messages
+/// read a field of the saved exception when its report is requested.
+pub enum RaisedMessage {
+    Callback(FunctionId, Type),
+    BinaryField(usize),
+    MatchField(MatchException, usize, Type),
 }
 
 pub enum RescueMessage {
@@ -5196,16 +5207,10 @@ pub enum ExprKind {
         exception: Box<TypedExpr>,
         origin: Option<FunctionId>,
     },
-    /// erlang:error/1 with another exception struct. `message` is the
-    /// module's message/1 instance, which the runtime calls with the raised
-    /// value only when it reports the error, so it is not a child of the
-    /// raise.
+    /// The report reads the saved exception only after the raise.
     RaiseException {
         module: String,
-        message: FunctionId,
-        /// What message/1 returns; a result that is not a binary is
-        /// described as Exception.message/1 describes it.
-        message_type: Type,
+        message: RaisedMessage,
         exception: Box<TypedExpr>,
         origin: Option<FunctionId>,
     },
@@ -6573,7 +6578,8 @@ impl Analyzer<'_> {
             self.lowered[&id].body.walk(&mut |expr| match &expr.kind {
                 ExprKind::Call(target, _)
                 | ExprKind::RaiseException {
-                    message: target, ..
+                    message: RaisedMessage::Callback(target, _),
+                    ..
                 } => pending.push(target.clone()),
                 _ => {}
             });
@@ -8322,6 +8328,7 @@ impl Analyzer<'_> {
                         }
                         _ => None,
                     };
+                    let native_binding = raised.is_none();
                     let (ty, source, capability, class) =
                         if let (Some((ty, message)), Some([class])) = (raised, classes) {
                             (ty, message, "rescue-exception-struct", class)
@@ -8492,7 +8499,19 @@ impl Analyzer<'_> {
                             }
                         };
                     self.record_capability(capability, &format!("{class} rescue binding"));
+                    let mixed_native = native_binding
+                        .then(|| effects.raised.get(class))
+                        .flatten()
+                        .filter(|types| !types.is_empty())
+                        .map(|_| ty);
+                    let ty = if mixed_native.is_some() {
+                        self.record_capability("rescue-exception-struct", class);
+                        self.shapes.union(effects.raised[class].iter().chain([ty]))
+                    } else {
+                        ty
+                    };
                     Some(RescueBinding {
+                        mixed_native,
                         version,
                         ty,
                         message: source,

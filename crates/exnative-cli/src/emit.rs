@@ -7067,19 +7067,12 @@ fn expression<'a>(
         ExprKind::RaiseException {
             module,
             message,
-            message_type,
             exception,
             origin,
         } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
-            let error = exception::raised(
-                module,
-                (message, *message_type),
-                exception.ty,
-                indices,
-                representation,
-            );
+            let error = exception::raised(module, message, exception.ty, indices, representation);
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
@@ -8696,6 +8689,10 @@ fn expression<'a>(
                         let value = exception::rescued(binding.ty, representation);
                         write!(rust, "{{ let v{}: {ty} = {value}; ", binding.version).unwrap();
                     }
+                    if binding.mixed_native.is_some() {
+                        let raised = exception::rescued(binding.ty, representation);
+                        write!(rust, "{{ let v{}: {ty} = if matches!(_try_error.source_error(), RuntimeError::Exception(_)) {{ {raised} }} else ",binding.version).unwrap();
+                    }
                     let message = match binding.message {
                         RescueMessage::ExceptionStruct => "",
                         RescueMessage::Raised => {
@@ -8864,12 +8861,13 @@ fn expression<'a>(
                                 ..
                             }
                     ) {
-                        write!(
-                            rust,
-                            "let v{}: {ty} = crate::ExnShared::new((\"true\", {message})); ",
-                            binding.version
-                        )
-                        .unwrap();
+                        let native = format!("crate::ExnShared::new((\"true\", {message}))");
+                        if let Some(source) = binding.mixed_native {
+                            let value = representation.shapes.convert(&native, source, binding.ty);
+                            write!(rust, "{value} }}; ").unwrap();
+                        } else {
+                            write!(rust, "let v{}: {ty} = {native}; ", binding.version).unwrap();
+                        }
                     }
                 }
                 emit_rescue_result(
@@ -9060,17 +9058,7 @@ fn expression<'a>(
             rust.push_str("{ let _term = ");
             expression(value, indices, rust, line, mappings, representation);
             let text = case::value_text("&_term", value.ty, representation);
-            let message = match exception {
-                MatchException::BadMap => format!("bad_map_message(&({text}))"),
-                MatchException::BadFunction => format!("bad_function_message(&({text}))"),
-                MatchException::Key => format!("key_error_message(&({text}))"),
-                _ => {
-                    let description = exception
-                        .description()
-                        .expect("match exception description");
-                    format!("match_exception_message({description:?}, &({text}))")
-                }
-            };
+            let message = exception::match_message(*exception, &text);
             write!(rust, "; Binary::from_buffer({message}.into_bytes()) }}").unwrap();
         }
         ExprKind::KeyExceptionMessage {

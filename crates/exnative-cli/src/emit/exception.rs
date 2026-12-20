@@ -3,7 +3,7 @@
 //! KeyError.blame/2 suggests from.
 
 use super::{Representation, case};
-use crate::analysis::{ChardataMode, FunctionId, Type};
+use crate::analysis::{ChardataMode, FunctionId, MatchException, RaisedMessage, Type};
 use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::fmt::Write;
@@ -36,46 +36,68 @@ pub(super) fn key_struct(ty: Type, representation: Representation<'_>) -> String
 }
 
 /// A `RuntimeError::Exception` for the exception struct in `_exception`,
-/// whose report calls the message/1 instance `message`.
+/// whose report uses the built-in formatter or the source message/1.
 pub(super) fn raised(
     module: &str,
-    (message, message_type): (&FunctionId, Type),
+    message: &RaisedMessage,
     ty: Type,
     indices: &std::collections::BTreeMap<&FunctionId, usize>,
     representation: Representation<'_>,
 ) -> String {
-    // A message/1 result that is not a binary is described as
-    // Exception.message/1 describes it, with the exception named `value`.
-    let bytes = |value: &str| {
-        if message_type.is_binary() {
-            return if representation.owned_binary {
-                "_message.as_bytes().to_vec()".to_owned()
+    let message = match message {
+        RaisedMessage::BinaryField(index) => {
+            let bytes = if representation.owned_binary {
+                ".as_bytes()"
             } else {
-                "_message.to_vec()".to_owned()
+                ""
             };
+            format!(
+                "{{ let _raised = _exception.clone(); Box::new(move || Ok(_raised.{index}{bytes}.to_vec())) }}"
+            )
         }
-        let binary = binary_of("&_message", message_type, representation);
-        let result = case::value_text("&_message", message_type, representation);
-        let exception = case::value_text(&format!("&{value}"), ty, representation);
-        format!(
-            "match {binary} {{ Some(_bytes) => _bytes, None => format!(\"got {{}} while retrieving Exception.message/1 for {{}} (expected a string)\", {result}, {exception}).into_bytes() }}"
-        )
+        RaisedMessage::MatchField(kind, index, term) => {
+            let text = case::value_text(&format!("&_raised.{index}"), *term, representation);
+            let message = match_message(*kind, &text);
+            format!(
+                "{{ let _raised = _exception.clone(); Box::new(move || Ok({message}.into_bytes())) }}"
+            )
+        }
+        RaisedMessage::Callback(message, message_type) => {
+            let message_type = *message_type;
+            // A message/1 result that is not a binary is described as
+            // Exception.message/1 describes it, with the exception named `value`.
+            let bytes = |value: &str| {
+                if message_type.is_binary() {
+                    return if representation.owned_binary {
+                        "_message.as_bytes().to_vec()".to_owned()
+                    } else {
+                        "_message.to_vec()".to_owned()
+                    };
+                }
+                let binary = binary_of("&_message", message_type, representation);
+                let result = case::value_text("&_message", message_type, representation);
+                let exception = case::value_text(&format!("&{value}"), ty, representation);
+                format!(
+                    "match {binary} {{ Some(_bytes) => _bytes, None => format!(\"got {{}} while retrieving Exception.message/1 for {{}} (expected a string)\", {result}, {exception}).into_bytes() }}"
+                )
+            };
+            let index = indices[&message];
+            // A pure actor callback's failure is part of the eventual report,
+            // not the error observed by a rescue of the original exception.
+            if representation.actor_context {
+                let bytes = bytes("_exception");
+                format!(
+                    "{{ let _message = exn_{index}(_exception.clone(), _actor).map(|_message| {bytes}).map_err(ExceptionMessageFailure::from); Box::new(move || _message.clone()) }}"
+                )
+            } else {
+                let bytes = bytes("_raised");
+                format!(
+                    "{{ let _raised = _exception.clone(); Box::new(move || exn_{index}(_raised.clone()).map(|_message| {bytes}).map_err(ExceptionMessageFailure::from)) }}"
+                )
+            }
+        }
     };
     let inspected = case::value_text("&_exception", ty, representation);
-    let index = indices[&message];
-    // A pure actor callback's failure is part of the eventual report,
-    // not the error observed by a rescue of the original exception.
-    let message = if representation.actor_context {
-        let bytes = bytes("_exception");
-        format!(
-            "{{ let _message = exn_{index}(_exception.clone(), _actor).map(|_message| {bytes}).map_err(ExceptionMessageFailure::from); Box::new(move || _message.clone()) }}"
-        )
-    } else {
-        let bytes = bytes("_raised");
-        format!(
-            "{{ let _raised = _exception.clone(); Box::new(move || exn_{index}(_raised.clone()).map(|_message| {bytes}).map_err(ExceptionMessageFailure::from)) }}"
-        )
-    };
     format!(
         "{{ let _value = _exception.clone(); RuntimeError::Exception(Box::new(RaisedException {{ module: {module:?}, message: {message}, inspected: Box::new(move || {inspected}), value: Box::new(_value) }})) }}"
     )
@@ -291,4 +313,18 @@ pub(super) fn unicode_conversion_payload(
         pattern,
         representation.shapes.convert(&value, source, target),
     )
+}
+
+pub(super) fn match_message(exception: MatchException, text: &str) -> String {
+    match exception {
+        MatchException::BadMap => format!("bad_map_message(&({text}))"),
+        MatchException::BadFunction => format!("bad_function_message(&({text}))"),
+        MatchException::Key => format!("key_error_message(&({text}))"),
+        _ => {
+            let description = exception
+                .description()
+                .expect("match exception description");
+            format!("match_exception_message({description:?}, &({text}))")
+        }
+    }
 }

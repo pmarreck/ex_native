@@ -6,21 +6,21 @@
 //! message from Module.message/1 after Exception.blame/3 has applied any
 //! Module.blame/2. A KeyError struct is reported by the runtime's KeyError
 //! formatting, including the hint of KeyError.blame/2. Other exception
-//! structs keep their value and the module's message/1 instance, which runs
-//! when the error is reported, as Exception.message/1 runs it.
+//! structs retain their value for the native formatter or source message/1.
+//! Actor callbacks run at the raise site while the process is available.
 //!
 //! In actor builds, a raised struct can also be a process's exit reason.
 //! A `catch :error` clause catches the struct itself, as BEAM does. Modules
 //! with their own blame/2 and reasons that may be exceptions without a known
 //! module are rejected until supported.
 
-use super::CanonicalTypes;
 use super::catch::Effects;
 use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
 use super::{
     Analyzer, ChardataMode, ExprKind, FunctionId, MatchException, Projection, RescueMessage, Shape,
     Target, Type, TypedExpr,
 };
+use super::{CanonicalTypes, RaisedMessage};
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeSet;
 
@@ -39,12 +39,10 @@ pub(super) fn unicode_conversion_mode(kind: &ExprKind) -> Option<ChardataMode> {
 
 impl Analyzer<'_> {
     /// Exception.message/1 for a union of one module's exception layouts.
-    /// KeyError layouts take the native KeyError message, as a single
-    /// KeyError struct does, since KeyError.message/1 returns its message
-    /// field, typed as any atom; other modules call their message/1.
+    /// Dispatch each concrete layout exactly as a single struct, including
+    /// built-in messages for terms whose types differ between variants.
     fn exception_message_variants(
         &mut self,
-        module: &str,
         value: TypedExpr,
         members: &[Type],
         span: &Span,
@@ -59,11 +57,7 @@ impl Analyzer<'_> {
         let mut clauses = Vec::with_capacity(members.len());
         for (member, &ty) in members.iter().enumerate() {
             let projected = subject(ty, vec![MatchStep::Variant(0)]);
-            let (ty, kind) = if module == "Elixir.KeyError" {
-                self.exception_message_adapter(projected, span, adapter_name)?
-            } else {
-                self.exception_message_call(module, projected, span)?
-            };
+            let (ty, kind) = self.exception_message_adapter(projected, span, adapter_name)?;
             clauses.push(CaseClause {
                 checks: vec![MatchCheck::Variant {
                     value: subject(value.ty, Vec::new()),
@@ -112,9 +106,8 @@ impl Analyzer<'_> {
             }) {
                 return Err(unsupported());
             }
-            let module = module.clone();
             let members = members.clone();
-            return self.exception_message_variants(&module, value, &members, span, adapter_name);
+            return self.exception_message_variants(value, &members, span, adapter_name);
         }
         let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(value.ty) else {
             return Err(unsupported());
@@ -452,6 +445,33 @@ impl Analyzer<'_> {
         }
         let message = FunctionId::new(&name, "message", 1);
         if !self.definitions.contains_key(&message) {
+            let field = |name: &str| fields.iter().enumerate().find(|(_, (key, _))| key == name);
+            let builtin = match name.as_str() {
+                "RuntimeError" | "ArithmeticError" | "SystemLimitError" | "Regex.CompileError"
+                | "Enum.EmptyError" => field("message")
+                    .filter(|(_, (_, ty))| ty.is_binary())
+                    .map(|(index, _)| RaisedMessage::BinaryField(index)),
+                class
+                    if let Some(kind) = MatchException::from_class(class)
+                        && kind != MatchException::BadArity =>
+                {
+                    field("term")
+                        .map(|(index, (_, ty))| RaisedMessage::MatchField(kind, index, *ty))
+                }
+                _ => None,
+            };
+            if let Some(message) = builtin {
+                self.record_capability("raise-exception", &name);
+                return Ok(Ok((
+                    Type::ATOM,
+                    ExprKind::RaiseException {
+                        module: name,
+                        message,
+                        exception: Box::new(reason),
+                        origin: self.source_origin(),
+                    },
+                )));
+            }
             return Err(self.reject(
                 "EXN-CALL",
                 format!("no native definition of {message} for the raised exception"),
@@ -493,8 +513,7 @@ impl Analyzer<'_> {
             Type::ATOM,
             ExprKind::RaiseException {
                 module: name,
-                message: instance,
-                message_type: ty,
+                message: RaisedMessage::Callback(instance, ty),
                 exception: Box::new(reason),
                 origin: self.source_origin(),
             },
@@ -530,33 +549,14 @@ impl Analyzer<'_> {
     }
 
     /// The layouts carried by explicit exception structs in the protected
-    /// body. Function-clause errors can also bind their normalized native
-    /// layout when the class has both sources.
+    /// body. A mixed handler also needs the normalized native
+    /// layout inferred from the same body.
     pub(super) fn raised_struct_binding(
         &mut self,
         effects: &Effects,
         class: &str,
         span: &Span,
     ) -> Result<Option<(Type, RescueMessage)>, Diagnostic> {
-        const NATIVE_CLASSES: [&str; 17] = [
-            "ArgumentError",
-            "ArithmeticError",
-            "BadArityError",
-            "BadBooleanError",
-            "BadFunctionError",
-            "BadMapError",
-            "CaseClauseError",
-            "CondClauseError",
-            "Enum.EmptyError",
-            "ErlangError",
-            "MatchError",
-            "Protocol.UndefinedError",
-            "Regex.CompileError",
-            "RuntimeError",
-            "SystemLimitError",
-            "TryClauseError",
-            "WithClauseError",
-        ];
         let raised = effects.raised.get(class).cloned().unwrap_or_default();
         if class == UNICODE_CONVERSION_ERROR {
             return self.unicode_conversion_binding(effects, raised);
@@ -603,10 +603,36 @@ impl Analyzer<'_> {
                 },
             )));
         }
+        // For ordinary native bindings, let the usual per-class analysis
+        // determine the field types. A struct-only match has no native
+        // term to infer, so it keeps just its original layouts.
+        if let Some(kind) = MatchException::from_class(class) {
+            if !effects.terms(kind).is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some((
+                self.shapes.union(raised),
+                RescueMessage::ExceptionStruct,
+            )));
+        }
+        if matches!(
+            class,
+            "RuntimeError"
+                | "ArgumentError"
+                | "ArithmeticError"
+                | "SystemLimitError"
+                | "Regex.CompileError"
+                | "Enum.EmptyError"
+        ) {
+            return Ok(None);
+        }
         let native = if class == "UndefinedFunctionError" {
             effects.undefined_call
         } else {
-            NATIVE_CLASSES.contains(&class)
+            matches!(
+                class,
+                "BadBooleanError" | "CondClauseError" | "ErlangError" | "Protocol.UndefinedError"
+            )
         };
         if native {
             return Err(self.reject(

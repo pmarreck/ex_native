@@ -1246,6 +1246,8 @@
         "child-defaults-actor ${./tests/project/child-defaults.ex} actor ChildDefaults.run"
         "recursive-catch-native ${./tests/project/recursive-catch.ex} native RecursiveCatch.run"
         "recursive-catch-actor ${./tests/project/recursive-catch.ex} actor RecursiveCatch.run"
+        "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"
+        "mixed-rescue-actor ${./tests/project/mixed-rescue.ex} actor MixedRescue.run"
         "child-specifications-native ${./tests/project/child-specifications.ex} native ChildChecks.run"
         "child-specifications-actor ${./tests/project/child-specifications.ex} actor ChildChecks.run"
         "bound-child-specs-native ${./tests/project/bound-child-specs.ex} native BoundSpecs.run"
@@ -1447,7 +1449,7 @@
         "string-io-get-until ${./tests/project/string-io-get-until/get_until.ex} actor NativeStringIoGetUntil.main"
       ];
       projectSourceNative = independentTest "project-source" projectSourceScript
-        "rust ${supervisorVariants} ${dynamicFloatShort}/lib ${projectSourceArgs}" "";
+        "rust ${supervisorVariants} ${dynamicFloatShort}/lib ${dynamicRegexPcre2.out}/lib ${projectSourceArgs}" "";
       projectSourceOracle = pkgs.runCommand "exnative-project-source-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         LC_ALL = "C.UTF-8";
