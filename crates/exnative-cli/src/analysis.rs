@@ -7714,7 +7714,9 @@ impl Analyzer<'_> {
                     None
                 } else {
                     let keys = self.shapes.union(typed.iter().map(|(key, _)| key.ty));
-                    let values = self.shapes.union(typed.iter().map(|(_, value)| value.ty));
+                    let values = self
+                        .shapes
+                        .map_value_union(typed.iter().map(|(_, value)| value.ty));
                     Some((keys, values))
                 };
                 self.record_capability("typed-map", "map literal");

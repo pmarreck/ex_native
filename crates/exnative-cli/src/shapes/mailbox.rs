@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(super) struct Mailbox {
     servers: BTreeMap<FunctionId, (usize, TypeKey)>,
+    map_values: BTreeMap<Vec<TypeKey>, usize>,
     fields: BTreeMap<(usize, usize), Projection>,
     slots: BTreeSet<usize>,
 }
@@ -101,6 +102,41 @@ impl Shapes {
             .map(|&(id, _)| Type::Shape(ShapeId(id)))
     }
 
+    // A map stores all values in one union. If a field contains the
+    // entire recursive state, flattening that union afresh on each pass
+    // would put another copy of this map in its own storage layout.
+    pub(crate) fn map_value_union(&mut self, values: impl Iterator<Item = Type>) -> Type {
+        if self.mailbox.servers.is_empty() {
+            return self.union(values);
+        }
+        let mut keys: Vec<_> = values.map(Type::canonical_key).collect();
+        if !self
+            .mailbox
+            .servers
+            .values()
+            .any(|&(slot, _)| keys.contains(&TypeKey::Shape(ShapeId(slot))))
+        {
+            return self.union(keys.into_iter().map(TypeKey::ty));
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        if keys.len() == 1 {
+            return keys[0].ty();
+        }
+        if let Some(&slot) = self.mailbox.map_values.get(&keys) {
+            return Type::Shape(ShapeId(slot));
+        }
+        let Type::Shape(body) = self.union(keys.iter().copied().map(TypeKey::ty)) else {
+            unreachable!("state union has multiple alternatives")
+        };
+        let slot = self.shapes.len();
+        self.storage.reserve(slot);
+        self.mailbox.slots.insert(slot);
+        self.shapes.push(self.shapes[body.0].clone());
+        self.mailbox.map_values.insert(keys, slot);
+        Type::Shape(ShapeId(slot))
+    }
+
     pub(crate) fn finish_server_states(
         &mut self,
         previous: &BTreeMap<FunctionId, Type>,
@@ -131,10 +167,14 @@ impl Shapes {
                 // original or widened value establishes recursion. Another
                 // union with the same storage may hold unrelated atoms.
                 let parameter = self.parameter(prior).canonical_key();
+                let matches_prior = |field: Type| {
+                    let key = field.canonical_key();
+                    key == prior.canonical_key() || key == parameter
+                };
                 if !self.alternatives(body).iter().any(|&member| {
                     self.layout_reaches(member, |field| {
-                        let key = field.canonical_key();
-                        key == prior.canonical_key() || key == parameter
+                        matches_prior(field) ||
+                            matches!(self.get(field), Some(Shape::Map(_, Some(fields))) if fields.values().copied().any(matches_prior))
                     })
                 }) {
                     continue;
@@ -148,6 +188,16 @@ impl Shapes {
             };
             self.mailbox.servers.insert(init.clone(), (slot, key));
             *body = Type::Shape(ShapeId(slot));
+        }
+        if changed {
+            // Rebuild the dependent storage only at the pass boundary,
+            // after all server state bodies have been updated.
+            for (keys, slot) in self.mailbox.map_values.clone() {
+                let Type::Shape(body) = self.union(keys.into_iter().map(TypeKey::ty)) else {
+                    unreachable!("bound server state is a union")
+                };
+                self.shapes[slot] = self.shapes[body.0].clone();
+            }
         }
         changed
     }
@@ -259,5 +309,40 @@ mod tests {
         changed.insert(a.clone(), body);
         assert!(!shapes.finish_server_states(&observed, &mut changed));
         assert!(shapes.same_repr(changed[&a], left));
+    }
+
+    #[test]
+    fn recursive_map_storage_tracks_state_changes_without_replacing_ordinary_unions() {
+        use crate::analysis::FunctionId;
+        use std::collections::BTreeMap;
+
+        let mut shapes = Shapes::default();
+        let init = FunctionId::new("Stack", "init", 1);
+        let state = shapes.union([Type::ATOM, Type::Integer]);
+        let previous = BTreeMap::from([(init.clone(), state)]);
+        let values = shapes.union([Type::Float, state]);
+        let fields = |rest| {
+            Some(BTreeMap::from([
+                ("top".into(), Type::Float),
+                ("rest".into(), rest),
+            ]))
+        };
+        let entry = shapes.map_literal(Some((Type::ATOM, values)), fields(state), false);
+        let body = shapes.union([state, entry]);
+        let mut observed = BTreeMap::from([(init.clone(), body)]);
+        assert!(shapes.finish_server_states(&previous, &mut observed));
+        let slot = shapes.server_slot(&init).unwrap();
+        let ordinary = shapes.union([Type::Float, slot]);
+        let storage = shapes.map_value_union([Type::Float, slot].into_iter());
+        assert!(!shapes.same_repr(ordinary, storage));
+        let nested = shapes.map_literal(Some((Type::ATOM, storage)), fields(slot), false);
+        let updated = shapes.union([body, nested]);
+        let mut next = BTreeMap::from([(init.clone(), updated)]);
+        assert!(shapes.finish_server_states(&observed, &mut next));
+        assert!(shapes.layout_contains(storage, nested));
+        assert!(!shapes.layout_contains(ordinary, nested));
+        let reused = shapes.map_value_union([slot, Type::Float].into_iter());
+        assert!(shapes.same_repr(reused, storage));
+        assert!(shapes.is_sendable(slot));
     }
 }

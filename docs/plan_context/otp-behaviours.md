@@ -1078,3 +1078,16 @@ container-stacks program starts both servers together and interleaves
 forty pushes of positive and negative values. It checks each pop from
 each server and reads back both empty states. The independent actor
 matches the pinned reference on one, two and four workers.
+
+Map fields can also contain the previous state. A literal map stores
+all its values in a single union. An integer beside a recursive state
+caused the compiler to add another map alternative on every pass.
+Check the individual fields for the recurrence and give the combined
+value union its own name. Recompute that union only between passes.
+A unit test checks that the original union stays unchanged.
+
+The map-stack actor pushes forty entries, uses :sys.replace_state/2
+to push another entry above them and checks all forty-one pops. The
+state query and the extra pop both return :empty. This program, the
+two independent container stacks and the deferred caller stack matched
+the pinned reference on one, two and four workers.

@@ -1,0 +1,34 @@
+defmodule MapStack do
+  use GenServer
+  @impl true
+  def init(_), do: {:ok, :empty}
+  @impl true
+  def handle_cast({:push, n}, stack), do: {:noreply, %{top: n, rest: stack}}
+  @impl true
+  def handle_call(:pop, _, %{top: n, rest: previous}), do: {:reply, n, previous}
+  def handle_call(:pop, _, :empty), do: {:reply, :empty, :empty}
+
+  defp push(_, 0), do: :ok
+  defp push(pid, n) do
+    GenServer.cast(pid, {:push, n})
+    push(pid, n - 1)
+  end
+
+  defp drain(_, 0), do: :ok
+  defp drain(pid, n) do
+    value = GenServer.call(pid, :pop)
+    true = value == 41 - n
+    drain(pid, n - 1)
+  end
+
+  def run do
+    {:ok, pid} = GenServer.start(__MODULE__, :ok)
+    push(pid, 40)
+    %{top: 0} = :sys.replace_state(pid, fn stack -> %{top: 0, rest: stack} end)
+    IO.inspect(GenServer.call(pid, :pop))
+    drain(pid, 40)
+    IO.inspect(GenServer.call(pid, :pop))
+    IO.inspect(:sys.get_state(pid))
+    GenServer.stop(pid)
+  end
+end
