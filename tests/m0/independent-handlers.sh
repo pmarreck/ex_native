@@ -48,6 +48,46 @@ cp expected expected-config-error
 tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
 diff -u expected actual
 
+# Only the first setting selects a callback. The same module atom also
+# travels as the initial state. Leave the ordinary handler fixture intact.
+cp -r configured-handler configured-server
+cat >configured-server/lib/main.ex <<'EX'
+defmodule MyApp.Handler do
+  use GenServer
+  @impl true
+  def init(label), do: {:ok, label}
+end
+
+defmodule MyApp do
+  def main do
+    {:ok, server} = GenServer.start(
+      Application.fetch_env!(:my_app, :handler),
+      Application.fetch_env!(:my_app, :label)
+    )
+    IO.inspect(:sys.get_state(server))
+    GenServer.stop(server)
+  end
+end
+EX
+exn explain-reachability configured-server --actor |
+  jq -e '.source_aliases | map(select(.role=="config")) |
+    length==3 and (map(select(.config_receiver) | .config_path)==[["my_app","handler"]])'
+exn emit-rust configured-server --actor --out-dir configured-callback
+cargo build --manifest-path configured-callback/Cargo.toml --offline --frozen
+printf 'MyApp.Handler\n' >expected
+for count in 1 2 4; do
+  env -i PATH=/unavailable EXN_WORKER_THREADS="$count" \
+    configured-callback/target/debug/exnative-application >actual
+  diff -u expected actual
+done
+sed -i 's/^defmodule MyApp.Handler do/defmodule MyApp.Other do/' configured-server/lib/main.ex
+if exn check configured-server --actor --diagnostics json >stdout 2>stderr; then
+  echo 'accepted a missing GenServer module selected by configuration' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+diff -u expected-config-error actual
+
 # Read two different cells through branches and aliases, with a third
 # cell as the condition only. The other branch remains possible at build
 # time even though this process has no arguments.

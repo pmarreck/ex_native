@@ -1120,3 +1120,11 @@ conditional and an assignment. All six branch results are receiver
 sites. The three uses of those same module names as initial data
 remain ordinary atoms. The output, including the evaluation order,
 matched pinned Elixir and Erlang with one, two and four workers.
+
+A Mix project can use Application.fetch_env! to select the callback.
+The configured-server test reads the same atom from two different
+settings. Only the handler path gains the receiver role. The state
+read through :sys.get_state returns the label unchanged. Removing the
+handler module reports EXN-CONFIG-MODULE for the exact handler path.
+A separate pinned Mix build produced the same output as the independent
+actor executable on one, two and four workers.
