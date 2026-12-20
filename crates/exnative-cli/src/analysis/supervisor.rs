@@ -117,7 +117,7 @@ impl Analyzer<'_> {
         children: TypedExpr,
         options: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        self.supervisor_plan(children, options, None)
+        self.supervisor_plan(children, options, None, None)
     }
 
     fn supervisor_plan(
@@ -125,6 +125,7 @@ impl Analyzer<'_> {
         children: TypedExpr,
         options: TypedExpr,
         initialize: Option<Initializer>,
+        mut registered_name: Option<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let invalid = |text: &'static str, span| self.reject("EXN-SUPERVISOR", text, span);
         let ExprKind::List { items, tail: None } = options.kind else {
@@ -134,7 +135,6 @@ impl Analyzer<'_> {
             ));
         };
         let mut strategy = None;
-        let mut registered_name = None;
         let mut max_restarts = 3;
         let mut max_seconds = 5;
         let mut names = BTreeSet::new();

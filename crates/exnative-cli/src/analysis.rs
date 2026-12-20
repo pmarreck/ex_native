@@ -385,6 +385,7 @@ pub enum Adapter {
         options: bool,
     },
     SupervisorStart {
+        otp: bool,
         three: bool,
     },
     GenServer(gen_server::Operation),
@@ -839,8 +840,11 @@ impl Adapter {
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
             ("ExNative.ETF", "serve_atom", 2) => Some(Self::EtfServe(EtfPayload::Atom)),
             ("ExNative.ETF", "serve_term", 2) => Some(Self::EtfServe(EtfPayload::Term)),
-            ("Supervisor", "start_link", n @ (2 | 3)) => {
-                Some(Self::SupervisorStart { three: n == 3 })
+            (module @ ("Supervisor" | "supervisor"), "start_link", n @ (2 | 3)) => {
+                Some(Self::SupervisorStart {
+                    otp: module == "supervisor",
+                    three: n == 3,
+                })
             }
             ("random", "seed", 1) => Some(Self::Random(RandomOp::LegacySeed)),
             ("random", "uniform", 1) => Some(Self::Random(RandomOp::LegacyUniform)),
@@ -2357,8 +2361,22 @@ impl Adapter {
             Self::ActorExitSignal => "erlang.exit/2",
             Self::ActorSend { options: false } => "erlang.send/2",
             Self::ActorSend { options: true } => "erlang.send/3",
-            Self::SupervisorStart { three: false } => "Supervisor.start_link/2",
-            Self::SupervisorStart { three: true } => "Supervisor.start_link/3",
+            Self::SupervisorStart {
+                otp: false,
+                three: false,
+            } => "Supervisor.start_link/2",
+            Self::SupervisorStart {
+                otp: false,
+                three: true,
+            } => "Supervisor.start_link/3",
+            Self::SupervisorStart {
+                otp: true,
+                three: false,
+            } => "supervisor.start_link/2",
+            Self::SupervisorStart {
+                otp: true,
+                three: true,
+            } => "supervisor.start_link/3",
             Self::GenServer(op) => op.label,
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
@@ -11816,13 +11834,21 @@ impl Analyzer<'_> {
                 };
                 (node_type, ExprKind::Block(vec![value, node]))
             }
-            Adapter::SupervisorStart { three } => {
-                let children = args.next().expect("resolved supervisor children");
-                let options = args.next().expect("resolved supervisor options");
-                if three || children.ty.is_atom() {
-                    return self.module_supervisor_start(children, options, args.next(), span);
+            Adapter::SupervisorStart { otp, three } => {
+                let name = (otp && three).then(|| args.next().expect("registered supervisor name"));
+                let first = args.next().expect("supervisor module or children");
+                let second = args.next().expect("supervisor argument or options");
+                if otp || three || first.ty.is_atom() {
+                    return self.module_supervisor_start(
+                        first,
+                        second,
+                        args.next(),
+                        name,
+                        adapter.name(),
+                        span,
+                    );
                 }
-                return self.supervisor_start(children, options);
+                return self.supervisor_start(first, second);
             }
             Adapter::GenServer(op) => return op.lower(self, args, span),
             Adapter::ActorMakeRef => (self.shapes.actor_reference(), ExprKind::ActorMakeRef),

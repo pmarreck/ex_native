@@ -22,12 +22,34 @@ impl Analyzer<'_> {
         module: TypedExpr,
         argument: TypedExpr,
         options: Option<TypedExpr>,
+        name: Option<TypedExpr>,
+        operation: &'static str,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let operation = if options.is_some() {
-            "Supervisor.start_link/3"
+        // Erlang puts the registration before the callback and input.
+        // Permit only literal local atoms here so evaluation order is unchanged.
+        let name = if let Some(registration) = name {
+            let unsupported = || {
+                self.reject(
+                    "EXN-SUPERVISOR",
+                    "expected a literal local supervisor registration",
+                    &registration.span,
+                )
+            };
+            let ExprKind::Tuple(fields) = registration.kind else {
+                return Err(unsupported());
+            };
+            let Ok([kind, value]) = <[TypedExpr; 2]>::try_from(fields) else {
+                return Err(unsupported());
+            };
+            if !matches!(kind.kind,ExprKind::Atom(tag) if tag=="local")
+                || !matches!(&value.kind,ExprKind::Atom(name) if name!="nil")
+            {
+                return Err(unsupported());
+            }
+            Some(value)
         } else {
-            "Supervisor.start_link/2"
+            None
         };
         let module = self.literal_module(&module).ok_or_else(|| {
             self.reject(
@@ -112,6 +134,7 @@ impl Analyzer<'_> {
                 field,
                 operation,
             }),
+            name,
         )
     }
 }

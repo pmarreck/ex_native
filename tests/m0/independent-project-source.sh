@@ -38,6 +38,13 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-supervisor-erlang ]]; then
+        # In the registered form the callback is argument two. The same
+        # alias inside the input tuple is plain data.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.role == "value" and .atom == "Elixir.WorkerTree")]
+            | sort_by(.line, .column) | map(.receiver_argument) == [true, false, true]' >/dev/null
+      fi
       if [[ $name == distinct-modules-* ]]; then
         exn explain-reachability "$file" "--$target" --entry "$entry/0" |
           jq -e '.functions | has("Api.echo/1") and has(":Api.echo/1")' >/dev/null

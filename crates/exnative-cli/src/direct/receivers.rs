@@ -327,12 +327,12 @@ impl Flow {
                     }
                 }
                 let server_callback = match target {
-                    "Elixir.Supervisor"
+                    "Elixir.Supervisor" | "supervisor"
                         if function == "start_link"
                             && matches!(args.len(), 2 | 3)
                             && !exports.defines_module(target) =>
                     {
-                        Some(0)
+                        Some(usize::from(target == "supervisor" && args.len() == 3))
                     }
                     "Elixir.GenServer" | "gen_server" => {
                         let module = target.strip_prefix("Elixir.").unwrap_or(target);

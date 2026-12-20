@@ -898,3 +898,14 @@ different inputs. Both callbacks observe their own registered PID.
 After :ignore the first PID is dead and the name is free. The second
 start succeeds and the caller stops it. The comparison matched pinned
 Elixir with one, two and four actor workers.
+
+### Erlang supervisor startup
+
+The two-argument Erlang API accepts a module and initialization term.
+The three-argument form takes the registration first. This path supports
+literal local names except nil. The supervisor-erlang program starts
+WorkerTree with its name registered and :WorkerTree without registration.
+It checks registration during init, suppresses the second callback on a
+duplicate name and stops both processes through :gen_server. The module
+passed as data retains its atom identity without a receiver role. Pinned
+Elixir and the independent program agreed with one, two and four workers.
