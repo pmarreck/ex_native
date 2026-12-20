@@ -875,3 +875,19 @@ The startup and action tests explicitly handle unknown modes and check
 the returned error. Both programs matched pinned Elixir with one, two
 and four actor workers. Other compatibility fixtures can still use the
 opt-in setting for Elixir's implicit branches.
+
+### Supervisor failures and defaults
+
+The defaults for a bare OTP map are one_for_one, one restart in five
+seconds and no automatic shutdown. Supervisor.init/2 supplies its own
+Elixir defaults first. Wrong atom or integer values are returned in
+the corresponding supervisor_data error. Large positive restart counts
+and periods saturate at the native counter limit. Negative periods keep
+their original arbitrary-precision value in the error.
+
+The five supervisor comparisons for validation, defaults, duplicate IDs,
+refusal and exceptions matched pinned Elixir on one, two and four actor
+workers. They distinguish invalid flags from a duplicate child name,
+a failed child and an initializer exception. Significant children,
+simple_one_for_one and arbitrary flag value types remain outside this
+implementation.
