@@ -815,3 +815,12 @@ the caller releases it. Its shutdown policy is infinity. The caller
 receives the :sys.terminate reply while both processes are still alive.
 This is the order in the pinned sys.erl, where gen:reply precedes
 system_terminate. Both comparisons matched on one, two and four workers.
+
+### Registered casts and ordinary messages
+
+The routing-identity comparison declares :Worker before Worker. It
+starts named servers through the two APIs, casts through the opposite
+API and reads state through a call after each change. The same sender
+then sends ordinary messages and checks the handle_info state with
+another call. Pinned Elixir and the independent program agreed on both
+states and both stops with one, two and four workers.

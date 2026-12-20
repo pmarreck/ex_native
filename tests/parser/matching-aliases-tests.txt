@@ -467,6 +467,7 @@ tests/project/adapter-identity.ex
 tests/project/distinct-modules.ex
 tests/project/primitive-modules.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/routing-identity.ex
 tests/project/gen-server/supervisor-terminate.ex
 tests/project/gen-server/supervisor-stop.ex
 tests/project/gen-server/missing-initializer.ex
