@@ -129,6 +129,8 @@ pub use app_env::{
 pub use application::{ApplicationMode, ApplicationPlan, ApplicationStateCase};
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
+#[cfg(feature = "independent")]
+pub(crate) use gen_server::directory_operation;
 pub use gen_server::{
     FailureContext, GenServerStartPlan, ReplyTag, RequestKind, ServerEvent, ServerOutcome,
     ServerReply, ServerRequest, ServerStop,
@@ -9254,6 +9256,9 @@ impl Analyzer<'_> {
             args.truncate(position + 1);
             let ty = args[position].ty;
             return Ok((ty, ExprKind::Block(args)));
+        }
+        if let Some((operation, module, key)) = self.forwarded_directory_operation(&id, &args) {
+            return self.lower_directory_call(operation, module, key, args, span);
         }
         if id.module == "ExNative.Native.ServerDirectory"
             && id.name == "cast"

@@ -20,6 +20,10 @@ impl Flow {
         else {
             return;
         };
+        self.providers
+            .entry(callee.clone())
+            .or_default()
+            .insert((self.file, super::super::helpers::Helper::ServerReport));
         if let Some(slot) = param(&fields[1]) {
             self.registrations.parameters.push((callee.clone(), slot));
             return;

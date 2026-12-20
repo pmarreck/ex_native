@@ -358,3 +358,45 @@ end"#;
         assert!(function.module_params.is_empty());
     }
 }
+
+#[test]
+fn client_forwarding_respects_module_shadowing_and_key_data() {
+    let source = r#"defmodule Sender do
+  def main, do: request({:via, Example, Example})
+  defp request(address), do: GenServer.call(address, :read)
+end"#;
+    let column = source.lines().nth(1).unwrap().find("Example").unwrap() + 1;
+    // Load a separate project file first. The standalone expander
+    // also reports a redefinition warning for a built-in module.
+    let file = "provider.ex";
+    let (forms, _) =
+        super::super::parse(file, "defmodule GenServer do\n  def other(), do: nil\nend").unwrap();
+    let exnative_expander::Expansion::Modules { modules, .. } =
+        super::super::expand_file_from(&forms, file, std::path::Path::new("."), Default::default())
+            .unwrap()
+    else {
+        panic!("missing shadowing module")
+    };
+    let mut shadow = super::super::exports::Exports::default();
+    for module in &modules {
+        shadow.record(module);
+    }
+    assert!(shadow.defines_module("Elixir.GenServer"));
+    for (exports, expected, indices) in [
+        (
+            Default::default(),
+            BTreeSet::from([(2, column, "Elixir.Example".to_string())]),
+            vec![0],
+        ),
+        (shadow, BTreeSet::new(), vec![]),
+    ] {
+        let compiled = lower("sender.ex", source, Some((Default::default(), exports))).unwrap();
+        assert_eq!(compiled.references[0].receivers, expected);
+        let request = compiled
+            .functions
+            .iter()
+            .find(|f| f.name == "request")
+            .unwrap();
+        assert_eq!(request.registration_params, indices);
+    }
+}

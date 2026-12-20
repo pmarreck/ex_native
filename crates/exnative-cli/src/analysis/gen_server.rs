@@ -2,6 +2,8 @@ mod address;
 mod directory;
 mod multi;
 pub use directory::Directory;
+#[cfg(feature = "independent")]
+pub(crate) use directory::directory_operation;
 mod actions;
 mod api;
 pub use api::{Api, Operation};

@@ -115,3 +115,78 @@ impl Analyzer<'_> {
         Ok(())
     }
 }
+pub(crate) fn directory_operation(module: &str, name: &str, arity: usize) -> Option<&'static str> {
+    match (module, name, arity) {
+        ("Elixir.GenServer", "whereis", 1) => Some("resolve"),
+        ("Elixir.GenServer", "call", 2 | 3) => Some("call"),
+        ("gen_server", "call", 2 | 3) => Some("erlang_call"),
+        ("gen_server", "send_request", 2 | 4) => Some("send_request"),
+        ("Elixir.GenServer", "stop", 1..=3) => Some("stop"),
+        ("gen_server", "stop", 1 | 3) => Some("erlang_stop"),
+        ("Elixir.GenServer" | "gen_server", "cast", 2) => Some("cast"),
+        _ => None,
+    }
+}
+
+impl Analyzer<'_> {
+    // Direct tuple syntax is handled during source lowering. When the
+    // address arrives through a parameter its protocol is first known here.
+    pub(in crate::analysis) fn forwarded_directory_operation(
+        &self,
+        id: &FunctionId,
+        args: &[TypedExpr],
+    ) -> Option<(&'static str, String, super::Type)> {
+        let module = match id.module.as_str() {
+            "GenServer" => "Elixir.GenServer",
+            "gen_server" => "gen_server",
+            _ => return None,
+        };
+        let operation = directory_operation(module, &id.name, id.arity)?;
+        #[cfg(feature = "independent")]
+        if self.project.source_modules.contains(module) {
+            return None;
+        }
+        if self.definitions.get(id).is_some_and(|f| !f.native_helper) {
+            return None;
+        }
+        let registration = self.shapes.registration(args.first()?.ty)?;
+        if registration.index != 2 {
+            return None;
+        }
+        Some((
+            operation,
+            registration.directory?.to_owned(),
+            registration.key,
+        ))
+    }
+
+    pub(in crate::analysis) fn lower_directory_call(
+        &mut self,
+        operation: &str,
+        module: String,
+        key: super::Type,
+        mut args: Vec<TypedExpr>,
+        span: &super::Span,
+    ) -> Result<(super::Type, ExprKind), Diagnostic> {
+        let address = args.remove(0);
+        let directory = TypedExpr {
+            id: format!("{}.directory", address.id),
+            span: address.span.clone(),
+            ty: self.shapes.atom(&module),
+            kind: ExprKind::Atom(module),
+        };
+        let input = TypedExpr {
+            id: format!("{}.key", address.id),
+            span: address.span.clone(),
+            ty: key,
+            kind: ExprKind::Project {
+                projection: crate::analysis::Projection::TupleElement(2),
+                value: Box::new(address),
+            },
+        };
+        args.splice(0..0, [directory, input]);
+        let target = FunctionId::new("ExNative.Native.ServerDirectory", operation, args.len());
+        let adapter = self.resolve_call(&target, true, span)?;
+        self.lower_call(target, adapter, args, span)
+    }
+}

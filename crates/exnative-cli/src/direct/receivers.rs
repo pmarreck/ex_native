@@ -269,15 +269,17 @@ impl Flow {
                     return;
                 };
                 let registration = super::remote::registration(target, function, args);
+                let address = registration.or_else(|| {
+                    super::remote::directory_operation(target, function, args.len())?;
+                    args.first()
+                });
                 if !exports.defines_module(target)
-                    && let Some(slot) = registration.and_then(param)
+                    && let Some(slot) = address.and_then(param)
                 {
                     self.registrations.inputs.insert(slot);
                 }
-                let via = registration.is_some()
-                    || super::remote::directory_operation(target, function, args.len()).is_some();
-                let callback = if via {
-                    let tuple = registration.unwrap_or(&args[0]);
+                let via = address.is_some();
+                let callback = if let Some(tuple) = address {
                     let tuple = variable(tuple)
                         .and_then(|v| directories.get(&v))
                         .copied()

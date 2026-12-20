@@ -1296,6 +1296,8 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-forwarded-missing ${./tests/project/gen-server/forwarded-missing.ex} actor MissClient.run"
+        "server-forwarded-client ${./tests/project/gen-server/forwarded-client.ex} actor ForwardClient.run"
         "server-forwarded-directories ${./tests/project/gen-server/forwarded-directories.ex} actor AddressStart.run"
         "server-forwarded-names ${./tests/project/gen-server/forwarded-names.ex} actor StartForwarded.run"
         "server-supervisor-erlang ${./tests/project/gen-server/supervisor-erlang.ex} actor StartErlang.run"
