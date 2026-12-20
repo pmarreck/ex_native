@@ -1296,6 +1296,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-supervisor-optional ${./tests/project/gen-server/supervisor-optional.ex} actor StartOptional.run"
         "server-supervisor-exception ${./tests/project/gen-server/supervisor-exception.ex} actor CrashStart.run"
         "server-supervisor-refusal ${./tests/project/gen-server/supervisor-refusal.ex} actor RejectTree.run"
         "server-supervisor-duplicate ${./tests/project/gen-server/supervisor-duplicate.ex} actor RejectTree.run"

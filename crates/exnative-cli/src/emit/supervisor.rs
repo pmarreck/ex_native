@@ -113,10 +113,30 @@ pub(super) fn start<'a>(
         emit_protected(&init.call, indices, rust, line, mappings, representation);
         let error = actor_exit_reason("error", representation);
         rust.push_str(" { Ok(initialized) => { ");
-        if let Some(flags) = init.flags {
-            initializer::ready(plan, flags, indices, rust, line, mappings, representation);
-        } else {
+        if init.ignore {
             ignored = shapes.convert("\"ignore\"", Type::ATOM, result);
+        }
+        if let Some(ready) = &init.ready {
+            if init.ignore {
+                let pattern = shapes
+                    .pattern_for("initialized", init.call.ty, ready.result)
+                    .expect("initializer plan alternative");
+                write!(
+                    rust,
+                    "let {pattern} = initialized else {{return Ok(None)}}; "
+                )
+                .unwrap();
+            }
+            initializer::ready(
+                plan,
+                ready.flags,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
+        } else {
             rust.push_str("Ok(None)");
         }
         rejected = shapes.convert(

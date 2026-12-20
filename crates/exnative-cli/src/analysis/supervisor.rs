@@ -194,7 +194,7 @@ impl Analyzer<'_> {
         let mut ids = BTreeSet::new();
         let mut start_errors = CanonicalTypes::default();
         if let Some(init) = &initialize
-            && let Some(layout) = init.child
+            && let Some(layout) = init.ready.as_ref().and_then(|plan| plan.child)
         {
             let spec = self.returned_child(layout, &init.call.span)?;
             self.supervisor_start_errors(&spec, &mut start_errors, &init.call.span)?;
@@ -231,7 +231,7 @@ impl Analyzer<'_> {
                 }
             });
         if let Some(init) = &initialize
-            && init.flags.is_some()
+            && init.ready.is_some()
         {
             start_errors.insert(init.error);
         }
@@ -266,7 +266,7 @@ impl Analyzer<'_> {
         );
         let ignored = initialize
             .as_ref()
-            .filter(|init| init.flags.is_none())
+            .filter(|init| init.ignore)
             .map(|_| (self.shapes.atom("ignore"), None));
         let init_failure = initialize
             .as_ref()

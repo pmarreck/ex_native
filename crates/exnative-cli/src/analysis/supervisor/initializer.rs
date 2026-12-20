@@ -3,11 +3,17 @@ use super::{Analyzer, Diagnostic, ExprKind, FunctionId, Shape, Span, Type, Typed
 pub struct Initializer {
     pub argument: TypedExpr,
     pub call: TypedExpr,
-    pub flags: Option<Type>,
+    pub ignore: bool,
+    pub ready: Option<Ready>,
     pub error: Type,
     pub field: Type,
-    pub child: Option<Type>,
     pub operation: &'static str,
+}
+
+pub struct Ready {
+    pub result: Type,
+    pub flags: Type,
+    pub child: Option<Type>,
 }
 
 impl Analyzer<'_> {
@@ -50,19 +56,31 @@ impl Analyzer<'_> {
             kind: ExprKind::ActorCallback,
         };
         let (target, ty) = self.visit(&init, std::slice::from_ref(&input), span)?;
-        let ignore = self.shapes.singleton_atom(ty) == Some("ignore");
-        let (flags, child) = if ignore {
-            (None, None)
-        } else {
-            let (flags, children) = self.initializer_result(ty).ok_or_else(|| self.reject(
-                "EXN-SUPERVISOR", "expected a supervisor initializer returning :ignore or {:ok, {flags, children}}",span))?;
-            (
-                Some(flags),
-                self.shapes
+        let mut ignore = false;
+        let mut ready = None;
+        for &result in self.shapes.alternatives(&ty) {
+            if self.shapes.singleton_atom(result) == Some("ignore") {
+                ignore = true;
+            } else if ready.is_none()
+                && let Some((flags, children)) = self.initializer_result(result)
+            {
+                let child = self
+                    .shapes
                     .list_element(children)
-                    .expect("known child list"),
-            )
-        };
+                    .expect("known child list");
+                ready = Some(Ready {
+                    result,
+                    flags,
+                    child,
+                });
+            } else {
+                return Err(self.reject(
+                    "EXN-SUPERVISOR",
+                    "expected :ignore or a single supervisor plan in {:ok, {flags, children}}",
+                    span,
+                ));
+            }
+        }
         let call = TypedExpr {
             id: format!("{}.init", argument.id),
             span: span.clone(),
@@ -88,10 +106,10 @@ impl Analyzer<'_> {
             Some(Initializer {
                 argument,
                 call,
-                flags,
+                ignore,
+                ready,
                 error,
                 field,
-                child,
                 operation,
             }),
         )

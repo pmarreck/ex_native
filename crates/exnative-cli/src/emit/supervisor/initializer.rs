@@ -106,7 +106,11 @@ pub(super) fn ready<'a>(
     let mut children = Vec::new(); "#
     )
     .unwrap();
-    if let Some(layout) = plan.initialize.as_ref().and_then(|init| init.child) {
+    if let Some(layout) = plan
+        .initialize
+        .as_ref()
+        .and_then(|init| init.ready.as_ref()?.child)
+    {
         let spec = &plan.children[0];
         let start = read(layout, "child", "start", None, repr);
         let arity = spec.arguments.inputs().len();

@@ -891,3 +891,10 @@ workers. They distinguish invalid flags from a duplicate child name,
 a failed child and an initializer exception. Significant children,
 simple_one_for_one and arbitrary flag value types remain outside this
 implementation.
+
+A single compiled initializer can select :ignore or a plan at runtime.
+The supervisor-optional program starts the same module twice with
+different inputs. Both callbacks observe their own registered PID.
+After :ignore the first PID is dead and the name is free. The second
+start succeeds and the caller stops it. The comparison matched pinned
+Elixir with one, two and four actor workers.
