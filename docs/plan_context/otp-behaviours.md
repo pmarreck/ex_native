@@ -767,3 +767,14 @@ An early implementation also emitted an invalid Rust type for the
 self-stop frame when the possible reasons included a tuple. All four
 address programs now match the pinned run with one, two and four
 workers, as do the self-monitor and wide supervisor timeout controls.
+
+### Same-named callback modules
+
+With both Worker and :Worker available, the latter used to run the
+former’s init and handle_call callbacks. The callback-identity comparison
+starts one server through each API, crosses the APIs for calls and stops,
+and passes the other module atom as data. The dispatch-identity comparison
+checks both spawn/3 and Registry.dispatch/3. Each originally selected
+the wrong function for the raw atom. With the same key selection as
+direct calls, both programs matched pinned Elixir on one, two and four
+workers.

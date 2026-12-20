@@ -466,6 +466,8 @@ tests/project/capture-identity.ex
 tests/project/adapter-identity.ex
 tests/project/distinct-modules.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/dispatch-identity.ex
+tests/project/gen-server/callback-identity.ex
 tests/project/gen-server/computed-options.ex
 tests/project/gen-server/address-union.ex
 tests/project/gen-server/invalid-address.ex

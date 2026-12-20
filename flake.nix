@@ -1292,6 +1292,8 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-dispatch-identity ${./tests/project/gen-server/dispatch-identity.ex} actor DispatchIdentity.run"
+        "server-callback-identity ${./tests/project/gen-server/callback-identity.ex} actor ServerIdentity.run"
         "server-computed-options ${./tests/project/gen-server/computed-options.ex} actor Children.run"
         "server-address-union ${./tests/project/gen-server/address-union.ex} actor AddressUnion.run"
         "server-invalid-address ${./tests/project/gen-server/invalid-address.ex} actor InvalidAddress.run"

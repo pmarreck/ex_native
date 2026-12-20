@@ -64,8 +64,7 @@ impl Analyzer<'_> {
                 &module.span,
             ));
         };
-        let module_name = module_name.strip_prefix("Elixir.").unwrap_or(&module_name);
-        let init_id = FunctionId::new(module_name, "init", 1);
+        let init_id = FunctionId::new(&self.project.module_id(&module_name), "init", 1);
         if !self
             .definitions
             .get(&init_id)

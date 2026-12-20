@@ -81,11 +81,7 @@ impl Analyzer<'_> {
             let ExprKind::List { items, .. } = arguments.kind else {
                 unreachable!()
             };
-            let target = FunctionId::new(
-                owner.strip_prefix("Elixir.").unwrap_or(owner),
-                name,
-                items.len(),
-            );
+            let target = FunctionId::new(&self.project.module_id(owner), name, items.len());
             self.resolve_call(&target, true, span)?;
             let (ty, kind) = if items.is_empty() {
                 (self.shapes.function(target, true), ExprKind::FunctionRef)

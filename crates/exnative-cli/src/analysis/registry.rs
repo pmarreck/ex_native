@@ -236,8 +236,7 @@ impl Analyzer<'_> {
         let ExprKind::List { items, tail: None } = arguments.kind else {
             return Err(unsupported(self));
         };
-        let module = module.strip_prefix("Elixir.").unwrap_or(&module);
-        let target = FunctionId::new(module, &function, items.len() + 1);
+        let target = FunctionId::new(&self.project.module_id(&module), &function, items.len() + 1);
         self.resolve_call(&target, true, &dispatcher.span)?;
         self.record_capability("registry-mfa-dispatch", "Registry.dispatch/3,4");
         let (ty, kind) = if items.is_empty() {
