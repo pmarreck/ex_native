@@ -64,18 +64,14 @@ impl Analyzer<'_> {
                 &module.span,
             ));
         };
-        let init_id = FunctionId::new(&self.project.module_id(&module_name), "init", 1);
-        if !self
-            .definitions
-            .get(&init_id)
-            .is_some_and(|init| init.public)
-        {
-            return Err(self.reject(
-                "EXN-GENSERVER",
-                format!("GenServer callback {init_id} must be public"),
-                &module.span,
-            ));
-        }
+        let target = FunctionId::new(&self.project.module_id(&module_name), "init", 1);
+        let available = self.definitions.get(&target).is_some_and(|init| {
+            init.public
+                && init
+                    .module_atom
+                    .as_ref()
+                    .is_none_or(|declared| declared == &module_name)
+        });
         self.require_sendable(&argument)?;
         let input = TypedExpr {
             id: format!("{}.init.argument", argument.id),
@@ -83,12 +79,37 @@ impl Analyzer<'_> {
             ty: argument.ty,
             kind: ExprKind::ActorCallback,
         };
-        let (target, init_type) = self.visit(&init_id, std::slice::from_ref(&input), span)?;
+        let (init_id, inputs) = if available {
+            (target, vec![input])
+        } else {
+            // The failed invocation still takes place in the new process,
+            // after registration and only if startup reached the callback.
+            let missing = FunctionId::new("ExNative.Native.ServerRegistration", "missing_init", 2);
+            if !self
+                .definitions
+                .get(&missing)
+                .is_some_and(|f| f.native_helper)
+            {
+                return Err(self.reject(
+                    "EXN-GENSERVER",
+                    format!("GenServer callback {module_name}.init/1 must be public"),
+                    &module.span,
+                ));
+            }
+            let receiver = TypedExpr {
+                id: format!("{}.callback", module.id),
+                span: module.span,
+                ty: self.shapes.atom(&module_name),
+                kind: ExprKind::Atom(module_name),
+            };
+            (missing, vec![receiver, input])
+        };
+        let (target, init_type) = self.visit(&init_id, &inputs, span)?;
         let init = TypedExpr {
             id: format!("{}.init", argument.id),
             span: span.clone(),
             ty: init_type,
-            kind: ExprKind::Call(target, vec![input]),
+            kind: ExprKind::Call(target, inputs),
         };
         self.require_sendable(&init)?;
         let initialization = self.server_outcome(&init)?;

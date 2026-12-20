@@ -789,3 +789,14 @@ linked shutdown. It matched pinned Elixir on one, two and four workers.
 Supervisor.stop/1 is still rejected by the actor backend. The supervisor
 loop currently selects exit signals only. A stop comparison needs to
 exercise the system request path and confirm termination of children.
+
+### Missing initialization callback
+
+Starting :Worker when only Worker was defined used to initialize Worker.
+Select a helper for an absent callback, keeping the invocation in the
+child after registration. The missing-initializer comparison exercises
+linked GenServer.start_link and unlinked :gen_server.start with different
+arguments. It matched the four frames on pinned OTP with one, two and
+four workers. The three caller positions come from gen_server.erl
+(init_it/2 and init_it/6) and proc_lib.erl (init_p_do_apply/3). The
+comparison suppresses VM logging and checks the returned stack.

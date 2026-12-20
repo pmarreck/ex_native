@@ -135,6 +135,17 @@ end
 
 defmodule ExNative.Native.ServerRegistration do
   @moduledoc false
+  # The first frame carries arguments. The remaining frames are the
+  # calling sites in the pinned gen_server and proc_lib sources.
+  def missing_init(module, arg) do
+    {:stop, {:undef, [
+      {module, :init, [arg], []},
+      {:gen_server, :init_it, 2, [file: ~c"gen_server.erl", line: 2276]},
+      {:gen_server, :init_it, 6, [file: ~c"gen_server.erl", line: 2236]},
+      {:proc_lib, :init_p_do_apply, 3, [file: ~c"proc_lib.erl", line: 333]}
+    ]}}
+  end
+
 
   def probe(directory, key) do
     owner = directory.whereis_name(key)

@@ -21,7 +21,7 @@ while (( $# )); do
       elixirc -o "$name" "$file"
       command="$entry()"
       case $name in
-        server-supervised-wide|server-supervised-recovery|server-supervised-rollback)
+        server-supervised-wide|server-supervised-recovery|server-supervised-rollback|server-missing-initializer)
           # Compare monitor and link signals. OTP also logs the crash with
           # a timestamp and process ID specific to this VM.
           command="Logger.configure(level: :none); $command" ;;

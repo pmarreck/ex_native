@@ -159,7 +159,10 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.helpers.insert(ServerReport);
             return;
         }
-        ("Elixir.GenServer" | "gen_server", "abcast") if matches!(arity, 2 | 3) => {
+        (
+            "Elixir.GenServer" | "gen_server",
+            "abcast" | "start" | "start_link" | "start_monitor",
+        ) if matches!(arity, 2..=4) => {
             refs.helpers.insert(ServerReport);
             return;
         }
