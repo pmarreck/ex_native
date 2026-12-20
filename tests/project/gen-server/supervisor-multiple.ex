@@ -20,9 +20,25 @@ defmodule Tree do
   end
 end
 
+defmodule TwinTree do
+  use Supervisor
+
+  def init(parent) do
+    Supervisor.init([
+      %{id: :left, start: {Worker, :start_link, [parent, :twin]}},
+      %{id: :right, start: {Worker, :start_link, [parent, :other]}}
+    ], strategy: :one_for_one)
+  end
+end
+
 defmodule MultipleChildren do
   def run do
-    {:ok, root} = Supervisor.start_link(Tree, self(), name: :tree)
+    start(Tree)
+    start(TwinTree)
+  end
+
+  defp start(module) do
+    {:ok, root} = Supervisor.start_link(module, self(), name: :tree)
     first = receive do {:started, label, pid} -> IO.inspect(label); pid end
     second = receive do {:started, label, pid} -> IO.inspect(label); pid end
     IO.inspect({first != second, Process.alive?(first), Process.alive?(second)})

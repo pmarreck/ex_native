@@ -147,7 +147,7 @@ pub use pattern::{
     MatchFailure, MatchStep, StructFieldAccess,
 };
 pub use supervisor::{
-    ChildRestart, ChildShutdown, SupervisorChild, SupervisorPlan, SupervisorStrategy,
+    ChildId, ChildRestart, ChildShutdown, SupervisorChild, SupervisorPlan, SupervisorStrategy,
 };
 pub use tcp::{TcpAdapter, TcpCall, TcpOperation};
 pub use udp::{UdpAdapter, UdpCall, UdpOperation};

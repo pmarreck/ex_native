@@ -4,8 +4,8 @@ use super::{
     exit_message, expression, monitor_message_matches, tuple_exit_status,
 };
 use crate::analysis::{
-    ApplicationStateCase, ChildRestart, ChildShutdown, FunctionId, SupervisorChild, SupervisorPlan,
-    SupervisorStrategy, Type,
+    ApplicationStateCase, ChildId, ChildRestart, ChildShutdown, FunctionId, SupervisorChild,
+    SupervisorPlan, SupervisorStrategy, Type,
 };
 use crate::shapes::Repr;
 use crate::shapes::Shape;
@@ -305,7 +305,11 @@ pub(super) fn emit_child<'a>(
         }
         child.arguments.inputs().len()
     };
-    write!(rust, "supervisor::ChildSpec {{ id: {:?}, restart: {restart}, shutdown: {shutdown}, start: Box::new(move |_actor| {{ ", child.id).unwrap();
+    let id = match &child.id {
+        ChildId::Static(name) => format!("{name:?}"),
+        ChildId::Returned => "_child_id".to_owned(),
+    };
+    write!(rust, "supervisor::ChildSpec {{ id: {id}, restart: {restart}, shutdown: {shutdown}, start: Box::new(move |_actor| {{ ").unwrap();
     for index in 0..arity {
         write!(rust, "let _start_arg{index} = _child_arg{index}.clone(); ").unwrap();
     }

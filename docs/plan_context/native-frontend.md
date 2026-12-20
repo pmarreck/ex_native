@@ -1105,8 +1105,8 @@ roots, keeping the reference executions outside the audited graph.
 
 ### Project compilation and reference execution
 
-With the external tool path disabled, the Rust compiler emitted all 204
-project source entries, 42 native and 162 actor, using the default branch
+With the external tool path disabled, the Rust compiler emitted all 206
+project source entries, 42 native and 164 actor, using the default branch
 policy. Each report had empty original function and macro maps and no
 unmeasured macro functions. The separate `projectSourceComparison` check
 compares standard output and error streams with pinned Elixir. The
@@ -1438,3 +1438,7 @@ handler around each grapheme call with one enclosing the recursive
 step too. The 93 original specializations remain. Two more handle the joint input layouts. All 38 lines of the original output are preserved. Both
 fixtures matched on native and actor targets, including actor runs
 with one, two and four workers.
+
+The two supervisor comparisons added after the 204-entry check cover
+multiple returned child specifications, rollback, and the distinction
+between a startup argument layout and a child ID.

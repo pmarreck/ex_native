@@ -1,4 +1,4 @@
-use super::{Analyzer, Diagnostic, ExprKind, FunctionId, Shape, Span, Type, TypedExpr};
+use super::{Analyzer, ChildId, Diagnostic, ExprKind, FunctionId, Shape, Span, Type, TypedExpr};
 
 pub struct Initializer {
     pub argument: TypedExpr,
@@ -254,22 +254,24 @@ impl Analyzer<'_> {
         let unsupported = || {
             self.reject(
                 "EXN-SUPERVISOR",
-                "initializer needs a child map with a known ID, startup target and argument layout",
+                "initializer needs a child map with an atom ID, known startup target and argument layout",
                 span,
             )
         };
         let Some(Shape::Map(_, Some(fields))) = self.shapes.get(layout) else {
             return Err(unsupported());
         };
+        if !fields.get("id").is_some_and(|ty| ty.is_atom()) {
+            return Err(unsupported());
+        }
         let mut policy = std::collections::BTreeMap::new();
         for (key, ty) in fields {
-            if key != "start" {
+            if key != "start" && key != "id" {
                 let name = self.shapes.singleton_atom(*ty).ok_or_else(unsupported)?;
                 policy.insert(key.as_str(), ExprKind::Atom(name.to_owned()));
             }
         }
-        let (id, policy) =
-            self.child_policy(policy.iter().map(|(&k, v)| (k, v)).collect(), span)?;
+        let policy = self.child_options(policy.iter().map(|(&k, v)| (k, v)).collect(), span)?;
         let Some(Shape::Tuple(start)) = self
             .shapes
             .get(*fields.get("start").ok_or_else(unsupported)?)
@@ -312,7 +314,7 @@ impl Analyzer<'_> {
                 kind: ExprKind::SupervisorArgument(index),
             })
             .collect::<Vec<_>>();
-        self.plan_child(id, policy, target, inputs, "returned", span)
+        self.plan_child(ChildId::Returned, policy, target, inputs, "returned", span)
     }
 }
 

@@ -1179,3 +1179,18 @@ The supervisor-forward comparison checks registration, duplicate name
 ownership and cleanup after stopping, then checks the unnamed Elixir
 form. Both comparisons matched the pinned reference on one, two and
 four workers.
+
+### Child IDs in returned specifications
+
+Two children with the same argument types can share a startup
+function and differ in ID. Read each ID from its returned map inside
+the supervisor. Check duplicates before starting children. Retain that
+ID in the restart factory so a startup error names the actual child.
+
+The supervisor-multiple and supervisor-rollback comparisons each
+select between two supervisor modules. The first uses different
+startup arities. The second uses the same arity and argument types
+for both children. The second refusal names :refusing instead of
+:right. Both results matched pinned Elixir with one, two and four
+workers. Startup modules, function names and arities must still be
+known for each layout.

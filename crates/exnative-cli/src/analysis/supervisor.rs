@@ -85,8 +85,21 @@ pub enum SupervisorStrategy {
     RestForOne,
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ChildId {
+    Static(String),
+    // Read from the actual map returned by init/1, before startup.
+    Returned,
+}
+
+impl From<String> for ChildId {
+    fn from(id: String) -> Self {
+        Self::Static(id)
+    }
+}
+
 pub struct SupervisorChild {
-    pub id: String,
+    pub id: ChildId,
     pub restart: ChildRestart,
     pub shutdown: ChildShutdown,
     pub arguments: ChildArguments,
@@ -388,6 +401,15 @@ impl Analyzer<'_> {
         let Some(ExprKind::Atom(id)) = spec.remove("id") else {
             return Err(self.with_path(invalid("native child ID must be a literal atom")));
         };
+        Ok((id.clone(), self.child_options(spec, span)?))
+    }
+
+    fn child_options(
+        &self,
+        mut spec: BTreeMap<&str, &ExprKind>,
+        span: &Span,
+    ) -> Result<(ChildRestart, ChildShutdown), Diagnostic> {
+        let invalid = |text: &'static str| Diagnostic::error("EXN-SUPERVISOR", text).at(span);
         let restart = match spec.remove("restart") {
             None => ChildRestart::Permanent,
             Some(ExprKind::Atom(name)) if name == "permanent" => ChildRestart::Permanent,
@@ -413,7 +435,7 @@ impl Analyzer<'_> {
         if !spec.is_empty() {
             return Err(self.with_path(invalid("unsupported supervisor child specification key")));
         }
-        Ok((id.clone(), (restart, shutdown)))
+        Ok((restart, shutdown))
     }
 
     fn supervisor_child(&mut self, child: TypedExpr) -> Result<SupervisorChild, Diagnostic> {
@@ -466,7 +488,7 @@ impl Analyzer<'_> {
 
     pub(super) fn plan_child(
         &mut self,
-        id: String,
+        id: impl Into<ChildId>,
         policy: (ChildRestart, ChildShutdown),
         target: FunctionId,
         arguments: impl Into<ChildArguments>,
@@ -476,7 +498,7 @@ impl Analyzer<'_> {
         let arguments = arguments.into();
         let start = self.child_start(target, &arguments, site, span)?;
         Ok(SupervisorChild {
-            id,
+            id: id.into(),
             restart: policy.0,
             shutdown: policy.1,
             start,

@@ -32,10 +32,26 @@ defmodule DuplicateTree do
   end
 end
 
+defmodule SameLayout do
+  use Supervisor
+
+  def init(parent) do
+    Supervisor.init([
+      %{id: :first, start: {Worker, :start_link, [parent, :first]}},
+      %{id: :refusing, start: {Worker, :start_link, [parent, :second]}}
+    ], strategy: :one_for_one)
+  end
+end
+
 defmodule MultipleFailures do
   def run do
     Process.flag(:trap_exit, true)
-    IO.inspect(Supervisor.start_link(Tree, self(), name: :tree))
+    check(Tree)
+    check(SameLayout)
+  end
+
+  defp check(module) do
+    IO.inspect(Supervisor.start_link(module, self(), name: :tree))
     first = receive do {:started, label, pid} -> IO.inspect(label); pid end
     second = receive do {:started, label, pid} -> IO.inspect(label); pid end
     IO.inspect({Process.alive?(first), Process.alive?(second), Process.whereis(:tree)})

@@ -128,8 +128,9 @@ pub(super) fn ready<'a>(
             }
             let start = read(layout, "child", "start", None, repr);
             let arity = spec.arguments.inputs().len();
-            let duplicate = atom(&format!("{:?}", spec.id));
-            write!(rust, "if !ids.insert({:?}) {{ return Err(failure(\"start_spec\", \"duplicate_child_name\", {duplicate})); }} let start = {start}; ", spec.id).unwrap();
+            let id = read(layout, "child", "id", Some(Type::ATOM), repr);
+            let duplicate = atom("_child_id");
+            write!(rust, "let _child_id = {id}; if !ids.insert(_child_id) {{ return Err(failure(\"start_spec\", \"duplicate_child_name\", {duplicate})); }} let start = {start}; ").unwrap();
             if arity > 0 {
                 write!(
                     rust,

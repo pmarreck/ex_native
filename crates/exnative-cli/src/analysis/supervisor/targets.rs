@@ -80,7 +80,7 @@ impl Analyzer<'_> {
         }
         let (ty, kind) = self.case_expression(subjects, clauses, true, MatchFailure::Unreachable);
         Ok(SupervisorChild {
-            id,
+            id: id.into(),
             restart: policy.0,
             shutdown: policy.1,
             arguments,
