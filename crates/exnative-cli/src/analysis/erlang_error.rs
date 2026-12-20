@@ -3,6 +3,7 @@ use super::{
     TypedExpr,
 };
 use crate::compare::Comparison;
+use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 
 /// A variant of a subject whose leading tag may need a runtime check.
@@ -88,7 +89,11 @@ impl ErrorOperand<'_> {
 }
 
 impl Analyzer<'_> {
-    pub(super) fn dynamic_erlang_error(&mut self, reason: TypedExpr) -> (Type, ExprKind) {
+    pub(super) fn dynamic_erlang_error(
+        &mut self,
+        reason: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
         let reason_type = reason.ty;
         let variants = self.shapes.alternatives(&reason_type).to_vec();
         let mut clauses = Vec::new();
@@ -105,7 +110,15 @@ impl Analyzer<'_> {
             {
                 continue;
             }
-            let value = Box::new(operand.value(layout, None));
+            // Check each concrete layout, retaining the same unknown-map
+            // diagnostic and actor boundary rules as a direct raise.
+            let value = match self.exception_struct_raise(operand.value(layout, None), span)? {
+                Ok((_, raised)) => {
+                    clauses.push(operand.clause(&mut self.shapes, None, raised));
+                    continue;
+                }
+                Err(plain) => Box::new(plain),
+            };
             let plain = if layout.is_atom() {
                 ExprKind::ErlangAtomRaise {
                     reason: value,
@@ -120,7 +133,7 @@ impl Analyzer<'_> {
             clauses.push(operand.clause(&mut self.shapes, None, plain));
         }
         self.record_capability("erlang-error", "erlang.error/1");
-        self.case_expression(vec![reason], clauses, true, MatchFailure::Unreachable)
+        Ok(self.case_expression(vec![reason], clauses, true, MatchFailure::Unreachable))
     }
 
     fn normalized_tuple_errors(

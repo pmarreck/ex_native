@@ -40,6 +40,31 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == selected-exception-* ]]; then
+        # A known exception in one branch must not legitimize a map
+        # with an unknown module in another branch.
+        cat >unknown-exception.ex <<'EX'
+defmodule UnknownException do
+  def run do
+    for module <- [RuntimeError, ArgumentError] do
+      :erlang.error(reason(module))
+    end
+  end
+
+  defp reason(module) do
+    if module == RuntimeError do
+      %RuntimeError{message: "known"}
+    else
+      %{__struct__: module, __exception__: true, message: "unknown"}
+    end
+  end
+end
+EX
+        status=0
+        exn check "--$target" --entry UnknownException.run/0 unknown-exception.ex >unknown-exception.log 2>&1 || status=$?
+        test "$status" = 1
+        grep -F 'error[EXN-UNSUPPORTED]: this erlang.error reason may be an exception struct whose module is not known statically' unknown-exception.log
+      fi
       if [[ $name == server-supervisor-restarts ]]; then
         # Only the three startup functions from the returned children may run.
         # The tuple printed before Supervisor.init is ordinary data.

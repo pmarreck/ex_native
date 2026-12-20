@@ -8674,7 +8674,7 @@ fn expression<'a>(
                     if raw_erlang {
                         write!(
                             rust,
-                            "Some(_class) if matches!(_class, {pattern}) || _try_error.has_raw_bif_or_erlang_atom_reason() => "
+                            "Some(_class) if matches!(_class, {pattern}) || _try_error.has_raw_erlang_reason() => "
                         )
                         .unwrap();
                     } else {
@@ -10862,49 +10862,10 @@ fn bad_argument_binary(value: &str, ty: Type, representation: Representation<'_>
 fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     let coerce_reason = |value: &str, ty| shapes.convert(value, ty, layout.reason);
-    let mut reason = String::from("match _try_error.source_error() { ");
-    let atom = coerce_reason("*reason", Type::ATOM);
-    write!(
-        reason,
-        "RuntimeError::ErlangAtom {{ reason, .. }} => Some({atom}), "
-    )
-    .unwrap();
-    let arithmetic = [
-        "Arithmetic",
-        if arithmetic_operands(representation) {
-            " | RuntimeError::ArithmeticCall(..)"
-        } else {
-            ""
-        },
-        if representation.native_float_multiply.is_empty() {
-            ""
-        } else {
-            " | RuntimeError::FloatMultiply(..)"
-        },
-        if representation.arithmetic_blame.is_empty() {
-            ""
-        } else {
-            " | RuntimeError::ArithmeticBlame(..)"
-        },
-    ]
-    .concat();
-    for (variant, tag) in [
-        (arithmetic.as_str(), "badarith"),
-        ("CondClause", "cond_clause"),
-        ("InvalidTimeout", "timeout_value"),
-        ("SystemLimit", "system_limit"),
-        (
-            "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::InvalidChardata",
-            "badarg",
-        ),
-        (
-            "FunctionClause(_) | RuntimeError::SourceFunctionClause(..) | RuntimeError::TypedFunctionClause { .. }",
-            "function_clause",
-        ),
-    ] {
-        let atom = coerce_reason(&format!("{tag:?}"), Type::ATOM);
-        write!(reason, "RuntimeError::{variant} => Some({atom}), ").unwrap();
-    }
+    let atom = coerce_reason("reason", Type::ATOM);
+    let mut reason = format!(
+        "if let Some(reason) = _try_error.raw_atom_reason() {{ Some({atom}) }} else {{ match _try_error.source_error() {{ "
+    );
     let mut matches = String::new();
     let mut arities = String::new();
     let mut booleans = String::new();
@@ -11041,7 +11002,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     if !explicit_map_keys.is_empty() {
         write!(reason, "RuntimeError::MapLookup {{ payload, explicit: true, .. }} => match payload.as_deref() {{ {explicit_map_keys} _ => None, }}, ").unwrap();
     }
-    reason.push_str("_ => None, }");
+    reason.push_str("_ => None, } }");
     reason
 }
 

@@ -1105,8 +1105,8 @@ roots, keeping the reference executions outside the audited graph.
 
 ### Project compilation and reference execution
 
-With the external tool path disabled, the Rust compiler emitted all 211
-project source entries, 44 native and 167 actor, using the default branch
+With the external tool path disabled, the Rust compiler emitted all 216
+project source entries, 47 native and 169 actor, using the default branch
 policy. Each report had empty original function and macro maps and no
 unmeasured macro functions. The separate `projectSourceComparison` check
 compares standard output and error streams with pinned Elixir. The
@@ -1468,3 +1468,18 @@ matched the separate Elixir run with all worker counts. Uncaught
 structs also matched the reference exit status and message before
 the stack trace. The alias check resolved all 20,472 references in
 1,004 files with no assumptions about use.
+
+### Selecting exception reasons at runtime
+
+The rescue-order comparison puts ErlangError before named exceptions
+and also reverses the order for BadMapError. A raw Erlang reason
+selects the first eligible clause. An explicit exception struct keeps
+its class even when its fields would match a normalized error.
+The selected-exception comparison mixes two exception structs with a
+tuple, an atom and an integer from one call. The trace verifies a single
+evaluation per rescue or catch. A map with an unknown exception module
+in one branch must still fail compilation. Both programs matched pinned
+Elixir on the native target and on actors with one, two and four workers.
+The alias comparison matched all 1,006 test files with 20,512 resolved
+references, 18,552 confirmed call and struct sites, 1,667 confirmed
+definitions and no assumptions about use.

@@ -969,3 +969,23 @@ The actor comparison checks all four and a computed integer against
 pinned Elixir. A computed tuple whose operator cannot be determined
 remains unsupported. A separate negative control requires the compiler
 to diagnose that case once the ETS row types have stabilized.
+
+### Runtime-selected erlang:error reasons
+
+The dynamic-erlang-error fixture compares both normalized fields and
+the raw catch payload for seven paths, including a pair of equal-length
+tuples with different tags and a function in a badarity reason. The
+same 15 output lines matched pinned Elixir on both targets. The
+device-replies fixture also matched on one, two and four workers for
+success, badarg, a badmatch pair and an ordinary three-element tuple.
+Both actor fixtures now run with the default branch policy.
+
+The original device reproduction used a bound ErlangError after the
+ArgumentError and MatchError clauses. That path still needs a separate
+comparison. The raw catch checks that the unconverted tuple survives.
+A bound rescue also has to construct the correct exception struct.
+
+The dynamic-erlang-error project check passed with both runtime
+preferences under its original instruction and generated-source
+budgets. The project source comparison includes the native run of
+the normalization fixture. The actor check also covers IO.binwrite.

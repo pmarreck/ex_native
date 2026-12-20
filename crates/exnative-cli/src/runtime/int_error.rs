@@ -214,10 +214,33 @@ impl RuntimeError {
         }
     }
 
-    fn has_raw_bif_or_erlang_atom_reason(&self) -> bool {
-        matches!(
+    // Both catch :error and rescue ErlangError inspect the original
+    // reason. The normalized exception class alone loses that distinction.
+    fn raw_atom_reason(&self) -> Option<&'static str> {
+        Some(match self.source_error() {
+            Self::ErlangAtom { reason, .. } => reason,
+            Self::Arithmetic/*exn:arithmetic pattern*/ => "badarith",
+            Self::CondClause => "cond_clause",
+            Self::InvalidTimeout => "timeout_value",
+            Self::SystemLimit => "system_limit",
+            Self::NonAtomArgument | Self::MathArgument(..) | Self::TupleElementType
+            | Self::TupleElementIndex(..) | Self::BifArgument(_) | Self::ComputedBifArgument(_)
+            | Self::InvalidChardata => "badarg",
+            Self::FunctionClause(_) | Self::SourceFunctionClause(..)
+            | Self::TypedFunctionClause { .. } => "function_clause",
+            Self::UndefinedMfa { .. } => "undef",
+            _ => return None,
+        })
+    }
+
+    fn has_raw_erlang_reason(&self) -> bool {
+        self.raw_atom_reason().is_some() || matches!(
             self.source_error(),
-            Self::BifArgument(_) | Self::ComputedBifArgument(_) | Self::ErlangAtom { .. }
+            Self::BadArgumentValue(..) | Self::CaseClause(_) | Self::BadFunction(_)
+            | Self::BadArity(_) | Self::Key(_) | Self::MapKey { .. } | Self::MapLookup { .. }
+            | Self::BadMap(_) | Self::Match(_) | Self::WithClause(_) | Self::TryClause(_)
+            | Self::TypedMatchException { .. } | Self::BadBoolean(..) | Self::TypedBadBoolean(..)
+            | Self::Erlang(_) | Self::TypedErlang(_) | Self::ProcessNoProc
         )
     }
 

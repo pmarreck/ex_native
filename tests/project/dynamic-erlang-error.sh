@@ -2,6 +2,13 @@
 # Runtime-selected erlang:error reasons preserve both normalized and raw terms.
 source "$2/common.sh" "$@" || exit
 fixtures=$fixtures/dynamic-erlang-error
+# Both fixtures must compile under the default branch policy. Keep the
+# command and its work budget identical to the other project checks.
+for index in "${!test_env[@]}"; do
+    if [[ ${test_env[index]} == EXN_ALLOW_MISSING_ELSE=* ]]; then
+        unset "test_env[$index]"
+    fi
+done
 
 check_case() {
     local name=$1 module=$2

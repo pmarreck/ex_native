@@ -11495,6 +11495,11 @@ impl Analyzer<'_> {
                         ),
                     ));
                 }
+                // A finite choice can mix explicit exception structs and
+                // raw Erlang terms. Inspect the module after projection.
+                if matches!(self.shapes.get(reason.ty), Some(Shape::Union(_))) {
+                    return self.dynamic_erlang_error(reason, span);
+                }
                 let reason = match self.exception_struct_raise(reason, span)? {
                     Ok(lowered) => return Ok(lowered),
                     Err(reason) => reason,
@@ -11572,7 +11577,7 @@ impl Analyzer<'_> {
                     if !self.reported_as_erlang_error(&reason)
                         && !matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith")
                     {
-                        return Ok(self.dynamic_erlang_error(reason));
+                        return self.dynamic_erlang_error(reason, span);
                     }
                     self.record_capability("erlang-error", adapter.name());
                     return Ok((

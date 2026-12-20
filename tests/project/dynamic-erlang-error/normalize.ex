@@ -20,6 +20,7 @@ defmodule DynamicErlangError do
         :key -> {:badkey, :missing, %{present: 3}}
         :arity -> {:badarity, {&identity/1, [1, 2]}}
         :ordinary -> {:no_translation, :unicode, :latin1}
+        _ -> raise "unknown error fixture mode"
       end
 
     :erlang.error(reason)
