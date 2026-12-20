@@ -124,7 +124,7 @@ impl Operation {
                 };
                 let argument = args.next().expect("initializer argument");
                 let mut options = analyzer.start_options(self.api, registration, args.next())?;
-                analyzer.prepare_directory(&mut options)?;
+                analyzer.prepare_directory(self.api, &mut options)?;
                 analyzer.gen_server_start(module, argument, options, self.api, relation, span)
             }
             Action::System(RequestKind::Terminate) => analyzer.server_request(
@@ -188,33 +188,6 @@ impl Analyzer<'_> {
         };
         self.server_request(Api::Erlang, kind, destination, command, timeout, span)
     }
-
-    fn otp_registration(
-        &self,
-        registration: Option<TypedExpr>,
-    ) -> Result<Option<TypedExpr>, Diagnostic> {
-        let Some(registration) = registration else {
-            return Ok(None);
-        };
-        if registration.first_tuple_atom() == Some("via") {
-            return Ok(Some(registration));
-        }
-        let invalid = || {
-            self.reject(
-                "EXN-GENSERVER",
-                "expected a local gen_server registration {:local, atom}",
-                &registration.span,
-            )
-        };
-        let ExprKind::Tuple(fields) = registration.kind else {
-            return Err(invalid());
-        };
-        let [local, name]: [_; 2] = fields.try_into().map_err(|_| invalid())?;
-        if !matches!(local.kind, ExprKind::Atom(tag) if tag == "local") || !name.ty.is_atom() {
-            return Err(invalid());
-        }
-        Ok(Some(name))
-    }
 }
 
 #[derive(Default)]
@@ -233,7 +206,7 @@ impl Analyzer<'_> {
         options: Option<TypedExpr>,
     ) -> Result<StartOptions, Diagnostic> {
         let mut parsed = StartOptions {
-            name: self.otp_registration(registration)?,
+            name: registration,
             ..StartOptions::default()
         };
         let Some(options) = options else {
@@ -243,9 +216,7 @@ impl Analyzer<'_> {
             self.reject(
                 "EXN-GENSERVER",
                 match api {
-                    Api::Elixir => {
-                        "GenServer startup accepts an optional local atom name and timeout"
-                    }
+                    Api::Elixir => "GenServer startup accepts an optional registration and timeout",
                     Api::Erlang => "gen_server startup accepts an optional timeout",
                 },
                 &options.span,
@@ -263,11 +234,7 @@ impl Analyzer<'_> {
                 return Err(unsupported());
             };
             match key.as_str() {
-                "name"
-                    if api == Api::Elixir
-                        && parsed.name.is_none()
-                        && (value.ty.is_atom() || value.first_tuple_atom() == Some("via")) =>
-                {
+                "name" if api == Api::Elixir && parsed.name.is_none() => {
                     parsed.name = Some(value);
                 }
                 "timeout" if parsed.timeout.is_none() => {

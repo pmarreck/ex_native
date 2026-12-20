@@ -83,7 +83,15 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         items: &[TypedExpr],
     ) -> Type {
-        let fields = items.iter().map(|item| item.ty).collect();
+        let mut fields: Vec<_> = items.iter().map(|item| item.ty).collect();
+        // A directory passed separately may have been specialized at the
+        // caller. Preserve that fact when its address is forwarded again.
+        if let [tag, directory, _] = items
+            && matches!(&tag.kind, ExprKind::Atom(tag) if tag=="via")
+            && let Some(provider) = self.literal_module(directory)
+        {
+            fields[1] = self.shapes.atom(&provider);
+        }
         // Keep the callback identity with the request as it passes through
         // ordinary send, receive, and tuple patterns. Its wire fields stay atoms.
         if matches!(items.len(), 5 | 6)

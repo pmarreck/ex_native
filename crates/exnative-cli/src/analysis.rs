@@ -6665,7 +6665,15 @@ impl Analyzer<'_> {
         }
         let mut args: Vec<_> = inputs
             .iter()
-            .map(|argument| self.call_parameter(id, argument.ty))
+            .enumerate()
+            .map(|(index, argument)| {
+                if function.registration_params.contains(&index)
+                    && let Some(address) = self.shapes.registration_parameter(argument.ty)
+                {
+                    return address;
+                }
+                self.call_parameter(id, argument.ty)
+            })
             .collect();
         // A recursive call that extends an improper-list argument would make a
         // new instance at every depth. Widen the argument to the improper list

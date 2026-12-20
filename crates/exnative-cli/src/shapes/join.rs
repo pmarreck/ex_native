@@ -155,3 +155,49 @@ impl Shapes {
         parameter
     }
 }
+
+pub(crate) struct Registration<'a> {
+    pub directory: Option<&'a str>,
+    pub key: Type,
+    pub index: usize,
+}
+
+impl Shapes {
+    // Only a proven tuple tag selects a registration protocol. Unknown
+    // or mixed choices must never borrow the first caller's directory.
+    pub(crate) fn registration(&self, ty: Type) -> Option<Registration<'_>> {
+        let Shape::Tuple(fields) = self.get(ty)? else {
+            return None;
+        };
+        let (directory, key, index) = match fields.as_slice() {
+            [tag, key] if self.singleton_atom(*tag) == Some("global") => {
+                (Some("Elixir.ExNative.Native.GlobalDirectory"), *key, 1)
+            }
+            [tag, key] if self.singleton_atom(*tag) == Some("local") && key.is_atom() => {
+                (None, *key, 1)
+            }
+            [tag, provider, key] if self.singleton_atom(*tag) == Some("via") => {
+                (Some(self.singleton_atom(*provider)?), *key, 2)
+            }
+            _ => return None,
+        };
+        Some(Registration {
+            directory,
+            key,
+            index,
+        })
+    }
+
+    // Keep the protocol and directory in the instance key. Widen the
+    // registration key as for any ordinary parameter of the same layout.
+    pub(crate) fn registration_parameter(&mut self, ty: Type) -> Option<Type> {
+        let Type::Shape(index) = ty else { return None };
+        let field = self.registration(ty)?.index;
+        let mut layout = self.shapes[index.0].clone();
+        let Shape::Tuple(fields) = &mut layout.shape else {
+            unreachable!()
+        };
+        fields[field] = self.parameter(fields[field]);
+        Some(self.intern_layout(layout))
+    }
+}

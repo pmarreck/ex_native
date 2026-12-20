@@ -12,48 +12,83 @@ pub struct Directory {
 impl Analyzer<'_> {
     pub(super) fn prepare_directory(
         &mut self,
+        api: super::Api,
         options: &mut StartOptions,
     ) -> Result<(), Diagnostic> {
-        if !options
-            .name
-            .as_ref()
-            .is_some_and(|name| name.first_tuple_atom() == Some("via"))
-        {
+        let Some(name) = options.name.take() else {
+            return Ok(());
+        };
+        if name.ty.is_atom() && api == super::Api::Elixir {
+            options.name = Some(name);
             return Ok(());
         }
-        let name = options.name.take().expect("via name");
+        let address_id = name.id.clone();
+        let span = name.span.clone();
         let invalid = || {
             self.reject(
                 "EXN-GENSERVER",
-                "expected {:via, directory, key} with a known directory",
-                &name.span,
+                match api {
+                    super::Api::Erlang => "expected a local gen_server registration {:local, atom}, a global name or a via address with a known directory",
+                    super::Api::Elixir => "expected an atom name, a global name or a via address with a known directory",
+                },
+                &span,
             )
         };
-        let ExprKind::Tuple(fields) = name.kind else {
-            return Err(invalid());
-        };
-        let [_, directory, key]: [_; 3] = fields.try_into().map_err(|_| invalid())?;
-        let module = self.literal_module(&directory).ok_or_else(invalid)?;
+        // Inline addresses may name a directory through a specialized
+        // receiver parameter. Forwarded addresses evaluate the full input
+        // exactly once, then project the key without replaying effects.
+        let (module, directory_span, key) =
+            if name.first_tuple_atom() == Some("via") && matches!(name.kind, ExprKind::Tuple(_)) {
+                let ExprKind::Tuple(fields) = name.kind else {
+                    unreachable!()
+                };
+                let [_, directory, key]: [_; 3] = fields.try_into().map_err(|_| invalid())?;
+                (
+                    self.literal_module(&directory).ok_or_else(invalid)?,
+                    directory.span,
+                    key,
+                )
+            } else {
+                let registration = self.shapes.registration(name.ty).ok_or_else(invalid)?;
+                let directory = registration.directory.map(str::to_owned);
+                if directory.is_none() && api != super::Api::Erlang {
+                    return Err(invalid());
+                }
+                let key = TypedExpr {
+                    id: format!("{}.key", address_id),
+                    span: span.clone(),
+                    ty: registration.key,
+                    kind: ExprKind::Project {
+                        projection: crate::analysis::Projection::TupleElement(registration.index),
+                        value: Box::new(name),
+                    },
+                };
+                let Some(module) = directory else {
+                    options.name = Some(key);
+                    return Ok(());
+                };
+                (module, span.clone(), key)
+            };
         self.require_sendable(&key)?;
         let mut invoke = |operation: &str| {
             let input = TypedExpr {
-                id: format!("{}.{}.key", name.id, operation),
+                id: format!("{}.{}.key", address_id, operation),
                 span: key.span.clone(),
                 ty: key.ty,
                 kind: ExprKind::ActorCallback,
             };
             let receiver = TypedExpr {
-                id: format!("{}.{}.directory", name.id, operation),
-                span: directory.span.clone(),
-                ty: directory.ty,
+                id: format!("{}.{}.directory", address_id, operation),
+                span: directory_span.clone(),
+                ty: self.shapes.atom(&module),
                 kind: ExprKind::Atom(module.clone()),
             };
             let args = vec![receiver, input];
             let helper = FunctionId::new("ExNative.Native.ServerRegistration", operation, 2);
-            let (target, ty) = self.visit(&helper, &args, &name.span)?;
+            let (target, ty) = self.visit(&helper, &args, &span)?;
             Ok::<_, Diagnostic>(TypedExpr {
-                id: format!("{}.{}", name.id, operation),
-                span: name.span.clone(),
+                id: format!("{}.{}", address_id, operation),
+                span: span.clone(),
                 ty,
                 kind: ExprKind::Call(target, args),
             })
@@ -68,7 +103,7 @@ impl Analyzer<'_> {
             return Err(self.reject(
                 "EXN-GENSERVER",
                 "cannot determine the directory lookup result",
-                &name.span,
+                &span,
             ));
         }
         options.directory = Some(Box::new(Directory {

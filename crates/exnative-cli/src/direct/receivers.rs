@@ -2,6 +2,7 @@
 //! arguments back to the caller, preserving argument positions even when
 //! the same atom is passed to two parameters with different uses.
 mod children;
+mod registrations;
 use super::{References, number, tuple, variable};
 use crate::analysis::{Adapter, FunctionId};
 use crate::wire::Function;
@@ -118,6 +119,7 @@ fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
 #[derive(Default)]
 pub(super) struct Flow {
     receivers: BTreeSet<Parameter>,
+    registrations: registrations::Registrations,
     reads: BTreeSet<Parameter>,
     providers: BTreeMap<Parameter, BTreeSet<(usize, super::helpers::Helper)>>,
     // The backend also specializes function names and map keys.
@@ -216,7 +218,6 @@ impl Flow {
                     params.insert(version, parameter.clone());
                 });
             }
-            let param = |term: &Term| variable(term).and_then(|v| params.get(&v)).cloned();
             let mut specs = BTreeMap::new();
             let mut child_lists = BTreeMap::new();
             let mut directories = BTreeMap::new();
@@ -240,6 +241,16 @@ impl Flow {
                 {
                     child_lists.insert(version, (meta, right));
                 }
+                // Follow simple variable copies through their versioned source.
+                // A destructuring pattern is not an alias of the whole value.
+                let param = |term: &Term| {
+                    let version = variable(term)?;
+                    let origin = match specs.get(&version) {
+                        Some((_, value)) => variable(value)?,
+                        None => version,
+                    };
+                    params.get(&origin).cloned()
+                };
                 let (target, function) = if let Some((receiver, function)) = remote(head) {
                     if let Some(owner) = atom(receiver) {
                         (owner, function)
@@ -258,6 +269,11 @@ impl Flow {
                     return;
                 };
                 let registration = super::remote::registration(target, function, args);
+                if !exports.defines_module(target)
+                    && let Some(slot) = registration.and_then(param)
+                {
+                    self.registrations.inputs.insert(slot);
+                }
                 let via = registration.is_some()
                     || super::remote::directory_operation(target, function, args.len()).is_some();
                 let callback = if via {
@@ -428,6 +444,11 @@ impl Flow {
                             _ => (),
                         }
                     }
+                    let address = variable(arg)
+                        .and_then(|v| directories.get(&v))
+                        .copied()
+                        .unwrap_or(arg);
+                    self.record_directory(&callee, address, &param);
                     if let Some(provider) = atom(arg).and_then(super::helpers::provider) {
                         self.providers
                             .entry(callee.clone())
@@ -456,7 +477,7 @@ impl Flow {
         }
     }
 
-    pub(super) fn apply(self, functions: &mut [Function], refs: &mut [References]) {
+    pub(super) fn apply(mut self, functions: &mut [Function], refs: &mut [References]) {
         let propagate = |mut pending: BTreeSet<Parameter>| {
             let mut reached = BTreeSet::new();
             while let Some(p) = pending.pop_first() {
@@ -467,10 +488,21 @@ impl Flow {
             }
             reached
         };
+        let registrations = propagate(self.registrations.inputs);
+        for (callee, directory) in self.registrations.parameters {
+            if registrations.contains(&callee) {
+                self.receivers.insert(directory);
+            }
+        }
+        for (callee, file, alias, value) in self.registrations.sites {
+            if registrations.contains(&callee) {
+                self.dispatch_sites.push((file, alias, value));
+            }
+        }
         let receivers = propagate(self.receivers);
         // Module receivers may be bare Erlang atoms. Link the provider
         // even when the source contains no Elixir alias to report.
-        for receiver in &receivers {
+        for receiver in receivers.iter().chain(&registrations) {
             if let Some(providers) = self.providers.get(receiver) {
                 for &(file, provider) in providers {
                     refs[file].helpers.insert(provider);
@@ -493,6 +525,9 @@ impl Flow {
                     arity: f.arity,
                     index,
                 };
+                if registrations.contains(&key) {
+                    f.registration_params.push(index);
+                }
                 if reads.contains(&key) {
                     f.read_params.push(index);
                 }

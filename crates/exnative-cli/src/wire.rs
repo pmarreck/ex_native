@@ -159,6 +159,10 @@ pub struct Function {
     /// Argument positions that are receivers of `receiver.name(args)` calls.
     #[serde(default)]
     pub module_params: Vec<usize>,
+    /// Parameters forwarded as OTP registration tuples. The tuple is data,
+    /// even when its directory field selects a callback module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registration_params: Vec<usize>,
     /// Application and key arguments forwarded to environment reads.
     #[serde(default)]
     pub read_params: Vec<usize>,

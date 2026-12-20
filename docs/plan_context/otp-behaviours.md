@@ -909,3 +909,18 @@ It checks registration during init, suppresses the second callback on a
 duplicate name and stops both processes through :gen_server. The module
 passed as data retains its atom identity without a receiver role. Pinned
 Elixir and the independent program agreed with one, two and four workers.
+
+### Forwarding registration names
+
+When a function passes a name to a startup API, track the parameter separately
+from module parameters. Preserve the registration protocol and directory
+while specializing the key as ordinary data. The forwarded-names program
+checks separate local and global registrations, duplicate startup and cleanup.
+The forwarded-directories program passes two providers through local copies
+and checks key evaluation. Its reachability check distinguishes an ordinary
+alias value from the two directory receivers. Both programs matched pinned
+Elixir on one, two and four actor workers.
+
+### Previously verified server behavior
+
+The Rust compiler runs local servers written in either language. Startup failures preserve exception frames and explicit exit terms. A local catch can recover and finish initialization. An unavailable init callback returns an undef stack through GenServer and :gen_server. Same-named raw and Elixir modules select distinct callbacks through both startup APIs, registered casts, ordinary messages, process spawning and Registry dispatch. GenServer.whereis handles PIDs and registered names, including node-qualified names. GenServer and :gen_server expose distinct required and optional callback lists to the evaluator, runtime calls and captures. Actor contracts now distinguish pid() and reference(), including recursive receive loops. Direct $gen_call packets with a PID and a reference or an alias tag, and $gen_cast packets, invoke local callbacks. Immediate, deferred and stop replies respect alias revocation. A pending caller may have either tag shape. Mixed client and callback tests cover registration, replies, failures and stops under one, two and four workers. GenServer.whereis resolves local names and literal and locally saved :via tuples with a directory callback, including Registry.whereis_name for unique keys. Calls through those names preserve the original arguments on failure. Casts use the directory send callback. Both stop APIs also resolve via names. The Erlang request collection functions preserve reference keys and reject duplicate IDs. Single asynchronous requests from Erlang support PIDs and local and node-qualified names. A wait timeout preserves the monitor. A receive timeout revokes it. Self monitors allocate a fresh reference without installing a monitor or an alias, including through registered and node-qualified local names. Request collections support labeled sends, selective response checks, retention and deletion, and revocation on timeout. Asynchronous requests resolve literal and saved via names. The standalone global registry supports register_name, whereis_name and unregister_name with exact term keys. Literal and saved global addresses support GenServer startup, calls, casts, asynchronous requests and stops. Forwarded global and node-qualified addresses work for lookup, calls, casts, asynchronous requests, state queries and stops.

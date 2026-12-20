@@ -325,3 +325,36 @@ end"#;
         .unwrap();
     assert_eq!(forward.module_params, vec![1]);
 }
+
+#[test]
+fn copied_registrations_keep_directory_roles_separate_from_data() {
+    let source = r#"defmodule Roles do
+  def main do
+    data({:via, Example, :key})
+    forward({:via, Example, Example})
+  end
+  defp data(value), do: value
+  defp forward(address) do
+    saved = address
+    open(saved)
+  end
+  defp open(address) do
+    copy = address
+    GenServer.start(__MODULE__, 1, name: copy)
+  end
+end"#;
+    let compiled = lower("roles.ex", source, Some(Default::default())).unwrap();
+    let column = source.lines().nth(3).unwrap().find("Example").unwrap() + 1;
+    assert_eq!(
+        compiled.references[0].receivers,
+        BTreeSet::from([(4, column, "Elixir.Example".into())])
+    );
+    for function in &compiled.functions {
+        let expected: &[usize] = match function.name.as_str() {
+            "open" | "forward" => &[0],
+            _ => &[],
+        };
+        assert_eq!(function.registration_params, expected, "{}", function.name);
+        assert!(function.module_params.is_empty());
+    }
+}
