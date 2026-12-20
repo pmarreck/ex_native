@@ -67,6 +67,12 @@ impl Exports {
             .map(|(functions, _)| functions.contains(&(name, arity)))
     }
 
+    pub(super) fn module_id<'a>(&self, atom: &'a str) -> std::borrow::Cow<'a, str> {
+        crate::wire::module_id(atom, |name| {
+            self.defines_module(name) || super::library::known_module(name)
+        })
+    }
+
     pub(super) fn defines_module(&self, module: &str) -> bool {
         self.0.contains_key(module)
     }

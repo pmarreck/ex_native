@@ -1,4 +1,7 @@
+mod module_id;
 use crate::diagnostic::{Diagnostic, Span};
+#[cfg(feature = "independent")]
+pub(crate) use module_id::module_id;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::{self, Read};

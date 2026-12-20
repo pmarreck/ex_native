@@ -336,7 +336,8 @@ fn translate(
             let name = atom(name).ok_or("missing function name")?;
             let arity = number(arity).ok_or("invalid arity")? as usize;
             let module_atom = &module.name;
-            let module = module_name(module_atom);
+            let module_id = refs.exports.module_id(module_atom);
+            let module = module_id.as_ref();
             let id = format!("{module}.{name}/{arity}");
             let origin = Span {
                 file: file.into(),
@@ -393,6 +394,11 @@ fn translate(
             functions.push(function);
         }
         functions.append(&mut refs.lifted);
+        if let std::borrow::Cow::Owned(key) = refs.exports.module_id(&module.name) {
+            for function in &mut functions[first_function..] {
+                function.module.clone_from(&key);
+            }
+        }
         bindings::normalize(&mut functions[first_function..], refs.binding_limit);
         refs.next = 0;
     }

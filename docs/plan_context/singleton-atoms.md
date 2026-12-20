@@ -685,3 +685,13 @@ signatures matching names at possible undefined calls, including functions
 that would otherwise be pruned. A project declaration shadows the library
 even if it exports nothing. The status, stdout and banner matched on native
 and actor builds. Stack frame parity remains separate work.
+
+### Two modules with identical short names
+
+Defining Api.echo/1 and :Api.echo/1 in the same source used to stop
+analysis with a duplicate definition. Keep distinct internal keys for
+that pair. Avoid names already reserved by source modules, including
+those without runtime definitions. Keep the declared atoms for equality
+and reflection. The distinct-modules comparison covers direct calls,
+forwarded receivers, apply, function captures, Function.info and export
+queries in native and actor programs with one, two and four workers.

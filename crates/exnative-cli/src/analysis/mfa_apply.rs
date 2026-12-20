@@ -13,7 +13,8 @@ impl FunctionId {
 
 impl Analyzer<'_> {
     pub(super) fn receiver_conflict(&self, atom: &str, name: &str, arity: usize) -> bool {
-        let module = atom.strip_prefix("Elixir.").unwrap_or(atom);
+        let key = self.project.module_id(atom);
+        let module = key.as_ref();
         let id = FunctionId::new(module, name, arity);
         if let Some(declared) = self
             .definitions
@@ -68,9 +69,8 @@ impl Analyzer<'_> {
                 return Err(unavailable("module", &module.span));
             }
         };
-        let module_name = public_module
-            .strip_prefix("Elixir.")
-            .unwrap_or(&public_module);
+        let key = self.project.module_id(&public_module);
+        let module_name = key.as_ref();
 
         if let ExprKind::List { items, tail: None } = arguments.kind {
             if self.receiver_conflict(&public_module, &name, items.len()) {

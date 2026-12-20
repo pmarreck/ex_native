@@ -464,6 +464,7 @@ tests/project/forwarded-child-errors.ex
 tests/project/receiver-identity.ex
 tests/project/capture-identity.ex
 tests/project/adapter-identity.ex
+tests/project/distinct-modules.ex
 tests/project/gen-server/startup.ex
 tests/project/gen-server/computed-options.ex
 tests/project/gen-server/address-union.ex

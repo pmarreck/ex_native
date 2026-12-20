@@ -1,7 +1,7 @@
 //! Preserve the directory as a receiver parameter rather than erasing
 //! its identity in the layout of the entire {:via, directory, key} tuple.
 use super::variable;
-use super::{Lowering, Term, atom, list, module_name, triple};
+use super::{Lowering, Term, atom, list, triple};
 use crate::diagnostic::Span;
 use crate::wire::Node;
 use std::collections::BTreeMap;
@@ -163,7 +163,7 @@ pub(super) fn call(
         }
     }
     Ok(Node::Call {
-        module: Some(module_name(module).into()),
+        module: Some(refs.exports.module_id(module).into_owned()),
         name: name.into(),
         args: refs.operands(args, id, span)?,
     })

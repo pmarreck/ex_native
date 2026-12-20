@@ -7513,8 +7513,17 @@ impl Analyzer<'_> {
                 arity,
                 inspected,
             } => {
-                let target =
-                    FunctionId::new(module.as_deref().unwrap_or(&caller.module), name, *arity);
+                let owner = module_atom
+                    .as_deref()
+                    .map(|atom| self.project.module_id(atom));
+                let target = FunctionId::new(
+                    owner
+                        .as_deref()
+                        .or(module.as_deref())
+                        .unwrap_or(&caller.module),
+                    name,
+                    *arity,
+                );
                 self.record_capability("function-capture", &target.to_string());
                 let ty =
                     self.shapes
@@ -7568,7 +7577,7 @@ impl Analyzer<'_> {
                         let operands = std::iter::once(target).chain(arguments).collect();
                         self.dispatch_external_call(operands, 1, name, vec![], &expr.span)?
                     } else {
-                        let module = module.strip_prefix("Elixir.").unwrap_or(&module).to_owned();
+                        let module = self.project.module_id(&module).into_owned();
                         self.record_capability(
                             "literal-module-call",
                             &format!("{module}.{name}/{arity}"),

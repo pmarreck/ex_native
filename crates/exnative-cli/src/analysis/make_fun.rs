@@ -90,11 +90,7 @@ impl Analyzer<'_> {
         arity: usize,
         span: &Span,
     ) -> Result<Type, Diagnostic> {
-        let id = FunctionId::new(
-            module.strip_prefix("Elixir.").unwrap_or(module),
-            name,
-            arity,
-        );
+        let id = FunctionId::new(&self.project.module_id(module), name, arity);
         let ty = self.shapes.captured_function(id, true, Some(module));
         let inspected = exnative_syntax::quoted_atoms::inspect_atom(module)
             .zip(exnative_syntax::quoted_atoms::remote_name(name))
@@ -159,7 +155,7 @@ impl Analyzer<'_> {
                             .is_ok();
                     }
                     let id = FunctionId::new(
-                        module.strip_prefix("Elixir.").unwrap_or(&module),
+                        &self.project.module_id(&module),
                         &name,
                         usize::from(arity),
                     );
