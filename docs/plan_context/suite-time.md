@@ -633,3 +633,23 @@ different executable path, a missing record and a duplicate record.
 The single-program mutation still changed just the expected output
 line. The full comparison establishes parity. The CPU measurement
 above covers only the four-program sample.
+
+### How many checks already share a derivation?
+
+On Linux amd64, the 426 declared Nix targets include 212 pairs and
+two checks listed only once, declaredChecks and elixirStdlibInventory.
+The push and CI lists were byte-identical. Evaluate the drvPath of each
+check named in those lists and compare it with the drvPath for the
+same name prefixed by preferSafe- when both are required.
+
+Of these 212 pairs, 27 referred to the same derivation. Nix already
+shares that work in the single graph used by ./test. The 424 paired
+names referred to 397 distinct derivations. The flake also exposes
+checks built transitively, so counting all 219 pairs in its check set
+would overstate the number of explicit pairs.
+
+The other 185 pairs have different derivations. That alone does not
+prove the generated Rust differs. Compare the generated sources,
+the dependency and build inputs, and the validation steps before
+sharing any more work. Both preferences still need their own
+reachability evidence, even when the executables can be shared.
