@@ -92,6 +92,7 @@ pub struct SupervisorChild {
 }
 
 pub struct SupervisorPlan {
+    pub stops: Vec<super::ServerStop>,
     pub timeout: Option<ShutdownTimeout>,
     pub children: Vec<SupervisorChild>,
     pub name: Option<TypedExpr>,
@@ -215,6 +216,18 @@ impl Analyzer<'_> {
             let reason = self.shapes.tuple(vec![Type::ATOM, owner]);
             self.shapes.tuple(vec![Type::ATOM, reason])
         });
+        let mut stops = Vec::new();
+        for request in self.servers.previous.clone() {
+            if matches!(
+                request.kind,
+                super::RequestKind::Stop | super::RequestKind::Terminate
+            ) {
+                let stop = self.server_stop_callback(request);
+                self.observed_exits
+                    .extend(self.shapes.alternatives(&stop.reason).iter().copied());
+                stops.push(stop);
+            }
+        }
         self.record_capability("supervisor", "Supervisor.start_link/2");
         Ok((
             self.shapes.union_with_tags(
@@ -224,6 +237,7 @@ impl Analyzer<'_> {
                     .chain(already_started.map(|ty| (ty, Some("error")))),
             ),
             ExprKind::SupervisorStart(Box::new(SupervisorPlan {
+                stops,
                 timeout,
                 children: specifications,
                 name: registered_name,

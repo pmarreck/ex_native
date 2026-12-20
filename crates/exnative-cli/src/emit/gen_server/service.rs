@@ -1,4 +1,4 @@
-mod system;
+pub(super) mod system;
 use super::{FunctionId, Mapping, Representation, Shape, Type, emit_protected, expression};
 use crate::analysis::{ExprKind, GenServerStartPlan, RequestKind, ServerEvent};
 use crate::shapes::Repr;

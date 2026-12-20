@@ -159,14 +159,15 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.helpers.insert(ServerReport);
             return;
         }
-        (
-            "Elixir.GenServer" | "gen_server",
-            "abcast" | "start" | "start_link" | "start_monitor",
-        ) if matches!(arity, 2..=4) => {
+        ("Elixir.GenServer" | "gen_server", "abcast") if matches!(arity, 2 | 3) => {
             refs.helpers.insert(ServerReport);
             return;
         }
         ("Elixir.DynamicSupervisor", "init") if arity == 1 => {
+            refs.helpers.insert(Supervisor);
+            return;
+        }
+        ("Elixir.Supervisor", "stop") if (1..=3).contains(&arity) => {
             refs.helpers.insert(Supervisor);
             return;
         }
@@ -307,6 +308,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
     let id = FunctionId::new(super::module_name(module), name, arity);
     let Some(adapter) = id.adapter() else { return };
     let selected = match adapter {
+        Adapter::GenServer(op) if op.callback_index(arity).is_some() => ServerReport,
         Adapter::ApplicationEnv(op) if op.uses_options() => {
             // Dynamic persistence and timeout values are selected by the
             // application controller with proplists.get_value/3.

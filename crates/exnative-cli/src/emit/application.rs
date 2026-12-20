@@ -95,7 +95,7 @@ pub(super) fn start<'a>(
         }
         rust.push_str(" }, ");
     }
-    let signals = supervisor::signals(plan.exit_message, plan.down_message, representation);
+    let signals = supervisor::signals(plan.exit_message, plan.down_message, &[], representation);
     let mode = match plan.mode {
         ApplicationMode::Temporary => "Temporary",
         ApplicationMode::Transient => "Transient",

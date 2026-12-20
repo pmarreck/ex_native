@@ -1292,6 +1292,8 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-supervisor-terminate ${./tests/project/gen-server/supervisor-terminate.ex} actor SystemSupervisor.run"
+        "server-supervisor-stop ${./tests/project/gen-server/supervisor-stop.ex} actor StopSupervisor.run"
         "server-missing-initializer ${./tests/project/gen-server/missing-initializer.ex} actor AbsentServer.run"
         "server-supervised-identity ${./tests/project/gen-server/supervised-identity.ex} actor SupervisorIdentity.run"
         "server-dispatch-identity ${./tests/project/gen-server/dispatch-identity.ex} actor DispatchIdentity.run"

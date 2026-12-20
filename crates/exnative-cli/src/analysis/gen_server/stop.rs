@@ -9,7 +9,7 @@ pub struct ServerStop {
 }
 
 impl Analyzer<'_> {
-    pub(super) fn server_stop_callback(&mut self, request: Request) -> ServerStop {
+    pub(in crate::analysis) fn server_stop_callback(&mut self, request: Request) -> ServerStop {
         let message = self.gen_server_request_message(request);
         ServerStop {
             system: request.kind == RequestKind::Terminate,

@@ -34,12 +34,34 @@ pub struct Options {
 
 #[derive(Clone)]
 pub struct Signals<M, R> {
+    pub take_stop: fn(&M) -> Option<Stop<M, R>>,
     pub exit: fn(ActorId, R) -> M,
     pub down: fn(ActorReference, ActorId, R) -> M,
     pub take_exit: fn(&M) -> Option<(ActorId, R)>,
     pub matches_down: fn(&M, ActorReference) -> bool,
     pub is_shutdown: fn(&R) -> bool,
 }
+pub struct Stop<M, R> {
+    pub reason: R,
+    pub reply: Option<(ActorId, ActorReference, M)>,
+}
+
+enum Event<M, R> {
+    Exit(ActorId, R),
+    Stop(Stop<M, R>),
+}
+
+impl<M, R> Signals<M, R> {
+    // During a failed child restart, leave peer exits in the mailbox.
+    // Only a parent exit or termination request interrupts recovery.
+    fn event(&self, message: &M, only_parent: Option<ActorId>) -> Option<Event<M, R>> {
+        if let Some((pid, reason)) = (self.take_exit)(message) {
+            return only_parent.is_none_or(|parent| parent == pid).then_some(Event::Exit(pid, reason));
+        }
+        (self.take_stop)(message).map(Event::Stop)
+    }
+}
+
 
 type Starting<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 type Factory<M, R, D, T, E> =
@@ -183,11 +205,21 @@ async fn run<M, R, D>(
         seconds: options.max_seconds,
     };
     let origin = Instant::now();
+    let acknowledge = |stop: Stop<M, R>| {
+        if let Some((caller, reference, reply)) = stop.reply {
+            actor.post_call_reply(caller, reference, reply);
+        }
+        stop.reason
+    };
     let reason = 'supervised: loop {
-        let (pid, reason) = actor
-            .receive(Deadline::Infinite, signals.take_exit)
+        let event = actor
+            .receive(Deadline::Infinite, |message| signals.event(message, None))
             .await
             .expect("an infinite receive waits for a signal");
+        let (pid, reason) = match event {
+            Event::Exit(pid, reason) => (pid, reason),
+            Event::Stop(stop) => break acknowledge(stop),
+        };
         if pid == parent {
             break reason;
         }
@@ -228,13 +260,16 @@ async fn run<M, R, D>(
                 Err((index, _)) => {
                     failed = index;
                     tokio::task::yield_now().await;
-                    if let Some((_, reason)) = actor
+                    if let Some(event) = actor
                         .receive(Deadline::Immediate, |message| {
-                            (signals.take_exit)(message).filter(|(sender, _)| *sender == parent)
+                            signals.event(message, Some(parent))
                         })
                         .await
                     {
-                        break 'supervised reason;
+                        break 'supervised match event {
+                            Event::Exit(_, reason) => reason,
+                            Event::Stop(stop) => acknowledge(stop),
+                        };
                     }
                 }
             }

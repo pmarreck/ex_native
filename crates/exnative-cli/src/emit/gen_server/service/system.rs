@@ -129,3 +129,34 @@ pub(super) fn stops(plan: &GenServerStartPlan, rust: &mut String, repr: Represen
         .unwrap();
     }
 }
+
+// Match the same two protocols as a GenServer. The selector is pure.
+// The supervisor sends any acknowledgment after removing the message.
+pub(in crate::emit) fn supervisor_stop(
+    stops: &[crate::analysis::ServerStop],
+    repr: Representation<'_>,
+) -> String {
+    if stops.is_empty() {
+        return "|_| None".into();
+    }
+    let mut rust = String::from("|message| match &message.0 { ");
+    for stop in stops {
+        let guard = stop_guard(stop.system);
+        let pattern = variant_pattern(stop.message, "signal", repr);
+        let value = if stop.system {
+            "signal.2.1.clone()"
+        } else {
+            "signal.2.clone()"
+        };
+        let reason = repr.shapes.convert(value, stop.reason, repr.actor_exit);
+        let reply = if stop.system {
+            let response = reply_message(r#""ok""#, Type::ATOM, repr);
+            format!("Some((signal.1.0, signal.1.1, ActorMessage({response})))")
+        } else {
+            "None".into()
+        };
+        write!(rust, "{pattern} if {guard} => Some(supervisor::Stop {{ reason: ActorExitReason({reason}), reply: {reply} }}), ").unwrap();
+    }
+    rust.push_str("_ => None }");
+    rust
+}

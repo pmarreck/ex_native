@@ -58,7 +58,12 @@ pub(super) fn start<'a>(
         SupervisorStrategy::OneForAll => "OneForAll",
         SupervisorStrategy::RestForOne => "RestForOne",
     };
-    let signals = signals(plan.exit_message, plan.down_message, representation);
+    let signals = signals(
+        plan.exit_message,
+        plan.down_message,
+        &plan.stops,
+        representation,
+    );
     write!(rust, "]; let _settings = supervisor::Options {{ name: _name, strategy: supervisor::Strategy::{strategy}, max_restarts: {}, max_seconds: {} }}; let _signals = {signals}; ", plan.max_restarts, plan.max_seconds).unwrap();
 
     let success = shapes.convert("crate::ExnShared::new((\"ok\", pid))", plan.success, result);
@@ -108,6 +113,7 @@ fn already_started(
 pub(super) fn signals(
     exit_type: Type,
     down_type: Type,
+    stops: &[crate::analysis::ServerStop],
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
@@ -117,13 +123,14 @@ pub(super) fn signals(
         .actor_message
         .expect("supervisor contributes exit messages");
     let take_exit = take_exit(message, exit_type, representation);
+    let take_stop = super::gen_server::supervisor_stop(stops, representation);
     let Some(Shape::Tuple(fields)) = shapes.get(down_type) else {
         unreachable!("monitor notifications have tuple layouts");
     };
     let matches_down = monitor_message_matches("&message.0", message, fields[1], shapes);
     let is_shutdown = is_shutdown("&reason.0", representation.actor_exit, representation);
     format!(
-        "supervisor::Signals::<ActorMessage, ActorExitReason> {{ exit: {exit}, down: {down}, take_exit: {take_exit}, matches_down: |message, _reference| {matches_down}, is_shutdown: |reason| {is_shutdown} }}"
+        "supervisor::Signals::<ActorMessage, ActorExitReason> {{ exit: {exit}, down: {down}, take_exit: {take_exit}, take_stop: {take_stop}, matches_down: |message, _reference| {matches_down}, is_shutdown: |reason| {is_shutdown} }}"
     )
 }
 

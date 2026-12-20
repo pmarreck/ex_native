@@ -1,6 +1,10 @@
 defmodule ExNative.Std.Supervisor do
   @moduledoc false
 
+  def stop(supervisor), do: stop(supervisor, :normal, :infinity)
+  def stop(supervisor, reason), do: stop(supervisor, reason, :infinity)
+  def stop(supervisor, reason, timeout), do: GenServer.stop(supervisor, reason, timeout)
+
   def init(children, options) when is_list(children) and is_list(options) do
     strategy = Keyword.get(options, :strategy)
     if is_nil(strategy) do

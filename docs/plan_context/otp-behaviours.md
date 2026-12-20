@@ -800,3 +800,18 @@ arguments. It matched the four frames on pinned OTP with one, two and
 four workers. The three caller positions come from gen_server.erl
 (init_it/2 and init_it/6) and proc_lib.erl (init_p_do_apply/3). The
 comparison suppresses VM logging and checks the returned stack.
+
+### Explicit supervisor termination
+
+Supervisor.stop/1 through /3 now delegate to GenServer.stop. The
+supervisor consumes a termination request alongside linked exits and
+continues to process these requests when a restart fails. An ordinary
+stop waits for DOWN. The supervisor-stop comparison checks a registered
+supervisor, a linked child trapping exits, the released name and a
+custom shutdown tuple. The linked exit carries the requested reason.
+
+The supervisor-terminate comparison keeps a child in terminate/2 until
+the caller releases it. Its shutdown policy is infinity. The caller
+receives the :sys.terminate reply while both processes are still alive.
+This is the order in the pinned sys.erl, where gen:reply precedes
+system_terminate. Both comparisons matched on one, two and four workers.

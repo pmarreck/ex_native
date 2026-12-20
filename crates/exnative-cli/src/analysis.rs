@@ -131,7 +131,7 @@ pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
 pub use gen_server::{
     FailureContext, GenServerStartPlan, ReplyTag, RequestKind, ServerEvent, ServerOutcome,
-    ServerReply, ServerRequest,
+    ServerReply, ServerRequest, ServerStop,
 };
 pub use inspection::InspectionDocumentLayout;
 pub use maps::{MapPart, MapsOperation};

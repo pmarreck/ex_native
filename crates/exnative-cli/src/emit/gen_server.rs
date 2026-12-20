@@ -1,6 +1,7 @@
 mod actions;
 mod failure;
 mod service;
+pub(super) use service::system::supervisor_stop;
 mod termination;
 
 pub(super) use service::{reply, request};
