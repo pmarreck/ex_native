@@ -9286,6 +9286,10 @@
         # tests too, so a removed file or a skipped compilation still fails.
         awk -F '\t' '$1 == "compiled" { print $2 }' ${parserAliasOracle}/tests.txt > compiled.txt
         test -s compiled.txt
+        # Reject accidental repetitions before merging named requirements
+        # with traced files, where overlap between the two sets is normal.
+        awk 'seen[$0]++ { print "duplicate alias fixture: " $0 > "/dev/stderr"; exit 1 }' \
+          ${./tests/parser/matching-aliases-tests.txt}
         LC_ALL=C sort -u compiled.txt ${./tests/parser/matching-aliases-tests.txt} > required.txt
         alias-compare --no-assumptions --oracle ${parserAliasOracle}/tests.txt \
           --matching required.txt \
