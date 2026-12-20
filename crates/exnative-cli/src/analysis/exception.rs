@@ -15,6 +15,7 @@
 //! module are rejected until supported.
 
 use super::CanonicalTypes;
+use super::catch::Effects;
 use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
 use super::{
     Analyzer, ChardataMode, ExprKind, FunctionId, MatchException, Projection, RescueMessage, Shape,
@@ -533,7 +534,7 @@ impl Analyzer<'_> {
     /// layout when the class has both sources.
     pub(super) fn raised_struct_binding(
         &mut self,
-        body: &TypedExpr,
+        effects: &Effects,
         class: &str,
         span: &Span,
     ) -> Result<Option<(Type, RescueMessage)>, Diagnostic> {
@@ -556,21 +557,15 @@ impl Analyzer<'_> {
             "TryClauseError",
             "WithClauseError",
         ];
-        let raised: CanonicalTypes = self.caught_layouts(body, |kind| match kind {
-            ExprKind::RaiseKeyError { exception, .. } if class == "KeyError" => Some(exception.ty),
-            ExprKind::RaiseException {
-                module, exception, ..
-            } if module == class => Some(exception.ty),
-            _ => None,
-        })?;
+        let raised = effects.raised.get(class).cloned().unwrap_or_default();
         if class == UNICODE_CONVERSION_ERROR {
-            return self.unicode_conversion_binding(body, raised);
+            return self.unicode_conversion_binding(effects, raised);
         }
         if raised.is_empty() {
             return Ok(None);
         }
         if class == "FunctionClauseError" {
-            let native = self.function_clause_binding_shape(body, span)?;
+            let native = self.function_clause_binding_shape(effects, span)?;
             let ty = self.shapes.union(raised.into_iter().chain([native]));
             return Ok(Some((
                 ty,
@@ -590,7 +585,7 @@ impl Analyzer<'_> {
                     missing_pairs,
                     ..
                 },
-            )) = self.key_error_binding(body, span)?
+            )) = self.key_error_binding(effects, span)?
         {
             // The binding takes either source: a raised struct is taken back
             // by its layout, a native KeyError builds the native layout.
@@ -609,19 +604,7 @@ impl Analyzer<'_> {
             )));
         }
         let native = if class == "UndefinedFunctionError" {
-            !self
-                .caught_layouts::<_, BTreeSet<_>>(body, |kind| match kind {
-                    ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => {
-                        Some(())
-                    }
-                    ExprKind::ErlangAtomRaise { reason, .. }
-                        if !matches!(&reason.kind, ExprKind::Atom(name) if name != "undef") =>
-                    {
-                        Some(())
-                    }
-                    _ => None,
-                })?
-                .is_empty()
+            effects.undefined_call
         } else {
             NATIVE_CLASSES.contains(&class)
         };
@@ -640,10 +623,10 @@ impl Analyzer<'_> {
 
     fn unicode_conversion_binding(
         &mut self,
-        body: &TypedExpr,
+        effects: &Effects,
         raised: CanonicalTypes,
     ) -> Result<Option<(Type, RescueMessage)>, Diagnostic> {
-        let native: BTreeSet<_> = self.caught_layouts(body, unicode_conversion_mode)?;
+        let native = effects.unicode();
         let includes_raised = !raised.is_empty();
         if native.is_empty() {
             return Ok(includes_raised
@@ -682,21 +665,10 @@ impl Analyzer<'_> {
 
     pub(super) fn function_clause_binding_shape(
         &mut self,
-        body: &TypedExpr,
+        effects: &Effects,
         span: &Span,
     ) -> Result<Type, Diagnostic> {
-        let unknown = self.caught_type(body, |kind| {
-            matches!(
-                kind,
-                ExprKind::Case {
-                    failure: MatchFailure::Function(_, _, None),
-                    exhaustive: false,
-                    ..
-                }
-            )
-            .then_some(Type::ATOM)
-        })?;
-        if unknown.is_some() {
+        if effects.unknown_clause {
             return Err(self.reject(
                 "EXN-TYPE",
                 "rescue bindings require a known function clause identity",

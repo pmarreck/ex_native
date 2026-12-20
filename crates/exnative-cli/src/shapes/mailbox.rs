@@ -95,6 +95,26 @@ impl Shapes {
 // shared container. Each initializer needs a separate nominal union, even when the
 // initial state and the first transition have identical storage.
 impl Shapes {
+    // Reuse the recursion guards and nominal storage used by mailbox
+    // unions. The handler owns the slot identity and decides when it can
+    // be updated. Ordinary interned shapes remain immutable.
+    pub(crate) fn bind_catch_union(&mut self, slot: Option<Type>, body: Type) -> Type {
+        let Type::Shape(layout) = body else {
+            unreachable!("catch union")
+        };
+        debug_assert!(matches!(self.get(body), Some(Shape::Union(_))));
+        if let Some(Type::Shape(index)) = slot {
+            debug_assert!(self.mailbox.slots.contains(&index.0));
+            self.shapes[index.0] = self.shapes[layout.0].clone();
+            return Type::Shape(index);
+        }
+        let index = self.shapes.len();
+        self.storage.reserve(index);
+        self.mailbox.slots.insert(index);
+        self.shapes.push(self.shapes[layout.0].clone());
+        Type::Shape(ShapeId(index))
+    }
+
     pub(crate) fn server_slot(&self, init: &FunctionId) -> Option<Type> {
         self.mailbox
             .servers

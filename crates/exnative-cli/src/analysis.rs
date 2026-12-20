@@ -2,6 +2,7 @@ mod actor_timer;
 mod app_env;
 mod application;
 pub mod atom_words;
+mod catch;
 mod receive;
 mod reraise;
 mod source_stack;
@@ -6001,6 +6002,7 @@ fn lower_functions<'a>(
     let mut env_lifecycle = BTreeSet::new();
     let mut env_controller = false;
     let mut return_layouts = ReturnLayouts::new();
+    let mut catches = catch::Recursion::default();
     let mut actor_message = None;
     let mut caught_stack_layout = None;
     let mut mailbox_exit = None;
@@ -6040,6 +6042,7 @@ fn lower_functions<'a>(
             stack: Vec::new(),
             shapes,
             return_layouts,
+            catches,
             actor_message,
             caught_stack_layout,
             caught_stack_depth: None,
@@ -6083,6 +6086,9 @@ fn lower_functions<'a>(
             analyzer.visit(&loader, &[], span)?;
             roots.push(loader);
         }
+        let catch_changed = analyzer.refine_catches()?;
+        let provisional = std::mem::take(&mut analyzer.catches.provisional);
+        catches = std::mem::take(&mut analyzer.catches);
         analyzer.retain_reached_functions(&roots);
         // All observations come from the same lowered program. Advance the
         // approximations together before rebuilding their consumers.
@@ -6374,13 +6380,29 @@ fn lower_functions<'a>(
             return_layouts = ReturnLayouts::new();
             continue;
         }
+        if catch_changed {
+            remaining -= 1;
+            if remaining == 0 {
+                return Err(Diagnostic::error(
+                    "EXN-TYPE-UNRESOLVED",
+                    "recursive catch payloads did not stabilize",
+                )
+                .at(span));
+            }
+            // Refining a handler can add a success path. Preserve previous
+            // return hints and validate them against the next complete pass.
+            shapes = analyzer.shapes;
+            return_layouts = analyzer.return_layouts;
+            continue;
+        }
         if analyzer.recursive.is_empty() {
             break analyzer;
         }
 
         // A recursive call can be analyzed using only its base clause. Rebuild
         // its consumers when a later clause changes the result representation.
-        let mut mismatches = BTreeMap::new();
+        let mut mismatches = provisional;
+        mismatches.retain(|id, _| analyzer.lowered.contains_key(id));
         for function in analyzer.lowered.values() {
             function.body.walk(&mut |expr| {
                 if let ExprKind::Call(target, _) = &expr.kind
@@ -6497,6 +6519,7 @@ struct Analyzer<'a> {
     reachability: Reachability,
     shapes: Shapes,
     return_layouts: ReturnLayouts,
+    catches: catch::Recursion,
     actor_message: Option<Type>,
     caught_stack_layout: Option<Type>,
     caught_stack_depth: Option<usize>,
@@ -6816,6 +6839,15 @@ impl Analyzer<'_> {
                     self.pending_recursive_maps
                         .insert(instance.clone(), pending);
                     Some(result)
+                })
+                .or_else(|| {
+                    if self.catches.direct != Some(self.stack.len()) {
+                        return None;
+                    }
+                    self.catches
+                        .provisional
+                        .insert(instance.clone(), call.clone());
+                    Some(Type::ATOM)
                 })
                 .ok_or_else(|| {
                     self.reject(
@@ -8072,7 +8104,17 @@ impl Analyzer<'_> {
             }
         } else {
             let args = self.collection_items(args, caller, params)?;
-            self.lower_call(id, adapter, args, &expr.span)?
+            let depth = self.stack.len();
+            let direct = self
+                .catches
+                .protected
+                .as_ref()
+                .is_some_and(|(level, site)| *level == depth && site == &expr.id);
+            let saved = self.catches.direct;
+            self.catches.direct = direct.then_some(depth);
+            let result = self.lower_call(id, adapter, args, &expr.span);
+            self.catches.direct = saved;
+            result?
         };
         Ok(self.raising_call(TypedExpr {
             id: expr.id.clone(),
@@ -8162,17 +8204,34 @@ impl Analyzer<'_> {
             (TransferKind::Exit, exits.as_slice()),
         ];
         let span = &expression.span;
-        let body = self.expression(body, caller, params)?;
+        let saved = self.catches.protected.take();
+        if matches!(body.node, Node::Call { .. })
+            && (!errors.is_empty()
+                || !rescues.is_empty()
+                || catches.iter().any(|(_, clauses)| !clauses.is_empty()))
+        {
+            self.catches.protected = Some((self.stack.len(), body.id.clone()));
+        }
+        let result = self.expression(body, caller, params);
+        self.catches.protected = saved;
+        let body = result?;
+        let pending = matches!(&body.kind, ExprKind::Call(id, _) if !self.lowered.contains_key(id) && self.catches.provisional.contains_key(id));
+        // All handlers inspect the same protected body. Traverse callees once,
+        // before lowering any handler can add more specializations.
+        let effects = if !errors.is_empty()
+            || catches.iter().any(|(_, clauses)| !clauses.is_empty())
+            || rescues.iter().any(|rescue| rescue.version.is_some())
+        {
+            self.catch_effects(&body)?
+        } else {
+            catch::Effects::default()
+        };
         let mut caught = Vec::new();
         for (transfer, clauses) in catches
             .into_iter()
             .filter(|(_, clauses)| !clauses.is_empty())
         {
-            let Some(reason_type) = self.caught_type(&body, |kind| match kind {
-                ExprKind::Transfer(kind, reason, _) if *kind == transfer => Some(reason.ty),
-                _ => None,
-            })?
-            else {
+            let Some(reason_type) = self.caught_transfer(&effects, transfer) else {
                 continue;
             };
             let id = format!("{}.caught.{}", body.id, caught.len());
@@ -8190,8 +8249,8 @@ impl Analyzer<'_> {
                 Box::new(TypedExpr { id, span, ty, kind }),
             ));
         }
-        if !errors.is_empty() {
-            let layout = self.catch_error_layout(&body)?;
+        if !errors.is_empty() && !effects.errors_handled() {
+            let layout = self.catch_error_layout(&effects, &body)?;
             let id = format!("{}.caught.error", body.id);
             let span = body.span.clone();
             let (ty, kind) = self.with_caught_stack(|analyzer| {
@@ -8205,10 +8264,10 @@ impl Analyzer<'_> {
             ));
             self.record_capability("catch-error", "catch :error");
         }
-        let body = if rescues.is_empty() && caught.is_empty() {
+        let body = if rescues.is_empty() && caught.is_empty() && !pending {
             self.try_success(body, success, caller, params, span)?
         } else {
-            let success = if body.diverges() {
+            let success = if pending || body.diverges() {
                 None
             } else {
                 let value = TypedExpr {
@@ -8226,7 +8285,7 @@ impl Analyzer<'_> {
                 .take_while(|rescue| rescue.version.is_some() || rescue.classes.is_some())
                 .any(|rescue| rescue.classes.is_none())
             {
-                Some(self.infer_bound_rescue_classes(&body)?)
+                Some(self.infer_bound_rescue_classes(&effects, &body.span)?)
             } else {
                 None
             };
@@ -8259,7 +8318,7 @@ impl Analyzer<'_> {
                 let binding = if let Some(version) = rescue.version {
                     let raised = match classes {
                         Some([class]) => {
-                            self.raised_struct_binding(&body, class, &rescue.body.span)?
+                            self.raised_struct_binding(&effects, class, &rescue.body.span)?
                         }
                         _ => None,
                     };
@@ -8311,8 +8370,10 @@ impl Analyzer<'_> {
                                     class,
                                 ),
                                 Some([class]) if class == "FunctionClauseError" => {
-                                    let ty = self
-                                        .function_clause_binding_shape(&body, &rescue.body.span)?;
+                                    let ty = self.function_clause_binding_shape(
+                                        &effects,
+                                        &rescue.body.span,
+                                    )?;
                                     (
                                         ty,
                                         RescueMessage::FunctionClause {
@@ -8339,8 +8400,15 @@ impl Analyzer<'_> {
                                     class,
                                 ),
                                 Some([class]) if class == "BadBooleanError" => {
-                                    let Some(term) = self.caught_type(&body, bad_boolean_term)?
-                                    else {
+                                    let terms = effects
+                                        .errors
+                                        .iter()
+                                        .filter_map(|kind| match kind {
+                                            RawErrorKind::BadBoolean(ty) => Some(ty.ty()),
+                                            _ => None,
+                                        })
+                                        .collect();
+                                    let Some(term) = self.caught_union(terms) else {
                                         continue;
                                     };
                                     if !can_retain_exception_term(&self.shapes, self.target, term) {
@@ -8363,7 +8431,7 @@ impl Analyzer<'_> {
                                 }
                                 Some([class]) if class == "KeyError" => {
                                     let Some((ty, message)) =
-                                        self.key_error_binding(&body, &rescue.body.span)?
+                                        self.key_error_binding(&effects, &rescue.body.span)?
                                     else {
                                         continue;
                                     };
@@ -8372,12 +8440,8 @@ impl Analyzer<'_> {
                                 Some([class])
                                     if let Some(exception) = MatchException::from_class(class) =>
                                 {
-                                    let Some(term) = self.caught_type(&body, |kind| {
-                                        match_exception_terms(kind)
-                                            .find(|(source, _)| *source == exception)
-                                            .map(|(_, ty)| ty)
-                                    })?
-                                    else {
+                                    let terms = effects.terms(exception);
+                                    let Some(term) = self.caught_union(terms) else {
                                         continue;
                                     };
                                     if !can_retain_exception_term(&self.shapes, self.target, term) {
@@ -8496,88 +8560,34 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn infer_bound_rescue_classes(&self, body: &TypedExpr) -> Result<Vec<String>, Diagnostic> {
-        let effects: BTreeSet<_> = self.caught_layouts(body, |kind| match kind {
-            ExprKind::RaiseKeyError { .. } => Some(Ok("KeyError".to_owned())),
-            ExprKind::RaiseException { module, .. } => Some(Ok(module.clone())),
-            ExprKind::Raise(RaiseKind::Runtime, ..) => Some(Ok("RuntimeError".to_owned())),
-            ExprKind::Raise(RaiseKind::Argument, ..) => Some(Ok("ArgumentError".to_owned())),
-            ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
-                Some(Ok("ArgumentError".to_owned()))
-            }
-            ExprKind::EmptyEnumeration => Some(Ok("Enum.EmptyError".to_owned())),
-            ExprKind::IntegerBinary(BinaryOp::Divide | BinaryOp::Remainder, left, right)
-                if left.ty.is_integer() && right.ty.is_integer() =>
-            {
-                // Numeric analysis promotes a quotient that is unproven or out of i64 range.
-                Some(Ok("ArithmeticError".to_owned()))
-            }
-            ExprKind::Case {
-                exhaustive: false, ..
-            } => Some(match match_exception_term(kind) {
-                Some((exception @ (MatchException::Case | MatchException::Assignment), _)) => {
-                    Ok(exception.class().to_owned())
-                }
-                _ => Err(()),
-            }),
-            ExprKind::Call(..)
-            | ExprKind::TailCall { .. }
-            | ExprKind::Case {
-                exhaustive: true, ..
-            }
-            | ExprKind::Project {
-                projection: Projection::StructField(_),
-                ..
-            }
-            | ExprKind::Atom(_)
-            | ExprKind::Integer(_)
-            | ExprKind::LargeInteger(_)
-            | ExprKind::Float(_)
-            | ExprKind::Binary(_)
-            | ExprKind::Variable(_)
-            | ExprKind::CaseValue { .. }
-            | ExprKind::Compare(..)
-            | ExprKind::Block(_)
-            | ExprKind::Tuple(_)
-            | ExprKind::Struct(_)
-            | ExprKind::List { .. }
-            | ExprKind::FunctionRef
-            | ExprKind::Transfer(..) => None,
-            _ => Some(Err(())),
-        })?;
-        effects.into_iter().collect::<Result<Vec<_>, _>>().map_err(|()| {
+    fn infer_bound_rescue_classes(
+        &self,
+        effects: &catch::Effects,
+        span: &Span,
+    ) -> Result<Vec<String>, Diagnostic> {
+        effects.classes.iter().cloned().collect::<Result<Vec<_>, _>>().map_err(|()| {
             self.reject(
                 "EXN-UNSUPPORTED",
                 "rescue without a class list requires proven exception classes for the protected body",
-                &body.span,
+                span,
             )
         })
     }
 
-    fn caught_type(
-        &mut self,
-        body: &TypedExpr,
-        payload_type: impl Fn(&ExprKind) -> Option<Type>,
-    ) -> Result<Option<Type>, Diagnostic> {
-        let reasons: CanonicalTypes = self.caught_layouts(body, payload_type)?;
-        Ok((!reasons.is_empty()).then(|| self.shapes.union(reasons)))
-    }
-
     pub(super) fn key_error_binding(
         &mut self,
-        body: &TypedExpr,
+        effects: &catch::Effects,
         span: &Span,
     ) -> Result<Option<(Type, RescueMessage)>, Diagnostic> {
-        let update_keys = self.caught_type(body, |kind| {
-            match_exception_terms(kind)
-                .find(|(exception, _)| *exception == MatchException::Key)
-                .map(|(_, ty)| ty)
-        })?;
-        let missing_pairs: CanonicalTypes = self.caught_layouts(body, |kind| {
-            match_exception_terms(kind)
-                .filter(|(exception, _)| exception.has_map_context())
-                .map(|(_, ty)| ty)
-        })?;
+        let update_keys = self.caught_union(effects.terms(MatchException::Key));
+        let missing_pairs: CanonicalTypes = effects
+            .errors
+            .iter()
+            .filter_map(|kind| match kind {
+                RawErrorKind::Match(exception, ty) if exception.has_map_context() => Some(ty.ty()),
+                _ => None,
+            })
+            .collect();
         if update_keys.is_none() && missing_pairs.is_empty() {
             return Ok(None);
         }
@@ -8621,63 +8631,15 @@ impl Analyzer<'_> {
         )))
     }
 
-    fn caught_layouts<P: IntoIterator, C: Default + Extend<P::Item>>(
-        &self,
+    fn catch_error_layout(
+        &mut self,
+        effects: &catch::Effects,
         body: &TypedExpr,
-        payload: impl Fn(&ExprKind) -> P,
-    ) -> Result<C, Diagnostic> {
-        let mut pending = vec![body];
-        let mut visited = BTreeSet::new();
-        let mut reasons = C::default();
-        while let Some(body) = pending.pop() {
-            let mut unresolved = None;
-            body.walk(&mut |expr| {
-                reasons.extend(payload(&expr.kind));
-                if let ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. } = &expr.kind
-                    && visited.insert(id.clone())
-                {
-                    if let Some(function) = self.lowered.get(id) {
-                        pending.push(&function.body);
-                    } else {
-                        unresolved = Some(expr.span.clone());
-                    }
-                }
-            });
-            if let Some(span) = unresolved {
-                return Err(self.reject(
-                    "EXN-TYPE-UNRESOLVED",
-                    "cannot infer catch payloads from a recursive call under its handler",
-                    &span,
-                ));
-            }
-        }
-        Ok(reasons)
-    }
-
-    fn catch_error_layout(&mut self, body: &TypedExpr) -> Result<CatchErrorLayout, Diagnostic> {
-        let sources: BTreeSet<_> = self.caught_layouts(body, |kind| {
-            let special = match kind {
-                ExprKind::Raise(kind, _, _) => Some(RawErrorKind::Raised(*kind)),
-                ExprKind::RaiseException { exception, .. }
-                | ExprKind::RaiseKeyError { exception, .. } => {
-                    Some(RawErrorKind::RaisedStruct(exception.ty))
-                }
-                _ => exception::unicode_conversion_mode(kind)
-                    .map(RawErrorKind::UnicodeConversion)
-                    .or_else(|| bad_boolean_term(kind).map(RawErrorKind::BadBoolean))
-                    .or_else(|| erlang_error_term(kind).map(RawErrorKind::Term)),
-            };
-            let invalid_path =
-                matches!(kind, ExprKind::Filename(operation, args) if operation.converts_path_terms(args))
-                .then_some(RawErrorKind::Raised(RaiseKind::Argument));
-            special.into_iter().chain(invalid_path).chain(
-                match_exception_terms(kind)
-                    .map(|(exception, ty)| RawErrorKind::Match(exception, ty)),
-            ).map(|source| source.map(Type::canonical_key))
-        })?;
+    ) -> Result<CatchErrorLayout, Diagnostic> {
+        let sources = &effects.errors;
         let mut tagged = vec![(Type::ATOM, None)];
         let mut variants = Vec::with_capacity(sources.len());
-        for key in sources {
+        for &key in sources {
             let source = key.map(TypeKey::ty);
             let (layout, tag) = match source {
                 RawErrorKind::Raised(kind) => {
@@ -8731,8 +8693,9 @@ impl Analyzer<'_> {
             variants.push((source, layout));
             tagged.push((layout, tag));
         }
+        let joined = self.shapes.union_with_tags(tagged);
         Ok(CatchErrorLayout {
-            reason: self.shapes.union_with_tags(tagged),
+            reason: self.catch_input(effects, None, joined),
             variants,
         })
     }
@@ -13789,7 +13752,14 @@ impl Analyzer<'_> {
                         );
                     }
                 }
-                let element = (!elements.is_empty()).then(|| self.shapes.union_with_tags(elements));
+                // A single element already has the required layout. Rebuilding
+                // its union would unfold a recursive handler input on every
+                // pass, as in a rethrow of [reason].
+                let element = match elements.as_slice() {
+                    [] => None,
+                    [(ty, None)] => Some(*ty),
+                    _ => Some(self.shapes.union_with_tags(elements)),
+                };
                 let layout = if let Some(tail) = &tail {
                     self.shapes
                         .cons_list(element, items.iter().map(|item| item.ty), tail.ty)

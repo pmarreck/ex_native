@@ -170,19 +170,17 @@ impl Analyzer<'_> {
         let ok = site.tuple(self, "ok", vec![value()]);
         let reply = site.tuple(self, "reply", vec![ok, value()]);
         let success = site.bind(self, site.expr("result", ty, ExprKind::TryValue), reply);
+        let effects = self.catch_effects(&body)?;
         let mut caught = Vec::new();
         for (class, label) in [(TransferKind::Throw, "throw"), (TransferKind::Exit, "exit")] {
-            if let Some(reason) = self.caught_type(&body, |kind| match kind {
-                ExprKind::Transfer(actual, payload, _) if *actual == class => Some(payload.ty),
-                _ => None,
-            })? {
+            if let Some(reason) = self.caught_transfer(&effects, class) {
                 caught.push((
                     CatchReason::Transfer(class),
                     site.failure(self, label, reason, state),
                 ));
             }
         }
-        let layout = self.catch_error_layout(&body)?;
+        let layout = self.catch_error_layout(&effects, &body)?;
         let failure = site.failure(self, "error", layout.reason, state);
         caught.push((CatchReason::Error(layout), failure));
         self.record_capability("catch-error", "catch :error");

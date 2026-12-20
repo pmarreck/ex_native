@@ -1105,8 +1105,8 @@ roots, keeping the reference executions outside the audited graph.
 
 ### Project compilation and reference execution
 
-With the external tool path disabled, the Rust compiler emitted all 202
-project source entries, 41 native and 161 actor, using the default branch
+With the external tool path disabled, the Rust compiler emitted all 204
+project source entries, 42 native and 162 actor, using the default branch
 policy. Each report had empty original function and macro maps and no
 unmeasured macro functions. The separate `projectSourceComparison` check
 compares standard output and error streams with pinned Elixir. The
@@ -1411,3 +1411,30 @@ The separate Phoenix comparison matched 732 of 753 files. Of 19,637
 traced references, 19,636 resolved, including 5,440 that assumed use
 introduced no alias. One reference depended on an alias introduced
 by use. Those results leave 21 files to reconcile.
+
+### Recursive catch payloads
+
+A call under its own handler can return for the first time through
+that handler. During lowering, use the last complete pass for a call
+whose body is still being analyzed. Track each specialization by its
+source function, arguments and module information. Recheck provisional
+return types after completing the body. A pass that still needs a
+provisional value cannot supply the final program.
+
+Each protected expression shares one traversal across its handlers.
+An exhaustive catch handles its own class of transfers inside the
+protected body. Its handler can raise or throw again. Guards can leave
+values for an outer handler. When a rethrow encloses the previous
+payload in a tuple or list, a named union represents that recursion.
+Error dispatch still needs the original concrete variants to unpack
+the runtime error.
+
+The recursive-catch fixture compares direct calls and a three-function
+cycle with pinned Elixir. The cycle returns normally as well as through
+a handler, with atom, integer and tuple arguments. Nested handlers cover
+a guarded throw, a re-raised error and an unreachable function that must
+stay out of both reachability reports. The Unicode walk compares the
+handler around each grapheme call with one enclosing the recursive
+step too. The 93 original specializations remain. Two more handle the joint input layouts. All 38 lines of the original output are preserved. Both
+fixtures matched on native and actor targets, including actor runs
+with one, two and four workers.

@@ -1244,6 +1244,8 @@
         "app-defaults-actor ${./tests/project/application-defaults.ex} actor AppClient.run"
         "child-defaults-native ${./tests/project/child-defaults.ex} native ChildDefaults.run"
         "child-defaults-actor ${./tests/project/child-defaults.ex} actor ChildDefaults.run"
+        "recursive-catch-native ${./tests/project/recursive-catch.ex} native RecursiveCatch.run"
+        "recursive-catch-actor ${./tests/project/recursive-catch.ex} actor RecursiveCatch.run"
         "child-specifications-native ${./tests/project/child-specifications.ex} native ChildChecks.run"
         "child-specifications-actor ${./tests/project/child-specifications.ex} actor ChildChecks.run"
         "bound-child-specs-native ${./tests/project/bound-child-specs.ex} native BoundSpecs.run"

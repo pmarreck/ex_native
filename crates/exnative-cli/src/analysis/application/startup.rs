@@ -330,10 +330,10 @@ impl Analyzer<'_> {
                 None
             };
             let thrown = match &prepare {
-                Some(prepare) => self.caught_type(prepare, |kind| match kind {
-                    ExprKind::Transfer(TransferKind::Throw, value, _) => Some(value.ty),
-                    _ => None,
-                })?,
+                Some(prepare) => {
+                    let effects = self.catch_effects(prepare)?;
+                    self.caught_transfer(&effects, TransferKind::Throw)
+                }
                 None => None,
             };
             let prepared = prepare.as_ref().map_or(state, |prepare| {

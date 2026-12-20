@@ -284,6 +284,14 @@ EX
       exn emit-rust "$file" "--$target" --entry "$entry/0" --out-dir "$name"
       jq -e '.original == {} and .original_macro_expansions == {} and
         .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
+      if [[ $name == recursive-catch-* ]]; then
+        # A catch-all in inner/1 consumes its throw. A guarded clause in
+        # guarded/1 can still pass an unmatched throw to partial/1.
+        jq -e '.functions | has("RecursiveCatch.inner/1") and
+          has("RecursiveCatch.guarded/1") and has("RecursiveCatch.nest/2") and
+          has("RecursiveCatch.absorb/0") and has("RecursiveCatch.nested_list/1") and
+          (has("RecursiveCatch.unreachable/1") | not)' "$name/reachability.json" >/dev/null
+      fi
       cargo build --offline --frozen --manifest-path "$name/Cargo.toml"
       executable="$PWD/$name/target/debug/exnative-application"
       workers=(1)
