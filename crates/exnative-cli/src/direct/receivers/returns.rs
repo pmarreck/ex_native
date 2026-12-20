@@ -58,6 +58,7 @@ pub(super) struct Clause<'a> {
     pub file: usize,
     pub exports: &'a Exports,
     pub source: &'a BTreeMap<Argument, Position>,
+    pub directory_roles: &'a directory_roles::Roles,
     pub output_aliases: &'a [Position],
     pub params: &'a BTreeMap<u32, Parameter>,
     pub specs: &'a BTreeMap<u32, (&'a Term, &'a Term)>,
@@ -162,8 +163,7 @@ impl Builder<'_, '_> {
                 }
                 if let Some(&(meta, rhs)) = self.context.specs.get(&v) {
                     self.saved.insert(v, vec![]);
-                    let alias = self.alias(meta, "=", 2, 1);
-                    let nodes = self.values(rhs, alias.as_slice());
+                    let nodes = self.values(rhs, self.context.directory_roles.sites(meta));
                     result.extend_from_slice(&nodes);
                     self.saved.insert(v, nodes);
                     return;
@@ -203,10 +203,9 @@ impl Builder<'_, '_> {
         }
 
         if let Some((meta, fields)) = super::super::remote::via_fields(std::slice::from_ref(term)) {
-            let alias = self.alias(meta, "{}", 3, 1);
             return Some(Origin::Via(
                 self.context.file,
-                self.values(&fields[1], alias.as_slice()),
+                self.values(&fields[1], self.context.directory_roles.sites(meta)),
             ));
         }
         let Target {

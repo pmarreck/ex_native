@@ -530,6 +530,7 @@ impl Flow {
                     file: self.file,
                     exports,
                     source: &self.source,
+                    directory_roles: &self.directory_roles,
                     output_aliases: position(clause_meta)
                         .filter(|_| !is_true(clause_meta, "generated"))
                         .and_then(|p| self.literal_returns.get(&p))

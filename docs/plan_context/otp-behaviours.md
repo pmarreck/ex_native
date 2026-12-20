@@ -1044,3 +1044,10 @@ results, then match each expanded atom against the source names at those
 sites. The pattern and both input labels remain data. The provider and
 key each print once, in that order, for each inline lookup. The actor
 matches the pinned reference with one, two and four workers.
+
+The bound-provider fixture covers three more paths. A local binding
+returns an unless result, a returned address embeds an if and a cond
+compares an input label before selecting a provider. Six source aliases
+are directory results. Neither key, the comparison operand nor the
+caller's labels receive that role. The six lookups match pinned Elixir
+on one, two and four workers.

@@ -68,6 +68,16 @@ impl Roles {
         }
     }
 
+    pub(super) fn sites(&self, meta: &Term) -> &[Position] {
+        if super::is_true(meta, "generated") {
+            return &[];
+        }
+        position(meta)
+            .and_then(|p| self.results.get(&p))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     pub(super) fn observe(
         &mut self,
         file: usize,
@@ -80,9 +90,10 @@ impl Roles {
             .and_then(|v| specs.get(&v))
             .copied()
             .unwrap_or((meta, field));
-        let Some(aliases) = position(site).and_then(|site| self.results.get(&site)) else {
+        let aliases = self.sites(site);
+        if aliases.is_empty() {
             return;
-        };
+        }
         let mut values = BTreeSet::new();
         return_values(expression, &mut |term| {
             if let Some(value) = atom(term) {
@@ -93,7 +104,7 @@ impl Roles {
             self.uses.push(DirectoryUse {
                 file,
                 callee: callee.cloned(),
-                sites: aliases.clone(),
+                sites: aliases.to_vec(),
                 values,
             });
         }
@@ -131,7 +142,7 @@ pub(super) fn return_values<'a>(term: &'a Term, visit: &mut impl FnMut(&'a Term)
                 }
                 return;
             }
-            (Some("case"), [_, options]) => {
+            (Some("case"), [_, options]) | (Some("cond"), [options]) => {
                 for clause in get(options, "do").and_then(list).unwrap_or_default() {
                     if let Some((op, _, args)) = triple(clause)
                         && atom(op) == Some("->")

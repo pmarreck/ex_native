@@ -38,6 +38,12 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-bound-provider ]]; then
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            == [true, true, true, true, false, false, true, true, false, false, false]' >/dev/null
+      fi
       if [[ $name == server-provider-choice ]]; then
         exn explain-reachability "$file" --actor --entry "$entry/0" |
           jq -e '[.source_aliases[] | select(.role == "value")]
