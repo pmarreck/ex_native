@@ -38,6 +38,17 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == server-mixed-directory || $name == server-mixed-address || $name == server-mixed-protocol || $name == server-directory-monitor ]]; then
+        # A pattern and an address key use the same alias as the
+        # directory. Only the actual directory argument is a receiver.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e --arg fixture "$name" '
+            [.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            | if $fixture == "server-mixed-directory" then . == [false, true, false]
+              elif $fixture == "server-mixed-address" then . == [true]
+              else . == [true, true] end' >/dev/null
+      fi
       if [[ $name == server-directory-roles || $name == server-directory-choice || $name == server-directory-casts ]]; then
         # The case returns a directory. The printed alias, the key and
         # the separate tuple printed as data must remain plain values.

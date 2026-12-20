@@ -987,3 +987,11 @@ The mixed-protocol program passes Erlang registrations through one
 :gen_server.start call and checks actual ownership under the same key for
 local, global and two via choices. Key evaluation is visible in the output.
 Both programs matched pinned Elixir with one, two and four workers.
+
+The mixed-directory program chooses either a local name or a via tuple
+without starting a server. The lookup helper must link the directory
+callbacks on its own. Its reachability check labels only the provider
+as a receiver, even when the key and the callback pattern have the same
+spelling. The actor result matched pinned Elixir on one, two and four
+workers. The mixed-address, mixed-protocol and directory-monitor checks
+cover receiver positions across both startup APIs.

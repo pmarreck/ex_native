@@ -106,7 +106,7 @@ impl Roles {
     }
 }
 
-fn return_values(term: &Term, visit: &mut impl FnMut(&Term)) {
+pub(super) fn return_values(term: &Term, visit: &mut impl FnMut(&Term)) {
     if let Some((op, _, args)) = triple(term)
         && let Some(args) = list(args)
     {

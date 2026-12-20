@@ -1296,6 +1296,7 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-mixed-directory ${./tests/project/gen-server/mixed-directory.ex} actor SoloName.run"
         "server-mixed-protocol ${./tests/project/gen-server/mixed-protocol.ex} actor ChooseProtocol.run"
         "server-mixed-address ${./tests/project/gen-server/mixed-address.ex} actor MixedNames.run"
         "server-directory-monitor ${./tests/project/gen-server/directory-monitor.ex} actor MonitorClient.run"

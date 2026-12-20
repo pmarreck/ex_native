@@ -224,26 +224,19 @@ impl Flow {
             }
             let mut specs = BTreeMap::new();
             let mut child_lists = BTreeMap::new();
-            let mut directories = BTreeMap::new();
             walk(body, &mut |head, meta, args| {
                 if atom(head) == Some("=")
                     && let [left, right] = args
-                {
-                    if let Some(v) = variable(left) {
-                        let saved = variable(right)
-                            .and_then(|v| specs.get(&v))
-                            .copied()
-                            .unwrap_or((meta, right));
-                        specs.insert(v, saved);
-                    }
-                    super::remote::bind(&mut directories, left, right, |origin, _| origin);
-                }
-                if atom(head) == Some("=")
-                    && let [left, right] = args
                     && let Some(version) = variable(left)
-                    && list(right).is_some()
                 {
-                    child_lists.insert(version, (meta, right));
+                    let saved = variable(right)
+                        .and_then(|v| specs.get(&v))
+                        .copied()
+                        .unwrap_or((meta, right));
+                    specs.insert(version, saved);
+                    if list(right).is_some() {
+                        child_lists.insert(version, (meta, right));
+                    }
                 }
                 // Follow simple variable copies through their versioned source.
                 // A destructuring pattern is not an alias of the whole value.
@@ -282,24 +275,38 @@ impl Flow {
                 {
                     self.registrations.inputs.insert(slot);
                 }
-                let via = address.is_some();
-                let callback = if let Some(tuple) = address {
-                    let tuple = variable(tuple)
-                        .and_then(|v| directories.get(&v))
-                        .copied()
-                        .unwrap_or(tuple);
-                    super::remote::via_fields(std::slice::from_ref(tuple))
+                let origin = |value: &'_ Term| {
+                    variable(value)
+                        .and_then(|v| specs.get(&v))
+                        .map(|(_, rhs)| *rhs)
+                };
+                if let Some(address) = address
+                    && !exports.defines_module(target)
+                {
+                    directory_roles::return_values(
+                        origin(address).unwrap_or(address),
+                        &mut |result| {
+                            if let Some((meta, fields)) =
+                                super::remote::via_fields(std::slice::from_ref(result))
+                            {
+                                self.directory_roles
+                                    .observe(self.file, None, meta, &fields[1], &specs);
+                                if let Some(receiver) = param(&fields[1]) {
+                                    self.receivers.insert(receiver);
+                                }
+                            }
+                        },
+                    );
+                }
+                let callback = if address.is_some() {
+                    None
                 } else {
                     callback_tuple(target, function, args)
                 };
                 if !exports.defines_module(target)
                     && let Some((tuple_meta, fields)) = callback
                 {
-                    let index = if via { 1 } else { fields.len() - 3 };
-                    if via {
-                        self.directory_roles
-                            .observe(self.file, None, tuple_meta, &fields[1], &specs);
-                    }
+                    let index = fields.len() - 3;
                     if let Some(receiver) = param(&fields[index]) {
                         self.receivers.insert(receiver);
                     } else if let Some(value) = atom(&fields[index])
@@ -314,7 +321,7 @@ impl Flow {
                     {
                         self.dispatch_sites.push((self.file, alias, value.into()));
                     }
-                    if !via && let Some(selector) = param(&fields[index + 1]) {
+                    if let Some(selector) = param(&fields[index + 1]) {
                         self.specialized.insert(selector);
                     }
                 }
@@ -454,22 +461,27 @@ impl Flow {
                             _ => (),
                         }
                     }
-                    let address = variable(arg)
-                        .and_then(|v| directories.get(&v))
-                        .copied()
-                        .unwrap_or(arg);
-                    self.record_directory(&callee, address, &param);
-                    if let Some((meta, fields)) =
-                        super::remote::via_fields(std::slice::from_ref(address))
+                    if index == 0
+                        && address.is_some()
+                        && registration.is_none()
+                        && !exports.defines_module(target)
                     {
-                        self.directory_roles.observe(
-                            self.file,
-                            Some(&callee),
-                            meta,
-                            &fields[1],
-                            &specs,
-                        );
+                        self.registrations.inputs.insert(callee.clone());
                     }
+                    directory_roles::return_values(origin(arg).unwrap_or(arg), &mut |result| {
+                        self.record_directory(&callee, result, &param);
+                        if let Some((meta, fields)) =
+                            super::remote::via_fields(std::slice::from_ref(result))
+                        {
+                            self.directory_roles.observe(
+                                self.file,
+                                Some(&callee),
+                                meta,
+                                &fields[1],
+                                &specs,
+                            );
+                        }
+                    });
                     if let Some(provider) = atom(arg).and_then(super::helpers::provider) {
                         self.providers
                             .entry(callee.clone())
