@@ -38,6 +38,10 @@ while (( $# )); do
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       ;;
     rust)
+      if [[ $name == distinct-modules-* ]]; then
+        exn explain-reachability "$file" "--$target" --entry "$entry/0" |
+          jq -e '.functions | has("Api.echo/1") and has(":Api.echo/1")' >/dev/null
+      fi
       if [[ $name == receiver-identity-* ]]; then
         # This entry alone needs the error runtime. A rescue or even an
         # IO.inspect in the reachable code could mask missing support.

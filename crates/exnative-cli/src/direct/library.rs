@@ -9,38 +9,7 @@ use exnative_expander::{ExpandedModule, library::Library};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Modules = BTreeMap<String, (String, ExpandedModule)>;
-// Adapter-only modules have no expanded Elixir declaration. Register a
-// public operation from each one so tests can verify that the compiler
-// implements it. Private compiler hooks such as exnative_bif stay hidden.
-const ADAPTER_MODULES: &[(&str, &str, usize)] = &[
-    ("application", "stop", 1),
-    ("binary", "compile_pattern", 1),
-    ("calendar", "universal_time", 0),
-    ("elixir_utils", "read_file_type", 1),
-    ("erlang", "atom_to_binary", 1),
-    ("erts_internal", "cmp_term", 2),
-    ("ets", "new", 2),
-    ("file", "write", 2),
-    ("filelib", "safe_relative_path", 2),
-    ("filename", "basename", 1),
-    ("gen_tcp", "listen", 2),
-    ("gen_udp", "open", 2),
-    ("inet", "port", 1),
-    ("init", "get_argument", 1),
-    ("io", "put_chars", 1),
-    ("lists", "map", 2),
-    ("maps", "get", 2),
-    ("math", "pi", 0),
-    ("os", "getenv", 1),
-    ("persistent_term", "get", 1),
-    ("rand", "uniform", 0),
-    ("random", "seed", 1),
-    ("re", "run", 2),
-    ("string", "length", 1),
-    ("sys", "suspend", 1),
-    ("unicode", "characters_to_nfc_binary", 1),
-    ("unicode_util", "cp", 1),
-];
+use crate::wire::ADAPTER_MODULES;
 
 pub(super) fn compile() -> Result<(Library, Modules), String> {
     let files = LIBRARY

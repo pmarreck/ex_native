@@ -1266,6 +1266,8 @@
         "adapter-identity-actor ${./tests/project/adapter-identity.ex} actor AdapterIdentity.run"
         "distinct-modules-native ${./tests/project/distinct-modules.ex} native BothIdentity.run"
         "distinct-modules-actor ${./tests/project/distinct-modules.ex} actor BothIdentity.run"
+        "primitive-modules-native ${./tests/project/primitive-modules.ex} native BuiltinIdentity.run"
+        "primitive-modules-actor ${./tests/project/primitive-modules.ex} actor BuiltinIdentity.run"
         "guard-defaults-native ${./tests/m0/independent-guards.ex} native GuardClient.main"
         "guard-defaults-actor ${./tests/m0/independent-guards.ex} actor GuardClient.main"
         "override-native ${./tests/expander/cases/overridable.ex} native OverrideRunner.main"

@@ -695,3 +695,14 @@ those without runtime definitions. Keep the declared atoms for equality
 and reflection. The distinct-modules comparison covers direct calls,
 forwarded receivers, apply, function captures, Function.info and export
 queries in native and actor programs with one, two and four workers.
+
+### Primitive names in a project with a colliding source module
+
+A user-defined :"Elixir.erlang" displaced :erlang.is_atom/1 from the
+adapter table. Give primitive modules their existing adapter keys and
+use the printed source spelling for the other module when that spelling
+is free. The primitive-modules comparison now calls both implementations
+directly, through apply and through captures. It also calls Enum and
+:Enum in the same program. Both profiles matched pinned Elixir, including
+one, two and four workers. The reachability check requires both Api and
+:Api under their ordinary printed names.
