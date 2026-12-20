@@ -1135,3 +1135,18 @@ and timeout in the order given. The named Erlang start prints the name
 first. Each of the six starts checks the registered pid and the selected
 state before stopping. All three worker counts matched pinned Elixir
 and Erlang.
+
+### Forwarding a selected callback
+
+A call through two helpers previously lost the callback's possible
+values at the first parameter. Keep the exact atom set in the instance
+key for a computed module parameter. Other values still widen. Literal
+module parameters already have a separate key.
+
+Preserving those sets made all six starts succeed, but the alias report
+still missed all six branch results. Follow the callback argument back
+through the parameters of source functions. Activate the argument's
+origins when the parameter is used as a module. The forwarded-callback
+test checks the two branches of a helper, a conditional in an argument
+and a saved result. None of the three labels gain a receiver role. The
+six state queries matched the reference on one, two and four workers.

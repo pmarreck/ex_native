@@ -6673,6 +6673,15 @@ impl Analyzer<'_> {
             .iter()
             .enumerate()
             .map(|(index, argument)| {
+                // A computed callback must retain its finite set across
+                // forwarding functions. Literal receivers already participate
+                // in the instance key separately. Keep widening ordinary data.
+                if function.module_params.contains(&index)
+                    && self.literal_module(argument).is_none()
+                    && self.shapes.exact_atoms(argument.ty).is_some()
+                {
+                    return argument.ty;
+                }
                 if function.registration_params.contains(&index)
                     && let Some(address) = self.shapes.registration_parameter(argument.ty)
                 {

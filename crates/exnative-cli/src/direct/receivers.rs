@@ -316,6 +316,7 @@ impl Flow {
                         }
                     }
                 }
+                let source_call = returns::source_call(target, function, exports);
                 let server_callback = match target {
                     "Elixir.Supervisor" | "supervisor"
                         if function == "start_link"
@@ -404,9 +405,14 @@ impl Flow {
                         }
                         _ => {}
                     }
-                    if server_callback == Some(index) && !exports.defines_module(target) {
+                    let callback =
+                        server_callback == Some(index) && !exports.defines_module(target);
+                    if callback {
                         self.receivers.insert(callee.clone());
+                    }
+                    if callback || (source_call && atom(arg).is_none()) {
                         callbacks.push((
+                            (!callback).then(|| callee.clone()),
                             arg,
                             self.source
                                 .results(meta, function, args.len(), index)

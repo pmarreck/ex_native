@@ -54,6 +54,9 @@ pub(super) struct Returns {
     bodies: BTreeMap<FunctionId, Nodes>,
     uses: Vec<(Option<Parameter>, usize)>,
     callbacks: Nodes,
+    // These inputs have a module role only if a reached callback needs
+    // the corresponding parameter. Calls to ordinary helpers stay data.
+    arguments: BTreeMap<Parameter, Nodes>,
 }
 
 pub(super) struct Clause<'a> {
@@ -86,8 +89,20 @@ fn target<'m, 'a: 'm>(
         (module, atom(head)?)
     };
     let args = list(args)?;
-    if !exports.defines_module(owner)
-        || matches!(
+    if !source_call(owner, name, exports) {
+        return None;
+    }
+    Some(Target {
+        module: owner,
+        name,
+        meta,
+        args,
+    })
+}
+
+pub(super) fn source_call(owner: &str, name: &str, exports: &Exports) -> bool {
+    exports.defines_module(owner)
+        && !matches!(
             name,
             "{}" | "%{}"
                 | "="
@@ -102,15 +117,6 @@ fn target<'m, 'a: 'm>(
                 | "<<"
                 | "<<>>"
         )
-    {
-        return None;
-    }
-    Some(Target {
-        module: owner,
-        name,
-        meta,
-        args,
-    })
 }
 
 pub(super) fn candidate(term: &Term, module: &str, exports: &Exports) -> bool {
@@ -125,7 +131,7 @@ impl Returns {
         context: Clause<'_>,
         body: &Term,
         uses: Vec<(Option<Parameter>, &Term)>,
-        callbacks: Vec<(&Term, Vec<Position>)>,
+        callbacks: Vec<(Option<Parameter>, &Term, Vec<Position>)>,
     ) {
         let mut builder = Builder {
             context,
@@ -138,8 +144,16 @@ impl Returns {
                 self.uses.push((callee.clone(), node));
             }
         }
-        for (callback, sites) in callbacks {
-            self.callbacks.extend(builder.values(callback, &sites));
+        for (parameter, callback, sites) in callbacks {
+            let nodes = builder.values(callback, &sites);
+            if nodes.is_empty() {
+                continue;
+            }
+            if let Some(key) = parameter {
+                self.arguments.entry(key).or_default().extend(nodes);
+            } else {
+                self.callbacks.extend(nodes);
+            }
         }
         self.bodies
             .entry(builder.context.id)
@@ -292,8 +306,17 @@ impl Returns {
                     };
                     let Some(scope) = scope else {
                         match role {
-                            Role::Address => inputs.insert(slot.clone()),
-                            Role::Module => result.callers.insert(slot.clone()),
+                            Role::Address => {
+                                inputs.insert(slot.clone());
+                            }
+                            Role::Module => {
+                                if result.callers.insert(slot.clone())
+                                    && let Some(nodes) = self.arguments.get(slot)
+                                {
+                                    pending
+                                        .extend(nodes.iter().map(|&id| (None, Role::Module, id)));
+                                }
+                            }
                         };
                         continue;
                     };
