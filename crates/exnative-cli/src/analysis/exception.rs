@@ -55,6 +55,24 @@ fn builtin_message(
             let (index, ty) = field("message")?;
             ty.is_binary().then_some(BuiltinMessage::BinaryField(index))
         }
+        "UndefinedFunctionError" => {
+            let (message, ty) = field("message")?;
+            if ty.is_binary() {
+                return Some(BuiltinMessage::BinaryField(message));
+            }
+            let (module, m) = field("module")?;
+            let (function, f) = field("function")?;
+            let (arity, a) = field("arity")?;
+            let (reason, r) = field("reason")?;
+            (shapes.singleton_atom(ty) == Some("nil")
+                && m.is_atom()
+                && f.is_atom()
+                && (a.is_integer() || shapes.singleton_atom(a) == Some("nil"))
+                && r.is_atom())
+            .then_some(BuiltinMessage::UndefinedFunction([
+                module, function, arity, reason,
+            ]))
+        }
         "CondClauseError" => Some(BuiltinMessage::CondClause),
         "ErlangError" => {
             let reason = field("reason")?;
@@ -262,13 +280,6 @@ impl Analyzer<'_> {
                 },
             ));
         }
-        // A set message field would be returned as it is; the native
-        // struct leaves it nil, so only that case is lowered here.
-        if module == "Elixir.UndefinedFunctionError"
-            && let Some(positions) = undefined_function_fields(fields)
-        {
-            return Ok(self.undefined_function_message(value, positions, adapter_name));
-        }
         if module == "Elixir.BadArityError" {
             let message = FunctionId::new("BadArityError", "message", 1);
             if self.definitions.contains_key(&message) {
@@ -305,34 +316,21 @@ impl Analyzer<'_> {
                     projection: Projection::StructField("message".into()),
                 },
             )),
-            Some(message) => Ok((
-                Type::Binary,
-                ExprKind::BuiltinExceptionMessage(message, Box::new(value)),
-            )),
+            Some(message) => {
+                if matches!(message, BuiltinMessage::UndefinedFunction(_)) {
+                    self.record_capability("undefined-function-message", adapter_name);
+                }
+                Ok((
+                    Type::Binary,
+                    ExprKind::BuiltinExceptionMessage(message, Box::new(value)),
+                ))
+            }
             None if fields.iter().any(|(field, _)| field == "__exception__") => {
                 let module = module.clone();
                 self.exception_message_call(&module, value, span)
             }
             None => Err(unsupported()),
         }
-    }
-
-    /// Exception.message/1 for an UndefinedFunctionError whose message field
-    /// is nil, from the field positions undefined_function_fields found.
-    pub(super) fn undefined_function_message(
-        &mut self,
-        value: TypedExpr,
-        fields: [usize; 5],
-        adapter: &str,
-    ) -> (Type, ExprKind) {
-        self.record_capability("undefined-function-message", adapter);
-        (
-            Type::Binary,
-            ExprKind::UndefinedFunctionMessage {
-                exception: Box::new(value),
-                fields,
-            },
-        )
     }
 
     pub(super) fn exception_message_call(
@@ -537,6 +535,9 @@ impl Analyzer<'_> {
         let message = FunctionId::new(&name, "message", 1);
         if !self.definitions.contains_key(&message) {
             if let Some(message) = builtin_message(&self.shapes, &name, &fields) {
+                if matches!(message, BuiltinMessage::UndefinedFunction(_)) {
+                    self.record_capability("undefined-function-message", &name);
+                }
                 self.record_capability("raise-exception", &name);
                 return Ok(Ok((
                     Type::ATOM,
@@ -714,12 +715,10 @@ impl Analyzer<'_> {
         ) {
             return Ok(None);
         }
-        let native = if class == "UndefinedFunctionError" {
-            effects.undefined_call
-        } else {
-            class == "Protocol.UndefinedError"
-        };
-        if native {
+        if class == "UndefinedFunctionError" && effects.undefined_call {
+            return Ok(None);
+        }
+        if class == "Protocol.UndefinedError" {
             return Err(self.reject(
                 "EXN-UNSUPPORTED",
                 format!("a rescue binding of {class} that the body raises both as a struct and natively is not supported natively yet"),
@@ -798,25 +797,4 @@ impl Analyzer<'_> {
             ],
         ))
     }
-}
-
-/// The positions of an UndefinedFunctionError's module, function, arity,
-/// reason, and message fields, when the message field is the nil atom. A set
-/// message would be returned as it is, which this lowering does not handle.
-pub(super) fn undefined_function_fields(fields: &[(String, Type)]) -> Option<[usize; 5]> {
-    let positions: Option<Vec<_>> = [
-        ("module", Type::is_atom as fn(Type) -> bool),
-        ("function", Type::is_atom),
-        ("arity", Type::is_integer),
-        ("reason", Type::is_atom),
-        ("message", Type::is_atom),
-    ]
-    .into_iter()
-    .map(|(name, accepts)| {
-        fields
-            .iter()
-            .position(|(field, actual)| field == name && accepts(*actual))
-    })
-    .collect();
-    positions?.try_into().ok()
 }

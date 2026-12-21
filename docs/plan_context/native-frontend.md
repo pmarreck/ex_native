@@ -1105,8 +1105,8 @@ roots, keeping the reference executions outside the audited graph.
 
 ### Project compilation and reference execution
 
-With the external tool path disabled, the Rust compiler emitted all 220
-project source entries, 48 native and 172 actor, using the default branch
+With the external tool path disabled, the Rust compiler emitted all 222
+project source entries, 49 native and 173 actor, using the default branch
 policy. Each report had empty original function and macro maps and no
 unmeasured macro functions. The separate `projectSourceComparison` check
 compares standard output and error streams with pinned Elixir. The
@@ -1500,3 +1500,21 @@ badmatch in that example binds MatchError, which has that field.
 The alias comparison resolved all 20,552 references in 1,008 files
 without assumptions about use, including 18,574 confirmed call and
 struct sites and 1,672 confirmed definitions.
+
+### Undefined function rescue bindings
+
+The mixed-undefined comparison passes an explicit UndefinedFunctionError
+and two native failures to the same rescue binding. The missing call
+uses the atom :Example while the module Example exports echo/1. A raw
+:undef identifies the enclosing function. Explicit structs retain their
+original fields, including a custom message. The default message also
+covers a missing function or arity, an undefined import, a private export
+and a quoted function name. The eight results matched pinned Elixir on
+native and actor targets with one, two and four actor workers. The alias
+comparison resolved 20,568 references in 1,010 files without assuming
+anything about aliases introduced by use.
+
+An unregistered external call such as :missing_example.echo(1) still
+gets EXN-CALL. A missing native adapter for a real function must remain
+a diagnostic. Handling more missing calls requires separating those
+cases. Uncaught exception blame remains separate from rescue.

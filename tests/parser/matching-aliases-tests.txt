@@ -461,6 +461,7 @@ tests/project/boolean-rescue.ex
 tests/project/rescue-order.ex
 tests/project/selected-exception.ex
 tests/project/bound-erlang.ex
+tests/project/mixed-undefined.ex
 tests/project/dead-link.ex
 tests/project/child-specifications.ex
 tests/project/bound-child-specs.ex

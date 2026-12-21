@@ -319,6 +319,9 @@ pub(super) fn builtin_message(
             };
             format!("{value}.{index}{bytes}.to_vec()")
         }
+        BuiltinMessage::UndefinedFunction([module, function, arity, reason]) => format!(
+            "undefined_function_message({value}.{module}, {value}.{function}, &{value}.{arity}.to_string(), {value}.{reason}).into_bytes()"
+        ),
         BuiltinMessage::MatchField(kind, index, ty) => {
             let message = match_message(kind, &text(index, ty));
             format!("{message}.into_bytes()")

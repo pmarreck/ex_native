@@ -3548,9 +3548,6 @@ impl TypedExpr {
             | ExprKind::FunctionClauseMessage {
                 exception: value, ..
             }
-            | ExprKind::UndefinedFunctionMessage {
-                exception: value, ..
-            }
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::TypePredicate(_, value)
@@ -4431,6 +4428,7 @@ pub enum RaisedMessage {
 #[derive(Clone, Copy)]
 pub enum BuiltinMessage {
     BinaryField(usize),
+    UndefinedFunction([usize; 4]),
     MatchField(MatchException, usize, Type),
     CondClause,
     Erlang {
@@ -5539,12 +5537,6 @@ pub enum ExprKind {
     FunctionClauseMessage {
         exception: Box<TypedExpr>,
         fields: [usize; 4],
-    },
-    /// Exception.message/1 for an UndefinedFunctionError with its module,
-    /// function, arity, reason, and message fields, which says whether the module is available.
-    UndefinedFunctionMessage {
-        exception: Box<TypedExpr>,
-        fields: [usize; 5],
     },
     Argv,
     /// Reads an application environment cell. `present` sees the stored
@@ -8439,16 +8431,19 @@ impl Analyzer<'_> {
                                     )
                                 }
                                 Some([class]) if class == "UndefinedFunctionError" => (
-                                    self.exception_fields_shape(
-                                        class,
-                                        [
-                                            ("arity", Type::Integer),
-                                            ("function", Type::ATOM),
-                                            ("message", Type::ATOM),
-                                            ("module", Type::ATOM),
-                                            ("reason", Type::ATOM),
-                                        ],
-                                    ),
+                                    {
+                                        let nil = self.shapes.atom("nil");
+                                        self.exception_fields_shape(
+                                            class,
+                                            [
+                                                ("arity", Type::Integer),
+                                                ("function", Type::ATOM),
+                                                ("message", nil),
+                                                ("module", Type::ATOM),
+                                                ("reason", nil),
+                                            ],
+                                        )
+                                    },
                                     RescueMessage::UndefinedFunction,
                                     "rescue-undefined-function-error",
                                     class,

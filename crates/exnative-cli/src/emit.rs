@@ -9096,18 +9096,6 @@ fn expression<'a>(
             )
             .unwrap();
         }
-        ExprKind::UndefinedFunctionMessage {
-            exception,
-            fields: [module, name, arity, reason, message],
-        } => {
-            rust.push_str("{ let _exception = ");
-            expression(exception, indices, rust, line, mappings, representation);
-            write!(rust, r#"; if _exception.{message} != "nil" {{
-                return Err(RuntimeError::RaisedArgument(b"undefined function message requires a nil message field".to_vec()));
-            }}
-            Binary::from_buffer(undefined_function_message(_exception.{module}, _exception.{name},
-                &_exception.{arity}.to_string(), _exception.{reason}).into_bytes()) }}"#).unwrap();
-        }
         ExprKind::FunctionClauseMessage {
             exception,
             fields: [module, name, arity, args],
@@ -11762,9 +11750,12 @@ fn emit_undefined_function_message(rust: &mut String, program: &Program, needed:
     rust.push_str(include_str!("runtime/module_hint.rs"));
     rust.push_str(
         r#"fn undefined_function_message(module: &str, function: &str, arity: &str, reason: &str) -> String {
-    let formatted = format!("{}.{function}/{arity}", inspect_atom(module));
+    let formatted = format!("{}.{}/{arity}", inspect_atom(module), atom_function_name(function));
     let private = || format!("function {formatted} is undefined or private");
     let message = match reason {
+        "nil" if function == "nil" || arity == "nil" => "undefined function".into(),
+        "nil" if module == "nil" => format!("function {formatted} is undefined"),
+        "undefined local" if module == "nil" => return format!("function {function}/{arity} is undefined (there is no such import)"),
         "nil" if AVAILABLE_MODULES.binary_search(&module).is_ok() => return private(),
         "function not exported" => return private(),
         "nil" | "module could not be loaded" => format!("function {formatted} is undefined (module {} is not available)", inspect_atom(module)),

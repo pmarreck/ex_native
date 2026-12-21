@@ -1256,6 +1256,8 @@
         "selected-exception-actor ${./tests/project/selected-exception.ex} actor SelectedException.run"
         "bound-erlang-native ${./tests/project/bound-erlang.ex} native ErlangRescue.run"
         "bound-erlang-actor ${./tests/project/bound-erlang.ex} actor ErlangRescue.run"
+        "mixed-undefined-native ${./tests/project/mixed-undefined.ex} native MixedUndefined.run"
+        "mixed-undefined-actor ${./tests/project/mixed-undefined.ex} actor MixedUndefined.run"
         "bound-device-replies ${./tests/project/dynamic-erlang-error/bound-replies.ex} actor BoundDeviceReply.main"
         "dead-link ${./tests/project/dead-link.ex} actor DeadLink.run"
         "dynamic-error-native ${./tests/project/dynamic-erlang-error/normalize.ex} native DynamicErlangError.main"
