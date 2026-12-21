@@ -1255,3 +1255,22 @@ workers, including repeated deletion, denied access and name reuse.
 Across 1,013 test files the parser resolved all 20,600 traced references
 with no assumptions about use. The comparison confirmed 18,614 calls
 and structs and 1,678 module definitions.
+
+### Rebuilding recursive states from their initial values
+
+Before a recursive state has a name, successive passes see a one-entry
+stack, a two-entry stack and so on. Keeping these temporary types after
+naming the recursive state lets a pop feed the old layouts back into the
+next pass. Start the named type with the states returned by init, then
+analyze the callbacks again. When an atom is both the initial state and
+a map value, the map's value type can have just one alternative during
+that pass. Its storage must still follow later changes to the state.
+
+The generated state types for value-stack, deferred-stack and stored-stack
+each have two alternatives, down from four. A unit test also checks that
+the original layouts disappear and the next pass leaves the type stable.
+The tagged-stack actor resets a stack to a marker with the same entry tag
+and arity, then pushes integers above it. The atom-stack actor pops two
+atoms from nested maps. These two programs and all five earlier stack
+programs matched both output streams from pinned OTP with one, two and
+four workers.

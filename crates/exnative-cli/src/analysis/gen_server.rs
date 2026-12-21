@@ -121,6 +121,7 @@ impl Analyzer<'_> {
         let init_type = initialization.result;
         let initial_state = self.server_state(init_type);
         let state = initial_state.map(|initial| {
+            self.shapes.observe_server_seed(&init_id, initial);
             let previous = self
                 .servers
                 .previous_states

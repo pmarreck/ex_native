@@ -1317,6 +1317,8 @@
         "server-unexpected ${./tests/project/gen-server/unexpected.ex} actor Quiet.main"
         "server-missing-callbacks ${./tests/project/gen-server/missing-callbacks.ex} actor Implicit.main"
         "server-startup ${./tests/project/gen-server/startup.ex} actor NativeGenServerStartup.main"
+        "server-tagged-stack ${./tests/project/gen-server/tagged-stack.ex} actor TaggedStack.run"
+        "server-atom-stack ${./tests/project/gen-server/atom-stack.ex} actor AtomStack.run"
         "server-stored-stack ${./tests/project/gen-server/stored-stack.ex} actor StoredStack.run"
         "server-supervisor-restarts ${./tests/project/gen-server/supervisor-restarts.ex} actor MultipleChildren.run"
         "server-supervisor-rollback ${./tests/project/gen-server/supervisor-rollback.ex} actor MultipleFailures.run"

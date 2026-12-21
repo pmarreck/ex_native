@@ -3,11 +3,12 @@
 //! {Pid, {tag, Received}}, the next pass can see its own reply in the
 //! program-wide mailbox. A union behind a shared tuple is a finite Rust
 //! representation of that recursive field.
-use super::{FunctionId, Shape, ShapeId, Shapes, Type, TypeKey};
+use super::{FunctionId, Shape, ShapeId, ShapeLayout, Shapes, Type, TypeKey};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Mailbox {
+    seeds: BTreeMap<FunctionId, Type>,
     servers: BTreeMap<FunctionId, (usize, TypeKey)>,
     map_values: BTreeMap<Vec<TypeKey>, usize>,
     fields: BTreeMap<(usize, usize), Projection>,
@@ -121,11 +122,38 @@ impl Shapes {
         Type::Shape(ShapeId(index))
     }
 
+    // A module can be started with distinct arguments in the same pass.
+    // Keep every initial state, independently of earlier callback results.
+    pub(crate) fn observe_server_seed(&mut self, init: &FunctionId, initial: Type) {
+        if self.mailbox.servers.contains_key(init) {
+            return;
+        }
+        let seed = match self.mailbox.seeds.get(init).copied() {
+            Some(previous) => self.union([initial, previous]),
+            None => initial,
+        };
+        self.mailbox.seeds.insert(init.clone(), seed);
+    }
+
     pub(crate) fn server_slot(&self, init: &FunctionId) -> Option<Type> {
         self.mailbox
             .servers
             .get(init)
             .map(|&(id, _)| Type::Shape(ShapeId(id)))
+    }
+
+    // Nominal slots have to remain unions while the state grows. At the
+    // first recursive pass a stack and its map values can both be atoms.
+    fn server_layout(&mut self, state: Type) -> ShapeLayout {
+        let body = if matches!(self.get(state), Some(Shape::Union(_))) {
+            state
+        } else {
+            self.intern(Shape::Union(vec![state]))
+        };
+        let Type::Shape(id) = body else {
+            unreachable!("interned union")
+        };
+        self.shapes[id.0].clone()
     }
 
     // A map stores all values in one union. If a field contains the
@@ -152,13 +180,12 @@ impl Shapes {
         if let Some(&slot) = self.mailbox.map_values.get(&keys) {
             return Type::Shape(ShapeId(slot));
         }
-        let Type::Shape(body) = self.union(keys.iter().copied().map(TypeKey::ty)) else {
-            unreachable!("state union has multiple alternatives")
-        };
+        let body = self.union(keys.iter().copied().map(TypeKey::ty));
+        let layout = self.server_layout(body);
         let slot = self.shapes.len();
         self.storage.reserve(slot);
         self.mailbox.slots.insert(slot);
-        self.shapes.push(self.shapes[body.0].clone());
+        self.shapes.push(layout);
         self.mailbox.map_values.insert(keys, slot);
         Type::Shape(ShapeId(slot))
     }
@@ -169,12 +196,13 @@ impl Shapes {
         observed: &mut BTreeMap<FunctionId, Type>,
     ) -> bool {
         let mut changed = false;
+        let seeds = std::mem::take(&mut self.mailbox.seeds);
         for (init, body) in observed {
             let Type::Shape(index) = *body else { continue };
             if !matches!(self.get(*body), Some(Shape::Union(_))) {
                 continue;
             }
-            let key = body.canonical_key();
+            let mut key = body.canonical_key();
             let slot = if let Some(&(slot, prior)) = self.mailbox.servers.get(init) {
                 if prior != key {
                     self.shapes[slot] = self.shapes[index.0].clone();
@@ -205,10 +233,16 @@ impl Shapes {
                 }) {
                     continue;
                 }
+                // Replay transitions from init with the recursive name in
+                // scope. Keeping the unrolled prefix here would make pop
+                // return all the provisional stack layouts on every pass.
+                let seed = seeds.get(init).copied().unwrap_or(*body);
+                key = seed.canonical_key();
+                let layout = self.server_layout(seed);
                 let slot = self.shapes.len();
                 self.mailbox.slots.insert(slot);
                 self.storage.reserve(slot);
-                self.shapes.push(self.shapes[index.0].clone());
+                self.shapes.push(layout);
                 changed = true;
                 slot
             };
@@ -219,10 +253,8 @@ impl Shapes {
             // Rebuild the dependent storage only at the pass boundary,
             // after all server state bodies have been updated.
             for (keys, slot) in self.mailbox.map_values.clone() {
-                let Type::Shape(body) = self.union(keys.into_iter().map(TypeKey::ty)) else {
-                    unreachable!("bound server state is a union")
-                };
-                self.shapes[slot] = self.shapes[body.0].clone();
+                let body = self.union(keys.into_iter().map(TypeKey::ty));
+                self.shapes[slot] = self.server_layout(body);
             }
         }
         changed
@@ -348,6 +380,38 @@ mod tests {
         assert!(!shapes.is_map_key(left));
         assert!(!shapes.is_ets_term(left));
         assert!(shapes.is_ets_term(right));
+    }
+
+    #[test]
+    fn recursive_transitions_replace_the_unrolled_prefix_and_update_atom_map_values() {
+        use crate::analysis::FunctionId;
+        use std::collections::BTreeMap;
+
+        let mut shapes = Shapes::default();
+        let init = FunctionId::new("Stack", "init", 1);
+        let entry = shapes.tuple(vec![Type::Integer, Type::ATOM]);
+        let prior = shapes.union([Type::ATOM, entry]);
+        let wrapped = shapes.tuple(vec![Type::Integer, prior]);
+        let unrolled = shapes.union([prior, wrapped]);
+        let previous = BTreeMap::from([(init.clone(), prior)]);
+        let mut observed = BTreeMap::from([(init.clone(), unrolled)]);
+        shapes.observe_server_seed(&init, Type::ATOM);
+        assert!(shapes.finish_server_states(&previous, &mut observed));
+        let slot = observed[&init];
+        assert_eq!(shapes.alternatives(&slot).len(), 1);
+        let values = shapes.map_value_union([Type::ATOM, slot].into_iter());
+        let nested = shapes.tuple(vec![Type::Integer, slot]);
+        let body = shapes.union([slot, nested]);
+        let mut next = BTreeMap::from([(init.clone(), body)]);
+        assert!(shapes.finish_server_states(&observed, &mut next));
+        for ty in [slot, values] {
+            assert_eq!(shapes.alternatives(&ty).len(), 2);
+            assert!(shapes.layout_contains(ty, nested));
+            assert!(!shapes.layout_contains(ty, entry));
+            assert!(!shapes.layout_contains(ty, wrapped));
+        }
+        next.insert(init, body);
+        assert!(!shapes.finish_server_states(&observed, &mut next));
     }
 
     #[test]
