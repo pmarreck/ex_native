@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Reproduce the work counts in the project's pinned Wasmtime. The Nix
+# check supplies a clean build directory and never depends on wall time.
+set -euo pipefail
+if [[ $# == 0 ]]; then
+  cd "$(dirname "$(realpath "$0")")"
+  exec nix build --no-link -L "path:$PWD#checks.x86_64-linux.integerWork"
+fi
+test "$#" = 2
+export HOME=$PWD
+compiler=$1
+sed 's/@max 90/@max 1000/' "$2" >main.ex
+for mode in checked promote; do
+  wasmtime run -C cache=n --env EXN_BROWSER=1 --env "EXN_BROWSER_INTEGERS=$mode" \
+    --dir=. "$compiler" emit-rust main.ex --native --out-dir "$mode"
+  if [[ -f $mode/wasm-error.txt ]]; then cat "$mode/wasm-error.txt"; exit 1; fi
+done
+test "$(wc -c <checked/program.wasm)" -lt "$(wc -c <promote/program.wasm)"
+
+# O(n) additions. Fixed-width work is linear. For promoted operands,
+# additions touch O(n) bits each, hence O(n^2) total limb work.
+# Validate the exact cost at each size and reject even one less fuel unit.
+probe() {
+  local mode=$1 n=$2 fuel=$3 expected=$4
+  local -a command=(wasmtime run -C cache=n -W)
+  local -a args=("$mode/program.wasm" "$n")
+  "${command[@]}" "fuel=$fuel" "${args[@]}" >actual
+  diff -u <(printf '%s\n' "$expected") actual
+  if "${command[@]}" "fuel=$((fuel-1))" "${args[@]}" >below 2>err; then
+    echo "$mode F($n) now needs less fuel. Review and update the recorded count." >&2
+    exit 1
+  fi
+  grep -q 'all fuel consumed' err || { cat err >&2; exit 1; }
+  echo "$mode F($n) verified at $fuel units"
+}
+probe checked 20 142348 6765
+probe checked 40 264200 102334155
+probe checked 80 514979 23416728348467685
+probe checked 90 575377 2880067194370816120
+probe promote 20 148410 6765
+probe promote 40 275860 102334155
+probe promote 80 537886 23416728348467685
+probe promote 90 601034 2880067194370816120
+probe promote 100 682043 354224848179261915075
+probe promote 200 1507833 280571172992510140037611932413038677189525
+probe promote 400 3187737 176023680645013966468226945392411250770384383304492191886725992896575345044216019675

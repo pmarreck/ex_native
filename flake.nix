@@ -22,6 +22,12 @@
       };
       checks.x86_64-linux = {
         build = self.packages.x86_64-linux.default;
+        integerWork = pkgs.runCommand "exnative-integer-work" {
+          nativeBuildInputs = [ pkgs.wasmtime ];
+        } ''
+          bash ${./big_o} ${browser.compiler}/bin/exn.wasm ${./samples/fibonacci.ex}
+          touch "$out"
+        '';
         elm = import ./checks.nix { inherit pkgs; };
       };
     };

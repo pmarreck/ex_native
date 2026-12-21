@@ -1,6 +1,9 @@
 // A process-local term arena. Generated functions use i32 handles; control
 // flow, branches, evaluation order and calls live in the generated Wasm.
 mod abi;
+mod integer;
+#[cfg(promote)]
+type ExnShared<T> = Rc<T>;
 mod pattern;
 include!(env!("FLOAT_SOURCE"));
 use abi::Op;
@@ -16,6 +19,8 @@ enum Term {
     Atom(Rc<str>),
     Text(Rc<str>),
     Int(i64),
+    #[cfg(promote)]
+    Big(Rc<ibig::IBig>),
     Float(f64),
     Tuple(Vec<i32>),
     List(Vec<i32>),
@@ -41,6 +46,8 @@ impl Term {
     fn number(&self) -> f64 {
         match self {
             Int(i) => *i as f64,
+            #[cfg(promote)]
+            Big(i) => integer::float(i),
             Float(f) => *f,
             _ => fail("expected a number"),
         }
@@ -61,6 +68,8 @@ impl Term {
     fn rank(&self) -> u8 {
         match self {
             Int(_) | Float(_) => 0,
+            #[cfg(promote)]
+            Big(_) => 0,
             Atom(_) => 1,
             Tuple(_) => 2,
             List(_) => 3,
@@ -91,6 +100,8 @@ impl Arena {
     }
     fn save(&mut self, t: Term) -> i32 {
         self.bytes += match &t {
+            #[cfg(promote)]
+            Big(i) => integer::bytes(i),
             Atom(s) | Text(s) => s.len(),
             List(v) | Tuple(v) => v.len() * 4,
             _ => 0,
@@ -108,6 +119,16 @@ impl Arena {
         let (x, y) = (self.get(a), self.get(b));
         match (x, y) {
             (Int(i), Int(j)) => i.cmp(j),
+            #[cfg(promote)]
+            (Big(i), Big(j)) => i.cmp(j),
+            #[cfg(promote)]
+            (Big(i), Int(j)) => i.as_ref().cmp(&ibig::IBig::from(*j)),
+            #[cfg(promote)]
+            (Int(i), Big(j)) => ibig::IBig::from(*i).cmp(j.as_ref()),
+            #[cfg(promote)]
+            (Big(i), Float(f)) => integer::compare_float(i, *f, strict),
+            #[cfg(promote)]
+            (Float(f), Big(i)) => integer::compare_float(i, *f, strict).reverse(),
             (Int(_), Float(_)) if strict => Ordering::Less,
             (Float(_), Int(_)) if strict => Ordering::Greater,
             (Int(i), Float(f)) => compare_mixed(*i, *f),
@@ -140,6 +161,8 @@ impl Arena {
                 out.push(':');
                 out.push_str(s)
             }
+            #[cfg(promote)]
+            Big(i) => write!(out, "{i}").unwrap(),
             Int(i) => write!(out, "{i}").unwrap(),
             Float(f) => with_float_text(*f, |s| out.push_str(std::str::from_utf8(s).unwrap())),
             Text(s) if inspect => quoted(s, out),
@@ -283,21 +306,12 @@ impl Arena {
                 }
             }
             Op::Join => text(format!("{}{}", x().string(), y().string())),
-            Op::Parse => Int(x()
-                .string()
-                .parse()
-                .unwrap_or_else(|_| fail("expected a signed 64-bit decimal integer"))),
-            Op::Format => text(x().integer().to_string()),
+            Op::Parse => integer::parse(x().string()),
+            Op::Format => text(integer::format(x())),
             Op::Sqrt => Float(x().number().sqrt()),
             Op::Neg | Op::Abs => match x() {
-                Int(i) => Int(if matches!(op, Op::Abs) {
-                    i.checked_abs()
-                } else {
-                    i.checked_neg()
-                }
-                .unwrap_or_else(|| fail("integer overflow"))),
                 Float(f) => Float(if matches!(op, Op::Abs) { f.abs() } else { -f }),
-                _ => fail("expected a number"),
+                t => integer::unary(op, t),
             },
             Op::Add | Op::Sub | Op::Mul if matches!(x(), Float(_)) || matches!(y(), Float(_)) => {
                 let (l, r) = (x().number(), y().number());
@@ -308,17 +322,7 @@ impl Arena {
                 })
             }
             Op::Ratio => Float(x().number() / y().number()),
-            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => {
-                let (l, r) = (x().integer(), y().integer());
-                Int(match op {
-                    Op::Add => l.checked_add(r),
-                    Op::Sub => l.checked_sub(r),
-                    Op::Mul => l.checked_mul(r),
-                    Op::Div => l.checked_div(r),
-                    _ => l.checked_rem(r),
-                }
-                .unwrap_or_else(|| fail("division by zero or integer overflow")))
-            }
+            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => integer::binary(op, x(), y()),
             Op::Eq | Op::Ne | Op::StrictEq | Op::StrictNe | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                 let c = self.compare(a, b, matches!(op, Op::StrictEq | Op::StrictNe), 0);
                 boolean(match op {

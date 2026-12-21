@@ -4,14 +4,14 @@ import Browser
 import Browser.Events
 import Html exposing (Html, a, button, code, div, h1, h2, header, img, input, label, main_, nav, p, pre, section, span, text, textarea)
 import Html.Attributes as A
-import Html.Events exposing (onClick, onInput)
+import Html.Events exposing (onCheck, onClick, onInput)
 import Http
 import Json.Decode as D
 import Playground exposing (Example, Phase(..), Tab(..), accept, examples, tabTitle)
 import Time
 
 
-port submit : { id : Int, source : String, argument : String } -> Cmd msg
+port submit : { id : Int, source : String, argument : String, promote : Bool } -> Cmd msg
 
 
 port interrupted : (() -> msg) -> Sub msg
@@ -34,6 +34,7 @@ type alias Session =
     , chosen : Example
     , source : String
     , argument : String
+    , promote : Bool
     , phase : Phase
     , serial : Int
     , tab : Tab
@@ -51,6 +52,7 @@ type Msg
     | Select String
     | Edit String
     | Argument String
+    | Promote Bool
     | Reset
     | Start
     | Stop
@@ -107,8 +109,8 @@ shortcut =
             )
 
 
-select : String -> List Example -> Int -> ( Model, Cmd Msg )
-select id all serial =
+select : String -> List Example -> Int -> Bool -> ( Model, Cmd Msg )
+select id all serial promote =
     case List.filter (\item -> item.id == id) all |> List.head of
         Nothing ->
             case all of
@@ -116,10 +118,10 @@ select id all serial =
                     ( Unavailable "No examples available.", Cmd.none )
 
                 first :: _ ->
-                    select first.id all serial
+                    select first.id all serial promote
 
         Just item ->
-            start (Session all item item.source item.argument Idle serial Output)
+            start (Session all item item.source item.argument promote Idle serial Output)
 
 
 start : Session -> ( Model, Cmd Msg )
@@ -139,7 +141,7 @@ launch s =
             s.serial + 1
     in
     ( Ready { s | phase = Running id 0, serial = id, tab = Output }
-    , submit { id = id, source = s.source, argument = s.argument }
+    , submit { id = id, source = s.source, argument = s.argument, promote = s.promote }
     )
 
 
@@ -147,7 +149,7 @@ update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case ( model, msg ) of
         ( Loading id, Loaded (Ok all) ) ->
-            select id all 0
+            select id all 0 True
 
         ( Loading _, Loaded (Err _) ) ->
             ( Unavailable "Could not load examples. Check your connection and reload.", Cmd.none )
@@ -166,13 +168,16 @@ edit : Msg -> Session -> ( Model, Cmd Msg )
 edit msg s =
     case msg of
         Select id ->
-            select id s.all s.serial
+            select id s.all s.serial s.promote
 
         Reset ->
-            select s.chosen.id s.all s.serial
+            select s.chosen.id s.all s.serial s.promote
 
         Edit source ->
             ( Ready { s | source = source, phase = Idle, tab = Output }, cancel () )
+
+        Promote enabled ->
+            ( Ready { s | promote = enabled, phase = Idle, tab = Output }, cancel () )
 
         Argument argument ->
             ( Ready { s | argument = argument, phase = Idle, tab = Output }, cancel () )
@@ -302,6 +307,21 @@ workspace s =
                     , A.maxlength 32768
                     ]
                     []
+                , div [ A.class "integers" ]
+                    [ label []
+                        [ input [ A.type_ "checkbox", A.checked s.promote, onCheck Promote ] []
+                        , text "Auto-promote integers"
+                        ]
+                    , span []
+                        [ text
+                            (if s.promote then
+                                "Larger Wasm"
+
+                             else
+                                "64-bit only"
+                            )
+                        ]
+                    ]
                 , div [ A.class "controls" ]
                     [ label [ A.for "arg" ] [ text "Argument" ]
                     , input [ A.id "arg", A.value s.argument, A.maxlength 1024, onInput Argument ] []
@@ -321,7 +341,7 @@ workspace s =
                 ]
             ]
         , p [ A.class "note" ]
-            [ text "Write a module with main/0. Run compiles your source locally and passes one argument. The experimental Wasm backend supports a subset of Elixir. Unsupported operations show errors. For broader support, try the "
+            [ text "Write a module with main/0. Run compiles your source locally and passes one argument. The experimental Wasm backend supports a subset of Elixir. Unsupported operations show errors. Auto-promotion applies to Wasm. Rust and Analysis show separate SDK output. For broader support, try the "
             , a [ A.href "https://github.com/pmarreck/ex_native#build-and-run" ] [ text "local SDK" ]
             , text "."
             ]
@@ -375,7 +395,7 @@ status s =
     case s.phase of
         Done data ->
             [ if data.code == 0 then
-                span [ A.class "ok", A.attribute "role" "status" ] [ text "Exit 0" ]
+                span [ A.class "ok", A.attribute "role" "status" ] [ text ("Exit 0 · " ++ String.fromInt data.bytes ++ " B") ]
 
               else
                 span [ A.class "bad", A.attribute "role" "alert" ]

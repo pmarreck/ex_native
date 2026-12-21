@@ -36,17 +36,56 @@ let
     wasiRuntime = libraries.buildRegexPcre2 pkgs.pkgsCross.wasi32;
     wasiFloatShort = libraries.buildFloatShort pkgs.pkgsCross.wasi32;
   };
+  bigintLock = compiler.outPath + "/crates/exnative-cli/src/runtime/Cargo.bigint.lock";
+  bigintVendor = pkgs.rustPlatform.importCargoLock { lockFile = bigintLock; };
   runtime = pkgs.runCommand "exnative-wasi-runtime" {
     nativeBuildInputs = [ tools.crossRust pkgs.wasm-tools ];
     allowedReferences = [];
+    CHECKED_SOURCE = compiler.outPath + "/crates/exnative-cli/src/runtime/int_checked.rs";
+    FLOAT_BIG_SOURCE = compiler.outPath + "/crates/exnative-cli/src/runtime/float_big.rs";
     FLOAT_SOURCE = compiler.outPath + "/crates/exnative-cli/src/runtime/float_text.rs";
   } ''
     mkdir "$out"
-    rustc --remap-path-prefix=${compiler.outPath}=exnative --remap-path-prefix=${../backend}=backend --edition 2024 -C opt-level=s -C strip=symbols -C panic=abort \
-      -C link-arg=--export=program_entry -C link-arg=--export=space -C link-arg=--export=term \
-      -C link-arg=--max-memory=67108864 --target wasm32-wasip1 \
-      -L native=${tools.wasiFloatShort}/lib -L native=${tools.wasiRuntime.out}/lib ${../backend}/runtime.rs -o "$out/runtime.wasm"
+    export INTEGER_SOURCE="$PWD/integer_impl.rs"
+    flags=(
+      --remap-path-prefix=${compiler.outPath}=exnative --remap-path-prefix=${../backend}=backend
+      -C opt-level=s -C strip=symbols -C panic=abort
+      -C link-arg=--export=program_entry -C link-arg=--export=space -C link-arg=--export=term
+      -C link-arg=--max-memory=67108864
+      -L native=${tools.wasiFloatShort}/lib -L native=${tools.wasiRuntime.out}/lib
+    )
+    integer_source() {
+      sed 's|/\*exn:integer zero\*/|RuntimeError::ZeroDivisor|g' ${compiler.outPath}/crates/exnative-cli/src/runtime/"$1" >"$INTEGER_SOURCE"
+    }
+    integer_source int_small.rs
+    rustc "''${flags[@]}" --edition 2024 --target wasm32-wasip1 ${../backend}/runtime.rs -o "$out/runtime.wasm"
     wasm-tools validate "$out/runtime.wasm"
+    # Reuse the exact integer dependency graph of SDK-generated programs.
+    export CARGO_HOME="$TMPDIR/cargo"
+    mkdir -p .cargo
+    cp ${bigintLock} Cargo.lock
+    cat >.cargo/config.toml <<'CONFIG'
+    [source.crates-io]
+    replace-with = "vendored-sources"
+    [source.vendored-sources]
+    directory = "${bigintVendor}"
+    CONFIG
+    cat >Cargo.toml <<'MANIFEST'
+    [package]
+    name = "exnative-application"
+    version = "0.0.0"
+    edition = "2024"
+    [[bin]]
+    name = "promote"
+    path = "${../backend}/runtime.rs"
+    [dependencies]
+    ibig = { version = "=0.3.6", default-features = false, features = ["std"] }
+    MANIFEST
+    integer_source int_big.rs
+    RUSTFLAGS="-C panic=abort -C opt-level=s --remap-path-prefix=${bigintVendor}=vendor" \
+      cargo rustc --frozen --release --target-dir target --target wasm32-wasip1 -- --check-cfg 'cfg(promote)' --cfg promote "''${flags[@]}"
+    cp target/wasm32-wasip1/release/promote.wasm "$out/"
+    wasm-tools validate "$out/promote.wasm"
   '';
   extension = ''
     (
@@ -59,6 +98,7 @@ let
     cargo fmt --all
   '';
   additions = old: {
+    EXN_WASM_PROMOTE = "${runtime}/promote.wasm";
     EXN_WASM_RUNTIME = "${runtime}/runtime.wasm";
     postPatch = (old.postPatch or "") + extension;
   };

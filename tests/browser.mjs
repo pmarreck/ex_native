@@ -48,6 +48,7 @@ try {
   await run('610');
   const compile = async source => {
     await page.fill('textarea',source);
+    await page.locator('.prompt').filter({hasText:'Run to compile'}).waitFor();
     assert.equal(await page.getByText(/Download .wasm/).count(),0);
     await page.getByRole('button',{name:/Run/}).click();
   };
@@ -55,6 +56,48 @@ try {
   const record = r=>offline.push(r.url());
   page.context().on('request',record);
   await page.context().setOffline(true);
+  const download = async (arg = "7") => {
+    const event = page.waitForEvent('download');
+    await page.getByText(/Download .wasm/).click();
+    const file = await event;
+    assert.equal(file.suggestedFilename(),'program.wasm');
+    const path = await file.path();
+    const bytes = await readFile(path);
+    assert(WebAssembly.validate(bytes));
+    assert((await page.locator(".status").innerText()).includes(bytes.length+" B"));
+    const output = execFileSync(process.env.WASMTIME,['run','-C','cache=n',path,arg],{encoding:'utf8'});
+    return {bytes, output};
+  };
+  const promote = page.getByRole('checkbox',{name:'Auto-promote integers'});
+  assert(await promote.isChecked());
+  const fib = await page.locator('textarea').inputValue();
+  assert.match(fib,/@max 90/);
+  const raised = fib.replace('@max 90','@max 100');
+  await page.fill('#arg','100');
+  await page.keyboard.press('Control+Enter');
+  await run('Enter a number from 0 to 90');
+  await compile(raised);
+  await run('354224848179261915075');
+  await shot('hundred');
+  const big = await download('93');
+  assert.equal(big.output,'12200160415121876738\n');
+  await promote.uncheck();
+  await page.locator('.prompt').filter({hasText:'Run to compile'}).waitFor();
+  assert.equal(await page.getByText(/Download .wasm/).count(),0);
+  await page.keyboard.press('Control+Enter');
+  await page.locator('.error').filter({hasText:'integer overflow'}).waitFor();
+  assert.doesNotMatch(await page.locator('.error').innerText(),/division by zero/);
+  await page.fill('#arg','92');
+  await page.keyboard.press('Control+Enter');
+  await run('7540113804746346429');
+  const small = await download('90');
+  assert.equal(small.output,'2880067194370816120\n');
+  assert(small.bytes.length < big.bytes.length);
+  await promote.check();
+  await page.fill('#arg','101');
+  await page.keyboard.press('Control+Enter');
+  await run('Enter a number from 0 to 100');
+  await page.fill('#arg','15');
   await compile('defmodule Try do\n  def main, do: IO.puts("novel")\nend\n');
   await run('novel');
   await page.waitForSelector('.ok');
@@ -68,17 +111,6 @@ try {
   const source = 'defmodule Calc do\n  def main, do: IO.inspect(String.to_integer(hd(System.argv()))*3+4)\nend\n';
   await compile(source);
   await run('49');
-  const download = async () => {
-    const event = page.waitForEvent('download');
-    await page.getByText(/Download .wasm/).click();
-    const file = await event;
-    assert.equal(file.suggestedFilename(),'program.wasm');
-    const path = await file.path();
-    const bytes = await readFile(path);
-    assert(WebAssembly.validate(bytes));
-    const output = execFileSync(process.env.WASMTIME,['run','-C','cache=n',path,'7'],{encoding:'utf8'});
-    return {bytes, output};
-  };
   const first = await download();
   assert.equal(first.output,'25\n');
   await compile(source.replace('*3','*5'));
@@ -111,8 +143,28 @@ end
   await page.getByText('Rust',{exact:true}).click();
   await page.waitForSelector('pre.rust');
   // Only fixed test sources go to the independent Elixir oracle.
-  const oracle = (program,entry) => execFileSync(process.env.ELIXIR,
-    ['-e',program + '\n' + entry],{encoding:'utf8',env:{...process.env,ERL_FLAGS:'+S 2'}}).trim();
+  const oracle = (program,entry,...args) => execFileSync(process.env.ELIXIR,
+    ['-e',program + '\n' + entry,'--',...args],{encoding:'utf8',env:{...process.env,ERL_FLAGS:'+S 2'}}).trim();
+  const edges = await readFile(new URL('./integers.ex',import.meta.url),'utf8');
+  for(const arg of ['9223372036854775807','+9223372036854775808','-9223372036854775810']) {
+    await page.fill('#arg',arg);
+    await compile(edges);
+    await run(oracle(edges,'Edges.main()',arg));
+  }
+  const divide = 'defmodule Divide do\n  def main, do: IO.inspect(div(10, String.to_integer(hd(System.argv()))))\nend';
+  await page.fill('#arg','0');
+  for (const enabled of [false,true]) {
+    await promote.setChecked(enabled);
+    await compile(divide);
+    await page.locator('.error').filter({hasText:'division by zero'}).waitFor();
+    assert.doesNotMatch(await page.locator('.error').innerText(),/overflow/);
+  }
+  await compile(`defmodule Bound do
+  def main, do: IO.inspect(square(16, 2))
+  defp square(0, x), do: x
+  defp square(n, x), do: square(n - 1, x * x)
+end`);
+  await page.locator('.error').filter({hasText:'integer exceeds the browser size limit'}).waitFor();
   const loop = 'defmodule Countdown do\n  def main do\n    IO.puts("before")\n    IO.inspect(loop(10000))\n  end\n  defp loop(0), do: :ok\n  defp loop(n), do: loop(n - 1)\nend';
   assert.equal(oracle(loop,'Countdown.main()'),'before\n:ok');
   await compile(loop);

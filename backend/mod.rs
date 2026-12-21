@@ -22,7 +22,12 @@ fn compile(program: &Program) -> Result<Vec<u8>, String> {
     if program.entry.arity != 0 || program.prelude.is_some() {
         return Err("The browser requires main/0 without a prelude".into());
     }
-    let link = Link::load();
+    let promote = match std::env::var("EXN_BROWSER_INTEGERS").as_deref() {
+        Ok("checked") => false,
+        Ok("promote") | Err(std::env::VarError::NotPresent) => true,
+        _ => return Err("EXN_BROWSER_INTEGERS must be promote or checked".into()),
+    };
+    let link = Link::load(promote);
     let functions: BTreeMap<_, _> = program
         .functions
         .keys()
@@ -148,6 +153,10 @@ impl Body<'_> {
             )
         };
         match &x.kind {
+            K::LargeInteger(decimal) => {
+                self.literal(decimal.as_bytes(), Op::Binary)?;
+                self.apply(0, Op::Parse);
+            }
             K::Integer(v) => self.constant(*v as i32, (*v >> 32) as i32, Op::Int),
             K::Float(v) => self.constant(*v as i32, (*v >> 32) as i32, Op::Float),
             K::Atom(s) => self.literal(s.as_bytes(), Op::Atom)?,
@@ -450,7 +459,12 @@ impl Body<'_> {
 fn guard_supported(x: &TypedExpr) -> bool {
     use ExprKind as K;
     match &x.kind {
-        K::Variable(_) | K::Integer(_) | K::Float(_) | K::Atom(_) | K::Binary(_) => true,
+        K::Variable(_)
+        | K::Integer(_)
+        | K::LargeInteger(_)
+        | K::Float(_)
+        | K::Atom(_)
+        | K::Binary(_) => true,
         K::Compare(_, l, r) => guard_supported(l) && guard_supported(r),
         _ => false,
     }

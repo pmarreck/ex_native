@@ -38,7 +38,7 @@ tabTitle tab =
 
 
 type alias ResultData =
-    { output : String, rust : String, report : String, code : Int }
+    { output : String, rust : String, report : String, code : Int, bytes : Int }
 
 
 type Phase
@@ -57,11 +57,17 @@ reply =
                 let
                     generated : Decoder Phase
                     generated =
-                        D.map4 ResultData
+                        D.map5 ResultData
                             (D.field "output" D.string)
                             (D.field "rust" D.string)
                             (D.field "report" D.string)
                             (D.succeed code)
+                            (if code == 0 then
+                                D.field "bytes" D.int
+
+                             else
+                                D.succeed 0
+                            )
                             |> D.map Done
                 in
                 if code == 0 then

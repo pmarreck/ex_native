@@ -2,6 +2,7 @@
 // supplies sections or function indices. Reuse the entry's (i32)->i32
 // signature for each lowered function, preserving every existing index.
 const TEMPLATE: &[u8] = include_bytes!(env!("EXN_WASM_RUNTIME"));
+const PROMOTE: &[u8] = include_bytes!(env!("EXN_WASM_PROMOTE"));
 pub fn uint(bytes: &mut Vec<u8>, mut x: u32) {
     loop {
         let part = (x & 127) as u8;
@@ -44,8 +45,9 @@ pub struct Link {
     signature: u32,
 }
 impl Link {
-    pub fn load() -> Self {
-        let mut bytes = &TEMPLATE[8..];
+    pub fn load(promote: bool) -> Self {
+        let template = if promote { PROMOTE } else { TEMPLATE };
+        let mut bytes = &template[8..];
         let mut sections = Vec::new();
         while !bytes.is_empty() {
             let id = bytes[0];
