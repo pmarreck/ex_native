@@ -38,7 +38,11 @@ pub(super) fn unicode_conversion_mode(kind: &ExprKind) -> Option<ChardataMode> {
 }
 
 /// Use the same formatter when a raised struct escapes or is rescued.
-fn builtin_message(class: &str, fields: &[(String, Type)]) -> Option<BuiltinMessage> {
+fn builtin_message(
+    shapes: &super::Shapes,
+    class: &str,
+    fields: &[(String, Type)],
+) -> Option<BuiltinMessage> {
     let field = |name: &str| {
         fields
             .iter()
@@ -52,6 +56,15 @@ fn builtin_message(class: &str, fields: &[(String, Type)]) -> Option<BuiltinMess
             ty.is_binary().then_some(BuiltinMessage::BinaryField(index))
         }
         "CondClauseError" => Some(BuiltinMessage::CondClause),
+        "ErlangError" => {
+            let reason = field("reason")?;
+            (shapes.singleton_atom(reason.1) == Some("nil") || reason.1.is_binary()).then_some(
+                BuiltinMessage::Erlang {
+                    original: field("original")?,
+                    reason,
+                },
+            )
+        }
         "BadBooleanError" => {
             let (operator, ty) = field("operator")?;
             ty.is_atom().then_some(BuiltinMessage::BadBoolean {
@@ -69,6 +82,85 @@ fn builtin_message(class: &str, fields: &[(String, Type)]) -> Option<BuiltinMess
 }
 
 impl Analyzer<'_> {
+    pub(super) fn erlang_binding(
+        &mut self,
+        effects: &Effects,
+        span: &Span,
+    ) -> Result<(Type, RescueMessage), Diagnostic> {
+        let mut terms: CanonicalTypes = effects
+            .errors
+            .iter()
+            .filter_map(|kind| match kind {
+                RawErrorKind::Term(ty) => Some(ty.ty()),
+                _ => None,
+            })
+            .collect();
+        terms.insert(Type::ATOM);
+        let original = self.shapes.union(terms);
+        if !super::can_retain_exception_term(&self.shapes, self.target, original) {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "the ErlangError reason cannot cross this rescue boundary",
+                span,
+            ));
+        }
+        let nil = self.shapes.atom("nil");
+        let ty =
+            self.exception_fields_shape("ErlangError", [("original", original), ("reason", nil)]);
+        Ok((ty, RescueMessage::Erlang(original)))
+    }
+
+    // ErlangError accepts raw Erlang reasons. Its binding sees the
+    // normalized class, while an explicit struct of that class must
+    // still be eligible for later clauses.
+    pub(super) fn erlang_rescue_classes(&self, effects: &Effects) -> Vec<String> {
+        let mut classes = effects.raw_classes.clone();
+        if effects.raised.contains_key("ErlangError") {
+            classes.insert("ErlangError");
+        }
+        for error in &effects.errors {
+            match error {
+                RawErrorKind::Match(kind, _) => {
+                    classes.insert(kind.class());
+                }
+                RawErrorKind::BadBoolean(_) => {
+                    classes.insert("BadBooleanError");
+                }
+                RawErrorKind::Term(_) => {
+                    classes.insert("ErlangError");
+                }
+                _ => {}
+            }
+        }
+        let atoms = [
+            ("badarg", "ArgumentError"),
+            ("badarith", "ArithmeticError"),
+            ("system_limit", "SystemLimitError"),
+            ("undef", "UndefinedFunctionError"),
+            ("function_clause", "FunctionClauseError"),
+            ("cond_clause", "CondClauseError"),
+        ];
+        for ty in effects.raw_atoms.iter() {
+            if let Some(names) = self.shapes.exact_atoms(ty) {
+                for name in names {
+                    classes.insert(
+                        atoms
+                            .iter()
+                            .find(|(atom, _)| *atom == name)
+                            .map_or("ErlangError", |(_, class)| *class),
+                    );
+                }
+            } else {
+                classes.insert("ErlangError");
+                classes.extend(atoms.map(|(_, class)| class));
+            }
+        }
+        if classes.is_empty() {
+            classes.insert("ErlangError");
+        }
+        classes.into_iter().map(str::to_owned).collect()
+    }
+
     /// Exception.message/1 for a union of one module's exception layouts.
     /// Dispatch each concrete layout exactly as a single struct, including
     /// built-in messages for terms whose types differ between variants.
@@ -205,7 +297,7 @@ impl Analyzer<'_> {
             ));
         }
         let class = module.strip_prefix("Elixir.").unwrap_or(module);
-        match builtin_message(class, fields) {
+        match builtin_message(&self.shapes, class, fields) {
             Some(BuiltinMessage::BinaryField(index)) => Ok((
                 fields[index].1,
                 ExprKind::Project {
@@ -444,7 +536,7 @@ impl Analyzer<'_> {
         }
         let message = FunctionId::new(&name, "message", 1);
         if !self.definitions.contains_key(&message) {
-            if let Some(message) = builtin_message(&name, &fields) {
+            if let Some(message) = builtin_message(&self.shapes, &name, &fields) {
                 self.record_capability("raise-exception", &name);
                 return Ok(Ok((
                     Type::ATOM,
@@ -612,6 +704,7 @@ impl Analyzer<'_> {
         if matches!(
             class,
             "CondClauseError"
+                | "ErlangError"
                 | "RuntimeError"
                 | "ArgumentError"
                 | "ArithmeticError"
@@ -624,7 +717,7 @@ impl Analyzer<'_> {
         let native = if class == "UndefinedFunctionError" {
             effects.undefined_call
         } else {
-            matches!(class, "ErlangError" | "Protocol.UndefinedError")
+            class == "Protocol.UndefinedError"
         };
         if native {
             return Err(self.reject(

@@ -981,7 +981,7 @@ success, badarg, a badmatch pair and an ordinary three-element tuple.
 Both actor fixtures now run with the default branch policy.
 
 The original device reproduction used a bound ErlangError after the
-ArgumentError and MatchError clauses. That path still needs a separate
+ArgumentError and MatchError clauses. The bound-replies fixture now provides a separate
 comparison. The raw catch checks that the unconverted tuple survives.
 A bound rescue also has to construct the correct exception struct.
 
@@ -989,3 +989,10 @@ The dynamic-erlang-error project check passed with both runtime
 preferences under its original instruction and generated-source
 budgets. The project source comparison includes the native run of
 the normalization fixture. The actor check also covers IO.binwrite.
+
+The original bound handler, its checked-in copy with a distinct module
+name, and the raw catch fixture all produced the same four lines as
+pinned Elixir on one, two and four workers. The bound check requires
+the IO.binwrite/2 call, its native request helper and a bound ErlangError
+handler without a raw catch. Deleting any required entry or adding a
+catch to the reachability report made this control fail.

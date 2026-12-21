@@ -319,6 +319,11 @@ EX
       exn emit-rust "$file" "--$target" --entry "$entry/0" --out-dir "$name"
       jq -e '.original == {} and .original_macro_expansions == {} and
         .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
+      if [[ $name == bound-device-replies ]]; then
+        # Keep the bound rescue distinct from the raw catch control.
+        jq -e '(.functions | has("IO.binwrite/2") and has("ExNative.Native.IoRequest.request/2")) and
+          (.capabilities | has("rescue-erlang-error") and (has("catch-error") | not))' "$name/reachability.json" >/dev/null
+      fi
       if [[ $name == recursive-catch-* ]]; then
         # A catch-all in inner/1 consumes its throw. A guarded clause in
         # guarded/1 can still pass an unmatched throw to partial/1.

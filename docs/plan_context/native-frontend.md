@@ -1105,8 +1105,8 @@ roots, keeping the reference executions outside the audited graph.
 
 ### Project compilation and reference execution
 
-With the external tool path disabled, the Rust compiler emitted all 216
-project source entries, 47 native and 169 actor, using the default branch
+With the external tool path disabled, the Rust compiler emitted all 219
+project source entries, 48 native and 171 actor, using the default branch
 policy. Each report had empty original function and macro maps and no
 unmeasured macro functions. The separate `projectSourceComparison` check
 compares standard output and error streams with pinned Elixir. The
@@ -1483,3 +1483,20 @@ Elixir on the native target and on actors with one, two and four workers.
 The alias comparison matched all 1,006 test files with 20,512 resolved
 references, 18,552 confirmed call and struct sites, 1,667 confirmed
 definitions and no assumptions about use.
+
+### Binding a raw Erlang failure in rescue
+
+The bound-erlang comparison checks which normalized struct reaches
+an ErlangError handler. Raw and explicit failures of the same class
+can select different clauses. A helper returning either a tuple or
+an exception shows that a missing field raises KeyError on the path
+that actually reads it. The ordinary missing-field diagnostic still
+rejects the NativeRecord control on both targets.
+
+All 18 output lines matched pinned Elixir with the native executable
+and actors using one, two and four workers. The reference compiler
+warns about reading term in an ErlangError clause. At runtime the raw
+badmatch in that example binds MatchError, which has that field.
+The alias comparison resolved all 20,552 references in 1,008 files
+without assumptions about use, including 18,574 confirmed call and
+struct sites and 1,672 confirmed definitions.

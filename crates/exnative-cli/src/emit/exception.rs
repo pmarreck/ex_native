@@ -323,6 +323,25 @@ pub(super) fn builtin_message(
             let message = match_message(kind, &text(index, ty));
             format!("{message}.into_bytes()")
         }
+        BuiltinMessage::Erlang {
+            original: (index, ty),
+            reason: (reason, reason_type),
+        } => {
+            let original = text(index, ty);
+            let suffix = if reason_type.is_binary() {
+                let bytes = if representation.owned_binary {
+                    ".as_bytes()"
+                } else {
+                    ""
+                };
+                format!("_bytes.extend_from_slice({value}.{reason}{bytes});")
+            } else {
+                String::new()
+            };
+            format!(
+                r#"{{ let mut _bytes = format!("Erlang error: {{}}", {original}).into_bytes(); {suffix} _bytes }}"#
+            )
+        }
         BuiltinMessage::CondClause => "COND_CLAUSE_MESSAGE.as_bytes().to_vec()".into(),
         BuiltinMessage::BadBoolean {
             operator,

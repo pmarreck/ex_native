@@ -15,6 +15,8 @@ pub(super) struct Effects {
     pub classes: BTreeSet<Result<String, ()>>,
     pub errors: BTreeSet<RawErrorKind<TypeKey>>,
     pub raised: BTreeMap<String, CanonicalTypes>,
+    pub raw_atoms: CanonicalTypes,
+    pub raw_classes: BTreeSet<&'static str>,
     pub undefined_call: bool,
     pub unknown_clause: bool,
     transfers: BTreeMap<TransferKind, CanonicalTypes>,
@@ -31,6 +33,8 @@ impl Effects {
             && self.site.is_none()
             && self.classes.is_empty()
             && self.errors.is_empty()
+            && self.raw_atoms.is_empty()
+            && self.raw_classes.is_empty()
             && !self.undefined_call
             && !self.unknown_clause
             && self.raised.is_empty()
@@ -48,6 +52,46 @@ impl Effects {
         }
         self.classes.extend(rescue_class(kind));
         self.errors.extend(raw_errors(kind));
+        match kind {
+            ExprKind::ErlangAtomRaise { reason, .. } => {
+                self.raw_atoms.insert(reason.ty);
+            }
+            ExprKind::IntegerBinary(op, ..) if op.needs_nonzero_rhs() => {
+                self.raw_classes.insert("ArithmeticError");
+            }
+            ExprKind::FloatBinary(..)
+            | ExprKind::Case {
+                exhaustive: false,
+                failure: super::pattern::MatchFailure::Arithmetic(_),
+                ..
+            } => {
+                self.raw_classes.insert("ArithmeticError");
+            }
+            ExprKind::Case {
+                exhaustive: false,
+                failure: super::pattern::MatchFailure::Function(..),
+                ..
+            } => {
+                self.raw_classes.insert("FunctionClauseError");
+            }
+            ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => {
+                self.raw_classes.insert("UndefinedFunctionError");
+            }
+            ExprKind::Cond(_) => {
+                self.raw_classes.insert("CondClauseError");
+            }
+            ExprKind::BifArgumentError { .. } | ExprKind::DynamicTupleElement { .. } => {
+                self.raw_classes.insert("ArgumentError");
+            }
+            ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
+                self.raw_classes.insert("ArgumentError");
+            }
+            ExprKind::ErlangRaise { reason, .. } if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith") =>
+            {
+                self.raw_classes.insert("ArithmeticError");
+            }
+            _ => {}
+        }
         match kind {
             ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => {
                 self.undefined_call = true
@@ -90,6 +134,8 @@ impl Effects {
         if handled.error {
             return;
         }
+        self.raw_atoms.extend(other.raw_atoms.iter());
+        self.raw_classes.extend(other.raw_classes.iter().copied());
         self.undefined_call |= other.undefined_call;
         self.unknown_clause |= other.unknown_clause;
         self.classes.extend(other.classes.iter().cloned());

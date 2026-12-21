@@ -8671,7 +8671,13 @@ fn expression<'a>(
                     let classes: Vec<_> =
                         classes.iter().map(|class| format!("{class:?}")).collect();
                     let pattern = classes.join(" | ");
-                    if raw_erlang {
+                    if rescue.raw_only {
+                        write!(
+                            rust,
+                            "Some({pattern}) if _try_error.has_raw_erlang_reason() => "
+                        )
+                        .unwrap();
+                    } else if raw_erlang {
                         write!(
                             rust,
                             "Some(_class) if matches!(_class, {pattern}) || _try_error.has_raw_erlang_reason() => "
@@ -8741,6 +8747,15 @@ fn expression<'a>(
                         RescueMessage::RegexCompile => {
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.regex_compile_message())"
+                        }
+                        RescueMessage::Erlang(original) => {
+                            let payload = match_exception_value(original, representation);
+                            let atom = representation.shapes.convert("_atom", Type::ATOM, original);
+                            write!(rust, r#"{{ let _original = match _try_error.source_error() {{
+                                RuntimeError::TypedErlang(_term) => {payload},
+                                _ => {{ let Some(_atom) = _try_error.raw_atom_reason() else {{ return Err(_try_error); }}; {atom} }}
+                            }}; "#).unwrap();
+                            "_original, \"nil\""
                         }
                         RescueMessage::CondClause => {
                             rust.push_str("{ ");

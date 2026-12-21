@@ -3202,7 +3202,11 @@ impl Program {
                 {
                     terms.push(ty);
                 }
-                if self.reachability.capabilities.contains_key("catch-error")
+                if (self.reachability.capabilities.contains_key("catch-error")
+                    || self
+                        .reachability
+                        .capabilities
+                        .contains_key("rescue-erlang-error"))
                     && let Some(ty) = erlang_error_term(&expr.kind)
                     && can_retain_exception_term(&self.shapes, self.target, ty)
                 {
@@ -4393,6 +4397,8 @@ pub struct DotFieldFailure {
 }
 
 pub struct RescueHandler {
+    /// A normalized raw reason selected through an ErlangError clause.
+    pub raw_only: bool,
     pub classes: Option<Vec<String>>,
     pub binding: Option<RescueBinding>,
     pub body: TypedExpr,
@@ -4427,6 +4433,10 @@ pub enum BuiltinMessage {
     BinaryField(usize),
     MatchField(MatchException, usize, Type),
     CondClause,
+    Erlang {
+        original: (usize, Type),
+        reason: (usize, Type),
+    },
     BadBoolean {
         operator: usize,
         term: (usize, Type),
@@ -4459,6 +4469,7 @@ pub enum RescueMessage {
         includes_raised: bool,
     },
     BadBoolean(Type),
+    Erlang(Type),
     BadArity {
         term: Type,
         function: Type,
@@ -7963,7 +7974,12 @@ impl Analyzer<'_> {
                     if let Some(field) = field {
                         values.push(field);
                         DotFieldAccess::Struct
-                    } else if alternatives.len() == 1 {
+                    // Each rescue specialization has a concrete type, even
+                    // when the same handler can receive another exception.
+                    // Missing fields on those values raise KeyError at runtime.
+                    } else if alternatives.len() == 1
+                        && !fields.iter().any(|(key, _)| key == "__exception__")
+                    {
                         return Err(self.reject(
                             "EXN-FIELD",
                             format!("{module} has no field .{name}"),
@@ -8306,45 +8322,65 @@ impl Analyzer<'_> {
             } else {
                 None
             };
-            let rescue_arms = rescues.iter().flat_map(|rescue| {
+            let mut rescue_arms = Vec::new();
+            let erlang_classes = std::cell::OnceCell::new();
+            for rescue in rescues {
                 if let Some(classes) = rescue.classes.as_deref().or(inferred_classes.as_deref())
                     && rescue.version.is_some()
                 {
                     // Lower each body with the concrete exception struct it can bind.
-                    return classes
-                        .iter()
-                        .map(|class| (rescue, Some(std::slice::from_ref(class))))
-                        .collect();
+                    for class in classes {
+                        if class == "ErlangError" {
+                            for normalized in
+                                erlang_classes.get_or_init(|| self.erlang_rescue_classes(&effects))
+                            {
+                                rescue_arms.push((
+                                    rescue,
+                                    Some(std::slice::from_ref(normalized)),
+                                    normalized != "ErlangError",
+                                ));
+                            }
+                        } else {
+                            rescue_arms.push((rescue, Some(std::slice::from_ref(class)), false));
+                        }
+                    }
+                } else {
+                    rescue_arms.push((rescue, rescue.classes.as_deref(), false));
                 }
-                vec![(rescue, rescue.classes.as_deref())]
-            });
+            }
             let mut handlers: Vec<RescueHandler> = Vec::new();
-            for (rescue, classes) in rescue_arms {
+            for (rescue, classes, raw_only) in rescue_arms {
                 // Only lower a bound class that can reach this clause.
                 if rescue.version.is_some()
                     && let Some([class]) = classes
                     && handlers.iter().any(|handler| {
-                        handler
-                            .classes
-                            .as_deref()
-                            .is_none_or(|classes| classes.contains(class))
+                        (!handler.raw_only || raw_only)
+                            && handler
+                                .classes
+                                .as_deref()
+                                .is_none_or(|classes| classes.contains(class))
                     })
                 {
                     continue;
                 }
                 let binding = if let Some(version) = rescue.version {
                     let raised = match classes {
-                        Some([class]) => {
+                        Some([class]) if !raw_only => {
                             self.raised_struct_binding(&effects, class, &rescue.body.span)?
                         }
                         _ => None,
                     };
-                    let native_binding = raised.is_none();
+                    let native_binding = !raw_only && raised.is_none();
                     let (ty, source, capability, class) =
                         if let (Some((ty, message)), Some([class])) = (raised, classes) {
                             (ty, message, "rescue-exception-struct", class)
                         } else {
                             match classes {
+                                Some([class]) if class == "ErlangError" => {
+                                    let (ty, message) =
+                                        self.erlang_binding(&effects, &rescue.body.span)?;
+                                    (ty, message, "rescue-erlang-error", class)
+                                }
                                 Some([class]) if class == "RuntimeError" => (
                                     self.exception_shape(class),
                                     RescueMessage::Raised,
@@ -8537,6 +8573,7 @@ impl Analyzer<'_> {
                         .map(|binding| (binding.version, binding.ty)),
                 );
                 handlers.push(RescueHandler {
+                    raw_only,
                     classes: classes.map(<[String]>::to_vec),
                     binding,
                     body: self.with_caught_stack(|analyzer| {

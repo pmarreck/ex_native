@@ -414,6 +414,7 @@ tests/project/application-stop/lib/application_stop.ex
 tests/project/bootstrap-application-metadata/fixture.ex
 tests/project/diagnostics/mix-lock-report-check.exs
 tests/project/dynamic-erlang-error/device-replies.ex
+tests/project/dynamic-erlang-error/bound-replies.ex
 tests/project/dynamic-erlang-error/normalize.ex
 tests/project/dynamic-function-exported/fixture.ex
 tests/project/dynamic-module-apply/fixture.ex
@@ -459,6 +460,7 @@ tests/project/mixed-rescue.ex
 tests/project/boolean-rescue.ex
 tests/project/rescue-order.ex
 tests/project/selected-exception.ex
+tests/project/bound-erlang.ex
 tests/project/child-specifications.ex
 tests/project/bound-child-specs.ex
 tests/project/child-modules.ex
