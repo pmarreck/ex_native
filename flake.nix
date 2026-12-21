@@ -2423,7 +2423,7 @@
             "$out/$target.stderr"
         done
       '';
-      dateTimeConstructionEvidence = calendarEvidence {
+      dateTimeConstructionEvidence = compiledEvidence {
         name = "datetime-construction";
         fixture = ./tests/stdlib/prerequisites/datetime_from_naive.ex;
         entry = "NativeDateTimeConstructionContract.main";
@@ -2444,7 +2444,7 @@
           (.adapters | has("exnative_bif.calendar_wall_period/3"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeFromNaiveEvidence = calendarEvidence {
+      dateTimeFromNaiveEvidence = compiledEvidence {
         name = "datetime-from-naive";
         fixture = ./tests/stdlib/prerequisites/datetime_from_naive.ex;
         entry = "NativeDateTimeFromNaiveContract.main";
@@ -2563,7 +2563,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarConfigurationEvidence = calendarEvidence {
+      calendarConfigurationEvidence = compiledEvidence {
         name = "calendar-configuration";
         fixture = ./tests/stdlib/prerequisites/calendar_configuration.ex;
         entry = "NativeCalendarConfigurationContract.main";
@@ -2580,7 +2580,7 @@
             has("Application.put_env/3") and has("Application.delete_env/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      configuredDateTimeEvidence = calendarEvidence {
+      configuredDateTimeEvidence = compiledEvidence {
         name = "datetime-configured-provider";
         fixture = ./tests/stdlib/prerequisites/datetime_configured_provider.ex;
         entry = "NativeConfiguredDateTimeContract.main";
@@ -2598,7 +2598,7 @@
           (.adapters | has("exnative_bif.calendar_wall_period/3") and has("Application.fetch_env!/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      calendarISODaysEvidence = calendarEvidence {
+      calendarISODaysEvidence = compiledEvidence {
         name = "calendar-iso-days";
         fixture = ./tests/stdlib/prerequisites/calendar_iso_days.ex;
         entry = "NativeCalendarISODaysContract.main";
@@ -2665,7 +2665,7 @@
           (.adapters | has("exnative_bif.calendar_day_rollover/1"))' "$missing_report"
         cp "$missing_report" "$out/missing-reachability.json"
       '';
-      nonISODateTimeEvidence = calendarEvidence {
+      nonISODateTimeEvidence = compiledEvidence {
         name = "datetime-non-iso";
         fixture = ./tests/stdlib/prerequisites/datetime_non_iso.ex;
         entry = "NativeNonISODateTimeContract.main";
@@ -2687,7 +2687,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeUnixEvidence = calendarEvidence {
+      dateTimeUnixEvidence = compiledEvidence {
         name = "datetime-unix";
         fixture = ./tests/stdlib/prerequisites/datetime_unix.ex;
         entry = "NativeDateTimeUnixContract.main";
@@ -2710,7 +2710,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeShiftZoneEvidence = calendarEvidence {
+      dateTimeShiftZoneEvidence = compiledEvidence {
         name = "datetime-shift-zone";
         fixture = ./tests/stdlib/prerequisites/datetime_shift_zone.ex;
         entry = "NativeDateTimeShiftZoneContract.main";
@@ -2733,7 +2733,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateGregorianOperationsEvidence = calendarEvidence {
+      dateGregorianOperationsEvidence = compiledEvidence {
         name = "date-gregorian-operations";
         fixture = ./tests/stdlib/prerequisites/date_gregorian_operations.ex;
         entry = "NativeDateGregorianContract.main";
@@ -2758,7 +2758,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOTextEvidence = calendarEvidence {
+      calendarISOTextEvidence = compiledEvidence {
         name = "calendar-iso-text";
         fixture = ./tests/stdlib/prerequisites/calendar_iso_text.ex;
         entry = "NativeCalendarISOTextContract.main";
@@ -2789,7 +2789,7 @@
             }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeISOTextEvidence = calendarEvidence {
+      dateTimeISOTextEvidence = compiledEvidence {
         name = "datetime-iso-text";
         fixture = ./tests/stdlib/prerequisites/datetime_iso_text.ex;
         entry = "NativeDateTimeISOTextContract.main";
@@ -2815,7 +2815,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeISOOutputEvidence = calendarEvidence {
+      dateTimeISOOutputEvidence = compiledEvidence {
         name = "datetime-iso-output";
         fixture = ./tests/stdlib/prerequisites/datetime_iso_output.ex;
         entry = "NativeDateTimeISOOutputContract.main";
@@ -2839,7 +2839,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOIodataEvidence = calendarEvidence {
+      calendarISOIodataEvidence = compiledEvidence {
         name = "calendar-iso-iodata";
         fixture = ./tests/stdlib/prerequisites/calendar_iso_iodata.ex;
         entry = "NativeCalendarISOIodataContract.main";
@@ -2862,7 +2862,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      gregorianEpochEvidence = calendarEvidence {
+      gregorianEpochEvidence = compiledEvidence {
         name = "gregorian-epoch";
         fixture = ./tests/stdlib/prerequisites/gregorian_epoch_conversions.ex;
         entry = "NativeGregorianEpochContract.main";
@@ -2890,7 +2890,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarErlangTuplesEvidence = calendarEvidence {
+      calendarErlangTuplesEvidence = compiledEvidence {
         name = "calendar-erlang-tuples";
         fixture = ./tests/stdlib/prerequisites/calendar_erlang_tuples.ex;
         entry = "NativeCalendarErlangTuplesContract.main";
@@ -2917,7 +2917,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      naiveErlangTuplesEvidence = calendarEvidence {
+      naiveErlangTuplesEvidence = compiledEvidence {
         name = "naive-erlang-tuples";
         fixture = ./tests/stdlib/prerequisites/naive_erlang_tuples.ex;
         entry = "NativeNaiveErlangTuplesContract.main";
@@ -2976,7 +2976,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarStrftimeEvidence = calendarEvidence {
+      calendarStrftimeEvidence = compiledEvidence {
         name = "calendar-strftime";
         fixture = ./tests/stdlib/prerequisites/calendar_strftime.ex;
         entry = "NativeCalendarStrftimeContract.main";
@@ -3268,7 +3268,7 @@
       ];
       fileStreamCountEvidence = fileStreamEvidenceFor "file-stream-count" "file_stream_count"
         "FileStreamCountContract.main/0" [ "Enumerable.File.Stream.count/1" ];
-      calendarPublicShiftsEvidence = calendarEvidence {
+      calendarPublicShiftsEvidence = compiledEvidence {
         name = "calendar-public-shifts";
         fixture = ./tests/stdlib/prerequisites/calendar_public_shifts.ex;
         entry = "NativeCalendarPublicShiftsContract.main";
@@ -3336,7 +3336,7 @@
           ${calendarDateRangeWarningApp.src}/reachability.json
         cp "$report" "$out/reachability.json"
       '';
-      calendarDurationInputsEvidence = calendarEvidence {
+      calendarDurationInputsEvidence = compiledEvidence {
         name = "calendar-duration-inputs";
         fixture = ./tests/stdlib/prerequisites/calendar_duration_inputs.ex;
         entry = "NativeCalendarDurationInputsContract.main";
@@ -3358,7 +3358,7 @@
         }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOShiftsEvidence = calendarEvidence {
+      calendarISOShiftsEvidence = compiledEvidence {
         name = "calendar-iso-shifts";
         fixture = ./tests/stdlib/prerequisites/calendar_iso_shifts.ex;
         entry = "NativeCalendarISOShiftsContract.main";
@@ -3381,7 +3381,7 @@
         }
         cp "$report" "$out/reachability.json"
       '';
-      calendarDurationParsingEvidence = calendarEvidence {
+      calendarDurationParsingEvidence = compiledEvidence {
         name = "calendar-duration-parsing";
         fixture = ./tests/stdlib/prerequisites/calendar_duration_parsing.ex;
         entry = "NativeCalendarDurationParsingContract.main";
@@ -3402,7 +3402,7 @@
             has("Bitwise.bor/2") and has("Bitwise.bsl/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      calendarDatePartsEvidence = calendarEvidence {
+      calendarDatePartsEvidence = compiledEvidence {
         name = "calendar-date-parts";
         fixture = ./tests/stdlib/prerequisites/calendar_date_parts.ex;
         entry = "NativeCalendarDatePartsContract.main";
@@ -3488,7 +3488,7 @@
           }
         cp "$actor_report" "$out/actor-reachability.json"
       '';
-      naiveTimeComparisonEvidence = calendarEvidence {
+      naiveTimeComparisonEvidence = compiledEvidence {
         name = "naive-time-comparison";
         fixture = ./tests/stdlib/prerequisites/naive_time_comparison.ex;
         entry = "NativeNaiveTimeComparisonContract.main";
@@ -3513,7 +3513,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      timeFractionOperationsEvidence = calendarEvidence {
+      timeFractionOperationsEvidence = compiledEvidence {
         name = "time-fraction-operations";
         fixture = ./tests/stdlib/prerequisites/time_fraction_operations.ex;
         entry = "NativeTimeFractionOperationsContract.main";
@@ -3537,7 +3537,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeAddFormatEvidence = calendarEvidence {
+      dateTimeAddFormatEvidence = compiledEvidence {
         name = "datetime-add-format";
         fixture = ./tests/stdlib/prerequisites/datetime_add_format.ex;
         entry = "NativeDateTimeAddFormatContract.main";
@@ -3560,7 +3560,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      naiveTimeAddEvidence = calendarEvidence {
+      naiveTimeAddEvidence = compiledEvidence {
         name = "naive-time-add";
         fixture = ./tests/stdlib/prerequisites/naive_time_add.ex;
         entry = "NativeNaiveTimeAddContract.main";
@@ -3584,7 +3584,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarFixedUnitsEvidence = calendarEvidence {
+      calendarFixedUnitsEvidence = compiledEvidence {
         name = "calendar-fixed-units";
         fixture = ./tests/stdlib/prerequisites/calendar_fixed_units.ex;
         entry = "NativeCalendarFixedUnitsContract.main";
@@ -3605,7 +3605,7 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeComparisonEvidence = calendarEvidence {
+      dateTimeComparisonEvidence = compiledEvidence {
         name = "datetime-comparison";
         fixture = ./tests/stdlib/prerequisites/datetime_comparison.ex;
         entry = "NativeDateTimeComparisonContract.main";
@@ -3687,16 +3687,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dynamicStructEvidence = pkgs.runCommand "exnative-dynamic-struct-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dynamicStructEvidence = compiledEvidence {
+        name = "dynamic-struct";
+        fixture = ./tests/stdlib/prerequisites/dynamic_struct.ex;
+        entry = "NativeDynamicStructContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/dynamic_struct.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDynamicStructContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dynamicStructApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3901,16 +3896,12 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      nestedGraphemeEvidence = pkgs.runCommand "exnative-nested-grapheme-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      nestedGraphemeEvidence = graphemeEvidence {
+        name = "nested-grapheme";
+        fixture = ./tests/stdlib/prerequisites/unicode_nested_grapheme.ex;
+        entry = "NativeNestedGraphemeContract.main";
+        flags = "+S 2:2";
       } ''
-        mkdir "$out" beam
-        timeout 120 elixirc -o beam ${./tests/stdlib/prerequisites/unicode_nested_grapheme.ex}
-        timeout 120 elixir -pa beam -e 'NativeNestedGraphemeContract.main()' \
-          > "$out/beam.out" 2>"$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         test "$(wc -l < "$out/beam.out")" = 809
         test "$(tail -n 1 "$out/beam.out")" = complete
@@ -3963,16 +3954,12 @@
         done
         cp ${erlangStringLengthApp.src}/reachability.json "$out/reachability.json"
       '';
-      improperGraphemeEvidence = pkgs.runCommand "exnative-improper-grapheme-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2 +fnu";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      improperGraphemeEvidence = graphemeEvidence {
+        name = "improper-grapheme";
+        fixture = ./tests/stdlib/prerequisites/unicode_improper_grapheme.ex;
+        entry = "NativeImproperGraphemeContract.main";
+        flags = "+S 2:2 +fnu";
       } ''
-        mkdir "$out" beam
-        timeout 120 elixirc -o beam ${./tests/stdlib/prerequisites/unicode_improper_grapheme.ex}
-        timeout 120 elixir -pa beam -e 'NativeImproperGraphemeContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         test "$(wc -l < "$out/beam.out")" = 776
         test "$(tail -n 1 "$out/beam.out")" = complete
@@ -4655,18 +4642,11 @@
         done
         cp ${pathChardataApp.src}/reachability.json "$out/reachability.json"
       '';
-      pathArgumentEvidence = pkgs.runCommand "exnative-path-argument-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2 +fnu -no_dot_erlang";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      pathArgumentEvidence = rescueEvidence {
+        name = "path-argument";
+        fixture = ./tests/stdlib/prerequisites/path_argument_reasons.ex;
+        entry = "NativePathArgumentReasons.main";
       } ''
-        mkdir "$out" compiled
-        elixirc -o compiled ${./tests/stdlib/prerequisites/path_argument_reasons.ex} \
-          2> "$out/compile.stderr" || { cat "$out/compile.stderr" >&2; exit 1; }
-        test ! -s "$out/compile.stderr"
-        timeout 120 elixir -pa compiled -e 'NativePathArgumentReasons.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
         timeout 120 env -i PATH=/unavailable ${pathArgumentApp} \
           > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
         test "$(tail -n 1 "$out/beam.out")" = complete
@@ -4683,18 +4663,11 @@
         done
         cp ${pathArgumentApp.src}/reachability.json "$out/reachability.json"
       '';
-      unicodeRescueEvidence = pkgs.runCommand "exnative-unicode-rescue-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2 +fnu -no_dot_erlang";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      unicodeRescueEvidence = rescueEvidence {
+        name = "unicode-rescue";
+        fixture = ./tests/stdlib/prerequisites/unicode_rescue.ex;
+        entry = "NativeUnicodeRescueContract.main";
       } ''
-        mkdir "$out" compiled
-        elixirc -o compiled ${./tests/stdlib/prerequisites/unicode_rescue.ex} \
-          2> "$out/compile.stderr" || { cat "$out/compile.stderr" >&2; exit 1; }
-        test ! -s "$out/compile.stderr"
-        timeout 120 elixir -pa compiled -e 'NativeUnicodeRescueContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
         timeout 120 env -i PATH=/unavailable ${unicodeRescueApp} \
           > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
         test "$(tail -n 1 "$out/beam.out")" = complete
@@ -5067,18 +5040,35 @@
       compareReference = compareReferenceWith {
         copy = reference: ''cp ${reference}/beam* "$out/"'';
       };
-      compareCorpus = compareReferenceWith {
+      compareCorpus = compareCorpusWith "+S 2:2";
+      compareCorpusWith = flags: compareReferenceWith {
+        inherit flags;
         environment = { ERL_CRASH_DUMP_SECONDS = 0; };
         copy = reference: ''cp -R --no-preserve=mode ${reference}/. "$out/"'';
       };
-      # Fixed calendar inputs allow both profiles to reuse compiled fixture
+      # Fixed inputs allow both profiles to reuse compiled fixture
       # modules and their output. Keep live clock checks in their own sandbox.
-      calendarEvidence = { name, fixture, entry }: compareCorpus name ''
+      compiledEvidence = { name, fixture, entry }: compareCorpus name ''
         mkdir -p "$out/beam"
         timeout 120 elixirc -o "$out/beam" ${fixture}
         timeout 120 elixir -pa "$out/beam" -e '${entry}()' \
           > "$out/beam.out" 2> "$out/beam.stderr"
       '';
+      graphemeEvidence = { name, fixture, entry, flags }: assert builtins.isString flags && flags != ""; compareCorpusWith flags name ''
+        mkdir beam
+        timeout 120 elixirc -o beam ${fixture}
+        timeout 120 elixir -pa beam -e '${entry}()' \
+          > "$out/beam.out" 2> "$out/beam.stderr"
+      '';
+      rescueEvidence = { name, fixture, entry }:
+        compareCorpusWith "+S 2:2 +fnu -no_dot_erlang" name ''
+          mkdir compiled
+          elixirc -o compiled ${fixture} \
+            2> "$out/compile.stderr" || { cat "$out/compile.stderr" >&2; exit 1; }
+          test ! -s "$out/compile.stderr"
+          timeout 120 elixir -pa compiled -e '${entry}()' \
+            > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        '';
       scriptEvidence = scriptWith compareCorpus;
       # These fixtures historically published only stdout from Elixir.
       # Reject unexpected diagnostics while keeping the evidence layout.
@@ -5094,24 +5084,71 @@
         timeout 120 elixir -r ${fixture} \
           -e '${entry}()' > "$out/beam.out" 2> "$out/beam.stderr"
       '';
-      compareReferenceWith = { copy, environment ? {} }: name: commands: checks:
+      compareReferenceWith = { copy, environment ? {}, flags ? "+S 2:2" }: name: commands: checks:
         let
-          reference = pkgs.runCommand "exnative-${name}-reference" (environment // {
+          env = environment // pkgs.lib.optionalAttrs (flags != null) { ERL_FLAGS = flags; };
+          reference = pkgs.runCommand "exnative-${name}-reference" (env // {
             nativeBuildInputs = [ elixir beam.erlang ];
             LANG = "C.UTF-8";
-            ERL_FLAGS = "+S 2:2";
           }) ''
             mkdir "$out"
             ${commands}
           '';
-        in pkgs.runCommand "exnative-${name}-evidence" (environment // {
+        in pkgs.runCommand "exnative-${name}-evidence" (env // {
           nativeBuildInputs = [ pkgs.jq ];
           LANG = "C.UTF-8";
-          ERL_FLAGS = "+S 2:2";
           passthru = { inherit reference; };
         }) ''
           mkdir "$out"
           ${copy reference}
+          ${checks}
+        '';
+      # Render the same cases twice. Only the native checks depend on
+      # the applications, so each scheduler count has one shared oracle.
+      taskEvidence = { name, cases, compiled ? false }: checks:
+        assert cases != [];
+        assert pkgs.lib.allUnique (map (c: c.label) cases);
+        let
+          each = render: pkgs.lib.concatMapStringsSep "\n" render cases;
+          oracle = if compiled then ''
+            mkdir -p "$out/$label-beam"
+            ERL_FLAGS="+S 1:1" timeout 120 elixirc -o "$out/$label-beam" "$source" \
+              > "$out/$label-compile.stdout" 2> "$out/$label-compile.stderr"
+            test ! -s "$out/$label-compile.stderr"
+            args=(-pa "$out/$label-beam")
+          '' else ''
+            args=(-r "$source")
+          '';
+        in compareCorpusWith null name ''
+          reference_workers() {
+            local label=$1 source=$2 entry=$3
+            local -a args
+            ${oracle}
+            for workers in 1 2 4; do
+              prefix="$out/$label$workers"
+              ERL_FLAGS="+S $workers:$workers" timeout 120 elixir "''${args[@]}" -e "$entry" \
+                > "$prefix.beam" 2> "$prefix.beam.stderr"
+            done
+          }
+          ${each (c: ''reference_workers "${c.label}" ${c.fixture} '${c.entry}()' '')}
+        '' ''
+          compare_workers() {
+            local label=$1 binary=$2 completion=$3
+            for workers in 1 2 4; do
+              prefix="$out/$label$workers"
+              test ! -s "$prefix.beam.stderr"
+              if [[ -n "$completion" ]]; then
+                test "$(tail -n 1 "$prefix.beam")" = "$completion"
+              fi
+              if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$binary" \
+                > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+                cat "$prefix.native.stderr" >&2
+                exit 1
+              fi
+              diff -u "$prefix.beam" "$prefix.native"
+            done
+          }
+          ${each (c: ''compare_workers "${c.label}" ${c.app} "${c.completion or ""}"'')}
           ${checks}
         '';
       referenceEvidence = { name, fixture, entry, app, adapters }:
@@ -5650,37 +5687,25 @@
         "NativeTaskShutdownContract.main/0" { actorVendor = actorBigintVendor; };
       pinnedMessagePayloadApp = applicationTargetWith "actor" ./tests/stdlib/native "pinned_message_payload"
         "NativePinnedMessagePayload.main/0" { actorVendor = actorBigintVendor; };
-      taskAwaitEvidence = pkgs.runCommand "exnative-task-await-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      taskAwaitEvidence = taskEvidence {
+        name = "task-await";
+        cases = [
+          { label = "await-"; fixture = ./tests/stdlib/native/task_await.ex;
+            entry = "NativeTaskAwaitContract.main"; app = taskAwaitApp; }
+          { label = "await-many-"; fixture = ./tests/stdlib/native/task_await_many.ex;
+            entry = "NativeTaskAwaitManyContract.main"; app = taskAwaitManyApp; }
+          { label = "shutdown-"; fixture = ./tests/stdlib/native/task_shutdown.ex;
+            entry = "NativeTaskShutdownContract.main"; app = taskShutdownApp; }
+          { label = "pinned-message-"; fixture = ./tests/stdlib/native/pinned_message_payload.ex;
+            entry = "NativePinnedMessagePayload.main"; app = pinnedMessagePayloadApp; }
+          { label = "recursive-exit-"; fixture = ./tests/stdlib/native/recursive_actor_exit.ex;
+            entry = "NativeRecursiveExitChain.main"; app = recursiveActorExitApp; }
+          { label = "inspect-exit-"; fixture = ./tests/stdlib/native/recursive_exit_value.ex;
+            entry = "NativeRecursiveExitValue.main"; app = recursiveExitInspectionApp; }
+          { label = "join-exit-"; fixture = ./tests/stdlib/native/recursive_exit_join.ex;
+            entry = "NativeRecursiveExitJoinContract.main"; app = recursiveExitJoinApp; }
+        ];
       } ''
-        mkdir "$out"
-        compare_workers() {
-          label=$1
-          source=$2
-          entry=$3
-          binary=$4
-          for workers in 1 2 4; do
-            prefix="$out/$label-$workers"
-            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r "$source" -e "$entry" \
-              > "$prefix.beam" 2> "$prefix.beam.stderr"
-            test ! -s "$prefix.beam.stderr"
-            if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$binary" \
-              > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
-              cat "$prefix.native.stderr" >&2
-              exit 1
-            fi
-            diff -u "$prefix.beam" "$prefix.native"
-          done
-        }
-        compare_workers await ${./tests/stdlib/native/task_await.ex} 'NativeTaskAwaitContract.main()' ${taskAwaitApp}
-        compare_workers await-many ${./tests/stdlib/native/task_await_many.ex} 'NativeTaskAwaitManyContract.main()' ${taskAwaitManyApp}
-        compare_workers shutdown ${./tests/stdlib/native/task_shutdown.ex} 'NativeTaskShutdownContract.main()' ${taskShutdownApp}
-        compare_workers pinned-message ${./tests/stdlib/native/pinned_message_payload.ex} 'NativePinnedMessagePayload.main()' ${pinnedMessagePayloadApp}
-        compare_workers recursive-exit ${./tests/stdlib/native/recursive_actor_exit.ex} 'NativeRecursiveExitChain.main()' ${recursiveActorExitApp}
-        compare_workers inspect-exit ${./tests/stdlib/native/recursive_exit_value.ex} 'NativeRecursiveExitValue.main()' ${recursiveExitInspectionApp}
-        compare_workers join-exit ${./tests/stdlib/native/recursive_exit_join.ex} 'NativeRecursiveExitJoinContract.main()' ${recursiveExitJoinApp}
         grep -Fx 'received both wrappers and the original reason' "$out/recursive-exit-1.beam"
         report=${taskAwaitApp.src}/reachability.json
         jq -e '
@@ -5723,38 +5748,16 @@
         "NativeTaskYieldIgnoreContract.main/0" { actorVendor = actorBigintVendor; };
       taskYieldManyApp = applicationTargetWith "actor" ./tests/stdlib/native "task_yield_many"
         "NativeTaskYieldManyContract.main/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
-      taskYieldIgnoreEvidence = pkgs.runCommand "exnative-task-yield-ignore-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      taskYieldIgnoreEvidence = taskEvidence {
+        name = "task-yield-ignore";
+        compiled = true;
+        cases = [
+          { label = ""; fixture = ./tests/stdlib/native/task_yield_ignore.ex;
+            entry = "NativeTaskYieldIgnoreContract.main"; app = taskYieldIgnoreApp; }
+          { label = "many-"; fixture = ./tests/stdlib/native/task_yield_many.ex;
+            entry = "NativeTaskYieldManyContract.main"; app = taskYieldManyApp; completion = "completed"; }
+        ];
       } ''
-        mkdir "$out"
-        compare_yields() {
-          local label=$1 source=$2 entry=$3 program=$4 completion=''${5-}
-          mkdir -p "$out/$label-beam"
-          ERL_FLAGS="+S 1:1" timeout 120 elixirc -o "$out/$label-beam" "$source" \
-            > "$out/$label-compile.stdout" 2> "$out/$label-compile.stderr"
-          test ! -s "$out/$label-compile.stderr"
-          for workers in 1 2 4; do
-            prefix="$out/$label$workers"
-            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -pa "$out/$label-beam" \
-              -e "$entry" > "$prefix.beam" 2> "$prefix.beam.stderr"
-            test ! -s "$prefix.beam.stderr"
-            if [[ -n "$completion" ]]; then
-              test "$(tail -n 1 "$prefix.beam")" = "$completion"
-            fi
-            if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$program" \
-              > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
-              cat "$prefix.native.stderr" >&2
-              exit 1
-            fi
-            diff -u "$prefix.beam" "$prefix.native"
-          done
-        }
-        compare_yields "" ${./tests/stdlib/native/task_yield_ignore.ex} \
-          'NativeTaskYieldIgnoreContract.main()' ${taskYieldIgnoreApp}
-        compare_yields many- ${./tests/stdlib/native/task_yield_many.ex} \
-          'NativeTaskYieldManyContract.main()' ${taskYieldManyApp} completed
         report=${taskYieldIgnoreApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and

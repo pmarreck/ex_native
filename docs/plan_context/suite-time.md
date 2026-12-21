@@ -906,3 +906,45 @@ All 100 timed outputs matched across five alternating rounds on Linux
 AMD64. Median summed user and system CPU time for the commands fell
 from 22.721 to 11.730 seconds, including reference copies and
 excluding application builds.
+
+### Compiled struct, grapheme and exception fixtures
+
+Five more pairs use shared reference builds. The struct test keeps
+its compiled modules, the two grapheme tests compile in scratch
+directories, and the argument and rescue tests still reject compiler
+diagnostics. The Nix evaluation checked the language, Erlang flags
+and crash dump settings against both original profiles for each case.
+
+Forced rebuilds reproduced all five references. All 96 files in
+the ten evidence directories matched in contents and modes. The
+checks rejected one-byte changes to reference and native stdout and
+stderr in all 40 controls. Both separate compiler stderr controls
+failed at the empty diagnostic check.
+
+All 125 timed outputs matched across five alternating rounds on Linux
+AMD64. Median total command CPU time fell from 11.181 to 5.926 seconds,
+including copies and excluding application builds.
+
+### Task await, shutdown and yield checks
+
+Nine fixtures keep separate runs for one, two and four workers. The
+two profiles share 27 Elixir runs and two compilations. Both still
+check every native program, its output and its reachability. Nix
+rejects an empty table, duplicate labels and missing grapheme flags.
+A graph check confirmed 74 distinct reference derivations, each
+shared between two distinct evidence derivations.
+
+Both Task references reproduced on forced rebuild. All 246 files in
+the four directories matched in contents and modes. All 216 controls
+rejected one-byte changes to either side's stdout or stderr in one
+worker run. Forcing Elixir to exit with status 7 propagated that
+status. Removing the final completion line for two workers failed
+both profiles.
+
+The first measurement script used an incorrect row count. A separate
+check compared every timed output again and reconstructed the 50
+samples from the command logs. After the label guards and local
+argument array went in, a fresh five-round run on Linux AMD64
+reproduced all 50 outputs. Median summed command CPU time fell
+from 36.073 to 18.444 seconds including copies and excluding
+application builds.
