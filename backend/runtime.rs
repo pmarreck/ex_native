@@ -1,6 +1,8 @@
 // A process-local term arena. Generated functions use i32 handles; control
 // flow, branches, evaluation order and calls live in the generated Wasm.
 mod abi;
+mod collection;
+use collection::Scope;
 mod integer;
 #[cfg(feature = "promoted")]
 type ExnShared<T> = Rc<T>;
@@ -37,6 +39,15 @@ fn text(value: impl Into<Rc<str>>) -> Term {
     Text(value.into())
 }
 impl Term {
+    fn bytes(&self) -> usize {
+        match self {
+            #[cfg(feature = "promoted")]
+            Big(i) => integer::bytes(i),
+            Atom(s) | Text(s) => s.len(),
+            List(v) | Tuple(v) => v.len() * 4,
+            _ => 0,
+        }
+    }
     fn integer(&self) -> i64 {
         if let Int(i) = self {
             *i
@@ -90,10 +101,16 @@ fn compare_mixed(i: i64, f: f64) -> Ordering {
     i.cmp(&(f as i64))
         .then_with(|| 0.0f64.partial_cmp(&f.fract()).unwrap())
 }
+const OPERATIONS: usize = 500_000;
+const TERM_LIMIT: usize = 200_001;
+const BYTE_LIMIT: usize = 16 * 1024 * 1024;
 struct Arena {
+    frames: Vec<Scope>,
+    interval: usize,
     takes: Vec<take::Take>,
     terms: Vec<Term>,
     fuel: usize,
+    work: collection::Work,
     bytes: usize,
 }
 impl Arena {
@@ -101,14 +118,8 @@ impl Arena {
         &self.terms[i as usize]
     }
     fn save(&mut self, t: Term) -> i32 {
-        self.bytes += match &t {
-            #[cfg(feature = "promoted")]
-            Big(i) => integer::bytes(i),
-            Atom(s) | Text(s) => s.len(),
-            List(v) | Tuple(v) => v.len() * 4,
-            _ => 0,
-        };
-        if self.terms.len() > 200_000 || self.bytes > 16 * 1024 * 1024 {
+        self.bytes += t.bytes();
+        if self.terms.len() >= TERM_LIMIT || self.bytes > BYTE_LIMIT {
             fail("program exceeded the term memory limit")
         }
         self.terms.push(t);
@@ -217,25 +228,53 @@ impl Arena {
         }
     }
     fn operate(&mut self, a: i32, b: i32, op: Op) -> i32 {
-        self.fuel = self
-            .fuel
-            .checked_sub(1)
-            .unwrap_or_else(|| fail("operation limit exceeded"));
+        if !matches!(op, Op::Enter | Op::Leave | Op::KeepState) {
+            self.fuel = self
+                .fuel
+                .checked_sub(1)
+                .unwrap_or_else(|| fail("operation limit exceeded"));
+        }
         let bits = (a as u32 as u64) | ((b as u32 as u64) << 32);
         let x = || self.get(a);
         let y = || self.get(b);
         let value = match op {
-            Op::Tick => return 0,
+            Op::Tick => {
+                if b == 0 {
+                    return a;
+                }
+                if self.frames.is_empty() {
+                    self.interval = b as usize;
+                    self.frames.push(Scope::new(self));
+                }
+                let frame = self.frames.last_mut().unwrap();
+                return frame.keep(&mut self.terms, &mut self.bytes, &mut self.work, a);
+            }
+            Op::Enter => {
+                self.frames.push(Scope::new(self));
+                return a;
+            }
+            Op::Leave => {
+                let mut frame = self.frames.pop().expect("active call");
+                return frame.keep(&mut self.terms, &mut self.bytes, &mut self.work, a);
+            }
             Op::StartTake => {
                 let n = x().integer();
-                self.takes.push(take::Take::new(n));
+                self.takes.push(take::Take::new(n, self));
                 return i32::from(n != 0);
             }
             Op::TakeBatch => {
                 let pending = self.takes.last_mut().expect("active stream");
                 return i32::from(pending.accept(&self.terms[a as usize]));
             }
-            Op::FinishTake => self.takes.pop().expect("active stream").finish(),
+            Op::KeepState => {
+                let pending = self.takes.last_mut().expect("active stream");
+                return pending.keep(&mut self.terms, &mut self.bytes, &mut self.work, a, false);
+            }
+            Op::FinishTake => {
+                let mut pending = self.takes.pop().expect("active stream");
+                pending.keep(&mut self.terms, &mut self.bytes, &mut self.work, 0, true);
+                pending.finish()
+            }
             Op::JoinList => {
                 let separator = y().string();
                 let mut out = String::new();
@@ -280,7 +319,7 @@ impl Arena {
                     fail("invalid collection")
                 };
                 self.bytes += 4;
-                if self.bytes > 16 * 1024 * 1024 {
+                if self.bytes > BYTE_LIMIT {
                     fail("program exceeded the term memory limit")
                 }
                 v.push(b);
@@ -377,7 +416,18 @@ impl Arena {
         self.save(value)
     }
 }
-thread_local! { static HEAP:RefCell<Arena> = RefCell::new(Arena { takes:vec![], terms:vec![atom("nil")], fuel:500_000, bytes:0 }); }
+thread_local! {
+    static HEAP: RefCell<Arena> = RefCell::new(Arena {
+        frames: vec![],
+        interval: 0,
+        takes: vec![],
+        terms: vec![atom("nil")],
+        fuel: OPERATIONS,
+        // Allow 16 scanned handles per operation across the whole run.
+        work: collection::Work(16 * OPERATIONS),
+        bytes: 0,
+    });
+}
 static mut BUFFER: [u8; 65536] = [0; 65536];
 #[unsafe(no_mangle)]
 pub extern "C" fn space() -> *mut u8 {

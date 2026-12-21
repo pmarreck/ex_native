@@ -11,4 +11,5 @@ export WASMTIME="$(nix build --no-link --print-out-paths "$ref#wasmtime")/bin/wa
 export PW_PATH="$(nix build --no-link --print-out-paths "$ref#playwright")"
 export CHROME="${CHROME:-$(command -v chromium)}"
 test -x "$CHROME"
+node tests/heap.mjs "$site/assets/exn.wasm"
 node tests/browser.mjs "$site"

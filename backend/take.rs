@@ -1,17 +1,19 @@
 // Each active enumeration owns its result. No allocation proportional
 // to an unchecked bound. A negative take retains only the final suffix.
-use super::{Term, fail};
+use super::{Arena, Term, collection::Scope, fail};
 use std::collections::VecDeque;
 
 pub(super) struct Take {
+    pub(super) scope: Scope,
     limit: usize,
     suffix: bool,
     values: VecDeque<i32>,
 }
 
 impl Take {
-    pub(super) fn new(n: i64) -> Self {
+    pub(super) fn new(n: i64, arena: &Arena) -> Self {
         Self {
+            scope: Scope::new(arena),
             limit: usize::try_from(n.unsigned_abs()).unwrap_or(usize::MAX),
             suffix: n < 0,
             values: VecDeque::new(),
@@ -38,6 +40,25 @@ impl Take {
             }
             _ => fail("expected a list or :halt from Stream.resource"),
         }
+    }
+
+    // The final state survives through cleanup. After cleanup only the
+    // retained output survives, even for a negative take or an early halt.
+    pub(super) fn keep(
+        &mut self,
+        terms: &mut Vec<Term>,
+        bytes: &mut usize,
+        work: &mut super::collection::Work,
+        state: i32,
+        finished: bool,
+    ) -> i32 {
+        if !self.scope.due(terms.len(), *bytes, finished) {
+            return state;
+        }
+        self.values.push_back(state);
+        self.scope
+            .collect(terms, bytes, work, self.values.make_contiguous());
+        self.values.pop_back().unwrap()
     }
 
     pub(super) fn finish(self) -> Term {

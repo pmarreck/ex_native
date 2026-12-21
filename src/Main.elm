@@ -13,7 +13,7 @@ import Rotation
 import Time
 
 
-port submit : { id : Int, source : String, argument : String, promote : Bool } -> Cmd msg
+port submit : { id : Int, source : String, argument : String, promote : Bool, gc : String } -> Cmd msg
 
 
 port interrupted : (() -> msg) -> Sub msg
@@ -31,12 +31,65 @@ port route : (String -> msg) -> Sub msg
 port save : { name : String, content : String } -> Cmd msg
 
 
+type Collection
+    = Adaptive
+    | Compact
+    | Arena
+
+
+policyName : Collection -> String
+policyName policy =
+    case policy of
+        Adaptive ->
+            "adaptive"
+
+        Compact ->
+            "compact"
+
+        Arena ->
+            "arena"
+
+
+collectionControl : Collection -> Html Msg
+collectionControl current =
+    let
+        choices : List ( Collection, String )
+        choices =
+            [ ( Adaptive, "Adaptive" ), ( Compact, "Compact" ), ( Arena, "Arena" ) ]
+
+        choose : String -> Msg
+        choose value =
+            choices
+                |> List.filter (\( mode, _ ) -> policyName mode == value)
+                |> List.head
+                |> Maybe.map Tuple.first
+                |> Maybe.withDefault current
+                |> Policy
+
+        option : ( Collection, String ) -> Html Msg
+        option ( mode, title ) =
+            Html.option [ A.value (policyName mode), A.selected (current == mode) ] [ text title ]
+    in
+    label [ A.class "gc" ]
+        [ text "GC"
+        , Html.select
+            [ A.attribute "aria-label" "Garbage collection"
+            , A.attribute "aria-describedby" "gc-help"
+            , onInput choose
+            ]
+            (List.map option choices)
+        , span [ A.id "gc-help" ]
+            [ text "Adaptive collects as the heap grows. Compact collects sooner and may use more CPU. Arena retains all allocations until exit and may hit the memory limit." ]
+        ]
+
+
 type alias Session =
     { all : List Example
     , chosen : Example
     , source : String
     , argument : String
     , promote : Bool
+    , gc : Collection
     , phase : Phase
     , serial : Int
     , editorKey : String
@@ -56,6 +109,7 @@ type Msg
     | Edit String
     | Argument String
     | Promote Bool
+    | Policy Collection
     | Reset
     | Start
     | Stop
@@ -112,8 +166,8 @@ shortcut =
             )
 
 
-select : String -> List Example -> Int -> Bool -> ( Model, Cmd Msg )
-select id all serial promote =
+select : String -> List Example -> Int -> Bool -> Collection -> ( Model, Cmd Msg )
+select id all serial promote gc =
     case List.filter (\item -> item.id == id) all |> List.head of
         Nothing ->
             case all of
@@ -121,10 +175,10 @@ select id all serial promote =
                     ( Unavailable "No examples available.", Cmd.none )
 
                 first :: _ ->
-                    select first.id all serial promote
+                    select first.id all serial promote gc
 
         Just item ->
-            start (Session all item item.source item.argument promote Idle serial (String.fromInt serial) Output)
+            start (Session all item item.source item.argument promote gc Idle serial (String.fromInt serial) Output)
 
 
 start : Session -> ( Model, Cmd Msg )
@@ -144,7 +198,7 @@ launch s =
             s.serial + 1
     in
     ( Ready { s | phase = Running id 0, serial = id, tab = Output }
-    , submit { id = id, source = s.source, argument = s.argument, promote = s.promote }
+    , submit { id = id, source = s.source, argument = s.argument, promote = s.promote, gc = policyName s.gc }
     )
 
 
@@ -152,7 +206,7 @@ update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case ( model, msg ) of
         ( Loading id, Loaded (Ok all) ) ->
-            select id all 0 True
+            select id all 0 True Adaptive
 
         ( Loading _, Loaded (Err _) ) ->
             ( Unavailable "Could not load examples. Check your connection and reload.", Cmd.none )
@@ -171,13 +225,16 @@ edit : Msg -> Session -> ( Model, Cmd Msg )
 edit msg s =
     case msg of
         Select id ->
-            select id s.all s.serial s.promote
+            select id s.all s.serial s.promote s.gc
 
         Reset ->
-            select s.chosen.id s.all s.serial s.promote
+            select s.chosen.id s.all s.serial s.promote s.gc
 
         Edit source ->
             ( Ready { s | source = source, phase = Idle, tab = Output }, cancel () )
+
+        Policy gc ->
+            ( Ready { s | gc = gc, phase = Idle, tab = Output }, cancel () )
 
         Promote enabled ->
             ( Ready { s | promote = enabled, phase = Idle, tab = Output }, cancel () )
@@ -327,7 +384,8 @@ workspace s =
                         ]
                         [ text "ⓘ" ]
                     , span [ A.id "integer-cost", A.attribute "role" "tooltip" ]
-                        [ text "Uses 64-bit integers until overflow, then switches to bignums. Fibonacci’s Wasm grew by 48,122 bytes (+11.0%). At F(90), median CPU time was 275 µs off and 274 µs on. The samples overlapped. Larger integers can take more time and memory." ]
+                        [ text "Uses 64-bit integers until overflow, then switches to bignums. Fibonacci’s Wasm grew by 48,115 bytes (+10.9%). At F(90), median CPU time was 283 µs off and 310 µs on. The samples overlapped. Larger integers can take more time and memory." ]
+                    , collectionControl s.gc
                     ]
                 , div [ A.class "controls" ]
                     [ label [ A.for "arg" ] [ text "Argument" ]

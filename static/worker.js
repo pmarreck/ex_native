@@ -39,10 +39,10 @@ async function execute(module, args, files, env = []) {
   }
 }
 
-async function compile(source, promote) {
+async function compile(source, promote, gc) {
   const root = new PreopenDirectory('.', new Map([['main.ex', new File(encoder.encode(source))]]));
   const compilation = await execute(compiler, ['exn', 'emit-rust', 'main.ex', '--native', '--out-dir', 'rust'], root,
-    ['EXN_BROWSER=1', 'EXN_BROWSER_INTEGERS=' + (promote ? 'promote' : 'checked')]);
+    ['EXN_BROWSER=1', 'EXN_BROWSER_GC=' + gc, 'EXN_BROWSER_INTEGERS=' + (promote ? 'promote' : 'checked')]);
   if (compilation.code) return {...compilation, output: 'Compiler error\n' + compilation.output};
   const files = root.dir.contents.get('rust').contents;
   const main = files.get('src').contents.get('main.rs').data;
@@ -61,7 +61,7 @@ async function compile(source, promote) {
   }
 }
 
-async function build({source, argument, promote}) {
+async function build({source, argument, promote, gc}) {
   if (source.length > 32768 || argument.length > 1024 || argument.includes('\0')) {
     throw Error('Use at most 32,768 source characters and 1,024 argument characters. Arguments cannot contain NUL.');
   }
@@ -70,7 +70,7 @@ async function build({source, argument, promote}) {
   const start = performance.now();
   let built;
   try {
-    built = await compile(source, promote);
+    built = await compile(source, promote, gc);
   } catch (error) {
     return {code: -1, output: error.message || String(error), compileMs: performance.now() - start};
   }

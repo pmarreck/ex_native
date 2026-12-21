@@ -30,6 +30,13 @@ fn compile(program: &Program) -> Result<Vec<u8>, String> {
         Ok("promote") | Err(std::env::VarError::NotPresent) => true,
         _ => return Err("EXN_BROWSER_INTEGERS must be promote or checked".into()),
     };
+    // Bake the policy into the program. Zero omits collection points.
+    let interval = match std::env::var("EXN_BROWSER_GC").as_deref() {
+        Ok("adaptive") | Err(std::env::VarError::NotPresent) => 2048,
+        Ok("compact") => 128,
+        Ok("arena") => 0,
+        _ => return Err("EXN_BROWSER_GC must be adaptive, compact or arena".into()),
+    };
     let link = Link::load(program, promote);
     let functions: BTreeMap<_, _> = program
         .functions
@@ -43,13 +50,17 @@ fn compile(program: &Program) -> Result<Vec<u8>, String> {
             link: &link,
             functions: &functions,
             code: vec![],
+            collect: interval != 0,
             locals: 0,
             vars: BTreeMap::new(),
             subjects: vec![],
             resource: None,
         };
-        b.constant(0, 0, Op::Tick);
-        b.code.push(0x1a);
+        // On return_call, the old frame is gone. Only the argument
+        // tuple crosses the transfer. Refresh it before reading any fields.
+        b.ins(0x20, 0);
+        b.apply(interval, Op::Tick);
+        b.ins(0x21, 0);
         for (i, (id, _)) in f.params.iter().enumerate() {
             b.ins(0x20, 0);
             b.apply(i as i32, Op::Item);
@@ -70,6 +81,7 @@ struct Body<'a> {
     link: &'a Link,
     functions: &'a BTreeMap<FunctionId, u32>,
     code: Vec<u8>,
+    collect: bool,
     locals: u32,
     vars: BTreeMap<u32, u32>,
     subjects: Vec<u32>,
@@ -166,13 +178,20 @@ impl Body<'_> {
             }
             K::TailCall { target, args, .. } | K::Call(target, args) => {
                 self.collection(args, Op::Tuple)?;
-                // return_call avoids growing the Wasm stack on a recursive loop.
-                let op = if matches!(x.kind, K::TailCall { .. }) {
-                    0x12
+                let index = *self.functions.get(target).ok_or_else(unsupported)?;
+                if matches!(x.kind, K::TailCall { .. }) {
+                    self.ins(0x12, index);
                 } else {
-                    0x10
-                };
-                self.ins(op, *self.functions.get(target).ok_or_else(unsupported)?)
+                    // Protect all caller temporaries, including partially
+                    // built containers and pending Wasm stack operands.
+                    if self.collect {
+                        self.apply(0, Op::Enter);
+                    }
+                    self.ins(0x10, index);
+                    if self.collect {
+                        self.apply(0, Op::Leave);
+                    }
+                }
             }
             K::Puts(v, channel, newline) => {
                 self.emit(v)?;

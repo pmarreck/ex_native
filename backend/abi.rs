@@ -60,4 +60,7 @@ operations!(
     JoinList,
     Sin,
     Cos,
+    KeepState,
+    Enter,
+    Leave,
 );

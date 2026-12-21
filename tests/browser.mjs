@@ -49,7 +49,7 @@ try {
   const cost = page.getByRole('tooltip');
   await page.getByText('Auto-promote integers to bignums',{exact:true}).hover();
   await cost.waitFor();
-  assert.match(await cost.innerText(),/48,122 bytes.*11\.0%.*275 µs off and 274 µs on.*overlapped/);
+  assert.match(await cost.innerText(),/48,115 bytes.*10\.9%.*283 µs off and 310 µs on.*overlapped/);
   await shot('cost');
   await page.mouse.move(0,0);
   await cost.waitFor({state:'hidden'});
@@ -193,9 +193,27 @@ end`);
   await compile(loop);
   await run('before\n:ok');
   await compile(loop.replace('10000','100000'));
-  await page.locator('.error').filter({hasText:/before\s+Runtime error: .*limit/}).waitFor();
+  await page.locator('.error').filter({hasText:/before\s+Runtime error: operation limit exceeded/}).waitFor();
   await compile(loop.replace('10000','3000').replace('do: loop(n - 1)', 'do: (IO.puts("12345678901234567890123456789012345678901234567890"); loop(n - 1))'));
   await page.locator('.error').filter({hasText:/before[\s\S]+Runtime error: Output exceeds/}).waitFor();
+  const gc = page.getByRole('combobox',{name:'Garbage collection'});
+  assert.equal(await gc.inputValue(),'adaptive');
+  const recursive = await readFile(new URL('./collection.ex',import.meta.url),'utf8');
+  const answer = oracle(recursive,'Collection.main()','12500');
+  await page.fill('#arg','12500');
+  await compile(recursive);
+  await run(answer);
+  assert.equal((await download('12500')).output,answer+'\n');
+  await gc.selectOption('arena');
+  await page.locator('.prompt').filter({hasText:'Run to compile'}).waitFor();
+  assert.equal(await page.getByText(/Download .wasm/).count(),0);
+  await page.keyboard.press('Control+Enter');
+  await page.locator('.error').filter({hasText:'program exceeded the term memory limit'}).waitFor();
+  await gc.selectOption('compact');
+  await page.keyboard.press('Control+Enter');
+  await run(answer);
+  assert.equal((await download('12500')).output,answer+'\n');
+  await gc.selectOption('adaptive');
   const formatting = 'defmodule Format do\n  def main do\n    IO.inspect(1.0e20)\n    IO.inspect(1.0e-5)\n    IO.inspect([72,105,10])\n  end\nend';
   const expected = oracle(formatting,'Format.main()');
   assert.equal(expected,'1.0e20\n1.0e-5\n~c"Hi\\n"');
@@ -222,15 +240,28 @@ end`);
     await page.keyboard.press('Control+Enter');
   };
   await page.getByText('Streaming π',{exact:true}).click();
-  const pi = '3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798214808651328230664709384460955058223172535940812848111745028410270193852110555964462294895493038196';
+  const first200 = '3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798214808651328230664709384460955058223172535940812848111745028410270193852110555964462294895493038196';
+  const piSource = await readFile(new URL('../samples/pi.ex',import.meta.url),'utf8');
+  const pi = oracle(piSource,'StreamingPi.main()','1000');
+  assert.equal(pi.length,1002);
+  assert.equal(pi.slice(0,202),first200);
   await run(pi.slice(0,52));
   await measured(page);
   await shot('pi');
   assert.equal((await download('10')).output,pi.slice(0,12)+'\n');
-  for(const arg of ['0','1','200','201','-1']){
+  for(const arg of ['0','1','200','201','1000','1001','-1']){
     await rerun(arg);
-    await run(arg==='0'?'3':arg==='1'?'3.1':arg==='200'?pi:'Enter a number from 0 to 200');
+    const n = Number(arg);
+    await run(n < 0 || n > 1000 ? 'Enter a number from 0 to 1000' : n === 0 ? '3' : pi.slice(0,n+2));
+    if (n === 1000) {
+      assert.equal((await download(arg)).output,pi+'\n');
+      await shot('pi-thousand');
+    }
   }
+  await gc.selectOption('compact');
+  await rerun('1000');
+  await run(pi);
+  await gc.selectOption('adaptive');
   await promote.uncheck();
   await rerun('50');
   await page.locator('.error').filter({hasText:'integer overflow'}).waitFor();
@@ -242,6 +273,14 @@ end`);
     await run(oracle(resource,'Batch.main()',arg));
   }
 
+  // Cross several collections with repeated handles, a child built
+  // after its container, outer captures, early completion and a suffix.
+  const stateful = await readFile(new URL('./stream-state.ex',import.meta.url),'utf8');
+  for (const arg of ['2300','-3']) {
+    await page.fill('#arg',arg);
+    await compile(stateful);
+    await run(oracle(stateful,'StreamState.main()',arg));
+  }
   const editor = page.locator('textarea');
   await editor.evaluate(el => { el.scrollTop=el.scrollHeight; });
   assert(await editor.evaluate(el => el.scrollTop>0));
@@ -300,13 +339,18 @@ end`);
   await run(rotated);
   await editor.evaluate(el => { el.scrollTop=el.scrollHeight; });
   assert(await editor.evaluate(el => el.scrollTop>0));
+  // Both runs print identical text. Wait for Elm to replace the keyed
+  // editor so the old answer cannot satisfy the new run's assertion.
+  const previousEditor = await editor.elementHandle();
   await page.getByText(/Reset/).click();
+  await page.waitForFunction(previous => !previous.isConnected, previousEditor);
+  await previousEditor.dispose();
   await run(rotated);
   assert.equal(await editor.evaluate(el => el.scrollTop),0);
   const checkControls = async () => {
-    assert(await page.evaluate(()=>[...document.querySelectorAll("button, a, input, textarea")].filter(e=>!e.disabled).every(e=>{const rect=e.getBoundingClientRect();return rect.left>=0 && rect.right<=innerWidth && (!e.matches("button,a") || getComputedStyle(e).cursor==="pointer")})));
+    assert(await page.evaluate(()=>[...document.querySelectorAll("button, a, input, select, textarea")].filter(e=>!e.disabled).every(e=>{const rect=e.getBoundingClientRect();return rect.left>=0 && rect.right<=innerWidth && (!e.matches("button,a") || getComputedStyle(e).cursor==="pointer")})));
   };
-  for(const [name,width,height] of [['wide',3440,1440],['phone',375,812],['small',320,640]]){
+  for(const [name,width,height] of [['wide',3440,1440],['laptop',1051,800],['tablet',861,820],['phone',375,812],['small',320,640]]){
     await page.setViewportSize({width,height});
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
     await checkControls();

@@ -28,6 +28,13 @@ impl Body<'_> {
         self.ins(0x20, batch);
         self.apply(0, Op::Item);
         self.apply(0, Op::TakeBatch);
+        if self.collect {
+            // The continuation flag stays on the operand stack. The state
+            // is the only loop-carried handle created inside this take.
+            self.ins(0x20, state);
+            self.apply(0, Op::KeepState);
+            self.ins(0x21, state);
+        }
         self.code.extend([0x0d, 0, 0x0b]); // continue or fall through
         self.emit(cleanup)?;
         self.code.extend([0x1a, 0x0b]); // discard cleanup result, end if

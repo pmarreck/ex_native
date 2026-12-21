@@ -1,5 +1,5 @@
 defmodule StreamingPi do
-  @max 200
+  @max 1000
 
   def main do
     [input] = System.argv()
