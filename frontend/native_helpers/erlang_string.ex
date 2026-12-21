@@ -4,6 +4,25 @@ defmodule ExNative.Std.Erlang.String do
   def next_codepoint(chardata), do: :unicode_util.cp(chardata)
   def next_grapheme(chardata), do: :unicode_util.gc(chardata)
 
+  def is_empty([]), do: true
+  def is_empty(<<>>), do: true
+  def is_empty([head | tail]), do: is_empty(head) and is_empty(tail)
+  def is_empty(_), do: false
+
+  # Preserve the OTP cluster representation. Single code points are
+  # integers and multi-code-point graphemes remain lists.
+  def to_graphemes(data), do: :lists.reverse(reverse(data))
+  def reverse(data), do: reverse_clusters(data, [])
+
+  defp reverse_clusters(data, acc) do
+    case next_grapheme(data) do
+      [] -> acc
+      {:error, rest} -> :erlang.error({:badarg, rest})
+      clusters when is_list(clusters) ->
+        reverse_clusters(:erlang.tl(clusters), [:erlang.hd(clusters) | acc])
+    end
+  end
+
   def slice(data, start) when :erlang.andalso(is_integer(start), start >= 0),
     do: keep_original_empty_kind(data, discard_clusters(data, start))
 

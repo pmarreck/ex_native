@@ -223,3 +223,16 @@ The source-only comparison matched 122 lines on each target. The
 separate Erlang function comparison matched 55 lines per target.
 The larger generated comparison matched 3,324 lines in both profiles.
 Both passed the existing instruction budgets without changes.
+
+### Grapheme and empty input checks
+
+The independent string module handles nested empty character data.
+It also splits and reverses graphemes using the existing Unicode
+iterator, retaining integer code points and multi-code-point lists.
+The source manifest exercises nested lists and binaries, a combining
+accent and the carriage return and line feed pair.
+
+All 125 accepted entries matched the source manifest on native and
+actor targets. Both runtime preferences matched all 3384 lines of
+the generated comparison. The survey still reports 28 missing calls,
+two inspection errors and five actor-only entries.
