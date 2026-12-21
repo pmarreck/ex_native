@@ -858,29 +858,41 @@ impl Shapes {
     }
 
     fn is_encoded_term(&self, ty: Type, kind: EncodedTerm) -> bool {
+        self.encodable(ty, kind, &mut BTreeSet::new())
+    }
+
+    fn encodable(&self, ty: Type, kind: EncodedTerm, seen: &mut BTreeSet<TypeKey>) -> bool {
         if self.is_mailbox_slot(ty) {
-            return false;
+            // Map keys and ETS records use the same generated encoder.
+            // It has one function per layout, so a back edge can call
+            // that function again on a smaller value at runtime.
+            if kind == EncodedTerm::PortableHash || !self.is_server_storage(ty) {
+                return false;
+            }
+            if !seen.insert(ty.canonical_key()) {
+                return true;
+            }
         }
         match self.get(ty) {
             Some(Shape::Map(fields, _)) if kind != EncodedTerm::MapKey => {
                 fields.is_none_or(|(key, value)| {
-                    self.is_encoded_term(key, kind) && self.is_encoded_term(value, kind)
+                    self.encodable(key, kind, seen) && self.encodable(value, kind, seen)
                 })
             }
             Some(Shape::Union(members) | Shape::Tuple(members)) => members
                 .iter()
-                .all(|&member| self.is_encoded_term(member, kind)),
+                .all(|&member| self.encodable(member, kind, seen)),
             Some(Shape::List(element)) => {
-                element.is_none_or(|element| self.is_encoded_term(element, kind))
+                element.is_none_or(|element| self.encodable(element, kind, seen))
             }
             Some(Shape::ListPrefix { element, .. } | Shape::RecursiveList(element)) => {
-                self.is_encoded_term(*element, kind)
+                self.encodable(*element, kind, seen)
             }
             Some(Shape::ImproperCons { head, tail }) => {
-                self.is_encoded_term(*head, kind) && self.is_encoded_term(*tail, kind)
+                self.encodable(*head, kind, seen) && self.encodable(*tail, kind, seen)
             }
             Some(Shape::ImproperList { item, terminal }) => {
-                self.is_encoded_term(*item, kind) && self.is_encoded_term(*terminal, kind)
+                self.encodable(*item, kind, seen) && self.encodable(*terminal, kind, seen)
             }
             Some(Shape::ActorPid) => true,
             Some(Shape::ActorReference) => matches!(kind, EncodedTerm::MapKey | EncodedTerm::Ets),

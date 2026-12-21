@@ -464,6 +464,7 @@ tests/project/bound-erlang.ex
 tests/project/mixed-undefined.ex
 tests/project/mixed-protocol.ex
 tests/project/dead-link.ex
+tests/project/table-delete.ex
 tests/project/child-specifications.ex
 tests/project/bound-child-specs.ex
 tests/project/child-modules.ex
@@ -477,6 +478,7 @@ tests/project/adapter-identity.ex
 tests/project/distinct-modules.ex
 tests/project/primitive-modules.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/stored-stack.ex
 tests/project/gen-server/supervisor-restarts.ex
 tests/project/gen-server/supervisor-rollback.ex
 tests/project/gen-server/supervisor-multiple.ex

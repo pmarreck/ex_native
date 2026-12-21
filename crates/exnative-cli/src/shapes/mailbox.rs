@@ -86,6 +86,12 @@ impl Shapes {
         matches!(ty, Type::Shape(id) if self.mailbox.slots.contains(&id.0))
     }
 
+    pub(super) fn is_server_storage(&self, ty: Type) -> bool {
+        let Type::Shape(id) = ty else { return false };
+        self.mailbox.servers.values().any(|&(slot, _)| slot == id.0)
+            || self.mailbox.map_values.values().any(|&slot| slot == id.0)
+    }
+
     pub(super) fn has_mailbox_slots(&self) -> bool {
         !self.mailbox.slots.is_empty()
     }
@@ -329,6 +335,19 @@ mod tests {
         changed.insert(a.clone(), body);
         assert!(!shapes.finish_server_states(&observed, &mut changed));
         assert!(shapes.same_repr(changed[&a], left));
+        assert!(shapes.is_map_key(left));
+        assert!(shapes.is_ets_term(left));
+        assert!(!shapes.is_portable_hash_term(left));
+
+        // Revisiting a recursive field must not hide a later bad field.
+        let handle = shapes.foreign_handle("local");
+        let with_handle = shapes.tuple(vec![left, handle]);
+        let body = shapes.union([left, with_handle]);
+        changed.insert(a, body);
+        assert!(shapes.finish_server_states(&observed, &mut changed));
+        assert!(!shapes.is_map_key(left));
+        assert!(!shapes.is_ets_term(left));
+        assert!(shapes.is_ets_term(right));
     }
 
     #[test]

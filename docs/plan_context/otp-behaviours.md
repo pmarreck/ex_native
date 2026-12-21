@@ -1229,3 +1229,29 @@ exception message, matched pinned Elixir with one, two and four workers.
 With this example the alias comparison resolved all 20,558 references
 in 1,009 test files with no assumptions about use. It confirmed 18,579
 calls and structs and 1,673 module definitions.
+
+### Recursive state in ETS and map keys
+
+The type checker previously rejected every recursive server state as a
+map key or ETS value. The term encoder already emits a function for
+each storage layout. Its recursive calls descend through smaller values.
+The checker now follows each recursive server layout once per encoding
+check. It still checks later fields for unsupported values, including
+a foreign handle after a recursive field. Mailbox projections, portable
+hashes and inspection sorting keep their previous restrictions.
+
+The stored-stack actor pushes forty entries and saves a copy of the
+state in ETS. After popping all entries, the current state misses the
+map lookup. The restored copy still matches the original key.
+
+Deleting an ETS table takes the same access rights as writing it.
+Remove its identity, name and owner association under the scheduler
+lock, then release its contents after unlocking. A runtime test deletes
+a public table, reuses the name under another owner and verifies that
+the first owner's exit leaves the new table alone.
+
+Both programs matched the pinned reference with one, two and four
+workers, including repeated deletion, denied access and name reuse.
+Across 1,013 test files the parser resolved all 20,600 traced references
+with no assumptions about use. The comparison confirmed 18,614 calls
+and structs and 1,678 module definitions.

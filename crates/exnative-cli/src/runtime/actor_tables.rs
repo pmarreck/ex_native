@@ -172,6 +172,14 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         Ok(!table.lookup(&TableKey::new(key, table.kind())).is_empty())
     }
 
+    pub fn delete_table(&self, table: TableIdentifier) -> Result<(), TableError> {
+        let handle = table.handle(self.system.identity)?;
+        // Remove the table atomically but release its rows outside the scheduler lock.
+        let removed = self.system.tasks.lock().unwrap().tables.delete(handle, self.pid().process)?;
+        drop(removed);
+        Ok(())
+    }
+
     pub fn delete_table_key(&self, table: TableIdentifier, key: Vec<u8>) -> Result<(), TableError> {
         self.take_table(table, key).map(drop)
     }

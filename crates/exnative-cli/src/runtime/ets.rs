@@ -100,31 +100,47 @@ impl<K: Ord, V: PartialEq> Tables<K, V> {
         handle: TableHandle,
         caller: u64,
     ) -> Result<&mut Table<K, V>, TableError> {
+        let id = self.writable_id(handle, caller)?;
+        Ok(&mut self.entries.get_mut(&id).expect("table resolved by identity").data)
+    }
+
+    fn writable_id(&self, handle: TableHandle, caller: u64) -> Result<u64, TableError> {
         let id = self.identity(handle)?;
-        let table = self
-            .entries
-            .get_mut(&id)
-            .expect("table resolved by identity");
+        let table = &self.entries[&id];
         if caller != table.owner && !matches!(table.protection, Protection::Public) {
             return Err(TableError::Access);
         }
-        Ok(&mut table.data)
+        Ok(id)
+    }
+
+    pub(super) fn delete(
+        &mut self,
+        handle: TableHandle,
+        caller: u64,
+    ) -> Result<OwnedTable<K, V>, TableError> {
+        let id = self.writable_id(handle, caller)?;
+        let owner = self.entries[&id].owner;
+        let owned = self.owners.get_mut(&owner).expect("live table has an owner");
+        owned.remove(&id);
+        if owned.is_empty() {
+            self.owners.remove(&owner);
+        }
+        Ok(self.detach(id))
+    }
+
+    fn detach(&mut self, id: u64) -> OwnedTable<K, V> {
+        let table = self.entries.remove(&id).expect("owned table exists");
+        if let TableHandle::Named(name) = table.handle {
+            self.names.remove(name);
+        }
+        table
     }
 
     pub(super) fn remove_owner(&mut self, owner: u64) -> Vec<OwnedTable<K, V>> {
         let Some(identities) = self.owners.remove(&owner) else {
             return Vec::new();
         };
-        identities
-            .into_iter()
-            .map(|identity| {
-                let table = self.entries.remove(&identity).expect("owned table exists");
-                if let TableHandle::Named(name) = table.handle {
-                    self.names.remove(name);
-                }
-                table
-            })
-            .collect()
+        identities.into_iter().map(|id| self.detach(id)).collect()
     }
 
     pub(super) fn info(&self, handle: TableHandle) -> Option<(u64, usize)> {
@@ -270,6 +286,23 @@ mod tests {
             kind: TableKind::Set,
             protection,
         }
+    }
+
+    #[test]
+    fn public_delete_does_not_remove_a_reused_name_on_owner_exit() {
+        let mut tables = Tables::<u8, u8>::new();
+        let handle = tables.create(spec(1, Some("items"), Protection::Public)).unwrap();
+        let private = tables.create(spec(2, None, Protection::Private)).unwrap();
+        assert!(matches!(tables.delete(private, 2), Err(TableError::Access)));
+        tables.delete(handle, 2).unwrap();
+        assert!(matches!(tables.delete(handle, 1), Err(TableError::UnknownTable)));
+        let mut replacement = spec(3, Some("items"), Protection::Protected);
+        replacement.owner = 2;
+        tables.create(replacement).unwrap();
+        assert_eq!(tables.remove_owner(1).len(), 1);
+        assert_eq!(tables.info(handle), Some((2, 0)));
+        tables.delete(handle, 2).unwrap();
+        assert!(tables.owners.is_empty());
     }
 
     #[test]

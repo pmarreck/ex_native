@@ -10,6 +10,7 @@ pub enum EtsOperation {
     LookupElement { with_default: bool },
     Member,
     Take,
+    DeleteTable,
     Delete,
     DeleteObject,
     Match,
@@ -33,6 +34,7 @@ impl EtsOperation {
             }),
             ("member", 2) => Some(Self::Member),
             ("take", 2) => Some(Self::Take),
+            ("delete", 1) => Some(Self::DeleteTable),
             ("delete", 2) => Some(Self::Delete),
             ("delete_object", 2) => Some(Self::DeleteObject),
             ("match", 2) => Some(Self::Match),
@@ -57,6 +59,7 @@ impl EtsOperation {
             Self::LookupElement { with_default: true } => "ets.lookup_element/4",
             Self::Member => "ets.member/2",
             Self::Take => "ets.take/2",
+            Self::DeleteTable => "ets.delete/1",
             Self::Delete => "ets.delete/2",
             Self::DeleteObject => "ets.delete_object/2",
             Self::Match => "ets.match/2",
@@ -118,6 +121,7 @@ impl Analyzer<'_> {
                 self.validate_ets_rows(&rows, &args[1].span)?;
                 Type::ATOM
             }
+            EtsOperation::DeleteTable => Type::ATOM,
             EtsOperation::Lookup
             | EtsOperation::Take
             | EtsOperation::Member

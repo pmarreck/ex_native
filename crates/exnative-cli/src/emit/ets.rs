@@ -86,6 +86,10 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             let member = keyed("member_table", call.args[1].ty, rep);
             format!("if {member} {{ \"true\" }} else {{ \"false\" }}")
         }
+        EtsOperation::DeleteTable => {
+            let delete = table_result("_actor.delete_table(table)");
+            format!("{delete}; \"true\"")
+        }
         EtsOperation::Delete => {
             let delete = keyed("delete_table_key", call.args[1].ty, rep);
             format!("{delete}; \"true\"")
