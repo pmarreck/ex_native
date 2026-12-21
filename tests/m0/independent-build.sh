@@ -1,0 +1,16 @@
+# Sourced in a single independentTest sandbox. Each generated application
+# has the same package and binary names. Share dependency artifacts, but
+# require a new application from this manifest before saving its binary.
+build_independent_program() {
+  local package=$1 artifacts="$PWD/cargo-target"
+  local binary="$artifacts/debug/exnative-application"
+  cargo build --offline --frozen --manifest-path "$package/Cargo.toml" \
+    --target-dir "$artifacts" --message-format=json-render-diagnostics >"$package/build.jsonl"
+  jq -se --arg manifest "$PWD/$package/Cargo.toml" --arg binary "$binary" '
+    [.[] | select(.reason == "compiler-artifact" and .target.name == "exnative-application")] |
+    length == 1 and .[0].fresh == false and .[0].manifest_path == $manifest and .[0].executable == $binary
+  ' "$package/build.jsonl" >/dev/null
+  mkdir -p "$package/target/debug"
+  cp "$binary" "$package/target/debug/exnative-application"
+}
+export -f build_independent_program

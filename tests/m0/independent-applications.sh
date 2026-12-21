@@ -39,7 +39,7 @@ for target in native actor; do
     elixir -r "$fixture" -e 'NativeCaughtStacktrace.main()' >"$out/$name"
   else
     exn emit-rust "$fixture" "--$target" --out-dir "$name"
-    cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+    build_independent_program "$name"
     env -i PATH=/unavailable "$name/target/debug/exnative-application" >"$out/$name"
   fi
   grep -Fx completed "$out/$name"
@@ -208,7 +208,7 @@ compare_native() {
     exn emit-rust "$fixture" --native --entry "$entry/0" --out-dir "$name"
     jq -e '.original == {} and .original_macro_expansions == {} and
            .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
-    RUSTFLAGS="-L native=$float_lib" cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+    RUSTFLAGS="-L native=$float_lib" build_independent_program "$name"
     env -i PATH=/unavailable "$name/target/debug/exnative-application" >"$out/$name"
   fi
   grep -Fx completed "$out/$name"
@@ -284,7 +284,7 @@ for target in native actor; do
       .unmeasured_macro_functions == [] and
       (.functions | keys | all(startswith("StringAtomSeedsUnreferenced.") | not))' \
       "$name/reachability.json" >/dev/null
-    cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+    build_independent_program "$name"
     env -i PATH=/unavailable "$name/target/debug/exnative-application" >"$out/$name"
   fi
   test "$(wc -l <"$out/$name")" = 10
@@ -417,7 +417,7 @@ else
          .unmeasured_macro_functions == [] and
          (.functions | has("logger_std_h.log/2") and has("logger_std_h.filesync/1") and
           has("Logger.flush/0") and has("NativeFlush.format/2"))' flush/reachability.json >/dev/null
-  cargo build --manifest-path flush/Cargo.toml --offline --frozen
+  build_independent_program flush
   env -i PATH=/unavailable flush/target/debug/exnative-application >"$out/flush"
 fi
 printf '[log] visible\nflushed\n{:sync, :unavailable}\n{:sync, :unavailable}\ncaught\nabsent\ncompleted\n' | diff -u - "$out/flush"

@@ -106,7 +106,7 @@ fi
 for target in native actor; do
   if [[ $mode == rust ]]; then
     exn emit-rust routing "--$target" --entry Router.main/0 --out-dir "routing-$target"
-    cargo build --manifest-path "routing-$target/Cargo.toml" --offline --frozen
+    build_independent_program "routing-$target"
   fi
   for route in left right; do
     actual=$out/route-$target-$route

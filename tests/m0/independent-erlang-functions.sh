@@ -165,7 +165,7 @@ for target in native actor; do
     oracle) (cd project && mix run --no-start --no-compile -e 'Folding.main()') >"$out/$target" ;;
     rust)
       exn emit-rust project "--$target" --out-dir "$target"
-      cargo build --manifest-path "$target/Cargo.toml" --offline --frozen
+      build_independent_program "$target"
       env -i PATH=/unavailable "$target/target/debug/exnative-application" >"$out/$target"
       ;;
     *) exit 2 ;;
@@ -198,7 +198,7 @@ if [[ $2 == oracle ]];then
   (cd project && mix run --no-start --no-compile -e 'Folding.messages()') >"$out/messages"
 else
   exn emit-rust project --entry Folding.messages/0 --actor --out-dir messages
-  cargo build --manifest-path messages/Cargo.toml --offline --frozen
+  build_independent_program messages
   env -i PATH=/unavailable messages/target/debug/exnative-application >"$out/messages"
 fi
 grep -Fx "{:echoed, 42}" "$out/messages"
@@ -221,7 +221,7 @@ else
     (.adapters | has("gen_server.start/3") and has("gen_server.reply/2") and
       has("sys.replace_state/3") and has("sys.suspend/1") and has("sys.get_state/2") and has("sys.resume/2") and has("sys.get_state/1") and
       has("gen_server.cast/2") and has("gen_server.call/2"))' server/reachability.json >/dev/null
-  cargo build --manifest-path server/Cargo.toml --offline --frozen
+  build_independent_program server
   for workers in 1 2 4; do
     env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" server/target/debug/exnative-application >"$out/server-$workers"
   done
@@ -242,7 +242,7 @@ else
   exn emit-rust project --entry ServerCrashes.run/0 --actor --out-dir failure
   jq -e '.original == {} and .original_macro_expansions == {} and
     .unmeasured_macro_functions == []' failure/reachability.json >/dev/null
-  cargo build --manifest-path failure/Cargo.toml --offline --frozen
+  build_independent_program failure
   for workers in 1 2 4; do
     env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" failure/target/debug/exnative-application \
       >"$out/failure-$workers" 2>"report-$workers"

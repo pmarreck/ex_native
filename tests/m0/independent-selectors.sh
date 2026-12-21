@@ -95,7 +95,7 @@ EX
   exn explain-reachability exports --native | jq -e '
     .source_aliases | map(select(.config_receiver) | .config_path) == [["my_app","handler"]]'
   exn emit-rust exports --native --out-dir "$output"
-  cargo build --manifest-path "$output/Cargo.toml" --offline --frozen
+  build_independent_program "$output"
   "$output/target/debug/exnative-application" >actual
   printf 'true\n{true, false}\n' | diff -u - actual
 done
@@ -120,7 +120,7 @@ EX
 exn explain-reachability export-forward --native | jq -e '
   .source_aliases | map(select(.receiver_argument) | [.line,.column]) | sort == [[6,24],[7,24]]'
 exn emit-rust export-forward --native --out-dir forwarded-exports
-cargo build --manifest-path forwarded-exports/Cargo.toml --offline --frozen
+build_independent_program forwarded-exports
 forwarded-exports/target/debug/exnative-application >actual
 printf '{true, true}\n{false, true}\n' | diff -u - actual
 
@@ -176,7 +176,7 @@ exn explain-reachability optional --native | jq -e '
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
   all(.[]; .config_path == ["my_app","handler"])'
 exn emit-rust optional --native --out-dir one-sided
-cargo build --manifest-path one-sided/Cargo.toml --offline --frozen
+build_independent_program one-sided
 EXN_SELECT=one one-sided/target/debug/exnative-application >actual
 EXN_SELECT=two one-sided/target/debug/exnative-application >>actual
 printf 'handler\n:absent\nother\nMyApp.Handler\n' | diff -u - actual
@@ -227,7 +227,7 @@ exn explain-reachability inherited --native | jq -e '
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
   all(.[]; .config_path == ["my_app","options","handler"])'
 exn emit-rust inherited --native --out-dir inherited-key
-cargo build --manifest-path inherited-key/Cargo.toml --offline --frozen
+build_independent_program inherited-key
 EXN_SELECT=one inherited-key/target/debug/exnative-application >actual
 EXN_SELECT=two inherited-key/target/debug/exnative-application >>actual
 printf 'true\noverride\ntrue\ndefault\n' | diff -u - actual
@@ -262,7 +262,7 @@ exn explain-reachability inherited --native | jq -e '
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
   all(.[]; .config_path == ["my_app","options","handler"])'
 exn emit-rust inherited --native --out-dir computed-write
-cargo build --manifest-path computed-write/Cargo.toml --offline --frozen
+build_independent_program computed-write
 EXN_SELECT=one computed-write/target/debug/exnative-application >actual
 EXN_SELECT=two computed-write/target/debug/exnative-application >>actual
 printf 'true\noverride\nfalse\ndefault\n' | diff -u - actual
@@ -294,7 +294,7 @@ exn explain-reachability optional --native | jq -e '
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
   all(.[]; .config_path == ["my_app","handler"])'
 exn emit-rust optional --native --out-dir computed-setting
-cargo build --manifest-path computed-setting/Cargo.toml --offline --frozen
+build_independent_program computed-setting
 EXN_SELECT=one computed-setting/target/debug/exnative-application >actual
 EXN_SELECT=two computed-setting/target/debug/exnative-application >>actual
 printf 'handler\nMyApp.Missing\nother\nMyApp.Handler\n' | diff -u - actual
@@ -344,7 +344,7 @@ defmodule MyApp do
 end
 EX
 exn emit-rust merge --native --out-dir merged
-cargo build --manifest-path merged/Cargo.toml --offline --frozen
+build_independent_program merged
 merged/target/debug/exnative-application >actual
 printf 'true\n%.0s' {1..7} | diff -u - actual
 
@@ -394,7 +394,7 @@ defmodule MyApp do
 end
 EX
 MIX_ENV=test MIX_TARGET=board exn emit-rust target-config --native --out-dir built-target
-cargo build --manifest-path built-target/Cargo.toml --offline --frozen
+build_independent_program built-target
 MIX_ENV=dev MIX_TARGET=host built-target/target/debug/exnative-application >actual
 printf '{:test, :board}\n' | diff -u - actual
 
@@ -409,7 +409,7 @@ defmodule MyApp do
 end
 EX
 MIX_ENV=prod MIX_TARGET=board exn emit-rust target-config --native --out-dir runtime-target
-cargo build --manifest-path runtime-target/Cargo.toml --offline --frozen
+build_independent_program runtime-target
 MIX_ENV=dev MIX_TARGET=host LAUNCH=first runtime-target/target/debug/exnative-application >actual
 MIX_ENV=test MIX_TARGET=other LAUNCH=second runtime-target/target/debug/exnative-application >>actual
 printf '{:prod, :board, "first"}\n{:prod, :board, "second"}\n' | diff -u - actual
@@ -449,7 +449,7 @@ exn explain-reachability read-keys --native | jq -e '
   .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
   [["my_app","alternate"],["my_app","handler"]]'
 exn emit-rust read-keys --native --out-dir read-output
-cargo build --manifest-path read-output/Cargo.toml --offline --frozen
+build_independent_program read-output
 EXN_SELECT=first read-output/target/debug/exnative-application >actual
 printf 'configured\ntrue\n{:ok, MyApp.Handler}\neager\nfalse\n' | diff -u - actual
 EXN_SELECT=second read-output/target/debug/exnative-application >actual
@@ -492,7 +492,7 @@ exn explain-reachability read-keys --native | jq -e '
   .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
   [["helper","helper"],["my_app","my_app"]]'
 exn emit-rust read-keys --native --out-dir same-key
-cargo build --manifest-path same-key/Cargo.toml --offline --frozen
+build_independent_program same-key
 EXN_SELECT=root same-key/target/debug/exnative-application >actual
 EXN_SELECT=helper same-key/target/debug/exnative-application >>actual
 printf 'owner\nhelper\n' | diff -u - actual
@@ -528,7 +528,7 @@ exn explain-reachability read-keys --native | jq -e '
   .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
   [["helper","helper"],["my_app","my_app"]]'
 exn emit-rust read-keys --native --out-dir returned-key
-cargo build --manifest-path returned-key/Cargo.toml --offline --frozen
+build_independent_program returned-key
 EXN_SELECT=root returned-key/target/debug/exnative-application >actual
 EXN_SELECT=helper returned-key/target/debug/exnative-application >>actual
 printf 'select\nowner\ntrue\nselect\nhelper\ntrue\n' | diff -u - actual
@@ -558,7 +558,7 @@ exn explain-reachability read-keys --native | jq -e '
   .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
   [["helper","helper"],["my_app","my_app"]]'
 exn emit-rust read-keys --native --out-dir forwarded-key
-cargo build --manifest-path forwarded-key/Cargo.toml --offline --frozen
+build_independent_program forwarded-key
 EXN_SELECT=root forwarded-key/target/debug/exnative-application >actual
 EXN_SELECT=helper forwarded-key/target/debug/exnative-application >>actual
 printf 'owner\ntrue\nhelper\ntrue\n' | diff -u - actual

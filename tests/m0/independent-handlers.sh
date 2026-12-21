@@ -33,7 +33,7 @@ exn explain-reachability configured-handler --native >handler.json
 jq -e '.source_aliases | map(select(.role=="config")) |
   length==3 and (map(select(.config_receiver) | .config_path)==[["my_app","handler"]])' handler.json
 exn emit-rust configured-handler --native --out-dir handler
-cargo build --manifest-path handler/Cargo.toml --offline --frozen
+build_independent_program handler
 handler/target/debug/exnative-application >handler.out
 printf 'true\ntrue\nconfigured\n' >expected
 diff -u expected handler.out
@@ -73,7 +73,7 @@ exn explain-reachability configured-server --actor |
   jq -e '.source_aliases | map(select(.role=="config")) |
     length==3 and (map(select(.config_receiver) | .config_path)==[["my_app","handler"]])'
 exn emit-rust configured-server --actor --out-dir configured-callback
-cargo build --manifest-path configured-callback/Cargo.toml --offline --frozen
+build_independent_program configured-callback
 printf 'MyApp.Handler\n' >expected
 for count in 1 2 4; do
   env -i PATH=/unavailable EXN_WORKER_THREADS="$count" \
@@ -161,7 +161,7 @@ sed -i 's/:handler, MyApp.Handler/:handler, MyApp.Other/' configured-handler/con
 exn explain-reachability configured-handler --native | jq -e '
   .source_aliases | map(select(.config_receiver) | .config_path) == [["my_app","handler"]]'
 exn emit-rust configured-handler --native --out-dir through-calls
-cargo build --manifest-path through-calls/Cargo.toml --offline --frozen
+build_independent_program through-calls
 through-calls/target/debug/exnative-application >actual
 printf 'true\nforwarded\n' >expected
 diff -u expected actual
@@ -198,7 +198,7 @@ sed -i 's/handler: MyApp.Handler/handler: MyApp.Other/' configured-handler/confi
 exn explain-reachability configured-handler --native | jq -e '
   .source_aliases | map(select(.config_receiver) | .config_path) == [["my_app","options","handler"]]'
 exn emit-rust configured-handler --native --out-dir nested-handler
-cargo build --manifest-path nested-handler/Cargo.toml --offline --frozen
+build_independent_program nested-handler
 nested-handler/target/debug/exnative-application >actual
 printf 'true\nnested\n' >expected
 diff -u expected actual
@@ -239,7 +239,7 @@ defmodule MyApp do
 end
 EX
 MIX_ENV=dev MIX_TARGET=host EXN_RUNTIME_PORT=9000 exn emit-rust runtime-project --native --out-dir runtime-app
-cargo build --manifest-path runtime-app/Cargo.toml --offline --frozen
+build_independent_program runtime-app
 env -i EXN_RUNTIME_PORT=4100 runtime-app/target/debug/exnative-application >actual
 printf '"runtime"\n[min: 1, max: 20]\n:runtime_dev\n:host\n[http: [port: 4100]]\n' >expected
 diff -u expected actual
@@ -284,7 +284,7 @@ exn explain-reachability configured-handler --native | jq -e '
   .[0].config_path==["my_app","options","handler"]'
 sed -i 's/handler: MyApp.Other/handler: MyApp.Handler/' configured-handler/config/config.exs
 exn emit-rust configured-handler --native --out-dir boot-handler
-cargo build --manifest-path boot-handler/Cargo.toml --offline --frozen
+build_independent_program boot-handler
 boot-handler/target/debug/exnative-application >actual
 printf 'true\nnested\n' >expected
 diff -u expected actual
@@ -367,7 +367,7 @@ exn explain-reachability configured-handler --native | jq -e '
   length==1 and .[0].line==3 and .[0].atom=="Elixir.MyApp.Other" and
   .[0].config_path==["my_app","options","handler"]'
 exn emit-rust configured-handler --native --out-dir replaced
-cargo build --manifest-path replaced/Cargo.toml --offline --frozen
+build_independent_program replaced
 replaced/target/debug/exnative-application >actual
 printf 'true\nnested\n' | diff -u - actual
 
@@ -458,7 +458,7 @@ exn explain-reachability configured-handler --native | jq -e '
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
   all(.[]; (.file | endswith("runtime.exs")) and .config_path==["my_app","options","handler"])'
 exn emit-rust configured-handler --native --out-dir choices
-cargo build --manifest-path choices/Cargo.toml --offline --frozen
+build_independent_program choices
 EXN_SELECT=one choices/target/debug/exnative-application >actual
 EXN_SELECT=two choices/target/debug/exnative-application >>actual
 printf 'true\nnested\ntrue\nother choice\n' >expected
@@ -470,7 +470,7 @@ exn explain-reachability configured-handler --native | jq -e '
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
   all(.[]; .config_path == ["my_app","options","handler"])'
 exn emit-rust configured-handler --native --out-dir container
-cargo build --manifest-path container/Cargo.toml --offline --frozen
+build_independent_program container
 EXN_SELECT=one container/target/debug/exnative-application >actual
 EXN_SELECT=two container/target/debug/exnative-application >>actual
 diff -u expected actual
@@ -480,7 +480,7 @@ exn explain-reachability configured-handler --native | jq -e '
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
   all(.[]; .config_path == ["my_app","options","handler"])'
 exn emit-rust configured-handler --native --out-dir statement
-cargo build --manifest-path statement/Cargo.toml --offline --frozen
+build_independent_program statement
 EXN_SELECT=one statement/target/debug/exnative-application >actual
 EXN_SELECT=two statement/target/debug/exnative-application >>actual
 cp captured.exs configured-handler/config/runtime.exs
@@ -489,7 +489,7 @@ exn explain-reachability configured-handler --native | jq -e '
   length==1 and .[0].role=="value" and .[0].line==2 and
   .[0].config_path==["my_app","options","handler"]'
 exn emit-rust configured-handler --native --out-dir captured
-cargo build --manifest-path captured/Cargo.toml --offline --frozen
+build_independent_program captured
 captured/target/debug/exnative-application >actual
 printf 'true\nother choice\n' >expected
 diff -u expected actual

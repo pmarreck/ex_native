@@ -12,7 +12,7 @@ observe() {
       # Upstream-style projects contain ordinary Elixir case statements.
       EXN_ALLOW_MISSING_ELSE=1 exn emit-rust "$project" "--$target" \
         --entry "$entry/0" --out-dir "$name"
-      cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+      build_independent_program "$name"
       env -i PATH=/unavailable "$name/target/debug/exnative-application" >"$out/$name"
       ;;
     *) exit 2 ;;

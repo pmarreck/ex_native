@@ -47,7 +47,7 @@ for target in native actor; do
     any(.atom == "Elixir.Nested.Sample" and .confirmed_struct) and
     any(.atom == "Elixir.Nested.Sample" and .confirmed_call)' "$dir.json"
   exn emit-rust independent-impl.ex "--$target" --out-dir "$dir"
-  RUSTFLAGS="-L native=$ryu" cargo build --manifest-path "$dir/Cargo.toml" --offline --frozen
+  RUSTFLAGS="-L native=$ryu" build_independent_program "$dir"
   program="$dir/target/debug/exnative-application"
   env -i PATH=/unavailable "$program" >"$dir.out"
   { cat characters.expected; echo '~c"nested"'; } | diff -u - "$dir.out"
@@ -83,7 +83,7 @@ for target in native actor; do
     exit 1
   }
   grep -F 'redefining module Sample' "$app.warnings"
-  cargo build --manifest-path "$app/Cargo.toml" --offline --frozen
+  build_independent_program "$app"
   env -i PATH=/unavailable "$app/target/debug/exnative-application" >"$app.out"
   echo '%Sample{new: 1}' | diff -u - "$app.out"
   if exn check bodiless.ex "--$target" >"$app.bad-out" 2>"$app.bad-err"; then

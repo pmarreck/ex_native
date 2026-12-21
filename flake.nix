@@ -1179,6 +1179,7 @@
           cp "$file" "$dir/$(sha256sum "$file" | cut -d' ' -f1).''${file##*.}"
         }
         export -f capture_parser_source
+        source ${./tests/m0/independent-build.sh}
         for tool in erl elixir mix; do
           if command -v "$tool"; then exit 1; fi
         done
@@ -6494,6 +6495,7 @@
       } ''
         bash ${./tests/suite/check.sh} ${./test} ${./.push-checks} ${./tests/suite/fake-nix.sh}
         bash ${./tests/suite/project-artifacts.sh} ${./tests/project/aggregate.sh} ${./tests/original-code/measure.sh}
+        bash ${./tests/suite/independent-build.sh} ${./tests/m0/independent-build.sh}
         touch "$out"
       '';
       mixPortReuseCheck = pkgs.runCommand "exnative-mix-port-reuse-check-helper" {

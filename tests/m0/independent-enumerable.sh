@@ -10,7 +10,7 @@ file=$sources/m6/source-enumerable-reduce.ex
 for entry in main comprehension; do
   dir=protocol-$entry
   exn emit-rust "$file" --native --entry "NativeOwnReductionProbe.$entry/0" --out-dir "$dir"
-  cargo build --manifest-path "$dir/Cargo.toml" --offline --frozen
+  build_independent_program "$dir"
   jq -e '.capabilities | has("source-enumerable-reduce")' "$dir/reachability.json"
   "$dir/target/debug/exnative-application" normal aa stop later >"$dir.out"
   "$dir/target/debug/exnative-application" error aa fail later >"$dir.err.out"
@@ -27,7 +27,7 @@ jq -e '.capabilities|has("source-enumerable-for")' protocol-comprehension/reacha
 
 exn check "$sources/m6/mixed-enumerable.ex" --native
 exn emit-rust "$sources/m6/protocol-delegate.ex" --native --out-dir delegate
-cargo build --manifest-path delegate/Cargo.toml --offline --frozen
+build_independent_program delegate
 while IFS='|' read -r mode result; do
   delegate/target/debug/exnative-application "$mode" >delegate.out
   printf '%b\n' "protocol\nforward\n$result" >expected
@@ -41,7 +41,7 @@ CASES
 
 for file in enumerable-result enumerable-transform nested-cleanup enumerable-take; do
   exn emit-rust "$sources/m6/$file.ex" --native --out-dir "$file"
-  cargo build --manifest-path "$file/Cargo.toml" --offline --frozen
+  build_independent_program "$file"
 done
 check_output() {
   local name=$1 expected=$2
@@ -65,7 +65,7 @@ exn check "$sources/m6/scoped-enumerable.ex" --native --entry NativeScopedResult
 # A source definition owns explicit calls to Enumerable.Range.reduce/3.
 # Range syntax and Enum.reduce still use their built-in traversals.
 exn emit-rust "$sources/m6/source-enumerable-range-shadow.ex" --native --out-dir shadow
-cargo build --manifest-path shadow/Cargo.toml --offline --frozen
+build_independent_program shadow
 check_output shadow '[1, 2]\n2\n{:done, ["shadowed"]}\n'
 jq -e '.capabilities | has("for-range") and has("enum-reduce") and (has("source-enumerable-for") | not)' shadow/reachability.json
 
@@ -80,7 +80,7 @@ end
 EX
   capture_parser_source zip "zip-$module.ex"
   exn emit-rust "zip-$module.ex" --native --out-dir "zip-$module"
-  cargo build --manifest-path "zip-$module/Cargo.toml" --offline --frozen
+  build_independent_program "zip-$module"
   env -i PATH=/unavailable "zip-$module/target/debug/exnative-application" >"zip-$module.out"
   printf '%s\n' '[{1, :a}, {2, :b}]' | diff -u - "zip-$module.out"
 done
@@ -100,6 +100,6 @@ defmodule ZipList do
 end
 EX
 exn emit-rust zip-list.ex --native --out-dir zip-list
-cargo build --manifest-path zip-list/Cargo.toml --offline --frozen
+build_independent_program zip-list
 env -i PATH=/unavailable zip-list/target/debug/exnative-application >zip-list.out
 printf '%s\n' '[{1, :a}, {2, :b}]' 'one tuple' '[{10, 1, 4}, {20, 2, 5}]' '[]' '[]' | diff -u - zip-list.out

@@ -671,3 +671,26 @@ the originals byte for byte. Adding one byte to the reference in each
 consumer caused all eight comparisons to fail at the affected line.
 This halves the reference invocations for these pairs. The earlier CPU
 sample does not estimate the change in total suite cost.
+
+### Keeping generated executables distinct
+
+The independent builds for standalone files, Mix projects, application
+startup, Enumerable, Erlang and the project source corpus now use one
+Cargo target directory per sandbox. Each invocation retains its own
+manifest, uses a frozen offline build and saves its executable before
+the next invocation. Cargo continues to distinguish compiler flags
+such as the native libraries needed by individual link steps. No
+target directory crosses a sandbox or preference boundary.
+
+The Erlang application check compiled all ten programs in both versions.
+The separate directories required five compilations each of tokio and
+pin-project-lite. With the helper Cargo compiled each dependency once.
+All ten output files matched byte for byte. The project and standalone
+checks each compiled 45 applications. The application startup check
+compiled another 51. Their original validations still run.
+
+The suite orchestration test supplies a controlled Cargo message stream.
+It verifies the two saved binaries after later writes to the shared
+path and requires rejection of a stale application, another manifest,
+a different binary path, no application record or duplicate records.
+Both preference targets passed.

@@ -9,7 +9,7 @@ decision=$2
 cp -r --no-preserve=mode,ownership "$sources/project/simple" project
 project_output() {
   MIX_ENV=$1 exn emit-rust project --native --out-dir "$2"
-  cargo build --manifest-path "$2/Cargo.toml" --offline --frozen
+  build_independent_program "$2"
   "$2/target/debug/exnative-application" >"$2.out"
   printf '%s\n' "$3" >expected
   diff -u expected "$2.out"
@@ -215,7 +215,7 @@ jq -e '.source_aliases | map(select(.receiver_argument)) |
   (map(.atom) | sort)==["Elixir.Independent.First","Elixir.Independent.Second"] and
   all(.file|endswith("/lib/a_entry.ex"))' forwarding.json
 exn emit-rust forwarding --native --out-dir forwarded
-cargo build --manifest-path forwarded/Cargo.toml --offline --frozen
+build_independent_program forwarded
 forwarded/target/debug/exnative-application >forwarded.out
 printf 'first\nsecond\ntrue\ntrue\ntrue\nfalse\ntrue\n' >expected
 diff -u expected forwarded.out
@@ -270,7 +270,7 @@ EnvHelper
 TEXT
 for target in native actor; do
   exn emit-rust appenv "--$target" --out-dir "env-$target"
-  cargo build --manifest-path "env-$target/Cargo.toml" --offline --frozen
+  build_independent_program "env-$target"
   "env-$target/target/debug/exnative-application" >actual
   diff -u expected actual
 done
@@ -290,7 +290,7 @@ grep -F 'unsupported Mix project definition' stderr
 # A direct exception call must select the formatter even when the project
 # never calls File.copy/2. The separate Mix probe uses the same source.
 exn emit-rust "$sources/project/file-helper-overlay" --native --out-dir copy-error
-cargo build --manifest-path copy-error/Cargo.toml --offline --frozen
+build_independent_program copy-error
 copy-error/target/debug/exnative-application >copy-error.out
 printf '%s\n' 'could not copy from "from" to "to": no such file or directory' >copy-error.expected
 diff -u copy-error.expected copy-error.out

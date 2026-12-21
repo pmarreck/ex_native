@@ -15,7 +15,7 @@ exn explain-reachability optional --native | jq -e '
   (map(.atom) | sort) == ["Elixir.MyApp.Handler","Elixir.MyApp.Other"] and
   all(.[]; .config_path == ["my_app","handler"])'
 exn emit-rust optional --native --out-dir destinations
-cargo build --manifest-path destinations/Cargo.toml --offline --frozen
+build_independent_program destinations
 for app in one two; do
   for key in run label; do
     env -i EXN_SELECT="$app" EXN_KEY="$key" destinations/target/debug/exnative-application
@@ -44,7 +44,7 @@ app = if System.get_env("EXN_SELECT") == "one", do: :my_app, else: :elixir
 config app, label: IO.inspect(:once), handler: MyApp.Handler
 EX
 exn emit-rust optional --native --out-dir keyword-destinations
-cargo build --manifest-path keyword-destinations/Cargo.toml --offline --frozen
+build_independent_program keyword-destinations
 for app in one two; do
   env -i EXN_SELECT="$app" keyword-destinations/target/debug/exnative-application
 done >actual

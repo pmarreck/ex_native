@@ -6,7 +6,7 @@ set -euo pipefail
 run_branches() {
   local name=$1
   exn emit-rust optional --native --out-dir "$name"
-  cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+  build_independent_program "$name"
   for mode in run other none; do
     env -i EXN_SELECT="$mode" "$name/target/debug/exnative-application"
   done >actual
@@ -204,7 +204,7 @@ scoped_handler /config/runtime.exs 9
 for target in native actor; do
   name="scoped-$target"
   MIX_ENV=test exn emit-rust scoped "--$target" --out-dir "$name"
-  cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+  build_independent_program "$name"
   env -i PATH=/unavailable "$name/target/debug/exnative-application" >actual
   printf 'handler\nMyApp.Other\n' | diff -u - actual
 done
@@ -257,7 +257,7 @@ for target in native actor; do
       ["build",3,"Elixir.MyApp.Handler"],
       ["startup",2,"Elixir.MyApp.Other"],
       ["startup",3,"Elixir.MyApp.Handler"]]' "$app.json"
-  cargo build --manifest-path "$app/Cargo.toml" --offline --frozen
+  build_independent_program "$app"
   env -i PATH=/unavailable EXN_SELECT=run "$app/target/debug/exnative-application" >"$app.run"
   env -i PATH=/unavailable "$app/target/debug/exnative-application" >"$app.other"
   printf 'inner\ninner\nouter\n' | diff -u - "$app.run"

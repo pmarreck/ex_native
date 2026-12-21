@@ -21,7 +21,7 @@ for target in native actor; do
         ;;
       rust)
         exn emit-rust project "--$target" --entry "ErlangEntrypoint.$entry/0" --out-dir "$name"
-        cargo build --manifest-path "$name/Cargo.toml" --offline --frozen
+        build_independent_program "$name"
         env -i PATH=/unavailable "$name/target/debug/exnative-application" \
           >stdout 2>stderr || status=$?
         ;;
