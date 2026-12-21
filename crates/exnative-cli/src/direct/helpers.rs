@@ -1,6 +1,6 @@
 //! Native adapters can call helper functions written in Elixir. Compile
 //! the selected sources and their dependencies once per program.
-use super::{Compilation, References, lower};
+use super::{Compilation, References, lower, module_name};
 use crate::analysis::{Adapter, FunctionId, ListOperation};
 mod names;
 pub(super) use names::{provider, public_name};
@@ -249,7 +249,17 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.helpers.insert(MapIterator);
             return;
         }
-        ("string", "next_codepoint" | "next_grapheme" | "slice") => {
+        ("string", name)
+            if matches!(
+                (name, arity),
+                (
+                    "next_codepoint" | "next_grapheme" | "is_empty" | "reverse" | "to_graphemes",
+                    1
+                ) | ("slice", 2 | 3)
+                    | ("trim", 1..=3)
+                    | ("chomp", 1)
+            ) =>
+        {
             refs.helpers.insert(ErlangString);
             return;
         }
@@ -305,7 +315,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
         refs.helpers.insert(Consumers);
         return;
     }
-    let id = FunctionId::new(super::module_name(module), name, arity);
+    let id = FunctionId::new(module_name(module), name, arity);
     let Some(adapter) = id.adapter() else { return };
     let selected = match adapter {
         Adapter::GenServer(op) if op.callback_index(arity).is_some() => ServerReport,
@@ -402,4 +412,23 @@ fn application_options_need_the_property_list_module() {
             );
         }
     }
+}
+
+#[test]
+fn every_public_erlang_string_function_selects_its_own_helper() {
+    let helper = Helper::ErlangString.compile().unwrap();
+    let mut tested = 0;
+    for function in helper.functions.iter().filter(|f| f.public) {
+        let mut refs = References::default();
+        request(&mut refs, &function.module, &function.name, function.arity);
+        assert!(
+            refs.helpers.contains(&Helper::ErlangString),
+            "{}.{}/{}",
+            function.module,
+            function.name,
+            function.arity
+        );
+        tested += 1;
+    }
+    assert!(tested >= 11);
 }

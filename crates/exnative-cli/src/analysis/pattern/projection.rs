@@ -92,8 +92,9 @@ impl Analyzer<'_> {
                 return self.bit_pattern(segments, span, subject, plan, scope);
             }
             PatternNode::List { items, tail } => {
-                // A recursive list's items have no fixed count to match, but
-                // [head | tail] reads its first items and the rest of it.
+                // A fixed-length pattern is a cons prefix with an explicit
+                // empty tail. Recursive items can themselves be lists, so
+                // project each head as a leaf-or-list union, never flatten it.
                 if !items.is_empty()
                     && tail.is_none()
                     && self
@@ -102,11 +103,14 @@ impl Analyzer<'_> {
                         .iter()
                         .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_))))
                 {
-                    return Err(self.reject(
-                        "EXN-PATTERN",
-                        "matching a fixed number of recursive list items requires a finite child layout; match [head | tail] instead",
-                        span,
-                    ));
+                    let empty = Pattern {
+                        span: span.clone(),
+                        node: PatternNode::List {
+                            items: Vec::new(),
+                            tail: None,
+                        },
+                    };
+                    return self.cons_pattern(items, &empty, span, subject, plan, scope);
                 }
                 return self.list_pattern(items, tail.as_deref(), span, subject, plan, scope);
             }

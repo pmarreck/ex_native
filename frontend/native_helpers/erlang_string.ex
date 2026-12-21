@@ -4,6 +4,74 @@ defmodule ExNative.Std.Erlang.String do
   def next_codepoint(chardata), do: :unicode_util.cp(chardata)
   def next_grapheme(chardata), do: :unicode_util.gc(chardata)
 
+  # LF and CRLF are byte-aligned even when the preceding data is not
+  # valid UTF-8. Do not decode the prefix or copy it once per newline.
+  def chomp(data) when is_binary(data) do
+    count = chomp_size(data, byte_size(data))
+    :erlang.binary_part(data, 0, count)
+  end
+
+  def chomp(data), do: trim(data, :trailing, [[13, 10], 10])
+
+  defp chomp_size(_data, 0), do: 0
+
+  defp chomp_size(data, count) do
+    case :binary.at(data, count - 1) do
+      10 when count > 1 ->
+        case :binary.at(data, count - 2) do
+          13 -> chomp_size(data, count - 2)
+          _ -> chomp_size(data, count - 1)
+        end
+      10 -> 0
+      _ -> count
+    end
+  end
+
+  def trim(data), do: trim(data, :both)
+
+  # OTP uses Unicode Pattern_White_Space and treats CRLF as one cluster.
+  def trim(data, direction),
+    do: trim(data, direction, [[13, 10], 9, 10, 11, 12, 13, 32, 133, 8206, 8207, 8232, 8233])
+
+  def trim(data, _direction, []), do: data
+  def trim(data, :leading, separators), do: keep_original_empty_kind(data, drop_leading(data, separators))
+  def trim(data, :trailing, separators), do: drop_trailing(data, separators)
+  def trim(data, :both, separators), do: drop_trailing(trim(data, :leading, separators), separators)
+
+  defp drop_leading(data, separators) do
+    case next_grapheme(data) do
+      [] -> []
+      {:error, rest} -> :erlang.error({:badarg, rest})
+      clusters when is_list(clusters) ->
+        case :lists.member(:erlang.hd(clusters), separators) do
+          true -> drop_leading(:erlang.tl(clusters), separators)
+          false -> data
+        end
+    end
+  end
+
+  defp drop_trailing(data, separators) do
+    case retained_count(data, separators, 0, 0) do
+      :all -> data
+      count when is_integer(count) -> slice(data, 0, count)
+    end
+  end
+
+  # Remember the end of the last non-separator. Interior runs survive.
+  defp retained_count(data, separators, seen, kept) do
+    case next_grapheme(data) do
+      [] when seen == kept -> :all
+      [] -> kept
+      {:error, rest} -> :erlang.error({:badarg, rest})
+      clusters when is_list(clusters) ->
+        tail = :erlang.tl(clusters)
+        case :lists.member(:erlang.hd(clusters), separators) do
+          true -> retained_count(tail, separators, seen + 1, kept)
+          false -> retained_count(tail, separators, seen + 1, seen + 1)
+        end
+    end
+  end
+
   def is_empty([]), do: true
   def is_empty(<<>>), do: true
   def is_empty([head | tail]), do: is_empty(head) and is_empty(tail)

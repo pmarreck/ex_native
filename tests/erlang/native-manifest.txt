@@ -102,6 +102,7 @@ sets__size__1
 sets__subtract__2
 sets__to_list__1
 sets__union__2
+string__chomp__1
 string__is_empty__1
 string__length__1
 string__next_grapheme__1
@@ -109,6 +110,8 @@ string__reverse__1
 string__slice__3
 string__titlecase__1
 string__to_graphemes__1
+string__trim__1
+string__trim__3
 translation_basics__classify__1
 translation_basics__safe_div__2
 translation_basics__squares__1

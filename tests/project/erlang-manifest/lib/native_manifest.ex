@@ -154,6 +154,26 @@ defmodule NativeManifest do
     IO.inspect(:queue.split(2, queue))
     IO.inspect(:queue.to_list(queue))
 
+    IO.inspect(:string.chomp("a\r\nb\r\n\n"))
+    ~c"a\r" = :string.chomp(~c"a\r\r\n")
+    "" = :string.chomp("\n\r\n")
+    <<255>> = :string.chomp(<<255, 13, 10, 10>>)
+    "a\r" = :string.chomp("a\r")
+    :exact =
+      case :string.chomp(~c"ab\n") do
+        [?a] -> :short
+        [?a, ?b, _] -> :long
+        [[?a], ?b] -> :nested
+        [?a, ?b] -> :exact
+        _ -> :wrong
+      end
+
+    :nested =
+      case :string.to_graphemes(~c"áb") do
+        [?a, 769, ?b] -> :flat
+        [[?a, 769], ?b] -> :nested
+        _ -> :wrong
+      end
     IO.inspect(:string.is_empty([[], <<>>, [[], <<>>]]))
     false = :string.is_empty([[], [<<>>, ?a]])
     IO.inspect(:string.length("áb"))
@@ -162,6 +182,14 @@ defmodule NativeManifest do
     IO.inspect(:string.slice("ábc", 1, 1))
     IO.inspect(:string.titlecase("test"))
     IO.inspect(:string.to_graphemes([?a, 0x301, ?b, 13, 10]))
+    IO.inspect(:string.trim("\u200E\u0085a\u00A0 b\r\n"))
+    ~c"ab" = :string.trim(~c" \tab\n")
+    "a " = :string.trim(" a ", :leading)
+    " x" = :string.trim(" x\u2029", :trailing)
+    "a ́" = :string.trim("a ́ ")
+    IO.inspect(:string.trim(~c",a, b,, ", :both, ~c" ,"))
+    "abc" = :string.trim("áabc", :leading, [[97, 769]])
+    " a " = :string.trim(" a ", :both, [])
     IO.inspect(:translation_effects.caught(:exit))
     IO.inspect(:translation_effects.counter(values))
     IO.inspect(:translation_effects.maybe_sum(2, 7))

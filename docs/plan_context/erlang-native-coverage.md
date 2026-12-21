@@ -236,3 +236,30 @@ All 125 accepted entries matched the source manifest on native and
 actor targets. Both runtime preferences matched all 3384 lines of
 the generated comparison. The survey still reports 28 missing calls,
 two inspection errors and five actor-only entries.
+
+### String boundaries and independent helper selection
+
+The survey accepts 128 of 160 entries. The 128-entry source manifest
+passed on native and actor targets. Both runtime preferences matched
+3,412 lines of generated comparisons against pinned OTP. There are
+25 missing calls, two inspection errors and five actor-only cases.
+
+The additional entries cover chomp/1 and trim/1,3 for binaries and
+flat charlists. The source manifest also covers trim/2, custom
+graphemes, direction, pattern whitespace and repeated line endings.
+Binary chomp examines only trailing LF and CRLF bytes. Scanning the
+whole binary raised ArgumentError on an invalid prefix that OTP
+preserves. The two instruction counts are 22.1% and 23.9% above the
+existing baselines, still within the original limits.
+
+Three functions used to depend on a neighboring call selecting
+their helper. The regression test discovers all public functions
+of the string helper and checks each in isolation. The analyzer
+also supports fixed-length recursive list patterns by checking
+the tail after projecting a cons prefix. The manifest distinguishes
+wrong lengths and nested graphemes from flattened code points.
+
+Mixed and nested character data need more work. In particular,
+OTP can flatten nested charlists and return a binary tail from a
+list of binaries even when chomp removes no line ending. The
+flat-input comparisons do not establish these representation rules.
