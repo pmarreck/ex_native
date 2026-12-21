@@ -1,4 +1,4 @@
-module Playground exposing (Example, Phase(..), ResultData, Tab(..), accept, examples, tabTitle)
+module Playground exposing (Example, Phase(..), ResultData, Tab(..), Timing(..), accept, examples, tabTitle)
 
 import Json.Decode as D exposing (Decoder)
 
@@ -37,15 +37,21 @@ tabTitle tab =
             "Analysis"
 
 
+type Timing
+    = Unmeasured
+    | Compiled Float
+    | Ran Float Float
+
+
 type alias ResultData =
-    { output : String, rust : String, report : String, code : Int, bytes : Int }
+    { output : String, rust : String, report : String, code : Int, bytes : Int, timing : Timing }
 
 
 type Phase
     = Idle
     | Running Int Int
     | Done ResultData
-    | Failed Int String
+    | Failed Int String Timing
     | Canceled
 
 
@@ -55,9 +61,25 @@ reply =
         |> D.andThen
             (\code ->
                 let
+                    compileMs : Decoder Float
+                    compileMs =
+                        D.field "compileMs" D.float
+
+                    both : Decoder Timing
+                    both =
+                        D.map2 Ran compileMs (D.field "runMs" D.float)
+
+                    measured : Decoder Timing
+                    measured =
+                        if code == 0 then
+                            both
+
+                        else
+                            D.oneOf [ both, D.map Compiled compileMs ]
+
                     generated : Decoder Phase
                     generated =
-                        D.map5 ResultData
+                        D.map6 ResultData
                             (D.field "output" D.string)
                             (D.field "rust" D.string)
                             (D.field "report" D.string)
@@ -68,13 +90,19 @@ reply =
                              else
                                 D.succeed 0
                             )
+                            measured
                             |> D.map Done
                 in
                 if code == 0 then
                     generated
 
                 else
-                    D.oneOf [ generated, D.map (Failed code) (D.field "output" D.string) ]
+                    D.oneOf
+                        [ generated
+                        , D.map2 (Failed code)
+                            (D.field "output" D.string)
+                            (D.oneOf [ measured, D.succeed Unmeasured ])
+                        ]
             )
 
 
@@ -99,4 +127,4 @@ accept value phase =
 
 malformed : Phase
 malformed =
-    Failed -1 "Invalid response from the compiler worker. Try again."
+    Failed -1 "Invalid response from the compiler worker. Try again." Unmeasured

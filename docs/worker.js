@@ -39,12 +39,7 @@ async function execute(module, args, files, env = []) {
   }
 }
 
-async function build({source, argument, promote}) {
-  if (source.length > 32768 || argument.length > 1024 || argument.includes('\0')) {
-    throw Error('Use at most 32,768 source characters and 1,024 argument characters. Arguments cannot contain NUL.');
-  }
-  // Only the immutable compiler module survives a job. Memory, files and instances are fresh.
-  compiler ??= await WebAssembly.compile(await (await resource('exn.wasm')).arrayBuffer());
+async function compile(source, promote) {
   const root = new PreopenDirectory('.', new Map([['main.ex', new File(encoder.encode(source))]]));
   const compilation = await execute(compiler, ['exn', 'emit-rust', 'main.ex', '--native', '--out-dir', 'rust'], root,
     ['EXN_BROWSER=1', 'EXN_BROWSER_INTEGERS=' + (promote ? 'promote' : 'checked')]);
@@ -60,11 +55,39 @@ async function build({source, argument, promote}) {
   if (!wasm) throw Error('Missing generated WebAssembly. Reload to update the compiler.');
   try {
     const program = await WebAssembly.compile(wasm);
-    const execution = await execute(program, ['program', argument]);
-    return {...execution, ...generated, wasm, bytes: wasm.byteLength, output: compilation.output + execution.output};
+    return {...generated, program, wasm, bytes: wasm.byteLength, output: compilation.output};
   } catch (error) {
     return {...generated, code: -3, output: compilation.output + 'WebAssembly error: ' + error.message};
   }
+}
+
+async function build({source, argument, promote}) {
+  if (source.length > 32768 || argument.length > 1024 || argument.includes('\0')) {
+    throw Error('Use at most 32,768 source characters and 1,024 argument characters. Arguments cannot contain NUL.');
+  }
+  // Loading the compiler is a one-time worker cost, outside both measurements.
+  compiler ??= await WebAssembly.compile(await (await resource('exn.wasm')).arrayBuffer());
+  const start = performance.now();
+  let built;
+  try {
+    built = await compile(source, promote);
+  } catch (error) {
+    return {code: -1, output: error.message || String(error), compileMs: performance.now() - start};
+  }
+  const {program, ...generated} = built;
+  const boundary = performance.now();
+  const compileMs = boundary - start;
+  if (!program) return {...generated, compileMs};
+
+  // Include fresh instantiation, WASI setup, execution and output capture.
+  let execution;
+  try {
+    execution = await execute(program, ['program', argument]);
+  } catch (error) {
+    execution = {code: -3, output: 'WebAssembly error: ' + error.message};
+  }
+  const runMs = performance.now() - boundary;
+  return {...generated, ...execution, compileMs, runMs, output: generated.output + execution.output};
 }
 
 self.onmessage = async ({data}) => {

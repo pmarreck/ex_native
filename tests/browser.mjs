@@ -38,6 +38,26 @@ try {
   await page.goto(url);
   await run('Hello, Ada!');
   await shot('desktop');
+  const measured = async (page, ran = true) => {
+    const timings = page.locator('.timings span');
+    assert.equal(await timings.count(),2);
+    assert.match(await timings.nth(0).textContent(),/^Compile<?[0-9]+(?:\.[0-9])? ms$/);
+    assert.match(await timings.nth(1).textContent(),ran ? /^Run<?[0-9]+(?:\.[0-9])? ms$/ : /^RunSkipped$/);
+  };
+  await measured(page);
+  const info = page.getByRole('button',{name:'Cost of automatic promotion'});
+  const cost = page.getByRole('tooltip');
+  await page.getByText('Auto-promote integers to bignums',{exact:true}).hover();
+  await cost.waitFor();
+  assert.match(await cost.innerText(),/47,191 bytes.*10.9%.*320 to 341 µs.*6.5%/);
+  await shot('cost');
+  await page.mouse.move(0,0);
+  await cost.waitFor({state:'hidden'});
+  await info.focus();
+  await cost.waitFor();
+  await page.keyboard.press("Tab");
+  await cost.waitFor({state:'hidden'});
+
   await page.fill('#arg','雪 & café');
   await page.keyboard.press('Control+Enter');
   await run('Hello, 雪 & café!');
@@ -83,9 +103,11 @@ try {
   assert.equal(big.output,'12200160415121876738\n');
   await promote.uncheck();
   await page.locator('.prompt').filter({hasText:'Run to compile'}).waitFor();
+  assert.equal(await page.locator('.timings').textContent(),'');
   assert.equal(await page.getByText(/Download .wasm/).count(),0);
   await page.keyboard.press('Control+Enter');
   await page.locator('.error').filter({hasText:'integer overflow'}).waitFor();
+  await measured(page);
   assert.doesNotMatch(await page.locator('.error').innerText(),/division by zero/);
   await page.fill('#arg','92');
   await page.keyboard.press('Control+Enter');
@@ -139,6 +161,7 @@ end
   assert.equal(await page.getByText(/Download .wasm/).count(),0);
   await compile('defmodule Try do\n  def main, do: IO.inspect(%{answer: 42})\nend\n');
   await page.locator('.error').filter({hasText:/Wasm generation failed.*Line 2:.*Map/s}).waitFor();
+  await measured(page,false);
   assert.equal(await page.locator('.ok').count(),0);
   await page.getByText('Rust',{exact:true}).click();
   await page.waitForSelector('pre.rust');
@@ -207,6 +230,10 @@ end`);
   phone.on('pageerror',e=>errors.push(e.message));
   await phone.goto(url+'#fibonacci');
   await phone.waitForSelector('.out');
+  await measured(phone);
+  await phone.getByRole('button',{name:'Cost of automatic promotion'}).tap();
+  await phone.getByRole('tooltip').waitFor();
+  assert(await phone.evaluate(()=>document.body.scrollWidth<=innerWidth));
   const go = phone.getByRole('button',{name:/Run/});
   await phone.locator('#arg').fill('11');
   await go.tap();

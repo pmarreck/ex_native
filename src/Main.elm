@@ -7,7 +7,7 @@ import Html.Attributes as A
 import Html.Events exposing (onCheck, onClick, onInput)
 import Http
 import Json.Decode as D
-import Playground exposing (Example, Phase(..), Tab(..), accept, examples, tabTitle)
+import Playground exposing (Example, Phase(..), Tab(..), Timing(..), accept, examples, tabTitle)
 import Time
 
 
@@ -127,7 +127,7 @@ select id all serial promote =
 start : Session -> ( Model, Cmd Msg )
 start s =
     if String.isEmpty (String.trim s.source) then
-        ( Ready { s | phase = Failed -1 "Enter some Elixir source first.", tab = Output }, Cmd.none )
+        ( Ready { s | phase = Failed -1 "Enter some Elixir source first." Unmeasured, tab = Output }, Cmd.none )
 
     else
         launch s
@@ -309,18 +309,17 @@ workspace s =
                     []
                 , div [ A.class "integers" ]
                     [ label []
-                        [ input [ A.type_ "checkbox", A.checked s.promote, onCheck Promote ] []
-                        , text "Auto-promote integers"
+                        [ input [ A.type_ "checkbox", A.checked s.promote, onCheck Promote, A.attribute "aria-describedby" "integer-cost" ] []
+                        , text "Auto-promote integers to bignums"
                         ]
-                    , span []
-                        [ text
-                            (if s.promote then
-                                "Larger Wasm"
-
-                             else
-                                "64-bit only"
-                            )
+                    , button
+                        [ A.type_ "button"
+                        , A.attribute "aria-label" "Cost of automatic promotion"
+                        , A.attribute "aria-describedby" "integer-cost"
                         ]
+                        [ text "ⓘ" ]
+                    , span [ A.id "integer-cost", A.attribute "role" "tooltip" ]
+                        [ text "Uses 64-bit integers until overflow. For Fibonacci, enabling bignums added 47,191 bytes (+10.9%) to the Wasm file. At F(90), median CPU time rose from 320 to 341 µs (+6.5%). The samples overlapped. Costs vary by program and device." ]
                     ]
                 , div [ A.class "controls" ]
                     [ label [ A.for "arg" ] [ text "Argument" ]
@@ -337,6 +336,7 @@ workspace s =
             , div [ A.class "right" ]
                 [ div [ A.class "bar" ] [ nav [] [ tab Output, tab Rust, tab Analysis ] ]
                 , display s
+                , timings s.phase
                 , div [ A.class "status" ] (status s)
                 ]
             ]
@@ -358,7 +358,7 @@ display s =
         Canceled ->
             p [ A.class "prompt" ] [ text "Canceled. Your edits are still here." ]
 
-        Failed _ message ->
+        Failed _ message _ ->
             pre [ A.class "error" ] [ text message ]
 
         Idle ->
@@ -390,6 +390,50 @@ excerpt source =
             source
 
 
+duration : Float -> String
+duration ms =
+    if ms < 0.1 then
+        "<0.1 ms"
+
+    else
+        String.fromFloat (toFloat (round (10 * ms)) / 10) ++ " ms"
+
+
+timings : Phase -> Html Msg
+timings phase =
+    let
+        timing : Timing
+        timing =
+            case phase of
+                Done data ->
+                    data.timing
+
+                Failed _ _ measured ->
+                    measured
+
+                _ ->
+                    Unmeasured
+
+        show : String -> String -> Html Msg
+        show name value =
+            span [] [ text name, Html.strong [] [ text value ] ]
+    in
+    div
+        [ A.class "timings"
+        , A.title "Elapsed time in this tab. Compile includes Wasm generation and compilation. Run includes startup and output. Both exclude loading the compiler."
+        ]
+        (case timing of
+            Ran compileMs runMs ->
+                [ show "Compile" (duration compileMs), show "Run" (duration runMs) ]
+
+            Compiled compileMs ->
+                [ show "Compile" (duration compileMs), show "Run" "Skipped" ]
+
+            Unmeasured ->
+                []
+        )
+
+
 status : Session -> List (Html Msg)
 status s =
     case s.phase of
@@ -414,7 +458,7 @@ status s =
                 button [ onClick Download ] [ text "Download .rs ↓" ]
             ]
 
-        Failed n _ ->
+        Failed n _ _ ->
             [ span [ A.class "bad", A.attribute "role" "alert" ]
                 [ text
                     (if n < 0 then

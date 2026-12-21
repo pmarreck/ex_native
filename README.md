@@ -21,6 +21,8 @@ exn build main.ex --native --release --platform wasm32-wasip1 --out demo.wasm
 wasmtime run demo.wasm Ada
 ```
 
+**Compile** shows elapsed time in the worker from setting up the source through generating and compiling the program Wasm. **Run** includes instantiating that program, WASI setup, execution and output capture. Neither includes the initial download and compilation of the compiler, or rendering in the editor. A failed compilation shows that execution was skipped. These per-run browser observations use the monotonic clock and depend on system load.
+
 ## Choosing the integer runtime
 
 **Auto-promote integers** is on by default. Arithmetic first tries checked signed 64-bit operations. On overflow the runtime uses the SDK's pinned `ibig` implementation. Results that fit in 64 bits return to the small representation. Clearing the checkbox selects a smaller program that reports overflow. The choice happens at compile time and travels with the downloaded Wasm. It applies to this browser backend. The SDK's Rust preview and analysis have their own dependency selection.
