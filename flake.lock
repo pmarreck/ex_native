@@ -1,0 +1,113 @@
+{
+  "nodes": {
+    "compiler": {
+      "inputs": {
+        "core-math-rs": "core-math-rs",
+        "nixpkgs": "nixpkgs",
+        "rust-overlay": "rust-overlay"
+      },
+      "locked": {
+        "lastModified": 1797809653,
+        "narHash": "sha256-ONig5oz2Da/N0U/Z1XDkGoy94K9aN1pA2ik0VbuVX48=",
+        "owner": "pmarreck",
+        "repo": "ex_native",
+        "rev": "d62c3ac92d81f79e0e6585fad6b266b0a3ad7676",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pmarreck",
+        "repo": "ex_native",
+        "rev": "d62c3ac92d81f79e0e6585fad6b266b0a3ad7676",
+        "type": "github"
+      }
+    },
+    "core-math-rs": {
+      "inputs": {
+        "nixpkgs": [
+          "compiler",
+          "nixpkgs"
+        ],
+        "rust-overlay": [
+          "compiler",
+          "rust-overlay"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796774625,
+        "narHash": "sha256-N1fCW9O4W9F7Abxrkf9jsT9TsZikxyESCpq9Fk83V2E=",
+        "owner": "pmarreck",
+        "repo": "core_math_rs",
+        "rev": "65e949d8ae0eb1af2daa58a16686dded8e15ad89",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pmarreck",
+        "repo": "core_math_rs",
+        "rev": "65e949d8ae0eb1af2daa58a16686dded8e15ad89",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1795234589,
+        "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1795234589,
+        "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "compiler": "compiler",
+        "nixpkgs": "nixpkgs_2"
+      }
+    },
+    "rust-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "compiler",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795429968,
+        "narHash": "sha256-MJVmTxxAm87tT7yxH5BU8EnKGza32SQ2pqYsHWpJ1H4=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "ea2084066e0f3fed86a76a2654658ed2eb998046",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "ea2084066e0f3fed86a76a2654658ed2eb998046",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+# Use the working tree so even the first local run checks unpublished edits.
+ref="path:$PWD"
+nix flake check --no-write-lock-file "$ref"
+site=$(nix build --no-link --print-out-paths "$ref#default")
+diff -qr "$site" docs
+export PW_PATH="$(nix build --no-link --print-out-paths "$ref#playwright")"
+export CHROME="${CHROME:-$(command -v chromium)}"
+test -x "$CHROME"
+node tests/browser.mjs "$site"

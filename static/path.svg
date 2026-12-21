@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 342 90">
+<defs><pattern width="12" height="12" id="p" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#dad3ed"/></pattern></defs>
+<rect width="342" height="90" fill="url(#p)"/>
+<g fill="none" stroke="#9276d9" stroke-width="2"><path d="M73 44h65l-6-5m6 5-6 5m68-5h64l-6-5m6 5-6 5"/></g>
+<g transform="translate(19 12)"><path d="M29 0C22 11 1 30 4 44c4 27 49 25 49-2C53 31 36 18 29 0Z" fill="#65429d"/><path d="M29 0C14 40 15 43 45 56 13 76-7 41 29 0Z" fill="#af96fa"/><path d="M29 0C22 16 40 40 24 61 49 46 36 27 29 0Z" fill="#8766ce"/></g>
+<circle cx="170" cy="44" r="27" fill="#fcf0e7" stroke="#bb5224" stroke-width="5" stroke-dasharray="4 3.7"/><circle cx="170" cy="44" r="23" fill="none" stroke="#bb5224" stroke-width="3"/><text x="170" y="56" fill="#a44423" font-size="35" font-family="Georgia,serif" text-anchor="middle" font-weight="bold">R</text>
+<path fill="#634ae7" d="M276 19h19a6 6 0 0 0 12 0h19v50h-50Z"/><text x="301" y="59" font-family="Arial,sans-serif" font-size="20" font-weight="bold" text-anchor="middle" fill="white">WA</text>
+</svg>

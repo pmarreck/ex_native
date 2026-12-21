@@ -1,0 +1,113 @@
+{
+  "cargo_packages": {
+    "cfg-if-1.0.5": {
+      "license": "MIT OR Apache-2.0",
+      "notice_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    "core_math_rs-0.1.0": {
+      "license": "MIT",
+      "notice_files": [
+        "LICENSE",
+        "NOTICE"
+      ]
+    },
+    "dlmalloc-0.2.14": {
+      "license": "MIT/Apache-2.0",
+      "notice_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    "ibig-0.3.6": {
+      "license": "MIT OR Apache-2.0",
+      "notice_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    "libc-0.2.191": {
+      "license": "MIT OR Apache-2.0",
+      "notice_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    "libm-0.2.16": {
+      "license": "MIT",
+      "notice_files": [
+        "LICENSE.txt"
+      ]
+    },
+    "mio-1.2.5": {
+      "license": "MIT",
+      "notice_files": [
+        "LICENSE"
+      ]
+    },
+    "pin-project-lite-0.2.18": {
+      "license": "Apache-2.0 OR MIT",
+      "notice_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    "socket2-0.6.5": {
+      "license": "MIT OR Apache-2.0",
+      "notice_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    "static_assertions-1.1.0": {
+      "license": "MIT OR Apache-2.0",
+      "notice_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    "tokio-1.48.0": {
+      "license": "MIT",
+      "notice_files": [
+        "LICENSE"
+      ]
+    },
+    "unicode-segmentation-1.12.0": {
+      "license": "MIT OR Apache-2.0",
+      "notice_files": [
+        "COPYRIGHT",
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    "wasi-0.11.1+wasi-snapshot-preview1": {
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "notice_files": [
+        "LICENSE-APACHE",
+        "LICENSE-Apache-2.0_WITH_LLVM-exception",
+        "LICENSE-MIT"
+      ]
+    },
+    "windows-link-0.2.1": {
+      "license": "MIT OR Apache-2.0",
+      "notice_files": [
+        "license-apache-2.0",
+        "license-mit"
+      ]
+    },
+    "windows-sys-0.61.2": {
+      "license": "MIT OR Apache-2.0",
+      "notice_files": [
+        "license-apache-2.0",
+        "license-mit"
+      ]
+    }
+  },
+  "project": {
+    "license": "MIT",
+    "notice_file": "exnative/LICENSE"
+  },
+  "scope": "License notices for the Linux AMD64 application profiles"
+}
