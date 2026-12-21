@@ -12,7 +12,7 @@ in pkgs.runCommand "exnative-playground-assets" {
   export HOME=$TMPDIR
   mkdir -p "$out"/{licenses,wasi}
   cp ${browser.compiler}/bin/exn.wasm "$out"
-  cp -R ${tools.compiler-wasi}/share/exnative/. "$out/licenses/"
+  cp -R ${browser.compiler}/share/exnative/. "$out/licenses/"
   tar xzf ${wasi}
   cp package/dist/*.js "$out/wasi/"
   cp package/LICENSE-MIT "$out/licenses/browser-wasi-shim-MIT"

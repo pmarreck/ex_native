@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 # Use the working tree so even the first local run checks unpublished edits.
 ref="path:$PWD"
-nix flake check --no-write-lock-file "$ref"
+nix flake check --option allow-import-from-derivation false --no-write-lock-file "$ref"
 site=$(nix build --no-link --print-out-paths "$ref#default")
 diff -qr "$site" docs
 export ELIXIR="$(nix build --no-link --print-out-paths "$ref#oracle")/bin/elixir"
