@@ -290,7 +290,7 @@ pub async fn serve<M, R, D, S, C>(
     mut state: S,
     mut next: Next<C>,
     system_message: impl Fn(&M) -> bool,
-    mut dispatch: impl for<'a> FnMut(&'a Actor<M, R, D>, Event<M, C>, S) -> Callback<'a, Step<S, C, R, M>>,
+    mut dispatch: impl for<'a> FnMut(&'a Actor<M, R, D>, Event<M, C>, S, bool) -> Callback<'a, Step<S, C, R, M>>,
     terminate: impl for<'a> FnOnce(&'a Actor<M, R, D>, R, S) -> Callback<'a, R>,
 ) where
     M: Clone,
@@ -311,7 +311,7 @@ pub async fn serve<M, R, D, S, C>(
             }
             Next::Continue(continuation) => (Event::Continue(continuation), None),
         };
-        match dispatch(actor, event, state).await {
+        match dispatch(actor, event, state, suspended).await {
             Step::System(current, mode) => {
                 state = current;
                 suspended = mode.unwrap_or(suspended);

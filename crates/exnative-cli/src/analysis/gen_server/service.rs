@@ -12,6 +12,7 @@ pub enum RequestKind {
     Stop,
     GetState,
     ReplaceState,
+    ChangeCode,
     Terminate,
     Suspend,
     Resume,
@@ -29,6 +30,7 @@ impl RequestKind {
             Self::GetState
             | Self::Terminate
             | Self::ReplaceState
+            | Self::ChangeCode
             | Self::Suspend
             | Self::Resume => "system",
         }
@@ -38,6 +40,7 @@ impl RequestKind {
         match self {
             Self::GetState => Some("get_state"),
             Self::ReplaceState => Some("replace_state"),
+            Self::ChangeCode => Some("change_code"),
             Self::Terminate => Some("terminate"),
             Self::Suspend => Some("suspend"),
             Self::Resume => Some("resume"),
@@ -56,6 +59,7 @@ impl RequestKind {
             Self::GetState
             | Self::Terminate
             | Self::ReplaceState
+            | Self::ChangeCode
             | Self::Suspend
             | Self::Resume => {
                 unreachable!("system queries bypass callbacks")
@@ -191,8 +195,7 @@ impl Analyzer<'_> {
         request: Request,
         span: &Span,
     ) -> Result<Option<ServerCallback>, Diagnostic> {
-        if request.kind == RequestKind::ReplaceState {
-            let callback = self.state_replacement(request, state, span)?;
+        if let Some(callback) = self.system_callback(init, state, request, span)? {
             self.observe_server_states(init, state, callback.outcome.result, Some("reply"));
             return Ok(Some(callback));
         }
@@ -331,12 +334,14 @@ impl Analyzer<'_> {
             if replies.is_empty() {
                 replies.push(Type::ATOM);
             }
-        } else if kind == RequestKind::ReplaceState {
+        } else if matches!(kind, RequestKind::ChangeCode | RequestKind::ReplaceState) {
             reasons.extend(self.servers.prior_failures.iter());
             let mut states = self.servers.previous_states.clone();
             states.extend(self.servers.initializers.clone());
-            for state in states.into_values() {
-                let callback = self.state_replacement(request, state, span)?;
+            for (init, state) in states {
+                let callback = self
+                    .system_callback(&init, state, request, span)?
+                    .expect("system callback");
                 self.server_reply_layouts(&callback, &mut replies);
             }
         } else if kind.system_command().is_some() {
@@ -432,11 +437,19 @@ impl Analyzer<'_> {
                 } else {
                     Type::ATOM
                 };
+                let payload_type = if kind == RequestKind::ChangeCode {
+                    let Some(Shape::Tuple(fields)) = self.shapes.get(payload.ty) else {
+                        unreachable!()
+                    };
+                    Some(self.shapes.union(fields[1..].to_vec()))
+                } else {
+                    kind.includes_payload().then_some(payload.ty)
+                };
                 let frame = self.server_exit_frame(
                     operation_type,
                     reason,
                     destination.ty,
-                    kind.includes_payload().then_some(payload.ty),
+                    payload_type,
                     include_timeout.then_some(timeout.ty),
                 );
                 (

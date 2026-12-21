@@ -154,6 +154,22 @@ EX
             | sort_by(.line, .column) | map(.receiver_argument)
             == [false, true, true, false]' >/dev/null
       fi
+      if [[ $name == server-system-change-dead ]]; then
+        status=0
+        exn check --native --entry "$entry/0" "$file" >change-target.log 2>&1 || status=$?
+        test "$status" = 1
+        grep -Fx 'error[EXN-TARGET]: sys.change_code/4 requires the actor target; build with --actor' change-target.log
+      fi
+      if [[ $name == server-system-change-edges ]]; then
+        # The argument naming a module is part of the system command.
+        # gen_server dispatches to the running server's callback.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '
+            (.adapters | has("sys.change_code/4") and has("sys.change_code/5")) and
+            (.functions | has("UpgradeEdges.code_change/3")) and
+            ([.source_aliases[] | select(.atom == "Elixir.WrongModule")]
+              | map(.receiver_argument) == [false])' >/dev/null
+      fi
       if [[ $name == server-returned-directory ]]; then
         # Only the callable directory in fixed/0 and the receiver arguments
         # passed into the two lookup paths are module references.

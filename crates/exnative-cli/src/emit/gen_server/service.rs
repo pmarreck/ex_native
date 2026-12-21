@@ -43,7 +43,7 @@ pub(super) fn run<'a>(
     let continuation_name =
         continuation.map_or_else(|| "()".into(), |layout| representation.rust_type(layout));
     let select = system::selector(plan, representation);
-    write!(rust, "move |_actor, (_state, _next): ({state_name}, gen_server::Next<{continuation_name}>)| Box::pin(async move {{ gen_server::serve(_actor, _state, _next, {select}, move |_actor, _event, _state| Box::pin(async move {{ match _event {{ ").unwrap();
+    write!(rust, "move |_actor, (_state, _next): ({state_name}, gen_server::Next<{continuation_name}>)| Box::pin(async move {{ gen_server::serve(_actor, _state, _next, {select}, move |_actor, _event, _state, _suspended| Box::pin(async move {{ match _event {{ ").unwrap();
     if let Some(mail) = representation.actor_message {
         rust.push_str("gen_server::Event::Message(message) => match &message.0 { ");
 
@@ -77,8 +77,11 @@ pub(super) fn run<'a>(
         system::stops(plan, rust, representation);
         for callback in &plan.callbacks {
             let pattern = variant_pattern(callback.message, "signal", representation);
+            let change = callback.request.kind == RequestKind::ChangeCode;
             let replace = callback.request.kind == RequestKind::ReplaceState;
-            let guard = if replace {
+            let guard = if change {
+                r#" && signal.2.0 == "change_code""#
+            } else if replace {
                 r#" && signal.2.0 == "replace_state""#
             } else {
                 ""
@@ -90,7 +93,9 @@ pub(super) fn run<'a>(
             )
             .unwrap();
             let is_call = callback.request.kind.is_call();
-            if replace {
+            if change {
+                rust.push_str(r#"let _server_arg0 = signal.2.clone(); let _server_arg1 = _state; let _server_arg2 = if _suspended { "suspended" } else { "running" }; "#);
+            } else if replace {
                 rust.push_str("let _server_arg0 = signal.2.1.clone(); let _server_arg1 = _state; ");
             } else if is_call {
                 rust.push_str("let _server_arg0 = signal.2.clone(); let _server_arg1 = signal.1.clone(); let _server_arg2 = _state; ");
@@ -296,7 +301,11 @@ fn callback_result(
             && shapes.may_have_tuple_tag(result, returned, wanted)
     };
     let mut branches = format!("match {value}.0 {{ ");
-    if (is_call || kind == Some(RequestKind::ReplaceState))
+    if (is_call
+        || matches!(
+            kind,
+            Some(RequestKind::ReplaceState | RequestKind::ChangeCode)
+        ))
         && matches!(fields.len(), 3 | 4)
         && tagged("reply")
         && shapes
@@ -311,7 +320,10 @@ fn callback_result(
             representation,
         );
         let new_state = shapes.convert(&format!("{value}.2.clone()"), fields[2], state);
-        if kind == Some(RequestKind::ReplaceState) {
+        if matches!(
+            kind,
+            Some(RequestKind::ReplaceState | RequestKind::ChangeCode)
+        ) {
             return format!(
                 "{{ ({target}).deliver(_actor, ActorMessage({payload})); gen_server::Step::System({new_state}, None) }}"
             );

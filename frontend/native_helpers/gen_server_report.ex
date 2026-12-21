@@ -340,3 +340,45 @@ defmodule ExNative.Std.Erlang.Global do
     end
   end
 end
+
+defmodule ExNative.Native.ServerControl do
+  @moduledoc false
+
+  # sys dispatches a code change only while suspended. The module in the
+  # request is part of the protocol, but gen_server calls its own callback.
+  def change_code(module, command, state, mode) do
+    case mode do
+      :suspended ->
+        {:change_code, _, old, extra} = command
+        try do
+          result(module.code_change(old, state, extra), state)
+        catch
+          :throw, value -> result(value, state)
+          :exit, reason -> {:reply, {:error, {:EXIT, reason}}, state}
+          :error, reason -> {:reply, {:error, {:EXIT, {reason, __STACKTRACE__}}}, state}
+        end
+
+      _ ->
+        {:reply, {:error, {:unknown_system_msg, command}}, state}
+    end
+  end
+
+  defp result({:ok, next}, _), do: {:reply, :ok, next}
+  defp result(other, state), do: {:reply, {:error, other}, state}
+
+  # A bare callback module may omit code_change/3. These are the call
+  # sites in the pinned OTP system-message path, after the attempted call.
+  def missing_change(module, {:change_code, _, old, extra}, state, :suspended) do
+    stack = [
+      {module, :code_change, [old, state, extra], []},
+      {:gen_server, :system_code_change, 4, [file: ~c"gen_server.erl", line: 2668]},
+      {:sys, :do_change_code, 5, [file: ~c"sys.erl", line: 1076]},
+      {:sys, :do_cmd, 6, [file: ~c"sys.erl", line: 952]},
+      {:sys, :handle_system_msg, 8, [file: ~c"sys.erl", line: 833]},
+      {:proc_lib, :init_p_do_apply, 3, [file: ~c"proc_lib.erl", line: 333]}
+    ]
+    {:reply, {:error, {:EXIT, {:undef, stack}}}, state}
+  end
+
+  def missing_change(_, command, state, _), do: {:reply, {:error, {:unknown_system_msg, command}}, state}
+end

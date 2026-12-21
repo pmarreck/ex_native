@@ -478,6 +478,16 @@ tests/project/adapter-identity.ex
 tests/project/distinct-modules.ex
 tests/project/primitive-modules.ex
 tests/project/gen-server/startup.ex
+tests/project/gen-server/system-change-dead.ex
+tests/project/gen-server/system-change-timer.ex
+tests/project/gen-server/system-change-global.ex
+tests/project/gen-server/system-change-late.ex
+tests/project/gen-server/system-change-missing.ex
+tests/project/gen-server/system-change-default.ex
+tests/project/gen-server/system-change-wide.ex
+tests/project/gen-server/system-change-queued.ex
+tests/project/gen-server/system-change-edges.ex
+tests/project/gen-server/system-change.ex
 tests/project/gen-server/callback-fields.ex
 tests/project/gen-server/directory-fields.ex
 tests/project/gen-server/with-callback.ex

@@ -72,6 +72,8 @@ impl Operation {
             Erlang "sys" "terminate" 3 => System(RequestKind::Terminate),
             Erlang "sys" "replace_state" 2 => System(RequestKind::ReplaceState),
             Erlang "sys" "replace_state" 3 => System(RequestKind::ReplaceState),
+            Erlang "sys" "change_code" 4 => System(RequestKind::ChangeCode),
+            Erlang "sys" "change_code" 5 => System(RequestKind::ChangeCode),
             Erlang "sys" "get_state" 1 => System(RequestKind::GetState),
             Erlang "sys" "get_state" 2 => System(RequestKind::GetState),
             Erlang "sys" "suspend" 2 => System(RequestKind::Suspend),
@@ -134,6 +136,7 @@ impl Operation {
                 args.next(),
                 span,
             ),
+            Action::System(RequestKind::ChangeCode) => analyzer.change_code(first, args, span),
             Action::System(RequestKind::ReplaceState) => analyzer.replace_state(
                 first,
                 args.next().expect("state function"),

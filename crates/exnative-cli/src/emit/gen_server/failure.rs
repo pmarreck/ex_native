@@ -29,6 +29,14 @@ pub(super) fn emit(
             .flatten()
             .expect("call failure arguments");
         let mut args = vec![shapes.convert(destination, receiver, element)];
+        if request.kind == crate::analysis::RequestKind::ChangeCode {
+            let Some(Shape::Tuple(fields)) = shapes.get(request.payload.ty) else {
+                unreachable!()
+            };
+            for (i, &ty) in fields.iter().enumerate().skip(1) {
+                args.push(shapes.convert(&format!("_payload.{i}.clone()"), ty, element));
+            }
+        }
         if request.kind.includes_payload() {
             args.push(shapes.convert("_payload", request.payload.ty, element));
         }

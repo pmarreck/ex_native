@@ -1307,3 +1307,43 @@ comparison uses a nested list, an ignored field and an argument whose
 atom equals the callback. Only the selected provider and the fallback
 carry receiver roles. The two starts returned the expected states on
 one, two and four workers.
+
+### Changing the state of a suspended GenServer
+
+The local actor target supports :sys.change_code/4 and /5. In the
+pinned OTP source, sys.do_cmd/6 accepts the command while suspended.
+A running server replies with an unknown_system_msg error containing
+the original command. The server callback is the running module's
+code_change/3, even when the request names a different module.
+
+Only {:ok, new_state} replaces the state. A thrown value follows the
+same rule. An exit or exception becomes a failed reply and the server
+keeps its state. A rejected {:error, reason} therefore comes back as
+{:error, {:error, reason}}. A suspended server stays suspended after
+the request. Its pending casts keep their mailbox order.
+
+Six comparisons cover both arities, both startup APIs, a change from
+an atom to a tuple, a queued cast, the default callback installed by
+use GenServer and the undef frames of a bare module. The error cases
+check the first source frame on a raise, a malformed return, a throw,
+an exit and the original arguments in the caller's noproc exit. All
+nineteen system request programs matched both streams from pinned OTP
+with one, two and four workers. This invokes the callback compiled
+into the executable. Loading new code at runtime remains outside the
+native implementation.
+
+Four further comparisons exercise message delivery during a code
+change. A suspended server addressed by a global name sees the state
+produced by the preceding cast. The callback returns that state as a
+malformed result with both integer and atom arguments. Both the state
+query and a subsequent call after resume confirm that the server kept
+its state. A request to an absent name preserves the four arguments in
+the caller's exit.
+
+One callback waits for a release message that the caller sends only
+after timing out. Its update commits, and a subsequent state query
+leaves the caller's mailbox empty. In the timer case a cast waits until
+the caller queues a suspend request, then arms a zero timeout. A code
+change during suspension updates the state. On resume the timeout
+handler sees the updated value. All four programs matched pinned OTP
+on one, two and four workers.

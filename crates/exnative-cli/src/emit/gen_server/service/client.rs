@@ -122,6 +122,9 @@ pub(in crate::emit) fn request<'a>(
         RequestKind::Terminate => {
             r#"crate::ExnShared::new(("system",crate::ExnShared::new((pid,reference)),crate::ExnShared::new(("terminate",_payload.clone()))))"#
         }
+        RequestKind::ChangeCode => {
+            r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), _payload.clone()))"#
+        }
         RequestKind::ReplaceState => {
             r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), crate::ExnShared::new(("replace_state", _payload.clone()))))"#
         }
