@@ -438,7 +438,7 @@ deadline_guard() {
 # (docs/plan_context/work-budgets.md).
 run() {
     local wanted=$1 status dump_dir report start backstop=${test_backstop:-$work_check_backstop}
-    local processes=${work_processes:-1} process
+    local processes=${work_processes:-1} process capture first_capture
     local -a deadline_env=() reports=()
     shift
     [[ $processes =~ ^[1-9][0-9]*$ ]] && ((processes % 2 == 1)) ||
@@ -455,7 +455,11 @@ run() {
     fi
     [[ -x $work_counter ]] || die "the instruction counter $work_counter is missing"
     for ((process = 1; process <= processes; process++)); do
-        report=$(mktemp "$work/work-report.XXXXXXXX") || die 'could not create a work report'
+        # Never truncate a previous process's output. A background run
+        # must still leave the parent shell's capture names usable.
+        capture=$(mktemp -d "$work/capture.XXXXXXXX") || die 'could not isolate output'
+        report=$capture/work-report
+        : >"$report" || die 'could not create a work report'
         reports+=("$report")
         status=0
         start=$SECONDS
@@ -467,23 +471,25 @@ run() {
         env -i "${test_env[@]}" "${deadline_env[@]}" EXN_WORK_REPORT="$report" \
             timeout --foreground --kill-after=1m "$(deadline_guard "$backstop")" \
             bash -c "$deadline_wrapper" deadline "${test_idle_limit:-60}" "$backstop" \
-            "$work_counter" "$report" "$@" >"$stdout" 2>"$stderr" || status=$?
+            "$work_counter" "$report" "$@" >"$capture/stdout" 2>"$capture/stderr" || status=$?
         if [[ $status != "$wanted" ]]; then
-            cat "$stdout" "$stderr" >&2
+            # Capture the file identities before the exit trap cleans up.
+            stat -c 'capture %n inode=%i bytes=%s' -- "$capture/stdout" "$capture/stderr" >&2 || :
+            cat "$capture/stdout" "$capture/stderr" >&2
             die "expected exit $wanted, got $status from $*"
         fi
         record_longest "$((SECONDS - start))" "$@"
-        if ((process == 1 && processes > 1)); then
-            cp "$stdout" "$work/first-process.stdout" && cp "$stderr" "$work/first-process.stderr" ||
-                die 'could not keep the first process output'
-        elif ((process > 1)); then
-            cmp -s "$stdout" "$work/first-process.stdout" && cmp -s "$stderr" "$work/first-process.stderr" || {
-                diff -u "$work/first-process.stdout" "$stdout" >&2
-                diff -u "$work/first-process.stderr" "$stderr" >&2
+        if ((process == 1)); then
+            first_capture=$capture
+        else
+            cmp -s "$capture/stdout" "$first_capture/stdout" && cmp -s "$capture/stderr" "$first_capture/stderr" || {
+                diff -u "$first_capture/stdout" "$capture/stdout" >&2
+                diff -u "$first_capture/stderr" "$capture/stderr" >&2
                 die "process $process of $processes printed other output than the first: $*"
             }
         fi
     done
+    mv -f -- "$capture/stdout" "$capture/stderr" "$work/" || die 'could not publish output'
     if [[ ${work_unbudgeted:-0} == 1 ]]; then
         log_unbudgeted_work "${reports[@]}" -- "$@"
     elif ((processes == 1)); then

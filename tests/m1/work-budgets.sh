@@ -248,6 +248,28 @@ case_check 'replaced exit trap' 1 'the EXIT trap no longer checks work budgets' 
     "trap 'rm -rf -- \"\$work\"' EXIT; $(report 100)"
 # test_timeout limited healthy work by wall time and is retired.
 case_check 'retired deadline' 1 'test_timeout is retired' 'test_timeout=30s run 0 true'
+# Retain both prior inodes across a background run. The parent must
+# see the new output after wait, and the old data must still be intact.
+table 'instructions 1000 - true' 'instructions 1000 - echo next'
+case_check 'fresh captures' 0 '' '
+    run 0 true
+    printf "prior stdout\n" >"$stdout"
+    printf "prior stderr\n" >"$stderr"
+    ln "$stdout" prior.out && ln "$stderr" prior.err || exit
+    run 0 echo next &
+    wait "$!" || exit
+    [[ ! $stdout -ef prior.out && ! $stderr -ef prior.err &&
+       $(<"$stdout") == next && ! -s $stderr &&
+       $(<prior.out) == "prior stdout" && $(<prior.err) == "prior stderr" ]] ||
+        die "background command did not publish fresh captures"
+'
+# Nix may retain a failed build after the check has cleaned its work
+# directory. Keep both inode numbers in the log for storage triage.
+case_check 'capture identities' 1 'expected exit 0, got 1 from false' 'run 0 false'
+for stream in stdout stderr; do
+    grep -Eq "capture .+/$stream inode=[0-9]+ bytes=0$" "$work/case.err" ||
+        { cat "$work/case.err" >&2; die "missing $stream capture identity"; }
+done
 # Without its instruction counter, run refuses to run anything.
 mv "$copy/count-work" "$copy/count-work.away" || exit
 case_check 'no counter' 1 'the instruction counter .* is missing' 'run 0 true'

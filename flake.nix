@@ -5257,23 +5257,46 @@
           has("binary.split/2") and has("exnative_bif.enumerable_function_reduce/6")) and
           (.functions | has("Enumerable.reduce/3"))' "$out/reachability.json"
       '';
-      stringSplitOptionsEvidence = pkgs.runCommand "exnative-string-split-options-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_split_options.ex} \
-          -e 'NativeStringSplitOptionsContract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${stringSplitOptionsApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
-        report=${stringSplitOptionsApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.adapters | has("String.split/3") and has("binary.compile_pattern/1"))
-        ' "$report"
-        cp "$report" "$out/reachability.json"
-      '';
+      # Only fixtures whose output depends exclusively on pinned inputs
+      # belong here. Live clocks and host state need a common sandbox.
+      referenceEvidence = { name, fixture, entry, app, adapters }:
+        let
+          reference = pkgs.runCommand "exnative-${name}-reference" {
+            nativeBuildInputs = [ elixir beam.erlang ];
+            LANG = "C.UTF-8";
+            ERL_FLAGS = "+S 2:2";
+          } ''
+            mkdir "$out"
+            timeout 120 elixir -r ${fixture} \
+              -e '${entry}()' > "$out/beam.out"
+          '';
+          required = pkgs.lib.concatMapStringsSep " and "
+            (adapter: "has(${builtins.toJSON adapter})") adapters;
+        in assert adapters != [];
+        pkgs.runCommand "exnative-${name}-evidence" {
+          nativeBuildInputs = [ pkgs.jq ];
+          LANG = "C.UTF-8";
+          ERL_FLAGS = "+S 2:2";
+          passthru = { inherit reference; };
+        } ''
+          mkdir "$out"
+          cp ${reference}/beam.out "$out/beam.out"
+          timeout 120 env -i PATH=/unavailable ${app} > "$out/native.out"
+          diff -u "$out/beam.out" "$out/native.out"
+          report=${app.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | ${required})
+          ' "$report"
+          cp "$report" "$out/reachability.json"
+        '';
+      stringSplitOptionsEvidence = referenceEvidence {
+        name = "string-split-options";
+        fixture = ./tests/stdlib/prerequisites/string_split_options.ex;
+        entry = "NativeStringSplitOptionsContract.main";
+        app = stringSplitOptionsApp;
+        adapters = [ "String.split/3" "binary.compile_pattern/1" ];
+      };
       processHibernateApp = applicationTargetWith "actor" ./tests/stdlib/native "process_hibernate"
         "NativeHibernateContract.main/0" { actorVendor = actorBigintVendor; };
       processHibernateRoot = applicationTargetWith "actor" ./tests/stdlib/native "process_hibernate"
@@ -5513,23 +5536,13 @@
         jq -e '.adapters | has("erlang.binary_to_float/1") and has("String.to_float/1") and
           has("erlang.list_to_float/1") and has("List.to_float/1") and has("Float.parse/1")' "$out/reachability.json"
       '';
-      tupleUpdateEvidence = pkgs.runCommand "exnative-tuple-update-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/dynamic_setelement.ex} \
-          -e 'NativeTupleUpdateContract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${tupleUpdateApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
-        report=${tupleUpdateApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.adapters | has("erlang.setelement/3") and has("Kernel.put_elem/3"))
-        ' "$report"
-        cp "$report" "$out/reachability.json"
-      '';
+      tupleUpdateEvidence = referenceEvidence {
+        name = "tuple-update";
+        fixture = ./tests/stdlib/native/dynamic_setelement.ex;
+        entry = "NativeTupleUpdateContract.main";
+        app = tupleUpdateApp;
+        adapters = [ "erlang.setelement/3" "Kernel.put_elem/3" ];
+      };
       systemInformationApp = applicationWith ./tests/stdlib/native "system_information"
         "NativeSystemInformationContract.main/0" { cargoVendor = bigintVendor; pcre2 = regexPcre2.out; };
       systemInformationActor = applicationTargetWith "actor" ./tests/stdlib/native "system_information"
@@ -5613,23 +5626,13 @@
       '';
       iodataApp = applicationFor ./tests/stdlib/native "iodata"
         "NativeIodataContract.main/0" bigintVendor;
-      iodataEvidence = pkgs.runCommand "exnative-iodata-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/iodata.ex} \
-          -e 'NativeIodataContract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${iodataApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
-        report=${iodataApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.adapters | has("IO.iodata_to_binary/1") and has("erlang.iolist_size/1"))
-        ' "$report"
-        cp "$report" "$out/reachability.json"
-      '';
+      iodataEvidence = referenceEvidence {
+        name = "iodata";
+        fixture = ./tests/stdlib/native/iodata.ex;
+        entry = "NativeIodataContract.main";
+        app = iodataApp;
+        adapters = [ "IO.iodata_to_binary/1" "erlang.iolist_size/1" ];
+      };
       operatingSystemClockApp = applicationFor ./tests/stdlib/native "os_clock"
         "NativeOperatingSystemClockContract.main/0" bigintVendor;
       operatingSystemClockEvidence = pkgs.runCommand "exnative-os-clock-evidence" {
@@ -5652,23 +5655,13 @@
       '';
       portableTermHashApp = applicationFor ./tests/stdlib/native "portable_term_hash"
         "NativePortableTermHashContract.main/0" bigintVendor;
-      portableTermHashEvidence = pkgs.runCommand "exnative-portable-term-hash-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/portable_term_hash.ex} \
-          -e 'NativePortableTermHashContract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${portableTermHashApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
-        report=${portableTermHashApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.adapters | has("erlang.phash2/1") and has("erlang.phash2/2"))
-        ' "$report"
-        cp "$report" "$out/reachability.json"
-      '';
+      portableTermHashEvidence = referenceEvidence {
+        name = "portable-term-hash";
+        fixture = ./tests/stdlib/native/portable_term_hash.ex;
+        entry = "NativePortableTermHashContract.main";
+        app = portableTermHashApp;
+        adapters = [ "erlang.phash2/1" "erlang.phash2/2" ];
+      };
       registryUniqueApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_unique"
         "NativeUniqueRegistryContract.main/0" { actorVendor = actorBigintVendor; };
       registryDuplicateApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_duplicate"

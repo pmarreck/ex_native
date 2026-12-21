@@ -653,3 +653,21 @@ prove the generated Rust differs. Compare the generated sources,
 the dependency and build inputs, and the validation steps before
 sharing any more work. Both preferences still need their own
 reachability evidence, even when the executables can be shared.
+
+### Sharing fixed reference inputs in the normal suite
+
+The four fixtures from the CPU pilot now use referenceEvidence. The
+reference derivation takes pinned Elixir, Erlang, the fixture and its
+entry point. Each profile runs its own generated application with the
+tool path disabled, compares the full output, verifies the adapter
+names and checks that the compiler used no recorded input. Both
+profiles retain the original evidence files.
+
+Evaluation against the preceding recipes confirmed four shared
+reference paths, eight distinct evidence paths, identical commands
+for each reference and unchanged native commands and checks. All four
+references reproduced on forced rebuild. All eight directories matched
+the originals byte for byte. Adding one byte to the reference in each
+consumer caused all eight comparisons to fail at the affected line.
+This halves the reference invocations for these pairs. The earlier CPU
+sample does not estimate the change in total suite cost.
