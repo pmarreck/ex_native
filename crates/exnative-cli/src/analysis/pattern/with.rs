@@ -162,14 +162,15 @@ impl Analyzer<'_> {
                 });
             }
         };
-        let mut value = self.expression(rhs, context.caller, scope)?;
-        self.refine_keyword_binding(&mut value);
+        let value = self.expression(rhs, context.caller, scope)?;
         if value.diverges() {
             return Ok(value);
         }
         let subject = Subject {
             index: 0,
-            ty: value.ty,
+            // Refine the binding only. Changing a call expression itself
+            // would contradict the return type of the shared callee.
+            ty: self.configured_keyword_type(&value).unwrap_or(value.ty),
             steps: Vec::new(),
         };
         let mut plan = PatternPlan::default();

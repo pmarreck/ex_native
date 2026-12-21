@@ -11,12 +11,12 @@ use crate::diagnostic::Diagnostic;
 use std::collections::BTreeSet;
 
 impl Analyzer<'_> {
-    fn boot_paths(&self) -> Paths {
+    pub(super) fn boot_paths(&self) -> Paths {
         Paths::from_cells(&self.env.cells)
             .hydrate(&self.env.cells, self.project.runtime_writes.iter())
     }
 
-    fn in_loader(&self) -> bool {
+    pub(super) fn in_loader(&self) -> bool {
         self.stack.first().is_some_and(|frame| {
             Some(&frame.source.module) == self.project.runtime_loader.as_ref()
                 && frame.source.name == "load"
@@ -55,7 +55,11 @@ impl Analyzer<'_> {
     // Keep ordinary writes in the union. The loader's final assignments
     // carry any inherited initial values through Paths::hydrate.
     pub(in crate::analysis) fn boot_write_layout(&mut self, cell: usize, ty: Type) -> Type {
-        if !ty.is_atom() || self.stack.len() != 1 || !self.in_loader() {
+        if self.stack.len() != 1 || !self.in_loader() {
+            self.env.cells[cell].written_by_application = true;
+            return ty;
+        }
+        if !ty.is_atom() {
             return ty;
         }
         if let Some(choices) = self.boot_atoms(cell) {

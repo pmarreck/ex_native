@@ -774,3 +774,31 @@ The 32 project entries containing via addresses matched the separate
 reference on stdout and stderr with one, two and four workers each.
 Ordinary writes and keyword lists changed at startup remain outside
 this particular refinement.
+
+### Startup changes to a directory in a keyword list
+
+For a literal keyword entry present at build time, use the final
+startup assignments to determine the possible directory modules.
+Check this path before lowering the lookup. Keep the resulting
+type on the binding. Changing the return type recorded at a shared
+Keyword.fetch!/2 call caused recursive analysis to fail to stabilize.
+
+An actor regression replaces an unavailable initial directory,
+selects between two implementations at startup and looks up the
+chosen one by bracket access, Keyword.get/2 and Keyword.fetch!/2.
+Both branches matched pinned Elixir on one, two and four workers.
+Missing or unbounded directories produce the complete configuration
+diagnostic with the key path. An adjacent label remains ordinary data.
+
+Track writes when lowering ordinary and batch environment updates.
+If a program writes a setting with projected startup values, exclude
+that setting from startup specialization and repeat analysis. Each
+additional pass excludes at least one more setting. The data regression
+exercises both writes with unchanged storage layouts and checks the
+resulting case arms. Those arms still worked in a control compiler
+that ignored the exclusions. Two other controls detected the fault.
+The control compiler accepted a missing directory after an ordinary
+write and after a batch write. The normal compiler rejected both.
+A directory whose possible modules are no longer
+known still fails compilation. Computed writes and keyword entries
+without a known initial value need separate support.

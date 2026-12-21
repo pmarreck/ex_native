@@ -37,6 +37,10 @@ impl Analyzer<'_> {
                 let (key, value) = pair_entries(parameter);
                 let key = atom(key).expect("validated parameter name").to_owned();
                 let cell = self.environment_cell(app.clone(), key.clone())?;
+                #[cfg(feature = "independent")]
+                {
+                    self.env.cells[cell].written_by_application = true;
+                }
                 self.env
                     .writes
                     .entry(EnvKey::Application(app.clone(), key))

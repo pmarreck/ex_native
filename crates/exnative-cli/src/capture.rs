@@ -271,6 +271,8 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 #[cfg(feature = "independent")]
                 runtime_writes: Default::default(),
                 #[cfg(feature = "independent")]
+                mutable_settings: None,
+                #[cfg(feature = "independent")]
                 runtime_settings: None,
                 applications,
                 application_specs,

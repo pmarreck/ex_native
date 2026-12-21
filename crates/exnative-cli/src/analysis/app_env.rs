@@ -43,6 +43,9 @@ mod operation;
 pub use operation::EnvOp;
 
 pub struct EnvCell {
+    /// A reached application write outside the generated startup loader.
+    #[cfg(feature = "independent")]
+    pub(super) written_by_application: bool,
     /// An application configuration value used as the module in apply/3.
     pub module_receivers: BTreeMap<Vec<String>, BTreeSet<String>>,
     /// Only the exact field used for dispatch counts, even with repeated atoms.
@@ -470,6 +473,8 @@ impl Analyzer<'_> {
         let layout = self.boot_storage(layout, initial.as_ref());
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
+            #[cfg(feature = "independent")]
+            written_by_application: false,
             module_receivers: Default::default(),
             pair_receivers: Default::default(),
             name: env_key.clone(),

@@ -7,6 +7,8 @@ mod flow;
 mod pair;
 mod paths;
 mod sources;
+#[cfg(feature = "independent")]
+mod startup_keyword;
 
 use super::super::{Analyzer, ExprKind, FunctionId, TypedExpr};
 use crate::diagnostic::Diagnostic;
@@ -76,7 +78,7 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::KeywordGet { .. } | ExprKind::Call(..) => {
-                if let Some((cell, key, atom)) = self.fixed_keyword(expr) {
+                if let Some((cell, key, atom)) = self.keyword_origin(expr) {
                     out.insert((cell, Some((key, atom))));
                 }
             }

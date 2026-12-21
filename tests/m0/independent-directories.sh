@@ -115,6 +115,7 @@ error[EXN-CONFIG-MODULE]: config/runtime.exs computes a module for
 
   See docs/decisions/0011-closed-world-modules.md.
 TEXT
+cp expected expected-unbounded-directory
 reject_directory 'an unbounded name at startup'
 
 # With no initial setting, analysis must still identify the runtime read.
@@ -172,3 +173,98 @@ sed 's/MyApp.Handler/MyApp.Missing/g;s/:handler/:options, key path [:directory]/
 reject_directory 'a missing keyword entry' nested
 sed -i '/:inline/d' nested/lib/main.ex
 reject_directory 'a missing keyword entry forwarded to a helper' nested
+
+# Both runtime choices supersede the unavailable initial field.
+# parser corpus: captured nested-append
+cat >>nested/lib/main.ex <<'EX'
+
+defmodule MyApp.Second do
+  def whereis_name(key) do
+    IO.inspect({:second, key})
+    self()
+  end
+end
+EX
+capture_parser_source nested-append nested/lib/main.ex
+cat >nested/config/runtime.exs <<'EX'
+import Config
+config :my_app, :options,
+  directory: if(System.get_env("CHOOSE") == "yes", do: MyApp.Directory, else: MyApp.Second)
+EX
+exn explain-reachability nested --actor | jq -e '
+  .source_aliases | map(select(.role=="config" and .config_receiver)) |
+  length==2 and all(.[]; .config_path==["my_app","options","directory"]) and
+  (map(.atom)|sort)==["Elixir.MyApp.Directory","Elixir.MyApp.Second"]'
+exn emit-rust nested --actor --out-dir nested-boot
+build_independent_program nested-boot
+for workers in 1 2 4; do
+  for choice in yes no; do
+    env -i PATH=/unavailable CHOOSE="$choice" EXN_WORKER_THREADS="$workers" \
+      nested-boot/target/debug/exnative-application >actual 2>stderr
+    test ! -s stderr
+    if [[ $choice == yes ]]; then
+      printf '%s\n' :access true :get true :fetch true | diff -u - actual
+    else
+      printf '%s\n' '{:second, :access}' true '{:second, :get}' true '{:second, :fetch}' true | diff -u - actual
+    fi
+  done
+done
+# Neither update may silently reuse the startup directory. The new
+# module is absent. Each write must independently prevent dispatch.
+cp -r nested changed
+for write in 'Application.put_env(:my_app, :options, directory: MyApp.Other, label: Missing.Data)' \
+  'Application.put_all_env(my_app: [options: [directory: MyApp.Other, label: Missing.Data]])'; do
+  # parser corpus: captured directory-writes
+  sed '/^    first =/i\    '"$write" nested/lib/main.ex >changed/lib/main.ex
+  capture_parser_source directory-writes changed/lib/main.ex
+  if exn check changed --actor --diagnostics json >stdout 2>stderr; then
+    echo "accepted stale startup directory after $write" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -e '.code=="EXN-GENSERVER" and .message=="expected a known set of via directories"'
+done
+
+sed -i 's/MyApp.Second/MyApp.Missing/' nested/config/runtime.exs
+reject_directory 'a missing nested startup choice' nested
+sed -i 's/MyApp.Missing/String.to_atom(System.get_env("DIR", "Elixir.MyApp.Directory"))/' nested/config/runtime.exs
+sed 's/:directory)/:options, key path [:directory])/' expected-unbounded-directory >expected
+reject_directory 'an unbounded nested startup choice' nested
+
+# A later write keeps the same list layout. The directory here is read as
+# ordinary data. Narrowing it to the startup name would drop a case arm.
+cat >nested/config/runtime.exs <<'EX'
+import Config
+config :my_app, :options, directory: MyApp.Directory
+config :my_app, :more, directory: MyApp.Directory
+EX
+# parser corpus: captured directory-config
+echo 'config :my_app, :more, directory: MyApp.Missing, label: Missing.Data' >>nested/config/config.exs
+capture_parser_source directory-config nested/config/config.exs
+cat >nested/lib/main.ex <<'EX'
+defmodule MyApp do
+  def main do
+    Application.put_env(:my_app, :options, directory: :after_put, label: Missing.Data)
+    first = Application.fetch_env!(:my_app, :options)[:directory]
+    case first do
+      :after_put -> IO.puts("put")
+      _ -> IO.puts("stale")
+    end
+    Application.put_all_env(my_app: [more: [directory: :after_batch, label: Missing.Data]])
+    second = Keyword.get(Application.fetch_env!(:my_app, :more), :directory)
+    case second do
+      :after_batch -> IO.puts("batch")
+      _ -> IO.puts("stale")
+    end
+  end
+end
+EX
+exn explain-reachability nested --actor | jq -e '
+  [.source_aliases[] | select(.role=="config" and .config_receiver)] == []'
+exn emit-rust nested --actor --out-dir mutable-keywords
+build_independent_program mutable-keywords
+for workers in 1 2 4; do
+  env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" \
+    mutable-keywords/target/debug/exnative-application >actual 2>stderr
+  test ! -s stderr
+  printf '%s\n' put batch | diff -u - actual
+done

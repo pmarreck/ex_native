@@ -387,10 +387,10 @@ fn root_path(value: &TypedExpr, expected: usize) -> Option<&[MatchStep]> {
 impl Analyzer<'_> {
     // A heterogeneous keyword list has one element layout. Its selected
     // entry can be more precise, but only for an immutable configured list.
-    pub(in crate::analysis) fn fixed_keyword(
+    pub(super) fn keyword_input<'b>(
         &self,
-        expr: &TypedExpr,
-    ) -> Option<(usize, String, String)> {
+        expr: &'b TypedExpr,
+    ) -> Option<(&'b TypedExpr, &'b String)> {
         let (list, key) = match &expr.kind {
             ExprKind::KeywordGet { list, key, .. } => (&**list, &**key),
             ExprKind::Call(id, args)
@@ -411,6 +411,10 @@ impl Analyzer<'_> {
         let ExprKind::Atom(key) = &key.kind else {
             return None;
         };
+        Some((list, key))
+    }
+    fn fixed_keyword(&self, expr: &TypedExpr) -> Option<(usize, String, String)> {
+        let (list, key) = self.keyword_input(expr)?;
         let source = self.pair_list(list)?;
         let entries = self.fixed_pairs(source.cell)?;
         for pair in entries.get(source.offset..source.end)? {
@@ -433,12 +437,26 @@ impl Analyzer<'_> {
         None
     }
 
-    pub(in crate::analysis) fn refine_keyword_binding(&mut self, expr: &mut TypedExpr) {
-        if expr.ty.is_atom()
-            && !self.env.cells.is_empty()
-            && let Some((_, _, atom)) = self.fixed_keyword(expr)
-        {
-            expr.ty = self.shapes.atom(&atom);
+    pub(super) fn keyword_origin(&self, expr: &TypedExpr) -> Option<(usize, String, String)> {
+        #[cfg(feature = "independent")]
+        if let Some(origin) = self.startup_keyword(expr) {
+            return Some(origin);
         }
+        self.fixed_keyword(expr)
+    }
+
+    pub(in crate::analysis) fn configured_keyword_type(
+        &mut self,
+        expr: &TypedExpr,
+    ) -> Option<crate::analysis::Type> {
+        if self.env.cells.is_empty() || !expr.ty.is_atom() {
+            return None;
+        }
+        #[cfg(feature = "independent")]
+        if let Some((cell, key, _)) = self.startup_keyword(expr) {
+            return self.startup_keyword_type(cell, key);
+        }
+        let (_, _, atom) = self.fixed_keyword(expr)?;
+        Some(self.shapes.atom(&atom))
     }
 }

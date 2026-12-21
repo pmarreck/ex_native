@@ -249,11 +249,16 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         ..
     } = captured;
     let entry = select_entry(options.entry, script_entry, &definitions, &options.source)?;
-    let mut program =
-        analysis::analyze(&definitions, &project, entry, options.target).map_err(|error| {
-            let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
-            (status, error.source_excerpt(&options.source, json))
-        })?;
+    #[cfg(feature = "independent")]
+    let mut project = project;
+    #[cfg(feature = "independent")]
+    let result = project.analyze_configured(&definitions, entry, options.target);
+    #[cfg(not(feature = "independent"))]
+    let result = analysis::analyze(&definitions, &project, entry, options.target);
+    let mut program = result.map_err(|error| {
+        let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
+        (status, error.source_excerpt(&options.source, json))
+    })?;
     program
         .verify_configuration_receivers(&project, &definitions)
         .map_err(|error| (1, error.source_excerpt(&options.source, json)))?;
