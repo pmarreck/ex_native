@@ -7,15 +7,16 @@
 //! --warnings-as-errors the warning fails the compilation.
 //!
 //! The operation becomes a case over all its operands, which are evaluated in
-//! order, as BEAM evaluates them. Its one clause narrows each such operand to
-//! its numeric alternative and performs the operation. When an operand is
+//! order, as BEAM evaluates them. Each clause narrows the operands to
+//! one valid numeric combination and performs the operation. When an operand is
 //! not that number, the case fails with ArithmeticError
 //! (`MatchFailure::Arithmetic`), whose emission is in emit/case.rs. An operand
 //! that is never a number leaves the case no clause: it evaluates the
 //! operands and raises. Functions are specialized for each layout of their
 //! arguments, so the closure Keyword.get_and_update/3 calls with nil is an
-//! instance whose argument is exactly nil. An operand that may be an integer
-//! or a float is rejected as before.
+//! instance whose argument is exactly nil. For div and rem only the
+//! integer alternative is valid.
+//! Other operations specialize separately for integers and floats.
 
 use super::{
     Adapter, Analyzer, CaseClause, ExprKind, FloatOp, MatchCheck, MatchFailure, MatchStep, Program,
@@ -77,51 +78,65 @@ fn operation_blame(adapter: Adapter) -> Option<Option<ArithmeticBlame>> {
     })
 }
 
-/// What an operand of a covered operation may be.
-#[derive(Clone, Copy)]
+/// The direct form goes through the existing scalar specialization.
+/// Otherwise each admissible member yields a clause, with an empty
+/// list for an operand that always fails.
 pub(super) enum Operand {
     Number,
-    /// A union whose one numeric alternative, an integer or a float, is
-    /// this member.
-    Narrow(usize, Type),
-    /// No layout of the operand is a number.
-    Never,
+    Select {
+        members: Vec<(usize, Type)>,
+        invalid: bool,
+    },
+}
+
+impl Operand {
+    fn choices(&self) -> usize {
+        match self {
+            Self::Number => 1,
+            Self::Select { members, .. } => members.len(),
+        }
+    }
+}
+
+fn requires_integers(adapter: Adapter) -> bool {
+    matches!(
+        adapter,
+        Adapter::IntegerBinary(BinaryOp::Divide | BinaryOp::Remainder)
+    )
 }
 
 impl Analyzer<'_> {
-    /// Each operand of an operation this lowering covers, or None when every
-    /// operand is a number or one may be either an integer or a float.
     pub(super) fn partial_arithmetic_operands(
         &self,
         adapter: Adapter,
         args: &[TypedExpr],
     ) -> Option<Vec<Operand>> {
         operation_blame(adapter)?;
-        let operands = args
-            .iter()
-            .map(|arg| self.operand(arg.ty))
-            .collect::<Option<Vec<_>>>()?;
-        operands
-            .iter()
-            .any(|operand| !matches!(operand, Operand::Number))
-            .then_some(operands)
-    }
-
-    fn operand(&self, ty: Type) -> Option<Operand> {
-        if matches!(ty, Type::Integer | Type::Float) {
-            return Some(Operand::Number);
+        let integers = requires_integers(adapter);
+        let accepts = |ty| matches!(ty, Type::Integer) || (!integers && matches!(ty, Type::Float));
+        if args.iter().all(|arg| accepts(arg.ty)) {
+            return None;
         }
-        let mut numbers = self
-            .shapes
-            .alternatives(&ty)
-            .iter()
-            .enumerate()
-            .filter(|(_, member)| matches!(member, Type::Integer | Type::Float));
-        match (numbers.next(), numbers.next()) {
-            (None, _) => Some(Operand::Never),
-            (Some((member, number)), None) => Some(Operand::Narrow(member, *number)),
-            (Some(_), Some(_)) => None,
-        }
+        Some(
+            args.iter()
+                .map(|arg| {
+                    if accepts(arg.ty) {
+                        return Operand::Number;
+                    }
+                    let alternatives = self.shapes.alternatives(&arg.ty);
+                    let members: Vec<_> = alternatives
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .filter(|(_, ty)| accepts(*ty))
+                        .collect();
+                    Operand::Select {
+                        invalid: members.len() != alternatives.len(),
+                        members,
+                    }
+                })
+                .collect(),
+        )
     }
 
     pub(super) fn lower_partial_arithmetic(
@@ -131,86 +146,96 @@ impl Analyzer<'_> {
         kinds: &[Operand],
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let failure = match kinds
+            .iter()
+            .position(|kind| matches!(kind, Operand::Select { invalid: true, .. }))
+        {
+            Some(index) => self.arithmetic_failure(adapter, &args, index),
+            None => MatchFailure::Unreachable,
+        };
+        // At most two numeric layouts per operand and two operands.
+        // Bind both arguments once before selecting a scalar operation.
+        let count = kinds.iter().map(Operand::choices).product();
+        debug_assert!(count <= 4);
+        let mut clauses = Vec::with_capacity(count);
+        for index in 0..count {
+            let mut choice = index;
+            let mut checks = Vec::new();
+            let mut operands = Vec::with_capacity(args.len());
+            for (subject, (arg, kind)) in args.iter().zip(kinds).enumerate() {
+                let value = TypedExpr {
+                    id: format!("{}.operand.{index}", arg.id),
+                    span: arg.span.clone(),
+                    ty: arg.ty,
+                    kind: ExprKind::CaseValue {
+                        subject,
+                        steps: Vec::new(),
+                    },
+                };
+                let Operand::Select { members, .. } = kind else {
+                    operands.push(value);
+                    continue;
+                };
+                let (member, number) = members[choice % members.len()];
+                choice /= members.len();
+                let id = checks.len();
+                checks.push(MatchCheck::Variant { value, member, id });
+                operands.push(TypedExpr {
+                    id: format!("{}.number.{index}", arg.id),
+                    span: arg.span.clone(),
+                    ty: number,
+                    kind: ExprKind::CaseValue {
+                        subject,
+                        steps: vec![MatchStep::Variant(id)],
+                    },
+                });
+            }
+            let (ty, kind) = self.lower_adapter(adapter, operands, span)?;
+            clauses.push(CaseClause {
+                checks,
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body: TypedExpr {
+                    id: format!("{}.arithmetic.{index}", args[0].id),
+                    span: span.clone(),
+                    ty,
+                    kind,
+                },
+            });
+        }
+        Ok(self.case_expression(args, clauses, false, failure))
+    }
+
+    fn arithmetic_failure(
+        &mut self,
+        adapter: Adapter,
+        args: &[TypedExpr],
+        index: usize,
+    ) -> MatchFailure {
         let float_literal = args
             .iter()
             .any(|arg| matches!(arg.kind, ExprKind::Float(_)));
         let blame = operation_blame(adapter)
             .expect("a covered arithmetic operation")
-            .filter(|_| !float_literal);
-        let mut checks = Vec::new();
-        let mut operands = Vec::with_capacity(args.len());
-        let mut warned = None;
-        for (subject, (arg, kind)) in args.iter().zip(kinds).enumerate() {
-            let value = TypedExpr {
-                id: format!("{}.operand", arg.id),
-                span: arg.span.clone(),
-                ty: arg.ty,
-                kind: ExprKind::CaseValue {
-                    subject,
-                    steps: Vec::new(),
-                },
-            };
-            let (member, number) = match *kind {
-                Operand::Number => {
-                    operands.push(value);
-                    continue;
-                }
-                Operand::Never => {
-                    warned.get_or_insert_with(|| arg.span.clone());
-                    continue;
-                }
-                Operand::Narrow(member, number) => (member, number),
-            };
-            let id = checks.len();
-            checks.push(MatchCheck::Variant { value, member, id });
-            warned.get_or_insert_with(|| arg.span.clone());
-            operands.push(TypedExpr {
-                id: format!("{}.number", arg.id),
-                span: arg.span.clone(),
-                ty: number,
-                kind: ExprKind::CaseValue {
-                    subject,
-                    steps: vec![MatchStep::Variant(id)],
-                },
-            });
-        }
+            .filter(|_| !float_literal || requires_integers(adapter));
         let name = adapter.name();
         self.record_capability("partial-arithmetic", name);
-        let warned = warned.expect("an operand may not be a number");
+        let expected = if requires_integers(adapter) {
+            "an integer"
+        } else {
+            "a number"
+        };
         let mut warning = self.with_path(
             Diagnostic::error(
                 "EXN-ARITHMETIC",
                 format!(
-                    "this argument may not be a number, so {name} can raise ArithmeticError here at run time"
+                    "this argument may not be {expected}, so {name} can raise ArithmeticError here at run time"
                 ),
             )
-            .at(&warned),
+            .at(&args[index].span),
         );
         warning.severity = "warning".into();
-        // An operand that is never a number leaves no clause to take.
-        let clauses = if kinds.iter().any(|kind| matches!(kind, Operand::Never)) {
-            Vec::new()
-        } else {
-            let id = format!("{}.arithmetic", args[0].id);
-            let (ty, kind) = self.lower_adapter(adapter, operands, span)?;
-            vec![CaseClause {
-                checks,
-                bindings: Vec::new(),
-                guards: Vec::new(),
-                body: TypedExpr {
-                    id,
-                    span: span.clone(),
-                    ty,
-                    kind,
-                },
-            }]
-        };
-        Ok(self.case_expression(
-            args,
-            clauses,
-            false,
-            MatchFailure::Arithmetic(Box::new(ArithmeticFailure { blame, warning })),
-        ))
+        MatchFailure::Arithmetic(Box::new(ArithmeticFailure { blame, warning }))
     }
 }
 

@@ -17,7 +17,7 @@ case $5 in
       exn emit-rust project "--$target" --entry NativeManifest.main/0 --out-dir "$target"
       jq -e '.original == {} and .original_macro_expansions == {} and
         .unmeasured_macro_functions == []' "$target/reachability.json"
-      build_independent_program "$target"
+      RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-L native=$6" build_independent_program "$target"
       env -i PATH=/unavailable "$target/target/debug/exnative-application" >"$out/$target"
     done
     ;;

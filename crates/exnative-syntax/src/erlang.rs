@@ -6,6 +6,7 @@ mod branches;
 mod data;
 mod exceptions;
 mod expression;
+mod filters;
 mod functions;
 mod lex;
 mod records;

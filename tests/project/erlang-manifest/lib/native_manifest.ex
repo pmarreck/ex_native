@@ -67,8 +67,49 @@ defmodule NativeManifest do
     IO.inspect(:proplists.lookup_all(:name, options))
     IO.inspect(:proplists.unfold([:fast, :debug]))
     IO.inspect(:sets.is_element(4, %{4 => [], 7 => []}))
+    # Sets use exact keys. Integer and float members with equal numeric
+    # values coexist, and repeated insertions do not change the size.
+    true = :sets.is_empty(:sets.new())
+    left = :sets.from_list([1, 1.0, 3, :shared, 1])
+    right = :sets.add_element(2, :sets.from_list([1.0, :shared]))
+    false = :sets.is_empty(left)
+    IO.inspect(:sets.add_element(1.0, left))
+    IO.inspect(:sets.del_element(1, left))
+    IO.inspect(:sets.filter(&:erlang.is_integer/1, left))
+    IO.inspect(:sets.from_list([:a, {:a, 2}, :a]))
+    IO.inspect(:sets.intersection(left, right))
+    IO.inspect(:sets.is_disjoint(:sets.del_element(:shared, right), :sets.from_list([1])))
+    IO.inspect(:sets.is_subset(:sets.intersection(left, right), right))
+    IO.inspect(:sets.size(left))
+    IO.inspect(:sets.subtract(left, right))
+    IO.inspect(:sets.to_list(:sets.from_list([7, 3, 4, 3])))
+    IO.inspect(:sets.union(left, right))
+
+    # OTP uses a hash map above 32 keys. Check every element independently
+    # of its enumeration order, then exercise both subtraction branches.
+    members = :lists.seq(1, 40)
+    wide = :sets.from_list(members)
+    pair = :sets.from_list([1, 41])
+    true = :lists.sort(:sets.to_list(wide)) == members
+    [41] = :sets.to_list(:sets.subtract(pair, wide))
+    true = :lists.sort(:sets.to_list(:sets.subtract(wide, pair))) == :lists.seq(2, 40)
+
+    :rejected =
+      try do
+        :sets.filter(fn _ -> :maybe end, wide)
+      catch
+        :error, {:bad_filter, :maybe} -> :rejected
+      end
 
     IO.inspect(:translation_basics.classify(-9))
+    IO.inspect(:translation_basics.safe_div(2.5, 1))
+    IO.inspect(:translation_basics.squares([1.5, 2, 3, 4]))
+    IO.inspect(:translation_basics.sum([1.5, 2, 3]))
+    IO.inspect(:translation_basics.tally([1, 2.5, 4], 3))
+    IO.inspect(:lists.sum([9_007_199_254_740_993, -9_007_199_254_740_992, 0.25]))
+    double = fn x -> is_integer(x) and {true, x * 2} end
+    IO.inspect(:lists.filtermap(double, [1.5, 2]))
+    IO.inspect(:translation_effects.rethrow(:error))
     IO.inspect(:translation_effects.bits(<<0, 85, 170, 255>>))
     IO.inspect(:translation_effects.decode(<<2, "abc">>))
     IO.inspect(:translation_effects.key_lookup(:name, %{name: :found}))

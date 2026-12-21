@@ -140,6 +140,15 @@ defmodule NativeOracle.Generator do
 
   # get_keys has no ordering contract. Keep every element including duplicates.
   defp call(:proplists, :get_keys, arguments), do: ":lists.sort(:proplists.get_keys(#{arguments}))"
+  # Set enumeration order depends on VM atom allocation. Sorting retains duplicates.
+  defp call(:sets, :to_list, arguments), do: ":lists.sort(:sets.to_list(#{arguments}))"
+
+  # Compare every key and value without relying on a VM's atom creation order.
+  defp call(:sets, name, arguments)
+       when name in [:add_element, :del_element, :filter, :from_list, :intersection, :subtract, :union] do
+    ":lists.sort(:maps.to_list(:sets.#{name}(#{arguments})))"
+  end
+
 
   # Elixir treats module.unquote(...) as unquoting even when the name is quoted.
   defp call(module, name, arguments) when name in [:unquote, :unquote_splicing],

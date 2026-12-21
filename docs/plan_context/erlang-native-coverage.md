@@ -196,3 +196,30 @@ The original 62-entry instruction budgets describe a smaller program.
 At 104 entries the default and safe executables retired 31,534,026 and
 41,519,762 instructions. Both passed against the new measurements with
 the same tolerance.
+
+## Mixed arithmetic, filters and sets, 2026-12-18
+
+The independent compiler accepted 122 of 160 entries. The manifest
+contains exactly those entries. Of the other 38, 31 reported missing
+calls, two reported unsupported inspection layouts and five needed
+the actor target.
+
+The arithmetic comparisons exercise all four integer and float pairs,
+single evaluation of both operands, invalid values and division by
+zero. Integer operations reject floats. The guard cases skip a bad
+operand. An Erlang list comprehension also rejects a failed guard
+inside a sized binary. Ordinary calls in filters propagate exceptions
+and reject non-boolean results with the original value.
+
+The map-backed version 2 of sets keeps integer and float keys distinct.
+Seven new map-returning entries compare sorted lists of every key and
+value because OTP's enumeration can depend on atom allocation order.
+The small to_list cases compare the lists directly. The separate
+40-member test checks every element in sorted order, both directions
+of subtraction and a non-boolean filter. Exact hash traversal order
+and version 1 set records remain outside this implementation.
+
+The source-only comparison matched 122 lines on each target. The
+separate Erlang function comparison matched 55 lines per target.
+The larger generated comparison matched 3,324 lines in both profiles.
+Both passed the existing instruction budgets without changes.

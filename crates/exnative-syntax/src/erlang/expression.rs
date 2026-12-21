@@ -212,12 +212,13 @@ impl<'a> Parser<'a> {
         if mode == Mode::Value && self.eat("||") {
             let mut clauses = Vec::new();
             loop {
+                let start = self.peek();
                 let left = self.expression(0, Mode::Value)?;
                 let arrow = self.peek();
                 if self.eat("<-") {
                     clauses.push(arrow.call("<-", vec![left, self.expression(0, Mode::Value)?]));
                 } else {
-                    clauses.push(left);
+                    clauses.push(super::filters::filter(start, left));
                 }
                 if self.eat("]") {
                     break;

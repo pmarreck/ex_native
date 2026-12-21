@@ -1120,7 +1120,7 @@
       };
       erlangManifestInputs = "${erlangManifestSources} ${./tests/erlang/translation_basics.erl} ${./tests/erlang/translation_effects.erl} ${./tests/erlang/native-manifest.txt}";
       independentErlangManifest = independentTest "erlang-manifest" ./tests/m0/erlang-manifest.sh
-        "${erlangManifestInputs} rust" "";
+        "${erlangManifestInputs} rust ${dynamicFloatShort}/lib" "";
       erlangManifestOracle = pkgs.runCommand "exnative-erlang-manifest-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -1257,6 +1257,8 @@
         "selected-exception-actor ${./tests/project/selected-exception.ex} actor SelectedException.run"
         "bound-erlang-native ${./tests/project/bound-erlang.ex} native ErlangRescue.run"
         "bound-erlang-actor ${./tests/project/bound-erlang.ex} actor ErlangRescue.run"
+        "mixed-arithmetic-native ${./tests/project/mixed-arithmetic.ex} native ArithmeticCases.run"
+        "mixed-arithmetic-actor ${./tests/project/mixed-arithmetic.ex} actor ArithmeticCases.run"
         "mixed-undefined-native ${./tests/project/mixed-undefined.ex} native MixedUndefined.run"
         "mixed-undefined-actor ${./tests/project/mixed-undefined.ex} actor MixedUndefined.run"
         "mixed-protocol-native ${./tests/project/mixed-protocol.ex} native MixedProtocol.run"

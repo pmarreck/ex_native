@@ -410,14 +410,14 @@
   [0, :a, 84, -9.476239018353013, 0] => []
 })
 [sets__to_list__1]
-:sets.to_list(%{9 => []})
-:sets.to_list(%{1 => [], 9 => []})
-:sets.to_list(%{1 => [], 2 => [], 3 => [], 9 => []})
-:sets.to_list(%{1 => [], 2 => [], 3 => [], 9 => []})
-:sets.to_list(%{-1 => [], 0 => [], 5 => [], 8 => [], 9 => []})
-:sets.to_list(%{9 => [], a: [], b: []})
-:sets.to_list(%{9 => [], {:j, 2} => [], {:k, 1} => [], {:k, 3} => []})
-:sets.to_list(%{1.5 => [], 2 => [], 9 => []})
+:lists.sort(:sets.to_list(%{9 => []}))
+:lists.sort(:sets.to_list(%{1 => [], 9 => []}))
+:lists.sort(:sets.to_list(%{1 => [], 2 => [], 3 => [], 9 => []}))
+:lists.sort(:sets.to_list(%{1 => [], 2 => [], 3 => [], 9 => []}))
+:lists.sort(:sets.to_list(%{-1 => [], 0 => [], 5 => [], 8 => [], 9 => []}))
+:lists.sort(:sets.to_list(%{9 => [], a: [], b: []}))
+:lists.sort(:sets.to_list(%{9 => [], {:j, 2} => [], {:k, 1} => [], {:k, 3} => []}))
+:lists.sort(:sets.to_list(%{1.5 => [], 2 => [], 9 => []}))
 [sets__union__2]
 :sets.union(%{
   -41.997875316005086 => [],

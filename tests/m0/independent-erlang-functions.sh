@@ -16,7 +16,7 @@ end
 EX
 cat >project/extra/bindings.erl <<'ERL'
 -module(bindings).
--export([joined/1,compare/2,closure/2,reraised/1]).
+-export([joined/1,compare/2,closure/2,reraised/1,filters/1,edge_filters/1]).
 
 joined(N) ->
     Value = case N of
@@ -45,6 +45,28 @@ wrap(Kind) ->
 fail(throw) -> throw(t);
 fail(exit) -> exit(e);
 fail(error) -> error(r).
+
+filters(Values) ->
+    Guard = [X || X <- Values, 12 rem X =:= 0],
+    Ordinary = try [X || X <- Values, remainder(X) =:= 0]
+               catch error:badarith -> failed
+               end,
+    {Guard, Ordinary}.
+
+remainder(X) -> 12 rem X.
+
+edge_filters(Values) ->
+    Bits = [X || X <- Values, <<(12 rem X):8>> =:= <<0>>],
+    F = fun(X) -> 12 rem X end,
+    Ordinary = try [X || X <- Values, F(X) =:= 0]
+               catch error:badarith -> failed
+               end,
+    Bad = try [X || X <- Values, non_boolean(X)]
+          catch error:{bad_filter, V} -> {rejected, V}
+          end,
+    {Bits, Ordinary, Bad}.
+
+non_boolean(_) -> maybe_later.
 ERL
 cat >project/lib/entry.ex <<'EX'
 defmodule AlternateCounter do
@@ -91,6 +113,8 @@ defmodule Folding do
     IO.inspect(:bindings.compare(:a, :a))
     IO.inspect(:bindings.compare(:a, :b))
     IO.inspect(:bindings.closure(20, 5))
+    IO.inspect(:bindings.filters([1, 0, 3, 5, 4]))
+    IO.inspect(:bindings.edge_filters([1, 0, 3, 5, 4]))
     IO.inspect(:translation_effects.caught(:throw))
     IO.inspect(:translation_effects.caught(:exit))
     IO.inspect(:translation_effects.caught(:error))
@@ -181,6 +205,8 @@ for target in native actor; do
   grep -Fx '[{1, :a}, {2, :b}, {3, :c}, {4, :d}]' "$out/$target"
   grep -Fx ':different' "$out/$target"
   grep -Fx '{20, 28}' "$out/$target"
+  grep -Fx '{[1, 3, 4], :failed}' "$out/$target"
+  grep -Fx '{[1, 3, 4], :failed, {:rejected, :maybe_later}}' "$out/$target"
   grep -Fx '{:ok, :thrown}' "$out/$target"
   grep -Fx '{:exit, :gone}' "$out/$target"
   grep -Fx '{:error, :broken}' "$out/$target"

@@ -26,6 +26,10 @@ awk -v entries="$out/entries.txt" '
   }
   function flush() {
     if (call == "") return
+    # A set result is a map. Compare all its pairs in term order, since
+    # OTP can enumerate atom keys in VM creation order.
+    if (entry ~ /^sets__(add_element|del_element|filter|from_list|intersection|subtract|union)__/)
+      call = ":lists.sort(:maps.to_list(" call "))"
     print "    IO.inspect(" call ")"
     call = ""
     count++
