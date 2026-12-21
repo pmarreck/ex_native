@@ -853,3 +853,19 @@ failed all 48 controls. Five alternating rounds reproduced all 150
 uninstrumented outputs. On Linux AMD64 the median sum of user and
 system CPU time for these commands fell from 13.553 to 7.004 seconds,
 including reference copies and excluding application builds.
+
+### Exception, function, regex, registry and task references
+
+Both preferences now reuse the pinned Elixir output for pure actor
+exceptions, function metadata, regex inspection, registry key partitioning
+and task lifecycle. Each profile still runs its native checks, including
+all three worker counts for the registry and task fixtures.
+
+Each reference reproduced on forced rebuild. All 66 files in the ten
+evidence directories matched in contents and modes. Appending one byte
+to reference or native stdout or stderr failed all 40 controls.
+
+Five alternating rounds on Linux AMD64 reproduced all 125 outputs.
+Median summed user and system CPU time for the commands fell from
+6.484 to 3.430 seconds. This includes copying the reference results
+and excludes compiling the applications.

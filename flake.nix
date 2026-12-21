@@ -2290,7 +2290,7 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringRegexIntegerEvidence = stringEvidence {
+      stringRegexIntegerEvidence = scriptEvidence {
         name = "string-regex-integer";
         fixture = ./tests/stdlib/prerequisites/string_regex_integer.ex;
         entry = "NativeStringRegexIntegerContract.main";
@@ -2307,16 +2307,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      pureActorExceptionEvidence = pkgs.runCommand "exnative-pure-actor-exception-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      pureActorExceptionEvidence = scriptEvidence {
+        name = "pure-actor-exception";
+        fixture = ./tests/stdlib/prerequisites/pure_actor_exception.ex;
+        entry = "NativePureActorExceptionContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/pure_actor_exception.ex} \
-          -e 'NativePureActorExceptionContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS=4 ${pureActorExceptionApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -2328,15 +2323,11 @@
             has("rescue-exception-struct") and (has("actor-context") | not))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      functionMfaEvidence = pkgs.runCommand "exnative-function-mfa-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      functionMfaEvidence = scriptEvidence {
+        name = "function-mfa";
+        fixture = ./tests/stdlib/prerequisites/function_mfa.ex;
+        entry = "NativeFunMfaContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/function_mfa.ex} \
-          -e 'NativeFunMfaContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         timeout 120 env -i PATH=/unavailable ${functionMfaApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3778,15 +3769,11 @@
           (.adapters | has("maps.get/2") and has("maps.is_key/2") and has("maps.update/3"))' "$report"
         cp "$report" "$out/actor-reachability.json"
       '';
-      regexPatternInspectionEvidence = pkgs.runCommand "exnative-regex-pattern-inspection-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      regexPatternInspectionEvidence = scriptEvidence {
+        name = "regex-pattern-inspection";
+        fixture = ./tests/stdlib/prerequisites/regex_pattern_inspection.ex;
+        entry = "NativeRegexPatternInspectionContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/regex_pattern_inspection.ex} \
-          -e 'NativeRegexPatternInspectionContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${regexPatternInspectionApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -3805,7 +3792,7 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringCaseModesEvidence = stringEvidence {
+      stringCaseModesEvidence = scriptEvidence {
         name = "string-case-modes";
         fixture = ./tests/stdlib/prerequisites/string_case_modes.ex;
         entry = "NativeStringCaseModesContract.main";
@@ -3823,7 +3810,7 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringWhitespaceEvidence = stringEvidence {
+      stringWhitespaceEvidence = scriptEvidence {
         name = "string-whitespace";
         fixture = ./tests/stdlib/prerequisites/string_whitespace.ex;
         entry = "NativeStringWhitespaceContract.main";
@@ -3869,7 +3856,7 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringPaddingEvidence = stringEvidence {
+      stringPaddingEvidence = scriptEvidence {
         name = "string-padding";
         fixture = ./tests/stdlib/prerequisites/string_padding.ex;
         entry = "NativeStringPaddingContract.main";
@@ -3888,7 +3875,7 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringEdgesEvidence = stringEvidence {
+      stringEdgesEvidence = scriptEvidence {
         name = "string-edges";
         fixture = ./tests/stdlib/prerequisites/string_edges.ex;
         entry = "NativeStringEdgesContract.main";
@@ -3914,7 +3901,7 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.functions | has("String.replace_trailing/3"))' ${stringEdgesBare.src}/reachability.json
       '';
-      nestedCodepointEvidence = stringEvidence {
+      nestedCodepointEvidence = scriptEvidence {
         name = "nested-codepoint";
         fixture = ./tests/stdlib/prerequisites/unicode_nested_codepoint.ex;
         entry = "NativeNestedCodepointContract.main";
@@ -4032,7 +4019,7 @@
           has("string.next_codepoint/1"))' ${improperGraphemeApp.src}/reachability.json
         cp ${improperGraphemeApp.src}/reachability.json "$out/reachability.json"
       '';
-      stringBagDistanceEvidence = stringEvidence {
+      stringBagDistanceEvidence = scriptEvidence {
         name = "string-bag-distance";
         fixture = ./tests/stdlib/prerequisites/string_bag_distance.ex;
         entry = "NativeStringBagDistanceContract.main";
@@ -4049,7 +4036,7 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringCharacterTraitsEvidence = stringEvidence {
+      stringCharacterTraitsEvidence = scriptEvidence {
         name = "string-character-traits";
         fixture = ./tests/stdlib/prerequisites/string_character_traits.ex;
         entry = "NativeStringCharacterTraitsContract.main";
@@ -5113,7 +5100,7 @@
         timeout 120 elixir -pa "$out/beam" -e '${entry}()' \
           > "$out/beam.out" 2> "$out/beam.stderr"
       '';
-      stringEvidence = { name, fixture, entry }: compareCorpus name ''
+      scriptEvidence = { name, fixture, entry }: compareCorpus name ''
         timeout 120 elixir -r ${fixture} \
           -e '${entry}()' > "$out/beam.out" 2> "$out/beam.stderr"
       '';
@@ -5529,15 +5516,11 @@
         "NativeDuplicateRegistryContract.main/0" { actorVendor = actorBigintVendor; };
       registryKeyPartitionApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_key_partition"
         "NativeKeyPartitionedRegistryContract.main/0" { actorVendor = actorBigintVendor; };
-      registryKeyPartitionEvidence = pkgs.runCommand "exnative-registry-key-partition-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      registryKeyPartitionEvidence = scriptEvidence {
+        name = "registry-key-partition";
+        fixture = ./tests/stdlib/native/registry_key_partition.ex;
+        entry = "NativeKeyPartitionedRegistryContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/registry_key_partition.ex} \
-          -e 'NativeKeyPartitionedRegistryContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         for workers in 1 2 4; do
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${registryKeyPartitionApp} \
@@ -5646,15 +5629,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      taskLifecycleEvidence = pkgs.runCommand "exnative-task-lifecycle-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      taskLifecycleEvidence = scriptEvidence {
+        name = "task-lifecycle";
+        fixture = ./tests/stdlib/native/task_lifecycle.ex;
+        entry = "NativeTaskLifecycleContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/task_lifecycle.ex} \
-          -e 'NativeTaskLifecycleContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         for workers in 1 2 4; do
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${taskLifecycleApp} \
