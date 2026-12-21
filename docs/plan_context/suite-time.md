@@ -740,3 +740,49 @@ the added line in dead-link.out. Another trial added three entries.
 Three groups ran 46 entries. The 444 existing files were unchanged,
 and the only new files were the six streams for the new programs.
 These are operation counts for those edits, not a cold-build speedup.
+
+### Grapheme break rules
+
+The two runtime preferences share four corpus generators, one
+compilation of the Elixir fixture and four runs of that fixture.
+Each preference runs the native code over all 306,978 inputs. It
+checks both error streams and compares the reference and native
+results independently with the expected rows. The reference build
+also checks the expected rows before sharing its results.
+
+A forced rebuild reproduced the reference directory. All files in
+both evidence directories matched the previous versions. Appending
+one byte to each result in isolation tested four corpora, two output
+streams (reference and native) and two preferences. All 16 controls
+failed at the intended comparison.
+
+Five rounds on Linux amd64 alternated the order of the two original
+checks and the three replacement builds. Each instrumented output
+matched its uninstrumented counterpart. The median sum of user and
+system CPU time for these commands fell from 45.101 to 26.692
+seconds. This includes copying the reference files. It excludes
+building the compiler and the native applications.
+
+### More Unicode comparisons
+
+The same split covers code points, flat and improper inputs, graphemes
+as binaries and character lists, emoji and titlecase. Both preferences
+still check bare failures, empty error streams, the non-cluster control
+and the reachability of each entry point where the original check
+required them. Both read all 1,914 grapheme arguments from the saved
+corpus. The emoji reference keeps its progress limit and argument
+batching.
+
+With the rule checks included, six distinct reference builds feed
+twelve native comparisons. All six reproduced on forced rebuild. The
+twelve evidence directories retained the same file modes and all
+146 files matched the previous versions byte for byte. Appending one byte to each of eight reference outputs in turn
+failed the intended comparison in both configurations. The earlier
+ten pairs retained their original derivation paths.
+
+The declared checks now inspect every pair that exposes a reference.
+Evaluation requires identical reference derivations and distinct
+native checks. Controls rejected a missing reference on either side,
+two different reference derivations and a single native check used
+for both preferences. The full declaration check verified independent
+inputs for 1,626 generated programs and both stock map controls.

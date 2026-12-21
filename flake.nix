@@ -2038,15 +2038,10 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      unicodeCodepointEvidence = pkgs.runCommand "exnative-unicode-codepoint-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      unicodeCodepointEvidence = compareCorpus "unicode-codepoint" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_codepoint.ex} \
           -e 'NativeUnicodeCodepointContract.main()' > "$out/beam.out"
+        '' ''
         timeout 120 env -i PATH=/unavailable ${unicodeCodepointApp} \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -2061,15 +2056,13 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      unicodeFlatCodepointEvidence = pkgs.runCommand "exnative-unicode-flat-codepoint-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      unicodeFlatCodepointEvidence = compareCorpus "unicode-flat-codepoint" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_flat_codepoint.ex} \
           -e 'NativeUnicodeFlatCodepointContract.main()' -- "" "é" "" > "$out/beam.out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_improper_codepoint.ex} \
+          -e 'NativeUnicodeImproperCodepointContract.main()' > "$out/improper.beam" 2> "$out/improper.beam.stderr"
+        test ! -s "$out/improper.beam.stderr"
+        '' ''
         timeout 120 env -i PATH=/unavailable ${unicodeFlatCodepointApp} "" "é" "" \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -2080,8 +2073,6 @@
         test "$status" = 1
         test ! -s "$out/bare.stdout"
         grep -Fx '** (FunctionClauseError) no function clause matching in :unicode_util.cp/1' "$out/bare.stderr"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_improper_codepoint.ex} \
-          -e 'NativeUnicodeImproperCodepointContract.main()' > "$out/improper.beam" 2> "$out/improper.beam.stderr"
         test ! -s "$out/improper.beam.stderr"
         timeout 120 env -i PATH=/unavailable ${unicodeImproperCodepointApp} \
           > "$out/improper.native" 2> "$out/improper.stderr"
@@ -2100,13 +2091,7 @@
         mkdir "$out/improper"
         cp ${unicodeImproperCodepointApp.src}/reachability.json "$out/improper/reachability.json"
       '';
-      unicodeGraphemeEvidence = pkgs.runCommand "exnative-unicode-grapheme-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      unicodeGraphemeEvidence = compareCorpus "unicode-grapheme" ''
         timeout 120 elixir ${./tests/stdlib/prerequisites/verify_grapheme_data.exs} \
           ${beam.erlang.src}/lib/stdlib/test/unicode_util_SUITE_data/GraphemeBreakTest.txt \
           > "$out/corpus.hex"
@@ -2114,12 +2099,15 @@
         test "''${#inputs[@]}" = 1914
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_grapheme.ex} \
           -e 'NativeUnicodeGraphemeContract.main()' -- "''${inputs[@]}" > "$out/beam.out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_charlist_grapheme.ex} \
+          -e 'NativeUnicodeCharlistGraphemeContract.main()' -- "''${inputs[@]}" > "$out/charlist.beam"
+        '' ''
+        mapfile -t inputs < "$out/corpus.hex"
+        test "''${#inputs[@]}" = 1914
         timeout 120 env -i PATH=/unavailable ${unicodeGraphemeApp} "''${inputs[@]}" \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
         test ! -s "$out/native.stderr"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_charlist_grapheme.ex} \
-          -e 'NativeUnicodeCharlistGraphemeContract.main()' -- "''${inputs[@]}" > "$out/charlist.beam"
         timeout 120 env -i PATH=/unavailable ${unicodeCharlistGraphemeApp} "''${inputs[@]}" \
           > "$out/charlist.native" 2> "$out/charlist.stderr"
         diff -u "$out/charlist.beam" "$out/charlist.native"
@@ -2201,18 +2189,16 @@
       };
       emojiGraphemeApp = applicationFor ./tests/stdlib/unicode_grapheme "emoji_conformance"
         "NativeEmojiGraphemeConformance.main/0" bigintGraphemeVendor;
-      unicodeEmojiGraphemeEvidence = pkgs.runCommand "exnative-unicode-emoji-grapheme-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out" beam
+      unicodeEmojiGraphemeEvidence = compareCorpus "unicode-emoji-grapheme" ''
+        mkdir beam
         elixir ${./tests/stdlib/unicode_grapheme/emoji_corpus.exs} ${unicodeEmojiTest} "$out/inputs" > "$out/corpus.txt"
         elixirc -o beam ${./tests/stdlib/unicode_grapheme/emoji_conformance.ex}
         ${progressLimit} 60 2m xargs -r -d '\n' -s 98304 elixir -pa beam \
           -e 'NativeEmojiGraphemeConformance.main()' -- < "$out/inputs" \
           > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        test ! -s "$out/beam.stderr"
+        diff -u "$out/inputs" "$out/beam.out"
+        '' ''
         timeout 120 xargs -r -d '\n' -s 98304 env -i PATH=/unavailable ${emojiGraphemeApp} \
           < "$out/inputs" > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
         test ! -s "$out/beam.stderr"
@@ -2239,13 +2225,9 @@
       };
       graphemeRuleApp = applicationFor ./tests/stdlib/unicode_grapheme "rule_conformance"
         "NativeGraphemeRuleConformance.main/0" bigintGraphemeVendor;
-      unicodeGraphemeRuleEvidence = pkgs.runCommand "exnative-unicode-grapheme-rule-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out" "$out/hangul" "$out/regional" "$out/precedence" beam
+      graphemeRuleCorpora = ''"$out" "$out/hangul" "$out/regional" "$out/precedence"'';
+      unicodeGraphemeRuleEvidence = compareCorpus "unicode-grapheme-rule" ''
+        mkdir "$out/hangul" "$out/regional" "$out/precedence" beam
         elixir ${./tests/stdlib/unicode_grapheme/rule_corpus.exs} ${indicConjunctProperties} \
           ${beam.erlang.src}/lib/stdlib/uc_spec "$out" > "$out/corpus.tsv"
         test "$(wc -l < "$out/inputs")" = 16723
@@ -2260,9 +2242,14 @@
           ${beam.erlang.src}/lib/stdlib/uc_spec/GraphemeBreakProperty.txt "$out/precedence" > "$out/precedence/corpus.tsv"
         test "$(wc -l < "$out/precedence/inputs")" = 129968
         elixirc -o beam ${./tests/stdlib/unicode_grapheme/rule_conformance.ex}
-        for corpus in "$out" "$out/hangul" "$out/regional" "$out/precedence"; do
+        for corpus in ${graphemeRuleCorpora}; do
           timeout 120 elixir -pa beam -e 'NativeGraphemeRuleConformance.main()' -- "$corpus/inputs" \
             > "$corpus/beam.tsv" 2> "$corpus/beam.stderr" || { cat "$corpus/beam.stderr" >&2; exit 1; }
+          test ! -s "$corpus/beam.stderr"
+          diff -u "$corpus/expected.tsv" "$corpus/beam.tsv"
+        done
+        '' ''
+        for corpus in ${graphemeRuleCorpora}; do
           timeout 120 env -i PATH=/unavailable ${graphemeRuleApp} "$corpus/inputs" \
             > "$corpus/native.tsv" 2> "$corpus/native.stderr" || { cat "$corpus/native.stderr" >&2; exit 1; }
           test ! -s "$corpus/beam.stderr"
@@ -2278,15 +2265,10 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      unicodeTitlecaseEvidence = pkgs.runCommand "exnative-unicode-titlecase-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      unicodeTitlecaseEvidence = compareCorpus "unicode-titlecase" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_titlecase.ex} \
           -e 'NativeUnicodeTitlecaseContract.main()' > "$out/beam.out"
+        '' ''
         timeout 120 env -i PATH=/unavailable ${unicodeTitlecaseApp} \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -5284,24 +5266,31 @@
         '';
       # Only fixtures whose output depends exclusively on pinned inputs
       # belong here. Live clocks and host state need a common sandbox.
-      compareReference = name: commands: checks:
+      compareReference = compareReferenceWith {
+        copy = reference: ''cp ${reference}/beam* "$out/"'';
+      };
+      compareCorpus = compareReferenceWith {
+        environment = { ERL_CRASH_DUMP_SECONDS = 0; };
+        copy = reference: ''cp -R --no-preserve=mode ${reference}/. "$out/"'';
+      };
+      compareReferenceWith = { copy, environment ? {} }: name: commands: checks:
         let
-          reference = pkgs.runCommand "exnative-${name}-reference" {
+          reference = pkgs.runCommand "exnative-${name}-reference" (environment // {
             nativeBuildInputs = [ elixir beam.erlang ];
             LANG = "C.UTF-8";
             ERL_FLAGS = "+S 2:2";
-          } ''
+          }) ''
             mkdir "$out"
             ${commands}
           '';
-        in pkgs.runCommand "exnative-${name}-evidence" {
+        in pkgs.runCommand "exnative-${name}-evidence" (environment // {
           nativeBuildInputs = [ pkgs.jq ];
           LANG = "C.UTF-8";
           ERL_FLAGS = "+S 2:2";
           passthru = { inherit reference; };
-        } ''
+        }) ''
           mkdir "$out"
-          cp ${reference}/beam* "$out/"
+          ${copy reference}
           ${checks}
         '';
       referenceEvidence = { name, fixture, entry, app, adapters }:
@@ -11032,10 +11021,26 @@
           others = lib.filter (name: name != "declaredChecks") declared;
           unknown = lib.filter (name: !(linuxChecks ? ${name})) others;
           undeclared = lib.filter (name: !(lib.elem name declared)) (lib.attrNames linuxChecks);
+          # The reference must be independent of the runtime preference.
+          # Each evidence build still runs its own native program.
+          verifyReference = name:
+            let
+              default = defaultConfiguration.checks.x86_64-linux.${name} or {};
+              safe = safeConfiguration.checks.x86_64-linux.${name} or {};
+            in if !(default ? reference || safe ? reference) then true
+               else if !(default ? reference && safe ? reference) then
+                 throw "${name} has a reference in only one configuration"
+               else if default.reference.drvPath != safe.reference.drvPath then
+                 throw "${name} builds different references for each runtime preference"
+               else if default.drvPath == safe.drvPath then
+                 throw "${name} must compare each runtime preference separately"
+               else true;
+          names = lib.unique (map (lib.removePrefix "preferSafe-") (lib.attrNames linuxChecks));
           drv = name: builtins.unsafeDiscardOutputDependency linuxChecks.${name}.drvPath;
           roots = pkgs.writeText "exnative-declared-check-derivations"
             (lib.concatMapStrings (name: "${drv name}\n") (lib.filter (name: linuxChecks ? ${name}) others));
-        in pkgs.runCommand "exnative-declared-checks" {
+        in assert builtins.all verifyReference names;
+        pkgs.runCommand "exnative-declared-checks" {
           inherit roots;
           selfDeclared = if lib.elem "declaredChecks" declared then "yes" else "no";
           unknown = lib.concatStringsSep " " unknown;
