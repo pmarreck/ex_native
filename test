@@ -4,12 +4,10 @@ cd "$(dirname "$(realpath "$0")")"
 # Use the working tree so even the first local run checks unpublished edits.
 ref="path:$PWD"
 nix flake check --option allow-import-from-derivation false --no-write-lock-file "$ref"
-site=$(nix build --no-link --print-out-paths "$ref#default")
-diff -qr "$site" docs
-export ELIXIR="$(nix build --no-link --print-out-paths "$ref#oracle")/bin/elixir"
-export WASMTIME="$(nix build --no-link --print-out-paths "$ref#wasmtime")/bin/wasmtime"
-export PW_PATH="$(nix build --no-link --print-out-paths "$ref#playwright")"
-export CHROME="${CHROME:-$(command -v chromium)}"
+tools=$(nix build --no-link --print-out-paths "$ref#test-tools")
+diff -qr "$tools/site" docs
+export ELIXIR="$tools/oracle/bin/elixir" WASMTIME="$tools/wasmtime/bin/wasmtime"
+export PW_PATH="$tools/playwright" CHROME="${CHROME:-$tools/chromium/bin/chromium}"
 test -x "$CHROME"
-node tests/heap.mjs "$site/assets/exn.wasm"
-node tests/browser.mjs "$site"
+"$tools/node/bin/node" tests/heap.mjs "$tools/reference"
+"$tools/node/bin/node" tests/browser.mjs "$tools/site"

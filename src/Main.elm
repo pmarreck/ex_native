@@ -4,7 +4,7 @@ import Browser
 import Browser.Events
 import Html exposing (Html, a, button, code, div, h1, h2, header, img, input, label, main_, nav, p, pre, section, span, text, textarea)
 import Html.Attributes as A
-import Html.Events exposing (onCheck, onClick, onInput)
+import Html.Events exposing (onClick, onInput)
 import Html.Keyed
 import Http
 import Json.Decode as D
@@ -13,7 +13,7 @@ import Rotation
 import Time
 
 
-port submit : { id : Int, source : String, argument : String, promote : Bool, gc : String } -> Cmd msg
+port submit : { id : Int, source : String, argument : String } -> Cmd msg
 
 
 port interrupted : (() -> msg) -> Sub msg
@@ -31,56 +31,13 @@ port route : (String -> msg) -> Sub msg
 port save : { name : String, content : String } -> Cmd msg
 
 
-type Collection
-    = Adaptive
-    | Compact
-    | Arena
+port progress : ({ id : Int, loaded : Int, total : Int } -> msg) -> Sub msg
 
 
-policyName : Collection -> String
-policyName policy =
-    case policy of
-        Adaptive ->
-            "adaptive"
-
-        Compact ->
-            "compact"
-
-        Arena ->
-            "arena"
-
-
-collectionControl : Collection -> Html Msg
-collectionControl current =
-    let
-        choices : List ( Collection, String )
-        choices =
-            [ ( Adaptive, "Adaptive" ), ( Compact, "Compact" ), ( Arena, "Arena" ) ]
-
-        choose : String -> Msg
-        choose value =
-            choices
-                |> List.filter (\( mode, _ ) -> policyName mode == value)
-                |> List.head
-                |> Maybe.map Tuple.first
-                |> Maybe.withDefault current
-                |> Policy
-
-        option : ( Collection, String ) -> Html Msg
-        option ( mode, title ) =
-            Html.option [ A.value (policyName mode), A.selected (current == mode) ] [ text title ]
-    in
-    label [ A.class "gc" ]
-        [ text "GC"
-        , Html.select
-            [ A.attribute "aria-label" "Garbage collection"
-            , A.attribute "aria-describedby" "gc-help"
-            , onInput choose
-            ]
-            (List.map option choices)
-        , span [ A.id "gc-help" ]
-            [ text "Adaptive collects as the heap grows. Compact collects sooner and may use more CPU. Arena retains all allocations until exit and may hit the memory limit." ]
-        ]
+type Stage
+    = Starting
+    | Fetching Int Int
+    | Compiling
 
 
 type alias Session =
@@ -88,8 +45,7 @@ type alias Session =
     , chosen : Example
     , source : String
     , argument : String
-    , promote : Bool
-    , gc : Collection
+    , stage : Stage
     , phase : Phase
     , serial : Int
     , editorKey : String
@@ -108,8 +64,7 @@ type Msg
     | Select String
     | Edit String
     | Argument String
-    | Promote Bool
-    | Policy Collection
+    | Progress { id : Int, loaded : Int, total : Int }
     | Reset
     | Start
     | Stop
@@ -135,6 +90,7 @@ subscriptions model =
     Sub.batch
         [ route Select
         , result Received
+        , progress Progress
         , interrupted (always Stop)
         , case model of
             Ready s ->
@@ -166,8 +122,8 @@ shortcut =
             )
 
 
-select : String -> List Example -> Int -> Bool -> Collection -> ( Model, Cmd Msg )
-select id all serial promote gc =
+select : String -> List Example -> Int -> ( Model, Cmd Msg )
+select id all serial =
     case List.filter (\item -> item.id == id) all |> List.head of
         Nothing ->
             case all of
@@ -175,10 +131,10 @@ select id all serial promote gc =
                     ( Unavailable "No examples available.", Cmd.none )
 
                 first :: _ ->
-                    select first.id all serial promote gc
+                    select first.id all serial
 
         Just item ->
-            start (Session all item item.source item.argument promote gc Idle serial (String.fromInt serial) Output)
+            start (Session all item item.source item.argument Starting Idle serial (String.fromInt serial) Output)
 
 
 start : Session -> ( Model, Cmd Msg )
@@ -197,8 +153,8 @@ launch s =
         id =
             s.serial + 1
     in
-    ( Ready { s | phase = Running id 0, serial = id, tab = Output }
-    , submit { id = id, source = s.source, argument = s.argument, promote = s.promote, gc = policyName s.gc }
+    ( Ready { s | phase = Running id 0, stage = Starting, serial = id, tab = Output }
+    , submit { id = id, source = s.source, argument = s.argument }
     )
 
 
@@ -206,7 +162,7 @@ update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case ( model, msg ) of
         ( Loading id, Loaded (Ok all) ) ->
-            select id all 0 True Adaptive
+            select id all 0
 
         ( Loading _, Loaded (Err _) ) ->
             ( Unavailable "Could not load examples. Check your connection and reload.", Cmd.none )
@@ -225,19 +181,28 @@ edit : Msg -> Session -> ( Model, Cmd Msg )
 edit msg s =
     case msg of
         Select id ->
-            select id s.all s.serial s.promote s.gc
+            select id s.all s.serial
 
         Reset ->
-            select s.chosen.id s.all s.serial s.promote s.gc
+            select s.chosen.id s.all s.serial
 
         Edit source ->
             ( Ready { s | source = source, phase = Idle, tab = Output }, cancel () )
 
-        Policy gc ->
-            ( Ready { s | gc = gc, phase = Idle, tab = Output }, cancel () )
+        Progress event ->
+            case s.phase of
+                Running id _ ->
+                    if event.id /= id then
+                        ( Ready s, Cmd.none )
 
-        Promote enabled ->
-            ( Ready { s | promote = enabled, phase = Idle, tab = Output }, cancel () )
+                    else if event.total == 0 then
+                        ( Ready { s | stage = Compiling, phase = Running id 0 }, Cmd.none )
+
+                    else
+                        ( Ready { s | stage = Fetching event.loaded event.total }, Cmd.none )
+
+                _ ->
+                    ( Ready s, Cmd.none )
 
         Argument argument ->
             ( Ready { s | argument = argument, phase = Idle, tab = Output }, cancel () )
@@ -292,7 +257,7 @@ view model =
             [ div [ A.class "hero" ]
                 [ div []
                     [ h1 [] [ text "Elixir playground" ]
-                    , p [] [ text "Edit Elixir, compile it to WebAssembly and run it in this tab." ]
+                    , p [] [ text "Edit Elixir, compile it through Rust and run the WebAssembly in this tab." ]
                     ]
                 , img [ A.src "path.svg", A.alt "ExNative compiler and WebAssembly" ] []
                 ]
@@ -372,21 +337,7 @@ workspace s =
                             []
                       )
                     ]
-                , div [ A.class "integers" ]
-                    [ label []
-                        [ input [ A.type_ "checkbox", A.checked s.promote, onCheck Promote, A.attribute "aria-describedby" "integer-cost" ] []
-                        , text "Auto-promote integers to bignums"
-                        ]
-                    , button
-                        [ A.type_ "button"
-                        , A.attribute "aria-label" "Cost of automatic promotion"
-                        , A.attribute "aria-describedby" "integer-cost"
-                        ]
-                        [ text "ⓘ" ]
-                    , span [ A.id "integer-cost", A.attribute "role" "tooltip" ]
-                        [ text "Uses 64-bit integers until overflow, then switches to bignums. Fibonacci’s Wasm grew by 48,115 bytes (+10.9%). At F(90), median CPU time was 283 µs off and 310 µs on. The samples overlapped. Larger integers can take more time and memory." ]
-                    , collectionControl s.gc
-                    ]
+                , div [ A.class "pipeline" ] [ text "Elixir → Rust → rustc → WebAssembly" ]
                 , div [ A.class "controls" ]
                     [ label [ A.for "arg" ] [ text "Argument" ]
                     , input [ A.id "arg", A.value s.argument, A.maxlength 1024, onInput Argument ] []
@@ -412,19 +363,54 @@ workspace s =
           else
             text ""
         , p [ A.class "note" ]
-            [ text "Write a module with main/0. Run compiles your source locally and passes one argument. The experimental Wasm backend supports a subset of Elixir. Unsupported operations show errors. Auto-promotion applies to Wasm. Rust and Analysis show separate SDK output. For broader support, try the "
+            [ text "ExNative emits Rust. A WebAssembly build of rustc compiles that exact source here. The first run loads about 59 MB of compressed Rust tools plus ExNative. Programs use Rust ownership and reference counting. For explicit tail calls between functions, use the "
             , a [ A.href "https://github.com/pmarreck/ex_native#build-and-run" ] [ text "local SDK" ]
             , text "."
             ]
+        , div [ A.class "promotion" ]
+            [ button [ A.type_ "button", A.attribute "aria-label" "Cost of automatic promotion", A.attribute "aria-describedby" "integer-cost" ]
+                [ text "Auto-promote integers to bignums" ]
+            , text " · On"
+            , span [ A.id "integer-cost", A.attribute "role" "tooltip" ]
+                [ text "Integer arithmetic starts at 64 bits. Overflow promotes to bignums, which can need more time and memory. In the Fibonacci example, F(100) needs a bignum. It uses the same 887,485-byte Wasm as F(90) when you set @max to 100." ]
+            ]
         , code [ A.class "cmd" ] [ text "exn build main.ex --native --release --platform wasm32-wasip1 --out demo.wasm" ]
         ]
+
+
+megabytes : Int -> String
+megabytes bytes =
+    String.fromFloat (toFloat (round (toFloat bytes / 100000)) / 10)
 
 
 display : Session -> Html Msg
 display s =
     case s.phase of
         Running _ seconds ->
-            p [ A.class "prompt" ] [ text ("Compiling locally… " ++ String.fromInt seconds ++ "s") ]
+            case s.stage of
+                Starting ->
+                    p [ A.class "prompt" ] [ text "Preparing the local compiler…" ]
+
+                Fetching loaded total ->
+                    div [ A.class "download" ]
+                        [ Html.strong []
+                            [ text
+                                (if loaded == total then
+                                    "Starting rustc…"
+
+                                 else
+                                    "Loading Rust tools"
+                                )
+                            ]
+                        , Html.progress
+                            [ A.value (String.fromInt loaded), A.max (String.fromInt total), A.attribute "aria-label" "Rust toolchain download" ]
+                            []
+                        , span [] [ text (megabytes loaded ++ " / " ++ megabytes total ++ " MB") ]
+                        , p [] [ text "Your browser can cache these tools for future runs. Your code stays in this tab." ]
+                        ]
+
+                Compiling ->
+                    p [ A.class "prompt" ] [ text ("Compiling locally with ExNative and rustc… " ++ String.fromInt seconds ++ "s") ]
 
         Canceled ->
             p [ A.class "prompt" ] [ text "Canceled. Your edits are still here." ]
@@ -495,7 +481,7 @@ timings phase =
     in
     div
         [ A.class "timings"
-        , A.title "Elapsed time in this tab. Compile includes Wasm generation and compilation. Run includes startup and output. Both exclude loading the compiler."
+        , A.title "Elapsed time in this tab. Compile includes ExNative, rustc, linking and Wasm compilation. Run includes startup and output. Both exclude loading the compiler."
         ]
         (case timing of
             Ran compileMs runMs ->

@@ -64,18 +64,11 @@ footer a{color:inherit}
 @media(max-width:510px){.samples a{width:calc(50% - 2px);text-align:center}.samples{gap:4px}.controls{padding-inline:9px}.tools{gap:2px}.tools button{font-size:.76rem}.bar h2{font-size:.8rem}.left{grid-template-rows:46px 290px 64px}}
 .left{grid-template-rows:54px var(--panel) 42px 70px}
 .right{grid-template-rows:54px var(--panel) 42px 70px}
-.integers{position:relative;display:flex;align-items:center;gap:4px;padding:0 22px;background:#2b273f;color:#d7d0ea;font-size:.875rem;border-bottom:1px solid #443f5c}
-.integers label{display:flex;align-items:center;gap:8px;cursor:pointer;height:100%}
-.integers input{margin:0;accent-color:#b49aff;width:16px;height:16px;cursor:pointer}
-.integers button{font:1.1rem system-ui;padding:0 6px;height:100%;color:#d4beff}
-.integers button:hover{color:white;text-decoration:none}
-#integer-cost,#gc-help{display:none;position:absolute;z-index:2;bottom:100%;left:12px;width:min(385px,100% - 24px);padding:14px 16px;border-radius:10px;background:white;color:var(--ink);box-shadow:0 3px 15px #0004;font-size:.86rem}
-.integers label:first-child:hover~#integer-cost,.integers button:hover+#integer-cost,.integers button:focus+#integer-cost,#integer-cost:hover{display:block}
 .timings{display:flex;align-items:center;padding:0 22px;gap:26px;background:#faf9fe;color:var(--sub);font-size:.84rem;border-top:1px solid var(--border)}
 .timings:empty{background:white;border-color:transparent}
 .timings strong{font-variant-numeric:tabular-nums;color:#342350;font-weight:600;margin-left:7px}
-@media(max-width:860px){.left{grid-template-rows:48px 290px 42px 66px}.right{grid-template-rows:47px 220px 42px 56px}.integers,.timings{padding:0 16px}}
-@media(max-width:510px){.left{grid-template-rows:46px 290px 42px 64px}.right{grid-template-rows:44px 150px 38px 50px}.integers,.timings{padding:0 10px;font-size:.78rem}.timings{gap:16px}.status{font-size:.76rem}.status button{padding-inline:0}}
+@media(max-width:860px){.left{grid-template-rows:48px 290px 42px 66px}.right{grid-template-rows:47px 220px 42px 56px}.pipeline,.timings{padding:0 16px}}
+@media(max-width:510px){.left{grid-template-rows:46px 290px 42px 64px}.right{grid-template-rows:44px 150px 38px 50px}.pipeline,.timings{padding:0 10px;font-size:.78rem}.timings{gap:16px}.status{font-size:.76rem}.status button{padding-inline:0}}
 .rotation{display:grid;grid-template-rows:56% 44%;min-height:0;background:radial-gradient(ellipse at 50% 12%,#f2edff,white 65%)}
 .rotation svg{height:100%;width:100%;stroke:#331967;stroke-width:1.6;stroke-linejoin:round;fill-opacity:.9}
 .rotation .out{padding:8px 20px 12px;font-size:.87rem;line-height:1.5;white-space:pre;overflow:auto}
@@ -89,13 +82,14 @@ footer a{color:inherit}
 @media(max-width:860px){.comparison{grid-template-columns:100%;gap:16px;padding:16px}.right:has(.rotation){grid-template-rows:47px 310px 42px 56px}.rotation .out{padding-inline:12px;font-size:.8rem}}
 .editor{min-height:0}
 
-.integers .gc{margin-left:auto;gap:6px}
-.gc select{color:inherit;font:inherit;background:#372f50;border:1px solid #756793;border-radius:6px;padding:3px;cursor:pointer}
-.gc:hover #gc-help,.gc:focus-within #gc-help{display:block}
-@media(max-width:1050px) and (min-width:861px),(max-width:535px){
-.left{grid-template-rows:46px var(--panel) 80px 64px}
-.integers{display:grid;grid-template-columns:auto 1fr;grid-template-rows:38px 38px;gap:0}
-.integers button{justify-self:start}
-.integers .gc{grid-column:1/-1;margin-left:0}
-}
-@media(max-width:535px){.left{grid-template-rows:46px 290px 80px 64px}}
+.pipeline{display:flex;align-items:center;padding-inline:18px;color:#e2d7fd;background:#2b273f;font-size:.86rem;letter-spacing:.01em}
+.download{display:grid;align-content:center;padding:20px 8%;gap:10px;color:#40246c;overflow:auto}
+.download progress{width:100%;accent-color:#6933b1}
+.download span{font-variant-numeric:tabular-nums}
+.download p{margin:0;color:var(--sub);font-size:.9rem}
+@media(max-width:510px){.pipeline{font-size:.77rem;padding-inline:10px}.download{gap:4px;padding:10px 14px}}
+.promotion{position:relative;width:fit-content;margin-top:8px;color:var(--sub);font-size:.85rem}
+.promotion button{color:#5224ac;text-decoration:underline dotted;text-underline-offset:3px;padding:0}
+.promotion button::after{content:' ⓘ'}
+#integer-cost{display:none;position:absolute;bottom:calc(100% + 6px);left:0;max-width:calc(100vw - 48px);width:23rem;padding:13px 15px;line-height:1.5;background:#27233c;color:white;border-radius:10px;z-index:1}
+.promotion button:is(:hover,:focus)~#integer-cost{display:block}

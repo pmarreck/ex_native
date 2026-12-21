@@ -5,7 +5,7 @@ import {gzipSync} from 'node:zlib';
 import assert from 'node:assert/strict';
 import {build, execute} from './wasi.mjs';
 
-const compilerBytes = readFileSync(new URL('../docs/assets/exn.wasm',import.meta.url));
+const compilerBytes = readFileSync(process.argv[2]);
 const source = readFileSync(new URL('../samples/fibonacci.ex',import.meta.url),'utf8')
   .replace('@max 90','@max 1000');
 

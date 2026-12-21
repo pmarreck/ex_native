@@ -1,4 +1,5 @@
 ./LICENSE
+./LLVM
 ./browser-wasi-shim-MIT
 ./notices/applications/SHA256SUMS
 ./notices/applications/cargo/cfg-if-1.0.5/LICENSE-APACHE
@@ -124,3 +125,8 @@
 ./notices/compiler/exnative/LICENSE
 ./notices/compiler/manifest.json
 ./notices/pcre2-10.50/LICENCE.md
+./rust-APACHE
+./rust-COPYRIGHT
+./rust-MIT
+./rust-wasm-APACHE
+./rust-wasm-MIT

@@ -1,3 +1,4 @@
+import {memory,fibonacci} from './generated.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
@@ -31,11 +32,22 @@ try {
     if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,name+'.png'),fullPage:true});
   };
   const run = async expected=>{
+    console.log('Checking',expected.slice(0,45));
     await page.waitForFunction(value => document.querySelector("pre.out")?.innerText.trim() === value || document.querySelector(".error, [role=alert]"), expected);
     if (!await result.count()) throw Error(await page.locator('body').innerText());
     assert.equal((await result.innerText()).trim(),expected);
   };
-  await page.goto(url);
+  const transfers = [];
+  page.on('request', request => {
+    if (request.url().endsWith('.gz')) transfers.push(request.url());
+  });
+  const boot = async target => {
+    await target.goto(url);
+    await target.waitForSelector('progress, .error');
+    assert(await target.evaluate(()=>self.crossOriginIsolated));
+    await target.waitForSelector('progress',{state:'detached',timeout:120000});
+  };
+  await boot(page);
   await run('Hello, Ada!');
   await shot('desktop');
   const measured = async (page, ran = true) => {
@@ -45,11 +57,17 @@ try {
     assert.match(await timings.nth(1).textContent(),ran ? /^Run<?[0-9]+(?:\.[0-9])? ms$/ : /^RunSkipped$/);
   };
   await measured(page);
+  assert.equal(transfers.length, 2);
+  assert.equal(new Set(transfers).size, 2);
+  assert.match(await page.locator('.pipeline').innerText(), /Rust → rustc → WebAssembly/);
+  await page.reload();
+  await run('Hello, Ada!');
+  assert.equal(transfers.length, 2, 'Both Rust archives should now be cached');
   const info = page.getByRole('button',{name:'Cost of automatic promotion'});
   const cost = page.getByRole('tooltip');
   await page.getByText('Auto-promote integers to bignums',{exact:true}).hover();
   await cost.waitFor();
-  assert.match(await cost.innerText(),/48,115 bytes.*10\.9%.*283 µs off and 310 µs on.*overlapped/);
+  assert.match(await cost.innerText(),/64 bits.*bignums.*887,485-byte Wasm/);
   await shot('cost');
   await page.mouse.move(0,0);
   await cost.waitFor({state:'hidden'});
@@ -57,7 +75,6 @@ try {
   await cost.waitFor();
   await page.keyboard.press("Tab");
   await cost.waitFor({state:'hidden'});
-
   await page.fill('#arg','雪 & café');
   await page.keyboard.press('Control+Enter');
   await run('Hello, 雪 & café!');
@@ -86,10 +103,8 @@ try {
     assert(WebAssembly.validate(bytes));
     assert((await page.locator(".status").innerText()).includes(bytes.length+" B"));
     const output = execFileSync(process.env.WASMTIME,['run','-C','cache=n',path,arg],{encoding:'utf8'});
-    return {bytes, output};
+    return {bytes, output, path};
   };
-  const promote = page.getByRole('checkbox',{name:'Auto-promote integers'});
-  assert(await promote.isChecked());
   const fib = await page.locator('textarea').inputValue();
   assert.match(fib,/@max 90/);
   const raised = fib.replace('@max 90','@max 100');
@@ -101,21 +116,20 @@ try {
   await shot('hundred');
   const big = await download('93');
   assert.equal(big.output,'12200160415121876738\n');
-  await promote.uncheck();
+  assert.equal(big.bytes.length,887485);
+  await compile(raised.replace('@max 100','@max 1000'));
+  await run('354224848179261915075');
+  fibonacci((await download('1000')).path);
+  await compile(raised);
+  await run('354224848179261915075');
+  await page.fill('#arg','92');
   await page.locator('.prompt').filter({hasText:'Run to compile'}).waitFor();
   assert.equal(await page.locator('.timings').textContent(),'');
   assert.equal(await page.getByText(/Download .wasm/).count(),0);
   await page.keyboard.press('Control+Enter');
-  await page.locator('.error').filter({hasText:'integer overflow'}).waitFor();
-  await measured(page);
-  assert.doesNotMatch(await page.locator('.error').innerText(),/division by zero/);
-  await page.fill('#arg','92');
-  await page.keyboard.press('Control+Enter');
   await run('7540113804746346429');
   const small = await download('90');
   assert.equal(small.output,'2880067194370816120\n');
-  assert(small.bytes.length < big.bytes.length);
-  await promote.check();
   await page.fill('#arg','101');
   await page.keyboard.press('Control+Enter');
   await run('Enter a number from 0 to 100');
@@ -157,12 +171,12 @@ end
   }
   await page.fill('#arg','wrong');
   await page.keyboard.press('Control+Enter');
-  await page.locator('.error').filter({hasText:'Runtime error'}).waitFor();
+  await page.locator('.error').filter({hasText:/ArgumentError[\s\S]+not a textual representation of an integer/}).waitFor();
   assert.equal(await page.getByText(/Download .wasm/).count(),0);
   await compile('defmodule Try do\n  def main, do: IO.inspect(%{answer: 42})\nend\n');
-  await page.locator('.error').filter({hasText:/Wasm generation failed.*Line 2:.*Map/s}).waitFor();
-  await measured(page,false);
-  assert.equal(await page.locator('.ok').count(),0);
+  await run('%{answer: 42}');
+  assert.equal((await download()).output,'%{answer: 42}\n');
+  await measured(page);
   await page.getByText('Rust',{exact:true}).click();
   await page.waitForSelector('pre.rust');
   // Only fixed test sources go to the independent Elixir oracle.
@@ -176,44 +190,53 @@ end
   }
   const divide = 'defmodule Divide do\n  def main, do: IO.inspect(div(10, String.to_integer(hd(System.argv()))))\nend';
   await page.fill('#arg','0');
-  for (const enabled of [false,true]) {
-    await promote.setChecked(enabled);
-    await compile(divide);
-    await page.locator('.error').filter({hasText:'division by zero'}).waitFor();
-    assert.doesNotMatch(await page.locator('.error').innerText(),/overflow/);
-  }
+  await compile(divide);
+  await page.locator('.error').filter({hasText:/ArithmeticError.*div\(10, 0\)/}).waitFor();
+  assert.doesNotMatch(await page.locator('.error').innerText(),/overflow/);
   await compile(`defmodule Bound do
   def main, do: IO.inspect(square(16, 2))
   defp square(0, x), do: x
   defp square(n, x), do: square(n - 1, x * x)
 end`);
-  await page.locator('.error').filter({hasText:'integer exceeds the browser size limit'}).waitFor();
+  await run(String(2n ** 65536n));
   const loop = 'defmodule Countdown do\n  def main do\n    IO.puts("before")\n    IO.inspect(loop(10000))\n  end\n  defp loop(0), do: :ok\n  defp loop(n), do: loop(n - 1)\nend';
   assert.equal(oracle(loop,'Countdown.main()'),'before\n:ok');
   await compile(loop);
   await run('before\n:ok');
   await compile(loop.replace('10000','100000'));
-  await page.locator('.error').filter({hasText:/before\s+Runtime error: operation limit exceeded/}).waitFor();
+  await run('before\n:ok');
   await compile(loop.replace('10000','3000').replace('do: loop(n - 1)', 'do: (IO.puts("12345678901234567890123456789012345678901234567890"); loop(n - 1))'));
   await page.locator('.error').filter({hasText:/before[\s\S]+Runtime error: Output exceeds/}).waitFor();
-  const gc = page.getByRole('combobox',{name:'Garbage collection'});
-  assert.equal(await gc.inputValue(),'adaptive');
   const recursive = await readFile(new URL('./collection.ex',import.meta.url),'utf8');
   const answer = oracle(recursive,'Collection.main()','12500');
   await page.fill('#arg','12500');
   await compile(recursive);
-  await run(answer);
-  assert.equal((await download('12500')).output,answer+'\n');
-  await gc.selectOption('arena');
-  await page.locator('.prompt').filter({hasText:'Run to compile'}).waitFor();
+  await page.locator('.error').filter({hasText:/explicit tail calls|TailCall/i}).waitFor();
+  await measured(page,false);
   assert.equal(await page.getByText(/Download .wasm/).count(),0);
-  await page.keyboard.press('Control+Enter');
-  await page.locator('.error').filter({hasText:'program exceeded the term memory limit'}).waitFor();
-  await gc.selectOption('compact');
-  await page.keyboard.press('Control+Enter');
+  await page.getByText('Rust',{exact:true}).click();
+  assert.match(await page.locator('pre.rust').innerText(), /become exn_/);
+  const self = recursive
+    .replace(/  defp right[\s\S]+?(?=  defp sum)/, '')
+    .replace('right(n - 1, seed, {item, item})','left(n - 1, seed, {item, item})')
+    .replace('[n, n + 1]', '[n, n + 2]');
+  assert.equal(oracle(self,'Collection.main()','12500'),answer);
+  await compile(self);
   await run(answer);
-  assert.equal((await download('12500')).output,answer+'\n');
-  await gc.selectOption('adaptive');
+  const recursiveFile = await download('12500');
+  assert.equal(recursiveFile.output,answer+'\n');
+  const recursionPeaks = memory(recursiveFile.bytes,[1000,4000,12000,12500,14000].map(n =>
+    [n, '{{:s, [0]}, {{{:s, [0]}, [1, 3]}, {{:s, [0]}, [1, 3]}}, '+(n+n*(n+1)/2)+', {:s, [0]}}']));
+  assert(Math.max(...recursionPeaks)<=2*1024*1024);
+  assert.equal(new Set(recursionPeaks).size,1);
+  for(const [name,lengths] of [['retained',[32,768,1024]],['pressure',[512,1024]]]){
+    await page.fill('#arg','x'.repeat(1024));
+    await compile(await readFile(new URL('./'+name+'.ex',import.meta.url),'utf8'));
+    await run('x'.repeat(4096));
+    const sample = await download('x');
+    const peaks = memory(sample.bytes,lengths.map(n => ['x'.repeat(n),'x'.repeat(n*4)]));
+    assert(Math.max(...peaks)<22*1024*1024);
+  }
   const formatting = 'defmodule Format do\n  def main do\n    IO.inspect(1.0e20)\n    IO.inspect(1.0e-5)\n    IO.inspect([72,105,10])\n  end\nend';
   const expected = oracle(formatting,'Format.main()');
   assert.equal(expected,'1.0e20\n1.0e-5\n~c"Hi\\n"');
@@ -221,7 +244,10 @@ end`);
   await run(expected);
   await compile('defmodule Broken do');
   await page.waitForSelector('.error');
-  assert.deepEqual(offline,[]);
+  // Dedicated Rust threads are loaded from one in-memory module.
+  assert(offline.length > 0);
+  assert.equal(new Set(offline).size,1);
+  assert(offline.every(url => url.startsWith('blob:' + new URL(page.url()).origin + '/')));
   page.context().off('request',record);
   await page.context().setOffline(false);
   assert.match(await page.locator('.error').innerText(),/error|unexpected/i);
@@ -248,7 +274,10 @@ end`);
   await run(pi.slice(0,52));
   await measured(page);
   await shot('pi');
-  assert.equal((await download('10')).output,pi.slice(0,12)+'\n');
+  const stream = await download('10');
+  assert.equal(stream.output,pi.slice(0,12)+'\n');
+  const piPeaks = memory(stream.bytes,[200,500,1000].map(n=>[n,pi.slice(0,n+2)]));
+  assert(Math.max(...piPeaks)<=2*1024*1024);
   for(const arg of ['0','1','200','201','1000','1001','-1']){
     await rerun(arg);
     const n = Number(arg);
@@ -258,14 +287,6 @@ end`);
       await shot('pi-thousand');
     }
   }
-  await gc.selectOption('compact');
-  await rerun('1000');
-  await run(pi);
-  await gc.selectOption('adaptive');
-  await promote.uncheck();
-  await rerun('50');
-  await page.locator('.error').filter({hasText:'integer overflow'}).waitFor();
-  await promote.check();
   const resource = await readFile(new URL('./resource.ex',import.meta.url),'utf8');
   for(const arg of ['0','1','2','3','4','5','-1','-3','-6']){
     await page.fill('#arg',arg);
@@ -273,8 +294,7 @@ end`);
     await run(oracle(resource,'Batch.main()',arg));
   }
 
-  // Cross several collections with repeated handles, a child built
-  // after its container, outer captures, early completion and a suffix.
+  // Keep shared values and captures live across stream callbacks.
   const stateful = await readFile(new URL('./stream-state.ex',import.meta.url),'utf8');
   for (const arg of ['2300','-3']) {
     await page.fill('#arg',arg);
@@ -314,10 +334,8 @@ end`);
   await rerun('131');
   await run(rotated);
 
-  // Exercise all runtime selections. A single trig function should link
-  // less code than both, and no trig should link less than either one.
-  for(const enabled of [true,false]){
-    await promote.setChecked(enabled);
+  // Verify the linker discards unused trigonometric functions.
+  {
     const sizes = {};
     for(const [name,expr,answer] of [
       ['none','x','1.31'],['sine',':math.sin(x)','0.966184951612734'],
@@ -332,9 +350,8 @@ end`);
       sizes[name] = file.bytes.length;
     }
     for(const single of ['sine','cosine']) assert(sizes.none<sizes[single] && sizes[single]<sizes.both);
-    console.log({promote:enabled,sizes});
+    console.log({sizes});
   }
-  await promote.check();
   await page.getByText(/Reset/).click();
   await run(rotated);
   await editor.evaluate(el => { el.scrollTop=el.scrollHeight; });

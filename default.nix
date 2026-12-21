@@ -4,7 +4,7 @@
 # elm.json changes (`elm2nix convert > elm-srcs.nix`). Evaluation fails if it is
 # stale or if elm.json's "elm-version" differs from nixpkgs' compiler; see
 # nix/elm-home.nix. checks.nix runs the formatter, tests and elm-review.
-{ pkgs, tools, browser }:
+{ pkgs, tools, browser, compiler }:
 let
   elm = pkgs.elmPackages.elm;
 in
@@ -28,7 +28,7 @@ pkgs.stdenvNoCC.mkDerivation {
     mkdir -p $out
     cp elm.min.js $out/
     cp -R ${./static}/. $out/
-    cp -R ${import ./assets.nix { inherit pkgs tools browser; }} $out/assets
+    cp -R ${import ./assets.nix { inherit pkgs tools browser compiler; }} $out/assets
     cp ${pkgs.writeText "examples.json" (builtins.toJSON (import ./examples.nix))} $out/examples.json
     ( cd "$out/assets/licenses"; while IFS= read -r f; do printf "\n%s\n\n" "$f"; cat "$f"; done <../licenses.txt ) >"$out/notices.txt"
     touch $out/.nojekyll
