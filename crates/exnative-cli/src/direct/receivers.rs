@@ -179,6 +179,9 @@ impl Flow {
             let mut specs = BTreeMap::new();
             let mut child_lists = BTreeMap::new();
             walk(body, &mut |head, meta, args| {
+                if let Some(name @ ("with" | "=")) = atom(head) {
+                    directory_roles::record_bindings(name, args, &mut specs);
+                }
                 if atom(head) == Some("=")
                     && let [left, right] = args
                     && let Some(version) = variable(left)

@@ -71,6 +71,48 @@ fn timer_module_roles_survive_forwarding_without_changing_atoms() {
 }
 
 #[test]
+fn map_patterns_follow_keys_instead_of_matching_aliases_by_order() {
+    let source = r#"defmodule Roles do
+  def resolve do
+    %{key: key, providers: [provider]} = %{providers: [Index], key: Index}
+    GenServer.whereis({:via, provider, key})
+  end
+end"#;
+    let compiled = lower("roles.ex", source, Some(Default::default())).unwrap();
+    let column = source.lines().nth(2).unwrap().find("Index").unwrap() + 1;
+    assert_eq!(
+        compiled.references[0].receivers,
+        BTreeSet::from([(3, column, "Elixir.Index".into())])
+    );
+}
+
+#[test]
+fn with_results_exclude_generator_patterns_effects_and_keys() {
+    let source = r#"defmodule Roles do
+  def resolve(input) do
+    provider =
+      with Example <- input do
+        IO.inspect(Example)
+        Example
+      else
+        Other -> Example
+        _ -> Other
+      end
+    GenServer.whereis({:via, provider, Example})
+  end
+end"#;
+    let compiled = lower("roles.ex", source, Some(Default::default())).unwrap();
+    assert_eq!(
+        compiled.references[0].receivers,
+        BTreeSet::from([
+            (6, 9, "Elixir.Example".into()),
+            (8, 18, "Elixir.Example".into()),
+            (9, 14, "Elixir.Other".into()),
+        ])
+    );
+}
+
+#[test]
 fn export_query_separates_module_function_and_data() {
     for api in ["function_exported?", ":erlang.function_exported"] {
         let text = format!(

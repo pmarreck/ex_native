@@ -1274,3 +1274,36 @@ and arity, then pushes integers above it. The atom-stack actor pops two
 atoms from nested maps. These two programs and all five earlier stack
 programs matched both output streams from pinned OTP with one, two and
 four workers.
+
+### Returning a directory or callback through with
+
+A successful with returns its last expression. On failure the selected
+else clause supplies the result. Follow those expressions for receiver
+roles in both source and expanded syntax. An alias in an effect, a
+pattern, a via key or the server's startup argument can have the same
+atom value as the selected module without being a receiver.
+
+The with-directory comparison selects both a provider and a whole
+address. The with-callback comparison starts a GenServer with a helper
+that returns a different callback on each path. The independent harness
+checks every value alias in source order and compares both output
+streams on one, two and four workers.
+
+A variable bound by a with generator receives the right side. For a
+tuple or list pattern, follow the corresponding field of a literal
+container of the same shape. Each field keeps its own source position.
+This also applies to ordinary destructuring assignments. Comprehensions
+use the same arrow syntax but bind elements of a collection.
+
+The directory-fields comparison checks six receivers among fourteen
+value aliases, including a directory selected from a pair of identical
+atoms, a nested address and a saved provider. Ten directory and callback
+programs matched both output streams with one, two and four workers.
+
+For a literal map with atom keys, match the fields by key even when the
+pattern gives them in a different order. A map containing an unknown
+key does not establish a source field by this rule. The callback-fields
+comparison uses a nested list, an ignored field and an argument whose
+atom equals the callback. Only the selected provider and the fallback
+carry receiver roles. The two starts returned the expected states on
+one, two and four workers.

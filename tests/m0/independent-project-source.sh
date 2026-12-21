@@ -126,6 +126,34 @@ EX
             | sort_by(.line, .column) | map(.receiver_argument)
             == [false, false, true, false, true, false]' >/dev/null
       fi
+      if [[ $name == server-with-directory || $name == server-with-callback ]]; then
+        # Both results of with can supply a directory or callback. A key,
+        # startup argument or separate IO.inspect call is ordinary data.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e --arg fixture "$name" '
+            [.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            | if $fixture == "server-with-directory"
+              then . == [false, true, true, false, true, false, true, false, true, false]
+              else . == [false, true, true, false] end' >/dev/null
+      fi
+      if [[ $name == server-directory-fields ]]; then
+        # Only the chosen fields in the pair, nested list and triple
+        # reach a directory operation. Sibling aliases can be identical.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            == [false, true, true, false, true, false, false, true,
+                false, true, false, false, false, true]' >/dev/null
+      fi
+      if [[ $name == server-callback-fields ]]; then
+        # The map pattern orders the fields differently. Only the
+        # selected module and the fallback are callback receivers.
+        exn explain-reachability "$file" --actor --entry "$entry/0" |
+          jq -e '[.source_aliases[] | select(.role == "value")]
+            | sort_by(.line, .column) | map(.receiver_argument)
+            == [false, true, true, false]' >/dev/null
+      fi
       if [[ $name == server-returned-directory ]]; then
         # Only the callable directory in fixed/0 and the receiver arguments
         # passed into the two lookup paths are module references.

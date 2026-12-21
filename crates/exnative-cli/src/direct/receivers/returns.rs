@@ -114,13 +114,15 @@ pub(super) fn source_call(owner: &str, name: &str, exports: &Exports) -> bool {
                 | "try"
                 | "receive"
                 | "cond"
+                | "with"
                 | "<<"
                 | "<<>>"
         )
 }
 
 pub(super) fn candidate(term: &Term, module: &str, exports: &Exports) -> bool {
-    target(term, module, exports).is_some()
+    variable(term).is_some()
+        || target(term, module, exports).is_some()
         || super::super::remote::via_fields(std::slice::from_ref(term))
             .is_some_and(|(_, fields)| atom(&fields[1]).is_none())
 }
