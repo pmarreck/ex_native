@@ -1257,6 +1257,7 @@
         "bound-erlang-native ${./tests/project/bound-erlang.ex} native ErlangRescue.run"
         "bound-erlang-actor ${./tests/project/bound-erlang.ex} actor ErlangRescue.run"
         "bound-device-replies ${./tests/project/dynamic-erlang-error/bound-replies.ex} actor BoundDeviceReply.main"
+        "dead-link ${./tests/project/dead-link.ex} actor DeadLink.run"
         "dynamic-error-native ${./tests/project/dynamic-erlang-error/normalize.ex} native DynamicErlangError.main"
         "child-specifications-native ${./tests/project/child-specifications.ex} native ChildChecks.run"
         "child-specifications-actor ${./tests/project/child-specifications.ex} actor ChildChecks.run"

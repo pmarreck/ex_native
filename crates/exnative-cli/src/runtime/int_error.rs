@@ -222,6 +222,7 @@ impl RuntimeError {
             Self::Arithmetic/*exn:arithmetic pattern*/ => "badarith",
             Self::CondClause => "cond_clause",
             Self::InvalidTimeout => "timeout_value",
+            Self::ProcessNoProc => "noproc",
             Self::SystemLimit => "system_limit",
             Self::NonAtomArgument | Self::MathArgument(..) | Self::TupleElementType
             | Self::TupleElementIndex(..) | Self::BifArgument(_) | Self::ComputedBifArgument(_)
@@ -240,7 +241,7 @@ impl RuntimeError {
             | Self::BadArity(_) | Self::Key(_) | Self::MapKey { .. } | Self::MapLookup { .. }
             | Self::BadMap(_) | Self::Match(_) | Self::WithClause(_) | Self::TryClause(_)
             | Self::TypedMatchException { .. } | Self::BadBoolean(..) | Self::TypedBadBoolean(..)
-            | Self::Erlang(_) | Self::TypedErlang(_) | Self::ProcessNoProc
+            | Self::Erlang(_) | Self::TypedErlang(_)
         )
     }
 

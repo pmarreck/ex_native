@@ -1215,3 +1215,17 @@ would raise. The reachability check excludes them and distinguishes
 a tuple printed as data. Stopping the first child triggers one_for_all.
 All three children restart in order with new process IDs. The reference
 and actor executable matched with one, two and four workers.
+
+### Linking to a dead process
+
+The dead-link actor waits for the matching monitor notification before
+calling Process.link/1 twice. This establishes that the target has exited
+without depending on scheduler timing. Previously the actor terminated
+before either handler could inspect the failure. The rescue now binds
+an ErlangError whose original value is :noproc and whose reason is nil.
+The catch sees the atom :noproc directly. Both lines, including the
+exception message, matched pinned Elixir with one, two and four workers.
+
+With this example the alias comparison resolved all 20,558 references
+in 1,009 test files with no assumptions about use. It confirmed 18,579
+calls and structs and 1,673 module definitions.

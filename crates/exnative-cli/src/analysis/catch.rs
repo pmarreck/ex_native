@@ -77,6 +77,11 @@ impl Effects {
             ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => {
                 self.raw_classes.insert("UndefinedFunctionError");
             }
+            ExprKind::ActorLink {
+                message: Some(_), ..
+            } => {
+                self.raw_classes.insert("ErlangError");
+            }
             ExprKind::Cond(_) => {
                 self.raw_classes.insert("CondClauseError");
             }
