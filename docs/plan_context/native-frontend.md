@@ -1518,3 +1518,20 @@ An unregistered external call such as :missing_example.echo(1) still
 gets EXN-CALL. A missing native adapter for a real function must remain
 a diagnostic. Handling more missing calls requires separating those
 cases. Uncaught exception blame remains separate from rescue.
+
+### Protocol errors in resource consumers
+
+A resource returning an invalid atom as its next batch previously
+raised FunctionClauseError during Enum.to_list/1. The Enumerable code
+now runs the finalizer on the successor state and reports the same
+Protocol.UndefinedError as the specialized Enum.take/2 path. The
+specialized path reconstructs the exception struct for catch as well
+as rescue. An earlier ErlangError clause cannot intercept it.
+
+The mixed-protocol comparison checks both paths, all four Enumerable
+callbacks and an explicit struct with a nonempty description. The
+seven pairs of observations and the cleanup events match pinned
+Elixir on native and actor targets with one, two and four workers.
+The built-in message supports scalar values. Custom Inspect callbacks,
+consolidated protocol inventories and multiline pretty printing still
+need separate coverage.

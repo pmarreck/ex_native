@@ -55,6 +55,30 @@ fn builtin_message(
             let (index, ty) = field("message")?;
             ty.is_binary().then_some(BuiltinMessage::BinaryField(index))
         }
+        "Protocol.UndefinedError" => {
+            let (protocol, p) = field("protocol")?;
+            let (description, d) = field("description")?;
+            let value = field("value")?;
+            // The scalar forms use ordinary inspection. A struct may
+            // have its own Inspect implementation and needs its callback.
+            let kind = if value.1.is_atom() {
+                "Atom"
+            } else if value.1.is_integer() {
+                "Integer"
+            } else if value.1.is_float() {
+                "Float"
+            } else if value.1.is_binary() {
+                "BitString"
+            } else {
+                return None;
+            };
+            (p.is_atom() && d.is_binary()).then_some(BuiltinMessage::Protocol {
+                protocol,
+                description,
+                value,
+                kind,
+            })
+        }
         "UndefinedFunctionError" => {
             let (message, ty) = field("message")?;
             if ty.is_binary() {
@@ -718,17 +742,27 @@ impl Analyzer<'_> {
         if class == "UndefinedFunctionError" && effects.undefined_call {
             return Ok(None);
         }
-        if class == "Protocol.UndefinedError" {
-            return Err(self.reject(
-                "EXN-UNSUPPORTED",
-                format!("a rescue binding of {class} that the body raises both as a struct and natively is not supported natively yet"),
-                span,
-            ));
+        if class == "Protocol.UndefinedError"
+            && effects.errors.contains(&RawErrorKind::EnumerableAtom)
+        {
+            return Ok(None);
         }
         Ok(Some((
             self.shapes.union(raised.into_iter().collect::<Vec<_>>()),
             RescueMessage::ExceptionStruct,
         )))
+    }
+
+    pub(super) fn enumerable_error_shape(&mut self) -> Type {
+        let protocol = self.shapes.atom("Elixir.Enumerable");
+        self.exception_fields_shape(
+            "Protocol.UndefinedError",
+            [
+                ("description", Type::Binary),
+                ("protocol", protocol),
+                ("value", Type::ATOM),
+            ],
+        )
     }
 
     fn unicode_conversion_binding(

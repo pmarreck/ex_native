@@ -4429,6 +4429,12 @@ pub enum RaisedMessage {
 pub enum BuiltinMessage {
     BinaryField(usize),
     UndefinedFunction([usize; 4]),
+    Protocol {
+        protocol: usize,
+        description: usize,
+        value: (usize, Type),
+        kind: &'static str,
+    },
     MatchField(MatchException, usize, Type),
     CondClause,
     Erlang {
@@ -4479,6 +4485,7 @@ pub enum RescueMessage {
         includes_raised: bool,
     },
     UndefinedFunction,
+    EnumerableAtom,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -4516,6 +4523,7 @@ pub struct CatchErrorLayout {
 pub enum RawErrorKind<T = Type> {
     Raised(RaiseKind),
     UnicodeConversion(ChardataMode),
+    EnumerableAtom,
     /// An exception struct passed to erlang:error/1, caught as the struct.
     RaisedStruct(T),
     Match(MatchException, T),
@@ -4529,6 +4537,7 @@ impl<T> RawErrorKind<T> {
         match self {
             Self::Raised(kind) => RawErrorKind::Raised(kind),
             Self::UnicodeConversion(mode) => RawErrorKind::UnicodeConversion(mode),
+            Self::EnumerableAtom => RawErrorKind::EnumerableAtom,
             Self::RaisedStruct(term) => RawErrorKind::RaisedStruct(convert(term)),
             Self::Match(exception, term) => RawErrorKind::Match(exception, convert(term)),
             Self::BadBoolean(term) => RawErrorKind::BadBoolean(convert(term)),
@@ -8430,6 +8439,12 @@ impl Analyzer<'_> {
                                         class,
                                     )
                                 }
+                                Some([class]) if class == "Protocol.UndefinedError" => (
+                                    self.enumerable_error_shape(),
+                                    RescueMessage::EnumerableAtom,
+                                    "rescue-protocol-undefined-error",
+                                    class,
+                                ),
                                 Some([class]) if class == "UndefinedFunctionError" => (
                                     {
                                         let nil = self.shapes.atom("nil");
@@ -8714,6 +8729,7 @@ impl Analyzer<'_> {
                 RawErrorKind::UnicodeConversion(mode) => {
                     (self.unicode_conversion_shape(mode), None)
                 }
+                RawErrorKind::EnumerableAtom => (self.enumerable_error_shape(), None),
                 RawErrorKind::RaisedStruct(term) => (term, None),
                 RawErrorKind::Match(exception, term) => {
                     if !can_retain_exception_term(&self.shapes, self.target, term) {

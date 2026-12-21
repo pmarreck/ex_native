@@ -1734,6 +1734,6 @@ Use that origin for __ENV__.file inside the function. Check the shape of
 the location before interpreting either the header or a quoted node.
 The guarded example previously printed the caller file and line 6.
 It now prints the specified provider file and line 6 under both targets.
-The full expansion comparison matches 983 modules across 583 standalone
+The full expansion comparison matches 984 modules across 583 standalone
 programs, the library and 21 projects, plus all 178 rejections and the
 warning comparisons on 761 programs.

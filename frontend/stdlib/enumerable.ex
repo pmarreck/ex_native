@@ -15,6 +15,9 @@ defmodule ExNative.Std.Enumerable do
 
   def count(fun) when is_function(fun), do: {:error, Enumerable.Function}
 
+  def count(value) when is_atom(value) or is_number(value) or is_binary(value),
+    do: undefined(value)
+
   defp count_map(map), do: {:ok, map_size(map)}
 
   defp count_range(%Range{first: first, last: last, step: step}),
@@ -27,6 +30,9 @@ defmodule ExNative.Std.Enumerable do
     do: :exnative_bif.enumerable_member(map, value, &member_in_map?/2, &member_in_range?/2)
 
   def member?(fun, _value) when is_function(fun), do: {:error, Enumerable.Function}
+
+  def member?(value, _item) when is_atom(value) or is_number(value) or is_binary(value),
+    do: undefined(value)
 
   defp member_in_range?(%Range{first: first, last: last, step: step}, value)
        when is_integer(value) do
@@ -53,6 +59,9 @@ defmodule ExNative.Std.Enumerable do
 
   def slice(fun) when is_function(fun), do: {:error, Enumerable.Function}
 
+  def slice(value) when is_atom(value) or is_number(value) or is_binary(value),
+    do: undefined(value)
+
   defp slice_map(map), do: {:ok, map_size(map), &:maps.to_list/1}
 
   defp slice_range(%Range{first: first, last: last, step: step}) do
@@ -76,6 +85,12 @@ defmodule ExNative.Std.Enumerable do
       fun, command, reducer, &reduce_resource/5, &reduce_iterate/4, &reduce_unfold/4
     )
   end
+
+  def reduce(value, _command, _reducer) when is_atom(value) or is_number(value) or is_binary(value),
+    do: undefined(value)
+
+  defp undefined(value),
+    do: :erlang.error(%Protocol.UndefinedError{protocol: Enumerable, value: value})
 
   defp reduce_map(map, command, reducer), do: reduce_items(:maps.to_list(map), command, reducer)
 
@@ -307,6 +322,11 @@ defmodule ExNative.Std.Enumerable do
       {:halt, last} ->
         finish.(last)
         {:halted, accumulator}
+
+      {value, successor} when is_atom(value) or is_number(value) or is_binary(value) ->
+        # The resource has already advanced when its batch fails to enumerate.
+        finish.(successor)
+        undefined(value)
 
       {items, successor} ->
         consume_resource(successor, items, command, reducer, next, finish)

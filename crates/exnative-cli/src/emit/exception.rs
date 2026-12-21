@@ -319,6 +319,26 @@ pub(super) fn builtin_message(
             };
             format!("{value}.{index}{bytes}.to_vec()")
         }
+        BuiltinMessage::Protocol {
+            protocol,
+            description,
+            value: (index, ty),
+            kind,
+        } => {
+            let detail = if representation.owned_binary {
+                ".as_bytes()"
+            } else {
+                ""
+            };
+            let inspected = text(index, ty);
+            format!(
+                r#"{{ let mut _bytes = format!("protocol {{}} not implemented for {kind}", inspect_atom({value}.{protocol})).into_bytes();
+                let _detail = {value}.{description}{detail};
+                if !_detail.is_empty() {{ _bytes.extend_from_slice(b", "); _bytes.extend_from_slice(_detail); }}
+                _bytes.extend_from_slice(format!("\n\nGot value:\n\n    {{}}\n", {inspected}).as_bytes());
+                _bytes }}"#
+            )
+        }
         BuiltinMessage::UndefinedFunction([module, function, arity, reason]) => format!(
             "undefined_function_message({value}.{module}, {value}.{function}, &{value}.{arity}.to_string(), {value}.{reason}).into_bytes()"
         ),

@@ -475,6 +475,10 @@ fn rescue_class(kind: &ExprKind) -> Option<Result<String, ()>> {
 fn raw_errors(kind: &ExprKind) -> impl Iterator<Item = RawErrorKind<TypeKey>> + use<> {
     let special = match kind {
         ExprKind::Raise(kind, _, _) => Some(RawErrorKind::Raised(*kind)),
+        ExprKind::ResourceConsume {
+            mode: super::ResourceMode::Resource,
+            ..
+        } => Some(RawErrorKind::EnumerableAtom),
         ExprKind::RaiseException { exception, .. } | ExprKind::RaiseKeyError { exception, .. } => {
             Some(RawErrorKind::RaisedStruct(exception.ty))
         }

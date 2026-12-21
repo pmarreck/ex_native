@@ -8774,6 +8774,10 @@ fn expression<'a>(
                             write!(rust, "{{ let v{}: {ty} = {value}; ", binding.version).unwrap();
                             ""
                         }
+                        RescueMessage::EnumerableAtom => {
+                            rust.push_str("{ let RuntimeError::EnumerableAtom(_atom) = _try_error.source_error() else { return Err(_try_error); }; ");
+                            enumerable_error_fields(representation)
+                        }
                         RescueMessage::UndefinedFunction => {
                             rust.push_str("{ let Some((_module, _name, _arity)) = _try_error.undefined_function_info() else { return Err(_try_error); }; ");
                             if representation.bigint {
@@ -10862,6 +10866,14 @@ fn bad_argument_binary(value: &str, ty: Type, representation: Representation<'_>
     format!("RuntimeError::BadArgumentValue(inspect_binary({value}.as_bytes()), {reason})")
 }
 
+fn enumerable_error_fields(representation: Representation<'_>) -> &'static str {
+    if representation.owned_binary {
+        r#"Binary::Literal(b""), "Elixir.Enumerable", *_atom"#
+    } else {
+        r#"b"" as &'static [u8], "Elixir.Enumerable", *_atom"#
+    }
+}
+
 fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     let coerce_reason = |value: &str, ty| shapes.convert(value, ty, layout.reason);
@@ -10902,6 +10914,18 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                     representation,
                 );
                 write!(reason, "{pattern} => Some({payload}), ").unwrap();
+            }
+            RawErrorKind::EnumerableAtom => {
+                let fields = enumerable_error_fields(representation);
+                let payload = coerce_reason(
+                    &format!(r#"crate::ExnShared::new(("true", {fields}))"#),
+                    source,
+                );
+                write!(
+                    reason,
+                    "RuntimeError::EnumerableAtom(_atom) => Some({payload}), "
+                )
+                .unwrap();
             }
             RawErrorKind::RaisedStruct(term) => {
                 let ty = representation.rust_type(term);
