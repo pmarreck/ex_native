@@ -27,6 +27,8 @@ in pkgs.runCommand "exnative-playground-assets" {
     if test -e "$name/wasm-error.txt"; then cat "$name/wasm-error.txt"; exit 1; fi
     case "$name" in
       fibonacci) arg=12 ;;
+      pi) arg=50 ;;
+      float) arg=131 ;;
       greeting) arg=Ada ;;
       macro|unicode) arg=café ;;
       *) exit 1 ;;
@@ -37,6 +39,8 @@ in pkgs.runCommand "exnative-playground-assets" {
     popd
   done
   cat build-fibonacci/browser.out | grep -Fx 144
+  grep -Fx '3.14159265358979323846264338327950288419716939937510' build-pi/browser.out
+  grep -Fx 'cos = 0.25785003253266964' build-float/browser.out
   cat build-greeting/browser.out | grep -Fx 'Hello, Ada!'
   cat build-macro/browser.out | grep -Fx 'café!'
   cat build-unicode/browser.out | diff -u <(printf 'true\n1.25\n') -

@@ -54,4 +54,10 @@ operations!(
     Match,
     Fail,
     Tick,
+    StartTake,
+    TakeBatch,
+    FinishTake,
+    JoinList,
+    Sin,
+    Cos,
 );

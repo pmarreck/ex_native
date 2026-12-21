@@ -38,6 +38,7 @@ let
   };
   bigintLock = compiler.outPath + "/crates/exnative-cli/src/runtime/Cargo.bigint.lock";
   bigintVendor = pkgs.rustPlatform.importCargoLock { lockFile = bigintLock; };
+  mathVendor = pkgs.rustPlatform.importCargoLock { lockFile = compiler.outPath + "/crates/exnative-cli/src/runtime/Cargo.core_math.lock"; };
   runtime = pkgs.runCommand "exnative-wasi-runtime" {
     nativeBuildInputs = [ tools.crossRust pkgs.wasm-tools ];
     allowedReferences = [];
@@ -57,18 +58,18 @@ let
     integer_source() {
       sed 's|/\*exn:integer zero\*/|RuntimeError::ZeroDivisor|g' ${compiler.outPath}/crates/exnative-cli/src/runtime/"$1" >"$INTEGER_SOURCE"
     }
-    integer_source int_small.rs
-    rustc "''${flags[@]}" --edition 2024 --target wasm32-wasip1 ${../backend}/runtime.rs -o "$out/runtime.wasm"
-    wasm-tools validate "$out/runtime.wasm"
-    # Reuse the exact integer dependency graph of SDK-generated programs.
+    # Only the SDK's locked versions are available to Cargo. Use one
+    # closure of vendored sources for both optional dependencies.
     export CARGO_HOME="$TMPDIR/cargo"
-    mkdir -p .cargo
-    cp ${bigintLock} Cargo.lock
-    cat >.cargo/config.toml <<'CONFIG'
+    mkdir -p .cargo vendor
+    for src in ${bigintVendor}/* ${mathVendor}/*; do
+      if test -d "$src"; then ln -s "$src" vendor/; fi
+    done
+    cat >.cargo/config.toml <<CONFIG
     [source.crates-io]
     replace-with = "vendored-sources"
     [source.vendored-sources]
-    directory = "${bigintVendor}"
+    directory = "$PWD/vendor"
     CONFIG
     cat >Cargo.toml <<'MANIFEST'
     [package]
@@ -76,16 +77,40 @@ let
     version = "0.0.0"
     edition = "2024"
     [[bin]]
-    name = "promote"
+    name = "runtime"
     path = "${../backend}/runtime.rs"
+    [features]
+    promoted = ["dep:ibig"]
+    sine = ["dep:core_math_rs"]
+    cosine = ["dep:core_math_rs"]
     [dependencies]
-    ibig = { version = "=0.3.6", default-features = false, features = ["std"] }
+    ibig = { version = "=0.3.6", default-features = false, features = ["std"], optional = true }
+    core_math_rs = { path = "${compiler.inputs.core-math-rs}", optional = true }
+    [profile.release]
+    opt-level = "s"
+    panic = "abort"
+    [profile.release.package.core_math_rs]
+    opt-level = 3
     MANIFEST
-    integer_source int_big.rs
-    RUSTFLAGS="-C panic=abort -C opt-level=s --remap-path-prefix=${bigintVendor}=vendor" \
-      cargo rustc --frozen --release --target-dir target --target wasm32-wasip1 -- --check-cfg 'cfg(promote)' --cfg promote "''${flags[@]}"
-    cp target/wasm32-wasip1/release/promote.wasm "$out/"
-    wasm-tools validate "$out/promote.wasm"
+    cargo generate-lockfile --offline
+    export RUSTFLAGS="--remap-path-prefix=$PWD=build --remap-path-prefix=${compiler.inputs.core-math-rs}=core_math_rs"
+    for integers in checked promoted; do
+      opts=()
+      if [[ $integers = promoted ]]; then
+        integer_source int_big.rs
+        opts+=(--features promoted)
+      else
+        integer_source int_small.rs
+      fi
+      for trig in none sine cosine sine,cosine; do
+        features=("''${opts[@]}")
+        if [[ $trig != none ]]; then features+=(--features "$trig"); fi
+        cargo rustc --frozen --release --target-dir target --target wasm32-wasip1 "''${features[@]}" -- "''${flags[@]}"
+        file="$out/$integers-$trig.wasm"
+        cp target/wasm32-wasip1/release/runtime.wasm "$file"
+        wasm-tools validate "$file"
+      done
+    done
   '';
   extension = ''
     (
@@ -93,13 +118,16 @@ let
       mkdir emit/browser
       cp --no-preserve=mode ${../backend}/*.rs emit/browser/
       awk -f ${../backend}/names.awk analysis.rs >emit/browser/names.rs
-      sed -i -e '1i mod browser;' -e '/fs::write(directory.join("source-map.json")/a\    browser::emit(program, directory)?;' emit.rs
+      # Browser jobs need the Rust preview and report only. The standalone
+      # runtime already links the pinned math implementation. Keep normal
+      # emit-rust package checks and source copying on the SDK path.
+      sed -i '/let core_math = core_math_source(\&program, sdk.as_ref())?;/s/= core_math_source(\&program, sdk.as_ref())?;/= if std::env::var_os("EXN_BROWSER").is_some() { None } else { core_math_source(\&program, sdk.as_ref())? };/' main.rs
+      sed -i -e '1i mod browser;' -e '/let math_libraries: Vec<MathLibrary> =/i\    if std::env::var_os("EXN_BROWSER").is_some() {\n        fs::create_dir(directory.join("src"))?;\n        fs::write(directory.join("src/main.rs"), rust)?;\n        fs::write(directory.join("source-map.json"), source_map)?;\n        fs::write(directory.join("reachability.json"), report)?;\n        return browser::emit(program, directory);\n    }' emit.rs
     )
     cargo fmt --all
   '';
   additions = old: {
-    EXN_WASM_PROMOTE = "${runtime}/promote.wasm";
-    EXN_WASM_RUNTIME = "${runtime}/runtime.wasm";
+    EXN_WASM_RUNTIME = runtime;
     postPatch = (old.postPatch or "") + extension;
   };
 in {

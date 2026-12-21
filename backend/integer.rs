@@ -1,7 +1,7 @@
 // Use the same checked operations, promotion, normalization and float
 // conversion as SDK programs. The Wasm term arena owns the resource limits.
 use super::{Op, Term, Term::*, fail};
-#[cfg(promote)]
+#[cfg(feature = "promoted")]
 use std::{cmp::Ordering, rc::Rc};
 
 #[allow(dead_code)]
@@ -26,14 +26,14 @@ fn result<T>(value: Result<T, RuntimeError>) -> T {
     })
 }
 include!(env!("INTEGER_SOURCE"));
-#[cfg(promote)]
+#[cfg(feature = "promoted")]
 include!(env!("FLOAT_BIG_SOURCE"));
-#[cfg(promote)]
+#[cfg(feature = "promoted")]
 fn checked_float(f: f64) -> Result<f64, RuntimeError> {
     f.is_finite().then_some(f).ok_or(RuntimeError::Arithmetic)
 }
 
-#[cfg(promote)]
+#[cfg(feature = "promoted")]
 pub(super) fn bytes(i: &IBig) -> usize {
     let size = i.unsigned_abs().bit_len().div_ceil(8);
     // Bound the next operation even for repeated squaring.
@@ -44,12 +44,12 @@ pub(super) fn bytes(i: &IBig) -> usize {
     }
 }
 
-#[cfg(promote)]
+#[cfg(feature = "promoted")]
 pub(super) fn float(i: &Rc<IBig>) -> f64 {
     result(integer_float(&Integer::Big(i.clone())))
 }
 
-#[cfg(promote)]
+#[cfg(feature = "promoted")]
 pub(super) fn compare_float(i: &IBig, f: f64, strict: bool) -> Ordering {
     if strict {
         return Ordering::Less;
@@ -68,22 +68,22 @@ pub(super) fn compare_float(i: &IBig, f: f64, strict: bool) -> Ordering {
 }
 
 fn input(t: &Term) -> Integer {
-    #[cfg(promote)]
+    #[cfg(feature = "promoted")]
     return match t {
         Int(i) => Integer::Small(*i),
         Big(i) => Integer::Big(i.clone()),
         _ => fail("expected an integer"),
     };
-    #[cfg(not(promote))]
+    #[cfg(not(feature = "promoted"))]
     t.integer()
 }
 fn output(i: Integer) -> Term {
-    #[cfg(promote)]
+    #[cfg(feature = "promoted")]
     return match i {
         Integer::Small(i) => Int(i),
         Integer::Big(i) => Big(i),
     };
-    #[cfg(not(promote))]
+    #[cfg(not(feature = "promoted"))]
     Int(i)
 }
 
@@ -95,14 +95,14 @@ pub(super) fn parse(s: &str) -> Term {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         fail("expected a decimal integer")
     }
-    #[cfg(promote)]
+    #[cfg(feature = "promoted")]
     {
         if digits.trim_start_matches('0').len() > 19729 {
             result::<()>(Err(RuntimeError::SystemLimit));
         }
         output(result(Integer::from_decimal(s)))
     }
-    #[cfg(not(promote))]
+    #[cfg(not(feature = "promoted"))]
     result(Err(RuntimeError::IntegerInvariant))
 }
 

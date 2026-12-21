@@ -1,8 +1,36 @@
 // Link against the compiler's own fixed WASI template. User data never
 // supplies sections or function indices. Reuse the entry's (i32)->i32
 // signature for each lowered function, preserving every existing index.
-const TEMPLATE: &[u8] = include_bytes!(env!("EXN_WASM_RUNTIME"));
-const PROMOTE: &[u8] = include_bytes!(env!("EXN_WASM_PROMOTE"));
+use super::{ExprKind, Program};
+
+// Only link the selected trig entry points. Analyze all reachable bodies,
+// including the callbacks of a resource stream.
+fn template(program: &Program, promote: bool) -> &'static [u8] {
+    let (mut sin, mut cos) = (false, false);
+    for function in program.functions.values() {
+        function.body.walk(&mut |expr| {
+            if let ExprKind::Math(call, _) = &expr.kind {
+                sin |= call.function == "sin";
+                cos |= call.function == "cos";
+            }
+        });
+    }
+    macro_rules! runtime {
+        ($name:literal) => {
+            include_bytes!(concat!(env!("EXN_WASM_RUNTIME"), "/", $name, ".wasm"))
+        };
+    }
+    match (promote, sin, cos) {
+        (false, false, false) => runtime!("checked-none"),
+        (false, true, false) => runtime!("checked-sine"),
+        (false, false, true) => runtime!("checked-cosine"),
+        (false, true, true) => runtime!("checked-sine,cosine"),
+        (true, false, false) => runtime!("promoted-none"),
+        (true, true, false) => runtime!("promoted-sine"),
+        (true, false, true) => runtime!("promoted-cosine"),
+        (true, true, true) => runtime!("promoted-sine,cosine"),
+    }
+}
 pub fn uint(bytes: &mut Vec<u8>, mut x: u32) {
     loop {
         let part = (x & 127) as u8;
@@ -45,8 +73,8 @@ pub struct Link {
     signature: u32,
 }
 impl Link {
-    pub fn load(promote: bool) -> Self {
-        let template = if promote { PROMOTE } else { TEMPLATE };
+    pub fn load(program: &Program, promote: bool) -> Self {
+        let template = template(program, promote);
         let mut bytes = &template[8..];
         let mut sections = Vec::new();
         while !bytes.is_empty() {
@@ -100,7 +128,7 @@ impl Link {
         }
     }
     pub fn finish(self, bodies: Vec<Vec<u8>>, start: u32) -> Vec<u8> {
-        let mut bytes = TEMPLATE[..8].to_vec();
+        let mut bytes = b"\0asm\x01\0\0\0".to_vec();
         for (id, mut raw) in self.sections {
             bytes.push(id);
             if !matches!(id, 3 | 10) {

@@ -49,7 +49,7 @@ try {
   const cost = page.getByRole('tooltip');
   await page.getByText('Auto-promote integers to bignums',{exact:true}).hover();
   await cost.waitFor();
-  assert.match(await cost.innerText(),/47,191 bytes.*10.9%.*320 to 341 µs.*6.5%/);
+  assert.match(await cost.innerText(),/48,122 bytes.*11\.0%.*275 µs off and 274 µs on.*overlapped/);
   await shot('cost');
   await page.mouse.move(0,0);
   await cost.waitFor({state:'hidden'});
@@ -217,11 +217,108 @@ end`);
   await run('Elixir!');
   await page.getByText('Unicode & regex',{exact:true}).click();
   await run('true\n1.25');
+  const rerun = async arg=>{
+    await page.fill('#arg',arg);
+    await page.keyboard.press('Control+Enter');
+  };
+  await page.getByText('Streaming π',{exact:true}).click();
+  const pi = '3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798214808651328230664709384460955058223172535940812848111745028410270193852110555964462294895493038196';
+  await run(pi.slice(0,52));
+  await measured(page);
+  await shot('pi');
+  assert.equal((await download('10')).output,pi.slice(0,12)+'\n');
+  for(const arg of ['0','1','200','201','-1']){
+    await rerun(arg);
+    await run(arg==='0'?'3':arg==='1'?'3.1':arg==='200'?pi:'Enter a number from 0 to 200');
+  }
+  await promote.uncheck();
+  await rerun('50');
+  await page.locator('.error').filter({hasText:'integer overflow'}).waitFor();
+  await promote.check();
+  const resource = await readFile(new URL('./resource.ex',import.meta.url),'utf8');
+  for(const arg of ['0','1','2','3','4','5','-1','-3','-6']){
+    await page.fill('#arg',arg);
+    await compile(resource);
+    await run(oracle(resource,'Batch.main()',arg));
+  }
+
+  const editor = page.locator('textarea');
+  await editor.evaluate(el => { el.scrollTop=el.scrollHeight; });
+  assert(await editor.evaluate(el => el.scrollTop>0));
+  await page.getByText('Float · 3D',{exact:true}).click();
+  // The reference constants are the independently rounded binary64
+  // values at 131/100. Derive the vertices without calling host libm.
+  const rotation = (c,s)=>{
+    const f = x=>Number.isInteger(x)?x.toFixed(1):String(x);
+    const lines = ['cos = '+f(c),'sin = '+f(s)];
+    for(const z of [-1,1]) for(const [x,y] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+      lines.push('{'+[x*c+z*s,y,z*c-x*s].map(f).join(', ')+'}');
+    }
+    return lines.join('\n');
+  };
+  const rotated = rotation(0.25785003253266964,0.966184951612734);
+  await run(rotated);
+  await measured(page);
+  const cube = page.locator('.rotation svg polygon');
+  assert.equal(await cube.count(),6);
+  const points = await cube.first().getAttribute('points');
+  const recording = page.locator('.recording code');
+  assert.deepEqual(await recording.allTextContents(),['0.2578500325326696','0.25785003253266964']);
+  assert.equal(await editor.evaluate(el => el.scrollTop),0);
+  await shot('float');
+  const standalone = await download('131');
+  assert.equal(standalone.output,rotated+'\n');
+  await rerun('0');
+  await run(rotation(1,0));
+  assert.notEqual(await cube.first().getAttribute('points'),points);
+  assert.deepEqual(await recording.allTextContents(),['0.2578500325326696','0.25785003253266964']);
+  await rerun('131');
+  await run(rotated);
+
+  // Exercise all runtime selections. A single trig function should link
+  // less code than both, and no trig should link less than either one.
+  for(const enabled of [true,false]){
+    await promote.setChecked(enabled);
+    const sizes = {};
+    for(const [name,expr,answer] of [
+      ['none','x','1.31'],['sine',':math.sin(x)','0.966184951612734'],
+      ['cosine',':math.cos(x)','0.25785003253266964'],
+      ['both','{:math.cos(x), :math.sin(x)}','{0.25785003253266964, 0.966184951612734}']
+    ]){
+      await compile('defmodule Angle do\n  def main do\n    x = String.to_integer(hd(System.argv())) / 100\n    IO.inspect('+expr+')\n  end\nend');
+      await run(answer);
+      assert.equal(await cube.count(),0);
+      const file = await download('131');
+      assert.equal(file.output,answer+'\n');
+      sizes[name] = file.bytes.length;
+    }
+    for(const single of ['sine','cosine']) assert(sizes.none<sizes[single] && sizes[single]<sizes.both);
+    console.log({promote:enabled,sizes});
+  }
+  await promote.check();
+  await page.getByText(/Reset/).click();
+  await run(rotated);
+  await editor.evaluate(el => { el.scrollTop=el.scrollHeight; });
+  assert(await editor.evaluate(el => el.scrollTop>0));
+  await page.getByText(/Reset/).click();
+  await run(rotated);
+  assert.equal(await editor.evaluate(el => el.scrollTop),0);
+  const checkControls = async () => {
+    assert(await page.evaluate(()=>[...document.querySelectorAll("button, a, input, textarea")].filter(e=>!e.disabled).every(e=>{const rect=e.getBoundingClientRect();return rect.left>=0 && rect.right<=innerWidth && (!e.matches("button,a") || getComputedStyle(e).cursor==="pointer")})));
+  };
   for(const [name,width,height] of [['wide',3440,1440],['phone',375,812],['small',320,640]]){
     await page.setViewportSize({width,height});
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
-    assert(await page.evaluate(()=>[...document.querySelectorAll("button, a, input, textarea")].filter(e=>!e.disabled).every(e=>{const rect=e.getBoundingClientRect();return rect.left>=0 && rect.right<=innerWidth && (!e.matches("button,a") || getComputedStyle(e).cursor==="pointer")})));
+    await checkControls();
+    await shot('float-'+name);
+    await page.getByText('Unicode & regex',{exact:true}).click();
+    await run('true\n1.25');
+    assert.equal(await page.locator('.comparison').count(),0);
+    assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+    await checkControls();
     await shot(name);
+    await page.getByText('Float · 3D',{exact:true}).click();
+    await run(rotated);
   }
   const quiet = await browser.newPage({javaScriptEnabled:false});
   await quiet.goto(url);

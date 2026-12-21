@@ -5,9 +5,11 @@ import Browser.Events
 import Html exposing (Html, a, button, code, div, h1, h2, header, img, input, label, main_, nav, p, pre, section, span, text, textarea)
 import Html.Attributes as A
 import Html.Events exposing (onCheck, onClick, onInput)
+import Html.Keyed
 import Http
 import Json.Decode as D
 import Playground exposing (Example, Phase(..), Tab(..), Timing(..), accept, examples, tabTitle)
+import Rotation
 import Time
 
 
@@ -37,6 +39,7 @@ type alias Session =
     , promote : Bool
     , phase : Phase
     , serial : Int
+    , editorKey : String
     , tab : Tab
     }
 
@@ -121,7 +124,7 @@ select id all serial promote =
                     select first.id all serial promote
 
         Just item ->
-            start (Session all item item.source item.argument promote Idle serial Output)
+            start (Session all item item.source item.argument promote Idle serial (String.fromInt serial) Output)
 
 
 start : Session -> ( Model, Cmd Msg )
@@ -298,15 +301,20 @@ workspace s =
                     [ h2 [] [ text "main.ex" ]
                     , div [ A.class "tools" ] [ button [ onClick SaveSource ] [ text "Save .ex ↓" ], button [ onClick Reset, A.title "Restore this example" ] [ text "↺  Reset" ] ]
                     ]
-                , textarea
-                    [ A.value s.source
-                    , A.spellcheck False
-                    , A.attribute "autocapitalize" "off"
-                    , A.attribute "aria-label" "Elixir source"
-                    , onInput Edit
-                    , A.maxlength 32768
+                , Html.Keyed.node "div"
+                    [ A.class "editor" ]
+                    [ ( s.editorKey
+                      , textarea
+                            [ A.value s.source
+                            , A.spellcheck False
+                            , A.attribute "autocapitalize" "off"
+                            , A.attribute "aria-label" "Elixir source"
+                            , onInput Edit
+                            , A.maxlength 32768
+                            ]
+                            []
+                      )
                     ]
-                    []
                 , div [ A.class "integers" ]
                     [ label []
                         [ input [ A.type_ "checkbox", A.checked s.promote, onCheck Promote, A.attribute "aria-describedby" "integer-cost" ] []
@@ -319,7 +327,7 @@ workspace s =
                         ]
                         [ text "ⓘ" ]
                     , span [ A.id "integer-cost", A.attribute "role" "tooltip" ]
-                        [ text "Uses 64-bit integers until overflow. For Fibonacci, enabling bignums added 47,191 bytes (+10.9%) to the Wasm file. At F(90), median CPU time rose from 320 to 341 µs (+6.5%). The samples overlapped. Costs vary by program and device." ]
+                        [ text "Uses 64-bit integers until overflow, then switches to bignums. Fibonacci’s Wasm grew by 48,122 bytes (+11.0%). At F(90), median CPU time was 275 µs off and 274 µs on. The samples overlapped. Larger integers can take more time and memory." ]
                     ]
                 , div [ A.class "controls" ]
                     [ label [ A.for "arg" ] [ text "Argument" ]
@@ -340,6 +348,11 @@ workspace s =
                 , div [ A.class "status" ] (status s)
                 ]
             ]
+        , if s.chosen.id == "float" then
+            Rotation.comparison
+
+          else
+            text ""
         , p [ A.class "note" ]
             [ text "Write a module with main/0. Run compiles your source locally and passes one argument. The experimental Wasm backend supports a subset of Elixir. Unsupported operations show errors. Auto-promotion applies to Wasm. Rust and Analysis show separate SDK output. For broader support, try the "
             , a [ A.href "https://github.com/pmarreck/ex_native#build-and-run" ] [ text "local SDK" ]
@@ -368,7 +381,11 @@ display s =
             case s.tab of
                 Output ->
                     if data.code == 0 then
-                        pre [ A.class "out" ] [ text data.output ]
+                        if s.chosen.id == "float" then
+                            Rotation.output data.output
+
+                        else
+                            pre [ A.class "out" ] [ text data.output ]
 
                     else
                         pre [ A.class "error" ] [ text data.output ]

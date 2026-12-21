@@ -2,9 +2,10 @@
 // flow, branches, evaluation order and calls live in the generated Wasm.
 mod abi;
 mod integer;
-#[cfg(promote)]
+#[cfg(feature = "promoted")]
 type ExnShared<T> = Rc<T>;
 mod pattern;
+mod take;
 include!(env!("FLOAT_SOURCE"));
 use abi::Op;
 use std::{cell::RefCell, cmp::Ordering, rc::Rc};
@@ -19,7 +20,7 @@ enum Term {
     Atom(Rc<str>),
     Text(Rc<str>),
     Int(i64),
-    #[cfg(promote)]
+    #[cfg(feature = "promoted")]
     Big(Rc<ibig::IBig>),
     Float(f64),
     Tuple(Vec<i32>),
@@ -46,7 +47,7 @@ impl Term {
     fn number(&self) -> f64 {
         match self {
             Int(i) => *i as f64,
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             Big(i) => integer::float(i),
             Float(f) => *f,
             _ => fail("expected a number"),
@@ -68,7 +69,7 @@ impl Term {
     fn rank(&self) -> u8 {
         match self {
             Int(_) | Float(_) => 0,
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             Big(_) => 0,
             Atom(_) => 1,
             Tuple(_) => 2,
@@ -90,6 +91,7 @@ fn compare_mixed(i: i64, f: f64) -> Ordering {
         .then_with(|| 0.0f64.partial_cmp(&f.fract()).unwrap())
 }
 struct Arena {
+    takes: Vec<take::Take>,
     terms: Vec<Term>,
     fuel: usize,
     bytes: usize,
@@ -100,7 +102,7 @@ impl Arena {
     }
     fn save(&mut self, t: Term) -> i32 {
         self.bytes += match &t {
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             Big(i) => integer::bytes(i),
             Atom(s) | Text(s) => s.len(),
             List(v) | Tuple(v) => v.len() * 4,
@@ -119,15 +121,15 @@ impl Arena {
         let (x, y) = (self.get(a), self.get(b));
         match (x, y) {
             (Int(i), Int(j)) => i.cmp(j),
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             (Big(i), Big(j)) => i.cmp(j),
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             (Big(i), Int(j)) => i.as_ref().cmp(&ibig::IBig::from(*j)),
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             (Int(i), Big(j)) => ibig::IBig::from(*i).cmp(j.as_ref()),
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             (Big(i), Float(f)) => integer::compare_float(i, *f, strict),
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             (Float(f), Big(i)) => integer::compare_float(i, *f, strict).reverse(),
             (Int(_), Float(_)) if strict => Ordering::Less,
             (Float(_), Int(_)) if strict => Ordering::Greater,
@@ -161,7 +163,7 @@ impl Arena {
                 out.push(':');
                 out.push_str(s)
             }
-            #[cfg(promote)]
+            #[cfg(feature = "promoted")]
             Big(i) => write!(out, "{i}").unwrap(),
             Int(i) => write!(out, "{i}").unwrap(),
             Float(f) => with_float_text(*f, |s| out.push_str(std::str::from_utf8(s).unwrap())),
@@ -224,6 +226,27 @@ impl Arena {
         let y = || self.get(b);
         let value = match op {
             Op::Tick => return 0,
+            Op::StartTake => {
+                let n = x().integer();
+                self.takes.push(take::Take::new(n));
+                return i32::from(n != 0);
+            }
+            Op::TakeBatch => {
+                let pending = self.takes.last_mut().expect("active stream");
+                return i32::from(pending.accept(&self.terms[a as usize]));
+            }
+            Op::FinishTake => self.takes.pop().expect("active stream").finish(),
+            Op::JoinList => {
+                let separator = y().string();
+                let mut out = String::new();
+                for (i, &v) in x().fields().iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(separator);
+                    }
+                    self.render(v, false, 0, &mut out);
+                }
+                text(out)
+            }
             Op::Fail => fail("no matching clause or pattern"),
             Op::Int => Int(bits as i64),
             Op::Float => Float(f64::from_bits(bits)),
@@ -251,13 +274,17 @@ impl Arena {
             Op::List => List(vec![]),
             Op::Tuple => Tuple(vec![]),
             Op::Append => {
-                let mut t = x().clone();
-                if let Tuple(v) | List(v) = &mut t {
-                    v.push(b)
-                } else {
+                // Only Body::collection emits Append. Its fresh container
+                // cannot be observed until the last element has been added.
+                let (Tuple(v) | List(v)) = &mut self.terms[a as usize] else {
                     fail("invalid collection")
+                };
+                self.bytes += 4;
+                if self.bytes > 16 * 1024 * 1024 {
+                    fail("program exceeded the term memory limit")
                 }
-                t
+                v.push(b);
+                return a;
             }
             Op::Item => {
                 return *x()
@@ -308,6 +335,14 @@ impl Arena {
             Op::Join => text(format!("{}{}", x().string(), y().string())),
             Op::Parse => integer::parse(x().string()),
             Op::Format => text(integer::format(x())),
+            #[cfg(feature = "sine")]
+            Op::Sin => Float(core_math_rs::sin(x().number())),
+            #[cfg(not(feature = "sine"))]
+            Op::Sin => fail("sine was not linked"),
+            #[cfg(feature = "cosine")]
+            Op::Cos => Float(core_math_rs::cos(x().number())),
+            #[cfg(not(feature = "cosine"))]
+            Op::Cos => fail("cosine was not linked"),
             Op::Sqrt => Float(x().number().sqrt()),
             Op::Neg | Op::Abs => match x() {
                 Float(f) => Float(if matches!(op, Op::Abs) { f.abs() } else { -f }),
@@ -342,7 +377,7 @@ impl Arena {
         self.save(value)
     }
 }
-thread_local! { static HEAP:RefCell<Arena> = RefCell::new(Arena { terms:vec![atom("nil")], fuel:500_000, bytes:0 }); }
+thread_local! { static HEAP:RefCell<Arena> = RefCell::new(Arena { takes:vec![], terms:vec![atom("nil")], fuel:500_000, bytes:0 }); }
 static mut BUFFER: [u8; 65536] = [0; 65536];
 #[unsafe(no_mangle)]
 pub extern "C" fn space() -> *mut u8 {

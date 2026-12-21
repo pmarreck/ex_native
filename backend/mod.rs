@@ -1,7 +1,10 @@
 mod abi;
+mod instructions;
 mod link;
+mod resource;
 use super::*;
 use crate::analysis::{BitPartKind, BitWidth, FloatOp, MatchCheck, RegexCall};
+use crate::analysis::{ResourceMode, StreamOperation};
 use crate::inspect_modes::{DEFAULT_INSPECT_LIMIT, DEFAULT_INSPECT_PRINTABLE_LIMIT, InspectModes};
 use crate::int_checked::{BinaryOp, Unary};
 use abi::Op;
@@ -27,7 +30,7 @@ fn compile(program: &Program) -> Result<Vec<u8>, String> {
         Ok("promote") | Err(std::env::VarError::NotPresent) => true,
         _ => return Err("EXN_BROWSER_INTEGERS must be promote or checked".into()),
     };
-    let link = Link::load(promote);
+    let link = Link::load(program, promote);
     let functions: BTreeMap<_, _> = program
         .functions
         .keys()
@@ -43,6 +46,7 @@ fn compile(program: &Program) -> Result<Vec<u8>, String> {
             locals: 0,
             vars: BTreeMap::new(),
             subjects: vec![],
+            resource: None,
         };
         b.constant(0, 0, Op::Tick);
         b.code.push(0x1a);
@@ -69,60 +73,9 @@ struct Body<'a> {
     locals: u32,
     vars: BTreeMap<u32, u32>,
     subjects: Vec<u32>,
+    resource: Option<(u32, Option<u32>)>,
 }
 impl Body<'_> {
-    fn ins(&mut self, op: u8, v: u32) {
-        self.code.push(op);
-        uint(&mut self.code, v)
-    }
-    fn imm(&mut self, mut n: i32) {
-        self.code.push(0x41);
-        loop {
-            let part = (n & 127) as u8;
-            n >>= 7;
-            if (n == 0 && part & 64 == 0) || (n == -1 && part & 64 != 0) {
-                self.code.push(part);
-                break;
-            }
-            self.code.push(part | 128)
-        }
-    }
-    fn op(&mut self, op: Op) {
-        self.imm(op as i32);
-        self.ins(0x10, self.link.term)
-    }
-    fn apply(&mut self, b: i32, op: Op) {
-        self.imm(b);
-        self.op(op)
-    }
-    fn constant(&mut self, a: i32, b: i32, op: Op) {
-        self.imm(a);
-        self.apply(b, op)
-    }
-    fn store(&mut self) -> u32 {
-        self.locals += 1;
-        self.ins(0x21, self.locals);
-        self.locals
-    }
-    fn bind(&mut self, id: u32) {
-        let local = self.store();
-        self.vars.insert(id, local);
-    }
-    fn literal(&mut self, s: &[u8], op: Op) -> Result<(), String> {
-        if s.len() > 65536 || std::str::from_utf8(s).is_err() {
-            return Err("Browser literals must be UTF-8 and at most 64 KiB".into());
-        }
-        for (i, chunk) in s.chunks(4).enumerate() {
-            let mut word = [0; 4];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.ins(0x10, self.link.space);
-            self.imm(i32::from_le_bytes(word));
-            self.code.extend([0x36, 0]);
-            uint(&mut self.code, 4 * i as u32)
-        }
-        self.constant(s.len() as i32, 0, op);
-        Ok(())
-    }
     fn collection(&mut self, items: &[TypedExpr], op: Op) -> Result<(), String> {
         self.constant(0, 0, op);
         for item in items {
@@ -165,6 +118,38 @@ impl Body<'_> {
             K::Variable(id) => self.ins(0x20, *self.vars.get(id).ok_or_else(unsupported)?),
             K::List { items, tail: None } => self.collection(items, Op::List)?,
             K::Tuple(items) => self.collection(items, Op::Tuple)?,
+            K::ResourceConsume {
+                operation: StreamOperation::Take,
+                mode: ResourceMode::Resource,
+                stream,
+                bound,
+                callbacks,
+                ..
+            } => self.take(stream, bound, callbacks)?,
+            K::StreamField(i) => {
+                self.ins(0x20, self.resource.ok_or_else(unsupported)?.0);
+                self.apply(*i as i32, Op::Item);
+            }
+            K::ForItem { .. } => {
+                self.ins(
+                    0x20,
+                    self.resource
+                        .and_then(|(_, state)| state)
+                        .ok_or_else(unsupported)?,
+                );
+            }
+            K::Join {
+                items,
+                separator,
+                conversion,
+            } => {
+                if let Some((_, convert)) = conversion
+                    && !matches!(&convert.kind, K::StringChars(v) if matches!(v.kind, K::ForItem {..}))
+                {
+                    return Err(unsupported());
+                }
+                self.binary(items, separator, Op::JoinList)?;
+            }
             K::ListAccess(access, v) => {
                 self.emit(v)?;
                 match access {
@@ -254,9 +239,15 @@ impl Body<'_> {
                     _ => return Err(unsupported()),
                 }
             }
-            K::Math(call, args) if call.function == "sqrt" && args.len() == 1 => {
+            K::Math(call, args) if args.len() == 1 => {
+                let op = match call.function {
+                    "sqrt" => Op::Sqrt,
+                    "sin" => Op::Sin,
+                    "cos" => Op::Cos,
+                    _ => return Err(unsupported()),
+                };
                 self.emit(&args[0])?;
-                self.apply(0, Op::Sqrt)
+                self.apply(0, op)
             }
             K::IntegerBinary(op, a, b) => self.binary(
                 a,
@@ -465,6 +456,11 @@ fn guard_supported(x: &TypedExpr) -> bool {
         | K::Float(_)
         | K::Atom(_)
         | K::Binary(_) => true,
+        K::IntegerBinary(BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply, l, r)
+            if l.ty.is_integer() && r.ty.is_integer() =>
+        {
+            guard_supported(l) && guard_supported(r)
+        }
         K::Compare(_, l, r) => guard_supported(l) && guard_supported(r),
         _ => false,
     }
