@@ -292,7 +292,8 @@ pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> R
     script
         .statement(&forms)
         .map_err(|e| Failure(Diagnostic::error("EXN-UNSUPPORTED", format!("{file}: {e}"))))?;
-    refs.boot = std::mem::take(&mut script.boot);
+    refs.boot = std::mem::take(&mut script.boot).into();
+    out.project.runtime_writes = refs.boot.clone();
     out.references.push(refs);
     let (mut module, _) = parse(file, SKELETON)?;
     out.project.runtime_settings = Some(script.values.keys().cloned().collect());

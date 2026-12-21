@@ -64,7 +64,7 @@ impl From<&str> for Failure {
 #[derive(Default)]
 pub(crate) struct References {
     source: Table,
-    pub(crate) boot: Vec<BootWrite>,
+    pub(crate) boot: std::rc::Rc<[BootWrite]>,
     // Build-time settings are already evaluated. Track the sites that
     // provided them separately from possible startup replacements.
     // Sequence numbers interleave writes from nested imports.

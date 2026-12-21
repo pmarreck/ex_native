@@ -162,7 +162,8 @@ impl Analyzer<'_> {
                 });
             }
         };
-        let value = self.expression(rhs, context.caller, scope)?;
+        let mut value = self.expression(rhs, context.caller, scope)?;
+        self.refine_keyword_binding(&mut value);
         if value.diverges() {
             return Ok(value);
         }

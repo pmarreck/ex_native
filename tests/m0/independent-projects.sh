@@ -244,6 +244,7 @@ jq -e '.source_aliases |
       [["call",true,false],["value",false,true],["value",false,false]])' injected.json
 
 bash "$3" "$decision"
+bash "$sources/m0/independent-directories.sh"
 bash "$4"
 bash "$sources/m0/independent-imports.sh"
 bash "$5"

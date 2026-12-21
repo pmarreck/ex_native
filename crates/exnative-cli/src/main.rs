@@ -255,12 +255,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             (status, error.source_excerpt(&options.source, json))
         })?;
     program
-        .verify_configuration_receivers(
-            &project,
-            &definitions,
-            #[cfg(feature = "independent")]
-            &references,
-        )
+        .verify_configuration_receivers(&project, &definitions)
         .map_err(|error| (1, error.source_excerpt(&options.source, json)))?;
     // Warnings about the program's own source, after the frontend's; captured
     // library code is compiled without them, as Elixir's precompiled library is.

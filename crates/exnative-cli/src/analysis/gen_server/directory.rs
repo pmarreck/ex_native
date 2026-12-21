@@ -188,6 +188,10 @@ impl Analyzer<'_> {
 }
 
 impl Analyzer<'_> {
+    fn literal_directory(&self, name: &TypedExpr) -> bool {
+        matches!(&name.kind, ExprKind::Tuple(fields) if matches!(fields.as_slice(), [_, directory, _] if matches!(directory.kind,ExprKind::Atom(_))))
+    }
+
     pub(in crate::analysis) fn lower_directory_call(
         &mut self,
         operation: &str,
@@ -196,7 +200,10 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &super::Span,
     ) -> Result<(super::Type, ExprKind), Diagnostic> {
-        if let Some(name) = self.shapes.singleton_atom(provider) {
+        if let Some(name) = self.shapes.singleton_atom(provider)
+            && (self.literal_directory(&args[0])
+                || self.project.application_env.is_empty() && self.project.applications.is_empty())
+        {
             return self.lower_selected_directory(operation, name.to_owned(), key, args, span);
         }
         self.select_server_module(
@@ -227,6 +234,11 @@ impl Analyzer<'_> {
             Selector::Module(i) | Selector::Via(i) => i,
         };
         let first = &args[index];
+        // A missing directory can fail while lowering whereis_name/1,
+        // before the final receiver pass sees the configuration cell.
+        self.configured_receiver(first, &[])?;
+        #[cfg(feature = "independent")]
+        self.check_boot_directory(first)?;
         let Some(names) = self.shapes.exact_atoms(provider).cloned() else {
             return Err(self.reject(
                 "EXN-GENSERVER",
@@ -285,10 +297,7 @@ impl Analyzer<'_> {
                 body: expr("branch", ty, kind),
             });
         }
-        let receiver = match selector {
-            Selector::Module(index) => Some(index),
-            Selector::Via(_) => None,
-        };
+        let receiver = Some(index);
         Ok(self.case_with_receiver(args, clauses, true, MatchFailure::Unreachable, receiver))
     }
 }
@@ -308,7 +317,15 @@ impl Analyzer<'_> {
         }
         let multiple = options.name.as_ref().and_then(|name| {
             let (provider, _) = self.shapes.via_layout(name.ty)?;
-            (self.shapes.exact_atoms(provider)?.len() > 1).then_some(provider)
+            let choices = self.shapes.exact_atoms(provider);
+            // Bind a configured address exactly once, including when its
+            // directory is statically unique. A selected case input has
+            // already passed through this step.
+            let configured = !self.literal_directory(name)
+                && !matches!(name.kind, ExprKind::CaseValue { .. })
+                && (!self.project.application_env.is_empty()
+                    || !self.project.applications.is_empty());
+            (choices.is_none_or(|names| names.len() > 1) || configured).then_some(provider)
         });
         let mixed = options
             .name

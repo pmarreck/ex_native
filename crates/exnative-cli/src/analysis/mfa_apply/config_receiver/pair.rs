@@ -383,3 +383,59 @@ fn root_path(value: &TypedExpr, expected: usize) -> Option<&[MatchStep]> {
         _ => None,
     }
 }
+
+impl Analyzer<'_> {
+    // A heterogeneous keyword list has one element layout. Its selected
+    // entry can be more precise, but only for an immutable configured list.
+    pub(super) fn fixed_keyword(&self, expr: &TypedExpr) -> Option<(usize, String, String)> {
+        let (list, key) = match &expr.kind {
+            ExprKind::KeywordGet { list, key, .. } => (&**list, &**key),
+            ExprKind::Call(id, args)
+                if id.module == "Keyword"
+                    && id.name == "fetch!"
+                    && self
+                        .definitions
+                        .get(id)
+                        .is_some_and(|function| function.native_helper) =>
+            {
+                let [list, key] = args.as_slice() else {
+                    return None;
+                };
+                (list, key)
+            }
+            _ => return None,
+        };
+        let ExprKind::Atom(key) = &key.kind else {
+            return None;
+        };
+        let source = self.pair_list(list)?;
+        let entries = self.fixed_pairs(source.cell)?;
+        for pair in entries.get(source.offset..source.end)? {
+            let ExprKind::Tuple(fields) = &pair.kind else {
+                return None;
+            };
+            let [name, value] = fields.as_slice() else {
+                return None;
+            };
+            let ExprKind::Atom(name) = &name.kind else {
+                return None;
+            };
+            if name == key {
+                let ExprKind::Atom(atom) = &value.kind else {
+                    return None;
+                };
+                return Some((source.cell, key.clone(), atom.clone()));
+            }
+        }
+        None
+    }
+
+    pub(in crate::analysis) fn refine_keyword_binding(&mut self, expr: &mut TypedExpr) {
+        if expr.ty.is_atom()
+            && !self.env.cells.is_empty()
+            && let Some((_, _, atom)) = self.fixed_keyword(expr)
+        {
+            expr.ty = self.shapes.atom(&atom);
+        }
+    }
+}

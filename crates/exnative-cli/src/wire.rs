@@ -56,6 +56,8 @@ pub struct Project {
     /// Exact write destinations of a native runtime loader. A captured
     /// loader has no such proof, so keep it distinct from an empty set.
     #[cfg(feature = "independent")]
+    pub runtime_writes: std::rc::Rc<[crate::direct::BootWrite]>,
+    #[cfg(feature = "independent")]
     pub runtime_settings: Option<std::collections::BTreeSet<(String, String)>>,
     pub applications: Vec<String>,
     pub application_specs: Vec<ApplicationSpec>,

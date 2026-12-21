@@ -228,8 +228,9 @@ impl Shapes {
             debug_assert!(self.same_repr(joined, ty));
             return Some(joined);
         }
-        let field = if let Some((provider, _)) = self.via_layout(ty) {
-            self.exact_atoms(provider)?;
+        // Keep the :via tag even when a computed directory is unbounded.
+        // Losing the tag would silently select ordinary name lookup.
+        let field = if self.via_layout(ty).is_some() {
             2
         } else {
             self.registration(ty)?.index

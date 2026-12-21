@@ -21,6 +21,9 @@ pub(super) enum Source {
     // A fetch result only exposes its setting through the value field
     // of {:ok, value}. Keep this projection symbolic through helpers.
     Fetched(usize),
+    // A directory is a receiver only when the address reaches an OTP
+    // operation. The registration key never supplies that receiver.
+    Via(Box<Source>),
     PayloadParameter(usize, Vec<Key>),
     Literal(String),
     Unknown,
@@ -58,6 +61,9 @@ impl Source {
     }
 
     pub(super) fn resolve(&self, args: &[Sources], paths: &Paths) -> Sources {
+        if let Self::Via(directory) = self {
+            return via(directory.resolve(args, paths));
+        }
         let (mut roots, keys) = match self {
             Self::Cell(index, keys) => (Sources::from([Self::Cell(*index, Vec::new())]), keys),
             Self::Entry(index, name, keys) => (
@@ -82,6 +88,7 @@ impl Source {
 
     pub(super) fn receivers(&self, paths: &Paths) -> BTreeSet<(usize, Path)> {
         let (index, keys) = match self {
+            Self::Via(directory) => return directory.receivers(paths),
             Self::Cell(index, keys) => (index, keys.as_slice()),
             Self::Entry(index, name, keys) => match keys.split_first() {
                 Some((Key::Literal(key), rest)) if key == name => (index, rest),
@@ -121,11 +128,24 @@ pub(super) fn payload(values: &Sources) -> Sources {
     values
         .iter()
         .map(|value| match value {
+            Source::Via(directory) => *directory.clone(),
             Source::Fetched(cell) => Source::Cell(*cell, Vec::new()),
             Source::Parameter(index, keys) if keys.is_empty() => {
                 Source::PayloadParameter(*index, Vec::new())
             }
             _ => Source::Unknown,
+        })
+        .collect()
+}
+
+// Nesting an address as the provider cannot produce a module. In
+// particular recursive summaries must not grow an unbounded wrapper.
+pub(super) fn via(values: Sources) -> Sources {
+    values
+        .into_iter()
+        .map(|value| match value {
+            Source::Via(_) | Source::Unknown => Source::Unknown,
+            other => Source::Via(Box::new(other)),
         })
         .collect()
 }

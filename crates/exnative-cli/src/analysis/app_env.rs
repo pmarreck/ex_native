@@ -56,14 +56,19 @@ pub struct EnvCell {
     pub persisted: Option<TypedExpr>,
 }
 
+/// A whole setting or an exact keyword entry (key and atom value).
+pub(super) type ReceiverOrigins = BTreeSet<(usize, Option<(String, String)>)>;
+
 #[derive(Default)]
 pub struct EnvState {
     pub(super) read_keys: BTreeMap<(usize, u32), BTreeSet<String>>,
-    /// (call depth, variable version) -> possible configuration cell indices.
-    pub origins: BTreeMap<(usize, u32), BTreeSet<usize>>,
+    /// (call depth, variable version) -> possible settings and projections.
+    pub(super) origins: BTreeMap<(usize, u32), ReceiverOrigins>,
     pub cells: Vec<EnvCell>,
     pub index: BTreeMap<EnvKey, usize>,
     pub writes: BTreeMap<EnvKey, CanonicalTypes>,
+    /// Atom cells whose boot writes already include inherited defaults.
+    pub(super) overridden: BTreeSet<EnvKey>,
     pub deletions: BTreeSet<EnvKey>,
     pub unknown_application: Option<Diagnostic>,
     pub lifecycle: BTreeSet<String>,
@@ -192,6 +197,12 @@ impl Analyzer<'_> {
             let cell = &self.env.cells[cell];
             (cell.layout, cell.initial.is_some())
         };
+        #[cfg(feature = "independent")]
+        let layout = if mutation {
+            layout
+        } else {
+            self.post_boot_read(cell, layout)
+        };
         let env_key = EnvKey::Application(app.clone(), key.clone());
         let written = self
             .env
@@ -221,7 +232,10 @@ impl Analyzer<'_> {
         Ok(match op {
             EnvOp::Put { .. } => {
                 let value = args.next().expect("resolved application environment value");
-                self.env.writes.entry(env_key).or_default().insert(value.ty);
+                let written = value.ty;
+                #[cfg(feature = "independent")]
+                let written = self.boot_write_layout(cell, written);
+                self.env.writes.entry(env_key).or_default().insert(written);
                 return self.lower_environment_update(
                     op,
                     (cell, layout),
@@ -356,6 +370,10 @@ impl Analyzer<'_> {
                         self.source_origin(),
                     ),
                 };
+                // Entry analysis precedes the loader on the first pass. Keep
+                // the origin of a runtime-only fetch, including its absent arm.
+                #[cfg(feature = "independent")]
+                let stored = stored || self.has_boot_assignment(cell);
                 if !stored {
                     return Ok((Type::ATOM, raise.kind));
                 }
@@ -448,6 +466,8 @@ impl Analyzer<'_> {
             .copied()
             .or_else(|| initial.as_ref().map(|initial| initial.ty))
             .unwrap_or(Type::ATOM);
+        #[cfg(feature = "independent")]
+        let layout = self.boot_storage(layout, initial.as_ref());
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
             module_receivers: Default::default(),
@@ -499,6 +519,7 @@ impl Analyzer<'_> {
             let members = cell
                 .initial
                 .iter()
+                .filter(|_| !self.env.overridden.contains(&cell.name))
                 .chain(&cell.defaults)
                 .chain(&cell.persisted)
                 .map(|initial| initial.ty)

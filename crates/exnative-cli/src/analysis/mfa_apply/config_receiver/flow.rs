@@ -4,7 +4,7 @@
 //! can feed a dispatch at one call site and ordinary data at another.
 use super::compiled_module;
 use super::paths::{Path, Paths};
-use super::sources::{Source, Sources, lookup, payload};
+use super::sources::{Source, Sources, lookup, payload, via};
 use crate::analysis::{
     EnvKey, ExprKind, FunctionId, LoweredFunction, MatchStep, Program, Projection, TypedExpr,
 };
@@ -33,6 +33,13 @@ impl<'a> Trace<'a, '_> {
     ) -> Sources {
         match &expr.kind {
             ExprKind::Atom(atom) => Sources::from([Source::Literal(atom.clone())]),
+            ExprKind::Tuple(fields)
+                if fields.len() == 3 && expr.first_tuple_atom() == Some("via") =>
+            {
+                let providers = self.visit(&fields[1], vars, subjects);
+                self.visit(&fields[2], vars, subjects);
+                via(providers)
+            }
             ExprKind::Variable(v) => vars
                 .get(v)
                 .cloned()
@@ -260,7 +267,6 @@ impl Program {
         &mut self,
         project: &Project,
         definitions: &[Function],
-        #[cfg(feature = "independent")] files: &[crate::direct::References],
     ) -> Result<(), Diagnostic> {
         if !self
             .application_env
@@ -271,10 +277,7 @@ impl Program {
         }
         let paths = Paths::from_cells(&self.application_env);
         #[cfg(feature = "independent")]
-        let paths = paths.hydrate(
-            &self.application_env,
-            files.iter().flat_map(|file| &file.boot),
-        );
+        let paths = paths.hydrate(&self.application_env, project.runtime_writes.iter());
         for ((index, path), span) in receivers(&self.functions, &paths) {
             let cell = &mut self.application_env[index];
             let EnvKey::Application(app, key) = &cell.name else {

@@ -19,6 +19,9 @@ pub(in crate::analysis) type PairSources = BTreeMap<Option<String>, PairSource>;
 
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::analysis) struct ReadParameters {
+    // Preserve the source setting across helpers that must select a
+    // directory before whole-program configuration validation can run.
+    pub(in crate::analysis) receiver_cells: BTreeMap<u32, super::ReceiverOrigins>,
     /// Configured pair projections participate in the instance key. Equal
     /// atom layouts may select different callbacks in two calls to a helper.
     pub(in crate::analysis) pair_fields: BTreeMap<u32, (usize, usize, usize)>,
@@ -28,16 +31,23 @@ pub(in crate::analysis) struct ReadParameters {
 
 impl ReadParameters {
     pub(in crate::analysis) fn is_empty(&self) -> bool {
-        self.bindings.is_empty() && self.pair_fields.is_empty() && self.pair_sources.is_empty()
+        self.receiver_cells.is_empty()
+            && self.bindings.is_empty()
+            && self.pair_fields.is_empty()
+            && self.pair_sources.is_empty()
     }
 
     pub(in crate::analysis) fn remove(&mut self, target: u32) {
         self.bindings.remove(&target);
+        self.receiver_cells.remove(&target);
         self.pair_fields.remove(&target);
         self.pair_sources.remove(&target);
     }
 
     pub(in crate::analysis) fn bind(&mut self, target: u32, previous: &Self, source: u32) {
+        if let Some(cells) = previous.receiver_cells.get(&source) {
+            self.receiver_cells.insert(target, cells.clone());
+        }
         if let Some(sources) = previous.pair_sources.get(&source) {
             self.pair_sources.insert(target, sources.clone());
         }
@@ -88,6 +98,15 @@ impl Analyzer<'_> {
                 None => continue,
             };
             if !self.env.cells.is_empty() {
+                if function.registration_params.contains(&index)
+                    || function.module_params.contains(&index)
+                {
+                    let mut cells = BTreeSet::new();
+                    self.module_cells(input, &mut cells);
+                    if !cells.is_empty() {
+                        parameters.receiver_cells.insert(version, cells);
+                    }
+                }
                 let cells = self.pair_sources(input);
                 if !cells.is_empty() {
                     parameters.pair_sources.insert(version, cells);

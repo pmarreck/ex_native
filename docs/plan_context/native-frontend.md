@@ -1562,8 +1562,9 @@ a compile-time call and two rescued exceptions with their messages.
 It matched pinned Elixir on the native target and the actor target
 with one, two and four workers. The same output matched in a
 three-file Mix project with the protocol file ordered first and last.
-With the new fixture, all 246 project entries emitted Rust with
-external tools unavailable. The alias comparison resolved all 20,842
+All 246 project entries matched the separate reference on both output
+streams. The 52 native programs ran once each and the 194 actor
+programs ran with one, two and four workers. The alias comparison resolved all 20,842
 traced references in 1,031 test files.
 
 Protocols report their unconsolidated state. Computed declarations,

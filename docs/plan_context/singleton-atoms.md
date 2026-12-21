@@ -722,3 +722,46 @@ with the original module, name and arity. Native execution and actor
 execution with one, two and four workers matched pinned Elixir. A
 declaration for :"MyApp.Empty" in place of MyApp.Empty triggered the
 complete missing-module diagnostic from decision 0011.
+
+### Configuration receiver coverage
+
+The compiler follows module positions in apply/3 and export queries
+through local bindings, helper arguments and returns. This includes
+keyword and map projections, successful application environment
+fetches, tuple fields and keyword selections from snapshots. It traces
+the supplying assignment after a rebinding and distinguishes identical
+atoms stored in different fields. Variables that supply both an
+application and a key retain their correlation.
+
+The startup analysis follows local bindings, conditional keyword
+lists, finite choices for Keyword.put and application keys, and
+branches that write different settings or keyword fields. This
+includes case and cond clauses with local assignments and shadowing.
+An unconditional replacement removes the previous choice. A branch
+that leaves the original value in place retains that choice.
+
+### Configured via directories
+
+In a via address, only the second field supplies the directory module.
+The key can hold the same atom without becoming a module reference.
+A helper taking the address retains that distinction. The compiler
+checks missing and unbounded names before lowering directory callbacks.
+An unbounded runtime-only setting once produced a generic registration
+error when :gen_server.start/4 ran without an earlier lookup. The
+regression test checks the complete configuration diagnostic directly.
+
+The storage layout includes the initial atom needed by the startup
+loader. Dispatch after startup uses the surviving choices and any
+additional ordinary writes. A test replaces an unavailable initial
+module on both startup branches and distinguishes the two directories
+by the registered key. Both branches matched pinned Elixir for
+GenServer.start/3, :gen_server.start/4, lookup, state and cleanup at
+one, two and four workers. A side effect in the key ran once.
+
+A separate actor test selects a directory from a fixed keyword list
+by bracket access, Keyword.get/2 and Keyword.fetch!/2. All three
+lookups matched the reference at all three worker counts. An adjacent
+unavailable module name remained data. The test checks the entire
+missing-module message including the selected path. Narrowing requires
+a known entry in an immutable list. Computed projections and arbitrary
+writes still need further work.

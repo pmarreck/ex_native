@@ -1538,6 +1538,7 @@
           ./tests/m0/independent-observe.sh
           ./tests/m0/independent-calculated.sh
           ./tests/m0/independent-imports.sh
+          ./tests/m0/independent-directories.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup

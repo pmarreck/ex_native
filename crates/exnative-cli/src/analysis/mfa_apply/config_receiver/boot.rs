@@ -1,0 +1,148 @@
+//! The generated loader merges singleton lists to implement Config.
+//! A list layout can lose the exact module atoms known at the source.
+//! Reuse the same assignment history as the final receiver check.
+use super::{
+    compiled_module, missing_module,
+    paths::{Path, Paths},
+    unbounded,
+};
+use crate::analysis::{Analyzer, EnvKey, Type, TypedExpr};
+use crate::diagnostic::Diagnostic;
+use std::collections::BTreeSet;
+
+impl Analyzer<'_> {
+    fn boot_paths(&self) -> Paths {
+        Paths::from_cells(&self.env.cells)
+            .hydrate(&self.env.cells, self.project.runtime_writes.iter())
+    }
+
+    fn in_loader(&self) -> bool {
+        self.stack.first().is_some_and(|frame| {
+            Some(&frame.source.module) == self.project.runtime_loader.as_ref()
+                && frame.source.name == "load"
+        })
+    }
+
+    // A root atom may overwrite an initial atom that is never called.
+    // Only an assignment with a proven finite domain supplies this fact.
+    fn boot_atoms(&mut self, cell: usize) -> Option<Type> {
+        if !self.env.cells[cell].layout.is_atom() || !self.boot_writes_root(cell) {
+            return None;
+        }
+        let paths = self.boot_paths();
+        let atoms = paths
+            .atoms(cell, Path::default())
+            .filter(|names| !names.is_empty())?;
+        let choices = atoms
+            .iter()
+            .map(|name| self.shapes.atom(name))
+            .collect::<Vec<_>>();
+        Some(self.shapes.union(choices))
+    }
+
+    // During initial analysis the entry runs before the loader is
+    // analyzed. Later passes also include arbitrary application writes.
+    pub(in crate::analysis) fn post_boot_read(&mut self, cell: usize, layout: Type) -> Type {
+        if self.project.runtime_loader.is_none() || !layout.is_atom() || self.in_loader() {
+            return layout;
+        }
+        if let Some(ty) = self.env_layouts.get(&self.env.cells[cell].name) {
+            return *ty;
+        }
+        self.boot_atoms(cell).unwrap_or(layout)
+    }
+
+    // Keep ordinary writes in the union. The loader's final assignments
+    // carry any inherited initial values through Paths::hydrate.
+    pub(in crate::analysis) fn boot_write_layout(&mut self, cell: usize, ty: Type) -> Type {
+        if !ty.is_atom() || self.stack.len() != 1 || !self.in_loader() {
+            return ty;
+        }
+        if let Some(choices) = self.boot_atoms(cell) {
+            self.env
+                .overridden
+                .insert(self.env.cells[cell].name.clone());
+            return choices;
+        }
+        ty
+    }
+    pub(in crate::analysis) fn check_boot_directory(
+        &self,
+        expr: &TypedExpr,
+    ) -> Result<(), Diagnostic> {
+        if self.project.runtime_loader.is_none() {
+            return Ok(());
+        }
+        let mut cells = BTreeSet::new();
+        self.module_cells(expr, &mut cells);
+        if cells.is_empty() {
+            return Ok(());
+        }
+        let paths = self.boot_paths();
+        for (cell, projection) in cells {
+            let EnvKey::Application(app, key) = &self.env.cells[cell].name else {
+                continue;
+            };
+            let keys = projection.map(|(name, _)| vec![name]).unwrap_or_default();
+            let Some(atoms) = paths
+                .append(Path::default(), &keys)
+                .and_then(|path| paths.atoms(cell, path))
+            else {
+                continue;
+            };
+            if atoms.is_empty() {
+                return Err(self.reject(
+                    "EXN-CONFIG-MODULE",
+                    unbounded(app, key, &keys),
+                    &expr.span,
+                ));
+            }
+            for atom in atoms {
+                if atom != "erlang"
+                    && !compiled_module(self.project, atom, self.definitions.values().copied())
+                {
+                    return Err(self.reject(
+                        "EXN-CONFIG-MODULE",
+                        missing_module(app, key, &keys, atom),
+                        &expr.span,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Analyzer<'_> {
+    fn boot_writes_root(&self, cell: usize) -> bool {
+        let EnvKey::Application(app, key) = &self.env.cells[cell].name else {
+            return false;
+        };
+        self.project
+            .runtime_writes
+            .iter()
+            .any(|write| matches!(write.path.as_slice(), [a,k] if a == app && k == key))
+    }
+
+    pub(in crate::analysis) fn has_boot_assignment(&self, cell: usize) -> bool {
+        self.project.runtime_loader.is_some() && !self.in_loader() && self.boot_writes_root(cell)
+    }
+
+    // The loader still reads the original value while computing
+    // replacements, even when application code never sees it.
+    pub(in crate::analysis) fn boot_storage(
+        &mut self,
+        layout: Type,
+        initial: Option<&TypedExpr>,
+    ) -> Type {
+        if self.project.runtime_loader.is_some()
+            && let Some(initial) = initial
+            && initial.ty.is_atom()
+            && layout.is_atom()
+        {
+            self.shapes.union([initial.ty, layout])
+        } else {
+            layout
+        }
+    }
+}

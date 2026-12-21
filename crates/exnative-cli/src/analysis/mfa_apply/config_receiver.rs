@@ -1,6 +1,8 @@
 //! Trace the configuration cells that can supply the value of a module
 //! receiver. A variable version belongs to its current call and clause.
 //! Neither an equal atom nor an unrelated read creates a dependency.
+#[cfg(feature = "independent")]
+mod boot;
 mod flow;
 mod pair;
 mod paths;
@@ -31,7 +33,11 @@ fn compiled_module<'a>(
 impl Analyzer<'_> {
     // Follow only expressions whose result becomes the module. Walking
     // all descendants would also mark conditions and discarded values.
-    fn module_cells(&self, expr: &TypedExpr, out: &mut BTreeSet<usize>) {
+    pub(in crate::analysis) fn module_cells(
+        &self,
+        expr: &TypedExpr,
+        out: &mut crate::analysis::app_env::ReceiverOrigins,
+    ) {
         match &expr.kind {
             ExprKind::Block(items) => {
                 if let Some(result) = items.last() {
@@ -46,11 +52,32 @@ impl Analyzer<'_> {
             ExprKind::EnvRead { cell, present, .. }
                 if matches!(present.kind, ExprKind::EnvValue) =>
             {
-                out.insert(*cell);
+                out.insert((*cell, None));
+            }
+            ExprKind::Tuple(fields)
+                if fields.len() == 3 && expr.first_tuple_atom() == Some("via") =>
+            {
+                self.module_cells(&fields[1], out)
             }
             ExprKind::Variable(version) => {
-                if let Some(cells) = self.env.origins.get(&(self.stack.len(), *version)) {
-                    out.extend(cells);
+                if let Some(cells) =
+                    self.env
+                        .origins
+                        .get(&(self.stack.len(), *version))
+                        .or_else(|| {
+                            self.stack
+                                .last()?
+                                .read_parameters
+                                .receiver_cells
+                                .get(version)
+                        })
+                {
+                    out.extend(cells.iter().cloned());
+                }
+            }
+            ExprKind::KeywordGet { .. } | ExprKind::Call(..) => {
+                if let Some((cell, key, atom)) = self.fixed_keyword(expr) {
+                    out.insert((cell, Some((key, atom))));
                 }
             }
             _ => (),
@@ -101,7 +128,7 @@ impl Analyzer<'_> {
         result
     }
 
-    pub(super) fn configured_receiver(
+    pub(in crate::analysis) fn configured_receiver(
         &mut self,
         expr: &TypedExpr,
         candidates: &[(String, FunctionId)],
@@ -114,21 +141,27 @@ impl Analyzer<'_> {
         }
         let mut cells = BTreeSet::new();
         self.module_cells(expr, &mut cells);
-        for cell in cells {
+        for (cell, projection) in cells {
             let entry = &mut self.env.cells[cell];
             let super::super::EnvKey::Application(app, key) = &entry.name else {
                 continue;
             };
-            let Some(TypedExpr {
-                kind: ExprKind::Atom(atom),
-                ..
-            }) = &entry.initial
-            else {
-                continue;
+            let (keys, atom) = match &projection {
+                Some((name, atom)) => (vec![name.clone()], atom),
+                None => {
+                    let Some(TypedExpr {
+                        kind: ExprKind::Atom(atom),
+                        ..
+                    }) = &entry.initial
+                    else {
+                        continue;
+                    };
+                    (Vec::new(), atom)
+                }
             };
             entry
                 .module_receivers
-                .entry(Vec::new())
+                .entry(keys.clone())
                 .or_default()
                 .insert(atom.clone());
             // A compiled module may lack this particular export. Keep
@@ -138,7 +171,7 @@ impl Analyzer<'_> {
             {
                 continue;
             }
-            let message = missing_module(app, key, &[], atom);
+            let message = missing_module(app, key, &keys, atom);
             return Err(self.reject("EXN-CONFIG-MODULE", message, &expr.span));
         }
         Ok(())
