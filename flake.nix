@@ -4981,18 +4981,14 @@
         ' ${unicodeConversionErrors.src}/reachability.json
         cp "$report" "$out/reachability.json"
       '';
-      stringUnicodeEvidence = pkgs.runCommand "exnative-string-unicode-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
+      stringUnicodeEvidence = compareReference "string-unicode" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_unicode.ex} \
           -e 'NativeStringUnicodeContract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${stringUnicodeApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_unicode.ex} \
           -e 'NativeStringUnicodeContract.normalize_only()' > "$out/beam-normalize-only.out"
+      '' ''
+        timeout 120 env -i PATH=/unavailable ${stringUnicodeApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
         timeout 120 env -i PATH=/unavailable ${stringNormalizeOnly} > "$out/native-normalize-only.out"
         diff -u "$out/beam-normalize-only.out" "$out/native-normalize-only.out"
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -5009,22 +5005,18 @@
       stringUtf8Bare = builtins.map (entry:
         applicationWith ./tests/stdlib/prerequisites "string_utf8" "NativeStringUtf8Contract.${entry}/0" { }
       ) [ "bare_valid" "bare_repair" "bare_character" ];
-      stringUtf8Evidence = pkgs.runCommand "exnative-string-utf8-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
+      stringUtf8Evidence = compareReference "string-utf8" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_utf8.ex} \
           -e 'NativeStringUtf8Contract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${stringUtf8App} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_utf8_corpus.ex} \
           -e 'NativeStringUtf8Corpus.main()' > "$out/beam.hex"
-        timeout 120 env -i PATH=/unavailable ${stringUtf8CorpusApp} > "$out/native.hex"
-        cmp "$out/beam.hex" "$out/native.hex"
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_byte_slice.ex} \
           -e 'NativeStringByteSliceContract.main()' > "$out/beam-slices.out"
+      '' ''
+        timeout 120 env -i PATH=/unavailable ${stringUtf8App} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        timeout 120 env -i PATH=/unavailable ${stringUtf8CorpusApp} > "$out/native.hex"
+        cmp "$out/beam.hex" "$out/native.hex"
         timeout 120 env -i PATH=/unavailable ${stringByteSliceApp} > "$out/native-slices.out"
         diff -u "$out/beam-slices.out" "$out/native-slices.out"
         timeout 120 env -i PATH=/unavailable ${stringByteSliceBare}
@@ -5046,14 +5038,12 @@
         mkdir "$out/byte-slice"
         cp ${stringByteSliceApp.src}/reachability.json "$out/byte-slice/reachability.json"
       '';
-      stringRangeSliceEvidence = pkgs.runCommand "exnative-string-range-slice-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
+      stringRangeSliceEvidence = compareReference "string-range-slice" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_range_slice.ex} \
           -e 'NativeStringRangeSliceContract.main()' > "$out/beam.out" 2>"$out/beam.stderr"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_range_slice.ex} \
+          -e 'NativeStringRangeSliceContract.legacy()' > "$out/beam-legacy.out" 2>"$out/beam-legacy.stderr"
+      '' ''
         timeout 120 env -i PATH=/unavailable ${stringRangeSliceApp} \
           > "$out/native.out" 2>"$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -5061,8 +5051,6 @@
           "$out/beam.stderr" > "$out/beam-warnings"
         test "$(wc -l < "$out/beam-warnings")" = 10
         diff -u "$out/beam-warnings" "$out/native.stderr"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_range_slice.ex} \
-          -e 'NativeStringRangeSliceContract.legacy()' > "$out/beam-legacy.out" 2>"$out/beam-legacy.stderr"
         timeout 120 env -i PATH=/unavailable ${stringLegacySliceApp} \
           > "$out/native-legacy.out" 2>"$out/native-legacy.stderr"
         diff -u "$out/beam-legacy.out" "$out/native-legacy.out"
@@ -5228,19 +5216,15 @@
           done
         done
       '';
-      binaryReplaceEvidence = pkgs.runCommand "exnative-binary-replace-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
+      binaryReplaceEvidence = compareReference "binary-replace" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_replace.ex} \
           -e 'BinaryReplaceContract.main()' > "$out/beam.out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_replace.ex} \
+          -e 'BinaryReplaceContract.deprecated_option()' > "$out/beam-deprecated.out" 2>"$out/beam-deprecated.stderr"
+      '' ''
         timeout 120 env -i PATH=/unavailable ${binaryReplaceApp} > "$out/native.out" 2>"$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
         test ! -s "$out/native.stderr"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_replace.ex} \
-          -e 'BinaryReplaceContract.deprecated_option()' > "$out/beam-deprecated.out" 2>"$out/beam-deprecated.stderr"
         timeout 120 env -i PATH=/unavailable ${binaryReplaceDeprecatedApp} \
           > "$out/native-deprecated.out" 2>"$out/native-deprecated.stderr"
         diff -u "$out/beam-deprecated.out" "$out/native-deprecated.out"
@@ -5257,34 +5241,34 @@
             has("Regex.replace/3") and has("Regex.replace/4"))
         ' "$out/reachability.json"
       '';
-      stringSplitterEvidence = pkgs.runCommand "exnative-string-splitter-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_splitter.ex} \
-          -e 'NativeStringSplitterContract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${stringSplitterApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
-        for mode in graphemes list compiled binary; do
+      stringSplitterEvidence =
+        let modes = "graphemes list compiled binary";
+        in compareReference "string-splitter" ''
           timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_splitter.ex} \
-            -e 'NativeStringSplitterContract.selected_pattern()' -- "$mode" > "$out/beam-$mode.out"
-          timeout 120 env -i PATH=/unavailable ${stringSplitterSelected} "$mode" > "$out/native-$mode.out"
-          diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
-        done
-        for report in ${stringSplitterApp.src}/reachability.json ${stringSplitterSelected.src}/reachability.json; do
-          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-            (.adapters | has("String.splitter/3") and has("Stream.unfold/2"))' "$report"
-        done
-        cp ${stringSplitterApp.src}/reachability.json "$out/reachability.json"
-        jq -e '(.adapters | has("String.splitter/2") and has("binary.compile_pattern/1") and
-          has("binary.split/2") and has("exnative_bif.enumerable_function_reduce/6")) and
-          (.functions | has("Enumerable.reduce/3"))' "$out/reachability.json"
-      '';
+            -e 'NativeStringSplitterContract.main()' > "$out/beam.out"
+          for mode in ${modes}; do
+            timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_splitter.ex} \
+              -e 'NativeStringSplitterContract.selected_pattern()' -- "$mode" > "$out/beam-$mode.out"
+          done
+        '' ''
+          timeout 120 env -i PATH=/unavailable ${stringSplitterApp} > "$out/native.out"
+          diff -u "$out/beam.out" "$out/native.out"
+          for mode in ${modes}; do
+            timeout 120 env -i PATH=/unavailable ${stringSplitterSelected} "$mode" > "$out/native-$mode.out"
+            diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
+          done
+          for report in ${stringSplitterApp.src}/reachability.json ${stringSplitterSelected.src}/reachability.json; do
+            jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+              (.adapters | has("String.splitter/3") and has("Stream.unfold/2"))' "$report"
+          done
+          cp ${stringSplitterApp.src}/reachability.json "$out/reachability.json"
+          jq -e '(.adapters | has("String.splitter/2") and has("binary.compile_pattern/1") and
+            has("binary.split/2") and has("exnative_bif.enumerable_function_reduce/6")) and
+            (.functions | has("Enumerable.reduce/3"))' "$out/reachability.json"
+        '';
       # Only fixtures whose output depends exclusively on pinned inputs
       # belong here. Live clocks and host state need a common sandbox.
-      referenceEvidence = { name, fixture, entry, app, adapters }:
+      compareReference = name: commands: checks:
         let
           reference = pkgs.runCommand "exnative-${name}-reference" {
             nativeBuildInputs = [ elixir beam.erlang ];
@@ -5292,20 +5276,27 @@
             ERL_FLAGS = "+S 2:2";
           } ''
             mkdir "$out"
-            timeout 120 elixir -r ${fixture} \
-              -e '${entry}()' > "$out/beam.out"
+            ${commands}
           '';
-          required = pkgs.lib.concatMapStringsSep " and "
-            (adapter: "has(${builtins.toJSON adapter})") adapters;
-        in assert adapters != [];
-        pkgs.runCommand "exnative-${name}-evidence" {
+        in pkgs.runCommand "exnative-${name}-evidence" {
           nativeBuildInputs = [ pkgs.jq ];
           LANG = "C.UTF-8";
           ERL_FLAGS = "+S 2:2";
           passthru = { inherit reference; };
         } ''
           mkdir "$out"
-          cp ${reference}/beam.out "$out/beam.out"
+          cp ${reference}/beam* "$out/"
+          ${checks}
+        '';
+      referenceEvidence = { name, fixture, entry, app, adapters }:
+        let
+          required = pkgs.lib.concatMapStringsSep " and "
+            (adapter: "has(${builtins.toJSON adapter})") adapters;
+        in assert adapters != [];
+        compareReference name ''
+          timeout 120 elixir -r ${fixture} \
+            -e '${entry}()' > "$out/beam.out"
+        '' ''
           timeout 120 env -i PATH=/unavailable ${app} > "$out/native.out"
           diff -u "$out/beam.out" "$out/native.out"
           report=${app.src}/reachability.json
@@ -5542,14 +5533,10 @@
           has("erlang.binary_to_existing_atom/1") and has("erlang.binary_to_existing_atom/2") and
           has("String.to_atom/1") and has("String.to_existing_atom/1")' "$out/reachability.json"
       '';
-      strictFloatEvidence = pkgs.runCommand "exnative-strict-float-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
+      strictFloatEvidence = compareReference "strict-float" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/float_conversions.ex} \
           -e 'FloatConversionContract.main()' > "$out/beam.out"
+      '' ''
         timeout 120 env -i PATH=/unavailable ${strictFloatApp} > "$out/native.out"
         diff -u "$out/beam.out" "$out/native.out"
         timeout 120 env -i PATH=/unavailable ${strictFloatBare}

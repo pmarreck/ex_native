@@ -672,6 +672,32 @@ consumer caused all eight comparisons to fail at the affected line.
 This halves the reference invocations for these pairs. The earlier CPU
 sample does not estimate the change in total suite cost.
 
+The next six checks use compareReference for string normalization,
+UTF-8, range slicing, binary replacement, splitter patterns and strict
+float conversion. The reference commands include all four splitter
+modes and all three UTF-8 programs. They require 15 invocations of
+pinned Elixir per profile. Sharing the results saves 15 invocations.
+Together the ten checks run 19 reference commands instead of 38.
+Each application still runs separately in both profiles. This keeps
+the adapter and reachability evidence specific to each entry point.
+The warning filters, exact warning counts, empty stderr check and
+binary comparisons remain in the consumers.
+
+For all ten checks the two profiles selected the same reference
+derivation and distinct evidence derivations. The ten references
+reproduced on forced rebuild. All 20 evidence directories matched
+the preceding recipes byte for byte. Appending one byte to each
+consumer's copy of beam.out made every comparison fail at that byte.
+
+For the six additional checks, five rounds on Linux AMD64 measured
+user plus system CPU for both old command bodies and for the new
+reference plus both consumers. The order reversed every round. Each
+timed output matched its untimed counterpart. Median total CPU per
+round fell from 25.432 to 14.327 seconds, a reduction of about 44%.
+The ranges were 25.309 to 26.176 and 14.184 to 14.456 seconds.
+These measurements exclude Nix scheduling and compilation of the
+prerequisites. They cover only the six checks.
+
 ### Keeping generated executables distinct
 
 The independent builds for standalone files, Mix projects, application
