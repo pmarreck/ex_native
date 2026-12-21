@@ -786,3 +786,38 @@ native checks. Controls rejected a missing reference on either side,
 two different reference derivations and a single native check used
 for both preferences. The full declaration check verified independent
 inputs for 1,626 generated programs and both stock map controls.
+
+### Calendar fixtures with fixed inputs
+
+Eleven more pairs share the Elixir compilation and invocation for
+their fixed calendar inputs. The native and safe comparisons retain
+the completed marker, empty reference stderr check, both stream
+diffs and every reachability requirement. Tests that observe the
+current clock continue to run their own reference.
+
+On Linux AMD64 all eleven references reproduced on forced rebuild.
+The 22 evidence directories kept their file modes and all 190 files
+matched byte for byte. Appending one byte to reference stdout, native
+stdout or native stderr in turn failed the corresponding diff for
+each preference and each fixture, covering 66 mutations.
+
+Five runs alternated forward and reverse order. Each round compared
+the two original evidence builds per fixture with one reference and
+two new comparisons. All 275 instrumented outputs matched the normal
+outputs. The median sum of user and system CPU time fell from 25.035
+to 13.081 seconds for these commands, including copying the reference.
+Compiler and application builds are outside this measurement.
+
+### Duration, shift and comparison fixtures
+
+Another eleven pairs use the calendar helper for fixed date parts,
+shifts, durations, formatting and comparisons. The date range warning
+and day boundary checks still run their additional reference commands
+in their original sandboxes.
+
+The same rebuild, directory and corruption checks passed for these
+fixtures. All 154 files in 22 evidence directories kept their contents
+and modes. All 66 corruptions failed the intended diff. Five rounds in
+alternating order reproduced all 275 uninstrumented outputs. Across
+the two profiles, the median summed command CPU time for this group
+fell from 24.315 to 12.656 seconds on Linux AMD64.

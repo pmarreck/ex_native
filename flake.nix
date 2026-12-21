@@ -2710,16 +2710,11 @@
           (.adapters | has("exnative_bif.calendar_day_rollover/1"))' "$missing_report"
         cp "$missing_report" "$out/missing-reachability.json"
       '';
-      nonISODateTimeEvidence = pkgs.runCommand "exnative-datetime-non-iso-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      nonISODateTimeEvidence = calendarEvidence {
+        name = "datetime-non-iso";
+        fixture = ./tests/stdlib/prerequisites/datetime_non_iso.ex;
+        entry = "NativeNonISODateTimeContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_non_iso.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeNonISODateTimeContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${nonISODateTimeApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2737,16 +2732,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeUnixEvidence = pkgs.runCommand "exnative-datetime-unix-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateTimeUnixEvidence = calendarEvidence {
+        name = "datetime-unix";
+        fixture = ./tests/stdlib/prerequisites/datetime_unix.ex;
+        entry = "NativeDateTimeUnixContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_unix.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateTimeUnixContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateTimeUnixApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2765,16 +2755,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeShiftZoneEvidence = pkgs.runCommand "exnative-datetime-shift-zone-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateTimeShiftZoneEvidence = calendarEvidence {
+        name = "datetime-shift-zone";
+        fixture = ./tests/stdlib/prerequisites/datetime_shift_zone.ex;
+        entry = "NativeDateTimeShiftZoneContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_shift_zone.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateTimeShiftZoneContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateTimeShiftZoneApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2793,16 +2778,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateGregorianOperationsEvidence = pkgs.runCommand "exnative-date-gregorian-operations-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateGregorianOperationsEvidence = calendarEvidence {
+        name = "date-gregorian-operations";
+        fixture = ./tests/stdlib/prerequisites/date_gregorian_operations.ex;
+        entry = "NativeDateGregorianContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/date_gregorian_operations.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateGregorianContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateGregorianOperationsApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2823,16 +2803,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOTextEvidence = pkgs.runCommand "exnative-calendar-iso-text-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarISOTextEvidence = calendarEvidence {
+        name = "calendar-iso-text";
+        fixture = ./tests/stdlib/prerequisites/calendar_iso_text.ex;
+        entry = "NativeCalendarISOTextContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_iso_text.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarISOTextContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarISOTextApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2859,16 +2834,11 @@
             }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeISOTextEvidence = pkgs.runCommand "exnative-datetime-iso-text-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateTimeISOTextEvidence = calendarEvidence {
+        name = "datetime-iso-text";
+        fixture = ./tests/stdlib/prerequisites/datetime_iso_text.ex;
+        entry = "NativeDateTimeISOTextContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_iso_text.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateTimeISOTextContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateTimeISOTextApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2890,16 +2860,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeISOOutputEvidence = pkgs.runCommand "exnative-datetime-iso-output-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateTimeISOOutputEvidence = calendarEvidence {
+        name = "datetime-iso-output";
+        fixture = ./tests/stdlib/prerequisites/datetime_iso_output.ex;
+        entry = "NativeDateTimeISOOutputContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_iso_output.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateTimeISOOutputContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateTimeISOOutputApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2919,16 +2884,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOIodataEvidence = pkgs.runCommand "exnative-calendar-iso-iodata-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarISOIodataEvidence = calendarEvidence {
+        name = "calendar-iso-iodata";
+        fixture = ./tests/stdlib/prerequisites/calendar_iso_iodata.ex;
+        entry = "NativeCalendarISOIodataContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_iso_iodata.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarISOIodataContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarISOIodataApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2947,16 +2907,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      gregorianEpochEvidence = pkgs.runCommand "exnative-gregorian-epoch-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      gregorianEpochEvidence = calendarEvidence {
+        name = "gregorian-epoch";
+        fixture = ./tests/stdlib/prerequisites/gregorian_epoch_conversions.ex;
+        entry = "NativeGregorianEpochContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/gregorian_epoch_conversions.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeGregorianEpochContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${gregorianEpochApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2980,16 +2935,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarErlangTuplesEvidence = pkgs.runCommand "exnative-calendar-erlang-tuples-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarErlangTuplesEvidence = calendarEvidence {
+        name = "calendar-erlang-tuples";
+        fixture = ./tests/stdlib/prerequisites/calendar_erlang_tuples.ex;
+        entry = "NativeCalendarErlangTuplesContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_erlang_tuples.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarErlangTuplesContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarErlangTuplesApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3012,16 +2962,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      naiveErlangTuplesEvidence = pkgs.runCommand "exnative-naive-erlang-tuples-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      naiveErlangTuplesEvidence = calendarEvidence {
+        name = "naive-erlang-tuples";
+        fixture = ./tests/stdlib/prerequisites/naive_erlang_tuples.ex;
+        entry = "NativeNaiveErlangTuplesContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/naive_erlang_tuples.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeNaiveErlangTuplesContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${naiveErlangTuplesApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3373,16 +3318,11 @@
       ];
       fileStreamCountEvidence = fileStreamEvidenceFor "file-stream-count" "file_stream_count"
         "FileStreamCountContract.main/0" [ "Enumerable.File.Stream.count/1" ];
-      calendarPublicShiftsEvidence = pkgs.runCommand "exnative-calendar-public-shifts-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarPublicShiftsEvidence = calendarEvidence {
+        name = "calendar-public-shifts";
+        fixture = ./tests/stdlib/prerequisites/calendar_public_shifts.ex;
+        entry = "NativeCalendarPublicShiftsContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_public_shifts.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarPublicShiftsContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarPublicShiftsApp} \
@@ -3446,16 +3386,11 @@
           ${calendarDateRangeWarningApp.src}/reachability.json
         cp "$report" "$out/reachability.json"
       '';
-      calendarDurationInputsEvidence = pkgs.runCommand "exnative-calendar-duration-inputs-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarDurationInputsEvidence = calendarEvidence {
+        name = "calendar-duration-inputs";
+        fixture = ./tests/stdlib/prerequisites/calendar_duration_inputs.ex;
+        entry = "NativeCalendarDurationInputsContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_duration_inputs.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarDurationInputsContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarDurationInputsApp} \
@@ -3473,16 +3408,11 @@
         }
         cp "$report" "$out/reachability.json"
       '';
-      calendarISOShiftsEvidence = pkgs.runCommand "exnative-calendar-iso-shifts-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarISOShiftsEvidence = calendarEvidence {
+        name = "calendar-iso-shifts";
+        fixture = ./tests/stdlib/prerequisites/calendar_iso_shifts.ex;
+        entry = "NativeCalendarISOShiftsContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_iso_shifts.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarISOShiftsContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarISOShiftsApp} \
@@ -3501,16 +3431,11 @@
         }
         cp "$report" "$out/reachability.json"
       '';
-      calendarDurationParsingEvidence = pkgs.runCommand "exnative-calendar-duration-parsing-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarDurationParsingEvidence = calendarEvidence {
+        name = "calendar-duration-parsing";
+        fixture = ./tests/stdlib/prerequisites/calendar_duration_parsing.ex;
+        entry = "NativeCalendarDurationParsingContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_duration_parsing.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarDurationParsingContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarDurationParsingApp} \
@@ -3527,16 +3452,11 @@
             has("Bitwise.bor/2") and has("Bitwise.bsl/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      calendarDatePartsEvidence = pkgs.runCommand "exnative-calendar-date-parts-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarDatePartsEvidence = calendarEvidence {
+        name = "calendar-date-parts";
+        fixture = ./tests/stdlib/prerequisites/calendar_date_parts.ex;
+        entry = "NativeCalendarDatePartsContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_date_parts.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarDatePartsContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarDatePartsApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3618,16 +3538,11 @@
           }
         cp "$actor_report" "$out/actor-reachability.json"
       '';
-      naiveTimeComparisonEvidence = pkgs.runCommand "exnative-naive-time-comparison-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      naiveTimeComparisonEvidence = calendarEvidence {
+        name = "naive-time-comparison";
+        fixture = ./tests/stdlib/prerequisites/naive_time_comparison.ex;
+        entry = "NativeNaiveTimeComparisonContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/naive_time_comparison.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeNaiveTimeComparisonContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${naiveTimeComparisonApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3648,16 +3563,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      timeFractionOperationsEvidence = pkgs.runCommand "exnative-time-fraction-operations-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      timeFractionOperationsEvidence = calendarEvidence {
+        name = "time-fraction-operations";
+        fixture = ./tests/stdlib/prerequisites/time_fraction_operations.ex;
+        entry = "NativeTimeFractionOperationsContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/time_fraction_operations.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeTimeFractionOperationsContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${timeFractionOperationsApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3677,16 +3587,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeAddFormatEvidence = pkgs.runCommand "exnative-datetime-add-format-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateTimeAddFormatEvidence = calendarEvidence {
+        name = "datetime-add-format";
+        fixture = ./tests/stdlib/prerequisites/datetime_add_format.ex;
+        entry = "NativeDateTimeAddFormatContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_add_format.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateTimeAddFormatContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateTimeAddFormatApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3705,16 +3610,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      naiveTimeAddEvidence = pkgs.runCommand "exnative-naive-time-add-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      naiveTimeAddEvidence = calendarEvidence {
+        name = "naive-time-add";
+        fixture = ./tests/stdlib/prerequisites/naive_time_add.ex;
+        entry = "NativeNaiveTimeAddContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/naive_time_add.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeNaiveTimeAddContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${naiveTimeAddApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3734,16 +3634,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarFixedUnitsEvidence = pkgs.runCommand "exnative-calendar-fixed-units-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarFixedUnitsEvidence = calendarEvidence {
+        name = "calendar-fixed-units";
+        fixture = ./tests/stdlib/prerequisites/calendar_fixed_units.ex;
+        entry = "NativeCalendarFixedUnitsContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_fixed_units.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarFixedUnitsContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarFixedUnitsApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3760,16 +3655,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeComparisonEvidence = pkgs.runCommand "exnative-datetime-comparison-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateTimeComparisonEvidence = calendarEvidence {
+        name = "datetime-comparison";
+        fixture = ./tests/stdlib/prerequisites/datetime_comparison.ex;
+        entry = "NativeDateTimeComparisonContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_comparison.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateTimeComparisonContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateTimeComparisonApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -5273,6 +5163,14 @@
         environment = { ERL_CRASH_DUMP_SECONDS = 0; };
         copy = reference: ''cp -R --no-preserve=mode ${reference}/. "$out/"'';
       };
+      # Fixed calendar inputs allow both profiles to reuse compiled fixture
+      # modules and their output. Keep live clock checks in their own sandbox.
+      calendarEvidence = { name, fixture, entry }: compareCorpus name ''
+        mkdir -p "$out/beam"
+        timeout 120 elixirc -o "$out/beam" ${fixture}
+        timeout 120 elixir -pa "$out/beam" -e '${entry}()' \
+          > "$out/beam.out" 2> "$out/beam.stderr"
+      '';
       compareReferenceWith = { copy, environment ? {} }: name: commands: checks:
         let
           reference = pkgs.runCommand "exnative-${name}-reference" (environment // {
