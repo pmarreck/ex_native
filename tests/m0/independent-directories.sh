@@ -149,6 +149,7 @@ defmodule MyApp do
     first = Application.fetch_env!(:my_app, :options)[:directory]
     second = Keyword.get(Application.fetch_env!(:my_app, :options), :directory)
     third = Keyword.fetch!(Application.fetch_env!(:my_app, :options), :directory)
+    IO.inspect(GenServer.whereis({:via, Application.fetch_env!(:my_app, :options)[:directory], :inline}) == self())
     IO.inspect(lookup({:via, first, :access}) == self())
     IO.inspect(lookup({:via, second, :get}) == self())
     IO.inspect(lookup({:via, third, :fetch}) == self())
@@ -164,8 +165,10 @@ for workers in 1 2 4; do
   env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" \
     nested-program/target/debug/exnative-application >actual 2>stderr
   test ! -s stderr
-  printf '%s\n' :access true :get true :fetch true | diff -u - actual
+  printf '%s\n' :inline true :access true :get true :fetch true | diff -u - actual
 done
 sed -i 's/MyApp.Directory/MyApp.Missing/' nested/config/config.exs
 sed 's/MyApp.Handler/MyApp.Missing/g;s/:handler/:options, key path [:directory]/' expected-config-error >expected
 reject_directory 'a missing keyword entry' nested
+sed -i '/:inline/d' nested/lib/main.ex
+reject_directory 'a missing keyword entry forwarded to a helper' nested

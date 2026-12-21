@@ -159,7 +159,14 @@ pub(super) fn call(
         let saved = address(first, refs);
         let first = saved.as_ref().unwrap_or(first);
         if let Some((_, fields)) = via_fields(std::slice::from_ref(first)) {
-            return directory_call(operation, (&fields[1], &fields[2]), rest, id, span, refs);
+            if atom(&fields[1]).is_some() || variable(&fields[1]).is_some() {
+                return directory_call(operation, (&fields[1], &fields[2]), rest, id, span, refs);
+            }
+            // Keep computed providers in the address until typed lowering.
+            // A keyword lookup needs the selected setting as well as its type.
+            refs.report
+                .helpers
+                .insert(super::helpers::Helper::ServerReport);
         }
     }
     Ok(Node::Call {

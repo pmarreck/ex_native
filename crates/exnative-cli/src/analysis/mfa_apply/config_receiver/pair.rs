@@ -387,7 +387,10 @@ fn root_path(value: &TypedExpr, expected: usize) -> Option<&[MatchStep]> {
 impl Analyzer<'_> {
     // A heterogeneous keyword list has one element layout. Its selected
     // entry can be more precise, but only for an immutable configured list.
-    pub(super) fn fixed_keyword(&self, expr: &TypedExpr) -> Option<(usize, String, String)> {
+    pub(in crate::analysis) fn fixed_keyword(
+        &self,
+        expr: &TypedExpr,
+    ) -> Option<(usize, String, String)> {
         let (list, key) = match &expr.kind {
             ExprKind::KeywordGet { list, key, .. } => (&**list, &**key),
             ExprKind::Call(id, args)

@@ -765,3 +765,12 @@ unavailable module name remained data. The test checks the entire
 missing-module message including the selected path. Narrowing requires
 a known entry in an immutable list. Computed projections and arbitrary
 writes still need further work.
+
+An inline lookup originally lost the selected field before the analyzer
+saw the address. Keep computed providers in the tuple until the analyzer
+can associate a field with that position. The bracket lookup now matches
+the local binding, including the error path for a missing directory.
+The 32 project entries containing via addresses matched the separate
+reference on stdout and stderr with one, two and four workers each.
+Ordinary writes and keyword lists changed at startup remain outside
+this particular refinement.

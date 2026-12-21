@@ -88,7 +88,9 @@ impl Analyzer<'_> {
         // caller. Preserve that fact when its address is forwarded again.
         if let [tag, directory, _] = items
             && matches!(&tag.kind, ExprKind::Atom(tag) if tag=="via")
-            && let Some(provider) = self.literal_module(directory)
+            && let Some(provider) = self
+                .literal_module(directory)
+                .or_else(|| self.fixed_keyword(directory).map(|(_, _, atom)| atom))
         {
             fields[1] = self.shapes.atom(&provider);
         }
