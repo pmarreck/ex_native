@@ -8,7 +8,25 @@ mod sources;
 
 use super::super::{Analyzer, ExprKind, FunctionId, TypedExpr};
 use crate::diagnostic::Diagnostic;
+use crate::wire::{Function, Project};
 use std::collections::BTreeSet;
+
+// Empty source modules have no Function record. Use their exact declared
+// atoms, including the Elixir prefix. The reflection inventory is wider:
+// it also contains library modules without a linked implementation.
+fn compiled_module<'a>(
+    project: &Project,
+    atom: &str,
+    mut definitions: impl Iterator<Item = &'a Function>,
+) -> bool {
+    #[cfg(feature = "independent")]
+    if project.source_modules.contains(atom) {
+        return true;
+    }
+    #[cfg(not(feature = "independent"))]
+    let _ = project;
+    definitions.any(|f| f.module_atom.as_ref().unwrap_or(&f.module) == atom)
+}
 
 impl Analyzer<'_> {
     // Follow only expressions whose result becomes the module. Walking
@@ -116,10 +134,7 @@ impl Analyzer<'_> {
             // A compiled module may lack this particular export. Keep
             // ordinary UndefinedFunctionError semantics in that case.
             if candidates.iter().any(|(name, _)| name == atom)
-                || self
-                    .definitions
-                    .iter()
-                    .any(|(id, f)| f.module_atom.as_ref().unwrap_or(&id.module) == atom)
+                || compiled_module(self.project, atom, self.definitions.values().copied())
             {
                 continue;
             }

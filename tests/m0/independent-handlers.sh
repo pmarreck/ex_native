@@ -493,3 +493,44 @@ build_independent_program captured
 captured/target/debug/exnative-application >actual
 printf 'true\nother choice\n' >expected
 diff -u expected actual
+
+# An empty declaration still exports module_info. It does not export
+# run/0. A module with an equal short spelling cannot replace it.
+mkdir -p empty-handler/{config,lib}
+cp configured-handler/mix.exs empty-handler/mix.exs
+cat >empty-handler/config/config.exs <<'EX'
+import Config
+config :my_app, :handler, MyApp.Empty
+config :my_app, :label, MyApp.Empty
+EX
+cat >empty-handler/lib/main.ex <<'EX'
+defmodule MyApp.Empty do
+end
+defmodule MyApp do
+  def main do
+    receiver = Application.fetch_env!(:my_app, :handler)
+    IO.inspect({function_exported?(receiver, :module_info, 0), function_exported?(receiver, :run, 0)})
+    try do
+      apply(receiver, :run, [])
+    rescue
+      e in UndefinedFunctionError -> IO.inspect({e.module, e.function, e.arity})
+    end
+    IO.inspect(Application.fetch_env!(:my_app, :label))
+  end
+end
+EX
+exn explain-reachability empty-handler --native | jq -e '
+  .source_aliases | map(select(.role=="config")) |
+  length==2 and all(.[]; .atom=="Elixir.MyApp.Empty") and
+  (map(select(.config_receiver) | .config_path)==[["my_app","handler"]])'
+exn emit-rust empty-handler --native --out-dir empty-program
+build_independent_program empty-program
+env -i PATH=/unavailable empty-program/target/debug/exnative-application >actual
+printf '%s\n' '{true, false}' '{MyApp.Empty, :run, 0}' 'MyApp.Empty' | diff -u - actual
+sed -i 's/^defmodule MyApp.Empty do/defmodule :"MyApp.Empty" do/' empty-handler/lib/main.ex
+if exn check empty-handler --native --diagnostics json >stdout 2>stderr; then
+  echo 'confused MyApp.Empty with the raw atom of the same spelling' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+sed 's/MyApp.Handler/MyApp.Empty/g' expected-config-error | diff -u - actual

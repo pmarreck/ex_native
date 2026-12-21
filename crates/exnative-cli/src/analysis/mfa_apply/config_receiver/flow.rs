@@ -2,13 +2,14 @@
 //! A summary refers to parameter *positions*, not the union of all
 //! arguments ever passed to a shared function. In particular, identity(x)
 //! can feed a dispatch at one call site and ordinary data at another.
+use super::compiled_module;
 use super::paths::{Path, Paths};
 use super::sources::{Source, Sources, lookup, payload};
 use crate::analysis::{
     EnvKey, ExprKind, FunctionId, LoweredFunction, MatchStep, Program, Projection, TypedExpr,
 };
 use crate::diagnostic::{Diagnostic, Span};
-use crate::wire::Function;
+use crate::wire::{Function, Project};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -257,6 +258,7 @@ fn receivers<'a>(
 impl Program {
     pub(crate) fn verify_configuration_receivers(
         &mut self,
+        project: &Project,
         definitions: &[Function],
         #[cfg(feature = "independent")] files: &[crate::direct::References],
     ) -> Result<(), Diagnostic> {
@@ -299,11 +301,7 @@ impl Program {
                     continue;
                 }
 
-                if atom == "erlang"
-                    || definitions
-                        .iter()
-                        .any(|f| f.module_atom.as_ref().unwrap_or(&f.module) == atom)
-                {
+                if atom == "erlang" || compiled_module(project, atom, definitions.iter()) {
                     continue;
                 }
                 return Err(Diagnostic::error(

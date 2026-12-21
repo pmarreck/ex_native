@@ -256,6 +256,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         })?;
     program
         .verify_configuration_receivers(
+            &project,
             &definitions,
             #[cfg(feature = "independent")]
             &references,

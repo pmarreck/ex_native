@@ -706,3 +706,19 @@ directly, through apply and through captures. It also calls Enum and
 :Enum in the same program. Both profiles matched pinned Elixir, including
 one, two and four workers. The reachability check requires both Api and
 :Api under their ordinary printed names.
+
+### Empty modules in configuration
+
+A configured module can exist without contributing a function
+definition. The direct compiler now checks its source declarations
+as well as linked definitions. The larger reflection inventory also
+contains library names without implementations, so membership there
+alone cannot establish that a configuration value is callable.
+
+With MyApp.Empty as both the handler and a label, only the handler
+became a receiver. The module_info/0 export query returned true,
+the run/0 query returned false and apply raised UndefinedFunctionError
+with the original module, name and arity. Native execution and actor
+execution with one, two and four workers matched pinned Elixir. A
+declaration for :"MyApp.Empty" in place of MyApp.Empty triggered the
+complete missing-module diagnostic from decision 0011.

@@ -2,6 +2,7 @@
 //! ordinary atoms. Remember the exact projection and classify a receiver
 //! only when a reached call uses that binding in the module position.
 use super::super::{Analyzer, Diagnostic, ExprKind, MatchCheck, MatchStep, TypedExpr};
+use super::compiled_module;
 use crate::analysis::EnvKey;
 
 use crate::analysis::app_env::{PairSource, PairSources as Sources, ReadParameters};
@@ -271,10 +272,7 @@ impl Analyzer<'_> {
             unreachable!()
         };
         if atom != "erlang"
-            && !self
-                .definitions
-                .iter()
-                .any(|(id, f)| f.module_atom.as_ref().unwrap_or(&id.module) == &atom)
+            && !compiled_module(self.project, &atom, self.definitions.values().copied())
         {
             return Err(self.reject(
                 "EXN-CONFIG-MODULE",
