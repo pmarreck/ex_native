@@ -1238,7 +1238,7 @@
         file=${./tests/project/gen-server/supervisor-init.ex}
         sed '/def start_link(input), do:/d' "$file" >missing-arity.ex
       '';
-      projectSourceArgs = pkgs.lib.concatStringsSep " " [
+      projectSourceArgs = [
         "kept-native ${./tests/m0/independent-location.ex} native KeptDefinition.run"
         "kept-actor ${./tests/m0/independent-location.ex} actor KeptDefinition.run"
         "app-defaults-native ${./tests/project/application-defaults.ex} native AppClient.run"
@@ -1463,15 +1463,35 @@
         "string-io-get-until ${./tests/project/string-io-get-until/get_until.ex} actor NativeStringIoGetUntil.main"
       ];
       projectSourceNative = independentTest "project-source" projectSourceScript
-        "rust ${supervisorVariants} ${dynamicFloatShort}/lib ${dynamicRegexPcre2.out}/lib ${projectSourceArgs}" "";
-      projectSourceOracle = pkgs.runCommand "exnative-project-source-oracle" {
-        nativeBuildInputs = [ elixir beam.erlang ];
-        LC_ALL = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+        "rust ${supervisorVariants} ${dynamicFloatShort}/lib ${dynamicRegexPcre2.out}/lib ${pkgs.lib.concatStringsSep " " projectSourceArgs}" "";
+      # Keep the same Elixir compiler and fresh VM per entry. Partition by
+      # stable name so a new fixture doesn't invalidate every reference.
+      projectSourceOracle =
+        let
+          nameOf = row: builtins.head (pkgs.lib.splitString " " row);
+          names = map nameOf projectSourceArgs;
+          group = row: builtins.substring 0 1 (builtins.hashString "sha256" (nameOf row));
+          groups = builtins.groupBy group projectSourceArgs;
+          reference = key: rows: pkgs.runCommand "exnative-project-source-oracle-${key}" {
+            nativeBuildInputs = [ elixir beam.erlang ];
+            LC_ALL = "C.UTF-8";
+            ERL_FLAGS = "+S 2:2";
+          } ''
+            bash ${projectSourceScript} oracle ${pkgs.lib.concatStringsSep " " rows}
+          '';
+          references = pkgs.lib.mapAttrsToList reference groups;
+        in assert pkgs.lib.assertMsg (pkgs.lib.allUnique names) "duplicate project source entry";
+        pkgs.runCommand "exnative-project-source-oracle" {
+          passthru = { inherit references; };
+        } ''
+          mkdir "$out"
+          for group in ${pkgs.lib.concatMapStringsSep " " toString references}; do
+            cp -r "$group"/. "$out/"
+          done
+        '';
+      projectSourceComparison = pkgs.runCommand "exnative-project-source-comparison" {
+        passthru = { inherit projectSourceOracle; };
       } ''
-        bash ${projectSourceScript} oracle ${projectSourceArgs}
-      '';
-      projectSourceComparison = pkgs.runCommand "exnative-project-source-comparison" {} ''
         diff -ru ${projectSourceOracle} ${projectSourceNative}
         touch "$out"
       '';

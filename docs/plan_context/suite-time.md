@@ -694,3 +694,23 @@ It verifies the two saved binaries after later writes to the shared
 path and requires rejection of a stale application, another manifest,
 a different binary path, no application record or duplicate records.
 Both preference targets passed.
+
+### Rebuilding only affected project references
+
+Previously adding one entry invalidated every Elixir invocation in the
+project source reference build. The first hexadecimal digit of the
+SHA-256 of each entry name now chooses one of sixteen groups. Each
+group receives the original arguments for its members. Changing a file
+invalidates every group that uses it. Changing the oracle script or its
+pinned tools invalidates every group. Each entry still runs elixirc
+and a separate VM. The native build receives the complete ordered list
+as before. Evaluation rejects duplicate names before outputs can collide.
+
+The original and grouped 222-entry builds ran the same names and
+targets. All 222 stdout files and 222 stderr files were byte-identical.
+A one-line change to dead-link kept 15 of the 16 reference derivation
+paths. Its group reran 15 entries and the comparison detected exactly
+the added line in dead-link.out. Another trial added three entries.
+Three groups ran 46 entries. The 444 existing files were unchanged,
+and the only new files were the six streams for the new programs.
+These are operation counts for those edits, not a cold-build speedup.
