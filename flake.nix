@@ -2759,6 +2759,7 @@
         cp "$report" "$out/reachability.json"
       '';
       calendarISOTextEvidence = compiledEvidence {
+        warning = "incompatible types given to Calendar.ISO.parse_date/1";
         name = "calendar-iso-text";
         fixture = ./tests/stdlib/prerequisites/calendar_iso_text.ex;
         entry = "NativeCalendarISOTextContract.main";
@@ -5048,15 +5049,30 @@
       };
       # Fixed inputs allow both profiles to reuse compiled fixture
       # modules and their output. Keep live clock checks in their own sandbox.
-      compiledEvidence = { name, fixture, entry }: compareCorpus name ''
+      # Compare deterministic compiler diagnostics too. Keep the intentional
+      # type warning in the fixture that exercises the invalid argument.
+      compileReference = directory: fixture: warning: ''
+        timeout 120 elixirc -o ${directory} ${fixture} 2>compile.stderr || {
+          cat compile.stderr >&2
+          exit 1
+        }
+        ${if warning == null then ''
+          test ! -s compile.stderr || { cat compile.stderr >&2; exit 1; }
+        '' else ''
+          cat compile.stderr >&2
+          grep -Fq '${warning}' compile.stderr
+          test "$(grep -c 'warning:' compile.stderr)" = 1
+        ''}
+      '';
+      compiledEvidence = { name, fixture, entry, warning ? null }: compareCorpus name ''
         mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${fixture}
+        ${compileReference ''"$out/beam"'' fixture warning}
         timeout 120 elixir -pa "$out/beam" -e '${entry}()' \
           > "$out/beam.out" 2> "$out/beam.stderr"
       '';
       graphemeEvidence = { name, fixture, entry, flags }: assert builtins.isString flags && flags != ""; compareCorpusWith flags name ''
         mkdir beam
-        timeout 120 elixirc -o beam ${fixture}
+        ${compileReference "beam" fixture null}
         timeout 120 elixir -pa beam -e '${entry}()' \
           > "$out/beam.out" 2> "$out/beam.stderr"
       '';

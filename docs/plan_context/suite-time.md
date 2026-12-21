@@ -948,3 +948,17 @@ argument array went in, a fresh five-round run on Linux AMD64
 reproduced all 50 outputs. Median summed command CPU time fell
 from 36.073 to 18.444 seconds including copies and excluding
 application builds.
+
+### Diagnostics while compiling reference fixtures
+
+Thirty compiled calendar, struct and grapheme fixtures now require
+empty compiler stderr. The ISO text fixture deliberately calls
+Calendar.ISO.parse_date/1 with an integer. Keep that negative case
+and require exactly one warning with the expected type diagnostic.
+The color escape after the warning prefix can vary, so the test
+counts warning prefixes and checks the message separately.
+
+All 31 reference directories matched the previous contents. Both
+profiles selected the same reference for each fixture. Adding a
+warning failed all 31 controls. Removing the expected warning or
+substituting an unrelated one failed the two ISO text controls.
