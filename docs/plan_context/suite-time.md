@@ -821,3 +821,35 @@ and modes. All 66 corruptions failed the intended diff. Five rounds in
 alternating order reproduced all 275 uninstrumented outputs. Across
 the two profiles, the median summed command CPU time for this group
 fell from 24.315 to 12.656 seconds on Linux AMD64.
+
+### String and codepoint references
+
+Eight fixed-input checks share one Elixir run per fixture between
+the two preferences. Both profiles retain their own native programs,
+empty stderr checks, stdout comparisons and reachability assertions.
+The edge case check still runs its separate bare executable.
+
+On Linux AMD64 each reference reproduced on forced rebuild. The 16
+evidence directories retained all 84 files with identical contents
+and modes. Adding one byte to either program's stdout or stderr
+failed the corresponding assertion in all 64 controls.
+
+Five rounds in alternating order reproduced all 200 original outputs.
+Median summed user and system CPU time for these commands dropped
+from 10.773 to 5.678 seconds, including the reference copies. This
+measurement excludes compiler and executable builds.
+
+### Calendar construction and configuration
+
+Six more fixtures reuse reference runs for date and time construction,
+calendar configuration, ISO days and formatting. Tests observing UTC
+now or today still run their own reference. Both profiles keep their
+original comparisons and reachability assertions.
+
+All six references reproduced on forced rebuild. The twelve evidence
+directories retained all 84 files with matching contents and modes.
+Corrupting each output stream separately at the point of comparison
+failed all 48 controls. Five alternating rounds reproduced all 150
+uninstrumented outputs. On Linux AMD64 the median sum of user and
+system CPU time for these commands fell from 13.553 to 7.004 seconds,
+including reference copies and excluding application builds.

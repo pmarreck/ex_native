@@ -2288,15 +2288,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringRegexIntegerEvidence = pkgs.runCommand "exnative-string-regex-integer-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      stringRegexIntegerEvidence = stringEvidence {
+        name = "string-regex-integer";
+        fixture = ./tests/stdlib/prerequisites/string_regex_integer.ex;
+        entry = "NativeStringRegexIntegerContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_regex_integer.ex} \
-          -e 'NativeStringRegexIntegerContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${stringRegexIntegerApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -2445,16 +2441,11 @@
             "$out/$target.stderr"
         done
       '';
-      dateTimeConstructionEvidence = pkgs.runCommand "exnative-datetime-construction-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateTimeConstructionEvidence = calendarEvidence {
+        name = "datetime-construction";
+        fixture = ./tests/stdlib/prerequisites/datetime_from_naive.ex;
+        entry = "NativeDateTimeConstructionContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_from_naive.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateTimeConstructionContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateTimeConstructionApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2471,16 +2462,11 @@
           (.adapters | has("exnative_bif.calendar_wall_period/3"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      dateTimeFromNaiveEvidence = pkgs.runCommand "exnative-datetime-from-naive-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      dateTimeFromNaiveEvidence = calendarEvidence {
+        name = "datetime-from-naive";
+        fixture = ./tests/stdlib/prerequisites/datetime_from_naive.ex;
+        entry = "NativeDateTimeFromNaiveContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_from_naive.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeDateTimeFromNaiveContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${dateTimeFromNaiveApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2595,16 +2581,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarConfigurationEvidence = pkgs.runCommand "exnative-calendar-configuration-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarConfigurationEvidence = calendarEvidence {
+        name = "calendar-configuration";
+        fixture = ./tests/stdlib/prerequisites/calendar_configuration.ex;
+        entry = "NativeCalendarConfigurationContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_configuration.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarConfigurationContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarConfigurationApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2617,16 +2598,11 @@
             has("Application.put_env/3") and has("Application.delete_env/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      configuredDateTimeEvidence = pkgs.runCommand "exnative-datetime-configured-provider-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      configuredDateTimeEvidence = calendarEvidence {
+        name = "datetime-configured-provider";
+        fixture = ./tests/stdlib/prerequisites/datetime_configured_provider.ex;
+        entry = "NativeConfiguredDateTimeContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/datetime_configured_provider.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeConfiguredDateTimeContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${configuredDateTimeApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -2640,16 +2616,11 @@
           (.adapters | has("exnative_bif.calendar_wall_period/3") and has("Application.fetch_env!/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      calendarISODaysEvidence = pkgs.runCommand "exnative-calendar-iso-days-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarISODaysEvidence = calendarEvidence {
+        name = "calendar-iso-days";
+        fixture = ./tests/stdlib/prerequisites/calendar_iso_days.ex;
+        entry = "NativeCalendarISODaysContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_iso_days.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarISODaysContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarISODaysApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3023,16 +2994,11 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarStrftimeEvidence = pkgs.runCommand "exnative-calendar-strftime-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarStrftimeEvidence = calendarEvidence {
+        name = "calendar-strftime";
+        fixture = ./tests/stdlib/prerequisites/calendar_strftime.ex;
+        entry = "NativeCalendarStrftimeContract.main";
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_strftime.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarStrftimeContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarStrftimeApp} \
@@ -3837,15 +3803,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringCaseModesEvidence = pkgs.runCommand "exnative-string-case-modes-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      stringCaseModesEvidence = stringEvidence {
+        name = "string-case-modes";
+        fixture = ./tests/stdlib/prerequisites/string_case_modes.ex;
+        entry = "NativeStringCaseModesContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_case_modes.ex} \
-          -e 'NativeStringCaseModesContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${stringCaseModesApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -3859,15 +3821,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringWhitespaceEvidence = pkgs.runCommand "exnative-string-whitespace-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      stringWhitespaceEvidence = stringEvidence {
+        name = "string-whitespace";
+        fixture = ./tests/stdlib/prerequisites/string_whitespace.ex;
+        entry = "NativeStringWhitespaceContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_whitespace.ex} \
-          -e 'NativeStringWhitespaceContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${stringWhitespaceApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -3909,15 +3867,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringPaddingEvidence = pkgs.runCommand "exnative-string-padding-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      stringPaddingEvidence = stringEvidence {
+        name = "string-padding";
+        fixture = ./tests/stdlib/prerequisites/string_padding.ex;
+        entry = "NativeStringPaddingContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_padding.ex} \
-          -e 'NativeStringPaddingContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${stringPaddingApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -3932,15 +3886,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringEdgesEvidence = pkgs.runCommand "exnative-string-edges-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      stringEdgesEvidence = stringEvidence {
+        name = "string-edges";
+        fixture = ./tests/stdlib/prerequisites/string_edges.ex;
+        entry = "NativeStringEdgesContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_edges.ex} \
-          -e 'NativeStringEdgesContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${stringEdgesApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -3962,15 +3912,11 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.functions | has("String.replace_trailing/3"))' ${stringEdgesBare.src}/reachability.json
       '';
-      nestedCodepointEvidence = pkgs.runCommand "exnative-nested-codepoint-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      nestedCodepointEvidence = stringEvidence {
+        name = "nested-codepoint";
+        fixture = ./tests/stdlib/prerequisites/unicode_nested_codepoint.ex;
+        entry = "NativeNestedCodepointContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_nested_codepoint.ex} \
-          -e 'NativeNestedCodepointContract.main()' > "$out/beam.out" 2>"$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${nestedCodepointApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -4084,15 +4030,11 @@
           has("string.next_codepoint/1"))' ${improperGraphemeApp.src}/reachability.json
         cp ${improperGraphemeApp.src}/reachability.json "$out/reachability.json"
       '';
-      stringBagDistanceEvidence = pkgs.runCommand "exnative-string-bag-distance-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      stringBagDistanceEvidence = stringEvidence {
+        name = "string-bag-distance";
+        fixture = ./tests/stdlib/prerequisites/string_bag_distance.ex;
+        entry = "NativeStringBagDistanceContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_bag_distance.ex} \
-          -e 'NativeStringBagDistanceContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${stringBagDistanceApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -4105,15 +4047,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringCharacterTraitsEvidence = pkgs.runCommand "exnative-string-character-traits-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      stringCharacterTraitsEvidence = stringEvidence {
+        name = "string-character-traits";
+        fixture = ./tests/stdlib/prerequisites/string_character_traits.ex;
+        entry = "NativeStringCharacterTraitsContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_character_traits.ex} \
-          -e 'NativeStringCharacterTraitsContract.main()' > "$out/beam.out" 2>"$out/beam.stderr"
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${stringCharacterTraitsApp} \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -5172,6 +5110,10 @@
         timeout 120 elixirc -o "$out/beam" ${fixture}
         timeout 120 elixir -pa "$out/beam" -e '${entry}()' \
           > "$out/beam.out" 2> "$out/beam.stderr"
+      '';
+      stringEvidence = { name, fixture, entry }: compareCorpus name ''
+        timeout 120 elixir -r ${fixture} \
+          -e '${entry}()' > "$out/beam.out" 2> "$out/beam.stderr"
       '';
       compareReferenceWith = { copy, environment ? {} }: name: commands: checks:
         let
