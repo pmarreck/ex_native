@@ -1,4 +1,4 @@
-{ pkgs, tools }:
+{ pkgs, tools, browser }:
 let
   # Browsers supply WebAssembly but no Preview 1 filesystem or stdio.
   wasi = pkgs.fetchurl {
@@ -11,7 +11,7 @@ in pkgs.runCommand "exnative-playground-assets" {
 } ''
   export HOME=$TMPDIR
   mkdir -p "$out"/{licenses,wasi}
-  cp ${tools.compiler-wasi}/bin/exn.wasm "$out"
+  cp ${browser.compiler}/bin/exn.wasm "$out"
   cp -R ${tools.compiler-wasi}/share/exnative/. "$out/licenses/"
   tar xzf ${wasi}
   cp package/dist/*.js "$out/wasi/"
@@ -21,15 +21,25 @@ in pkgs.runCommand "exnative-playground-assets" {
     mkdir -p "build-$name"
     pushd "build-$name"
     cp "$source" main.ex
-    exn build main.ex --native --release --platform wasm32-wasip1 --out "$out/$name.wasm"
-    wasmtime run -C cache=n --dir=. "$out/exn.wasm" emit-rust main.ex --native --out-dir "$name"
-    sha256sum "$name/src/main.rs" | cut -d' ' -f1 >"$out/$name.sha256"
+    exn build main.ex --native --release --platform wasm32-wasip1 --out sdk.wasm
+    wasmtime run -C cache=n --env EXN_BROWSER=1 --dir=. "$out/exn.wasm" emit-rust main.ex --native --out-dir "$name"
+    test -s "$name/src/main.rs"
+    if test -e "$name/wasm-error.txt"; then cat "$name/wasm-error.txt"; exit 1; fi
+    case "$name" in
+      fibonacci) arg=12 ;;
+      greeting) arg=Ada ;;
+      macro|unicode) arg=café ;;
+      *) exit 1 ;;
+    esac
+    wasmtime run -C cache=n sdk.wasm "$arg" >sdk.out
+    wasmtime run -C cache=n "$name/program.wasm" "$arg" >browser.out
+    diff -u sdk.out browser.out
     popd
   done
-  wasmtime run -C cache=n "$out/fibonacci.wasm" 12 | grep -Fx 144
-  wasmtime run -C cache=n "$out/greeting.wasm" Ada | grep -Fx 'Hello, Ada!'
-  wasmtime run -C cache=n "$out/macro.wasm" café | grep -Fx 'café!'
-  wasmtime run -C cache=n "$out/unicode.wasm" café | diff -u <(printf 'true\n1.25\n') -
+  cat build-fibonacci/browser.out | grep -Fx 144
+  cat build-greeting/browser.out | grep -Fx 'Hello, Ada!'
+  cat build-macro/browser.out | grep -Fx 'café!'
+  cat build-unicode/browser.out | diff -u <(printf 'true\n1.25\n') -
   cd "$out/licenses"
   find . -type f | sort >../licenses.txt
 ''

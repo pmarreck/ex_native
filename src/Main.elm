@@ -7,11 +7,11 @@ import Html.Attributes as A
 import Html.Events exposing (onClick, onInput)
 import Http
 import Json.Decode as D
-import Playground exposing (Example, Phase(..), Tab(..), accept, examples, matching, tabTitle)
+import Playground exposing (Example, Phase(..), Tab(..), accept, examples, tabTitle)
 import Time
 
 
-port submit : { id : Int, source : String, argument : String, sample : String } -> Cmd msg
+port submit : { id : Int, source : String, argument : String } -> Cmd msg
 
 
 port interrupted : (() -> msg) -> Sub msg
@@ -137,13 +137,9 @@ launch s =
         id : Int
         id =
             s.serial + 1
-
-        sample : String
-        sample =
-            matching s.source s.all |> Maybe.map .id |> Maybe.withDefault ""
     in
     ( Ready { s | phase = Running id 0, serial = id, tab = Output }
-    , submit { id = id, source = s.source, argument = s.argument, sample = sample }
+    , submit { id = id, source = s.source, argument = s.argument }
     )
 
 
@@ -207,7 +203,11 @@ edit msg s =
         Download ->
             case s.phase of
                 Done data ->
-                    ( Ready s, save { name = "main.rs", content = data.rust } )
+                    if s.tab == Output && data.code == 0 then
+                        ( Ready s, save { name = "program.wasm", content = "" } )
+
+                    else
+                        ( Ready s, save { name = "main.rs", content = data.rust } )
 
                 _ ->
                     ( Ready s, Cmd.none )
@@ -227,9 +227,9 @@ view model =
             [ div [ A.class "hero" ]
                 [ div []
                     [ h1 [] [ text "Elixir playground" ]
-                    , p [] [ text "Run WebAssembly examples and compile your own Elixir to Rust in this tab." ]
+                    , p [] [ text "Edit Elixir, compile it to WebAssembly and run it in this tab." ]
                     ]
-                , img [ A.src "path.svg", A.alt "Elixir to Rust to WebAssembly" ] []
+                , img [ A.src "path.svg", A.alt "ExNative compiler and WebAssembly" ] []
                 ]
             , case model of
                 Loading _ ->
@@ -247,10 +247,6 @@ view model =
 workspace : Session -> Html Msg
 workspace s =
     let
-        sample : Maybe Example
-        sample =
-            matching s.source s.all
-
         tab : Tab -> Html Msg
         tab choice =
             button
@@ -308,31 +304,24 @@ workspace s =
                     []
                 , div [ A.class "controls" ]
                     [ label [ A.for "arg" ] [ text "Argument" ]
-                    , input [ A.id "arg", A.value s.argument, A.disabled (sample == Nothing), A.maxlength 1024, onInput Argument ] []
+                    , input [ A.id "arg", A.value s.argument, A.maxlength 1024, onInput Argument ] []
                     , case s.phase of
                         Running _ _ ->
                             button [ A.class "go", onClick Stop ] [ text "■ Stop" ]
 
                         _ ->
                             button [ A.class "go", A.title "Ctrl or Command + Enter", onClick Start ]
-                                [ text
-                                    (if sample == Nothing then
-                                        "Emit Rust"
-
-                                     else
-                                        "▶  Run"
-                                    )
-                                ]
+                                [ text "▶  Run" ]
                     ]
                 ]
             , div [ A.class "right" ]
                 [ div [ A.class "bar" ] [ nav [] [ tab Output, tab Rust, tab Analysis ] ]
                 , display s
-                , div [ A.class "status" ] (status s sample)
+                , div [ A.class "status" ] (status s)
                 ]
             ]
         , p [ A.class "note" ]
-            [ text "Examples run as prebuilt WASI modules with one editable argument. Change the source to generate Rust. Linking a new .wasm requires the "
+            [ text "Write a module with main/0. Run compiles your source locally and passes one argument. The experimental Wasm backend supports a subset of Elixir. Unsupported operations show errors. For broader support, try the "
             , a [ A.href "https://github.com/pmarreck/ex_native#build-and-run" ] [ text "local SDK" ]
             , text "."
             ]
@@ -353,24 +342,16 @@ display s =
             pre [ A.class "error" ] [ text message ]
 
         Idle ->
-            p [ A.class "prompt" ]
-                [ text
-                    (if matching s.source s.all == Nothing then
-                        "Select Emit Rust to check your code and see its Rust and analysis."
-
-                     else
-                        "Run to see the new result."
-                    )
-                ]
+            p [ A.class "prompt" ] [ text "Run to compile your edits and see the result." ]
 
         Done data ->
             case s.tab of
                 Output ->
-                    if data.ran then
+                    if data.code == 0 then
                         pre [ A.class "out" ] [ text data.output ]
 
                     else
-                        p [ A.class "prompt" ] [ text ("Rust generated. Open Rust or Analysis to inspect the result.\n" ++ data.output) ]
+                        pre [ A.class "error" ] [ text data.output ]
 
                 Rust ->
                     pre [ A.class "rust" ] [ text (excerpt data.rust) ]
@@ -389,25 +370,28 @@ excerpt source =
             source
 
 
-status : Session -> Maybe Example -> List (Html Msg)
-status s sample =
+status : Session -> List (Html Msg)
+status s =
     case s.phase of
         Done data ->
-            [ span [ A.class "ok", A.attribute "role" "status" ]
-                [ text
-                    (if data.ran then
-                        "Exit 0"
+            [ if data.code == 0 then
+                span [ A.class "ok", A.attribute "role" "status" ] [ text "Exit 0" ]
 
-                     else
-                        "Compiled · exit 0"
-                    )
-                ]
-            , case ( s.tab, sample ) of
-                ( Output, Just app ) ->
-                    a [ A.href ("assets/" ++ app.id ++ ".wasm"), A.download (app.id ++ ".wasm") ] [ text "Download .wasm ↓" ]
+              else
+                span [ A.class "bad", A.attribute "role" "alert" ]
+                    [ text
+                        (if data.code < 0 then
+                            "Wasm error"
 
-                _ ->
-                    button [ onClick Download ] [ text "Download .rs ↓" ]
+                         else
+                            "Exit " ++ String.fromInt data.code
+                        )
+                    ]
+            , if s.tab == Output && data.code == 0 then
+                button [ onClick Download ] [ text "Download .wasm ↓" ]
+
+              else
+                button [ onClick Download ] [ text "Download .rs ↓" ]
             ]
 
         Failed n _ ->

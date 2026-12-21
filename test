@@ -6,6 +6,8 @@ ref="path:$PWD"
 nix flake check --no-write-lock-file "$ref"
 site=$(nix build --no-link --print-out-paths "$ref#default")
 diff -qr "$site" docs
+export ELIXIR="$(nix build --no-link --print-out-paths "$ref#oracle")/bin/elixir"
+export WASMTIME="$(nix build --no-link --print-out-paths "$ref#wasmtime")/bin/wasmtime"
 export PW_PATH="$(nix build --no-link --print-out-paths "$ref#playwright")"
 export CHROME="${CHROME:-$(command -v chromium)}"
 test -x "$CHROME"

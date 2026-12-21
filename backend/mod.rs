@@ -1,0 +1,457 @@
+mod abi;
+mod link;
+use super::*;
+use crate::analysis::{BitPartKind, BitWidth, FloatOp, MatchCheck, RegexCall};
+use crate::inspect_modes::{DEFAULT_INSPECT_LIMIT, DEFAULT_INSPECT_PRINTABLE_LIMIT, InspectModes};
+use crate::int_checked::{BinaryOp, Unary};
+use abi::Op;
+use link::{Link, uint};
+include!("names.rs");
+
+pub(super) fn emit(program: &Program, dir: &Path) -> io::Result<()> {
+    if std::env::var_os("EXN_BROWSER").is_none() {
+        return Ok(());
+    }
+    match compile(program) {
+        Ok(bytes) => fs::write(dir.join("program.wasm"), bytes),
+        Err(message) => fs::write(dir.join("wasm-error.txt"), message),
+    }
+}
+
+fn compile(program: &Program) -> Result<Vec<u8>, String> {
+    if program.entry.arity != 0 || program.prelude.is_some() {
+        return Err("The browser requires main/0 without a prelude".into());
+    }
+    let link = Link::load();
+    let functions: BTreeMap<_, _> = program
+        .functions
+        .keys()
+        .cloned()
+        .zip(link.first..)
+        .collect();
+    let mut bodies = vec![];
+    for f in program.functions.values() {
+        let mut b = Body {
+            link: &link,
+            functions: &functions,
+            code: vec![],
+            locals: 0,
+            vars: BTreeMap::new(),
+            subjects: vec![],
+        };
+        b.constant(0, 0, Op::Tick);
+        b.code.push(0x1a);
+        for (i, (id, _)) in f.params.iter().enumerate() {
+            b.ins(0x20, 0);
+            b.apply(i as i32, Op::Item);
+            b.bind(*id);
+        }
+        b.emit(&f.body)?;
+        let mut body = vec![1];
+        uint(&mut body, b.locals);
+        body.push(0x7f);
+        body.extend(b.code);
+        body.push(0x0b);
+        bodies.push(body)
+    }
+    Ok(link.finish(bodies, functions[&program.entry]))
+}
+
+struct Body<'a> {
+    link: &'a Link,
+    functions: &'a BTreeMap<FunctionId, u32>,
+    code: Vec<u8>,
+    locals: u32,
+    vars: BTreeMap<u32, u32>,
+    subjects: Vec<u32>,
+}
+impl Body<'_> {
+    fn ins(&mut self, op: u8, v: u32) {
+        self.code.push(op);
+        uint(&mut self.code, v)
+    }
+    fn imm(&mut self, mut n: i32) {
+        self.code.push(0x41);
+        loop {
+            let part = (n & 127) as u8;
+            n >>= 7;
+            if (n == 0 && part & 64 == 0) || (n == -1 && part & 64 != 0) {
+                self.code.push(part);
+                break;
+            }
+            self.code.push(part | 128)
+        }
+    }
+    fn op(&mut self, op: Op) {
+        self.imm(op as i32);
+        self.ins(0x10, self.link.term)
+    }
+    fn apply(&mut self, b: i32, op: Op) {
+        self.imm(b);
+        self.op(op)
+    }
+    fn constant(&mut self, a: i32, b: i32, op: Op) {
+        self.imm(a);
+        self.apply(b, op)
+    }
+    fn store(&mut self) -> u32 {
+        self.locals += 1;
+        self.ins(0x21, self.locals);
+        self.locals
+    }
+    fn bind(&mut self, id: u32) {
+        let local = self.store();
+        self.vars.insert(id, local);
+    }
+    fn literal(&mut self, s: &[u8], op: Op) -> Result<(), String> {
+        if s.len() > 65536 || std::str::from_utf8(s).is_err() {
+            return Err("Browser literals must be UTF-8 and at most 64 KiB".into());
+        }
+        for (i, chunk) in s.chunks(4).enumerate() {
+            let mut word = [0; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.ins(0x10, self.link.space);
+            self.imm(i32::from_le_bytes(word));
+            self.code.extend([0x36, 0]);
+            uint(&mut self.code, 4 * i as u32)
+        }
+        self.constant(s.len() as i32, 0, op);
+        Ok(())
+    }
+    fn collection(&mut self, items: &[TypedExpr], op: Op) -> Result<(), String> {
+        self.constant(0, 0, op);
+        for item in items {
+            self.emit(item)?;
+            self.op(Op::Append)
+        }
+        Ok(())
+    }
+    fn binary(&mut self, a: &TypedExpr, b: &TypedExpr, op: Op) -> Result<(), String> {
+        self.emit(a)?;
+        self.emit(b)?;
+        self.op(op);
+        Ok(())
+    }
+    fn test(&mut self, v: &TypedExpr) -> Result<(), String> {
+        self.emit(v)?;
+        self.apply(0, Op::Truth);
+        Ok(())
+    }
+    fn emit(&mut self, x: &TypedExpr) -> Result<(), String> {
+        use ExprKind as K;
+        let unsupported = || {
+            format!(
+                "Line {}: the browser Wasm backend does not yet support this {} operation ({}).",
+                x.span.line,
+                name(&x.kind),
+                x.id
+            )
+        };
+        match &x.kind {
+            K::Integer(v) => self.constant(*v as i32, (*v >> 32) as i32, Op::Int),
+            K::Float(v) => self.constant(*v as i32, (*v >> 32) as i32, Op::Float),
+            K::Atom(s) => self.literal(s.as_bytes(), Op::Atom)?,
+            K::Binary(s) => self.literal(s, Op::Binary)?,
+            K::Argv => self.constant(0, 0, Op::Args),
+            K::Variable(id) => self.ins(0x20, *self.vars.get(id).ok_or_else(unsupported)?),
+            K::List { items, tail: None } => self.collection(items, Op::List)?,
+            K::Tuple(items) => self.collection(items, Op::Tuple)?,
+            K::ListAccess(access, v) => {
+                self.emit(v)?;
+                match access {
+                    ListAccess::Head => self.apply(0, Op::Item),
+                    ListAccess::Tail => self.apply(1, Op::Rest),
+                }
+            }
+            K::Project {
+                value,
+                projection: Projection::TupleElement(i),
+            } => {
+                self.emit(value)?;
+                self.apply(*i as i32, Op::Item)
+            }
+            K::TailCall { target, args, .. } | K::Call(target, args) => {
+                self.collection(args, Op::Tuple)?;
+                // return_call avoids growing the Wasm stack on a recursive loop.
+                let op = if matches!(x.kind, K::TailCall { .. }) {
+                    0x12
+                } else {
+                    0x10
+                };
+                self.ins(op, *self.functions.get(target).ok_or_else(unsupported)?)
+            }
+            K::Puts(v, channel, newline) => {
+                self.emit(v)?;
+                self.apply(
+                    i32::from(*newline) + 2 * i32::from(matches!(channel, OutputChannel::Stderr)),
+                    Op::Print,
+                )
+            }
+            K::InspectScalar(v) => {
+                self.emit(v)?;
+                self.apply(0, Op::Inspect)
+            }
+            K::InspectValue {
+                limit: DEFAULT_INSPECT_LIMIT,
+                printable_limit: DEFAULT_INSPECT_PRINTABLE_LIMIT,
+                modes,
+                colors,
+                value: v,
+                custom: None,
+                ..
+            } if *modes == InspectModes::default() && colors.is_empty() => {
+                self.emit(v)?;
+                self.apply(0, Op::Inspect)
+            }
+            K::StringChars(v) => {
+                self.emit(v)?;
+                self.apply(0, Op::Stringify)
+            }
+            K::BitBuild(parts) => {
+                self.literal(&[], Op::Binary)?;
+                for part in parts {
+                    if !matches!(part.kind, BitPartKind::Slice(BitWidth::Remaining(_))) {
+                        return Err(unsupported());
+                    }
+                    self.emit(&part.value)?;
+                    self.op(Op::Join)
+                }
+            }
+            K::IntegerRadix {
+                operation,
+                value,
+                radix: None,
+            } => {
+                self.emit(value)?;
+                self.apply(
+                    0,
+                    match operation {
+                        RadixOp::Parse => Op::Parse,
+                        RadixOp::Format => Op::Format,
+                        _ => return Err(unsupported()),
+                    },
+                )
+            }
+            K::BooleanNot(v) => {
+                self.emit(v)?;
+                self.apply(0, Op::Not)
+            }
+            K::IntegerUnary(op, v) | K::FloatUnary(op, v) => {
+                self.emit(v)?;
+                match op {
+                    Unary::Plus => (),
+                    Unary::Negate => self.apply(0, Op::Neg),
+                    Unary::Abs => self.apply(0, Op::Abs),
+                    _ => return Err(unsupported()),
+                }
+            }
+            K::Math(call, args) if call.function == "sqrt" && args.len() == 1 => {
+                self.emit(&args[0])?;
+                self.apply(0, Op::Sqrt)
+            }
+            K::IntegerBinary(op, a, b) => self.binary(
+                a,
+                b,
+                match op {
+                    BinaryOp::Add => Op::Add,
+                    BinaryOp::Subtract => Op::Sub,
+                    BinaryOp::Multiply => Op::Mul,
+                    BinaryOp::Divide => Op::Div,
+                    BinaryOp::Remainder => Op::Rem,
+                    _ => return Err(unsupported()),
+                },
+            )?,
+            K::FloatBinary(op, a, b) => self.binary(
+                a,
+                b,
+                match op {
+                    FloatOp::Add => Op::Add,
+                    FloatOp::Subtract => Op::Sub,
+                    FloatOp::Multiply => Op::Mul,
+                    FloatOp::Divide => Op::Ratio,
+                },
+            )?,
+            K::Compare(op, a, b) => self.binary(
+                a,
+                b,
+                match op {
+                    Comparison::Equal => Op::Eq,
+                    Comparison::NotEqual => Op::Ne,
+                    Comparison::ExactEqual => Op::StrictEq,
+                    Comparison::ExactNotEqual => Op::StrictNe,
+                    Comparison::Less => Op::Lt,
+                    Comparison::LessEqual => Op::Le,
+                    Comparison::Greater => Op::Gt,
+                    Comparison::GreaterEqual => Op::Ge,
+                },
+            )?,
+            K::Block(items) if !items.is_empty() => {
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        self.code.push(0x1a)
+                    }
+                    self.emit(v)?
+                }
+            }
+            K::CaseValue { subject, steps } => {
+                self.ins(0x20, *self.subjects.get(*subject).ok_or_else(unsupported)?);
+                for step in steps {
+                    match step {
+                        MatchStep::ListItem { index, .. }
+                        | MatchStep::ListField { index, .. }
+                        | MatchStep::Field(index) => self.apply(*index as i32, Op::Item),
+                        MatchStep::ListTail { prefix } => self.apply(*prefix as i32, Op::Rest),
+                        _ => return Err(unsupported()),
+                    }
+                }
+            }
+            K::Case {
+                subjects, clauses, ..
+            } => {
+                let mut inputs = vec![];
+                for subject in subjects {
+                    self.emit(subject)?;
+                    inputs.push(self.store())
+                }
+                let previous = std::mem::replace(&mut self.subjects, inputs);
+                let vars = self.vars.clone();
+                // A failed check leaves its clause. A successful body leaves
+                // the surrounding block with its result on the operand stack.
+                self.code.extend([0x02, 0x7f]);
+                for clause in clauses {
+                    self.code.extend([0x02, 0x40]);
+                    for check in &clause.checks {
+                        match check {
+                            MatchCheck::Predicate(v) => self.test(v)?,
+                            MatchCheck::ListPrefix {
+                                value, len, exact, ..
+                            }
+                            | MatchCheck::ListFields {
+                                value, len, exact, ..
+                            } => {
+                                self.emit(value)?;
+                                self.apply(
+                                    *len as i32,
+                                    if *exact {
+                                        Op::ExactLength
+                                    } else {
+                                        Op::MinLength
+                                    },
+                                )
+                            }
+                            _ => return Err(unsupported()),
+                        }
+                        self.code.extend([0x45, 0x0d, 0]);
+                    }
+                    for (id, value) in &clause.bindings {
+                        self.emit(value)?;
+                        self.bind(*id)
+                    }
+                    if !clause.guards.is_empty() {
+                        // Repeated "when" introduces alternatives. Only true
+                        // succeeds. Guard exceptions must count as failures,
+                        // so decline operations that could raise for now.
+                        self.code.extend([0x02, 0x40]);
+                        for guard in &clause.guards {
+                            if !guard_supported(guard) {
+                                return Err(format!(
+                                    "Line {}: unsupported browser guard ({})",
+                                    guard.span.line,
+                                    name(&guard.kind)
+                                ));
+                            }
+                            self.emit(guard)?;
+                            self.literal(b"true", Op::Atom)?;
+                            self.op(Op::StrictEq);
+                            self.apply(0, Op::Truth);
+                            self.code.extend([0x0d, 0]);
+                        }
+                        self.code.extend([0x0c, 1, 0x0b]);
+                    }
+                    self.emit(&clause.body)?;
+                    self.code.extend([0x0c, 1, 0x0b]);
+                    self.vars.clone_from(&vars)
+                }
+                self.constant(0, 0, Op::Fail);
+                self.code.push(0x0b);
+                self.subjects = previous;
+            }
+            K::Regex {
+                left,
+                right,
+                call,
+                run: None,
+            } if matches!(
+                call,
+                RegexCall::RegexFirst | RegexCall::Operator | RegexCall::StringFirst
+            ) =>
+            {
+                let (regex, text) = if call.regex_first() {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                let K::Project { value, .. } = &regex.kind else {
+                    return Err(unsupported());
+                };
+                let K::Struct(fields) = &value.kind else {
+                    return Err(unsupported());
+                };
+                let mut pattern = None;
+                for (_, field) in fields {
+                    match &field.kind {
+                        K::RegexProgram {
+                            source, options, ..
+                        } if pattern.is_none() => {
+                            let mut prefix = String::new();
+                            for (option, flag) in [
+                                (RegexOption::Unicode, "(*UTF)"),
+                                (RegexOption::Ucp, "(*UCP)"),
+                                (RegexOption::Caseless, "(?i)"),
+                                (RegexOption::Multiline, "(?m)"),
+                                (RegexOption::Dotall, "(?s)"),
+                                (RegexOption::Extended, "(?x)"),
+                                (RegexOption::Ungreedy, "(?U)"),
+                            ] {
+                                if options.iter().any(|v| v.atom_name() == option.atom_name()) {
+                                    prefix.push_str(flag)
+                                }
+                            }
+                            if options.iter().any(|v| {
+                                matches!(
+                                    v,
+                                    RegexOption::Firstline
+                                        | RegexOption::NewlineAnyCrlf
+                                        | RegexOption::Dupnames
+                                )
+                            }) {
+                                return Err(unsupported());
+                            }
+                            let mut data = prefix.into_bytes();
+                            data.extend(source);
+                            pattern = Some(data)
+                        }
+                        K::Binary(_) => (),
+                        K::List { items, tail: None }
+                            if items.iter().all(|v| matches!(v.kind, K::Atom(_))) => {}
+                        _ => return Err(unsupported()),
+                    }
+                }
+                self.literal(&pattern.ok_or_else(unsupported)?, Op::Binary)?;
+                self.emit(text)?;
+                self.op(Op::Match)
+            }
+            _ => return Err(unsupported()),
+        }
+        Ok(())
+    }
+}
+
+fn guard_supported(x: &TypedExpr) -> bool {
+    use ExprKind as K;
+    match &x.kind {
+        K::Variable(_) | K::Integer(_) | K::Float(_) | K::Atom(_) | K::Binary(_) => true,
+        K::Compare(_, l, r) => guard_supported(l) && guard_supported(r),
+        _ => false,
+    }
+}

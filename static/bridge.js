@@ -7,22 +7,26 @@
   }
   const app = Elm.Main.init({node, flags: hash()});
   const ports = app.ports;
-  let worker, timer;
+  let worker, timer, wasm;
   function dispose() {
     if (worker) worker.terminate();
-    worker = null;
     clearTimeout(timer);
+    worker = timer = wasm = null;
   }
   function launch(job) {
     requestAnimationFrame(title);
-    dispose();
+    if (timer) dispose();
+    wasm = null;
     const fail = output => ports.result.send({id: job.id, code: -1, output});
     try {
-      const active = new Worker('worker.js', {type: 'module'});
+      const active = worker ?? new Worker('worker.js', {type: 'module'});
       worker = active;
       active.onmessage = ({data}) => {
         if (worker !== active) return;
-        dispose();
+        clearTimeout(timer);
+        timer = null;
+        wasm = data.wasm;
+        delete data.wasm;
         ports.result.send(data);
       };
       const abort = message => {
@@ -43,10 +47,15 @@
     }
   }
   ports.submit.subscribe(launch);
-  ports.cancel.subscribe(dispose);
+  ports.cancel.subscribe(() => {
+    wasm = null;
+    if (timer) dispose();
+  });
   ports.save.subscribe(({name, content}) => {
+    const binary = name === 'program.wasm';
+    if (binary && !wasm) return;
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([content], {type:'text/plain'}));
+    link.href = URL.createObjectURL(new Blob([binary ? wasm : content], {type:binary ? 'application/wasm' : 'text/plain'}));
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -55,7 +64,7 @@
   const navigate = () => ports.route.send(hash());
   window.addEventListener('hashchange', navigate);
   window.addEventListener("pagehide", event => {
-    if(worker) {
+    if(timer) {
       dispose();
       if(event.persisted) ports.interrupted.send(null);
     }

@@ -2,15 +2,17 @@ module Tests exposing (suite)
 
 import Expect
 import Json.Encode as E
-import Playground exposing (Phase(..), accept, matching)
+import Playground exposing (Phase(..), accept)
 import Test exposing (Test, describe, test)
 
 
 suite : Test
 suite =
     describe "Playground"
-        [ test "a source edit never uses the example binary" <|
-            \_ -> matching "a!" [ { id = "one", title = "A", argument = "", source = "a" } ] |> Expect.equal Nothing
+        [ test "a backend error retains Rust and stays a failure" <|
+            \_ ->
+                accept (E.object [ ( "id", E.int 2 ), ( "code", E.int -2 ), ( "output", E.string "unsupported" ), ( "rust", E.string "rust" ), ( "report", E.string "{}" ) ]) (Running 2 0)
+                    |> Expect.equal (Done { output = "unsupported", code = -2, rust = "rust", report = "{}" })
         , test "stale output cannot replace a newer job" <|
             \_ -> accept (E.object [ ( "id", E.int 1 ) ]) (Running 2 0) |> Expect.equal (Running 2 0)
         , test "a canceled job stays canceled" <|

@@ -15,42 +15,55 @@ function stream() {
   let text = '';
   const fd = new ConsoleStdout(bytes => {
     text += decode.decode(bytes, {stream: true});
-    if (text.length > 131072) throw Error('Output exceeds the playground limit.');
+    if (text.length > 131072) {
+      text = text.slice(0, 131072);
+      throw Error('Output exceeds the playground limit.');
+    }
   });
   return {fd, read: () => text + decode.decode()};
 }
 
-async function execute(binary, args, files) {
+let compiler;
+async function execute(module, args, files) {
   const out = stream(), err = stream();
   const fds = [new OpenFile(new File([])), out.fd, err.fd];
   if (files) fds.push(files);
-  const wasi = new WASI(args, [], fds, {debug: false});
-  const bytes = await (await resource(binary)).arrayBuffer();
-  const {instance} = await WebAssembly.instantiate(bytes, {wasi_snapshot_preview1: wasi.wasiImport});
-  const code = wasi.start(instance);
-  return {code, output: out.read() + err.read()};
+  const wasi = new WASI(args, files ? ["EXN_BROWSER=1"] : [], fds, {debug: false});
+  const instance = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: wasi.wasiImport});
+  try {
+    const code = wasi.start(instance);
+    return {code, output: out.read() + err.read()};
+  } catch (error) {
+    const prefix = files ? 'Compiler trap' : 'Runtime error';
+    return {code: files ? -1 : 1, output: out.read() + err.read() + '\n' + prefix + ': ' + error.message};
+  }
 }
 
-async function build({source, sample, argument}) {
+async function build({source, argument}) {
   if (source.length > 32768 || argument.length > 1024 || argument.includes('\0')) {
     throw Error('Use at most 32,768 source characters and 1,024 argument characters. Arguments cannot contain NUL.');
   }
+  // Only the immutable compiler module survives a job. Memory, files and instances are fresh.
+  compiler ??= await WebAssembly.compile(await (await resource('exn.wasm')).arrayBuffer());
   const root = new PreopenDirectory('.', new Map([['main.ex', new File(encoder.encode(source))]]));
-  const compilation = await execute('exn.wasm', ['exn', 'emit-rust', 'main.ex', '--native', '--out-dir', 'rust'], root);
-  if (compilation.code) return compilation;
+  const compilation = await execute(compiler, ['exn', 'emit-rust', 'main.ex', '--native', '--out-dir', 'rust'], root);
+  if (compilation.code) return {...compilation, output: 'Compiler error\n' + compilation.output};
   const files = root.dir.contents.get('rust').contents;
   const main = files.get('src').contents.get('main.rs').data;
   const report = files.get('reachability.json').data;
   if (main.length + report.length > limit) throw Error('Generated files exceed 8 MiB. Try a smaller example.');
   const generated = {rust: decoder.decode(main), report: decoder.decode(report)};
-  if (!sample) return {...compilation, ...generated, ran: false};
-  if (!/^[a-z]+$/.test(sample)) throw Error('Unknown sample name.');
-  const hash = await crypto.subtle.digest('SHA-256', main);
-  const actual = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
-  const expected = await (await resource(sample + '.sha256')).text();
-  if (actual !== expected.trim()) throw Error('The example and compiler versions differ. Reload to get matching files.');
-  const execution = await execute(sample + '.wasm', [sample, argument]);
-  return {...execution, ...generated, ran: true, output: compilation.output + execution.output};
+  const error = files.get('wasm-error.txt');
+  if (error) return {...generated, code: -2, output: 'Wasm generation failed\n' + decoder.decode(error.data)};
+  const wasm = files.get('program.wasm')?.data;
+  if (!wasm) throw Error('Missing generated WebAssembly. Reload to update the compiler.');
+  try {
+    const program = await WebAssembly.compile(wasm);
+    const execution = await execute(program, ['program', argument]);
+    return {...execution, ...generated, wasm, output: compilation.output + execution.output};
+  } catch (error) {
+    return {...generated, code: -3, output: compilation.output + 'WebAssembly error: ' + error.message};
+  }
 }
 
 self.onmessage = async ({data}) => {

@@ -1,4 +1,4 @@
-module Playground exposing (Example, Phase(..), ResultData, Tab(..), accept, examples, matching, tabTitle)
+module Playground exposing (Example, Phase(..), ResultData, Tab(..), accept, examples, tabTitle)
 
 import Json.Decode as D exposing (Decoder)
 
@@ -16,11 +16,6 @@ examples =
             (D.field "source" D.string)
             (D.field "argument" D.string)
         )
-
-
-matching : String -> List Example -> Maybe Example
-matching source =
-    List.filter (\e -> e.source == source) >> List.head
 
 
 type Tab
@@ -43,7 +38,7 @@ tabTitle tab =
 
 
 type alias ResultData =
-    { output : String, rust : String, report : String, ran : Bool }
+    { output : String, rust : String, report : String, code : Int }
 
 
 type Phase
@@ -59,16 +54,21 @@ reply =
     D.field "code" D.int
         |> D.andThen
             (\code ->
+                let
+                    generated : Decoder Phase
+                    generated =
+                        D.map4 ResultData
+                            (D.field "output" D.string)
+                            (D.field "rust" D.string)
+                            (D.field "report" D.string)
+                            (D.succeed code)
+                            |> D.map Done
+                in
                 if code == 0 then
-                    D.map4 ResultData
-                        (D.field "output" D.string)
-                        (D.field "rust" D.string)
-                        (D.field "report" D.string)
-                        (D.field "ran" D.bool)
-                        |> D.map Done
+                    generated
 
                 else
-                    D.map (Failed code) (D.field "output" D.string)
+                    D.oneOf [ generated, D.map (Failed code) (D.field "output" D.string) ]
             )
 
 

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
+import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const {chromium} = await import(process.env.PW_PATH + '/index.mjs');
 const site = process.argv[2];
@@ -45,8 +46,17 @@ try {
   await page.fill('#arg','15');
   await page.getByRole('button',{name:/Run/}).click();
   await run('610');
-  await page.locator('textarea').fill('defmodule Try do\n  def main, do: IO.puts("novel")\nend\n');
-  await page.getByText('Emit Rust',{exact:true}).click();
+  const compile = async source => {
+    await page.fill('textarea',source);
+    assert.equal(await page.getByText(/Download .wasm/).count(),0);
+    await page.getByRole('button',{name:/Run/}).click();
+  };
+  const offline = [];
+  const record = r=>offline.push(r.url());
+  page.context().on('request',record);
+  await page.context().setOffline(true);
+  await compile('defmodule Try do\n  def main, do: IO.puts("novel")\nend\n');
+  await run('novel');
   await page.waitForSelector('.ok');
   await page.getByText('Analysis',{exact:true}).click();
   await page.locator('pre').filter({hasText:'Try.main/0'}).waitFor();
@@ -55,9 +65,72 @@ try {
   await page.waitForSelector("pre.rust");
   assert.match(await page.locator('pre').innerText(),/fn exn_/);
   assert.equal(await page.locator('a[download]').count(),0);
-  await page.fill('textarea','defmodule Broken do');
-  await page.getByText('Emit Rust',{exact:true}).click();
+  const source = 'defmodule Calc do\n  def main, do: IO.inspect(String.to_integer(hd(System.argv()))*3+4)\nend\n';
+  await compile(source);
+  await run('49');
+  const download = async () => {
+    const event = page.waitForEvent('download');
+    await page.getByText(/Download .wasm/).click();
+    const file = await event;
+    assert.equal(file.suggestedFilename(),'program.wasm');
+    const path = await file.path();
+    const bytes = await readFile(path);
+    assert(WebAssembly.validate(bytes));
+    const output = execFileSync(process.env.WASMTIME,['run','-C','cache=n',path,'7'],{encoding:'utf8'});
+    return {bytes, output};
+  };
+  const first = await download();
+  assert.equal(first.output,'25\n');
+  await compile(source.replace('*3','*5'));
+  await run('79');
+  const second = await download();
+  assert.equal(second.output,'39\n');
+  assert(!first.bytes.equals(second.bytes));
+  await compile(`defmodule Gate do
+  def main do
+    [s] = System.argv()
+    IO.puts(check(String.to_integer(s)))
+  end
+  defp check(x) when x < 0 when x > 10, do: "outside"
+  defp check(_), do: "inside"
+end
+`);
+  await run("outside");
+  for (const [arg, answer] of [["0","inside"],["10","inside"],["-1","outside"]]) {
+    await page.fill('#arg',arg);
+    await page.keyboard.press('Control+Enter');
+    await run(answer);
+  }
+  await page.fill('#arg','wrong');
+  await page.keyboard.press('Control+Enter');
+  await page.locator('.error').filter({hasText:'Runtime error'}).waitFor();
+  assert.equal(await page.getByText(/Download .wasm/).count(),0);
+  await compile('defmodule Try do\n  def main, do: IO.inspect(%{answer: 42})\nend\n');
+  await page.locator('.error').filter({hasText:/Wasm generation failed.*Line 2:.*Map/s}).waitFor();
+  assert.equal(await page.locator('.ok').count(),0);
+  await page.getByText('Rust',{exact:true}).click();
+  await page.waitForSelector('pre.rust');
+  // Only fixed test sources go to the independent Elixir oracle.
+  const oracle = (program,entry) => execFileSync(process.env.ELIXIR,
+    ['-e',program + '\n' + entry],{encoding:'utf8',env:{...process.env,ERL_FLAGS:'+S 2'}}).trim();
+  const loop = 'defmodule Countdown do\n  def main do\n    IO.puts("before")\n    IO.inspect(loop(10000))\n  end\n  defp loop(0), do: :ok\n  defp loop(n), do: loop(n - 1)\nend';
+  assert.equal(oracle(loop,'Countdown.main()'),'before\n:ok');
+  await compile(loop);
+  await run('before\n:ok');
+  await compile(loop.replace('10000','100000'));
+  await page.locator('.error').filter({hasText:/before\s+Runtime error: .*limit/}).waitFor();
+  await compile(loop.replace('10000','3000').replace('do: loop(n - 1)', 'do: (IO.puts("12345678901234567890123456789012345678901234567890"); loop(n - 1))'));
+  await page.locator('.error').filter({hasText:/before[\s\S]+Runtime error: Output exceeds/}).waitFor();
+  const formatting = 'defmodule Format do\n  def main do\n    IO.inspect(1.0e20)\n    IO.inspect(1.0e-5)\n    IO.inspect([72,105,10])\n  end\nend';
+  const expected = oracle(formatting,'Format.main()');
+  assert.equal(expected,'1.0e20\n1.0e-5\n~c"Hi\\n"');
+  await compile(formatting);
+  await run(expected);
+  await compile('defmodule Broken do');
   await page.waitForSelector('.error');
+  assert.deepEqual(offline,[]);
+  page.context().off('request',record);
+  await page.context().setOffline(false);
   assert.match(await page.locator('.error').innerText(),/error|unexpected/i);
   await page.getByText(/Reset/).click();
   await page.locator(".error").waitFor({state:"detached"});
@@ -102,7 +175,8 @@ try {
     let release;
     const gate = new Promise(resolve=>{release=resolve});
     await page.route('**/assets/exn.wasm',async r=>{await gate; await r.continue()});
-    await page.locator('.samples a').first().click();
+    await page.goto(url);
+    await page.reload();
     await page.getByRole('button',{name:/Stop/}).click();
     release();
     await page.locator('.prompt').filter({hasText:'Canceled'}).waitFor();
@@ -114,7 +188,7 @@ try {
     await page.waitForSelector('.out');
   }
   assert.deepEqual(errors,[]);
-  console.log('Verified examples, Unicode, custom source, diagnostics, recovery, history and layout.');
+  console.log('Verified examples, Unicode, offline compilation, standalone downloads with new inputs, compiler, backend and runtime errors, recovery, history and layout.');
 }finally{
   await browser.close();
   server.close();
