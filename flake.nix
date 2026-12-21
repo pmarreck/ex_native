@@ -1972,15 +1972,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      malformedGraphemeEvidence = pkgs.runCommand "exnative-malformed-grapheme-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      malformedGraphemeEvidence = quietScriptEvidence {
+        name = "malformed-grapheme";
+        fixture = ./tests/stdlib/prerequisites/malformed_grapheme.ex;
+        entry = "NativeMalformedGraphemeContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/malformed_grapheme.ex} \
-          -e 'NativeMalformedGraphemeContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${malformedGraphemeApp} \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -2340,15 +2336,11 @@
             has("Function.info/2") and has("erlang.make_fun/3") and has("Function.capture/3"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      posixTimeEvidence = pkgs.runCommand "exnative-posix-time-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      posixTimeEvidence = quietScriptEvidence {
+        name = "posix-time";
+        fixture = ./tests/stdlib/prerequisites/posix_time.ex;
+        entry = "NativePosixTimeContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/posix_time.ex} \
-          -e 'NativePosixTimeContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${posixTimeApp} \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -2366,15 +2358,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      calendarUnixEvidence = pkgs.runCommand "exnative-calendar-unix-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarUnixEvidence = quietScriptEvidence {
+        name = "calendar-unix";
+        fixture = ./tests/stdlib/prerequisites/calendar_unix.ex;
+        entry = "NativeCalendarUnixContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/calendar_unix.ex} \
-          -e 'NativeCalendarUnixContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${calendarUnixApp} \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -3720,15 +3708,20 @@
           (.adapters | has("exnative_bif.update_struct_field/3") and has("exnative_bif.validate_struct_result/2"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      mapIteratorEvidence = pkgs.runCommand "exnative-map-iterator-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      mapIteratorEvidence = compareCorpus "map-iterator" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/map_iterator.ex} \
           -e 'NativeMapIteratorContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        timeout 120 elixir -e 'IO.puts(Exception.format_banner(:error,
+          %KeyError{key: {:missing, 2}, term: %{item: 1}}));
+          IO.puts(Exception.format_banner(:error, %BadMapError{term: :invalid}));
+          IO.puts(Exception.format_banner(:error, %KeyError{key: :absent, term: %{item: 1}}))' > "$out/beam-key-error.banner"
+        for workers in 1 2 4; do
+          prefix="$out/actor-$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/prerequisites/map_iterator.ex} \
+            -e 'Logger.configure(level: :none); NativeMapIteratorContract.actor_required()' \
+            > "$prefix.beam" 2> "$prefix.beam.stderr"
+        done
+      '' ''
         test ! -s "$out/beam.stderr"
         grep -Fxq ':callback_badarg' "$out/beam.out"
         test "$(tail -n 1 "$out/beam.out")" = completed
@@ -3746,15 +3739,8 @@
             has("erlang.map_get/2") and has("Map.fetch!/2") and has("maps.is_key/2") and has("maps.update/3"))
         ' "$report"
         cp "$report" "$out/reachability.json"
-        timeout 120 elixir -e 'IO.puts(Exception.format_banner(:error,
-          %KeyError{key: {:missing, 2}, term: %{item: 1}}));
-          IO.puts(Exception.format_banner(:error, %BadMapError{term: :invalid}));
-          IO.puts(Exception.format_banner(:error, %KeyError{key: :absent, term: %{item: 1}}))' > "$out/beam-key-error.banner"
         for workers in 1 2 4; do
           prefix="$out/actor-$workers"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/prerequisites/map_iterator.ex} \
-            -e 'Logger.configure(level: :none); NativeMapIteratorContract.actor_required()' \
-            > "$prefix.beam" 2> "$prefix.beam.stderr"
           test ! -s "$prefix.beam.stderr"
           grep -Fq '{:strict_monitor, {:missing, 2}, ' "$prefix.beam"
           grep -Fxq 'maps.is_key monitor matched' "$prefix.beam"
@@ -3831,15 +3817,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      stringCapitalizeEvidence = pkgs.runCommand "exnative-string-capitalize-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      stringCapitalizeEvidence = quietScriptEvidence {
+        name = "string-capitalize";
+        fixture = ./tests/stdlib/prerequisites/string_capitalize.ex;
+        entry = "NativeStringCapitalizeContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_capitalize.ex} \
-          -e 'NativeStringCapitalizeContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${stringCapitalizeApp} \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -4089,25 +4071,23 @@
               has("erlang.get_keys/1") and has("erlang.erase/0"))' "$report"
         done
       '';
-      erlangMatchErrorEvidence = pkgs.runCommand "exnative-erlang-match-error-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
+      erlangMatchErrorEvidence = compareCorpus "erlang-match-error" ''
         mkdir -p "$out/main" "$out/actor"
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/erlang_match_error.ex} \
           -e 'NativeErlangMatchErrorContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        for workers in 1 2 4; do
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/erlang_match_error.ex} \
+            -e 'Logger.configure(level: :none); NativeErlangMatchErrorContract.actor()' \
+            > "$out/actor/$workers.beam" 2> "$out/actor/$workers.beam.stderr"
+        done
+      '' ''
         timeout 120 env -i PATH=/unavailable ${erlangMatchErrorApp} > "$out/native.out" 2> "$out/native.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         cmp "$out/beam.out" "$out/native.out"
         cmp "$out/beam.stderr" "$out/native.stderr"
         printf '%s\n' '** (BadMapError) expected a map, got:' "" '    5' "" > "$out/actor/stderr.expected"
         for workers in 1 2 4; do
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/erlang_match_error.ex} \
-            -e 'Logger.configure(level: :none); NativeErlangMatchErrorContract.actor()' \
-            > "$out/actor/$workers.beam" 2> "$out/actor/$workers.beam.stderr"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${erlangMatchErrorActor} \
             > "$out/actor/$workers.native" 2> "$out/actor/$workers.native.stderr"
           test "$(tail -n 1 "$out/actor/$workers.beam")" = 'actor completed'
@@ -4197,15 +4177,17 @@
             (.adapters | has("erlang.error/1"))' "$report"
         done
       '';
-      ioWriteEvidence = pkgs.runCommand "exnative-io-write-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      ioWriteEvidence = compareCorpus "io-write" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/io_write.ex} \
           -e 'NativeIoWriteContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        mkdir "$out/actor"
+        for workers in 1 2 4; do
+          prefix="$out/actor/$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/process_io_output.ex} \
+            -e 'NativeProcessIOOutputContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+        done
+      '' ''
         timeout 120 env -i PATH=/unavailable ${ioWriteApp} \
           > "$out/native.out" 2> "$out/native.stderr"
         cmp "$out/beam.out" "$out/native.out"
@@ -4215,12 +4197,8 @@
           > "$out/bare.stdout" 2> "$out/bare.stderr"
         printf '%s' '→' | cmp - "$out/bare.stdout"
         test ! -s "$out/bare.stderr"
-        mkdir "$out/actor"
         for workers in 1 2 4; do
           prefix="$out/actor/$workers"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/process_io_output.ex} \
-            -e 'NativeProcessIOOutputContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
           test "$(tail -n 1 "$prefix.beam")" = completed
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${actorIoWriteApp} \
             > "$prefix.native" 2> "$prefix.native.stderr"; then
@@ -5101,7 +5079,18 @@
         timeout 120 elixir -pa "$out/beam" -e '${entry}()' \
           > "$out/beam.out" 2> "$out/beam.stderr"
       '';
-      scriptEvidence = { name, fixture, entry }: compareCorpus name ''
+      scriptEvidence = scriptWith compareCorpus;
+      # These fixtures historically published only stdout from Elixir.
+      # Reject unexpected diagnostics while keeping the evidence layout.
+      quietScriptEvidence = scriptWith (compareReferenceWith {
+        environment = { ERL_CRASH_DUMP_SECONDS = 0; };
+        copy = reference: ''
+          cp ${reference}/beam.out "$out/"
+          cp ${reference}/beam.stderr beam.stderr
+          test ! -s beam.stderr || { cat beam.stderr >&2; exit 1; }
+        '';
+      });
+      scriptWith = compare: { name, fixture, entry }: compare name ''
         timeout 120 elixir -r ${fixture} \
           -e '${entry}()' > "$out/beam.out" 2> "$out/beam.stderr"
       '';
@@ -5542,15 +5531,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      registryDuplicateEvidence = pkgs.runCommand "exnative-registry-duplicate-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      registryDuplicateEvidence = quietScriptEvidence {
+        name = "registry-duplicate";
+        fixture = ./tests/stdlib/native/registry_duplicate.ex;
+        entry = "NativeDuplicateRegistryContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/registry_duplicate.ex} \
-          -e 'NativeDuplicateRegistryContract.main()' > "$out/beam.out"
         for workers in 1 2 4; do
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${registryDuplicateApp} \
             > "$out/native-$workers.out" 2> "$out/native-$workers.stderr" ||
@@ -5604,15 +5589,13 @@
         "NativeTaskLifecycleContract.main/0" { actorVendor = actorBigintVendor; };
       taskStartContextApp = applicationTargetWith "actor" ./tests/stdlib/native "task_start_context"
         "NativeTaskStartContextContract.main/0" { actorVendor = actorBigintVendor; };
-      taskStartContextEvidence = pkgs.runCommand "exnative-task-start-context-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      taskStartContextEvidence = compareCorpus "task-start-context" ''
         for workers in 1 2 4; do
           ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/task_start_context.ex} \
             -e 'NativeTaskStartContextContract.main()' > "$out/beam-$workers.out" 2> "$out/beam-$workers.stderr"
+        done
+      '' ''
+        for workers in 1 2 4; do
           test "$(tail -n 1 "$out/beam-$workers.out")" = completed
           test ! -s "$out/beam-$workers.stderr"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${taskStartContextApp} \
@@ -6083,15 +6066,11 @@
       '';
       registryListenersApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_listeners"
         "NativeRegistryListenersContract.main/0" { actorVendor = actorBigintVendor; };
-      registryListenersEvidence = pkgs.runCommand "exnative-registry-listeners-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      registryListenersEvidence = quietScriptEvidence {
+        name = "registry-listeners";
+        fixture = ./tests/stdlib/native/registry_listeners.ex;
+        entry = "NativeRegistryListenersContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/registry_listeners.ex} \
-          -e 'NativeRegistryListenersContract.main()' > "$out/beam.out"
         for workers in 1 2 4; do
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${registryListenersApp} \
             > "$out/native-$workers.out" 2> "$out/native-$workers.stderr" ||

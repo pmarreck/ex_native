@@ -869,3 +869,40 @@ Five alternating rounds on Linux AMD64 reproduced all 125 outputs.
 Median summed user and system CPU time for the commands fell from
 6.484 to 3.430 seconds. This includes copying the reference results
 and excludes compiling the applications.
+
+### Fixed inputs with stdout evidence
+
+Malformed graphemes, capitalization, POSIX and Unix calendar conversions,
+duplicate registries and registry listeners use six shared reference
+runs. Both preferences keep the existing evidence format. Each now
+also rejects unexpected Elixir stderr. Live clock checks stay separate.
+
+All six references reproduced on forced rebuild. All 76 files in the
+twelve evidence directories retained their contents and modes. The
+first corruption experiment hit read-only reference copies. With
+writable copies in the controls, all 48 one-byte corruptions reached
+their assertions and failed.
+
+Five alternating rounds reproduced all 150 outputs. On Linux AMD64
+median summed command CPU time fell from 8.319 to 4.552 seconds
+including reference copies and excluding application builds.
+
+### Actor checks with a separate reference per scheduler count
+
+The map iterator, Erlang match error, I/O write and task start checks
+each run a fresh Elixir VM for one, two and four schedulers. Both
+runtime preferences now use the same results for the corresponding
+worker count. Including three main runs and the map error banner,
+this reduces Elixir invocations from 32 to 16. Both native profiles
+still check each worker count and their own reachability reports.
+
+Forced rebuilds reproduced all four references. All 142 evidence
+files in the eight directories matched in contents and modes. The
+122 one-byte corruptions all reached the intended checks and failed.
+These covered reference and native stdout and stderr at each worker
+count, all three main comparisons and the map error banner.
+
+All 100 timed outputs matched across five alternating rounds on Linux
+AMD64. Median summed user and system CPU time for the commands fell
+from 22.721 to 11.730 seconds, including reference copies and
+excluding application builds.
