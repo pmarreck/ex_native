@@ -24,10 +24,11 @@ mod protocol;
 mod specs;
 
 use body::compile;
+pub(crate) use protocol::Contract;
 use protocol::Implementation;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -48,6 +49,7 @@ use crate::{Diagnostic, Expanded, Stop, directives, unsupported};
 #[derive(Debug)]
 pub struct ExpandedModule {
     pub name: String,
+    pub(crate) protocol: Option<Rc<protocol::Contract>>,
     pub payload: Expanded<Term>,
     /// Its public functions, which a later module may import, when the
     /// expander expanded it.
@@ -138,9 +140,24 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
     let mut compiled = (*top.compiled).clone();
     // The modules of the files required so far: loaded, not the file's.
     let mut required: Vec<(String, Option<Exports>)> = (*top.loaded).clone().into_iter().collect();
+    let mut protocols = BTreeMap::new();
+    let mut available = top.protocols.clone();
     for step in pending {
         let (declaration, mut e) = match step {
             Pending::Module(declaration, e) => (declaration, e),
+            Pending::Protocol(contract, e) => {
+                let contract = Rc::new(contract);
+                let module = contract.build(e.clone(), &compiled)?;
+                Rc::make_mut(&mut available).insert(module.name.clone(), contract.clone());
+                if !top.discovering
+                    && let Ok(payload) = &module.payload
+                {
+                    compiled.insert(module.name.clone(), Rc::new(payload.clone()));
+                }
+                protocols.insert(module.name.clone(), (modules.len(), e));
+                modules.push(module);
+                continue;
+            }
             Pending::Require(path, e) => {
                 for done in require_file::require(&path, &e)? {
                     if let Ok(payload) = &done.payload {
@@ -163,6 +180,7 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
                 .collect(),
         );
         e.compiled = Rc::new(compiled.clone());
+        e.protocols = available.clone();
         let start = modules.len();
         if let Some(mut rejection) = compile_module(declaration, e, &mut modules)? {
             rejection.warnings = top.warnings.take();
@@ -172,6 +190,36 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
         for done in &modules[start..] {
             if let Ok(payload) = &done.payload {
                 compiled.insert(done.name.clone(), Rc::new(payload.clone()));
+            }
+        }
+        // Later attributes may evaluate the protocol immediately. Update
+        // the loaded payload and emitted code together after a defimpl,
+        // including implementations nested inside another module.
+        if !top.discovering && !available.is_empty() {
+            let changed: BTreeSet<_> = modules[start..]
+                .iter()
+                .filter_map(|m| m.implements().map(str::to_owned))
+                .collect();
+            for name in changed {
+                let Some(contract) = available.get(&name) else {
+                    continue;
+                };
+                let local = protocols.get(&name);
+                let mut env = local.map_or(&top, |(_, e)| e).clone();
+                // Refreshing an imported protocol does not declare it in
+                // the implementation file. Preserve real redefinition warnings.
+                if local.is_none() {
+                    Rc::make_mut(&mut env.loaded).remove(&name);
+                }
+                let linked = contract.build(env, &compiled)?;
+                if !top.discovering
+                    && let Ok(payload) = &linked.payload
+                {
+                    compiled.insert(name, Rc::new(payload.clone()));
+                }
+                if let Some((index, _)) = local {
+                    modules[*index] = linked;
+                }
             }
         }
     }
@@ -187,6 +235,7 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
 
 /// What the top level does, in order, once it has expanded.
 enum Pending {
+    Protocol(protocol::Contract, Env),
     /// A module it defines: its metadata, name, body and the environment
     /// its `defmodule` captured.
     Module(Declaration, Env),
@@ -250,6 +299,13 @@ fn top_level(
     };
     let args = list(args).unwrap_or_default();
     match name.as_str() {
+        "defprotocol" => {
+            pending.push(Pending::Protocol(
+                protocol::Contract::read(meta, args, top)?,
+                top.clone(),
+            ));
+            Ok(None)
+        }
         "__block__" => {
             for form in args {
                 if let Some(rejection) = top_level(form, fast, s, top, pending)? {
@@ -390,9 +446,20 @@ fn compile_module(
                 name: module,
                 payload: Err(stop),
                 default_exception: false,
+                protocol: None,
                 exports: None,
             });
             Ok(None)
         }
+    }
+}
+
+impl ExpandedModule {
+    pub fn is_protocol(&self) -> bool {
+        self.protocol.is_some()
+    }
+
+    pub(crate) fn implements(&self) -> Option<&str> {
+        protocol::implemented_protocol(self.payload.as_ref().ok()?)
     }
 }

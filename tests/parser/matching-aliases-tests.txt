@@ -463,6 +463,7 @@ tests/project/selected-exception.ex
 tests/project/bound-erlang.ex
 tests/project/mixed-arithmetic.ex
 tests/project/mixed-undefined.ex
+tests/project/protocol-dispatch.ex
 tests/project/mixed-protocol.ex
 tests/project/dead-link.ex
 tests/project/table-delete.ex

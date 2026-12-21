@@ -1,6 +1,10 @@
 //! defimpl/2 and defimpl/3, from the public protocol contract and debug
 //! information recorded for implementations of the standard protocols.
 
+mod contract;
+mod dispatch_body;
+pub(crate) use contract::Contract;
+
 use exnative_syntax::term::Term;
 
 use super::{Declaration, do_block, module_name};
@@ -49,16 +53,6 @@ pub(super) fn declarations(meta: &Term, args: &[Term], e: &Env) -> Expanded<Vec<
     };
     let body = body.ok_or_else(|| Stop::Unsupported("defimpl without a do block".into()))?;
     let name = module_name(protocol, e)?;
-    if !matches!(
-        name.as_str(),
-        "Elixir.String.Chars"
-            | "Elixir.List.Chars"
-            | "Elixir.Inspect"
-            | "Elixir.Collectable"
-            | "Elixir.Enumerable"
-    ) {
-        return unsupported(format!("defimpl for protocol {name}"));
-    }
     lexical::kernel_macro("defimpl", args.len(), e);
     let targets = list(target).unwrap_or_else(|| std::slice::from_ref(target));
     let body = linify(body, meta::line(meta));
@@ -83,6 +77,27 @@ pub(super) fn declarations(meta: &Term, args: &[Term], e: &Env) -> Expanded<Vec<
 }
 
 impl Implementation {
+    pub(super) fn validate(&self, e: &Env) -> Expanded<()> {
+        let Some(name) = atom(&self.protocol) else {
+            return unsupported("a computed protocol");
+        };
+        if matches!(
+            name,
+            "Elixir.String.Chars"
+                | "Elixir.List.Chars"
+                | "Elixir.Inspect"
+                | "Elixir.Collectable"
+                | "Elixir.Enumerable"
+        ) || e.protocols.contains_key(name)
+            || e.compiled
+                .get(name)
+                .is_some_and(|module| contract::attribute(module, "__protocol__").is_some())
+        {
+            return Ok(());
+        }
+        unsupported(format!("defimpl for unavailable protocol {name}"))
+    }
+
     /// The two literal signatures of __impl__/1. Protocol supplies the
     /// line for the function types. Atom literals have no position.
     pub(super) fn signatures(&self, meta: &Term) -> Vec<Term> {
@@ -155,4 +170,8 @@ impl Implementation {
             .insert(key, Definition::generated("def", meta, clauses));
         Ok(())
     }
+}
+
+pub(super) fn implemented_protocol(payload: &Term) -> Option<&str> {
+    meta::get(contract::attribute(payload, "__impl__")?, "protocol").and_then(atom)
 }

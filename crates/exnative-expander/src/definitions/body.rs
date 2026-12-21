@@ -110,6 +110,7 @@ pub(super) fn compile(
     e.body_bindings = Rc::default();
     e.attributes = Rc::new(RefCell::new(Attributes::default()));
     if let Some(implementation) = implementation {
+        implementation.validate(&e)?;
         implementation.init(&mut e.attributes.borrow_mut());
     }
     e.struct_fields = Rc::new(RefCell::new(None));
@@ -249,6 +250,7 @@ pub(super) fn compile(
         .collect();
     Ok(ExpandedModule {
         name: module.into(),
+        protocol: None,
         default_exception,
         payload: Ok(payload(
             meta,

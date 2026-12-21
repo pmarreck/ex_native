@@ -4,14 +4,18 @@ use super::{module_name, number, tuple};
 use crate::diagnostic::Span;
 use crate::wire::{Spec, SpecType};
 use exnative_eval::bigint::Big;
-use exnative_expander::meta::{atom, list};
+use exnative_expander::meta::{atom, get, list};
 use exnative_expander::quoted::inspect_atom;
 use exnative_syntax::term::{Integer, Term};
 use std::collections::BTreeMap;
 
 type Key = (String, usize);
 
-pub(super) fn collect(attributes: &Term, file: &str) -> Result<BTreeMap<Key, Vec<Spec>>, String> {
+pub(super) fn collect(
+    attributes: &Term,
+    file: &str,
+    definitions: &[Term],
+) -> Result<BTreeMap<Key, Vec<Spec>>, String> {
     let mut specs = BTreeMap::new();
     for attribute in list(attributes).ok_or("invalid typespecs")? {
         let [tag, location, kind, definition] = tuple(attribute) else {
@@ -30,6 +34,9 @@ pub(super) fn collect(attributes: &Term, file: &str) -> Result<BTreeMap<Key, Vec
             atom(name).ok_or("invalid spec name")?.to_owned(),
             number(arity).ok_or("invalid spec arity")? as usize,
         );
+        if key.0 == "__impl__" && key.1 == 1 && reflection_matches(id, clauses, definitions) {
+            continue;
+        }
         let line = number(location)
             .or_else(|| tuple(location).first().and_then(number))
             .ok_or("missing spec location")?;
@@ -215,4 +222,49 @@ pub(super) fn native(functions: &mut [crate::wire::Function]) {
             }
         }
     }
+}
+
+// Protocol reflection has two literal signatures. Check the generated
+// clauses here while the input and return atoms are still available.
+// Generic overloaded user contracts retain their normal diagnostic.
+fn reflection_matches(id: &Term, clauses: &Term, definitions: &[Term]) -> bool {
+    let Some(definition) = definitions.iter().find(|d| tuple(d).first() == Some(id)) else {
+        return false;
+    };
+    let [_, kind, meta, bodies] = tuple(definition) else {
+        return false;
+    };
+    if atom(kind) != Some("def") || get(meta, "context").and_then(atom) != Some("Elixir.Protocol") {
+        return false;
+    }
+    let (Some(specs), Some(bodies)) = (list(clauses), list(bodies)) else {
+        return false;
+    };
+    if specs.len() != 2 || bodies.len() != 2 {
+        return false;
+    }
+    ["for", "protocol"].iter().all(|key| {
+        let Some(value) = bodies.iter().find_map(|body| {
+            let [_, args, guards, result] = tuple(body) else {
+                return None;
+            };
+            let [arg] = list(args)? else { return None };
+            if atom(arg) == Some(*key) && list(guards)?.is_empty() {
+                atom(result)
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+        specs.iter().any(|spec| {
+            let Some([args, ret]) = named(spec, "fun") else {
+                return false;
+            };
+            let Some([arg]) = named(args, "product") else {
+                return false;
+            };
+            atom_literal(arg) == Some(*key) && atom_literal(ret) == Some(value)
+        })
+    })
 }

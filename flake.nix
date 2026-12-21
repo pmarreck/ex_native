@@ -1261,6 +1261,8 @@
         "mixed-arithmetic-actor ${./tests/project/mixed-arithmetic.ex} actor ArithmeticCases.run"
         "mixed-undefined-native ${./tests/project/mixed-undefined.ex} native MixedUndefined.run"
         "mixed-undefined-actor ${./tests/project/mixed-undefined.ex} actor MixedUndefined.run"
+        "protocol-dispatch-native ${./tests/project/protocol-dispatch.ex} native CustomProtocol.run"
+        "protocol-dispatch-actor ${./tests/project/protocol-dispatch.ex} actor CustomProtocol.run"
         "mixed-protocol-native ${./tests/project/mixed-protocol.ex} native MixedProtocol.run"
         "mixed-protocol-actor ${./tests/project/mixed-protocol.ex} actor MixedProtocol.run"
         "bound-device-replies ${./tests/project/dynamic-erlang-error/bound-replies.ex} actor BoundDeviceReply.main"

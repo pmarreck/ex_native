@@ -12,6 +12,8 @@ mod exports;
 pub(crate) use explain::explain;
 mod expressions;
 mod float_frames;
+mod function;
+use function::function;
 mod handlers;
 mod helpers;
 mod library;
@@ -19,6 +21,8 @@ mod map_paths;
 use expressions::expression;
 mod patterns;
 mod project;
+#[cfg(test)]
+mod protocol_tests;
 pub(crate) use project::runtime::{BootValue, BootWrite};
 mod receivers;
 mod regex;
@@ -266,6 +270,9 @@ fn translate(
     modules.retain(|module| module.payload.is_err() || seen.insert(module.name.clone()));
     modules.reverse();
     for module in &modules {
+        if module.is_protocol() {
+            refs.report.helpers.insert(helpers::Helper::ProtocolError);
+        }
         refs.exports.record(module);
         // Nested protocol implementations finish before the enclosing
         // module. Collect every struct before lowering their functions.
@@ -302,12 +309,12 @@ fn translate(
             return Err("unknown module format".into());
         }
         let first_function = functions.len();
-        let mut signatures = specs::collect(specs, file)?;
         let definitions = info
             .iter()
             .find(|(key, _)| atom(key) == Some("definitions"))
             .and_then(|(_, v)| list(v))
             .ok_or("missing definitions")?;
+        let mut signatures = specs::collect(specs, file, definitions)?;
         refs.module.clone_from(&module.name);
         let float_calls = float_frames::Calls::collect(definitions);
         refs.reserved.clear();
@@ -441,46 +448,6 @@ struct Lowering {
     source_reducers: bool,
     lifted: Vec<Function>,
     scope: Option<closures::Scope>,
-}
-
-fn function(
-    module_atom: &str,
-    name: &str,
-    arity: usize,
-    span: Span,
-    implementation: Implementation,
-) -> Function {
-    Function {
-        module: module_name(module_atom).into(),
-        module_atom: Some(module_atom.into()),
-        name: name.into(),
-        arity,
-        public: false,
-        span,
-        implementation: Some(implementation),
-        entry_source: None,
-        function_mfa: None,
-        inspect_ignores_options: false,
-        adapter_fallback: false,
-        native_helper: false,
-        provenance: None,
-        // No stock macro can execute on this source path. The compiler's
-        // dependency check also excludes precompiled frontend inputs.
-        original_macro_expansions: Some(Default::default()),
-        direct_float_frame: None,
-        native_frame_file: None,
-        lifted: false,
-        stack_origin: None,
-        enumerable_source: None,
-        enumerable_reduce_wrapper: false,
-        enumerable_completion: None,
-        enumerable_origin: None,
-        module_params: vec![],
-        registration_params: vec![],
-        read_params: vec![],
-        struct_constructor: None,
-        specs: vec![],
-    }
 }
 
 fn tuple(term: &Term) -> &[Term] {

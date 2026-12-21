@@ -96,7 +96,7 @@ sources! {
     OptionArgv => "option_parser_argv",
     OptionErrors => "option_parser_errors",
     OptionSimilarity => "option_parser_similarity",
-    OptionProtocol => "option_parser_protocol_error",
+    ProtocolError => "option_parser_protocol_error",
     Unicode => "unicode_error",
     Consumers => "enum_consumers",
     Finite => "enum_finite",
@@ -284,7 +284,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             return;
         }
         ("Elixir.OptionParser", "to_argv") => {
-            refs.helpers.insert(OptionProtocol);
+            refs.helpers.insert(ProtocolError);
             return;
         }
         ("Elixir.ExNative.Native.OptionParserErrors", _) => {

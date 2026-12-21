@@ -1535,3 +1535,38 @@ Elixir on native and actor targets with one, two and four workers.
 The built-in message supports scalar values. Custom Inspect callbacks,
 consolidated protocol inventories and multiline pretty printing still
 need separate coverage.
+
+### Source protocols
+
+The Rust expander reads plain callback heads and a literal
+`@fallback_to_any` from `defprotocol`. It builds guarded functions
+for the implementations in the compilation, including target lists
+and an implementation nested in a struct module. A map with an atom
+struct tag uses that tag before the Map implementation. Tags such as
+`Parcel` and `:Parcel` can name the same implementation module.
+The callback receives the original value, and `__impl__(:for)`
+retains the declared target atom.
+
+A first version selected the right implementation at runtime but
+gave a later attribute a stale dispatcher. In a four-file project
+a second caller even retained an early nil after the first caller
+had the right result. Project discovery now makes the protocol
+available to implementation declarations before exposing dispatch
+to compile-time callers. Regression tests check the saved values,
+including a transitive caller, in four source layouts. A separate
+test checks both the lookup and the declared target for `:Integer`.
+
+The standalone comparison exercises fallback, struct and built-in
+dispatch, protocol and implementation metadata, callback reflection,
+a compile-time call and two rescued exceptions with their messages.
+It matched pinned Elixir on the native target and the actor target
+with one, two and four workers. The same output matched in a
+three-file Mix project with the protocol file ordered first and last.
+With the new fixture, all 246 project entries emitted Rust with
+external tools unavailable. The alias comparison resolved all 20,842
+traced references in 1,031 test files.
+
+Protocols report their unconsolidated state. Computed declarations,
+explicit types in protocol bodies and consolidation remain outside
+this subset. The analyzer can warn about arithmetic in a numeric
+implementation when the caller also supplies atom-tagged maps.

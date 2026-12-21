@@ -20,6 +20,7 @@ use exnative_syntax::term::Term;
 
 use crate::attributes::Attributes;
 use crate::cycles::Cycles;
+use crate::definitions::Contract;
 use crate::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS};
 use crate::lexical::Tracker;
 use crate::unused::Unused;
@@ -220,6 +221,10 @@ pub struct Env {
     pub body_bindings: Rc<RefCell<exnative_eval::value::Bindings>>,
     /// The payloads of the modules the file defined before, whose macros a
     /// call reaches (crate::macros).
+    /// During project discovery a protocol can validate defimpl before
+    /// its finite set of targets is known to the evaluator.
+    pub(crate) discovering: bool,
+    pub(crate) protocols: Rc<BTreeMap<String, Rc<Contract>>>,
     pub compiled: Rc<BTreeMap<String, Rc<Term>>>,
     /// The fields of the module being defined once its `defstruct` ran
     /// (crate::defstruct), shared by every environment of the module.
@@ -296,6 +301,8 @@ impl Env {
             counter: Rc::new(Cell::new(0)),
             attributes: Rc::new(RefCell::new(Attributes::default())),
             body_bindings: Rc::default(),
+            discovering: false,
+            protocols: Rc::default(),
             compiled: Rc::new(BTreeMap::new()),
             struct_fields: Rc::new(RefCell::new(None)),
             enclosing_structs: Rc::default(),
