@@ -48,13 +48,8 @@ impl<'a> Trace<'a, '_> {
                 store: std::ptr::from_ref(expr),
                 caller: None,
             };
-            self.fallbacks.extend(
-                default
-                    .iter()
-                    .filter(|v| matches!(v, Source::Values(..)))
-                    .cloned()
-                    .map(|v| (cell, v, read)),
-            );
+            self.fallbacks
+                .extend(default.iter().cloned().map(|v| (cell, v, read)));
         }
     }
 

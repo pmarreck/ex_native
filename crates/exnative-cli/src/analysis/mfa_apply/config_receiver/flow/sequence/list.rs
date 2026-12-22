@@ -9,6 +9,9 @@ use std::collections::BTreeSet;
 #[derive(Clone)]
 pub(in super::super) struct List {
     pub(super) single: bool,
+    // A whole map may replace every prior field even when a key
+    // is computed. This proves replacement, not key presence.
+    pub(super) computed_map: bool,
     // A direct snapshot can restore this setting or replace another.
     pub(super) map_source: Option<usize>,
     // None in projected_non_atoms means that an entire alternative
@@ -20,6 +23,7 @@ pub(in super::super) struct List {
     pub(super) map_put: Option<MapPut>,
     pub(super) names: Option<BTreeSet<String>>,
     rows: Option<Vec<Row>>,
+    pub(in super::super) bindings: Vec<(u32, Sources)>,
 }
 
 #[derive(Clone)]
@@ -48,6 +52,20 @@ enum Row {
 }
 
 impl List {
+    pub(in super::super) fn bound_map(bindings: Vec<(u32, Sources)>) -> Self {
+        Self {
+            single: false,
+            computed_map: true,
+            map_source: None,
+            projected_non_atoms: Some(BTreeSet::new()),
+            projected_required: Some(BTreeSet::new()),
+            map_put: None,
+            names: None,
+            rows: None,
+            bindings,
+        }
+    }
+
     pub(in super::super) fn new(
         items: &[TypedExpr],
         entries: Option<&[(Sources, Sources)]>,
@@ -92,18 +110,23 @@ impl List {
             });
         Self {
             single: items.len() == 1,
+            computed_map: false,
             map_source: None,
             projected_non_atoms: Some(BTreeSet::new()),
             projected_required: None,
             map_put: None,
             names,
             rows,
+            bindings: Vec::new(),
         }
     }
 
     // A literal map with atom keys has a complete key set, too. Its
     // values are checked by the ordinary map write pass.
-    pub(in super::super) fn map(entries: &[(TypedExpr, TypedExpr)]) -> Option<Self> {
+    pub(in super::super) fn map(
+        entries: &[(TypedExpr, TypedExpr)],
+        values: Option<&[(Sources, Sources)]>,
+    ) -> Option<Self> {
         let names = entries
             .iter()
             .map(|(key, _)| {
@@ -113,15 +136,46 @@ impl List {
                     None
                 }
             })
-            .collect::<Option<_>>()?;
+            .collect::<Option<_>>();
+        let mut required = None;
+        if names.is_none() {
+            // Each possible atom must be covered by the write pass.
+            // A partial summary cannot rule out an older module.
+            let rows = values.filter(|rows| rows.len() == entries.len())?;
+            if rows.iter().any(|(_, values)| {
+                // An observed environment read also carries a complete
+                // origin. The copy pass follows its getter and selection.
+                values.is_empty()
+                    || !values.iter().all(|v| match v {
+                        Source::Stored(..) => true,
+                        Source::Cell(_, _, path, Some(_)) => {
+                            !path.iter().any(|key| key.unresolved())
+                        }
+                        _ => false,
+                    })
+            }) {
+                return None;
+            }
+            required = Some(
+                entries
+                    .iter()
+                    .filter_map(|(key, _)| match &key.kind {
+                        ExprKind::Atom(name) => Some(name.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            );
+        }
         Some(Self {
             single: false,
+            computed_map: names.is_none(),
             map_source: None,
             projected_non_atoms: Some(BTreeSet::new()),
-            projected_required: None,
+            projected_required: required,
             map_put: None,
-            names: Some(names),
+            names,
             rows: None,
+            bindings: Vec::new(),
         })
     }
 
@@ -137,6 +191,7 @@ impl List {
     ) -> Self {
         Self {
             single: false,
+            computed_map: false,
             map_source: None,
             projected_non_atoms: Some(BTreeSet::new()),
             projected_required: None,
@@ -147,18 +202,21 @@ impl List {
             }),
             names: None,
             rows: None,
+            bindings: Vec::new(),
         }
     }
 
     pub(in super::super) fn saved_map(source: usize) -> Self {
         Self {
             single: false,
+            computed_map: false,
             map_source: Some(source),
             projected_non_atoms: Some(BTreeSet::new()),
             projected_required: None,
             map_put: None,
             names: None,
             rows: None,
+            bindings: Vec::new(),
         }
     }
 

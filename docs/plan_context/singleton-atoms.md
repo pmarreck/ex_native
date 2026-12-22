@@ -3348,3 +3348,201 @@ The self-call fixture also checks that the request and timeout expressions
 run in order before the PID or registered name causes a calling_self exit.
 Self-casts share the mailbox with ordinary messages. The current callback
 returns 1 and saves 11, then the queued increment and double yield 24.
+
+### Saved module atoms and defaults after deletion
+
+A scalar read can still observe a configured or startup value. Keep
+only application writes that can reach a read, including a read in a
+helper or the atom arm of a list. If a deletion reaches the getter,
+check the default it selects and retain the source of that alias.
+An explicit atom keeps its ordinary representation.
+
+The earlier compiler rejected a later assignment to Missing.After even
+though pinned Elixir used the saved value. It also accepted a missing
+default that pinned Elixir called after deletion. Check the original
+module, the default, and an unbounded module name independently.
+
+Compare 33 outcomes from 16 programs on both targets with one, two and
+four workers. Check all source positions and twelve full diagnostics.
+
+### Defaults before the first required assignment
+
+If an application or runtime.exs assignment can be skipped, a getter
+can return its default. Track the reaching reads separately. A raising
+fetch cannot supply a value on the absent path. When the default
+comes from a second setting, keep its source for diagnostics. Required
+assignments hide the default, and ordinary data retains its atom role.
+
+Previously a program with a conditional assignment could pass analysis
+even when pinned Elixir called Missing.Fallback.run/1. Check default
+choices in helpers, in the Erlang API, in branches and in saved reads.
+
+Compare 37 outcomes from 18 programs on both targets with one, two
+and four workers. Check source coordinates and twenty full diagnostics.
+
+### Reading one setting as the default for another
+
+A getter evaluates its default eagerly. When that expression reads a
+backup setting, validate the value visible at the backup read, even
+when a later write replaces it before dispatch. Follow nested defaults
+from the outer setting to the inner one. Keep map and keyword selectors
+so diagnostics include the selected field. A folded getter with a
+literal default keeps the source position of that literal.
+
+The earlier analysis missed a module behind two optional assignments
+and rejected a valid saved backup after a later write. Cover both,
+together with deletion, repeated reads and a value that is only printed.
+Compare 36 outcomes from 17 programs in native and actor builds at one,
+two and four workers. Check source positions and 24 full diagnostics.
+
+### Computed map keys without an initial row
+
+A list of maps can have no statically named keys. Keep a row in the
+first pass so the consuming read can identify its field. Replace that
+row with the actual assignments and preserve the full diagnostic path.
+A whole map with tracked atom values replaces previous fields, but a
+computed key alone cannot establish presence. Check skipped writes
+and Map.get defaults separately. A missing local fallback still raises
+UndefinedFunctionError at runtime.
+
+Index receiver aliases once per file on the first remote key lookup.
+Match the receiver token even when expansion inlines the call. The
+index test checks two resolutions among 1,024 unrelated modules and
+excludes duplicate, assumed and typespec facts.
+
+Compare 23 pinned outcomes from 20 programs, including a rescued local
+error, on both targets with one, two and four workers. Verify positions
+and 30 complete missing-module diagnostics.
+
+### Computed fields copied from other settings
+
+A whole-map assignment can store a module fetched from another
+setting. A tracked read with resolved field selectors gives the
+copy pass the same evidence as a literal. Preserve that origin and
+exclude an older module only when the write reaches every read.
+Keep the startup choice when the application can skip the write.
+
+Compare 14 pinned outcomes on both targets with one, two and four
+workers. Verify copied fields and their diagnostic paths, key order,
+cyclic defaults and direct uses. The keyword default of a never-set
+key retains the alias token in the source map. Ten missing-module
+diagnostics cover the selected setting, field and conditional path.
+
+### Configuration keys computed at both write and dispatch
+
+When both ends compute a key, the same runtime atom can reach a
+callback even if startup configuration names no such field. Intersect
+the selectors and retain literal exclusions. Distinguish an unknown
+key from an unknown module in diagnostics. Use the depth of actual
+writes when an unnamed parent would otherwise hide nested fields.
+
+Compare 14 pinned outcomes on both targets with one, two and four
+workers. Confirm all eight invalid requests reach the missing module
+on the reference VM, and check all 16 target diagnostics. Check exact
+source positions for copied, conditional, list and nested callbacks,
+including reads before or after an unrelated replacement.
+
+### Repeated runtime keys in application map updates
+
+A fetch through the same bound atom as a preceding Map.put cannot
+see the startup value. A later insertion through another variable
+can still replace it. Track the last insertion for each key variable
+and retain all later updates through the read. Only apply this proof
+to a verified sequence of updates to the current map. Preserve startup
+possibilities for saved maps, conditional writes and unrelated keys.
+
+Compare 12 pinned outcomes with equal and distinct runtime keys on
+both targets with one, two and four workers. Validate exact positions
+for the live modules and verify 14 diagnostics against seven missing
+module calls on the reference VM. Include the three-level projection
+and literal sibling controls from review.
+
+### Bound keys in application map expressions
+
+Map literals, Map.put and Map.merge retain the final field for a
+repeated key. Follow copies of the same variable and keep possible
+collisions between distinct variables. Evaluate overwritten values for
+their effects. A read from a saved map may still use the startup module,
+even after a fetch from the updated map through the new key.
+
+Compare 32 successful results and nine undefined callbacks with the
+pinned VM. Require the exact source positions for live receivers, all
+192 native and actor executions with one, two and four workers, and
+18 diagnostics with the module name and key path.
+
+### Optional lookups through inserted keys
+
+Track the specific reads where an earlier insertion guarantees a key.
+Map.get, bracket access and :maps.get can then exclude a default from
+the set of receivers while preserving its effects. Respect Erlang
+argument evaluation order. A numeric value may fail an atom guard,
+and a subsequent whole-map write may remove a field. A saved map
+retains the fields it held when it was read.
+
+Use known map writes to type Map.fetch on a previously unset setting
+in the first analysis pass. Check the refined layout on later passes.
+Record the source column of a bare module result in a clause even
+when expansion places the atom at the arrow.
+
+Compare 38 outcomes and ten missing callbacks with the pinned VM.
+Check 228 native and actor executions with one, two and four workers,
+the exact receiver locations and all 20 diagnostics. Include a
+closure and a helper that read the setting after replacement.
+
+### Numeric map updates and prior assertions
+
+A numeric Map.put wins over earlier values at the same bound key.
+Keep the fallback when a subsequent atom guard rejects the number.
+An earlier assertion that a setting is absent checks its value without
+retaining it. Keep the startup value if the earlier read actually
+selects a receiver or a branch may skip the write.
+
+Verify 12 outcomes and four missing callbacks with the pinned VM.
+Check 72 executions and eight full diagnostics on both targets.
+An empty replacement selects the local fallback. A local module
+missing at that point raises UndefinedFunctionError with its original
+module, function and arity.
+
+### Binaries and tuples at a computed key
+
+A binary or tuple replaces the earlier value at the same bound key.
+An atom guard then selects its fallback. The original sources of
+tuple fields remain available for projections. A lookup through a
+second binding can still select the missing callback when the keys
+differ, so both targets must report that configuration error.
+
+The extended guard tests compare 18 successful outcomes and six
+missing callbacks with pinned Mix. The native and actor tests check
+108 runs across three worker counts and 12 full diagnostics.
+
+### Tuple positions in configured values
+
+An application write can supply a tuple through a computed map key.
+Only a field that supplies the module to a call needs a receiver role.
+For example, either occurrence of `MyApp.Second` in
+`{MyApp.Second, MyApp.Second}` can be data while the other is a callback.
+Keep the token location separate from the enclosing diagnostic span.
+A missing module in the second field has a path ending in `elem(1)`.
+
+The previous compiler accepted a missing module and an unrestricted
+choice inside a tuple. The regression checks cover tuple patterns,
+`elem/2`, helper parameters, Erlang map lookup and nested fields.
+Pinned Mix produced 26 successful outcomes and eight undefined calls.
+Both independent targets check 156 runs at one, two and four workers
+and eight complete diagnostics, including the zero-based positions.
+
+### Callback selection from application settings
+
+A conditional runtime configuration write can leave the original module
+in place. The compiler already accounts for both paths during startup.
+Counting the loader again as an application write hid a missing default
+handler. Both targets now check each missing alternative.
+
+An entry from `Application.get_all_env/1` carries its setting and the
+location of the read. A comprehension can select a key in its pattern or
+in a filter, including a filter supplied by a helper. Replacing a setting
+after the read leaves the saved list unchanged.
+
+Pinned Mix produced seven successful outcomes and six undefined calls.
+The independent native and actor tests verify 42 executions at one, two
+and four workers, the exact receiver locations and 12 diagnostics.

@@ -239,12 +239,14 @@ for missing in default override; do
     sed -i 's/MyApp.Handler/MyApp.Other/' optional/config/config.exs
     sed -i 's/MyApp.Other/MyApp.Handler/' optional/config/runtime.exs
   fi
-  if EXN_SELECT=one exn check optional --native --diagnostics json >stdout 2>stderr; then
-    echo "accepted a missing $missing handler in a one-sided write" >&2
-    exit 1
-  fi
-  tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
-  diff -u expected-config-error actual
+  for target in native actor; do
+    if EXN_SELECT=one exn check optional "--$target" --diagnostics json >stdout 2>stderr; then
+      echo "accepted a missing $missing handler in a one-sided write for $target" >&2
+      exit 1
+    fi
+    tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+    diff -u expected-config-error actual
+  done
 done
 # parser corpus: captured optional
 cat >>optional/lib/main.ex <<'EX'

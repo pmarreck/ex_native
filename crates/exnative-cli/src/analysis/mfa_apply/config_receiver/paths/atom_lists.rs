@@ -158,6 +158,7 @@ impl Paths {
                     {
                         self.pair_layout(cell, *key, *value, shapes, startup);
                     } else {
+                        let before = self.list_len(cell);
                         self.row_layout(
                             cell,
                             item,
@@ -166,6 +167,14 @@ impl Paths {
                             &mut Vec::new(),
                             false,
                         );
+                        // A map with only computed keys has no named
+                        // leaf yet. Give the summary a row so a later
+                        // lookup can supply the missing field name.
+                        if matches!(shapes.get(item), Some(crate::shapes::Shape::Map(..)))
+                            && self.list_len(cell) == before
+                        {
+                            self.forwarded_row(cell, Side::Both, None);
+                        }
                     }
                 }
             }

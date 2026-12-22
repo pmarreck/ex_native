@@ -2,11 +2,13 @@
 //! may return several aliases at the same argument position. Keep these
 //! distinct from a bare alias used in a tuple or a direct call.
 mod items;
+mod remote;
 use super::{
     Argument, BTreeMap, Flow, Position, References, Term, atom, child_modules, directory_roles,
     is_true, list, position, remote, returns, triple,
 };
 use items::ListSites;
+use remote::RemoteAliases;
 
 #[derive(Default)]
 pub(super) struct Arguments {
@@ -141,6 +143,7 @@ impl Flow {
 impl Flow {
     pub(in crate::direct) fn argument_sites(&self) -> ArgumentSites {
         ArgumentSites {
+            remote: RemoteAliases::default(),
             returns: self.literal_returns.clone(),
             atoms: self.source.literals.clone(),
             branches: self.source.branches.clone(),
@@ -153,6 +156,7 @@ impl Flow {
 // call and parameter position before carrying a location into analysis.
 #[derive(Default)]
 pub(in crate::direct) struct ArgumentSites {
+    remote: RemoteAliases,
     returns: BTreeMap<Position, Vec<Position>>,
     atoms: BTreeMap<Argument, Position>,
     branches: BTreeMap<Argument, Vec<Position>>,
@@ -287,7 +291,7 @@ impl ArgumentSites {
         } else if let Some(fields) = self.lists.get(key) {
             // Assignment can bind a whole list, a single pair or its
             // map value. Each shape verifies the expanded keys first.
-            fields.locate(arg, refs);
+            fields.locate(arg, refs, &self.remote);
             // An alternative result can itself be an alias. Only visit
             // returned values, never tuple fields, keys, or conditions.
             if let ListSites::Branches(_) = fields
@@ -360,6 +364,7 @@ enum FieldKey {
 enum FieldSite {
     Alias(Position),
     Nested(PairSites),
+    Tuple(Vec<items::ItemSite>),
 }
 impl PairSites {
     fn read(term: &Term) -> Option<Self> {
@@ -381,7 +386,9 @@ impl PairSites {
             {
                 position(meta).map(FieldSite::Alias)
             } else {
-                Self::read(value).map(FieldSite::Nested)
+                Self::read(value).map(FieldSite::Nested).or_else(|| {
+                    items::ItemSite::read(items::ItemSite::tuple(value)?).map(FieldSite::Tuple)
+                })
             };
             fields.push((key, field));
         }
@@ -390,11 +397,18 @@ impl PairSites {
             .any(|(_, site)| site.is_some())
             .then_some(Self { map, fields })
     }
-    fn locate(&self, arg: &mut crate::wire::Expr, refs: &References) {
+    fn locate(&self, arg: &mut crate::wire::Expr, refs: &mut References, remote: &RemoteAliases) {
         use crate::wire::Node;
-        let locate = |site: &Option<FieldSite>, value: &mut crate::wire::Expr| match site {
+        let locate = |site: &Option<FieldSite>,
+                      value: &mut crate::wire::Expr,
+                      refs: &mut References| match site {
             Some(FieldSite::Alias(alias)) => locate_atom(*alias, value, refs),
-            Some(FieldSite::Nested(fields)) => fields.locate(value, refs),
+            Some(FieldSite::Nested(fields)) => fields.locate(value, refs, remote),
+            Some(FieldSite::Tuple(sites)) => {
+                if let Node::Tuple { items } = &mut value.node {
+                    items::ItemSite::locate(sites, items, refs, remote);
+                }
+            }
             None => (),
         };
         if self.map {
@@ -406,10 +420,10 @@ impl PairSites {
                     .fields
                     .iter()
                     .zip(entries.iter())
-                    .all(|((expected, _), (key, _))| expected.matches(key, refs))
+                    .all(|((expected, _), (key, _))| expected.matches(key, refs, remote))
             {
                 for ((_, site), (_, value)) in self.fields.iter().zip(entries) {
-                    locate(site, value);
+                    locate(site, value, refs);
                 }
             }
             return;
@@ -418,7 +432,7 @@ impl PairSites {
             return;
         };
         if items.len() != self.fields.len() || !self.fields.iter().zip(items.iter()).all(|((expected, _), item)| {
-            matches!(&item.node, Node::Tuple { items } if matches!(items.as_slice(), [key, _] if expected.matches(key, refs)))
+            matches!(&item.node, Node::Tuple { items } if matches!(items.as_slice(), [key, _] if expected.matches(key, refs, remote)))
         }) {
             return;
         }
@@ -426,7 +440,7 @@ impl PairSites {
             if let Node::Tuple { items } = &mut item.node
                 && let [_, value] = items.as_mut_slice()
             {
-                locate(site, value);
+                locate(site, value, refs);
             }
         }
     }
@@ -491,7 +505,7 @@ impl FieldKey {
             }
         })
     }
-    fn matches(&self, key: &crate::wire::Expr, refs: &References) -> bool {
+    fn matches(&self, key: &crate::wire::Expr, refs: &References, remote: &RemoteAliases) -> bool {
         use crate::wire::Node;
         let site = (key.span.line as usize, key.span.column as usize);
         match (self, &key.node) {
@@ -509,12 +523,10 @@ impl FieldKey {
             ) if *original == site && *arity == args.len() => {
                 // Match the original module at this exact occurrence, including
                 // calls rewritten by the expander to an Erlang built-in.
-                refs.source.modules.keys().any(|source| {
-                    alias_at(*receiver, source, refs)
-                        && ((source.strip_prefix("Elixir.") == Some(module.as_str())
-                            && called == name)
-                            || exnative_expander::rewrite::inline(source, called, *arity)
-                                == Some((module.as_str(), name.as_str())))
+                remote.at(*receiver, refs).iter().any(|source| {
+                    (source.strip_prefix("Elixir.") == Some(module.as_str()) && called == name)
+                        || exnative_expander::rewrite::inline(source, called, *arity)
+                            == Some((module.as_str(), name.as_str()))
                 })
             }
             (FieldKey::Variable(original), Node::Variable { .. }) => *original == site,

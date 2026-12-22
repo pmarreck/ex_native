@@ -144,6 +144,25 @@ pub(super) fn record(
         }
     };
     match &expr.kind {
+        // A direct eager default is consumed only by this getter.
+        // The receiver pass records its demand when it can be chosen.
+        // Mark a known empty use otherwise, without dropping any
+        // independent demand or suppressing evaluation of the input.
+        ExprKind::Case {
+            subjects,
+            clauses,
+            failure: MatchFailure::Unreachable,
+            ..
+        } if let ([input], [clause]) = (subjects.as_slice(), clauses.as_slice())
+            && clause.checks.is_empty()
+            && clause.bindings.is_empty()
+            && clause.guards.is_empty()
+            && matches!(input.kind, ExprKind::EnvRead { .. })
+            && let ExprKind::EnvRead { absent, .. } = &clause.body.kind
+            && absent.as_deref().is_none_or(subject) =>
+        {
+            discard(input);
+        }
         ExprKind::Block(items) => {
             for item in items.iter().rev().skip(1) {
                 discard(item);

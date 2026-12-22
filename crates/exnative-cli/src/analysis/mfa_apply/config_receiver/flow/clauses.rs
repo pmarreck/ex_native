@@ -100,6 +100,8 @@ impl<'a> Trace<'a, '_> {
             #[cfg(feature = "independent")]
             let prefixes = std::mem::take(&mut self.prefixes);
             let mut shadowed = Vec::new();
+            #[cfg(feature = "independent")]
+            let mut aliases = Vec::new();
             let mut local = vars.clone();
             for check in &clause.checks {
                 // Narrowing a nested subject starts a new projection path
@@ -141,6 +143,18 @@ impl<'a> Trace<'a, '_> {
                     ExprKind::CaseValue { subject, steps } if steps.is_empty() => &inputs[*subject],
                     _ => value,
                 };
+                #[cfg(feature = "independent")]
+                {
+                    let alias = if let ExprKind::Variable(v) = assigned.kind {
+                        Some(*self.key_aliases.get(&v).unwrap_or(&v))
+                    } else {
+                        None
+                    };
+                    aliases.push((*version, self.key_aliases.remove(version)));
+                    if let Some(key) = alias {
+                        self.key_aliases.insert(*version, key);
+                    }
+                }
                 let literal = self.literal(assigned);
                 let previous = self.literals.remove(version);
                 if let Some(entries) = literal {
@@ -156,6 +170,12 @@ impl<'a> Trace<'a, '_> {
             #[cfg(feature = "independent")]
             {
                 self.prefixes = prefixes;
+                for (version, previous) in aliases.into_iter().rev() {
+                    self.key_aliases.remove(&version);
+                    if let Some(key) = previous {
+                        self.key_aliases.insert(version, key);
+                    }
+                }
             }
             for (version, previous) in shadowed.into_iter().rev() {
                 self.literals.remove(&version);

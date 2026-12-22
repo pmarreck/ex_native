@@ -52,7 +52,7 @@ impl Source {
                     continue;
                 }
                 Self::Cell(cell, position, keys, _) => (cell, keys.as_slice(), *position),
-                Self::Entry(cell, name, keys)
+                Self::Entry(cell, name, keys, _)
                     if !keys.is_empty() && keys[0].literal().as_ref() == Some(name) =>
                 {
                     (cell, &keys[1..], None)

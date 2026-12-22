@@ -56,11 +56,13 @@ impl<'a> Trace<'a, '_> {
                 ExprKind::EnvironmentArgument { index, .. } => &arguments[index],
                 _ => value,
             };
-            let sources = match value.kind {
+            let mut sources = match value.kind {
                 ExprKind::EnvironmentArgument { index, .. } => inputs[index].clone(),
                 _ => self.visit(value, vars, subjects),
             };
-            if let Some(input) = self.literal(actual)
+            if let Some(fields) = self.bound_map(actual, &mut sources) {
+                self.lists.insert((cell, site), fields);
+            } else if let Some(input) = self.literal(actual)
                 && let Some(source_cell) = super::calls::direct_getter(input)
                 && matches!(&input.kind,ExprKind::EnvRead { absent, .. }
                     if absent.as_deref().is_none_or(|fallback|matches!(fallback.kind,ExprKind::Raise(..))))
@@ -84,11 +86,14 @@ impl<'a> Trace<'a, '_> {
                     (cell, site),
                     super::sequence::List::new(items, entries.map(Vec::as_slice)),
                 );
-            } else if let Some(TypedExpr {
-                kind: ExprKind::Map(entries),
-                ..
-            }) = self.literal(actual)
-                && let Some(fields) = super::sequence::List::map(entries)
+            } else if let Some(map) = self.literal(actual)
+                && let ExprKind::Map(entries) = &map.kind
+                && let Some(fields) = super::sequence::List::map(
+                    entries,
+                    self.entries
+                        .get(&std::ptr::from_ref(map))
+                        .map(Vec::as_slice),
+                )
             {
                 self.lists.insert((cell, site), fields);
             } else if let Some(TypedExpr {
@@ -156,8 +161,13 @@ pub(super) fn include(
     let cells = &program.application_env;
     let shapes = &program.shapes;
     let mut startup = BTreeMap::new();
+    let scalars = paths.startup_atoms(cells);
     let mut paths = paths.with_application_writes(cells, shapes, &mut startup);
-    let written = cells.iter().any(|cell| cell.written_by_application);
+    let written = cells.iter().any(|cell| cell.written_by_application)
+        || project
+            .runtime_writes
+            .iter()
+            .any(|write| write.optional && write.path.len() == 2);
     // Read-only dispatch can project a key through more than one
     // list tail. Bound the offset by every reachable list literal.
     for function in program.functions.values() {
@@ -173,13 +183,28 @@ pub(super) fn include(
     {
         return Ok(paths);
     }
-    let summaries = super::summary::summaries(shapes, &program.functions, &paths, Some(project));
+    let mut summaries =
+        super::summary::summaries(shapes, &program.functions, &paths, Some(project));
+    if written {
+        let depth = summaries
+            .values()
+            .flat_map(|summary| &summary.writes)
+            .map(|(_, source, _)| fields::depth(source))
+            .max()
+            .unwrap_or(0);
+        // One projection beyond a known leaf is already retained.
+        if depth > paths.depth() + 1 {
+            paths.written_depth = depth;
+            summaries =
+                super::summary::summaries(shapes, &program.functions, &paths, Some(project));
+        }
+    }
     let writes: Writes = summaries
         .values()
         .flat_map(|s| s.writes.iter().cloned())
         .collect();
     let usage = if written {
-        super::sequence::usage(program, &summaries, &writes)
+        super::sequence::usage(program, &summaries, &writes, &paths.boot_set)
     } else {
         Default::default()
     };
@@ -273,6 +298,11 @@ pub(super) fn include(
 
     let mut restored = BTreeSet::new();
     paths.replace_defaults(usage.replacements(&writes, &copied, &paths, &mut restored));
+    if !usage.repeated_keys.is_empty() {
+        let mut covered = paths.application_fields();
+        covered.retain(|(cell, keys)| keys.len() == 1 && usage.repeated_keys.contains_key(cell));
+        paths.replace_defaults(covered);
+    }
     paths.replace_defaults(usage.inserted.clone());
     paths.replace_defaults(
         usage
@@ -281,6 +311,21 @@ pub(super) fn include(
             .map(|&cell| (cell, Vec::new()))
             .collect(),
     );
+    paths.restore_atoms(scalars, &usage.startup_atoms);
+    for (&cell, inputs) in &usage.atom_copies {
+        paths
+            .copies
+            .entry(cell)
+            .or_default()
+            .extend(inputs.iter().cloned().map(|input| (input, None)));
+    }
+    for (&cell, defaults) in &usage.atom_defaults {
+        paths
+            .origins
+            .entry((cell, Vec::new()))
+            .or_default()
+            .extend(defaults.iter().cloned());
+    }
     for (&cell, values) in &usage.atom_stores {
         for &ty in values {
             paths.written_value(cell, Vec::new(), ty, shapes, &mut Vec::new());
@@ -288,8 +333,17 @@ pub(super) fn include(
     }
     program.local_dispatch.origins.retain(|origin| {
         !origin.map_default.as_ref().is_some_and(|lookup| {
-            // The default is dead only if every possible key is present.
+            // A read through a previously inserted binding cannot
+            // miss its key. A guard can still reject the value.
             let cell = lookup.cell;
+            if !lookup.atom_guard
+                && usage
+                    .repeated_keys
+                    .get(&cell)
+                    .is_some_and(|reads| reads.contains(&lookup.read))
+            {
+                return true;
+            }
             lookup.keys.as_ref().is_some_and(|keys| {
                 keys.iter().all(|key| {
                     if lookup.atom_guard && usage.numeric_hit(cell, key, lookup.read) {
@@ -331,12 +385,23 @@ pub(super) fn include(
         let mut keys = Vec::new();
         let mut leaf = source;
         let mut side = Side::Both;
-        while let Source::Member(key, _, next, endpoint) = leaf {
-            if *endpoint != Side::Both {
-                side = *endpoint;
+        loop {
+            match leaf {
+                Source::Member(key, _, next, endpoint) => {
+                    if *endpoint != Side::Both {
+                        side = *endpoint;
+                    }
+                    keys.push(std::borrow::Cow::Borrowed(key));
+                    leaf = next;
+                }
+                Source::TupleField(index, Some(_), next) => {
+                    keys.push(std::borrow::Cow::Owned(
+                        super::super::sources::Selection::named(super::super::tuple_slot(*index)),
+                    ));
+                    leaf = next;
+                }
+                _ => break,
             }
-            keys.push(key);
-            leaf = next;
         }
         // The iteration view must not supply an ordinary first or last
         // lookup, even when this is the first witness for the field.
@@ -392,32 +457,32 @@ pub(super) fn include(
     if !dynamic.is_empty() {
         let candidates = fields::candidates(&paths, &summaries);
         for (cell, keys, leaf, site) in dynamic {
+            if !usage.obsolete_updates.is_empty()
+                && (usage.obsolete_updates.contains(&(site.store, None))
+                    || usage
+                        .obsolete_updates
+                        .contains(&(site.store, Some(leaf.clone()))))
+            {
+                continue;
+            }
             let Source::Stored(ty, origin) = leaf else {
                 unreachable!()
             };
-            for (candidate, names) in &candidates {
-                if cell == *candidate
-                    && keys.len() == names.len()
-                    && keys
-                        .iter()
-                        .zip(names)
-                        .all(|(field, name)| field.may_read(name))
+            let keys: Vec<_> = keys.iter().map(AsRef::as_ref).collect();
+            for names in &fields::selected(&keys, cell, || &candidates) {
+                if (!copied.contains(&cell) || usage.inserted.contains(&(cell, names.clone())))
+                    && (!usage.reads(cell, site, names) || !usage.selects(cell, site, names, leaf))
                 {
-                    if (!copied.contains(&cell) || usage.inserted.contains(&(cell, names.clone())))
-                        && (!usage.reads(cell, site, names)
-                            || !usage.selects(cell, site, names, leaf))
-                    {
-                        continue;
-                    }
-                    if let Some(atom) = origin {
-                        paths
-                            .origins
-                            .entry((cell, names.clone()))
-                            .or_default()
-                            .insert(atom.as_ref().clone());
-                    }
-                    paths.written_value(cell, names.clone(), ty.ty(), shapes, &mut Vec::new());
+                    continue;
                 }
+                if let Some(atom) = origin {
+                    paths
+                        .origins
+                        .entry((cell, names.clone()))
+                        .or_default()
+                        .insert(atom.as_ref().clone());
+                }
+                paths.written_value(cell, names.clone(), ty.ty(), shapes, &mut Vec::new());
             }
         }
     }

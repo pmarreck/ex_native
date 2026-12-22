@@ -109,10 +109,19 @@ pub(super) fn cases(
         let id = format!("{id}.clause.{index}");
         let origin = location(meta, span);
         let (subject, guards) = guarded(head, &id, &origin, refs)?;
+        let pattern = pattern(subject, format!("{id}.pattern.0"), &origin, refs)?;
+        let body = expression(body, format!("{id}.body"), &origin, refs)?;
+        // A bare module result inherits the arrow location after expansion.
+        // Keep the original occurrence distinct from the same atom in a
+        // pattern, guard or neighboring clause. Leave diagnostics in place.
+        if matches!(body.node, Node::Atom { .. }) {
+            refs.argument_sites
+                .locate_return(meta, &body, &mut refs.report);
+        }
         clauses.push(Clause {
-            patterns: vec![pattern(subject, format!("{id}.pattern.0"), &origin, refs)?],
+            patterns: vec![pattern],
             guards,
-            body: expression(body, format!("{id}.body"), &origin, refs)?,
+            body,
             head: None,
         });
     }

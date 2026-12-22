@@ -2,6 +2,21 @@
 use super::{Diagnostic, Failure, Span, Term, warning};
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted_with_warnings};
 
+impl super::Compilation {
+    // Only application sources contribute declared modules and the
+    // token sites of tuple values. Link library definitions afterward.
+    pub(super) fn index_source(&mut self) {
+        for file in &mut self.references {
+            self.project.tuple_sites.take_from(&mut file.tuple_sites);
+        }
+        self.project.source_modules = self
+            .references
+            .iter()
+            .flat_map(|file| file.definitions.iter().cloned())
+            .collect();
+    }
+}
+
 pub(super) fn parse(file: &str, text: &str) -> Result<(Term, Vec<Diagnostic>), String> {
     parse_source(file, text).map_err(|failure| failure.0.message.clone())
 }

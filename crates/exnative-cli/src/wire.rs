@@ -78,6 +78,8 @@ pub struct OkPacket {
 /// A Mix project's applications and the environment a release starts with.
 #[derive(Default)]
 pub struct Project {
+    #[cfg(feature = "independent")]
+    pub tuple_sites: TupleSites,
     /// Exact source declarations, including empty modules shadowing the library.
     #[cfg(feature = "independent")]
     pub source_modules: std::collections::BTreeSet<String>,
@@ -405,6 +407,49 @@ fn section(frame: &mut impl Read) -> io::Result<Vec<u8>> {
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+// An expanded pair can assign the same span to both atoms. Preserve
+// the exact token for receiver analysis separately from the enclosing
+// expression's diagnostic span. Synthetic ids may repeat across files.
+#[cfg(feature = "independent")]
+#[derive(Default)]
+pub(crate) struct TupleSites(BTreeMap<String, Vec<TupleAlias>>);
+
+#[cfg(feature = "independent")]
+struct TupleAlias {
+    file: String,
+    span: (u32, u32),
+    name: String,
+    token: (usize, usize),
+}
+
+#[cfg(feature = "independent")]
+impl TupleSites {
+    pub fn record(&mut self, expr: &Expr, token: (usize, usize)) {
+        if let Node::Atom { value, .. } = &expr.node {
+            self.0.entry(expr.id.clone()).or_default().push(TupleAlias {
+                file: expr.span.file.clone(),
+                span: (expr.span.line, expr.span.column),
+                name: value.clone(),
+                token,
+            });
+        }
+    }
+
+    pub fn take_from(&mut self, other: &mut Self) {
+        for (id, aliases) in std::mem::take(&mut other.0) {
+            self.0.entry(id).or_default().extend(aliases);
+        }
+    }
+
+    pub fn token(&self, id: &str, span: &Span, name: &str) -> Option<(usize, usize)> {
+        let mut matching = self.0.get(id)?.iter().filter(|a| {
+            a.file == span.file && a.span == (span.line, span.column) && a.name == name
+        });
+        let token = matching.next()?.token;
+        matching.all(|a| a.token == token).then_some(token)
+    }
 }
 
 #[cfg(test)]

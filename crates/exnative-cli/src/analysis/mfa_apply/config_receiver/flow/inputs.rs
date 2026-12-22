@@ -161,16 +161,22 @@ impl<'a> Trace<'a, '_> {
             return result
                 .into_iter()
                 .map(|v| match v {
-                    Source::Literal(name) => Source::Stored(
-                        expr.ty.canonical_key(),
-                        Some(Box::new(crate::analysis::app_env::WrittenAtom {
-                            map_default: None,
-                            name,
-                            file: expr.span.file.clone(),
-                            line: expr.span.line as usize,
-                            column: expr.span.column as usize,
-                        })),
-                    ),
+                    Source::Literal(name) => {
+                        let (line, column) = self
+                            .tuple_sites
+                            .and_then(|sites| sites.token(&expr.id, &expr.span, &name))
+                            .unwrap_or((expr.span.line as usize, expr.span.column as usize));
+                        Source::Stored(
+                            expr.ty.canonical_key(),
+                            Some(Box::new(crate::analysis::app_env::WrittenAtom {
+                                map_default: None,
+                                name,
+                                file: expr.span.file.clone(),
+                                line,
+                                column,
+                            })),
+                        )
+                    }
                     Source::Unknown => Source::Stored(expr.ty.canonical_key(), None),
                     other => other.atom_projection(expr.ty.canonical_key()),
                 })

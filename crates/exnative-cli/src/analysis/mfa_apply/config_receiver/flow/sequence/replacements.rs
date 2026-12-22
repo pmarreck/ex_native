@@ -176,6 +176,7 @@ impl Usage {
                             || computed.contains(&(cell, *site))
                             || self.lists.get(&(cell, *site)).is_some_and(|list| {
                                 list.map_source.is_some_and(|source| source != cell)
+                                    || list.computed_map
                                     || list.complete()
                                     || list.forwards(key)
                             })

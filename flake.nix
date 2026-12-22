@@ -1651,6 +1651,18 @@
           ./tests/m0/independent-config-mixed.sh
           ./tests/m0/independent-config-refill.sh
           ./tests/m0/independent-config-forwarded.sh
+          ./tests/m0/independent-config-scalars.sh
+          ./tests/m0/independent-config-absent.sh
+          ./tests/m0/independent-config-backup.sh
+          ./tests/m0/independent-config-remote.sh
+          ./tests/m0/independent-config-incoming.sh
+          ./tests/m0/independent-config-projected.sh
+          ./tests/m0/independent-config-updates.sh
+          ./tests/m0/independent-config-bound.sh
+          ./tests/m0/independent-config-present.sh
+          ./tests/m0/independent-config-numeric.sh
+          ./tests/m0/independent-config-slots.sh
+          ./tests/m0/independent-config-entries.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup

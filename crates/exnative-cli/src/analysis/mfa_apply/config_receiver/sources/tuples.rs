@@ -23,11 +23,27 @@ pub(in super::super) struct Pending {
     pub(in super::super) depth: usize,
 }
 
+// Keep an unpacked configuration field symbolic until the write
+// summaries are available. Local tuples already know their members.
+// Use the same finite depth bound as map projections for recursive calls.
+pub(in super::super) fn projected_field(
+    index: usize,
+    values: &Sources,
+    paths: &super::Paths,
+) -> Sources {
+    select(index, values, Some(paths))
+}
+
+#[cfg(feature = "independent")]
 pub(in super::super) fn field(index: usize, values: &Sources) -> Sources {
+    select(index, values, None)
+}
+
+fn select(index: usize, values: &Sources, paths: Option<&super::Paths>) -> Sources {
     values
         .iter()
         .filter_map(|value| match value {
-            Source::Guarded(tests, inner) => field(index, &Sources::from([*inner.clone()]))
+            Source::Guarded(tests, inner) => select(index, &Sources::from([*inner.clone()]), paths)
                 .into_iter()
                 .next()
                 .map(|value| value.guarded(tests.iter().cloned())),
@@ -49,6 +65,12 @@ pub(in super::super) fn field(index: usize, values: &Sources) -> Sources {
             Source::Parameter(arg, keys) if keys.is_empty() => {
                 Some(Source::FieldParameter(*arg, index, Vec::new()))
             }
+            Source::Cell(..)
+            | Source::FieldParameter(..)
+            | Source::Entry(..)
+            | Source::Parameter(..) => Some(paths.map_or(Source::Unknown, |paths| {
+                value.project(super::Key::Literal(super::super::tuple_slot(index)), paths)
+            })),
             _ => Some(Source::Unknown),
         })
         .collect()

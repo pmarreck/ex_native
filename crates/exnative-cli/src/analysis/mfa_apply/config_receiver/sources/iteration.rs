@@ -227,6 +227,16 @@ impl Source {
                 values.extend(rows.into_iter().map(|v| v.guarded(tests.iter().cloned())));
                 return;
             }
+            // get_all_env/1 already identifies the cell of each
+            // {setting, value} pair. Match the setting here, before
+            // the comprehension projects the value from its pair.
+            Self::Entry(cell, setting, keys, site) if keys.is_empty() => {
+                let key = Key::Literal(setting.clone());
+                values.insert(
+                    Self::Cell(*cell, None, Vec::new(), Some(*site)).guarded(field.tests(&key)),
+                );
+                return;
+            }
             Self::Member(key, _, value, _) => {
                 if !key.removed.contains(&field.key) {
                     values.insert(value.as_ref().clone().guarded(field.tests(&key.key)));
@@ -281,6 +291,9 @@ impl Selection {
     }
 
     pub(in super::super) fn may_read(&self, field: &str) -> bool {
+        if super::super::slot_index(field).is_some() {
+            return matches!(&self.key, Key::Literal(name) if name == field);
+        }
         !matches!(&self.key, Key::Literal(name) if name != field)
             && !self
                 .removed

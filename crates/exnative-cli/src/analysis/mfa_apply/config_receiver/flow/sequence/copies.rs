@@ -5,14 +5,18 @@ use super::{BTreeMap, BTreeSet, List, Selection, Site, Usage};
 pub(super) fn destination_first(
     mut cells: BTreeSet<usize>,
     lists: &BTreeMap<(usize, Site), &List>,
+    defaults: &Fallbacks<'_>,
 ) -> Vec<usize> {
     let mut dependencies = BTreeMap::<usize, BTreeSet<usize>>::new();
     let mut users = BTreeMap::<usize, BTreeSet<usize>>::new();
-    for (&(target, _), list) in lists {
-        if let Some(source) = list.map_source
-            && source != target
-            && cells.contains(&source)
-        {
+    let maps = lists
+        .iter()
+        .filter_map(|(&(target, _), list)| Some((target, list.map_source?)));
+    let backups = defaults
+        .iter()
+        .flat_map(|(&source, reads)| reads.iter().map(move |&(target, _)| (target, source)));
+    for (target, source) in maps.chain(backups) {
+        if source != target && cells.contains(&source) && cells.contains(&target) {
             dependencies.entry(source).or_default().insert(target);
             users.entry(target).or_default().insert(source);
         }
@@ -41,7 +45,38 @@ pub(super) fn destination_first(
     order
 }
 
+// get_env(app, key, fetch_env!(app, backup)) evaluates the backup
+// eagerly. Its value reaches dispatch only if the outer read can miss.
+// Index by the backup setting so we visit each edge once during the pass.
+pub(super) type Fallbacks<'a> = BTreeMap<usize, BTreeSet<(usize, &'a super::Source)>>;
+
 impl Usage {
+    pub(super) fn fallback_reads<'a>(
+        &'a self,
+        index: &'a Fallbacks<'a>,
+        cell: usize,
+        unused: &'a BTreeSet<usize>,
+    ) -> impl Iterator<Item = &'a super::Source> {
+        index
+            .get(&cell)
+            .into_iter()
+            .flatten()
+            .filter_map(|&(target, source)| {
+                // A setting used only as data cannot make a receiver
+                // out of its backup. In a cycle an unvisited target has
+                // neither proof, so conservatively retain that read.
+                if unused.contains(&target) {
+                    return None;
+                }
+                (!self.atom_stores.contains_key(&target)
+                    || self
+                        .atom_copies
+                        .get(&target)
+                        .is_some_and(|set| set.contains(source)))
+                .then_some(source)
+            })
+    }
+
     pub(in super::super) fn copy_fields(
         &self,
         target: usize,

@@ -65,11 +65,16 @@ pub(super) struct Usage {
     reaching: BTreeMap<usize, BTreeSet<Site>>,
     pub(super) inserted: BTreeSet<(usize, Vec<String>)>,
     pub(super) atom_stores: BTreeMap<usize, Vec<crate::analysis::Type>>,
+    pub(super) startup_atoms: BTreeSet<usize>,
+    pub(super) atom_copies: BTreeMap<usize, BTreeSet<Source>>,
+    pub(super) atom_defaults: BTreeMap<usize, BTreeSet<crate::analysis::app_env::WrittenAtom>>,
     deletes: BTreeSet<Site>,
     lists: Lists,
     iterated: BTreeSet<usize>,
     startup: BTreeMap<usize, Demand>,
     restored_maps: BTreeSet<usize>,
+    pub(super) repeated_keys: BTreeMap<usize, BTreeSet<usize>>,
+    pub(super) obsolete_updates: BTreeSet<(Site, Option<Source>)>,
 }
 impl Usage {
     pub(super) fn only_startup(&self, cell: usize, key: &str) -> bool {

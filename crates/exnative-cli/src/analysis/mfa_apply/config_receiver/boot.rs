@@ -43,6 +43,20 @@ impl Analyzer<'_> {
     // During initial analysis the entry runs before the loader is
     // analyzed. Later passes also include arbitrary application writes.
     pub(in crate::analysis) fn post_boot_read(&mut self, cell: usize, layout: Type) -> Type {
+        // A cell created by put_env starts with a placeholder atom
+        // until the first environment refinement. Map.fetch needs the
+        // map shape to type its {:ok, value} arm on that very pass.
+        // The next pass checks the complete set of writes as usual.
+        let entry = &self.env.cells[cell];
+        if entry.initial.is_none()
+            && layout.is_atom()
+            && !self.env_layouts.contains_key(&entry.name)
+            && let Some(stores) = self.env.writes.get(&entry.name)
+            && !stores.is_empty()
+            && stores.iter().all(|ty| self.map_layouts(ty).is_some())
+        {
+            return self.shapes.union(stores.iter());
+        }
         if self.project.runtime_loader.is_none() || !layout.is_atom() || self.in_loader() {
             return layout;
         }

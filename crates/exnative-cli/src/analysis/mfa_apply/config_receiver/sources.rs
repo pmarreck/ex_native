@@ -74,7 +74,7 @@ pub(super) enum Source {
     ),
     // A get_all_env entry needs one extra selection before the
     // receiver path begins. Its key can be supplied by a caller.
-    Entry(usize, String, Vec<Selection>),
+    Entry(usize, String, Vec<Selection>, *const super::TypedExpr),
     // A fetch result only exposes its setting through the value field
     // of {:ok, value}. Keep this projection symbolic through helpers.
     Fetched(usize),
@@ -203,7 +203,7 @@ impl Source {
             | Self::Collected(_, _, _, keys)
             | Self::FieldParameter(_, _, keys)
             | Self::Cell(_, _, keys, _)
-            | Self::Entry(_, _, keys) => {
+            | Self::Entry(_, _, keys, _) => {
                 // One extra step distinguishes the leaf itself from a
                 // lookup inside it. Deeper steps cannot reach a new leaf,
                 // even when a recursive call keeps projecting its input.
@@ -234,8 +234,8 @@ impl Source {
                 Sources::from([Self::Cell(*index, *position, Vec::new(), *site)]),
                 keys,
             ),
-            Self::Entry(index, name, keys) => (
-                Sources::from([Self::Entry(*index, name.clone(), Vec::new())]),
+            Self::Entry(index, name, keys, site) => (
+                Sources::from([Self::Entry(*index, name.clone(), Vec::new(), *site)]),
                 keys,
             ),
             Self::Parameter(index, keys) => (args[*index].clone(), keys),
@@ -290,7 +290,9 @@ impl Source {
                 let payload = field(1, &args[*index]);
                 return Self::fetch_defaults(&payload, Sources::from([*source.clone()]), *guarded);
             }
-            Self::FieldParameter(index, position, keys) => (field(*position, &args[*index]), keys),
+            Self::FieldParameter(index, position, keys) => {
+                (projected_field(*position, &args[*index], paths), keys)
+            }
             Self::Without(root, removed, prepended) => {
                 return exclude(
                     root.resolve_with(args, paths, resolve),
@@ -340,6 +342,12 @@ impl Source {
         let mut roots = roots;
         for key in keys {
             roots = exclude(roots, resolve_removed(&key.removed, args), false);
+            if let Key::Literal(name) = &key.key
+                && let Some(index) = super::slot_index(name)
+            {
+                roots = projected_field(index, &roots, paths);
+                continue;
+            }
             roots = match &key.key {
                 Key::Parameter(index) => lookup(&roots, &args[*index], paths),
                 key => roots
@@ -365,8 +373,10 @@ impl Source {
 
 mod tuples;
 #[cfg(feature = "independent")]
+pub(super) use tuples::field;
+#[cfg(feature = "independent")]
 pub(super) use tuples::{Pending, Response};
-pub(super) use tuples::{field, pair, tuple_field};
+pub(super) use tuples::{pair, projected_field, tuple_field};
 
 pub(super) fn lookup(roots: &Sources, keys: &Sources, paths: &Paths) -> Sources {
     roots

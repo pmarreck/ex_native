@@ -46,6 +46,8 @@ pub(super) fn summaries<'a>(
             let mut trace = Trace {
                 owner: id,
                 #[cfg(feature = "independent")]
+                tuple_sites: writer.map(|p| &p.tuple_sites),
+                #[cfg(feature = "independent")]
                 writes: writer
                     .filter(|p| p.runtime_loader.as_ref() != Some(&id.module))
                     .map(|_| Default::default()),
@@ -81,6 +83,10 @@ pub(super) fn summaries<'a>(
                 prefixes: BTreeMap::new(),
                 literals: BTreeMap::new(),
                 entries: BTreeMap::new(),
+                #[cfg(feature = "independent")]
+                map_fields: BTreeMap::new(),
+                #[cfg(feature = "independent")]
+                key_aliases: BTreeMap::new(),
                 captures: BTreeMap::new(),
                 closure_inputs: BTreeMap::new(),
                 paths,

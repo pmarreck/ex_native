@@ -390,10 +390,41 @@ impl Analyzer<'_> {
     }
 }
 
+// One equivalence class for keys outside the finite set of literals.
+// No atom can contain 256 characters. Keep this path component out of
+// user-facing labels and never intern it in the application atom table.
+const COMPUTED_FIELD: &str = match std::str::from_utf8(&[0; 256]) {
+    Ok(field) => field,
+    Err(_) => unreachable!(),
+};
+
+// Tuple slots and map keys share the finite path vocabulary. The
+// reserved prefix cannot be an atom, including a user-written key such
+// as :"elem(1)". Keep the slot number zero-based, like Kernel.elem/2.
+fn tuple_slot(index: usize) -> String {
+    format!("{COMPUTED_FIELD}{index}")
+}
+
+fn slot_index(component: &str) -> Option<usize> {
+    component.strip_prefix(COMPUTED_FIELD)?.parse().ok()
+}
+
 fn setting(app: &str, key: &str, keys: &[String]) -> String {
     let mut label = format!("config :{app}, :{key}");
     if !keys.is_empty() {
-        label.push_str(&format!(", key path [:{}]", keys.join(", :")));
+        let fields = keys
+            .iter()
+            .map(|field| {
+                if field == COMPUTED_FIELD {
+                    "<computed>".to_owned()
+                } else if let Some(index) = slot_index(field) {
+                    format!("elem({index})")
+                } else {
+                    format!(":{field}")
+                }
+            })
+            .collect::<Vec<_>>();
+        label.push_str(&format!(", key path [{}]", fields.join(", ")));
     }
     label
 }

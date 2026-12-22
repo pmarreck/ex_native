@@ -269,6 +269,8 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 #[cfg(feature = "independent")]
                 source_modules: Default::default(),
                 #[cfg(feature = "independent")]
+                tuple_sites: Default::default(),
+                #[cfg(feature = "independent")]
                 runtime_writes: Default::default(),
                 #[cfg(feature = "independent")]
                 mutable_settings: None,

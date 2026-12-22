@@ -16,6 +16,7 @@ pub(in super::super) fn usage(
     program: &Program,
     summaries: &BTreeMap<FunctionId, Summary<'_>>,
     writes: &Writes,
+    boot_set: &BTreeSet<usize>,
 ) -> Usage {
     let lists: BTreeMap<_, _> = summaries
         .values()
@@ -39,13 +40,15 @@ pub(in super::super) fn usage(
     let mut atoms = BTreeMap::new();
     let mut escaped = BTreeSet::new();
     let mut updates = BTreeMap::new();
-    for f in program.functions.values() {
+    let mut counts = repeated::Counts::default();
+    for (id, f) in &program.functions {
         // Record the single-use map bindings in this same traversal.
         // Walking the whole remaining body once per assignment would
         // make a chain of assignments quadratic.
         let mut bound = BTreeMap::<u32, Option<BoundMap>>::new();
         let mut local = BTreeSet::new();
         f.body.walk(&mut |expr| {
+            counts.record(expr, id == &program.entry);
             // walk visits parents before children. A binding or direct
             // call can account for a child before it is visited. Escape
             // is independent of the setting being checked.
@@ -252,8 +255,36 @@ pub(in super::super) fn usage(
         }
     }
     let mut candidates = candidates;
-    candidates.extend(atoms.keys().map(|(cell, _)| *cell));
-    for cell in super::copies::destination_first(candidates, &lists) {
+    // A conditional runtime.exs setting can select a getter default
+    // even in a program without any subsequent writes.
+    candidates.extend(
+        summaries
+            .values()
+            .flat_map(|s| &s.fallbacks)
+            .map(|(cell, _, _)| *cell)
+            .filter(|cell| {
+                program.application_env[*cell].initial.is_none() && !boot_set.contains(cell)
+            }),
+    );
+    // The runtime loader also contains EnvWrite nodes. Its possible
+    // replacements are already included in the startup choices. Only
+    // application stores can supersede those choices after startup.
+    candidates.extend(atoms.keys().filter_map(|(cell, _)| {
+        program.application_env[*cell]
+            .written_by_application
+            .then_some(*cell)
+    }));
+    let mut defaults = super::copies::Fallbacks::new();
+    for (target, source, _) in summaries.values().flat_map(|s| &s.fallbacks) {
+        if let Source::Cell(input, _, _, Some(_)) = source {
+            defaults
+                .entry(*input)
+                .or_default()
+                .insert((*target, source));
+        }
+    }
+    let mut unused = BTreeSet::new();
+    for cell in super::copies::destination_first(candidates, &lists, &defaults) {
         let keywords =
             program.application_env[cell]
                 .application_writes
@@ -287,7 +318,10 @@ pub(in super::super) fn usage(
             }
             _ => None,
         });
-        for (source, copied) in receivers.chain(copies).chain(items) {
+        let backups = result
+            .fallback_reads(&defaults, cell, &unused)
+            .map(|source| (source, None));
+        for (source, copied) in receivers.chain(copies).chain(items).chain(backups) {
             let mut source = source;
             while let Source::Via(inner) = source {
                 source = inner;
@@ -355,6 +389,9 @@ pub(in super::super) fn usage(
                     use_at.fields.insert(fields);
                 } else {
                     use_at.unknown = true;
+                    if position.is_none() {
+                        use_at.snapshots.insert(site.addr());
+                    }
                 }
                 match position {
                     Some(Position::Collected) => use_at.last = true,
@@ -368,12 +405,14 @@ pub(in super::super) fn usage(
                 }
             }
         }
+        if reads.is_empty() {
+            unused.insert(cell);
+            continue;
+        }
         if reads.values().any(|usage| usage.every) {
             result.iterated.insert(cell);
         }
-        if !reads.is_empty()
-            && let Some(proof) = trace_reads(program, cell, reads, forwarded, &restores, &escaped)
-        {
+        if let Some(proof) = trace_reads(program, cell, reads, forwarded, &restores, &escaped) {
             if let Some(sites) = proof.reaching.get(&cell) {
                 // The layout pass has already joined every possible
                 // assignment into the startup fields. Undo that join
@@ -404,22 +443,17 @@ pub(in super::super) fn usage(
                 {
                     result.restored_maps.insert(cell);
                 }
+                repeated::record(program, &counts, cell, writes, &lists, &mut result);
                 result.capture_insertions(program, cell, sites, writes, &selected);
-                // A scalar assignment replaces the entire startup value.
-                // Require a typed store for every reaching site, and no
-                // read of the old setting before the first assignment.
-                if !sites.is_empty()
-                    && proof
-                        .startup
-                        .get(&cell)
-                        .is_some_and(|d| *d == Demand::default())
-                    && let Some(values) = sites
-                        .iter()
-                        .map(|site| atoms.get(&(cell, *site)).copied())
-                        .collect::<Option<Vec<_>>>()
-                {
-                    result.atom_stores.insert(cell, values);
-                }
+                scalars::record(
+                    &mut result,
+                    cell,
+                    program,
+                    &proof,
+                    &atoms,
+                    summaries,
+                    boot_set.contains(&cell),
+                );
             }
             result.demand.extend(proof.demand.clone());
             result.calls.extend(proof.calls);
@@ -429,6 +463,7 @@ pub(in super::super) fn usage(
                 sites.iter().all(|site| {
                     lists.get(&(cell, *site)).is_some_and(|fields| {
                         fields.map_source.is_some_and(|source| source != cell)
+                            || fields.computed_map
                             || fields.names.is_some()
                             || fields.map_put.is_some()
                     })
@@ -481,6 +516,8 @@ fn update_parameters(function: &crate::analysis::LoweredFunction) -> BTreeSet<us
 }
 
 mod forwarded;
+mod repeated;
+mod scalars;
 use forwarded::trace_reads;
 
 // The lowered assignment holds the read in a case subject. A second

@@ -269,10 +269,17 @@ impl Analyzer<'_> {
                     (true, false) => self.shapes.union([layout, default.ty]),
                     (false, false) => default.ty,
                 };
+                let eager_default = matches!(op, EnvOp::GetDefault | EnvOp::ErlangGetDefault);
                 if !stored {
+                    // Folding the read into the caller's expression loses
+                    // the alias position of a literal module. Keep that
+                    // operand intact for the source-role pass.
+                    #[cfg(feature = "independent")]
+                    if eager_default && matches!(default.kind, ExprKind::Atom(_)) {
+                        return Ok((default.ty, ExprKind::Block(vec![default])));
+                    }
                     return Ok((default.ty, default.kind));
                 }
-                let eager_default = matches!(op, EnvOp::GetDefault | EnvOp::ErlangGetDefault);
                 let absent = (!always_set).then(|| {
                     let kind = if eager_default {
                         ExprKind::CaseValue {

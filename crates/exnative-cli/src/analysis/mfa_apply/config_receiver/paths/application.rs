@@ -1,7 +1,40 @@
 //! Join ordinary application writes with startup choices. Each written
 //! value contributes only to the fields it can actually replace.
 use super::{EnvCell, Leaf, Paths};
+pub(in super::super) struct StartupAtoms(Vec<Leaf>);
+
 impl Paths {
+    // Save only scalar startup choices. They already include required and
+    // optional runtime.exs writes, and preserve unbounded choices.
+    pub(in super::super) fn startup_atoms(&self, cells: &[EnvCell]) -> StartupAtoms {
+        StartupAtoms(
+            self.leaves
+                .iter()
+                .filter(|leaf| {
+                    leaf.position.is_none()
+                        && leaf.keys.is_empty()
+                        && (cells[leaf.cell].written_by_application
+                            || (cells[leaf.cell].initial.is_none()
+                                && !self.boot_set.contains(&leaf.cell)))
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
+    pub(in super::super) fn restore_atoms(
+        &mut self,
+        original: StartupAtoms,
+        visible: &std::collections::BTreeSet<usize>,
+    ) {
+        for leaf in original.0 {
+            if visible.contains(&leaf.cell) {
+                self.replaced.remove(&(leaf.cell, Vec::new()));
+                self.leaves.push(leaf);
+            }
+        }
+    }
+
     // Application writes can run conditionally after startup. Keep the
     // startup choices and join each written field only with the same path.
     pub(in super::super) fn with_application_writes(

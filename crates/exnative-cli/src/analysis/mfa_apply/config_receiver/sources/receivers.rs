@@ -5,7 +5,7 @@ impl Source {
         let (index, keys) = match self {
             Self::Via(directory) => return directory.direct_receivers(paths),
             Self::Cell(index, _, keys, _) => (index, keys.as_slice()),
-            Self::Entry(index, name, keys) => match keys.split_first() {
+            Self::Entry(index, name, keys, _) => match keys.split_first() {
                 Some((
                     Selection {
                         key: Key::Literal(key),

@@ -1,7 +1,7 @@
 //! Track receiver positions through destructuring, including the
 //! number of items consumed by a prefix before binding its tail.
 use super::MatchStep;
-use super::{Source, Sources, Trace, field};
+use super::{Source, Sources, Trace};
 impl Trace<'_, '_> {
     pub(super) fn project(&self, values: &Sources, steps: &[MatchStep]) -> Sources {
         // Variant tests choose a representation. Only a field
@@ -35,7 +35,9 @@ impl Trace<'_, '_> {
                         self.paths,
                     );
                 }
-                MatchStep::Field(i) => projected = field(*i, &projected),
+                MatchStep::Field(i) => {
+                    projected = super::super::sources::projected_field(*i, &projected, self.paths)
+                }
                 MatchStep::MapValue(id) | MatchStep::OwnedMapValue(id) => {
                     projected = self.pattern_slots.get(id).cloned().unwrap_or_default();
                 }

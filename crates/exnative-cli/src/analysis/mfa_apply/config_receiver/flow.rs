@@ -16,6 +16,9 @@ mod iteration;
 mod list;
 #[cfg(feature = "independent")]
 mod mailbox;
+#[cfg(feature = "independent")]
+mod map_fields;
+mod maps;
 mod project;
 #[cfg(feature = "independent")]
 mod sequence;
@@ -28,7 +31,9 @@ mod verify;
 #[cfg(feature = "independent")]
 mod writes;
 use super::paths::{Path, Paths};
-use super::sources::{Source, Sources, field, insert, lookup, pair, via, without};
+#[cfg(feature = "independent")]
+use super::sources::field;
+use super::sources::{Source, Sources, insert, lookup, pair, via, without};
 use crate::analysis::{
     ExprKind, ForCollection, ForDomain, FunctionId, LoweredFunction, MapPart, MapsOperation,
     MatchCheck, MatchStep, Projection, TypedExpr,
@@ -64,6 +69,8 @@ struct Trace<'a, 'b> {
     #[cfg(feature = "independent")]
     writes: Option<writes::Writes>,
     #[cfg(feature = "independent")]
+    tuple_sites: Option<&'b crate::wire::TupleSites>,
+    #[cfg(feature = "independent")]
     fallbacks: writes::Writes,
     #[cfg(feature = "independent")]
     lists: sequence::Lists,
@@ -98,6 +105,10 @@ struct Trace<'a, 'b> {
     // One trace borrows one immutable lowered body. Match an expression
     // by identity even when synthetic expressions share its source id.
     entries: BTreeMap<*const TypedExpr, Vec<(Sources, Sources)>>,
+    #[cfg(feature = "independent")]
+    map_fields: map_fields::Maps,
+    #[cfg(feature = "independent")]
+    key_aliases: BTreeMap<u32, u32>,
     captures: BTreeMap<*const TypedExpr, Vec<Sources>>,
     // Case subjects that are concrete closures with a known environment.
     closure_inputs: BTreeMap<(usize, Option<usize>), *const TypedExpr>,
@@ -197,16 +208,14 @@ impl<'a> Trace<'a, '_> {
                 value,
                 projection:
                     Projection::TupleElement(i) | Projection::ActorTupleElement { index: i, .. },
-            } => field(*i, &self.visit(value, vars, subjects)),
+            } => {
+                super::sources::projected_field(*i, &self.visit(value, vars, subjects), self.paths)
+            }
             // get_all_env/1 appends one optional [{key, value}] per
             // setting. Retain each key until a keyword lookup selects it.
             ExprKind::ListAppend(entry, rest) => {
                 let left = self.visit(entry, vars, subjects);
                 let mut entries = self.visit(rest, vars, subjects);
-                #[cfg(feature = "independent")]
-                if self.writes.is_some() {
-                    return self.join(&[(entry, left), (rest, entries)]);
-                }
                 #[cfg(not(feature = "independent"))]
                 let _ = left;
                 if let ExprKind::EnvRead { cell, present, .. } = &entry.kind
@@ -217,9 +226,21 @@ impl<'a> Trace<'a, '_> {
                     && let ExprKind::Atom(name) = &key.kind
                     && matches!(value.kind, ExprKind::EnvValue)
                 {
-                    entries.insert(Source::Entry(*cell, name.clone(), Vec::new()));
+                    // Preserve the read site even during the write pass.
+                    // An application store can supersede the startup value
+                    // before this list is built, or follow the snapshot.
+                    entries.insert(Source::Entry(
+                        *cell,
+                        name.clone(),
+                        Vec::new(),
+                        std::ptr::from_ref(entry.as_ref()),
+                    ));
                     entries
                 } else {
+                    #[cfg(feature = "independent")]
+                    if self.writes.is_some() {
+                        return self.join(&[(entry, left), (rest, entries)]);
+                    }
                     Sources::from([Source::Unknown])
                 }
             }
@@ -363,63 +384,15 @@ impl<'a> Trace<'a, '_> {
                 )
             }
             ExprKind::List { .. } => self.list(expr, vars, subjects),
-            ExprKind::Map(entries) => {
-                let mut roots = Sources::new();
-                let mut fields_written = Vec::new();
-                for (key, value) in entries {
-                    let keys = self.visit(key, vars, subjects);
-                    let fields = self.visit(value, vars, subjects);
-                    if self
-                        .shapes
-                        .alternatives(&key.ty)
-                        .iter()
-                        .any(|k| k.is_atom())
-                    {
-                        roots = insert(roots, &keys, fields.clone(), expr.ty.canonical_key());
-                        fields_written.push((keys, fields));
-                    }
-                }
-                self.entries
-                    .insert(std::ptr::from_ref(expr), fields_written);
-                roots
-            }
+            ExprKind::Map(entries) => self.map_literal(expr, entries, vars, subjects),
             ExprKind::MapPut {
                 map, key, value, ..
-            } => {
-                let roots = self.visit(map, vars, subjects);
-                let keys = self.visit(key, vars, subjects);
-                let fields = self.visit(value, vars, subjects);
-                // Numeric stores replace an earlier atom even though
-                // the new value itself cannot name a module.
-                #[cfg(feature = "independent")]
-                let fields = if self.writes.is_some()
-                    && self.shapes.singleton_atom(key.ty).is_some()
-                    && (value.ty.is_integer() || value.ty.is_float())
-                {
-                    Sources::from([Source::Stored(value.ty.canonical_key(), None)])
-                } else {
-                    fields
-                };
-                if self
-                    .shapes
-                    .alternatives(&key.ty)
-                    .iter()
-                    .any(|k| k.is_atom())
-                {
-                    insert(roots, &keys, fields, expr.ty.canonical_key())
-                } else {
-                    roots
-                }
-            }
+            } => self.map_put(expr, (map, key, value), vars, subjects),
             ExprKind::Maps {
                 operation: MapsOperation::Merge,
                 operands,
                 ..
-            } => {
-                let seed = self.visit(&operands[0], vars, subjects);
-                let incoming = self.visit(&operands[1], vars, subjects);
-                self.overlay(&operands[1], incoming, seed, expr.ty.canonical_key())
-            }
+            } => self.merge_maps(expr, operands, vars, subjects),
             ExprKind::MapFetch { map, key, .. } => {
                 let roots = self.visit(map, vars, subjects);
                 let keys = self.visit(key, vars, subjects);

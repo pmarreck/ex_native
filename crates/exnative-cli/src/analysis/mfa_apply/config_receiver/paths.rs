@@ -25,6 +25,7 @@ pub(super) struct Path {
     pub(super) further: bool,
 }
 
+#[cfg_attr(feature = "independent", derive(Clone))]
 struct Leaf {
     position: Option<usize>,
     cell: usize,
@@ -45,6 +46,9 @@ type CopySource = (
 
 #[derive(Default)]
 pub(super) struct Paths {
+    // Computed keys do not appear in startup layouts. A write can
+    // still expose a deeper projection through one of those keys.
+    pub(super) written_depth: usize,
     #[cfg(feature = "independent")]
     pub(super) max_list: usize,
     #[cfg(feature = "independent")]
@@ -278,6 +282,13 @@ impl Paths {
                 keys: keys.clone(),
                 atoms: vec![atom.clone()],
             }),
+            ExprKind::Tuple(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    keys.push(super::tuple_slot(index));
+                    self.collect(cell, keys, item, position);
+                    keys.pop();
+                }
+            }
             ExprKind::List { items, tail: None } => {
                 #[cfg(feature = "independent")]
                 {
@@ -449,6 +460,7 @@ impl Paths {
             .map(|leaf| leaf.keys.len())
             .max()
             .unwrap_or(0)
+            .max(self.written_depth)
     }
 
     // An unrestricted key can select every child of this particular
@@ -465,6 +477,7 @@ impl Paths {
                 && !prefix.further
                 && entry.keys.starts_with(keys)
                 && entry.keys.len() > keys.len()
+                && super::slot_index(&entry.keys[keys.len()]).is_none()
             {
                 out.insert(Path {
                     leaf,
