@@ -1,6 +1,7 @@
 //! Independent source reader for Erlang project modules. Emit the same
 //! quoted term representation as the Elixir reader. Unsupported syntax
 //! stops here, before a partially read module can enter the project.
+mod attributes;
 mod bindings;
 mod branches;
 mod data;
@@ -26,6 +27,7 @@ struct Parser<'a> {
     tokens: Vec<Token<'a>>,
     index: usize,
     depth: usize,
+    in_guard: bool,
     exports: BTreeSet<Signature>,
     specifications: BTreeSet<Signature>,
     types: specifications::LocalTypes<'a>,
@@ -51,6 +53,8 @@ enum Mode {
 pub struct Module {
     pub name: String,
     pub forms: Term,
+    /// Ordered Erlang data attributes. Duplicate keys are observable.
+    pub attributes: Vec<(String, Term)>,
     pub definitions: BTreeSet<(String, usize)>,
 }
 
@@ -97,6 +101,7 @@ pub fn module_at(
         )?,
         index: 0,
         depth: 0,
+        in_guard: false,
         exports: BTreeSet::new(),
         specifications: BTreeSet::new(),
         types: specifications::LocalTypes::default(),
@@ -114,71 +119,6 @@ pub fn module_at(
 }
 
 impl<'a> Parser<'a> {
-    // These options have no runtime effect. Validate every named function,
-    // including unreachable ones. Do not discard other compiler options,
-    // such as parse transforms, which can change the program.
-    fn function_attribute(&mut self, attribute: Token<'a>) -> Result<()> {
-        let option = match attribute.text {
-            "spec" => return self.specification(),
-            "type" => return self.type_declaration(),
-            "export_type" if self.definitions.is_empty() => return self.type_exports(),
-            "doc" | "moduledoc" => return self.documentation(attribute),
-            "compile" => "inline",
-            "dialyzer" => "nowarn_function",
-            _ => return Err(attribute.error("unsupported Erlang attribute after function")),
-        };
-        self.require("(")?;
-        self.one_or_list(|parser| {
-            if !parser.eat("{") || !parser.eat(option) {
-                return Err(parser
-                    .peek()
-                    .error(format!("unsupported Erlang {} attribute", attribute.text)));
-            }
-            parser.require(",")?;
-            parser.one_or_list(|parser| {
-                let at = parser.peek();
-                let tuple = parser.eat("{");
-                let signature = parser.signature(if tuple { "," } else { "/" })?;
-                if tuple {
-                    parser.require("}")?;
-                }
-                parser.calls.entry(signature).or_insert(at);
-                Ok(())
-            })?;
-            parser.require("}")
-        })?;
-        self.require(")")?;
-        self.require(".")
-    }
-
-    fn one_or_list(&mut self, mut item: impl FnMut(&mut Self) -> Result<()>) -> Result<()> {
-        if !self.eat("[") {
-            return item(self);
-        }
-        if !self.eat("]") {
-            loop {
-                item(self)?;
-                if self.eat("]") {
-                    break;
-                }
-                self.require(",")?;
-            }
-        }
-        Ok(())
-    }
-
-    fn signature(&mut self, separator: &str) -> Result<Signature> {
-        let name = self.name()?;
-        self.require(separator)?;
-        let arity = self.take()?;
-        let n = arity
-            .text
-            .parse::<usize>()
-            .ok()
-            .filter(|&n| n <= 255)
-            .ok_or_else(|| arity.error("invalid function arity"))?;
-        Ok((name, n))
-    }
     fn peek(&self) -> Token<'a> {
         self.tokens[self.index]
     }
@@ -226,13 +166,14 @@ impl<'a> Parser<'a> {
         self.require(")")?;
         self.require(".")?;
         let mut body = Vec::new();
+        let mut attributes = Vec::new();
         while self.eat("-") {
             let attribute = self.take()?;
             if matches!(
                 attribute.text,
                 "dialyzer" | "compile" | "spec" | "doc" | "moduledoc" | "type" | "export_type"
             ) {
-                self.function_attribute(attribute)?;
+                self.function_attribute(attribute, &mut attributes)?;
                 continue;
             }
             self.require("(")?;
@@ -240,10 +181,14 @@ impl<'a> Parser<'a> {
                 "export" => self.exports()?,
                 "behaviour" | "behavior" => {
                     let name = Term::atom(&self.name()?);
+                    attributes.push((attribute.text.to_owned(), Term::list(vec![name.clone()])));
                     let declaration = attribute.call("behaviour", vec![name]);
                     body.push(attribute.call("@", vec![declaration]));
                 }
                 "record" => self.record_declaration()?,
+                "import_lib" | "vsn" => {
+                    attributes.push((attribute.text.to_owned(), self.attribute_value()?))
+                }
                 _ => return Err(attribute.error("unsupported Erlang attribute")),
             }
             self.require(")")?;
@@ -252,7 +197,7 @@ impl<'a> Parser<'a> {
         while !self.peek().text.is_empty() {
             if self.eat("-") {
                 let attribute = self.take()?;
-                self.function_attribute(attribute)?;
+                self.function_attribute(attribute, &mut attributes)?;
                 continue;
             }
             self.function(&mut body)?;
@@ -279,6 +224,7 @@ impl<'a> Parser<'a> {
             name: module,
             forms,
             definitions: self.definitions,
+            attributes,
         })
     }
 

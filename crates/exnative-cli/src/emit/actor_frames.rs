@@ -152,6 +152,27 @@ fn collect_calls<'a>(
             ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
                 ptr::eq(child, body.as_ref())
             }
+            // Server callbacks execute on the child stack. The start
+            // arguments and options are still evaluated by the parent.
+            ExprKind::GenServerStart(plan) => {
+                ptr::eq(child, &plan.init)
+                    || plan
+                        .report_policy
+                        .as_ref()
+                        .is_some_and(|call| ptr::eq(child, call))
+                    || plan
+                        .terminate
+                        .as_ref()
+                        .is_some_and(|call| ptr::eq(child, call))
+                    || plan.callbacks.iter().any(|c| ptr::eq(child, &c.invocation))
+                    || plan.actions.as_ref().is_some_and(|actions| {
+                        actions
+                            .received
+                            .iter()
+                            .chain(&actions.continued)
+                            .any(|event| ptr::eq(child, &event.invocation))
+                    })
+            }
             kind => tail && is_tail_child(kind, child),
         };
         collect_calls(child, origin, child_is_tail, native, callers, frames);

@@ -179,7 +179,7 @@ pub(super) fn start<'a>(
         write!(rust," {{ Ok(probe) => return gen_server::Init::Occupied(probe.1.clone()), Err(error) => return gen_server::Init::Reject({error}) }} }}, Err(error) => return gen_server::Init::Reject({error}) }} }} ").unwrap();
     }
     rust.push_str("let _outcome = match ");
-    emit_protected(&plan.init, indices, rust, line, mappings, representation);
+    termination::Callback::Init.protect(&plan.init, indices, rust, line, mappings, representation);
     catch_return(plan.init.ty, &plan.initialization, rust, representation);
     let initialized = init_result(plan, representation);
     write!(

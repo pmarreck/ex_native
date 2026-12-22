@@ -975,3 +975,59 @@ A focused regression saw three arms for two tuple reasons and one atom
 reason. Both targets now emit a plan with one tuple arm and one atom arm.
 The existing collection and project comparisons still test the actual
 values delivered by the error handlers.
+
+### Captures through a variable
+
+The Rust frontend lowers `&owner.id/1` through the existing
+`make_fun/3` implementation when the owner is a variable. The
+capture uses the value bound at that point. An alias or a parameter
+can supply the owner. Another argument with the same atom stays data.
+For a captured I/O request, only a matching invocation gives the
+callback in the request tuple a module role.
+
+The independent Erlang comparison invokes the capture, checks its
+module and compares it to captures with matching and different
+names. The actor test uses the variable capture to find a literal
+capture in an ordered ETS table. For `&owner().id/1`, Elixir instead
+expands a local closure. The comparison checks that two calls evaluate
+the owner twice and report a local function.
+
+### Configuration and capture owners
+
+A resolved capture keeps its first operand as the module subject in
+the lowered graph. This allows the configuration pass to trace a read
+through a helper argument. The evaluator checks the configuration
+before looking for an implementation, so a missing configured owner
+reports the setting that supplied it. Startup assignments can replace
+that setting.
+
+The independent project test compares `&owner.run/0` with a capture
+created by `:erlang.make_fun/3`. Both call the same function. The
+receiver report identifies the two owner settings and the module
+used in an export query. Neither the equal data setting nor a
+function selector becomes a module. Replacing either owner with a
+missing module produces `EXN-CONFIG-MODULE`, as does an unbounded
+owner selected at startup. An unchecked variable capture with two
+possible owners still fails with `EXN-TYPE-UNRESOLVED`.
+
+### Exception constructor owners
+
+A variable in `reraise owner, __STACKTRACE__` can hold a module.
+The compiler resolves a known atom as a call to the module's public
+`exception/1` with empty options. The module operand stays in the
+lowered program so its effects run before that constructor. A computed
+owner in the independent fixture prints once on both targets.
+
+The source role reaches the owner through a helper argument. The
+identical ArgumentError atom passed as data keeps its value role.
+The native and actor programs produce the pinned message and original
+source location. A receiver with two possible exception modules
+currently reports `EXN-TYPE-UNRESOLVED`.
+
+Plain `raise owner` keeps the normalization call until the argument
+type is known. The constructor can receive an empty options list
+for an explicit module such as ArgumentError or a user exception.
+Both targets preserve variable text and existing exception structs.
+In particular, an ArgumentError atom in a custom exception's data
+field has no module role. The regression also rejects a fabricated
+stack and one retained from a previous handler on both targets.

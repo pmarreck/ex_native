@@ -91,6 +91,19 @@ impl Analyzer<'_> {
         };
         let transfer = match tag {
             Some("error") => {
+                // A struct raised again must still reach rescue as its original
+                // exception class. Only replace the cause on the caught stack.
+                let reason = if matches!(
+                    self.shapes.get(reason.ty),
+                    Some(super::Shape::Struct { .. })
+                ) {
+                    match self.exception_struct_raise_at(reason, span, Some(RaiseOrigin::Caught))? {
+                        Ok(raised) => return Ok(raised),
+                        Err(raw) => raw,
+                    }
+                } else {
+                    reason
+                };
                 if !super::can_retain_exception_term(&self.shapes, self.target, reason.ty) {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -124,5 +137,52 @@ impl Analyzer<'_> {
         };
         *origin = Some(RaiseOrigin::Caught);
         Ok((ty, kind))
+    }
+}
+
+// Kernel.Utils.raise/1 calls exception/1 with empty options for a module
+// atom. Resolve the owner as for a remote capture, keeping its expression
+// for configuration analysis and for effects before the constructor runs.
+impl Analyzer<'_> {
+    pub(super) fn exception_module(
+        &mut self,
+        owner: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        #[cfg(feature = "independent")]
+        self.check_configured_operand(&owner)?;
+        let module = self.known_dispatch_atom(&owner).ok_or_else(|| {
+            self.reject(
+                "EXN-TYPE-UNRESOLVED",
+                "exception/1 needs a statically resolved module",
+                &owner.span,
+            )
+        })?;
+        if self.receiver_conflict(&module, "exception", 1) {
+            return Err(self.reject(
+                "EXN-CALL",
+                format!("no native exception/1 for {module}"),
+                &owner.span,
+            ));
+        }
+        let target = FunctionId::new(self.project.module_id(&module).as_ref(), "exception", 1);
+        let adapter = self.resolve_call(&target, true, span)?;
+        let options = TypedExpr {
+            id: format!("{}.options", owner.id),
+            span: span.clone(),
+            ty: self.shapes.list(None),
+            kind: ExprKind::List {
+                items: Vec::new(),
+                tail: None,
+            },
+        };
+        let (ty, kind) = self.lower_call(target, adapter, vec![options], span)?;
+        let exception = TypedExpr {
+            id: format!("{}.exception", owner.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        Ok(self.single_module_dispatch(vec![owner], exception))
     }
 }

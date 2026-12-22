@@ -548,6 +548,7 @@ impl Proof<'_> {
             | ExprKind::RegexEscape(_)
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
+            | ExprKind::StrictBoolean(_, _, _)
             | ExprKind::BooleanNot(_)
             | ExprKind::BadBoolean { .. }
             | ExprKind::BadMap { .. }

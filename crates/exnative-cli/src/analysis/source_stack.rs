@@ -44,6 +44,8 @@ impl Analyzer<'_> {
                                 .map(|event| (&event.invocation, false)),
                         );
                     }
+                    // The protected report policy runs after termination.
+                    // Its failures never become monitor or startup reasons.
                     pending.extend(plan.terminate.iter().map(|call| (call, true)));
                 }
                 ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
@@ -75,6 +77,7 @@ impl Analyzer<'_> {
         let sites::Sites {
             raised,
             thrown,
+            erlang,
             exceptions,
             matched,
             bad_boolean,
@@ -91,6 +94,7 @@ impl Analyzer<'_> {
         } = self.failure_sites(pending);
         if raised.is_empty()
             && thrown.is_empty()
+            && erlang.is_empty()
             && exceptions.is_empty()
             && matched.is_empty()
             && bad_boolean.is_empty()
@@ -152,6 +156,13 @@ impl Analyzer<'_> {
                 (kind, FailureLayout { payload, reason })
             })
             .collect();
+        let erlang = erlang
+            .into_iter()
+            .map(|(repr, payload)| {
+                let reason = self.shapes.tuple(vec![payload, stack]);
+                (repr, FailureLayout { payload, reason })
+            })
+            .collect();
         let thrown = thrown
             .into_iter()
             .map(|(repr, ty)| {
@@ -201,6 +212,7 @@ impl Analyzer<'_> {
             error_info,
             raised,
             thrown,
+            erlang,
             exceptions,
             matched,
             bad_boolean,

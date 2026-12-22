@@ -1231,3 +1231,63 @@ derivations to their 113 references. The other 36 pairs match the
 inventory above. They cover live state, shared filesystem or descriptor
 setup, and two checks without an inline reference. The full suite CPU
 comparison, including Cargo reuse, remains open.
+
+### Mix project inputs to the scheduler and expander
+
+Adding the standalone reraise program caused the expander to record
+all its references again. The project search only uses direct children
+of the fixture directory with a mix.exs. Nix now selects exactly those
+directories and retains their full contents, including path dependencies.
+The assembly of environment-lifecycle still uses appenv.
+
+All 17 selected directories matched the original inputs byte for byte.
+Editing a standalone program preserved the derivations for the scheduler,
+expander comparison, oracle and reference recordings. Changing the
+environment-lifecycle fixture or adding another Mix project changed
+all four. A fresh reference build reproduced all 2,150 files with the
+same paths, modes and bytes. The independent comparison matched all 984
+modules. These checks establish cache reuse for the tested edits.
+Whole-suite CPU savings still need a separate measurement.
+
+### Standalone inputs to the expander
+
+Use the parser's existing Elixir source filter on the expander's own
+roots. The same two test runners remain excluded. The original 854
+inputs included 91 files outside the discovery set. All 763 Elixir
+files retained their paths and contents. A shell runner edit reused
+the recording and comparison derivations. Both a change to an Elixir
+program and a newly added program invalidated them.
+
+Comparing the fresh output directly against the unfiltered reference
+found identical names, bytes and modes for 2,150 files, including the
+program and rejection lists and the project recordings. Pinned checks
+still cover 984 modules, 178 rejections and 39 programs with warnings.
+
+### Expander reference inputs
+
+The first recording now separates standalone programs and the
+standard library from the Mix projects. Editing one standalone
+fixture reused all 22 project recordings, saving 44 Mix builds.
+Editing a project reused 585 standalone, 178 rejection and one
+library recording. Editing the oracle invalidated both groups.
+The combined output matched the old recording across all 2,156
+files, including modes. The reproducibility check still runs the
+whole recorder again in a different directory and compares every
+byte. It passed on all 784 recordings, including the two projects
+that intentionally fail to compile.
+
+### Alias comparison
+
+Each program still runs in its own VM and working directory.
+The alias join loads the packaged reference frontend, avoiding
+recompilation of the same support modules in each of 340 VMs.
+All 340 node tables were byte-identical. All file tables matched
+after substituting the frontend store root alone. Both joins checked
+406,425 nodes against 76,719 facts and reported zero conflicts.
+
+For a focused Linux AMD64 comparison take every 42nd entry starting
+with the first of the first 336 sorted program names. Over five
+alternating rounds with two jobs, median user plus system CPU for
+these eight programs was 39.486 seconds from source and 13.326
+seconds packaged. All 40 pairs matched under the same path check.
+This measures frame collection with the frontend already built.

@@ -29,7 +29,8 @@ struct Unit {
     app: String,
     file: String,
     relative: String,
-    forms: Term,
+    attributes: Option<Rc<super::exports::ErlangAttributes>>,
+    forms: Rc<Term>,
 }
 
 impl Unit {
@@ -181,20 +182,25 @@ impl Graph {
             let file = utf8(&path)?.to_owned();
             let relative = utf8(path.strip_prefix(&root).map_err(|e| e.to_string())?)?.to_owned();
             let text = fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
-            let forms = if path.extension().is_some_and(|e| e == "erl") {
-                erlang_module(&path, &file, &text, self, &app)?
+            let (forms, attributes) = if path.extension().is_some_and(|e| e == "erl") {
+                let module = erlang_module(&path, &file, &text, self, &app)?;
+                let forms = Rc::new(module.forms);
+                let attributes =
+                    super::exports::ErlangAttributes::new(forms.clone(), module.attributes);
+                (forms, Some(Rc::new(attributes)))
             } else {
                 let (forms, warnings) = super::parse_source(&file, &text)?;
                 if expected.is_none() {
                     crate::explicit_else::check_source(&file, &forms)?;
                 }
                 self.warnings.extend(warnings);
-                forms
+                (Rc::new(forms), None)
             };
             self.units.push(Unit {
                 app: app.clone(),
                 file,
                 relative,
+                attributes,
                 forms,
             });
         }
@@ -364,7 +370,7 @@ pub(super) fn compile(
                 .find(|s| s.app == unit.app)
                 .ok_or("missing application")?;
             for module in definitions {
-                exports.record(module);
+                exports.record_source(module, unit.attributes.clone());
                 if !modules.insert(module.name.clone()) {
                     return Err(format!("duplicate project module {}", module.name).into());
                 }
@@ -382,6 +388,9 @@ pub(super) fn compile(
     for (unit, result) in graph.units.iter().zip(expanded) {
         flow.enter(out.references.len(), &unit.forms);
         let mut refs = Lowering {
+            // Frames are relative to the owning Mix application. Diagnostics
+            // and explicit macro locations still use the original paths.
+            frame_file: Some(unit.relative.clone()),
             exports: exports.clone(),
             declared: declared.clone(),
             source_reducers: modules.iter().any(|m| super::enumerable::implementation(m)),
@@ -489,15 +498,15 @@ fn erlang_module(
     text: &str,
     graph: &Graph,
     app: &str,
-) -> Result<Term, String> {
+) -> Result<exnative_syntax::erlang::Module, String> {
     use exnative_expander::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS, SPECIAL_FORMS, contains};
     let module = headers::parse(graph, app, path, text).map_err(|e| format!("{file}:{e}"))?;
     if path.file_stem().and_then(|s| s.to_str()) != Some(module.name.as_str()) {
         return Err(format!("{file}: Erlang module must match its filename"));
     }
-    for (name, arity) in module.definitions {
-        if contains(KERNEL_MACROS, &name, arity)
-            || contains(KERNEL_FUNCTIONS, &name, arity)
+    for (name, arity) in &module.definitions {
+        if contains(KERNEL_MACROS, name, *arity)
+            || contains(KERNEL_FUNCTIONS, name, *arity)
             || SPECIAL_FORMS.iter().any(|(special, _)| *special == name)
         {
             return Err(format!(
@@ -505,5 +514,5 @@ fn erlang_module(
             ));
         }
     }
-    Ok(module.forms)
+    Ok(module)
 }

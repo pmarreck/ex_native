@@ -114,6 +114,7 @@ impl Analyzer<'_> {
                 }
             }
             EtsOperation::Insert | EtsOperation::InsertNew => {
+                self.record_capability("ets-pattern", operation.name());
                 for &operand in self.shapes.alternatives(&args[1].ty) {
                     match self.shapes.list_element(operand) {
                         Some(Some(row)) => rows.extend(self.shapes.alternatives(&row)),
@@ -153,6 +154,7 @@ impl Analyzer<'_> {
                 }
             }
             EtsOperation::DeleteObject => {
+                self.record_capability("ets-pattern", operation.name());
                 self.validate_ets_rows(self.shapes.alternatives(&args[1].ty), &args[1].span)?;
                 Type::ATOM
             }
@@ -187,7 +189,7 @@ impl Analyzer<'_> {
                 }
             }
             EtsOperation::Info => match &args[1].kind {
-                ExprKind::Atom(name) if name == "size" => {
+                ExprKind::Atom(name) if matches!(name.as_str(), "size" | "keypos") => {
                     self.shapes.union([Type::ATOM, Type::Integer])
                 }
                 ExprKind::Atom(name) if name == "owner" => {
@@ -197,7 +199,7 @@ impl Analyzer<'_> {
                 ExprKind::Atom(_) => {
                     return Err(self.reject(
                         "EXN-UNSUPPORTED",
-                        "ETS info supports :size and :owner",
+                        "ETS info supports :size, :keypos and :owner",
                         &args[1].span,
                     ));
                 }

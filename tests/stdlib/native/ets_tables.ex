@@ -1,6 +1,77 @@
 defmodule NativeEtsTablesContract do
+  defp key_positions do
+    basic = :ets.new(:default_position, [])
+    IO.inspect(:ets.info(basic, :keypos))
+    table = :ets.new(:events, [:duplicate_bag, {:keypos, 2}, {:keypos, 3}, {:read_concurrency, true}])
+    IO.inspect(:ets.info(table, :keypos))
+    key = [:one, :two]
+    first = {:handler, {:nested, [1]}, key}
+    second = {:handler, {:nested, [2]}, key}
+    other = {:handler, {:nested, [1]}, [:other]}
+    IO.inspect(:ets.insert(table, [first, second, first, other]))
+    IO.inspect(:ets.lookup(table, key) === [first, second, first])
+    IO.inspect(:ets.lookup(table, :handler) === [])
+    IO.inspect(:ets.insert_new(table, [first, {:handler, :new, [:new]}]))
+    IO.inspect(:ets.member(table, [:new]))
+    IO.inspect(:ets.delete_object(table, first))
+    IO.inspect(:ets.take(table, key) === [second])
+    IO.inspect(:ets.lookup(table, [:other]) === [other])
+    IO.inspect(bad_insert(table))
+    IO.inspect(bad_insert_new(table))
+    IO.inspect(bad_delete(table))
+    IO.inspect(:ets.info(table, :size))
+    IO.inspect(bad_position(0))
+    IO.inspect(bad_position(-1))
+    IO.inspect(bad_position(true))
+    IO.inspect(bad_position(18446744073709551616))
+    last = :ets.new(:last, [{:keypos, 2147483647}])
+    IO.inspect(:ets.info(last, :keypos))
+    complex = :ets.new(:complex, [:private, {:keypos, 2}])
+    map_key = %{a: 1, b: [:two]}
+    large = 18446744073709551616
+    true = :ets.insert(complex, [{:map, map_key}, {:int, large}])
+    IO.inspect(:ets.lookup(complex, %{b: [:two], a: 1}) === [{:map, map_key}])
+    IO.inspect(:ets.lookup(complex, large) === [{:int, large}])
+    parent = self()
+    spawn(fn -> send(parent, {:position, :ets.info(complex, :keypos)}) end)
+    receive do {:position, n} -> IO.inspect(n) end
+    ordered = :ets.new(:ordered_position, [:ordered_set, {:keypos, 2}])
+    :ets.insert(ordered, [{:a, 1}, {:b, 1.0}])
+    IO.inspect(:ets.lookup(ordered, 1) === [{:b, 1.0}])
+    IO.inspect(:ets.lookup_element(ordered, 1, 1))
+  end
+
+  defp bad_position(position) do
+    _ = :ets.new(:invalid, [{:keypos, position}])
+    :unexpected_acceptance
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp bad_insert(table) do
+    _ = :ets.insert(table, [{:handler, :fresh, [:fresh]}, {:too, :short}])
+    :unexpected_acceptance
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp bad_insert_new(table) do
+    _ = :ets.insert_new(table, [{:handler, :new, [:new]}, {:too, :short}])
+    :unexpected_acceptance
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp bad_delete(table) do
+    _ = :ets.delete_object(table, {:too, :short})
+    :unexpected_acceptance
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
   def main do
     keys()
+    key_positions()
     bags()
     owned_table()
     key_operations()

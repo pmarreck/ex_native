@@ -5,6 +5,8 @@ defmodule NativeLoggerKeywordReports do
     :ok = :logger.log(:info, [{:message, "first"}, {:status, 7}, {:message, "duplicate"}])
     :ok = :logger.log(:warning, [{:batch, 2}, {:extra, [:nested]}], %{marker: :second})
     :ok = :logger.log(:debug, [{:message, "filtered"}], %{marker: :hidden})
+    :ok = :logger.macro_log(%{marker: :macro}, :debug, [label: :list])
+    observe()
     observe()
     observe()
     :ok = :logger.remove_handler(:keyword_probe)

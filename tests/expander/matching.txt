@@ -1,4 +1,8 @@
 expander/cases/access-paths.ex Elixir.ExpanderCase.AccessPaths
+expander/cases/alias-bang.ex Elixir.Owner.Client
+expander/cases/alias-bang.ex Elixir.Owner.Helper
+expander/cases/alias-bang.ex Elixir.Owner.Source
+expander/cases/alias-bang.ex Elixir.Owner.Target
 expander/cases/attributes.ex Elixir.ExpanderCase.Attributes
 expander/cases/attributes.ex Elixir.ExpanderCase.AttributesCompile
 expander/cases/before-compile.ex Elixir.Client
@@ -21,6 +25,7 @@ expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Empty
 expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Item
 expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Split
 expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.User
+expander/cases/destructure.ex Elixir.DestructureProbe
 expander/cases/directives.ex Elixir.ExpanderDirectives
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Inner
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Other

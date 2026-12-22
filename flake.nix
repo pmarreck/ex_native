@@ -1141,7 +1141,7 @@
       in pkgs.runCommand "exnative-telemetry-source" {} ''
         mkdir "$out"
         tar -xf ${archive} contents.tar.gz
-        tar -xzf contents.tar.gz --strip-components=1 -C "$out" src/telemetry_app.erl src/telemetry_sup.erl src/telemetry_pt.erl src/telemetry_ets.erl src/telemetry_handler_table.erl src/telemetry_test.erl src/telemetry.hrl
+        tar -xzf contents.tar.gz --strip-components=1 -C "$out" src/telemetry.erl src/telemetry_app.erl src/telemetry_sup.erl src/telemetry_pt.erl src/telemetry_ets.erl src/telemetry_handler_table.erl src/telemetry_test.erl src/telemetry.hrl
       '';
       independentErlangFunctions = independentTest "erlang-functions" ./tests/m0/independent-erlang-functions.sh
         "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex} ${telemetrySource} ${beam.erlang.src}/lib/kernel/include/logger.hrl" "";
@@ -1283,6 +1283,8 @@
         "boolean-rescue-actor ${./tests/project/boolean-rescue.ex} actor BooleanRescue.run"
         "rescue-order-native ${./tests/project/rescue-order.ex} native RescueOrder.run"
         "rescue-order-actor ${./tests/project/rescue-order.ex} actor RescueOrder.run"
+        "reraise-native ${./tests/project/reraise.ex} native RepeatedFailure.run"
+        "reraise-actor ${./tests/project/reraise.ex} actor RepeatedFailure.run"
         "selected-exception-native ${./tests/project/selected-exception.ex} native SelectedException.run"
         "selected-exception-actor ${./tests/project/selected-exception.ex} actor SelectedException.run"
         "bound-erlang-native ${./tests/project/bound-erlang.ex} native ErlangRescue.run"
@@ -1334,6 +1336,10 @@
         "override-contracts-actor ${./tests/expander/cases/override-contracts.ex} actor OtpContract.run"
         "override-info-native ${./tests/expander/cases/override-info.ex} native PriceClient.run"
         "override-info-actor ${./tests/expander/cases/override-info.ex} actor PriceClient.run"
+        "destructure-native ${./tests/expander/cases/destructure.ex} native DestructureProbe.run"
+        "destructure-actor ${./tests/expander/cases/destructure.ex} actor DestructureProbe.run"
+        "alias-bang-native ${./tests/expander/cases/alias-bang.ex} native Owner.Client.run"
+        "alias-bang-actor ${./tests/expander/cases/alias-bang.ex} actor Owner.Client.run"
         "override-macro-native ${./tests/expander/cases/override-macro.ex} native RuleClient.run"
         "override-macro-actor ${./tests/expander/cases/override-macro.ex} actor RuleClient.run"
         "override-otp ${./tests/expander/cases/override-otp.ex} actor CallbackRunner.run"
@@ -7825,6 +7831,20 @@
       # and rebar3 builds the Erlang ones. The oracle and its own fixtures
       # live apart from tests/project, which every project-loading part takes
       # whole, so that editing them reruns this check alone.
+      # Retain each complete Mix project including path dependencies and
+      # the appenv directory used to assemble environment-lifecycle. A
+      # standalone program or shell harness cannot affect these builds.
+      mixProjectFixtures =
+        let
+          root = ./tests/project;
+          entries = builtins.readDir root;
+          isProject = name: entries.${name} == "directory"
+            && builtins.hasAttr "mix.exs" (builtins.readDir (root + "/${name}"));
+          projects = builtins.filter isProject (builtins.attrNames entries);
+        in pkgs.lib.fileset.toSource {
+          inherit root;
+          fileset = pkgs.lib.fileset.unions (map (name: root + "/${name}") projects);
+        };
       # The fixture Mix projects projectScheduler checks and the expander's
       # oracle records, in the Bash array "projects": every project under
       # tests/project and tests/stdlib, with environment-lifecycle assembled
@@ -7841,7 +7861,7 @@
             project=$TMPDIR/environment-lifecycle
           fi
           projects+=("$project")
-        done < <(find ${./tests/project} ${./tests/stdlib} -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort
+        done < <(find ${mixProjectFixtures} ${./tests/stdlib} -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort
           find ${./tests/scheduler} -mindepth 2 -maxdepth 2 -name mix.exs -printf '%h\n' | LC_ALL=C sort)
       '';
       # The Phoenix acceptance application, assembled in $TMPDIR with its
@@ -9221,7 +9241,7 @@
       } ''
         jobs=''${NIX_BUILD_CORES:-1}
         if test "$jobs" -lt 1; then jobs=$(nproc); fi
-        bash ${./tests/parser/alias-join-frames.sh} ${./frontend} ${parserAliasJoinPrograms} "$out" "$jobs"
+        bash ${./tests/parser/alias-join-frames.sh} ${compiledFrontend} ${parserAliasJoinPrograms} "$out" "$jobs"
       '';
       # The whole-program alias fact table joined with those programs by site
       # (crates/exnative-syntax/src/aliases/join.rs): every remote call and
@@ -9604,25 +9624,48 @@
       # written as scripts. Exclude only those runners.
       expanderPrograms = pkgs.lib.fileset.toSource {
         root = ./tests;
-        fileset = pkgs.lib.fileset.unions ([
-          (pkgs.lib.fileset.difference ./tests/m0 ./tests/m0/frontend-test.exs)
-          (pkgs.lib.fileset.difference ./tests/m1 ./tests/m1/frontend-work.exs)
-          ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects
-        ] ++ map (n: ./tests + "/m${toString n}") (pkgs.lib.range 2 10));
+        # record.sh discovers only .ex and .exs programs. Exclude the
+        # two runners without making unrelated shell or Rust changes
+        # rebuild every standalone reference and every Mix project.
+        fileset = with pkgs.lib.fileset; difference
+          (unions (map parserCorpusFiles ([
+            ./tests/stdlib ./tests/expander/cases ./tests/expander/rejects
+          ] ++ map (n: ./tests + "/m${toString n}") (pkgs.lib.range 0 10))))
+          (unions [ ./tests/m0/frontend-test.exs ./tests/m1/frontend-work.exs ]);
       };
-      expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {
-        nativeBuildInputs = [ elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
+      # A fixture edit should not invalidate the two Mix builds per
+      # project. Keep the second, moved recording below independent so
+      # that it checks both the partition and every recorded byte.
+      expanderReferenceInputs = {
+        nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
+      };
+      expanderMixInputs = expanderReferenceInputs // {
+        nativeBuildInputs = expanderReferenceInputs.nativeBuildInputs ++ [ phoenixAcceptance.hex beam.rebar3 ];
         HEX_OFFLINE = "1";
         MIX_REBAR3 = "${beam.rebar3}/bin/rebar3";
-      } ''
+      };
+      expanderJobs = ''
         jobs=''${NIX_BUILD_CORES:-1}
         if test "$jobs" -lt 1; then jobs=$(nproc); fi
+      '';
+      expanderProgramRecordings = pkgs.runCommand "exnative-expander-programs" expanderReferenceInputs ''
+        ${expanderJobs}
+        bash ${./tests/expander/record.sh} ${./tests/expander/oracle.exs} ${compiledFrontend} \
+          ${expanderPrograms} "$out" "$jobs"
+      '';
+      expanderProjectRecordings = pkgs.runCommand "exnative-expander-projects" expanderMixInputs ''
+        ${expanderJobs}
         ${schedulerProjects}
         ${schedulerPhoenix}
         bash ${./tests/expander/record.sh} ${./tests/expander/oracle.exs} ${compiledFrontend} \
-          ${expanderPrograms} "$out" "$jobs" "''${projects[@]}"
+          - "$out" "$jobs" "''${projects[@]}"
+      '';
+      expanderRecordings = pkgs.runCommand "exnative-expander-recordings" {} ''
+        mkdir "$out"
+        cp -r ${expanderProgramRecordings}/. "$out/"
+        cp -r ${expanderProjectRecordings}/projects "$out/"
       '';
       # The oracle recorded again, from a copy of the programs elsewhere and
       # each project's own new copy, must be the first recording byte for
@@ -9633,15 +9676,8 @@
       # (record.sh), since Phoenix's templates record a hash of theirs.
       # Controls first show that the recordings' one canonical order, of
       # clauses that run the same in any order, reorders no others.
-      expanderOracle = pkgs.runCommand "exnative-expander-oracle" {
-        nativeBuildInputs = [ elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
-        ERL_FLAGS = "+S 2:2";
-        LANG = "C.UTF-8";
-        HEX_OFFLINE = "1";
-        MIX_REBAR3 = "${beam.rebar3}/bin/rebar3";
-      } ''
-        jobs=''${NIX_BUILD_CORES:-1}
-        if test "$jobs" -lt 1; then jobs=$(nproc); fi
+      expanderOracle = pkgs.runCommand "exnative-expander-oracle" expanderMixInputs ''
+        ${expanderJobs}
         ${schedulerProjects}
         ${schedulerPhoenix}
         elixir ${./tests/expander/canonical-controls.exs} ${./tests/expander/oracle.exs}

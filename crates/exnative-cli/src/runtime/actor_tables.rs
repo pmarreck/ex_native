@@ -8,6 +8,7 @@ pub enum TableIdentifier {
 }
 
 pub struct TableOptions {
+    pub keypos: usize,
     pub named: bool,
     pub kind: TableKind,
     pub protection: Protection,
@@ -96,6 +97,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             owner: self.pid().process,
             name: options.named.then_some(name),
             kind: options.kind,
+            keypos: options.keypos,
             protection: options.protection,
         });
         handle.map(|handle| match handle {
@@ -107,18 +109,25 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     pub fn insert_table(
         &self,
         table: TableIdentifier,
-        rows: Vec<(Vec<u8>, TableObject<EtsValue>)>,
+        rows: Vec<TableObject<EtsValue>>,
+        field: fn(&[u8], usize) -> Option<&[u8]>,
         new_keys: bool,
     ) -> Result<bool, TableError> {
         let handle = table.handle(self.system.identity)?;
         let mut tasks = self.system.tasks.lock().unwrap();
         let table = tasks.tables.write(handle, self.pid().process)?;
         let kind = table.kind();
+        // Resolve every key under the write lock before mutating the table.
+        // A short tuple invalidates the entire list, including earlier rows.
         let rows = rows
             .into_iter()
-            .map(|(key, row)| (TableKey::new(key, kind), row));
+            .map(|row| {
+                let key = field(&row.identity, table.keypos).ok_or(TableError::InvalidObject)?;
+                Ok((TableKey::new(key.to_vec(), kind), row))
+            })
+            .collect::<Result<Vec<_>, TableError>>()?;
         if new_keys {
-            return Ok(table.insert_new(rows.collect()));
+            return Ok(table.insert_new(rows));
         }
         for (key, object) in rows {
             table.insert(key, object);
@@ -187,13 +196,14 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     pub fn delete_table_object(
         &self,
         table: TableIdentifier,
-        key: Vec<u8>,
+        field: fn(&[u8], usize) -> Option<&[u8]>,
         object: &[u8],
     ) -> Result<(), TableError> {
         let handle = table.handle(self.system.identity)?;
         let mut tasks = self.system.tasks.lock().unwrap();
         let table = tasks.tables.write(handle, self.pid().process)?;
-        table.delete_matching(&TableKey::new(key, table.kind()), |row| {
+        let key = field(object, table.keypos).ok_or(TableError::InvalidObject)?;
+        table.delete_matching(&TableKey::new(key.to_vec(), table.kind()), |row| {
             row.identity == object
         });
         Ok(())
@@ -245,16 +255,17 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }))
     }
 
-    pub fn table_info(&self, table: TableIdentifier) -> Option<(ActorId, usize)> {
+    pub fn table_info(&self, table: TableIdentifier) -> Option<(ActorId, usize, usize)> {
         let handle = table.handle(self.system.identity).ok()?;
         let tasks = self.system.tasks.lock().unwrap();
-        let (owner, size) = tasks.tables.info(handle)?;
+        let (owner, size, keypos) = tasks.tables.info(handle)?;
         Some((
             ActorId {
                 runtime: self.system.identity,
                 process: owner,
             },
             size,
+            keypos,
         ))
     }
 }

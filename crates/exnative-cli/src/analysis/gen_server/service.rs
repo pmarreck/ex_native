@@ -320,6 +320,9 @@ impl Analyzer<'_> {
         }
 
         let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
+        // Every synchronous request can observe a callback failure. A stop
+        // also observes a new failure from terminate/2 itself.
+        reasons.extend(self.servers.prior_failures.iter());
         if let Some(address) = &qualified {
             reasons.extend(address.disconnected);
             reasons.extend(address.malformed.as_ref().map(|frame| frame.failure));
@@ -328,14 +331,12 @@ impl Analyzer<'_> {
         if kind == RequestKind::GetState {
             // Queries can appear before a start in traversal order. The next
             // pass knows each server's state after casts and continuations.
-            reasons.extend(self.servers.prior_failures.iter());
             replies.extend(self.servers.previous_states.values().copied());
             replies.extend(self.servers.initializers.values().copied());
             if replies.is_empty() {
                 replies.push(Type::ATOM);
             }
         } else if matches!(kind, RequestKind::ChangeCode | RequestKind::ReplaceState) {
-            reasons.extend(self.servers.prior_failures.iter());
             let mut states = self.servers.previous_states.clone();
             states.extend(self.servers.initializers.clone());
             for (init, state) in states {
@@ -345,12 +346,8 @@ impl Analyzer<'_> {
                 self.server_reply_layouts(&callback, &mut replies);
             }
         } else if kind.system_command().is_some() {
-            reasons.extend(self.servers.prior_failures.iter());
             replies.push(Type::ATOM);
         } else if kind == RequestKind::Call {
-            // A cast, continuation or another request can crash the
-            // destination before it processes this call.
-            reasons.extend(self.servers.prior_failures.iter());
             for (init, state) in self.servers.initializers.clone() {
                 if let Some(callback) = self.server_callback(&init, state, request, span)? {
                     self.server_reply_layouts(&callback, &mut replies);
@@ -462,7 +459,7 @@ impl Analyzer<'_> {
                 )
             }
         };
-        if kind == RequestKind::Call {
+        if matches!(kind, RequestKind::Call | RequestKind::Stop) {
             self.servers
                 .call_frames
                 .entry(destination.id.clone())

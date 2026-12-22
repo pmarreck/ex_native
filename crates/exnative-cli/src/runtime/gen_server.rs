@@ -221,20 +221,24 @@ pub enum Next<C> {
     Continue(C),
 }
 
+pub fn quiet_stop(reason: &impl ExitReason) -> bool {
+    matches!(reason.atom_name(), Some("normal" | "shutdown"))
+}
+
 pub fn report(
     name: Option<String>,
     reason: String,
-    message: impl FnOnce() -> String,
-    state: impl FnOnce() -> String,
+    message: Option<String>,
+    state: impl FnOnce() -> Option<String>,
 ) {
-    if matches!(reason.as_str(), ":normal" | ":shutdown") || reason.starts_with("{:shutdown, ") {
+    if reason.starts_with("{:shutdown, ") {
         return;
     }
     let name = name.as_deref().unwrap_or("<local PID>");
     eprintln!(
-        "GenServer {name} terminating\n** (stop) {reason}\nLast message: {}\nState: {}",
-        message(),
-        state(),
+        "GenServer {name} terminating\n** (stop) {reason}\n{}{}",
+        message.unwrap_or_else(|| "Last message: []".to_owned()),
+        state().map(|s| format!("\nState: {s}")).unwrap_or_default(),
     );
 }
 
@@ -276,12 +280,27 @@ pub enum Step<S, C, R, M> {
         reason: R,
         state: S,
         reply: Option<FinalReply<M>>,
+        last_message: Option<String>,
     },
 }
 
 impl<S, C, R, M> Step<S, C, R, M> {
+    // Only a stop needs the original request. A terminate callback can
+    // turn even a normal stop into a failure that must report that request.
+    pub fn with_message(mut self, has_terminate: bool, describe: impl FnOnce() -> String) -> Self
+    where
+        R: ExitReason,
+    {
+        if let Self::Stop { reason, last_message, .. } = &mut self
+            && (has_terminate || !quiet_stop(reason))
+        {
+            *last_message = Some(describe());
+        }
+        self
+    }
+
     pub fn stop(reason: R, state: S) -> Self {
-        Self::Stop { reason, state, reply: None }
+        Self::Stop { reason, state, reply: None, last_message: None }
     }
 }
 
@@ -291,7 +310,7 @@ pub async fn serve<M, R, D, S, C>(
     mut next: Next<C>,
     system_message: impl Fn(&M) -> bool,
     mut dispatch: impl for<'a> FnMut(&'a Actor<M, R, D>, Event<M, C>, S, bool) -> Callback<'a, Step<S, C, R, M>>,
-    terminate: impl for<'a> FnOnce(&'a Actor<M, R, D>, R, S) -> Callback<'a, R>,
+    terminate: impl for<'a> FnOnce(&'a Actor<M, R, D>, R, S, Option<String>) -> Callback<'a, R>,
 ) where
     M: Clone,
     R: ExitReason,
@@ -321,8 +340,8 @@ pub async fn serve<M, R, D, S, C>(
                 state = new_state;
                 next = new_action;
             }
-            Step::Stop { reason, state, reply: final_reply } => {
-                let reason = terminate(actor, reason, state).await;
+            Step::Stop { reason, state, reply: final_reply, last_message } => {
+                let reason = terminate(actor, reason, state, last_message).await;
                 if let Some(FinalReply { target, response }) = final_reply {
                     target.deliver(actor, response);
                 }

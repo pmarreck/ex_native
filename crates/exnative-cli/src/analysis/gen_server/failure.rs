@@ -96,7 +96,7 @@ impl Analyzer<'_> {
         destination: &super::TypedExpr,
         reasons: CanonicalTypes,
     ) -> super::Type {
-        if kind == super::RequestKind::Call
+        if matches!(kind, super::RequestKind::Call | super::RequestKind::Stop)
             && self.servers.recursive_calls.contains(&destination.id)
         {
             // Join new callback reasons into the monitor body on the next

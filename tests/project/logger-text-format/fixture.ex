@@ -8,7 +8,10 @@ defmodule NativeLoggerTextFormat do
     :ok = :logger.log(:info, String.to_charlist("id=~p"), [109])
     :ok = :logger.log(:notice, :"name=~tp", [:value], %{role: :format})
     :ok = :logger.log(:debug, "filtered")
-    observe(5)
+    :ok = :logger.macro_log(%{role: :location}, :debug, "text")
+    :ok = :logger.macro_log(%{role: :location}, :debug, ~c"n ~p", [1])
+    :ok = :logger.macro_log(%{role: :location}, :debug, :ready, [], %{role: :override})
+    observe(8)
     :ok = :logger.remove_handler(:text_probe)
     IO.puts("completed")
   end

@@ -13,6 +13,13 @@ type Group = (Vec<Term>, Option<(Term, Term)>);
 
 impl Parser<'_> {
     pub(super) fn guard(&mut self) -> Result<Term> {
+        let previous = std::mem::replace(&mut self.in_guard, true);
+        let result = self.guard_sequences();
+        self.in_guard = previous;
+        result
+    }
+
+    fn guard_sequences(&mut self) -> Result<Term> {
         let mut guard = self.conjunction()?;
         while self.peek().text == ";" {
             let separator = self.take()?;

@@ -167,6 +167,7 @@ struct Representation<'a> {
     boxed_futures: &'a BTreeSet<FunctionId>,
     asynchronous_push: bool,
     actor_context: bool,
+    server_stack: bool,
     track_function: bool,
     reading_process_dictionary: bool,
     hibernation: bool,
@@ -631,6 +632,12 @@ pub fn package(
         boxed_futures: &program.boxed_futures,
         asynchronous_push: false,
         actor_context,
+        server_stack: actor_context
+            && capabilities.contains_key("gen-server")
+            && program
+                .functions
+                .values()
+                .any(|f| f.body.uses_caught_stack()),
         track_function: capabilities.contains_key("actor-location"),
         reading_process_dictionary: false,
         hibernation: capabilities.contains_key("actor-hibernate"),
@@ -6969,6 +6976,29 @@ fn expression<'a>(
             let right = representation.shapes.convert("_right", right.ty, expr.ty);
             write!(rust, "; if {{ let (_left, _right) = (&_left, &_right); {test} }} {{ {left} }} else {{ {right} }} }}").unwrap();
         }
+        ExprKind::StrictBoolean(operation, left, right) => {
+            use crate::analysis::StrictBoolean;
+            let operator = match operation {
+                StrictBoolean::And => '&',
+                StrictBoolean::Or => '|',
+                StrictBoolean::Xor => '^',
+            };
+            // Evaluate both operands before validating either one. A failing
+            // right side takes precedence over a non-boolean left value.
+            rust.push_str("{ let _lhs = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _rhs = ");
+            expression(right, indices, rust, line, mappings, representation);
+            for (name, operand) in [("_lhs", left), ("_rhs", right)] {
+                let atom = representation.project_operand(name, operand.ty, Type::ATOM);
+                write!(rust, "; let {name} = match {atom} {{ Some(\"true\") => true, Some(\"false\") => false, _ => return Err(RuntimeError::BifArgument(\"\")) }}").unwrap();
+            }
+            write!(
+                rust,
+                "; if _lhs {operator} _rhs {{ \"true\" }} else {{ \"false\" }} }}"
+            )
+            .unwrap();
+        }
         ExprKind::ShortBoolean(operation, left, right) => {
             let (short, evaluate) = match operation {
                 BooleanOp::And => ("false", "true"),
@@ -7000,14 +7030,14 @@ fn expression<'a>(
             let atom = match representation.shapes.repr(value.ty) {
                 Repr::Atom => Some("_operand".into()),
                 Repr::Shape(id) => representation.shapes.alternatives(&value.ty).iter().position(|ty| ty.is_atom()).map(|member| {
-                    format!("match _operand {{ Shape{id}::V{member}(atom) => atom, _ => return Err(RuntimeError::InvalidBoolean) }}")
+                    format!("match _operand {{ Shape{id}::V{member}(atom) => atom, _ => return Err(RuntimeError::BifArgument(\"\")) }}")
                 }),
                 _ => None,
             };
             if let Some(atom) = atom {
-                write!(rust, "; match {atom} {{ \"true\" => \"false\", \"false\" => \"true\", _ => return Err(RuntimeError::InvalidBoolean) }} }}").unwrap();
+                write!(rust, "; match {atom} {{ \"true\" => \"false\", \"false\" => \"true\", _ => return Err(RuntimeError::BifArgument(\"\")) }} }}").unwrap();
             } else {
-                rust.push_str("; return Err(RuntimeError::InvalidBoolean); }");
+                rust.push_str("; return Err(RuntimeError::BifArgument(\"\")); }");
             }
         }
         ExprKind::BadBoolean {
@@ -7061,7 +7091,7 @@ fn expression<'a>(
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
             let error = exception::key_struct(exception.ty, representation);
-            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
+            let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::RaiseException {
@@ -7073,7 +7103,7 @@ fn expression<'a>(
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
             let error = exception::raised(module, message, exception.ty, indices, representation);
-            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
+            let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::ErlangRaise { reason, origin } => {
@@ -11163,6 +11193,17 @@ fn emit_actor_failures(
     if let Some(layout) = failures.erlang_atom {
         let reason = shapes.convert("reason", layout, target);
         writeln!(rust, r#"        RuntimeError::ErlangAtom {{ reason, .. }} => {{ let reason = crate::ExnShared::new((*reason, source_stack(failure, false, None))); {reason} }},"#).unwrap();
+    }
+    if !failures.erlang.is_empty() {
+        rust.push_str("        RuntimeError::TypedErlang(term) => match term.as_ref() {\n");
+        for layout in failures.erlang.values() {
+            let member = representation
+                .exception_member(&layout.payload)
+                .expect("actor Erlang error payload retained");
+            let reason = shapes.convert("reason", layout.reason, target);
+            writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let reason = crate::ExnShared::new(((*term).clone(), source_stack(failure, false, None))); {reason} }},").unwrap();
+        }
+        writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = shapes.convert("reason", layout.reason, target);

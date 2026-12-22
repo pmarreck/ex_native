@@ -23,7 +23,7 @@ while (( $# )); do
       elixirc -o "$name" "$file"
       command="$entry()"
       case $name in
-        server-supervised-wide|server-supervised-recovery|server-supervised-rollback|server-missing-initializer|server-initializer-errors|server-startup-exits|server-supervisor-validation|server-supervisor-defaults|server-supervisor-duplicate|server-supervisor-refusal|server-supervisor-rollback|server-supervisor-exception)
+        server-supervised-wide|server-supervised-rollback|server-missing-initializer|server-initializer-errors|server-startup-exits|server-supervisor-validation|server-supervisor-defaults|server-supervisor-duplicate|server-supervisor-refusal|server-supervisor-rollback|server-supervisor-exception)
           # Compare monitor and link signals. OTP also logs the crash with
           # a timestamp and process ID specific to this VM.
           command="Logger.configure(level: :none); $command" ;;
@@ -367,6 +367,27 @@ EX
         # Keep the bound rescue distinct from the raw catch control.
         jq -e '(.functions | has("IO.binwrite/2") and has("ExNative.Native.IoRequest.request/2")) and
           (.capabilities | has("rescue-erlang-error") and (has("catch-error") | not))' "$name/reachability.json" >/dev/null
+      fi
+      if [[ $name == reraise-* ]]; then
+        # An arbitrary list or an earlier rescue's stack may have the
+        # right layout. Neither denotes the current caught failure.
+        for entrypoint in stale fabricated; do
+          if exn check "$file" "--$target" --entry "NotCurrent.$entrypoint/0" >trace.log 2>&1; then
+            echo "accepted $entrypoint reraise stack on $target" >&2
+            exit 1
+          fi
+          grep -F 'error[EXN-UNSUPPORTED]: erlang.raise/3 requires the current caught stacktrace' trace.log
+        done
+        # Two calls pass equal aliases as the owner and as data. No
+        # other value alias, including a struct field, selects a module.
+        exn explain-reachability "$file" "--$target" --entry "$entry/0" |
+          jq -e '
+            [.source_aliases[] | select(.role == "value" and
+              (.atom == "Elixir.ArgumentError" or .atom == "Elixir.RuntimeError"))]
+            | group_by(.line, .atom)
+            | map(sort_by(.column))
+            | (map(select(length == 2) | map(.receiver_argument)) == [[true, false], [true, false]])
+              and (map(.[] | select(.receiver_argument) | .atom) == ["Elixir.ArgumentError", "Elixir.RuntimeError"])' >/dev/null
       fi
       if [[ $name == recursive-catch-* ]]; then
         # A catch-all in inner/1 consumes its throw. A guarded clause in

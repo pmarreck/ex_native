@@ -19,7 +19,7 @@ for workers in 1 2 4; do
     run 0 env "ERL_FLAGS=+S $workers:$workers +SDcpu 1 +SDio 1" \
         elixir -pa "$work/reference" -e ":ok = :logger.remove_handler(:default); $entry.main()"
     expect_bytes "$stderr" ''
-    [[ $(wc -l < "$stdout") == 3 && $(tail -n 1 "$stdout") == completed ]] ||
+    [[ $(wc -l < "$stdout") == 4 && $(tail -n 1 "$stdout") == completed ]] ||
         die 'incomplete BEAM keyword report comparison'
     cp "$stdout" "$work/keywords-$workers.beam.out" || exit
 

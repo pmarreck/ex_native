@@ -214,7 +214,7 @@ pub(super) fn expression(
                 Some("for") => super::branches::comprehension(args, &id, &span, refs)?,
                 Some("with") => super::branches::with(args, &id, &span, refs)?,
                 Some("cond") => super::branches::cond(args, &id, &span, refs)?,
-                Some("&") => closures::capture(args)?,
+                Some("&") => closures::capture(args, &id, &span, refs)?,
                 Some("%") => super::structs::literal(args, &id, &span, refs)?,
                 Some("exception")
                     if let Some(fields) = super::structs::exception(&refs.module, args, refs) =>
@@ -263,14 +263,14 @@ pub(super) fn expression(
                                 let node = super::structs::literal(&fields, &id, &span, refs)?;
                                 return Ok(Expr { id, span, node });
                             }
-                            if name == "__info__"
-                                && let Some(value) = refs.exports.info(module, args)
+                            if let Some((owner, value)) =
+                                refs.exports.reflection(module, name, args)?
                             {
-                                refs.report.linked_modules.insert(module.clone());
+                                refs.report.linked_modules.insert(owner.to_owned());
                                 refs.report.calls.insert((
                                     span.line as usize,
                                     span.column as usize,
-                                    module.clone(),
+                                    owner.to_owned(),
                                 ));
                                 return expression(&value, id, &span, refs);
                             }
@@ -474,15 +474,9 @@ fn atom_word_input(args: &[Term]) -> Option<&Term> {
     if atom(op) != Some("&") {
         return None;
     }
-    match closures::capture(list(capture)?).ok()? {
-        Node::FunctionRef {
-            module_atom: Some(module),
-            name,
-            arity: 1,
-            ..
-        } if module == "erlang" && name == "binary_to_atom" => Some(text),
-        _ => None,
-    }
+    let target = closures::capture_target(list(capture)?).ok()?;
+    (atom(target.module?) == Some("erlang") && target.name == "binary_to_atom" && target.arity == 1)
+        .then_some(text)
 }
 
 #[test]

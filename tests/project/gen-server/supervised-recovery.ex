@@ -9,6 +9,8 @@ defmodule RestartTimeout do
   end
 
   def run do
+    # Compare the link and monitor signals with the same Logger policy.
+    :ok = :logger.set_primary_config(:level, :none)
     Process.flag(:trap_exit, true)
     {:ok, root} = Supervisor.start_link([
       %{id: :first, start: {__MODULE__, :start_link, [self()]}},

@@ -11,6 +11,7 @@ pub(super) fn builtin(name: &str, arity: usize) -> bool {
                     | "is_binary"
                     | "is_boolean"
                     | "is_float"
+                    | "is_function"
                     | "is_integer"
                     | "is_list"
                     | "is_map"
@@ -34,11 +35,42 @@ pub(super) fn builtin(name: &str, arity: usize) -> bool {
                 1
             )
             | (
-                "process_flag" | "put" | "element" | "map_get" | "is_map_key" | "error",
+                "is_function"
+                    | "process_flag"
+                    | "put"
+                    | "element"
+                    | "map_get"
+                    | "is_map_key"
+                    | "error",
                 2
             )
             | ("apply", 3)
     )
+}
+
+// Erlang returns the right operand verbatim. Only an invalid left operand
+// raises {badarg, Value}. The case evaluates it once and keeps the generated
+// binding separate from names in user expressions.
+fn short_circuit(op: Token<'_>, left: Term, right: Term) -> Term {
+    let (skip, take) = match op.text {
+        "andalso" => ("false", "true"),
+        "orelse" => ("true", "false"),
+        _ => unreachable!("short-circuit operator"),
+    };
+    let invalid = Term::call(
+        Term::atom("invalid_operand"),
+        op.meta(),
+        Term::atom("Elixir.ExNative.Erlang"),
+    );
+    let reason = Term::tuple(vec![Term::atom("badarg"), invalid.clone()]);
+    let error = op.remote(Term::atom("erlang"), "error", vec![reason]);
+    let clause = |head, body| op.call("->", vec![Term::list(vec![head]), body]);
+    let cases = Term::list(vec![
+        clause(Term::atom(skip), Term::atom(skip)),
+        clause(Term::atom(take), right),
+        clause(invalid, error),
+    ]);
+    op.call("case", vec![left, Term::keywords(vec![("do", cases)])])
 }
 
 fn infix(text: &str) -> Option<(u8, u8, &str)> {
@@ -95,8 +127,12 @@ impl<'a> Parser<'a> {
             }
             self.take()?;
             let right = self.expression(next, mode)?;
-            // Strict boolean operators evaluate both arguments. Only andalso
-            // and orelse may lower to the short-circuiting Kernel operators.
+            // Guard failures fall through to the next clause. Keep those
+            // expressions in guard form instead of introducing a case.
+            if !self.in_guard && matches!(op.text, "andalso" | "orelse") {
+                left = short_circuit(op, left, right);
+                continue;
+            }
             if matches!(op.text, "bxor" | "and" | "or" | "xor") {
                 left = op.remote(Term::atom("erlang"), name, vec![left, right]);
                 continue;
@@ -342,4 +378,23 @@ fn strict_booleans_call_the_erlang_operator() {
     }
     assert_ne!(body("true and false"), body("true andalso false"));
     assert_ne!(body("true or false"), body("true orelse false"));
+}
+
+#[test]
+fn automatic_function_guards_are_checked_by_arity() {
+    for args in ["F", "F, 4"] {
+        let parsed =
+            super::module(&format!("-module(m). f(F) ->        is_function({args}).")).unwrap();
+        let explicit =
+            super::module(&format!("-module(m). f(F) -> erlang:is_function({args}).")).unwrap();
+        let (mut actual, mut reference) = (parsed.forms, explicit.forms);
+        super::clear_columns(&mut actual);
+        super::clear_columns(&mut reference);
+        assert_eq!(actual, reference);
+    }
+    assert!(
+        super::module("-module(m). f(F) -> is_function(F,1,2).")
+            .unwrap_err()
+            .contains("undefined Erlang function is_function/3")
+    );
 }

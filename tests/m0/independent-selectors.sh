@@ -131,6 +131,8 @@ cp configured-handler/mix.exs configured-query/mix.exs
 cat >configured-query/config/config.exs <<'EX'
 import Config
 config :my_app, :callback, MyApp.Callback
+config :my_app, :owner, MyApp.Callback
+config :my_app, :factory, MyApp.Callback
 config :my_app, :method, :run
 config :my_app, :same, MyApp.Callback
 config :my_app, :label, MyApp.Missing
@@ -149,18 +151,48 @@ defmodule MyApp do
     IO.inspect(query(callback, Application.fetch_env!(:my_app, :label)))
     owner = MyApp.Callback
     IO.inspect(capture(owner, method))
+    f = named(Application.fetch_env!(:my_app, :owner))
+    g = :erlang.make_fun(Application.fetch_env!(:my_app, :factory), :run, 0)
+    IO.inspect({f.(), g.(), f === g})
   end
 
   defp query(owner, operation), do: function_exported?(owner, operation, 0)
   defp capture(owner, operation), do: :erlang.make_fun(owner, operation, 0).()
+  defp named(owner), do: &owner.run/0
 end
 EX
 exn explain-reachability configured-query --native | jq -e '
-  .source_aliases | map(select(.config_receiver) | .config_path) == [["my_app","callback"]]'
+  .source_aliases | map(select(.config_receiver) | .config_path) | sort ==
+  [["my_app","callback"],["my_app","factory"],["my_app","owner"]]'
 exn emit-rust configured-query --native --out-dir queried
 build_independent_program queried
 env -i PATH=/unavailable queried/target/debug/exnative-application >actual
-printf 'true\nfalse\nfalse\n:called\n' | diff -u - actual
+printf 'true\nfalse\nfalse\n:called\n{:called, :called, true}\n' | diff -u - actual
+
+# A captured module participates even when other settings contain the
+# same atom as ordinary data. Check both capture syntaxes independently.
+for key in owner factory; do
+  cp -r configured-query "missing-$key"
+  sed -i "s/:$key, MyApp.Callback/:$key, MyApp.Absent/" "missing-$key/config/config.exs"
+  if exn check "missing-$key" --native --diagnostics json >stdout 2>stderr; then
+    echo "accepted a missing configured capture via $key" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -e --arg key "$key" '.code == "EXN-CONFIG-MODULE" and
+    (.message | contains($key) and contains("MyApp.Absent"))'
+done
+
+cp -r configured-query unbounded-owner
+cat >unbounded-owner/config/runtime.exs <<'EX'
+import Config
+config :my_app, :owner, String.to_atom(System.get_env("EXN_OWNER", "Elixir.MyApp.Callback"))
+EX
+if exn check unbounded-owner --native --diagnostics json >stdout 2>stderr; then
+  echo 'accepted a configured capture with an unbounded owner' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -e '.code == "EXN-CONFIG-MODULE" and
+  (.message | contains("config :my_app, :owner") and contains("unknown at build time"))'
 
 # A runtime name with a default has no proven singleton.
 cat >configured-query/config/runtime.exs <<'EX'

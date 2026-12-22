@@ -106,6 +106,14 @@ pub(super) fn emit(
             "if depth == 0 {{ match failure.origin_arguments.as_deref() {{ {cases} _ => {argument}, }} }} else {{ {arity} }}"
         )
     };
+    // Task-local scopes follow a suspended callback across worker threads.
+    // The escaping error is rendered after its callback scope has ended.
+    let callers = if representation.server_stack {
+        rust.push_str("tokio::task_local! { static SERVER_CALLERS: &'static [SourceFrame; 3]; }\n");
+        ".chain(SERVER_CALLERS.try_with(|frames| *frames).ok().into_iter().flatten()).take(DEFAULT_BACKTRACE_DEPTH.saturating_sub(frames.len()))"
+    } else {
+        ""
+    };
     let frames = |name: &str,
                   ty: Type,
                   builtin_frame: &str,
@@ -113,7 +121,7 @@ pub(super) fn emit(
                   source_argument: &str| {
         let stack = representation.rust_type(ty);
         format!(
-            "fn {name}(failure: &SourceFailure, exception_info: bool, stop_before: Option<&str>) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        if stop_before == Some(origin.module) {{ break; }}\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}\n"
+            "fn {name}(failure: &SourceFailure, exception_info: bool, stop_before: Option<&str>) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers){callers}.enumerate() {{\n        if stop_before == Some(origin.module) {{ break; }}\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}\n"
         )
     };
     rust.push_str(&frames(

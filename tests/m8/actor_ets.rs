@@ -13,6 +13,10 @@ pub(super) enum Event {
     Stored,
 }
 
+fn field(row: &[u8], position: usize) -> Option<&[u8]> {
+    row.split(|&byte| byte == b':').nth(position - 1)
+}
+
 fn down(_: ActorReference, _: ActorId, _: &'static str) -> Event {
     Event::Down
 }
@@ -28,6 +32,7 @@ fn table_cleanup_precedes_the_owner_down_message() {
                         "tracked",
                         TableOptions {
                             named: true,
+                            keypos: 1,
                             kind: TableKind::Set,
                             protection: Protection::Protected,
                         },
@@ -36,10 +41,8 @@ fn table_cleanup_precedes_the_owner_down_message() {
                 child
                     .insert_table(
                         table,
-                        vec![(
-                            b"key".to_vec(),
-                            TableObject::new(b"value".to_vec(), Event::Stored),
-                        )],
+                        vec![TableObject::new(b"key:value".to_vec(), Event::Stored)],
+                        field,
                         false,
                     )
                     .unwrap();
@@ -64,7 +67,7 @@ fn table_cleanup_precedes_the_owner_down_message() {
             [Event::Stored]
         );
         assert_eq!(
-            root.insert_table(table, Vec::new(), false),
+            root.insert_table(table, Vec::new(), field, false),
             Err(TableError::Access)
         );
         root.post(child, Event::Stop);
@@ -89,6 +92,7 @@ fn concurrent_insert_new_reserves_a_key_once() {
                 "unique",
                 TableOptions {
                     named: false,
+                    keypos: 1,
                     kind: TableKind::Set,
                     protection: Protection::Public,
                 },
@@ -105,10 +109,11 @@ fn concurrent_insert_new_reserves_a_key_once() {
                 let inserted = child
                     .insert_table(
                         table,
-                        vec![(
-                            b"key".to_vec(),
-                            TableObject::new(vec![candidate], Event::Stored),
+                        vec![TableObject::new(
+                            format!("key:{candidate}").into_bytes(),
+                            Event::Stored,
                         )],
+                        field,
                         true,
                     )
                     .unwrap();
@@ -152,6 +157,7 @@ fn in_flight_registry_lookup_survives_shutdown_of_its_table_owner() {
                             "registry",
                             TableOptions {
                                 named: true,
+                                keypos: 1,
                                 kind: TableKind::Set,
                                 protection: Protection::Public,
                             },
@@ -160,10 +166,8 @@ fn in_flight_registry_lookup_survives_shutdown_of_its_table_owner() {
                     child
                         .insert_table(
                             table,
-                            vec![(
-                                b"partition".to_vec(),
-                                TableObject::new(vec![1], Event::Stored),
-                            )],
+                            vec![TableObject::new(b"partition:1".to_vec(), Event::Stored)],
+                            field,
                             false,
                         )
                         .unwrap();

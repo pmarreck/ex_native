@@ -110,13 +110,9 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
         }
         EtsOperation::DeleteObject => {
             let delete = dispatch("_ets_arg1", call.args[1].ty, rep, |value, ty| {
-                let Some(Shape::Tuple(fields)) = rep.shapes.get(ty) else {
-                    unreachable!("ETS objects are tuples");
-                };
-                let key = map_keys::identity(&format!("&{value}.0"), fields[0], rep);
                 let object = map_keys::identity(&format!("&{value}"), ty, rep);
                 table_result(&format!(
-                    "_actor.delete_table_object(table, ({key}).0, &({object}).0)"
+                    "_actor.delete_table_object(table, ets_tuple_field, &({object}).0)"
                 ))
             });
             format!("{delete}; \"true\"")
@@ -185,7 +181,7 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
         EtsOperation::Insert | EtsOperation::InsertNew => {
             let rows = records("_ets_arg1", call.args[1].ty, rep);
             let insert = table_result(&format!(
-                "_actor.insert_table(table, {rows}, {})",
+                "_actor.insert_table(table, {rows}, ets_tuple_field, {})",
                 call.operation == EtsOperation::InsertNew,
             ));
             format!("if {insert} {{ \"true\" }} else {{ \"false\" }}")
@@ -309,13 +305,15 @@ fn info(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
     let mut fields = String::new();
     let types = rep.shapes.alternatives(&result);
     if types.iter().any(|ty| ty.is_integer()) {
-        let integer = if rep.bigint {
-            "Integer::Small(size as i64)"
-        } else {
-            "size as i64"
-        };
-        let size = rep.shapes.convert(integer, Type::Integer, result);
-        write!(fields, "Some(\"size\") => {size}, ").unwrap();
+        for item in ["size", "keypos"] {
+            let integer = if rep.bigint {
+                format!("Integer::Small({item} as i64)")
+            } else {
+                format!("{item} as i64")
+            };
+            let value = rep.shapes.convert(&integer, Type::Integer, result);
+            write!(fields, "Some(\"{item}\") => {value}, ").unwrap();
+        }
     }
     if let Some(&pid) = types
         .iter()
@@ -329,7 +327,7 @@ fn info(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
     format!(
         "match _actor.table_info(table) {{
             None => {missing},
-            Some((owner, size)) => match {item} {{
+            Some((owner, size, keypos)) => match {item} {{
                 {fields}
                 _ => return Err(RuntimeError::BifArgument(\"  * 2nd argument: invalid ETS information item\\n\")),
             }},
@@ -341,6 +339,7 @@ fn table_result(call: &str) -> String {
     format!(
         "({call}).map_err(|error| match error {{
             actor_runtime::TableError::SystemLimit => RuntimeError::SystemLimit,
+            actor_runtime::TableError::InvalidObject => RuntimeError::BifArgument(\"\"),
             actor_runtime::TableError::NameTaken => RuntimeError::BifArgument(\"  * 1st argument: table name already exists\\n\"),
             actor_runtime::TableError::UnknownTable => RuntimeError::BifArgument(\"  * 1st argument: the table identifier does not refer to an existing ETS table\\n\"),
             actor_runtime::TableError::Access => RuntimeError::BifArgument(\"  * 1st argument: the table identifier refers to an ETS table with insufficient access rights\\n\"),
@@ -363,15 +362,11 @@ fn records(value: &str, ty: Type, rep: Representation<'_>) -> String {
 
 fn encode_record(value: &str, ty: Type, rep: Representation<'_>) -> String {
     let row = dispatch("_ets_row", ty, rep, |value, ty| {
-        let Some(Shape::Tuple(fields)) = rep.shapes.get(ty) else {
-            unreachable!("ETS rows have tuple layouts");
-        };
-        let key = map_keys::identity(&format!("&{value}.0"), fields[0], rep);
         let identity = map_keys::identity(&format!("&{value}"), ty, rep);
         let object = rep
             .shapes
             .convert(value, ty, rep.ets_row.expect("storage layout"));
-        format!("(({key}).0, actor_runtime::TableObject::new(({identity}).0, {object}))")
+        format!("actor_runtime::TableObject::new(({identity}).0, {object})")
     });
     format!("{{ let _ets_row = {value}; {row} }}")
 }
@@ -379,6 +374,7 @@ fn encode_record(value: &str, ty: Type, rep: Representation<'_>) -> String {
 fn options(value: &str, ty: Type, rep: Representation<'_>) -> String {
     const DEFAULT: &str = "actor_runtime::TableOptions {
         named: false,
+        keypos: 1,
         kind: actor_runtime::TableKind::Set,
         protection: actor_runtime::Protection::Protected,
     }";
@@ -407,12 +403,19 @@ fn options(value: &str, ty: Type, rep: Representation<'_>) -> String {
                     {
                         let key =
                             rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
+                        let position = rep.project_operand(
+                            &format!("{value}.1.clone()"),
+                            *flag,
+                            Type::Integer,
+                        );
+                        let number = if rep.bigint { "Integer::Small(n)" } else { "n" };
                         let flag =
                             rep.project_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM);
                         format!(
-                        "match ({key}, {flag}) {{
-                            (Some(\"read_concurrency\" | \"write_concurrency\" | \"decentralized_counters\"), Some(\"true\" | \"false\")) => (),
-                            (Some(\"write_concurrency\"), Some(\"auto\")) => (),
+                        "match ({key}, {flag}, {position}) {{
+                            (Some(\"keypos\"), _, Some({number})) if (1..=i32::MAX as i64).contains(&n) => settings.keypos = n as usize,
+                            (Some(\"read_concurrency\" | \"write_concurrency\" | \"decentralized_counters\"), Some(\"true\" | \"false\"), _) => (),
+                            (Some(\"write_concurrency\"), Some(\"auto\"), _) => (),
                             _ => {BAD_OPTION},
                         }}"
                     )

@@ -304,7 +304,8 @@ pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> R
         app: root.into(),
         file: file.into(),
         relative: utf8(relative)?.into(),
-        forms: module,
+        forms: module.into(),
+        attributes: None,
     });
     out.project.runtime_loader = Some(MODULE.into());
     Ok(())

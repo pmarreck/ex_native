@@ -238,7 +238,9 @@ impl Analyzer<'_> {
         // before the final receiver pass sees the configuration cell.
         self.configured_receiver(first, &[])?;
         #[cfg(feature = "independent")]
-        self.check_boot_directory(first)?;
+        if self.project.runtime_loader.is_some() {
+            self.check_configured_operand(first)?;
+        }
         let Some(names) = self.shapes.exact_atoms(provider).cloned() else {
             return Err(self.reject(
                 "EXN-GENSERVER",

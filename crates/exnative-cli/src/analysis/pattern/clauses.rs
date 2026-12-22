@@ -201,6 +201,21 @@ impl Analyzer<'_> {
                 } else {
                     subject.clone()
                 };
+                // The source case still evaluates its whole subject. Only prune a
+                // branch if every returning path constructs a conflicting literal.
+                // Inferred atom sets can grow on subsequent analysis passes.
+                if matches!(failure, MatchFailure::SourceCase)
+                    && let PatternNode::Tuple { items } = &pattern.node
+                    && items.iter().enumerate().any(|(index, item)| {
+                        pattern_atom(item).is_some_and(|expected| {
+                            value
+                                .tuple_atom_at(index)
+                                .is_some_and(|actual| actual != expected)
+                        })
+                    })
+                {
+                    continue 'clauses;
+                }
                 let matched = if let Some(expected) = pattern_atom(pattern)
                     && let Some(actual) = self.literal_module(value)
                 {
@@ -395,6 +410,24 @@ impl Analyzer<'_> {
         failure: MatchFailure,
     ) -> (Type, ExprKind) {
         self.case_with_receiver(subjects, lowered, exhaustive, failure, None)
+    }
+
+    // Retain a resolved module operand for the configuration analysis and
+    // evaluate all operands exactly once before entering the body.
+    pub(in crate::analysis) fn single_module_dispatch(
+        &mut self,
+        subjects: Vec<TypedExpr>,
+        body: TypedExpr,
+    ) -> (Type, ExprKind) {
+        self.module_dispatch(
+            subjects,
+            vec![CaseClause {
+                checks: Vec::new(),
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body,
+            }],
+        )
     }
 
     pub(in crate::analysis) fn module_dispatch(

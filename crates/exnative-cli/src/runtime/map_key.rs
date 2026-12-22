@@ -13,6 +13,7 @@ const KEY_ACTOR_REFERENCE: u8 = 9;
 const KEY_COMPILED_PATTERN_REFERENCE: u8 = 10;
 const KEY_LOCAL_PID: u8 = 11;
 const KEY_MAP: u8 = 12;
+const KEY_EXTERNAL_FUNCTION: u8 = 13;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct EncodedKey(Vec<u8>);
@@ -29,6 +30,15 @@ impl KeyEncoding {
         self.0.push(KEY_ATOM);
         self.length(value.len());
         self.0.extend_from_slice(value.as_bytes());
+    }
+
+    fn external_function(&mut self, module: &str, name: &str, arity: usize) {
+        self.0.push(KEY_EXTERNAL_FUNCTION);
+        for part in [module, name] {
+            self.length(part.len());
+            self.0.extend_from_slice(part.as_bytes());
+        }
+        self.length(arity);
     }
 
     fn integer(&mut self, value: i64) {
@@ -184,6 +194,14 @@ impl EncodedKey {
         }
         Ordering::Equal
     }
+}
+
+fn key_function<'a>(bytes: &mut &'a [u8]) -> (&'a [u8], &'a [u8], usize) {
+    let module_len = key_length(bytes);
+    let module = key_bytes(bytes, module_len);
+    let name_len = key_length(bytes);
+    let name = key_bytes(bytes, name_len);
+    (module, name, key_length(bytes))
 }
 
 fn key_bytes<'a>(bytes: &mut &'a [u8], length: usize) -> &'a [u8] {

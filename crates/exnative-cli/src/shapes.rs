@@ -897,6 +897,11 @@ impl Shapes {
             Some(Shape::ActorPid) => true,
             Some(Shape::ActorReference) => matches!(kind, EncodedTerm::MapKey | EncodedTerm::Ets),
             Some(Shape::BinaryPatternReference) => kind == EncodedTerm::Ets,
+            Some(Shape::Function {
+                remote: true,
+                module_atom: Some(_),
+                ..
+            }) => kind == EncodedTerm::Ets,
             _ => ty.is_binary_list() || ty.comparison_rank().is_some(),
         }
     }

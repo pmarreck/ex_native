@@ -7,6 +7,7 @@ use crate::analysis::{CanonicalTypes, Repr, TypedExpr};
 pub(super) struct Sites {
     pub(super) raised: BTreeSet<RaiseKind>,
     pub(super) thrown: BTreeMap<Repr, Type>,
+    pub(super) erlang: BTreeMap<Repr, Type>,
     pub(super) exceptions: BTreeMap<Repr, Type>,
     pub(super) matched: BTreeMap<(MatchException, Repr), Type>,
     pub(super) bad_boolean: BTreeMap<Repr, Type>,
@@ -30,6 +31,7 @@ impl Sites {
         let mut types = CanonicalTypes::default();
         types.extend(self.raised.iter().map(|kind| all.raised[kind].reason));
         types.extend(self.exceptions.keys().map(|key| all.exceptions[key].reason));
+        types.extend(self.erlang.keys().map(|key| all.erlang[key].reason));
         types.extend(self.matched.keys().map(|key| all.matched[key].1.reason));
         types.extend(
             self.bad_boolean
@@ -55,6 +57,7 @@ impl Analyzer<'_> {
         let mut checked = BTreeSet::new();
         let mut raised = BTreeSet::new();
         let mut thrown = BTreeMap::new();
+        let mut erlang = BTreeMap::new();
         let mut exceptions = BTreeMap::new();
         let mut matched = BTreeMap::new();
         let mut bad_boolean = BTreeMap::new();
@@ -95,6 +98,15 @@ impl Analyzer<'_> {
                     if self.target == Target::Actor && call.operation.can_report_wrong_owner() =>
                 {
                     has_erlang_atom = true;
+                }
+                ExprKind::ErlangRaise { reason, origin: Some(_) }
+                    if !matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith")
+                        && reason.bad_argument_payload().is_none()
+                        && crate::analysis::can_retain_exception_term(&self.shapes, self.target, reason.ty) =>
+                {
+                    // Distinct literal atoms share one runtime representation.
+                    let ty = if reason.ty.is_atom() { Type::ATOM } else { reason.ty };
+                    erlang.extend([retained(ty)]);
                 }
                 ExprKind::ErlangAtomRaise { .. } => {
                     has_erlang_atom = true;
@@ -231,6 +243,7 @@ impl Analyzer<'_> {
         Sites {
             raised,
             thrown,
+            erlang,
             exceptions,
             matched,
             bad_boolean,

@@ -92,7 +92,9 @@ defmodule ExNative.Std.Erlang.Logger do
     %{level: level, metadata: metadata, filter_default: filter_default, filters: filters}
   end
 
-  defp read_primary, do: :exnative_bif.logger_primary_read(defaults())
+  # Elixir starts Logger at :debug. OTP's set_primary_config/1
+  # replacement defaults to :notice when the level is omitted.
+  defp read_primary, do: :exnative_bif.logger_primary_read({:debug, %{}, :log, []})
 
   for level <- [:emergency, :alert, :critical, :error, :warning, :notice, :info, :debug] do
     def unquote(level)(message), do: log(unquote(level), message)
@@ -102,6 +104,42 @@ defmodule ExNative.Std.Erlang.Logger do
 
     def unquote(level)(format, arguments, metadata),
       do: log(unquote(level), format, arguments, metadata)
+  end
+
+  # OTP's logging macro calls allow/2 before evaluating its arguments.
+  # A report already admitted by the macro goes straight to the filters.
+  # Location defaults have lower precedence than primary metadata.
+  def macro_log(location, level, message), do: macro_log(location, level, message, %{})
+
+  def macro_log(location, level, report, metadata) when is_map(report),
+    do: macro_event(location, level, {:report, report}, metadata)
+
+  def macro_log(location, level, format, arguments) when is_list(arguments),
+    do: macro_log(location, level, format, arguments, %{})
+
+  def macro_log(location, level, [entry | _] = report, metadata) when is_tuple(entry),
+    do: macro_event(location, level, {:report, report}, metadata)
+
+  def macro_log(location, level, text, metadata)
+      when :erlang.orelse(is_binary(text), is_list(text)),
+      do: macro_event(location, level, {:string, text}, metadata)
+
+  def macro_log(location, level, format, arguments, metadata) when is_atom(format),
+    do: macro_log(location, level, :erlang.atom_to_list(format), arguments, metadata)
+
+  def macro_log(location, level, format, arguments, metadata)
+      when :erlang.andalso(:erlang.orelse(is_binary(format), is_list(format)), is_list(arguments)),
+      do: macro_event(location, level, {format, arguments}, metadata)
+
+  defp macro_event(location, level, message, metadata)
+      when :erlang.andalso(is_map(location), is_map(metadata)) do
+    case read_primary() do
+      {_, primary, filter_default, filters} when is_map(primary) ->
+        ExNative.Native.LoggerEvents.dispatch(level, message, metadata,
+          Map.merge(location, primary), filter_default, filters)
+
+      _ -> :erlang.error(:badarg)
+    end
   end
 
   def log(level, message), do: log(level, message, %{})
@@ -148,8 +186,19 @@ defmodule ExNative.Std.Erlang.Logger do
   defp event_threshold(_metadata, default), do: default
 
   def allow(level, module) when is_atom(module) do
+    report_policy(level, module) !== :skip
+  end
+
+  # Report admission uses the module override. Logger.Translator decides
+  # whether to include state and client details from the primary level.
+  defp report_policy(level, module) do
     {default, _, _, _} = read_primary()
-    allow_rank(rank(level), rank(Map.get(module_levels(), module, default)))
+    allowed = allow_rank(rank(level), rank(Map.get(module_levels(), module, default)))
+    case {allowed, default} do
+      {true, :debug} -> :debug
+      {true, _} -> :summary
+      _ -> :skip
+    end
   end
 
   defp allow_rank(level, threshold)

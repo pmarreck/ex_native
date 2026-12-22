@@ -7,12 +7,13 @@ fn ets_term_rank(tag: u8, exact: bool) -> u8 {
         KEY_FLOAT => 0,
         KEY_ATOM => 2,
         KEY_ACTOR_REFERENCE | KEY_COMPILED_PATTERN_REFERENCE => 3,
-        KEY_LOCAL_PID => 4,
-        KEY_TUPLE => 5,
-        KEY_MAP => 6,
-        KEY_NIL => 7,
-        KEY_CONS => 8,
-        KEY_BITS => 9,
+        KEY_EXTERNAL_FUNCTION => 4,
+        KEY_LOCAL_PID => 5,
+        KEY_TUPLE => 6,
+        KEY_MAP => 7,
+        KEY_NIL => 8,
+        KEY_CONS => 9,
+        KEY_BITS => 10,
         _ => unreachable!("encoded ETS term tag"),
     }
 }
@@ -53,6 +54,9 @@ fn ets_term_cmp(mut left: &[u8], mut right: &[u8], exact: bool) -> EtsOrder {
                 let a_len = key_length(&mut left);
                 let b_len = key_length(&mut right);
                 key_bytes(&mut left, a_len).cmp(key_bytes(&mut right, b_len))
+            }
+            (KEY_EXTERNAL_FUNCTION, KEY_EXTERNAL_FUNCTION) => {
+                key_function(&mut left).cmp(&key_function(&mut right))
             }
             (KEY_BITS, KEY_BITS) => {
                 let a_len = key_length(&mut left);

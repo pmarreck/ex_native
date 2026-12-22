@@ -375,14 +375,18 @@ fn emit_case<'a>(
             } else {
                 error
             }
-        } else if report_source && let Some(origin) = origin {
+        } else {
+            // The enclosing block can end on a later line than the match.
+            // Both stack representations need the assignment site.
             let span = match failure {
                 MatchFailure::Assignment(Some(span)) => span,
                 _ => &expr.span,
             };
-            located_error(runtime, origin, span, representation)
-        } else {
-            sourced_error(runtime, origin, &expr.span, representation)
+            if report_source && let Some(origin) = origin {
+                located_error(runtime, origin, span, representation)
+            } else {
+                sourced_error(runtime, origin, span, representation)
+            }
         };
         write!(rust, "return Err({runtime}); ").unwrap();
     }

@@ -102,7 +102,11 @@ fn invoked_capture<'a>(
         return None;
     }
     let capture = super::closures::capture_target(list(args)?).ok()?;
-    (capture.arity == arity).then_some((capture.module?, capture.name))
+    let owner = capture.module?;
+    let resolved = variable(owner)
+        .and_then(|v| specs.get(&v))
+        .map_or(owner, |(_, value)| *value);
+    (capture.arity == arity).then_some((atom(resolved)?, capture.name))
 }
 
 fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
@@ -203,6 +207,14 @@ impl Flow {
                     };
                     params.get(&origin).cloned()
                 };
+                // Captures have no call arguments and may have no_parens, but
+                // their owner is always a module, never a field projection.
+                if atom(head) == Some("&")
+                    && let Ok(capture) = super::closures::capture_target(args)
+                    && let Some(owner) = capture.module.and_then(param)
+                {
+                    self.receivers.insert(owner);
+                }
                 let (target, function) = if let Some((receiver, function)) = remote(head) {
                     if let Some(owner) = atom(receiver) {
                         (owner, function)
@@ -367,6 +379,9 @@ impl Flow {
                             if args.len() == 4 =>
                         {
                             self.specialized.insert(callee.clone());
+                        }
+                        ("Elixir.Kernel.Utils", "raise", 0) if args.len() == 1 => {
+                            self.receivers.insert(callee.clone());
                         }
                         ("Elixir.Kernel", "struct!", 0) => {
                             self.receivers.insert(callee.clone());

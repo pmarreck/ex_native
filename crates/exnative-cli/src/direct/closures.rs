@@ -159,7 +159,7 @@ pub(super) fn lift_named(
 }
 
 pub(super) struct Capture<'a> {
-    pub(super) module: Option<&'a str>,
+    pub(super) module: Option<&'a Term>,
     pub(super) name: &'a str,
     pub(super) arity: usize,
 }
@@ -193,8 +193,8 @@ pub(super) fn capture_target(args: &[Term]) -> Result<Capture<'_>, String> {
     let Some((dot, _, pair)) = triple(head) else {
         return Err("invalid remote capture".into());
     };
-    let Some([Term::Atom(module), Term::Atom(name)]) = list(pair) else {
-        return Err("unsupported dynamic function capture".into());
+    let Some([module, Term::Atom(name)]) = list(pair) else {
+        return Err("invalid remote capture selector".into());
     };
     if atom(dot) != Some(".") || list(context) != Some(&[]) {
         return Err("invalid remote capture signature".into());
@@ -208,7 +208,12 @@ pub(super) fn capture_target(args: &[Term]) -> Result<Capture<'_>, String> {
 
 /// A named capture retains the module atom and its printed form. Local
 /// captures can refer to private functions and have no remote target.
-pub(super) fn capture(args: &[Term]) -> Result<Node, String> {
+pub(super) fn capture(
+    args: &[Term],
+    id: &str,
+    span: &Span,
+    refs: &mut Lowering,
+) -> Result<Node, String> {
     let Capture {
         module,
         name,
@@ -221,6 +226,22 @@ pub(super) fn capture(args: &[Term]) -> Result<Node, String> {
             name: name.to_owned(),
             arity,
             inspected: None,
+        });
+    };
+    // Expansion turns a computed receiver into a local closure. A variable
+    // here instead captures the current module value as an external fun.
+    let Some(module) = atom(module) else {
+        if super::variable(module).is_none() {
+            return Err("expected an expanded module variable in a remote capture".into());
+        }
+        return Ok(Node::Call {
+            module: Some("erlang".into()),
+            name: "make_fun".into(),
+            args: refs.operands(
+                [module, &Term::Atom(name.into()), &Term::int(arity as i64)],
+                id,
+                span,
+            )?,
         });
     };
     let printed =

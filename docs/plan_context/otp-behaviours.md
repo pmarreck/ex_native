@@ -1411,3 +1411,89 @@ termination reply precedes child cleanup. Module child specifications can
 choose restart and shutdown policies at runtime. Callback clauses may select
 different startup modules, functions, arguments and policies for the same
 child ID and arity.
+
+### GenServer callback callers
+
+The independent actor comparison checks the three OTP callers after
+a failing callback against OTP 28.5.0.8. It checks function names,
+arities, filenames and line numbers in order. An ordinary call and
+an asynchronous request enter the same call handler. A cast, a
+message, a receive timeout and a continuation follow the paths
+observed for each callback. Initialization and termination use their
+own frames.
+
+The function that starts a server runs in the parent process. Its
+call site does not appear in the child stack. A rescue in the callback
+can read the active callers before the server exits. The Rust emitter
+scopes them to the running callback when the program reads a caught
+stack. An escaping exception retains its callers after that scope
+ends. An explicit exit still carries the supplied reason alone.
+
+The exception raised by `terminate/2` reaches the caller of
+`GenServer.stop/1` and a separate monitor. The stop caller used to
+receive the atom `:error` even though the monitor received the
+exception. The test compares both with OTP at one, two and four
+workers. Matching the top source locations and the complete text
+reports remains open.
+
+With seven user frames, only the first OTP caller fits the
+eight-frame default. The comparison checks their exact order and
+rejects a ninth frame. An exception computing the argument to
+`GenServer.start/2` retains the parent caller. The Erlang
+`:gen_server.stop/1` test requires the unwrapped exception and stack.
+The Elixir stop test checks its separate context tuple.
+
+### Source locations in user callbacks
+
+The Rust project loader passes each application's relative source
+path to ordinary Elixir definitions. Diagnostics keep the original
+file path. Explicit locations provided by a macro remain separate.
+A failed assignment uses the location of the match, even when the
+following expression would have returned the block's value.
+
+The pinned Mix comparison checks the filename, line and remaining
+location entries from a failed match in `handle_call/3`, a raising
+helper and a failing cast. Both the caller and monitor attribute
+the bad match to line 34 of `lib/server_crashes.ex`. The original
+actor stack named the sandbox directory and line 35 instead.
+
+### Erlang callback errors in a Mix application
+
+An Erlang callback raising `erlang:error(failed)` used to produce
+`:error` without a stack in a synchronous exit and a separate monitor.
+Retaining atoms alone still lost `{:failed, 42}`. Reachable raises now
+contribute their sendable payloads to the actor failure layouts. Both
+paths use the same runtime representation to find the retained term.
+The ordinary error path preserves its source stack. Arithmetic and
+bad argument errors keep their specialized handling.
+
+The pinned comparison checks two atoms, a tuple and an arithmetic
+error from four clauses of the same Erlang callback. Each location in
+`extra/failed_server.erl` occurs twice with the expected OTP callers.
+It also checks the request in the call exit and exact metadata on both
+the Erlang and Elixir frames at one, two and four workers. Text crash
+reports still differ, including the last message and missing reports
+for invalid callback returns and failures during termination.
+
+### Messages and state in crash reports
+
+The original independent program printed 16 reports where OTP printed
+19. The missing reports covered an invalid callback return and two
+failures during shutdown. A stop now carries the last message to the
+termination callback. A failed termination can change the exit reason.
+The report uses that final reason and the state passed to termination.
+
+The reference redirects the pinned Logger handler to standard error
+and flushes it. The comparison still checks the program's entire
+standard output. It also compares the ordered message and state lines
+on one, two and four workers. Call requests identify a local caller,
+including alias requests. Casts retain the cast tag. A continuation
+carries its action, an info callback its input and a timeout its atom.
+The comparison replaces each reference caller PID with the existing
+local PID display. Full reason formatting and client stacks remain open.
+
+One more pair of stops checks silence as well as output. A cast
+returning a normal stop leaves no report if termination succeeds.
+If termination raises, the twentieth report names the original cast
+and carries the final state. Servers without a termination callback
+skip formatting the request on normal and shutdown atom exits.

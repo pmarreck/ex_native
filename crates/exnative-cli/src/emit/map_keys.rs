@@ -158,6 +158,14 @@ fn encode_shape(ty: Type, representation: Representation<'_>) -> String {
                 encoding.map(entries);"
             )
         }
+        Shape::Function {
+            id,
+            remote: true,
+            module_atom: Some(module),
+        } => format!(
+            "let _ = value; encoding.external_function({module:?}, {:?}, {});",
+            id.name, id.arity
+        ),
         Shape::ActorPid => "encoding.local_pid(value.runtime, value.process);".into(),
         Shape::ActorReference => "encoding.actor_reference(value.identity());".into(),
         Shape::BinaryPatternReference => {

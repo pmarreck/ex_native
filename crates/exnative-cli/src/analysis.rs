@@ -595,7 +595,8 @@ pub enum Adapter {
     ErlangError,
     ErlangErrorArgs,
     ErlangReraise,
-    ArgumentException,
+    MessageException(RaiseKind),
+    NormalizeRaise,
     UnicodeConversionException,
     FunctionInfo {
         elixir: bool,
@@ -666,6 +667,7 @@ pub enum Adapter {
     },
     TypePredicate(TypePredicate),
     ShortBoolean(BooleanOp),
+    StrictBoolean(StrictBoolean),
     MapGet,
     MapGetDefault,
     MapGetDefaultRaw,
@@ -794,6 +796,13 @@ pub enum RadixOp {
     Parse,
     ParseChars,
     Format,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StrictBoolean {
+    And,
+    Or,
+    Xor,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1545,13 +1554,18 @@ impl Adapter {
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("List", "to_charlist", 1) => Some(Self::ListToCharlist),
+            ("erlang", "and", 2) => Some(Self::StrictBoolean(StrictBoolean::And)),
+            ("erlang", "or", 2) => Some(Self::StrictBoolean(StrictBoolean::Or)),
+            ("erlang", "xor", 2) => Some(Self::StrictBoolean(StrictBoolean::Xor)),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
             ("erlang", "not", 1) => Some(Self::BooleanNot),
             ("erlang", "error", 1) => Some(Self::ErlangError),
             ("erlang", "error", 2) => Some(Self::ErlangErrorArgs),
             ("erlang", "raise", 3) => Some(Self::ErlangReraise),
-            ("ArgumentError", "exception", 1) => Some(Self::ArgumentException),
+            ("ArgumentError", "exception", 1) => Some(Self::MessageException(RaiseKind::Argument)),
+            ("RuntimeError", "exception", 1) => Some(Self::MessageException(RaiseKind::Runtime)),
+            ("Kernel.Utils", "raise", 1) => Some(Self::NormalizeRaise),
             ("UnicodeConversionError", "exception", 1) => Some(Self::UnicodeConversionException),
             ("erlang", "fun_info", 2) => Some(Self::FunctionInfo { elixir: false }),
             ("Function", "info", 2) => Some(Self::FunctionInfo { elixir: true }),
@@ -2206,7 +2220,9 @@ impl Adapter {
             Self::ErlangError => "erlang.error/1",
             Self::ErlangErrorArgs => "erlang.error/2",
             Self::ErlangReraise => "erlang.raise/3",
-            Self::ArgumentException => "ArgumentError.exception/1",
+            Self::MessageException(RaiseKind::Argument) => "ArgumentError.exception/1",
+            Self::MessageException(RaiseKind::Runtime) => "RuntimeError.exception/1",
+            Self::NormalizeRaise => "Kernel.Utils.raise/1",
             Self::UnicodeConversionException => "UnicodeConversionError.exception/1",
             Self::FunctionInfo { elixir: false } => "erlang.fun_info/2",
             Self::FunctionInfo { elixir: true } => "Function.info/2",
@@ -2503,6 +2519,9 @@ impl Adapter {
             Self::Math(function) => function.label(),
             Self::Compare(operation) => operation.name(),
             Self::TypePredicate(predicate) => predicate.name(),
+            Self::StrictBoolean(StrictBoolean::And) => "erlang.and/2",
+            Self::StrictBoolean(StrictBoolean::Or) => "erlang.or/2",
+            Self::StrictBoolean(StrictBoolean::Xor) => "erlang.xor/2",
             Self::ShortBoolean(BooleanOp::And) => "erlang.andalso/2",
             Self::ShortBoolean(BooleanOp::Or) => "erlang.orelse/2",
             Self::MapGet => "Map.get/2",
@@ -2784,9 +2803,12 @@ impl Adapter {
             Self::UniqueInteger(_) => "unique-integer",
             Self::Compare(_) | Self::MapKeyOrder => "comparison",
             Self::TypePredicate(_) => "type-predicates",
+            Self::StrictBoolean(_) => "boolean-strict",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::ErlangErrorArgs | Self::ErlangReraise => "raise",
-            Self::ArgumentException | Self::UnicodeConversionException => "typed-struct",
+            Self::MessageException(_) | Self::NormalizeRaise | Self::UnicodeConversionException => {
+                "typed-struct"
+            }
             Self::FunctionInfo { .. } | Self::FunctionMfa | Self::FunctionExported => {
                 "function-introspection"
             }
@@ -3130,6 +3152,7 @@ pub struct ActorFailures {
     pub error_info: Type,
     pub raised: BTreeMap<RaiseKind, FailureLayout>,
     pub thrown: BTreeMap<Repr, FailureLayout>,
+    pub erlang: BTreeMap<Repr, FailureLayout>,
     pub exceptions: BTreeMap<Repr, FailureLayout>,
     pub matched: BTreeMap<(MatchException, Repr), (Type, FailureLayout)>,
     pub bad_boolean: BTreeMap<Repr, (Type, FailureLayout)>,
@@ -3174,6 +3197,7 @@ impl Program {
         let mut terms = Vec::new();
         if let Some(failures) = &self.actor_failures {
             terms.extend(failures.matched.values().map(|(ty, _)| *ty));
+            terms.extend(failures.erlang.values().map(|layout| layout.payload));
             terms.extend(failures.bad_boolean.values().map(|(ty, _)| *ty));
             terms.extend(failures.builtin_arguments.values().copied());
             terms.extend(failures.source_arguments.values().copied());
@@ -3355,7 +3379,7 @@ pub struct TypedExpr {
 }
 
 impl TypedExpr {
-    fn uses_caught_stack(&self) -> bool {
+    pub(crate) fn uses_caught_stack(&self) -> bool {
         let mut used = false;
         self.walk(&mut |expression| {
             used |= matches!(expression.kind, ExprKind::TryStacktrace { .. });
@@ -3389,17 +3413,21 @@ impl TypedExpr {
     }
 
     pub fn first_tuple_atom(&self) -> Option<&str> {
+        self.tuple_atom_at(0)
+    }
+
+    fn tuple_atom_at(&self, index: usize) -> Option<&str> {
         match &self.kind {
-            ExprKind::Tuple(items) => items.first().and_then(|item| match &item.kind {
+            ExprKind::Tuple(items) => items.get(index).and_then(|item| match &item.kind {
                 ExprKind::Atom(atom) => Some(atom.as_str()),
                 _ => None,
             }),
-            ExprKind::Block(items) => items.last()?.first_tuple_atom(),
+            ExprKind::Block(items) => items.last()?.tuple_atom_at(index),
             ExprKind::Case { clauses, .. } => {
                 let mut returning = clauses.iter().filter(|clause| !clause.body.diverges());
-                let tag = returning.next()?.body.first_tuple_atom()?;
+                let tag = returning.next()?.body.tuple_atom_at(index)?;
                 returning
-                    .all(|clause| clause.body.first_tuple_atom() == Some(tag))
+                    .all(|clause| clause.body.tuple_atom_at(index) == Some(tag))
                     .then_some(tag)
             }
             _ => None,
@@ -3845,6 +3873,7 @@ impl TypedExpr {
             }
             | ExprKind::Regex { left, right, .. }
             | ExprKind::ShortBoolean(_, left, right)
+            | ExprKind::StrictBoolean(_, left, right)
             | ExprKind::TryAfter {
                 body: left,
                 cleanup: right,
@@ -4179,9 +4208,11 @@ impl TypedExpr {
             ExprKind::GenServerStart(plan) => plan.callbacks.as_slice(),
             _ => &[],
         };
-        let terminate = match &self.kind {
-            ExprKind::GenServerStart(plan) => plan.terminate.as_ref(),
-            _ => None,
+        let termination = match &self.kind {
+            ExprKind::GenServerStart(plan) => {
+                [plan.terminate.as_ref(), plan.report_policy.as_ref()]
+            }
+            _ => [None, None],
         };
         let events = match &self.kind {
             ExprKind::GenServerStart(plan) => plan.actions.as_ref(),
@@ -4228,7 +4259,7 @@ impl TypedExpr {
                     .flat_map(|d| [&d.probe, &d.claim, &d.release]),
             )
             .chain(callbacks.iter().map(|callback| &callback.invocation))
-            .chain(terminate)
+            .chain(termination.into_iter().flatten())
             .chain(
                 events
                     .into_iter()
@@ -5207,6 +5238,7 @@ pub enum ExprKind {
     Extremum(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     TypePredicate(TypePredicate, Box<TypedExpr>),
     ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
+    StrictBoolean(StrictBoolean, Box<TypedExpr>, Box<TypedExpr>),
     BooleanNot(Box<TypedExpr>),
     BadBoolean {
         operation: Box<TypedExpr>,
@@ -5237,14 +5269,14 @@ pub enum ExprKind {
     /// locates the raise for the exit reason's stack.
     RaiseKeyError {
         exception: Box<TypedExpr>,
-        origin: Option<FunctionId>,
+        origin: Option<RaiseOrigin>,
     },
     /// The report reads the saved exception only after the raise.
     RaiseException {
         module: String,
         message: RaisedMessage,
         exception: Box<TypedExpr>,
-        origin: Option<FunctionId>,
+        origin: Option<RaiseOrigin>,
     },
     BadMap {
         value: Box<TypedExpr>,
@@ -6257,6 +6289,7 @@ fn lower_functions<'a>(
                         .raised
                         .values()
                         .chain(failures.thrown.values())
+                        .chain(failures.erlang.values())
                         .chain(failures.exceptions.values())
                         .chain(failures.matched.values().map(|(_, layout)| layout))
                         .chain(failures.bad_boolean.values().map(|(_, layout)| layout))
@@ -7721,7 +7754,9 @@ impl Analyzer<'_> {
                 args,
             } => {
                 let target = self.expression(receiver, caller, params)?;
-                if let Some(module) = self.literal_module(&target) {
+                #[cfg(feature = "independent")]
+                self.check_configured_operand(&target)?;
+                if let Some(module) = self.known_dispatch_atom(&target) {
                     if self.receiver_conflict(&module, name, args.len()) {
                         let arguments = self.collection_items(args, caller, params)?;
                         let operands = std::iter::once(target).chain(arguments).collect();
@@ -7732,7 +7767,17 @@ impl Analyzer<'_> {
                             "literal-module-call",
                             &format!("{module}.{name}/{arity}"),
                         );
-                        return self.call(expr, caller, params, Some(&module), name, args);
+                        let mut call =
+                            self.call(expr, caller, params, Some(&module), name, args)?;
+                        if matches!(target.kind, ExprKind::Atom(_))
+                            || (matches!(target.kind, ExprKind::Variable(_))
+                                && self.env.cells.is_empty())
+                        {
+                            return Ok(call);
+                        }
+                        // A computed owner runs once before the call arguments.
+                        call.id.push_str(".dispatch");
+                        self.single_module_dispatch(vec![target], call)
                     }
                 } else {
                     let checked = matches!(target.kind, ExprKind::Variable(version)
@@ -9484,11 +9529,19 @@ impl Analyzer<'_> {
         self.shapes.struct_type(module, fields, &order)
     }
 
-    fn argument_exception(&mut self, options: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {
+    fn message_exception(
+        &mut self,
+        kind: RaiseKind,
+        options: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let (class, default) = match kind {
+            RaiseKind::Runtime => ("RuntimeError", "runtime error"),
+            RaiseKind::Argument => ("ArgumentError", "argument error"),
+        };
         let unsupported = || {
             self.reject(
                 "EXN-CALL",
-                "native ArgumentError.exception/1 expects a binary, [], or a literal message keyword list",
+                format!("native {class}.exception/1 expects a binary, [], or a literal message keyword list"),
                 &options.span,
             )
         };
@@ -9503,7 +9556,7 @@ impl Analyzer<'_> {
                     id: format!("{}.default_message", options.id),
                     span: options.span.clone(),
                     ty: Type::Binary,
-                    kind: ExprKind::Binary(b"argument error".to_vec()),
+                    kind: ExprKind::Binary(default.as_bytes().to_vec()),
                 }
             } else {
                 let Ok([entry]): Result<[_; 1], _> = items.try_into() else {
@@ -9530,7 +9583,7 @@ impl Analyzer<'_> {
             kind: ExprKind::Atom("true".into()),
         };
         Ok((
-            self.exception_shape("ArgumentError"),
+            self.exception_shape(class),
             ExprKind::Struct(vec![(0, marker), (1, message)]),
         ))
     }
@@ -11471,9 +11524,26 @@ impl Analyzer<'_> {
                 let arguments = args.next().expect("resolved apply argument list");
                 self.apply_mfa(module, function, arguments, span)?
             }
-            Adapter::ArgumentException => {
-                let options = args.next().expect("resolved ArgumentError.exception arity");
-                self.argument_exception(options)?
+            Adapter::MessageException(kind) => {
+                self.message_exception(kind, args.next().expect("resolved exception options"))?
+            }
+            Adapter::NormalizeRaise => {
+                let reason = args.next().expect("resolved Kernel.Utils.raise argument");
+                if reason.ty.is_binary() {
+                    self.message_exception(RaiseKind::Runtime, reason)?
+                } else if reason.ty.is_atom() {
+                    self.exception_module(reason, span)?
+                } else if matches!(self.shapes.get(reason.ty), Some(Shape::Struct { fields, .. })
+                    if fields.iter().any(|(field, _)| field == "__exception__"))
+                {
+                    (reason.ty, reason.kind)
+                } else {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native Kernel.Utils.raise/1 requires a binary, exception module or exception struct",
+                        &reason.span,
+                    ));
+                }
             }
             Adapter::UnicodeConversionException => {
                 let helper = FunctionId::new("ExNative.Native.UnicodeError", "exception", 1);
@@ -12789,6 +12859,14 @@ impl Analyzer<'_> {
                 (
                     Type::ATOM,
                     ExprKind::TypePredicate(predicate, Box::new(value)),
+                )
+            }
+            Adapter::StrictBoolean(operation) => {
+                let left = args.next().expect("resolved boolean lhs");
+                let right = args.next().expect("resolved boolean rhs");
+                (
+                    Type::ATOM,
+                    ExprKind::StrictBoolean(operation, Box::new(left), Box::new(right)),
                 )
             }
             Adapter::ShortBoolean(operation) => {

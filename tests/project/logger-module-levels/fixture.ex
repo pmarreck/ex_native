@@ -22,6 +22,19 @@ defmodule NativeLoggerModuleLevels do
     :ok = :logger.log(:notice, %{label: :primary})
     observe(:override)
     observe(:primary)
+    :ok = :logger.set_primary_config(:metadata, %{source: :primary, line: 12})
+    :ok = :logger.set_process_metadata(%{line: 14})
+    location = %{mfa: {:beta, :call, 2}, file: ~c"origin.erl", line: 10, source: :location}
+    # allow/2 already ran at the macro site. Calling macro_log directly
+    # must not filter a second time, even for a module set to :none.
+    :ok = :logger.macro_log(location, :debug, %{label: :macro}, %{file: ~c"caller.erl"})
+    receive do
+      {:macro_report, valid} -> IO.inspect({:macro_report, valid})
+    after
+      0 -> :erlang.error(:missing_macro_report)
+    end
+    :ok = :logger.unset_process_metadata()
+    :ok = :logger.set_primary_config(:metadata, %{})
     :ok = :logger.remove_handler(:threshold_probe)
     receive do
       {:logged, _} -> :erlang.error(:unexpected_log_delivery)
@@ -56,6 +69,13 @@ defmodule NativeLoggerModuleLevels do
 end
 
 defmodule NativeLoggerModuleLevelRecorder do
+  def log(%{level: :debug, msg: {:report, %{label: :macro}}, meta: meta}, %{config: owner}) do
+    valid = {meta.mfa, meta.line, meta.file, meta.source} ===
+      {{:beta, :call, 2}, 14, ~c"caller.erl", :primary}
+    send(owner, {:macro_report, valid})
+    :ok
+  end
+
   def log(%{msg: {:report, %{label: label}}}, %{config: owner}) when is_pid(owner) do
     send(owner, {:logged, label})
     :ok

@@ -1820,3 +1820,40 @@ to user-defined callbacks and general child specifications. Integer parity,
 binding/0 and binding/1, explicit contexts with var! and list prefix patterns
 also match. Kernel.use/1 and use/2 now expand local source macros, including
 grouped targets and helpers chosen by apply/3
+
+### Kernel.reraise from source
+
+The independently implemented Kernel shares exception construction
+between `raise/1` and `reraise/2`. The latter and `reraise/3` emit a
+call to `:erlang.raise/3` with the supplied stack expression. The
+expanded trees match pinned Elixir for a variable, text, interpolation,
+a module, an exception struct, keyword attributes and the current
+rescue stack. The same fixture checks the existing raise forms. The
+expansion check covers 984 modules. Execution is a separate check.
+
+The independent native and actor programs retain the first source
+frame when a rescue reraises the exception, supplies a replacement
+message or changes the class to ArgumentError. The backend constructs
+RuntimeError and ArgumentError values, recognizes exception structs
+and reuses the current stack when replacing a cause. Inspecting an
+ArgumentError message borrows the caught error so the same handler
+can still read its stack. Fabricated and stale stacks remain unsupported.
+The Kernel.Utils helper accepts binary messages and typed exception
+structs. A module supplied as a variable still needs separate resolution.
+
+The independent Kernel source now expands `alias!/1`. In one quoted
+expression, the ordinary alias resolves to the macro author's module
+and the escaped alias resolves to the caller's module. The test
+checks both remote calls and the corresponding atoms, an ordinary
+data atom and a path starting with `__MODULE__`. The expanded trees
+match pinned Elixir for all four modules. Both native and actor runs
+have the same output with one, two and four workers.
+
+`destructure/2` counts the pattern slots during expansion. The
+generated assignment calls a native helper that takes exactly that
+many items and supplies nil for missing values. A zero-length pattern
+still evaluates its argument once. The new case checks that effect,
+the value of the assignment, excess values, short and empty lists,
+nil input and a nested tuple pattern. All 989 expanded modules and
+178 rejection diagnostics match the reference. Both targets match
+its output with one, two and four workers.

@@ -14,4 +14,18 @@ defmodule ExpanderCase.KernelSigilsRaise do
   def raise_with, do: raise(ArgumentError, "bad")
   def raise_with_variable(message), do: raise(ArgumentError, message)
   def raise_with_keywords, do: raise(KeyError, key: :k, term: %{})
+
+  # Both forms preserve an explicit stack expression. The compiler also
+  # exposes the current stack directly in a rescue clause.
+  def reraised(error, stack), do: reraise(error, stack)
+  def reraised_text(stack), do: reraise("again", stack)
+  def reraised_string(x, stack), do: reraise("bad #{x}", stack)
+  def reraised_module(stack), do: reraise(ArgumentError, stack)
+  def reraised_struct(stack), do: reraise(%RuntimeError{message: "fail"}, stack)
+  def reraised_keywords(stack), do: reraise(ArgumentError, [message: "changed"], stack)
+  def reraised_current do
+    raise "original"
+  rescue
+    error in RuntimeError -> reraise error, __STACKTRACE__
+  end
 end

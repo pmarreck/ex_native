@@ -101,3 +101,17 @@ defp variable_in({name, metadata, old}, context)
      when :erlang.andalso(:erlang.is_atom(name), :erlang.andalso(:erlang.is_atom(old), :erlang.is_atom(context))) do
   {name, :lists.append(:lists.keydelete(:counter, 1, metadata), [if_undefined: :raise]), context}
 end
+
+# A quoted alias normally carries its defining module's resolution.
+# Remove just that resolution so the caller can expand the original path.
+defmacro alias!(module) when :erlang.is_atom(module), do: module
+defmacro alias!({:__aliases__, metadata, path}) do
+  {:__aliases__, :lists.keydelete(:alias, 1, metadata), path}
+end
+
+# Count the pattern slots during expansion. Even an empty pattern
+# evaluates the caller's expression before matching the result.
+defmacro destructure(patterns, values) when :erlang.is_list(patterns) do
+  sized = {{:., [], [Kernel.Utils, :destructure]}, [], [values, :erlang.length(patterns)]}
+  {:=, [], [patterns, sized]}
+end

@@ -463,3 +463,32 @@ fn matching_eof_and_looking_up_a_key_are_data_operations() {
         assert_eq!(f.module_params, modules, "{name}");
     }
 }
+
+#[test]
+fn captures_specialize_only_the_version_used_as_owner() {
+    let compiled = lower(
+        "roles.ex",
+        r#"defmodule Roles do
+          def main, do: pass(Example, Example, Example)
+          def pass(data, owner, next) do
+            copy = owner
+            f = &copy.run/1
+            copy = next
+            {f, data, copy}
+          end
+        end"#,
+        Some(Default::default()),
+    )
+    .unwrap();
+    let pass = compiled
+        .functions
+        .iter()
+        .find(|f| f.name == "pass")
+        .unwrap();
+    assert_eq!(pass.module_params, [1]);
+    assert!(pass.literal_params.is_empty());
+    assert_eq!(
+        compiled.references[0].receivers,
+        BTreeSet::from([(2, 39, "Elixir.Example".into())])
+    );
+}

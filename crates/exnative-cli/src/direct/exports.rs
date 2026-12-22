@@ -8,8 +8,50 @@ use std::rc::Rc;
 #[derive(Default, Clone)]
 pub(super) struct Exports(BTreeMap<String, Option<Rc<Public>>>);
 
+/// Persisted Erlang data is distinct from the expander's working
+/// attributes. Compute the native version only for callers that ask.
+pub(super) struct ErlangAttributes {
+    forms: Rc<Term>,
+    values: Vec<(String, Term)>,
+    version: std::cell::OnceCell<Term>,
+}
+
+impl ErlangAttributes {
+    pub(super) fn new(forms: Rc<Term>, values: Vec<(String, Term)>) -> Self {
+        Self {
+            forms,
+            values,
+            version: Default::default(),
+        }
+    }
+
+    fn attributes(&self) -> Term {
+        let mut pairs = Vec::new();
+        if !self.values.iter().any(|(name, _)| name == "vsn") {
+            // OTP derives its version from compiled BEAM code. ExNative
+            // instead fingerprints the translated module, including any
+            // macros expanded from headers, and uses a 128-bit integer.
+            let version = self.version.get_or_init(|| {
+                let bytes = exnative_syntax::etf::encode(&self.forms);
+                let digest = exnative_expander::sha256::digest(&bytes);
+                let number =
+                    exnative_syntax::term::Integer::from_magnitude(false, digest[..16].to_vec());
+                Term::list(vec![Term::Integer(number)])
+            });
+            pairs.push(("vsn", version.clone()));
+        }
+        pairs.extend(
+            self.values
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.clone())),
+        );
+        Term::keywords(pairs)
+    }
+}
+
 #[derive(Default)]
 struct Public {
+    erlang: Option<Rc<ErlangAttributes>>,
     default_exception: bool,
     functions: Vec<(String, usize)>,
     macros: Vec<(String, usize)>,
@@ -78,11 +120,67 @@ impl Exports {
     }
 
     pub(super) fn record(&mut self, module: &ExpandedModule) {
+        self.record_source(module, None);
+    }
+
+    pub(super) fn record_source(
+        &mut self,
+        module: &ExpandedModule,
+        attributes: Option<Rc<ErlangAttributes>>,
+    ) {
         // An incomplete expansion still shadows the library. Leave queries
         // unresolved in that case. A known empty export list is different.
-        self.0
-            .insert(module.name.clone(), Public::read(module).map(Rc::new));
+        self.0.insert(
+            module.name.clone(),
+            Public::read(module).map(|mut public| {
+                public.erlang = attributes;
+                Rc::new(public)
+            }),
+        );
     }
+    /// Fold only literal queries. In particular, never drop expressions
+    /// that compute an apply receiver, its method or its arguments.
+    pub(super) fn reflection<'a>(
+        &self,
+        module: &'a str,
+        name: &str,
+        args: &'a [Term],
+    ) -> Result<Option<(&'a str, Term)>, String> {
+        let (owner, name, args) = match (module, name, args) {
+            (
+                "erlang" | "Elixir.Kernel",
+                "apply",
+                [
+                    Term::Atom(target),
+                    Term::Atom(method),
+                    Term::List { items, tail: None },
+                ],
+            ) if !self.defines_module(module) => {
+                (target.as_str(), method.as_str(), items.as_slice())
+            }
+            _ => (module, name, args),
+        };
+        let value = match name {
+            "__info__" => self.info(owner, args),
+            "module_info" => self
+                .module_info(owner, args)
+                .as_ref()
+                .map(exnative_expander::attributes::quote)
+                .transpose()
+                .map_err(|error| format!("invalid module attributes: {error:?}"))?,
+            _ => None,
+        };
+        Ok(value.map(|value| (owner, value)))
+    }
+
+    pub(super) fn module_info(&self, module: &str, args: &[Term]) -> Option<Term> {
+        let source = self.0.get(module)?.as_ref()?.erlang.as_ref()?;
+        match args {
+            [Term::Atom(key)] if key == "attributes" => Some(source.attributes()),
+            _ => None,
+        }
+    }
+
     pub(super) fn info(&self, module: &str, args: &[Term]) -> Option<Term> {
         let [Term::Atom(key)] = args else { return None };
         let macros = match key.as_str() {
@@ -185,4 +283,70 @@ fn only_the_generated_exception_constructor_can_be_inlined() {
     assert!(exports.default_exception("Elixir.DefaultFailure"));
     assert!(exports.defines_module("Elixir.CustomFailure"));
     assert!(!exports.default_exception("Elixir.CustomFailure"));
+}
+
+#[test]
+fn attribute_queries_preserve_data_and_skip_unused_versions() {
+    let values = vec![
+        ("import_lib".to_owned(), Term::list(vec![Term::int(97)])),
+        ("vsn".to_owned(), Term::list(vec![Term::int(2)])),
+        ("import_lib".to_owned(), Term::list(vec![Term::int(98)])),
+    ];
+    let source = Rc::new(ErlangAttributes::new(
+        Rc::new(Term::atom("body")),
+        values.clone(),
+    ));
+    let mut exports = Exports::default();
+    exports.0.insert(
+        "sample".into(),
+        Some(Rc::new(Public {
+            erlang: Some(source.clone()),
+            ..Public::default()
+        })),
+    );
+    let key = Term::atom("attributes");
+    let expected = Term::keywords(
+        values
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.clone()))
+            .collect(),
+    );
+    let direct = exports
+        .reflection("sample", "module_info", std::slice::from_ref(&key))
+        .unwrap();
+    assert_eq!(direct, Some(("sample", expected)));
+    let mut args = [
+        Term::atom("sample"),
+        Term::atom("module_info"),
+        Term::list(vec![key.clone()]),
+    ];
+    assert_eq!(
+        exports.reflection("erlang", "apply", &args).unwrap(),
+        direct
+    );
+    assert!(source.version.get().is_none());
+    args[2] = Term::list(vec![Term::call(
+        Term::atom("effect"),
+        Term::list(vec![]),
+        Term::list(vec![]),
+    )]);
+    assert!(
+        exports
+            .reflection("erlang", "apply", &args)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        exports
+            .reflection("other", "module_info", &[key])
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn default_version_depends_on_the_translated_body() {
+    let version = |body| ErlangAttributes::new(Rc::new(Term::atom(body)), vec![]).attributes();
+    assert_eq!(version("same"), version("same"));
+    assert_ne!(version("first"), version("second"));
 }

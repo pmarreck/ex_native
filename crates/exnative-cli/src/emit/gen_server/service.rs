@@ -1,5 +1,6 @@
 pub(super) mod system;
-use super::{FunctionId, Mapping, Representation, Shape, Type, emit_protected, expression};
+use super::termination::Callback;
+use super::{FunctionId, Mapping, Representation, Shape, Type, expression};
 use crate::analysis::{ExprKind, GenServerStartPlan, RequestKind, ServerEvent};
 use crate::shapes::Repr;
 use std::collections::BTreeMap;
@@ -103,7 +104,7 @@ pub(super) fn run<'a>(
                 rust.push_str("let _server_arg0 = signal.1.clone(); let _server_arg1 = _state; ");
             }
             rust.push_str("match ");
-            emit_protected(
+            Callback::request(callback.request.kind).protect(
                 &callback.invocation,
                 indices,
                 rust,
@@ -131,18 +132,22 @@ pub(super) fn run<'a>(
             } else {
                 "_server_arg1"
             };
-            let error = super::termination::report(
-                "error",
-                previous,
-                state,
-                Some(("signal", callback.message)),
-                representation,
-            );
-            write!(
-                rust,
-                " {{ Ok(value) => {checked}, Err(error) => {error} }} }}, "
-            )
-            .unwrap();
+            let failure = super::actor_exit_reason("error", representation);
+            let message = if is_call {
+                // Calls and alias requests carry their caller in the envelope.
+                let request = crate::emit::case::value_text(
+                    "&signal.2",
+                    callback.request.payload.ty(),
+                    representation,
+                );
+                format!(r#"format!("Last message (from <local PID>): {{}}", {request})"#)
+            } else {
+                let text =
+                    crate::emit::case::value_text("&signal", callback.message, representation);
+                format!(r#"format!("Last message: {{}}", {text})"#)
+            };
+            let has_terminate = plan.terminate.is_some();
+            write!(rust, " {{ Ok(value) => {checked}, Err(error) => gen_server::Step::stop({failure}, {previous}) }}.with_message({has_terminate}, || {message}) }}, ").unwrap();
         }
         rust.push_str("_ => { ");
         if let Some(receive) = &actions.received {
@@ -153,7 +158,15 @@ pub(super) fn run<'a>(
                 .shapes
                 .convert("message.0.clone()", mail, args[0].ty);
             write!(rust, "let _server_arg0 = {input}; ").unwrap();
-            emit_event(receive, plan, indices, rust, line, mappings, representation);
+            emit_event(
+                (receive, Callback::Info),
+                plan,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
         } else {
             rust.push_str("gen_server::Step::Next(_state, gen_server::Next::Receive(None))");
         }
@@ -171,13 +184,21 @@ pub(super) fn run<'a>(
             "gen_server::Event::Timeout => {{ let _server_arg0 = {input}; "
         )
         .unwrap();
-        emit_event(receive, plan, indices, rust, line, mappings, representation);
+        emit_event(
+            (receive, Callback::Info),
+            plan,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
         rust.push_str(" }, ");
     }
     if let Some(continued) = &actions.continued {
         rust.push_str("gen_server::Event::Continue(_server_arg0) => { ");
         emit_event(
-            continued,
+            (continued, Callback::Continue),
             plan,
             indices,
             rust,
@@ -193,7 +214,7 @@ pub(super) fn run<'a>(
 }
 
 fn emit_event<'a>(
-    event: &'a ServerEvent,
+    (event, kind): (&'a ServerEvent, Callback),
     plan: &'a GenServerStartPlan,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
@@ -215,7 +236,7 @@ fn emit_event<'a>(
         representation,
     );
     rust.push_str("let _server_arg1 = _state; match ");
-    emit_protected(
+    kind.protect(
         &event.invocation,
         indices,
         rust,
@@ -224,9 +245,20 @@ fn emit_event<'a>(
         representation,
     );
     super::catch_return(event.invocation.ty, &event.outcome, rust, representation);
-    let state = plan.state.expect("event runs in initialized server");
-    let error = super::termination::report("error", "_server_arg1", state, None, representation);
-    write!(rust, " {{ Ok(value) => {checked}, Err(error) => {error} }}").unwrap();
+    let ExprKind::Call(_, args) = &event.invocation.kind else {
+        unreachable!()
+    };
+    let input = crate::emit::case::value_text("&_server_arg0", args[0].ty, representation);
+    let message = match kind {
+        Callback::Info => format!(r#"format!("Last message: {{}}", {input})"#),
+        Callback::Continue => {
+            format!(r#"format!("Last message: {{{{:continue, {{}}}}}}", {input})"#)
+        }
+        _ => unreachable!("only info and continue callbacks dispatch events"),
+    };
+    let failure = super::actor_exit_reason("error", representation);
+    let has_terminate = plan.terminate.is_some();
+    write!(rust, " {{ Ok(value) => {checked}, Err(error) => gen_server::Step::stop({failure}, _server_arg1) }}.with_message({has_terminate}, || {message})").unwrap();
 }
 
 fn callback_next(
@@ -377,7 +409,7 @@ fn callback_result(
                 alias_tag,
                 representation,
             );
-            write!(branches, "\"stop\" => gen_server::Step::Stop {{ reason: ActorExitReason({reason}), state: {state}, reply: Some(gen_server::FinalReply {{ target: {target}, response: ActorMessage({response}) }}) }}, ").unwrap();
+            write!(branches, "\"stop\" => gen_server::Step::Stop {{ reason: ActorExitReason({reason}), state: {state}, last_message: None, reply: Some(gen_server::FinalReply {{ target: {target}, response: ActorMessage({response}) }}) }}, ").unwrap();
         } else {
             write!(
                 branches,

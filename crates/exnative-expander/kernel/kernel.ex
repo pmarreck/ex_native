@@ -536,19 +536,35 @@ end
 
 # `raise message`, a RuntimeError of a string, or `raise Module`, or
 # `raise exception` of a variable, which Kernel.Utils makes one of.
-defmacro raise(message) do
-  message = Macro.expand(message, __CALLER__)
-  case {context(__CALLER__), message} do
-    {nil, text} when :erlang.is_binary(text) -> raises(exception(RuntimeError, text))
-    {nil, {:<<>>, _, _}} -> raises(exception(RuntimeError, message))
-    {nil, {:<>, _, [_, _]}} -> raises(exception(RuntimeError, message))
-    {nil, module} when :erlang.is_atom(module) -> raises(exception(module, []))
-    {nil, {:%, _, _}} -> raises({{:., [], [Kernel.Utils, :raise]}, [], [message]})
+defp raised_exception(message, caller) do
+  message = Macro.expand(message, caller)
+  case {context(caller), message} do
+    {nil, text} when :erlang.is_binary(text) -> exception(RuntimeError, text)
+    {nil, {:<<>>, _, _}} -> exception(RuntimeError, message)
+    {nil, {:<>, _, [_, _]}} -> exception(RuntimeError, message)
+    {nil, module} when :erlang.is_atom(module) -> exception(module, [])
+    {nil, {:%, _, _}} -> {{:., [], [Kernel.Utils, :raise]}, [], [message]}
     {nil, {name, _, args}} when :erlang.is_atom(name) and :erlang.is_list(args) ->
-      raises({{:., [], [Kernel.Utils, :raise]}, [], [message]})
+      {{:., [], [Kernel.Utils, :raise]}, [], [message]}
     {nil, {name, _, context}} when :erlang.is_atom(name) and :erlang.is_atom(context) ->
-      raises({{:., [], [Kernel.Utils, :raise]}, [], [message]})
+      {{:., [], [Kernel.Utils, :raise]}, [], [message]}
     other -> unverified({:raise, other})
+  end
+end
+
+defmacro raise(message), do: raises(raised_exception(message, __CALLER__))
+
+# A reraised error uses the supplied stack even when it replaces the
+# exception. Leave the stack expression intact for the caller to evaluate.
+defmacro reraise(message, stack) do
+  reason = raised_exception(message, __CALLER__)
+  {{:., [], [:erlang, :raise]}, [], [:error, reason, stack]}
+end
+
+defmacro reraise(module, attributes, stack) do
+  case context(__CALLER__) do
+    nil -> {{:., [], [:erlang, :raise]}, [], [:error, exception(module, attributes), stack]}
+    other -> unverified({:reraise, other})
   end
 end
 

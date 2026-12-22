@@ -288,9 +288,9 @@ impl RuntimeError {
         }
     }
 
-    fn argument_message(self) -> Vec<u8> {
+    fn argument_message(&self) -> Vec<u8> {
         let error = match self {
-            Self::RaisedArgument(bytes) | Self::ExplicitArgument(bytes) => return bytes,
+            Self::RaisedArgument(bytes) | Self::ExplicitArgument(bytes) => return bytes.clone(),
             Self::Source(failure) => return failure.cause.argument_message(),
             error => error,
         };

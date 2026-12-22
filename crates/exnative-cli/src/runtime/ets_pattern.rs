@@ -27,6 +27,10 @@ fn ets_term_head<'a>(term: &mut &'a [u8]) -> EtsTermHead<'a> {
         KEY_TUPLE => return EtsTermHead::Compound(tag, key_length(term)),
         KEY_CONS => return EtsTermHead::Compound(tag, 2),
         KEY_MAP => return EtsTermHead::Map(key_length(term)),
+        KEY_EXTERNAL_FUNCTION => {
+            key_function(term);
+            0
+        }
         KEY_NIL => 0,
         KEY_INTEGER | KEY_FLOAT => 8,
         KEY_LOCAL_PID | KEY_ACTOR_REFERENCE | KEY_COMPILED_PATTERN_REFERENCE => 16,
@@ -170,4 +174,19 @@ fn ets_contains_pattern_variable(mut term: &[u8]) -> bool {
         }
     }
     false
+}
+
+// ETS key positions and match-spec element/2 both use one-based indexing.
+// Walk the encoded tuple in place, including any nested fields before the key.
+fn ets_tuple_field(mut bytes: &[u8], position: usize) -> Option<&[u8]> {
+    let EtsTermHead::Compound(KEY_TUPLE, arity) = ets_term_head(&mut bytes) else {
+        return None;
+    };
+    if position == 0 || position > arity {
+        return None;
+    }
+    for _ in 1..position {
+        strip_first_ets_term(&mut bytes);
+    }
+    Some(strip_first_ets_term(&mut bytes))
 }

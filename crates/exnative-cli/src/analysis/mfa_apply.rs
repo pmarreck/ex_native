@@ -12,6 +12,16 @@ impl FunctionId {
 }
 
 impl Analyzer<'_> {
+    // Only the dispatch or capture site establishes the role. A singleton
+    // module inventory is not an exact set. Callers must still evaluate
+    // the operand, including any effects of computing the receiver.
+    pub(super) fn known_dispatch_atom(&self, target: &TypedExpr) -> Option<String> {
+        self.literal_module(target).or_else(|| {
+            let names = self.shapes.exact_atoms(target.ty)?;
+            (names.len() == 1).then(|| names.first().unwrap().clone())
+        })
+    }
+
     pub(super) fn receiver_conflict(&self, atom: &str, name: &str, arity: usize) -> bool {
         let key = self.project.module_id(atom);
         let module = key.as_ref();

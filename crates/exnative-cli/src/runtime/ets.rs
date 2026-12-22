@@ -17,6 +17,7 @@ pub enum Protection {
 #[derive(Debug, Eq, PartialEq)]
 pub enum TableError {
     NameTaken,
+    InvalidObject,
     UnknownTable,
     Access,
     SystemLimit,
@@ -36,6 +37,7 @@ pub(super) struct OwnedTable<K, V> {
 }
 
 pub(super) struct NewTable {
+    pub keypos: usize,
     pub identity: u64,
     pub owner: u64,
     pub name: Option<&'static str>,
@@ -72,7 +74,7 @@ impl<K: Ord, V: PartialEq> Tables<K, V> {
                 handle,
                 owner: new.owner,
                 protection: new.protection,
-                data: Table::new(new.kind),
+                data: Table::new(new.kind, new.keypos),
             },
         );
         self.owners
@@ -143,10 +145,10 @@ impl<K: Ord, V: PartialEq> Tables<K, V> {
         identities.into_iter().map(|id| self.detach(id)).collect()
     }
 
-    pub(super) fn info(&self, handle: TableHandle) -> Option<(u64, usize)> {
+    pub(super) fn info(&self, handle: TableHandle) -> Option<(u64, usize, usize)> {
         let identity = self.identity(handle).ok()?;
         let table = &self.entries[&identity];
-        Some((table.owner, table.data.len()))
+        Some((table.owner, table.data.len(), table.data.keypos))
     }
 
     fn identity(&self, handle: TableHandle) -> Result<u64, TableError> {
@@ -175,15 +177,17 @@ pub enum TableKind {
 }
 
 pub(super) struct Table<K, V> {
+    pub(super) keypos: usize,
     kind: TableKind,
     keys: BTreeMap<K, Vec<V>>,
     object_count: usize,
 }
 
 impl<K: Ord, V: PartialEq> Table<K, V> {
-    fn new(kind: TableKind) -> Self {
+    fn new(kind: TableKind, keypos: usize) -> Self {
         Self {
             kind,
+            keypos,
             keys: BTreeMap::new(),
             object_count: 0,
         }
@@ -283,6 +287,7 @@ mod tests {
             identity,
             name,
             owner: 1,
+            keypos: 1,
             kind: TableKind::Set,
             protection,
         }
@@ -300,7 +305,7 @@ mod tests {
         replacement.owner = 2;
         tables.create(replacement).unwrap();
         assert_eq!(tables.remove_owner(1).len(), 1);
-        assert_eq!(tables.info(handle), Some((2, 0)));
+        assert_eq!(tables.info(handle), Some((2, 0, 1)));
         tables.delete(handle, 2).unwrap();
         assert!(tables.owners.is_empty());
     }
@@ -342,7 +347,7 @@ mod tests {
 
     #[test]
     fn set_replaces_objects_and_checks_the_entire_insert_new_batch() {
-        let mut table = Table::new(TableKind::Set);
+        let mut table = Table::new(TableKind::Set, 1);
         table.insert("reserved", 1);
         table.insert("reserved", 2);
         assert_eq!(table.lookup(&"reserved"), [2]);
@@ -363,7 +368,7 @@ mod tests {
             (TableKind::Bag, &[4, 2, 8][..]),
             (TableKind::DuplicateBag, &[4, 2, 4, 8][..]),
         ] {
-            let mut table = Table::new(kind);
+            let mut table = Table::new(kind, 1);
             for value in [4, 2, 4, 8] {
                 table.insert("key", value);
             }

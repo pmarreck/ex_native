@@ -1655,7 +1655,7 @@ both targets for six successful entries and five failures. All five
 translation_basics exports and all 18 translation_effects exports have
 comparison cases.
 
-The independent Erlang comparison now includes three unchanged modules
+The independent Erlang comparison now includes all seven unchanged modules
 from Telemetry 1.4.3. The archive version and checksum come from the
 Phoenix acceptance lockfile. Fetching the archive directly keeps Mix and
 the VM out of the source build. Both targets and pinned OTP check
@@ -1665,7 +1665,7 @@ including restart limits and the child specification. They also compare
 `telemetry_pt:list_for_event/2`. The Rust test supplies the pinned Logger
 header in a local compile-only dependency. The reference resolves it
 through the matching OTP installation. These calls leave application
-startup and the running handler table untested.
+startup untested. The actor comparison starts the handler separately.
 
 On Linux AMD64 the independent Erlang build reached 1,353 derivations.
 The input audit found no VM, Elixir compiler or recorded frontend data.
@@ -1685,8 +1685,11 @@ the OTP release test in `telemetry.hrl`. Further work remains.
 - `telemetry_test` runs its message handler on the actor target.
 - `telemetry_handler_table` passes source checks. Both targets run
   its `code_change/3` callback and compare the result with OTP.
-- `telemetry` expands the logger location macro and passes its local
-  type declarations. Its next unsupported attribute is `-import_lib`.
+- `telemetry` preserves its `-import_lib` attribute and accepts documentation
+  metadata maps alongside descriptions. Both targets compare the attribute
+  list and the message and arguments returned by `report_cb/1` with OTP.
+  A separate guard checks `is_function/2` with matching and mismatched
+  function arities and an ordinary atom.
 
 The two-profile project comparison covered 248 entries in each profile
 after preserving forwarded function names in configured callbacks.
@@ -1723,8 +1726,8 @@ The ETS comparison covers duplicate rows, exact numeric equality,
 improper lists, repeated variables and invalid map keys in both
 safety profiles. A missing table takes precedence over a malformed
 pattern. The current implementation scans the table, even for a
-known key. Handler registration and deletion, the remaining
-Telemetry modules, Cowboy and Ranch still need end-to-end checks.
+known key. Public handler registration and deletion,
+Cowboy and Ranch still need end-to-end checks.
 
 ### Erlang function attributes
 
@@ -1745,14 +1748,27 @@ Both native and actor targets must reach the callback, the fixture
 and the captured function. Neither may use original functions, original
 macro expansions or unmeasured macro functions.
 
-Starting the handler and registering events require further work.
-In particular, its ETS table uses the event name at tuple position
-three for its key. Callback results alone do not establish startup,
-concurrent registration or shutdown behavior.
+The actor target starts the pinned handler with `start_link/0`. Its
+registered PID owns the table in the persistent entry. The event name
+is the third field and the initial lookup is empty. Stopping the server
+removes the name, the table and the persistent entry. The test checks
+all three immediately after `:gen_server.stop/1` returns.
+
+A second table exercises `telemetry_ets:insert/5` and `delete/2` directly.
+One ID registers two event names. The comparison checks both lookups,
+rejection of a duplicate ID, removal of both records and the error on
+repeated deletion.
+
+The GenServer test registers an external capture through the pinned
+handler. It retrieves the callback and its configuration, invokes the
+callback and compares both the result and the received event with
+OTP. Deletion must leave the next lookup empty. Public `attach/4`
+and `detach/1` register and remove the same kind of callback. The
+comparison checks duplicate IDs and deletion of an absent handler.
 
 ### Event delivery
 
-Six pinned Telemetry modules pass the Rust project reader with a
+All seven pinned Telemetry modules pass the Rust project reader with a
 declared kernel header. The actor comparison runs the original
 `telemetry_test:handle_event/4`. It checks both the return value of
 send and the delivered tuple against the event, fresh reference,
@@ -1789,8 +1805,91 @@ a nonempty list type and forward references in the shared header.
 OTP permits type declarations after a function but rejects late type
 exports. Undefined names and duplicate declarations fail the check.
 
-On Telemetry 1.4.3 the main module next stops at `-import_lib` on
-line 53. Pinned OTP preserved this ordinary attribute in
-`module_info(attributes)` even when its string named a nonexistent
-file. Keep this separate from `-include_lib`, which loads a header.
-The public attach and execute paths still need independent builds.
+### Erlang module attributes
+
+Pinned OTP retains `-import_lib` as a data attribute even when no file
+exists at that path. Only `-include_lib` requests a header. The Rust
+reader keeps source order, repeated keys and list values. A scalar
+argument appears in a singleton list. The compiler also preserves
+behaviour entries, explicit versions and Dialyzer warning options.
+Inline compiler options do not appear in the result.
+
+Both targets compare `module_info(:attributes)` on literal Erlang
+receivers and its literal `apply/3` form. The early query path leaves
+computed arguments alone. Arbitrary runtime reflection and a complete
+Erlang attribute grammar remain outside this check.
+
+When no version is declared, OTP prepends a version derived from
+compiled BEAM code. ExNative uses a 128-bit integer derived from the
+translated module forms. It computes the version on the first query
+and reuses it thereafter. The comparison checks the integer and its
+position and compares explicit versions and all other values exactly.
+
+### A receiver read from a tuple
+
+A named call establishes which variable supplies the receiver. If
+the variable has one exact atom value, the compiler can resolve the
+call without reinterpreting any other occurrence of that atom.
+The list of compiled modules cannot establish that fact. When a
+computed receiver has a single exact value, the compiler still
+evaluates the receiver before the arguments.
+
+In the independent Erlang comparison a persistent entry contains
+the same atom twice. The first field supplies the receiver for
+`id/1`. The second comes back as ordinary data. Adding a later
+write with another possible receiver makes the compiler reject
+the ambiguous call on the next pass.
+
+### Matching function information
+
+For an external capture, the second field of the pair returned by
+`erlang:fun_info(Function, type)` is always `external`. The compiler
+can exclude a conflicting tuple pattern when every returning clause
+constructs the same literal in that field. It keeps the subject
+evaluation. The comparison checks the side effect exactly once and
+exercises both local and external results when either is possible.
+
+An external callback never enters the local-function logging branch
+in `attach_many/4`. A failing callback in `execute/3` can reach
+`logger:macro_log/4`.
+
+### Strict Erlang booleans
+
+The compiler evaluates both operands of `and`, `or` and `xor` in
+source order before checking their values. The comparisons exercise
+all four boolean pairs. They also check message order, an invalid
+operand in a guard, caught `badarg` reasons for invalid arguments
+including unary `not`, and an exception raised by the right operand
+when the left value is already invalid.
+
+Short-circuiting `andalso` and `orelse` have separate error semantics.
+Pinned OTP raises `{badarg, Value}` for an invalid left operand.
+The Rust reader lowers an ordinary expression to a case with a
+private binding for the left value. The matching branch alone
+evaluates the right operand. Guards keep their guard form. The
+comparison covers the raw reason with an integer and an atom,
+non-boolean results, an uncalled raising operand and a guarded
+function with a fallback clause.
+
+### Public event delivery and Logger macros
+
+The pinned library registers an external capture through `attach/4`
+and delivers a measurement and metadata through `execute/3`. The
+comparison requires the handler to send the exact event, reference,
+measurement and metadata. After `detach/1` the same call leaves the
+mailbox empty.
+
+The logging macro checks the level before it constructs arguments.
+The Logger helper delivers the admitted event to filters and handlers
+without another threshold check. Primary metadata overrides location
+defaults, process metadata overrides primary metadata and explicit
+caller metadata takes precedence. The module-level comparisons cover
+structured maps, list reports, text, format arguments and metadata at
+one, two and four workers in both runtime profiles.
+
+The failure case registers an observer for the failure event, a
+callback that raises an Erlang error, and a Logger handler. The
+observer must receive the original event name, handler ID, class
+and reason with integer system and monotonic times. The Logger
+handler checks the domain and report callback. A second attempt
+to detach the broken handler must report that it is already gone.

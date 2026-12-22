@@ -19,8 +19,9 @@ for workers in 1 2 4; do
     run 0 env "ERL_FLAGS=+S $workers:$workers +SDcpu 1 +SDio 1" \
         elixir -pa "$work/reference" -e ":ok = :logger.remove_handler(:default); $entry.main()"
     expect_bytes "$stderr" ''
-    [[ $(wc -l < "$stdout") == 15 && $(tail -n 1 "$stdout") == completed ]] ||
+    [[ $(wc -l < "$stdout") == 16 && $(tail -n 1 "$stdout") == completed ]] ||
         die 'incomplete BEAM module threshold comparison'
+    grep -Fxq "{:macro_report, true}" "$stdout" || die "Logger report metadata differs"
     cp "$stdout" "$work/thresholds-$workers.beam.out" || exit
 
     run 0 env -i PATH=/unavailable "EXN_WORKER_THREADS=$workers" \

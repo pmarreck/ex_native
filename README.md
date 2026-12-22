@@ -260,7 +260,7 @@ rather than every function in a module or every application using that module.
 | C interoperability | Declared scalar and struct calls, borrowed binary buffers, selected callbacks, static linkage, and the supported Linux AMD64 dynamic loader. |
 
 The matrix names the supported APIs, layouts, profiles, and differential
-fixtures. Dynamic code evaluation, distributed Erlang, ETS, process
+fixtures. Dynamic code evaluation, distributed Erlang, unrestricted ETS and process
 dictionaries, native ports and transparent NIF loading are outside the
 version-1 scope. General Mix and OTP applications can reach unsupported
 operations. Reached incompatibilities produce source diagnostics.

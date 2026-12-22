@@ -118,6 +118,14 @@ impl<'a> Parser<'a> {
     // Strings were checked by the lexer. Consume them without building
     // character lists for text that never reaches executable code.
     pub(super) fn documentation(&mut self, attribute: Token<'a>) -> Result<()> {
+        self.require("(")?;
+        // OTP merges metadata such as since with a description. Only a
+        // second description (including false or hidden) conflicts.
+        if self.peek().text == "#" {
+            self.attribute_value()?;
+            self.require(")")?;
+            return self.require(".");
+        }
         let seen = if attribute.text == "moduledoc" {
             &mut self.module_doc
         } else {
@@ -126,7 +134,6 @@ impl<'a> Parser<'a> {
         if std::mem::replace(seen, true) {
             return Err(attribute.error("duplicate Erlang documentation attribute"));
         }
-        self.require("(")?;
         if self.peek().text.starts_with('"') {
             while self.peek().text.starts_with('"') {
                 self.take()?;
@@ -372,5 +379,34 @@ fn local_type_declarations_check_names_and_never_generate_calls() {
     ] {
         let error = parse(declaration).unwrap_err();
         assert!(error.contains(reason), "{declaration}: {error}");
+    }
+}
+
+#[test]
+fn documentation_maps_are_metadata_not_second_descriptions() {
+    for kind in ["doc", "moduledoc"] {
+        let parse = |values: &[&str]| {
+            let attributes = values
+                .iter()
+                .map(|s| format!("-{kind}({s}). "))
+                .collect::<String>();
+            super::module(&format!("-module(m). {attributes} f()->ok."))
+        };
+        let metadata = r#"#{since => "1.4.0"}"#;
+        for values in [
+            [r#""text""#, metadata],
+            [metadata, r#""text""#],
+            ["false", metadata],
+            [metadata, metadata],
+        ] {
+            assert!(parse(&values).unwrap().attributes.is_empty());
+        }
+        for values in [
+            &["false", metadata, "false"][..],
+            &[r#"#{since := "1.4.0"}"#],
+            &["#{since => call()}"],
+        ] {
+            assert!(parse(values).is_err(), "{values:?}");
+        }
     }
 }

@@ -70,11 +70,11 @@ impl Analyzer<'_> {
         }
         ty
     }
-    pub(in crate::analysis) fn check_boot_directory(
+    pub(in crate::analysis) fn check_configured_operand(
         &self,
         expr: &TypedExpr,
     ) -> Result<(), Diagnostic> {
-        if self.project.runtime_loader.is_none() {
+        if self.env.cells.is_empty() {
             return Ok(());
         }
         let mut cells = BTreeSet::new();

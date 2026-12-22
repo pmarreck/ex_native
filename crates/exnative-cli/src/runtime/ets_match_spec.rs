@@ -31,6 +31,7 @@ enum EtsMatchFunction {
     IsBitstring,
     IsBinary,
     IsReference,
+    IsFunctionArity,
     IsBoolean,
     AlwaysFalse,
     Element,
@@ -236,7 +237,9 @@ impl EtsMatchFunction {
             (b"is_pid", 1) => TypeTest(KEY_LOCAL_PID),
             (b"is_tuple", 1) => TypeTest(KEY_TUPLE),
             (b"is_map", 1) => TypeTest(KEY_MAP),
-            (b"is_port" | b"is_function", 1) => AlwaysFalse,
+            (b"is_port", 1) => AlwaysFalse,
+            (b"is_function", 1) => TypeTest(KEY_EXTERNAL_FUNCTION),
+            (b"is_function", 2) => IsFunctionArity,
             (b"is_list", 1) => TypeTest(KEY_CONS),
             (b"element", 2) => Element,
             (b"hd", 1) => Head,
@@ -290,7 +293,7 @@ impl EtsMatchFunction {
             | (b"+" | b"-", 1..=2)
             | (
                 b"max" | b"min" | b"*" | b"div" | b"rem" | b"band" | b"bor" | b"bxor" | b"bsl"
-                | b"bsr" | b"binary_part" | b"is_function",
+                | b"bsr" | b"binary_part",
                 2,
             )
             | (b"binary_part" | b"is_record", 3)
@@ -327,6 +330,19 @@ impl EtsMatchFunction {
                 first()?[0],
                 KEY_ACTOR_REFERENCE | KEY_COMPILED_PATTERN_REFERENCE
             ),
+            IsFunctionArity => {
+                let value = first()?;
+                let arity = second()?;
+                let matches = match arity[0] {
+                    KEY_INTEGER => {
+                        let n = usize::try_from(ets_small_int(&mut &arity[1..])).ok()?;
+                        value[0] == KEY_EXTERNAL_FUNCTION && key_function(&mut &value[1..]).2 == n
+                    }
+                    KEY_BIG_INTEGER if arity[1] == 0 => false,
+                    _ => return None,
+                };
+                matches
+            }
             IsBoolean => matches!(ets_atom_name(&first()?), Some(b"true" | b"false")),
             AlwaysFalse => {
                 first()?;
@@ -366,21 +382,9 @@ impl EtsMatchFunction {
                 if position[0] != KEY_INTEGER {
                     return None;
                 }
-                let position = usize::try_from(ets_small_int(&mut &position[1..]))
-                    .ok()?
-                    .checked_sub(1)?;
+                let position = usize::try_from(ets_small_int(&mut &position[1..])).ok()?;
                 let tuple = second()?;
-                let mut bytes = tuple.as_ref();
-                let EtsTermHead::Compound(KEY_TUPLE, size) = ets_term_head(&mut bytes) else {
-                    return None;
-                };
-                if position >= size {
-                    return None;
-                }
-                for _ in 0..position {
-                    strip_first_ets_term(&mut bytes);
-                }
-                return Some(ets_value_part(&tuple, strip_first_ets_term(&mut bytes)));
+                return Some(ets_value_part(&tuple, ets_tuple_field(&tuple, position)?));
             }
             Head | Tail => {
                 let list = first()?;

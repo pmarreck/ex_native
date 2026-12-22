@@ -43,6 +43,7 @@ pub struct GenServerStartPlan {
     pub state_query: Option<(Type, Type)>,
     pub suspension: Option<Type>,
     pub terminate: Option<TypedExpr>,
+    pub report_policy: Option<TypedExpr>,
     pub actions: Option<ServerActions>,
     pub exit_message: Option<Type>,
     pub down_message: Option<Type>,
@@ -247,6 +248,32 @@ impl Analyzer<'_> {
             (success, Some("ok")),
             (failure, Some("error")),
         ]);
+        // OTP's LOG_ERROR tests :logger.allow(:error, :gen_server) in
+        // the dying process. Programs without the Logger helper have no
+        // configuration writes and use its default threshold.
+        let allow = FunctionId::new("logger", "report_policy", 2);
+        let report_policy = if state.is_some()
+            && self
+                .definitions
+                .get(&allow)
+                .is_some_and(|f| f.native_helper)
+        {
+            let inputs = ["error", "gen_server"].map(|name| TypedExpr {
+                id: format!("{}.report.{name}", argument.id),
+                span: span.clone(),
+                ty: self.shapes.atom(name),
+                kind: ExprKind::Atom(name.into()),
+            });
+            let (target, ty) = self.visit(&allow, &inputs, span)?;
+            Some(TypedExpr {
+                id: format!("{}.report", argument.id),
+                span: span.clone(),
+                ty,
+                kind: ExprKind::Call(target, inputs.into()),
+            })
+        } else {
+            None
+        };
         self.record_capability("gen-server", "GenServer startup");
         Ok((
             result,
@@ -261,6 +288,7 @@ impl Analyzer<'_> {
                 state_query,
                 suspension,
                 terminate,
+                report_policy,
                 actions,
                 exit_message,
                 down_message,

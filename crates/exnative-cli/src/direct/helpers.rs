@@ -93,6 +93,7 @@ sources! {
     ErlangString => "erlang_string",
     MapIterator => "erlang_map_iterator",
     Struct => "kernel_struct",
+    KernelUtils => "kernel_utils",
     OptionArgv => "option_parser_argv",
     OptionErrors => "option_parser_errors",
     OptionSimilarity => "option_parser_similarity",
@@ -268,6 +269,10 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             "replace_leading" | "replace_trailing" | "pad_leading" | "pad_trailing",
         ) => {
             refs.helpers.insert(StringEdges);
+            return;
+        }
+        ("Elixir.Kernel.Utils", "destructure") if arity == 2 => {
+            refs.helpers.insert(KernelUtils);
             return;
         }
         ("Elixir.Kernel", "struct!" | "struct") => {

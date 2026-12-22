@@ -24,6 +24,7 @@ tests/evaluator/cases/values.ex
 tests/evaluator/cases/with.ex
 tests/evaluator/oracle.exs
 tests/expander/cases/access-paths.ex
+tests/expander/cases/alias-bang.ex
 tests/expander/cases/attributes.ex
 tests/expander/cases/before-compile.ex
 tests/expander/cases/behaviours.ex
@@ -36,6 +37,7 @@ tests/expander/cases/captures.ex
 tests/expander/cases/comprehensions.ex
 tests/expander/cases/defaults.ex
 tests/expander/cases/defstruct.ex
+tests/expander/cases/destructure.ex
 tests/expander/cases/directives.ex
 tests/expander/cases/elixir-modules.ex
 tests/expander/cases/enforce-keys.ex
@@ -460,6 +462,7 @@ tests/project/recursive-prefix.ex
 tests/project/mixed-rescue.ex
 tests/project/boolean-rescue.ex
 tests/project/rescue-order.ex
+tests/project/reraise.ex
 tests/project/selected-exception.ex
 tests/project/bound-erlang.ex
 tests/project/mixed-arithmetic.ex

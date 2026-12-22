@@ -184,7 +184,15 @@ pub(super) fn raised(args: &[Term]) -> Option<Term> {
             None => Some(arg.clone()),
             _ => None,
         },
-        ("Elixir.Kernel.Utils", "raise") => Some(arg.clone()),
+        // The helper distinguishes a module owner from a string or an
+        // existing exception after the argument type becomes known.
+        ("Elixir.Kernel.Utils", "raise") => Some(exception.clone()),
+        // Kernel.raise(Module) passes Module.exception([]) and the standard
+        // error metadata checked above. Keep the constructor call so user
+        // implementations run once. Ordinary error/1 stays on its own path.
+        (_, "exception") if args.len() == 3 && list(arg).is_some_and(|items| items.is_empty()) => {
+            Some(exception.clone())
+        }
         _ => None,
     }
 }

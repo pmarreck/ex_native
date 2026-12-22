@@ -234,6 +234,10 @@ fn captured_request_uses_the_version_and_arity_at_the_call_site() {
         ("", "(&:io.request/2).(self(), request)"),
         ("send_it = &:io.request/2", "send_it.(self(), request)"),
         (
+            "owner = :io; copy = owner; send_it = &copy.request/2; copy = Other",
+            "send_it.(self(), request)",
+        ),
+        (
             "read = &:io.request/2; send_it = read; read = &Other.request/2",
             "send_it.(self(), request)",
         ),
