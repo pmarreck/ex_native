@@ -1,5 +1,25 @@
 defmodule ExNative.Std.Logger.Utils do
   @moduledoc false
+  def scan_inspect(format, args, limit) do
+    specs = :io_lib.scan_format(format, cut_args(args, limit))
+    for spec <- specs, do: inspect_spec(spec)
+  end
+
+  defp cut_args(args, :infinity), do: args
+  defp cut_args([], _), do: []
+  defp cut_args([bytes | tail], left) when is_binary(bytes) do
+    {prefix, next} = truncate_n(bytes, left)
+    [prefix | cut_args(tail, next)]
+  end
+  defp cut_args([head | tail], left), do: [head | cut_args(tail, left)]
+
+  defp inspect_spec(%{control_char: c, args: [value], width: :none, strings: true})
+       when :erlang.orelse(c == ?w, c == ?p) do
+    %{width: :none, adjust: :right, encoding: :unicode, strings: true, pad_char: 32,
+      precision: :none, maps_order: :undefined, control_char: ?s, args: [Kernel.inspect(value)]}
+  end
+  defp inspect_spec(other), do: other
+
 
   def translator(%{meta: %{domain: [:otp | _]}}, %{otp: false}), do: :stop
   def translator(%{meta: %{domain: [:otp, :sasl | _]}}, %{sasl: false}), do: :stop

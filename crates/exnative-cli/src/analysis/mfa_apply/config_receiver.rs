@@ -191,10 +191,10 @@ fn setting(app: &str, key: &str, keys: &[String]) -> String {
     label
 }
 
-fn unbounded(app: &str, key: &str, keys: &[String]) -> String {
+fn unbounded(app: &str, key: &str, keys: &[String], source: &str) -> String {
     let label = setting(app, key, keys);
     format!(
-        r"config/runtime.exs computes a module for
+        r"{source} computes a module for
 ({label}) whose possible names are unknown at build time
 
   A module chosen at run time must come from a set compiled into the

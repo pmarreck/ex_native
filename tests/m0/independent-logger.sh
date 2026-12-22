@@ -226,6 +226,9 @@ defmodule NativeLoggerBoot do
        filters: [remote_gl: {callback, :stop}]}} = :logger.get_handler_config(:default)
     true = is_function(callback, 2)
     :ok = :logger.info(message)
+    :ok = :logger.error(%{label: {:gen_server, :terminate}, name: :cache, state: :idle,
+      reason: {:timeout, [{Worker, :handle_call, 3, [file: ~c"worker.ex", line: 11]}]},
+      client_info: {:caller, :dead}, last_message: {:request, message}})
     :ok = Logger.flush()
     case vacate do
       true -> :ok = :logger.remove_handler(:default)
@@ -316,10 +319,53 @@ defmodule ServerReport do
     labeled = Map.put(report, :process_label, {:cache, 1})
     show(:debug, %{labeled | client_info: {:client, {:queue, []}}})
     show(:info, %{labeled | client_info: {:client, {:queue, []}}})
+    frames = [{Caller, :request, 1, [file: ~c"client.ex", line: 31, column: 2]},
+      {:maps, :get, [:key, %{}], []}]
+    active = %{labeled | client_info: {:client, {:queue, frames}}}
+    show(:debug, active)
+    show(:info, active)
+    stack = [{Worker, :handle_call, 3, [file: ~c"worker.ex", line: 11]}]
+    show(:debug, %{active | reason: {:timeout, stack}})
+    show(:info, %{report | reason: {{:bad_return_value, 7}, stack}})
+    show(:info, %{report | reason: {:badarg, stack}})
+    show(:debug, %{report | reason: {:badarith, stack}})
+    show(:info, %{report | reason: {:system_limit, stack}})
+    args = [{Worker, :handle_call, [:request, :caller, :state], []} | frames]
+    show(:info, %{report | reason: {:cond_clause, stack}})
+    show(:info, %{report | reason: {:function_clause, stack}})
+    show(:info, %{report | reason: {:undef, stack}})
+    show(:info, %{report | reason: {:"module could not be loaded", stack}})
+    show(:info, %{report | reason: {:"function not exported", stack}})
+    show(:info, %{report | reason: {:cond_clause, args}})
+    show(:info, %{report | reason: {:function_clause, args}})
+    show(:info, %{report | reason: {:undef, args}})
+    show(:info, %{report | reason: {:"module could not be loaded", args}})
+    show(:info, %{report | reason: {:"function not exported", args}})
+    show(:debug, %{report | reason: {RuntimeError.exception("halt"), stack}})
+    show(:info, %{report | reason: {:shutdown, []}})
+    legacy(:info, [:cache, :ping, :ready, :timeout])
+    legacy(:info, [:cache, :ping, :ready, :timeout, :caller, :remote])
+    legacy(:debug, [:cache, :ping, :ready, :timeout, :caller])
+    legacy(:debug, [:cache, :ping, :ready, :timeout, :caller, []])
+    legacy(:debug, [:cache, :ping, :ready, {:function_clause, stack}, :caller, frames])
+    formatter_failure([])
+    formatter_failure(frames)
     show(:debug, %{labeled | name: {:global, :store}, process_label: :undefined})
     :ok = Application.put_env(:logger, :translator_inspect_opts, [charlists: :as_lists])
     show(:debug, %{labeled | state: ~c"abc", process_label: ~c"client", last_message: ~c"call"})
     IO.puts("completed")
+  end
+
+  defp legacy(level, arguments) do
+    {:ok, output, metadata} = Logger.Translator.translate(level, :error, :format,
+      {~c"** Generic server ~p terminating", arguments})
+    IO.inspect({output, metadata}, width: :infinity)
+    IO.puts(IO.iodata_to_binary(output))
+  end
+
+  defp formatter_failure(trace) do
+    report = [formatter_error: Formatter, caught: {:throw, {:error, "first", :bad}, trace}]
+    IO.inspect(Logger.Translator.translate(:debug, :debug, :report, {:logger, report}))
   end
 
   defp show(level, report) do
@@ -329,4 +375,65 @@ defmodule ServerReport do
   end
 end
 EX
-compare_native server_report.ex ServerReport.main server-report
+compare_program server_report.ex ServerReport.main server-report
+
+cat >child_reports.ex <<'EX'
+defmodule ChildReports do
+  def main do
+    child = [pid: :undefined, id: :cache, mfargs: {Cache, :start_link, [1, :ok]},
+      restart_type: :permanent, significant: false, shutdown: 5000, child_type: :worker]
+    progress = [supervisor: {:local, :root}, started: child]
+    show(:debug, :info, {{:supervisor, :progress}, progress})
+    show(:info, :info, {:progress, progress})
+    show(:debug, :info, {:progress, [supervisor: {:global, :jobs},
+      started: [pid: :undefined, mfa: {Bridge, :start, 2}, significant: true, extra: 3]]})
+    show(:debug, :debug, {{:supervisor, :progress},
+      [supervisor: {:via, Registry, :workers}, started: [pid: :undefined, mod: Cache]]})
+    show(:info, :info, {{:supervisor, :progress}, [supervisor: :unregistered, started: []]})
+    error = [supervisor: {:local, :root}, errorContext: :start_error,
+      reason: {:EXIT, :timeout}, offender: child]
+    show(:debug, :error, {{:supervisor, :start_error}, error})
+    show(:info, :error, {:supervisor_report, error})
+    show(:info, :error, {{:error_logger, :error_report}, error})
+    show(:debug, :error, {{:supervisor, :child_terminated},
+      [supervisor: {:worker, Example}, errorContext: :child_terminated, reason: :killed,
+       offender: [pid: :undefined, id: :jobs, mfargs: {Example, :"odd name", :undefined}]]})
+    show(:debug, :error, {:supervisor_report, [supervisor: :root,
+      errorContext: :shutdown_error, reason: :shutdown, offender: [nb_children: 3, id: :tasks]]})
+    show(:info, :error, {{:supervisor, :shutdown}, [supervisor: :root, errorContext: :shutdown,
+      reason: {:bad_return_value, 17}, offender: [pid: :undefined, mod: Example]]})
+    show(:info, :error, {:supervisor_report, []})
+    IO.puts("completed")
+  end
+
+  defp show(level, severity, report) do
+    IO.inspect(Logger.Translator.translate(level, severity, :report, report), width: :infinity)
+  end
+end
+EX
+compare_program child_reports.ex ChildReports.main child-reports
+
+cat >child_pid.ex <<'EX'
+defmodule ChildPid do
+  def main do
+    owner = self()
+    # Exercise the remote marker with a known PID and node identity.
+    server = %{name: :cache, state: :ready, reason: :timeout, last_message: :request,
+      label: {:gen_server, :terminate}, client_info: {owner, :remote}}
+    {:ok, text, _metadata} = Logger.Translator.translate(:debug, :error, :report, {:logger, server})
+    IO.puts(String.replace(IO.iodata_to_binary(text), inspect(owner), "SELF"))
+    show({{:supervisor, :progress}, [supervisor: {:local, :top},
+      started: [pid: owner, id: :child, mod: Cache]]}, owner)
+    show({{:supervisor, :child_terminated}, [supervisor: :top, errorContext: :child_terminated,
+      reason: :normal, offender: [pid: owner, id: :child]]}, owner)
+    show({:supervisor_report, [supervisor: :top, errorContext: :shutdown,
+      reason: :shutdown, offender: [pid: owner, id: :child]]}, owner)
+    IO.puts("completed")
+  end
+  defp show(report, owner) do
+    {:ok, output} = Logger.Translator.translate(:debug, :error, :report, report)
+    IO.puts(String.replace(IO.iodata_to_binary(output), inspect(owner), "SELF"))
+  end
+end
+EX
+compare_program child_pid.ex ChildPid.main child-pid actor

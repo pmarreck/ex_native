@@ -54,9 +54,14 @@ impl Analyzer<'_> {
 
     // Keep ordinary writes in the union. The loader's final assignments
     // carry any inherited initial values through Paths::hydrate.
-    pub(in crate::analysis) fn boot_write_layout(&mut self, cell: usize, ty: Type) -> Type {
+    pub(in crate::analysis) fn boot_write_layout(
+        &mut self,
+        cell: usize,
+        value: &TypedExpr,
+    ) -> Type {
+        let ty = value.ty;
         if self.stack.len() != 1 || !self.in_loader() {
-            self.env.cells[cell].written_by_application = true;
+            self.record_application_write(cell, value);
             return ty;
         }
         if !ty.is_atom() {
@@ -101,7 +106,7 @@ impl Analyzer<'_> {
             if atoms.is_empty() {
                 return Err(self.reject(
                     "EXN-CONFIG-MODULE",
-                    unbounded(app, key, &keys),
+                    unbounded(app, key, &keys, "config/runtime.exs"),
                     &expr.span,
                 ));
             }
@@ -151,6 +156,30 @@ impl Analyzer<'_> {
             self.shapes.union([initial.ty, layout])
         } else {
             layout
+        }
+    }
+}
+
+impl Analyzer<'_> {
+    pub(in crate::analysis) fn record_application_write(&mut self, cell: usize, value: &TypedExpr) {
+        let cell = &mut self.env.cells[cell];
+        cell.written_by_application = true;
+        if let crate::analysis::ExprKind::List { items, tail: None } = &value.kind {
+            for item in items {
+                if let crate::analysis::ExprKind::Tuple(parts) = &item.kind
+                    && let [key, field] = parts.as_slice()
+                    && key.ty.is_atom()
+                {
+                    cell.application_writes
+                        .insert((Some(key.ty.canonical_key()), field.ty.canonical_key()));
+                }
+            }
+        }
+        cell.application_writes
+            .insert((None, value.ty.canonical_key()));
+        if let crate::analysis::ExprKind::MapPut { key, value, .. } = &value.kind {
+            cell.application_writes
+                .insert((Some(key.ty.canonical_key()), value.ty.canonical_key()));
         }
     }
 }

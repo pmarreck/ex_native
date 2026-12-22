@@ -196,7 +196,7 @@ impl Pass {
             | Node::Field {
                 receiver: value, ..
             }
-            | Node::Raise { message: value }
+            | Node::Raise { message: value, .. }
             | Node::AtomWords { value }
             | Node::EnumerableDelegate { source: value, .. } => return self.operand(value),
             Node::Case { subject, clauses } => {

@@ -213,7 +213,7 @@ impl Analyzer<'_> {
 
     // Empty maps and maps with explicit fields have a complete key set.
     // A computed insertion can introduce a struct tag or overwrite any
-    // previous field, so discard the facts if the atom is not known.
+    // previous field. Only keep facts that hold for every possible key.
     fn complete_map_fields(&mut self, map: Type) -> Option<BTreeMap<String, Type>> {
         let members = self.shapes.alternatives(&map).to_vec();
         if members
@@ -233,7 +233,29 @@ impl Analyzer<'_> {
         storage: Type,
     ) -> Type {
         let Some(atom) = self.literal_module(key) else {
-            return storage;
+            // An insertion can only replace a field when every possible
+            // key is already present. Keep unrelated fields unchanged.
+            let Some(names) = self.shapes.exact_atoms(key.ty).cloned() else {
+                return storage;
+            };
+            let Some(mut fields) = self.complete_map_fields(map) else {
+                return storage;
+            };
+            for name in names {
+                let Some(previous) = fields.get_mut(&name) else {
+                    return storage;
+                };
+                *previous = self.shapes.union([*previous, value]);
+            }
+            let Some(Shape::Map(entries, _)) = self.shapes.get(storage) else {
+                return storage;
+            };
+            let result = self.shapes.map_literal(*entries, Some(fields), false);
+            return if self.shapes.has_partial_fields(map) {
+                self.shapes.with_partial_fields(result)
+            } else {
+                result
+            };
         };
         let Some(mut fields) = self.complete_map_fields(map) else {
             return if atom != "__struct__" && self.shapes.excludes_struct_tag(map) {
@@ -246,7 +268,12 @@ impl Analyzer<'_> {
             return storage;
         };
         fields.insert(atom, value);
-        self.shapes.map_literal(*entries, Some(fields), false)
+        let result = self.shapes.map_literal(*entries, Some(fields), false);
+        if self.shapes.has_partial_fields(map) {
+            self.shapes.with_partial_fields(result)
+        } else {
+            result
+        }
     }
 
     // Preserve the right-hand map's replacements even when values share
@@ -270,7 +297,12 @@ impl Analyzer<'_> {
             };
             fields.extend(known);
         }
-        self.shapes.map_literal(entries, Some(fields), false)
+        let result = self.shapes.map_literal(entries, Some(fields), false);
+        if self.shapes.has_partial_fields(left) || self.shapes.has_partial_fields(right) {
+            self.shapes.with_partial_fields(result)
+        } else {
+            result
+        }
     }
 
     pub(super) fn exact_map_update_layout(
@@ -285,7 +317,12 @@ impl Analyzer<'_> {
         let distinct_float_keys = members
             .iter()
             .all(|member| self.shapes.has_distinct_float_keys(*member));
-        self.replaced_map_layout(entries, known, distinct_float_keys, key, value)
+        let result = self.replaced_map_layout(entries, known, distinct_float_keys, key, value);
+        if self.shapes.has_partial_fields(map) {
+            self.shapes.with_partial_fields(result)
+        } else {
+            result
+        }
     }
 
     fn shared_map_fields(&mut self, members: &[Type]) -> Option<BTreeMap<String, Type>> {

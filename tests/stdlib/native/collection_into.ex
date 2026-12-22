@@ -27,6 +27,15 @@ defmodule NativeIntoContract do
     IO.inspect(Enum.into([1, 2, 3], [], &scale/1))
     map_snapshot(Enum.into([{:a, 3}, {:a, 4}, {:b, 5}], %{b: 1, c: 2}))
     map_snapshot(Enum.into([3, 4, 5], %{b: 1, c: 2}, &map_item/1))
+    pairs = [{:name, :cache}, {:failure, {:timeout, [1, 2]}}, {:name, "worker"}]
+    IO.inspect(:maps.from_list(pairs), custom_options: [sort_maps: true])
+    IO.inspect(Enum.into(pairs, %{name: 42, untouched: "ok"}), custom_options: [sort_maps: true])
+    collected = for pair <- pairs, into: %{kept: 7}, do: pair
+    IO.inspect(collected, custom_options: [sort_maps: true])
+    mixed = [{1, 42}, {:flag, false}, {"cache", 21}, {1, "last"}]
+    result = :maps.from_list(mixed)
+    IO.inspect({Map.fetch!(result, 1), Map.fetch!(result, :flag), Map.fetch!(result, "cache")})
+    collect_seeds()
     IO.inspect(Enum.into(["b", "c"], "a"))
     IO.inspect(Enum.into([<<1::size(1)>>, "b"], "a"))
     IO.inspect(Enum.sort(MapSet.to_list(Enum.into([1, 2, 2], MapSet.new([2, 3])))))
@@ -46,6 +55,32 @@ defmodule NativeIntoContract do
     IO.inspect(Enum.to_list(Stream.into([3, 4, 5], [])))
     stream_error()
     :ok
+  end
+
+  defp collect_seeds do
+    for flag <- [true, false] do
+      seed = if flag, do: %{kept: "one"}, else: %{1 => :one}
+      pairs = [{:v, 3}, {"b", 2.0}, {:v, "last"}]
+      show(for item <- pairs, into: seed, do: item)
+      show(Enum.into(pairs, seed))
+      other = if flag, do: {:a, 2}, else: {"b", 3.0}
+      nested = if flag, do: other, else: {1, :data}
+      show(:maps.from_list([nested, other, {:v, "last"}]))
+    end
+    tagged = :maps.from_list([{:__struct__, :x}, {"b", 2.0}])
+    IO.inspect({Map.get(tagged, :__struct__), Map.get(tagged, "b")})
+  end
+
+  defp show(map), do: IO.inspect(map, custom_options: [sort_maps: true])
+
+  def invalid_entry, do: :maps.from_list([{:a, 1}, :bad, {:b, true}])
+  def invalid_arity, do: :maps.from_list([{:a, 1}, {:bad, 1, 2}])
+
+  def invalid_seed do
+    for flag <- [true, false] do
+      seed = if flag, do: %{a: "b"}, else: 42
+      for pair <- [{:ok, 1}], into: seed, do: pair
+    end
   end
 
   defp map_snapshot(map) do

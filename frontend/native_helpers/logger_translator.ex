@@ -8,9 +8,15 @@ defmodule ExNative.Std.Logger.Translator do
   def translate(_, _, :report, {:logger, %{label: {:gen_event, :terminate}}}), do: unsupported()
   def translate(_, _, :report, {:logger, %{label: {:gen_statem, :terminate}}}), do: unsupported()
   def translate(_, _, :report, {:logger, %{label: _}}), do: :skip
-  def translate(_, :debug, :report, {:logger, [{:formatter_error, _} | data]}) do
+  def translate(_, :debug, :report, {:logger, [{:formatter_error, formatter} | data]}) do
     case Keyword.get(data, :caught) do
-      {:throw, {:error, _, _}, _} -> unsupported()
+      {:throw, {:error, good, bad}, trace} ->
+        message = <<"** (RuntimeError) bad return value from Logger formatter ",
+          inspect(formatter)::binary, ", got ", inspect(bad)::binary, " after ", inspect(good)::binary>>
+        case trace do
+          [] -> {:ok, message}
+          _ -> {:ok, <<message::binary, ?\n, Exception.format_stacktrace(trace)::binary>>}
+        end
       _ -> :none
     end
   end
@@ -33,34 +39,193 @@ defmodule ExNative.Std.Logger.Translator do
   end
 
   def translate(_, _, :report, {{:proc_lib, :crash}, _}), do: unsupported()
-  def translate(_, _, :report, {{:supervisor, _}, _}), do: unsupported()
+  def translate(level, _, :report, {{:supervisor, :progress}, data}), do: child_started(level, data)
+  def translate(level, _, :report, {{:supervisor, _}, data}), do: child_failure(level, data)
   def translate(_, :error, :report, {{Task.Supervisor, :terminating},
       %{name: _, starter: _, function: _, args: _, reason: _, process_label: _}}), do: unsupported()
-  def translate(_, :error, :report, {{:error_logger, :error_report}, _}), do: unsupported()
-  def translate(_, :error, :report, {:supervisor_report, _}), do: unsupported()
+  def translate(level, :error, :report, {{:error_logger, :error_report}, data}), do: child_failure(level, data)
+  def translate(level, :error, :report, {:supervisor_report, data}), do: child_failure(level, data)
   def translate(_, :error, :report, {:crash_report, _}), do: unsupported()
-  def translate(_, :info, :report, {:progress, [{:supervisor, _} | _]}), do: unsupported()
+  def translate(level, :info, :report, {:progress, [{:supervisor, _} | _] = data}), do: child_started(level, data)
 
-  def translate(_, :error, :format, {~c"** Generic server " ++ _, [_, _, _, _ | _]}), do: unsupported()
+  def translate(level, :error, :format, {~c"** Generic server " ++ _, [name, last, state, reason | client]}) do
+    options = Application.fetch_env!(:logger, :translator_inspect_opts)
+    {stop, crash} = server_failure(reason)
+    message = [<<"GenServer ", inspect(name)::binary, " terminating">>, stop,
+      <<"\nLast message", legacy_sender(client)::binary, ": ", display(last, options)::binary>>]
+    meta = [{:crash_reason, crash} | registered(name)]
+    case level do
+      :debug -> {:ok, [message, <<"\nState: ", display(state, options)::binary>> | legacy_client(client)], meta}
+      _ -> {:ok, message, meta}
+    end
+  end
   def translate(_, :error, :format, {~c"Error in process " ++ _, [_, _, {_, _}]}), do: unsupported()
   def translate(_, :error, :format, {~c"Error in process " ++ _, [_, {_, _}]}), do: unsupported()
 
   def translate(_, _, _, _), do: :none
 
+  # Older libraries supply positional client arguments. In debug
+  # mode a dead client's text is the binary tail of the iodata.
+  defp legacy_sender([]), do: ""
+  defp legacy_sender([from]), do: <<" (from ", inspect(from)::binary, ")">>
+  defp legacy_sender([from, frames]) when is_list(frames), do: legacy_sender([from])
+  defp legacy_sender([from, node]) when is_atom(node),
+    do: <<" (from ", inspect(from)::binary, " on ", inspect(node)::binary, ")">>
+  defp legacy_sender(_), do: unsupported()
+
+  defp legacy_client([from]), do: <<"\nClient ", inspect(from)::binary, " is dead">>
+  defp legacy_client([from, frames]) when is_list(frames),
+    do: [<<"\nClient ", inspect(from)::binary, " is alive\n">> | stack_lines(frames)]
+  defp legacy_client(_), do: []
+
+  # Structured OTP events and the older error_logger envelopes carry
+  # the same ordered child fields. An id is optional for bridge children.
+  defp child_started(level, [supervisor: sup, started: [{:pid, pid} | fields]]) do
+    tail = ["\nPid: ", inspect(pid)]
+    case fields do
+      [{:id, id} | options] ->
+        {:ok, ["Child ", inspect(id), " of Supervisor ", supervisor(sup), " started" |
+          tail ++ child_details(level, options)]}
+      _ ->
+        {:ok, ["Child of Supervisor ", supervisor(sup), " started" |
+          tail ++ child_details(level, fields)]}
+    end
+  end
+  defp child_started(_, _), do: :none
+
+  defp child_failure(level, [supervisor: sup, errorContext: context, reason: why, offender: fields]) do
+    case fields do
+      [{:pid, pid}, {:id, id} | rest] ->
+        details = child_details(level, rest)
+        extra = case context do
+          :shutdown -> details
+          _ when is_pid(pid) -> ["\nPid: ", inspect(pid) | details]
+          _ -> details
+        end
+        {:ok, ["Child ", inspect(id), " of Supervisor ", supervisor(sup) |
+          explanation(context, why, extra)]}
+      [{:nb_children, count}, {:id, id} | rest] ->
+        extra = ["\nNumber: ", Integer.to_string(count) | child_details(level, rest)]
+        {:ok, ["Children ", inspect(id), " of Supervisor ", supervisor(sup) |
+          explanation(context, why, extra)]}
+      [{:pid, pid} | rest] ->
+        extra = ["\nPid: ", inspect(pid) | child_details(level, rest)]
+        {:ok, ["Child of Supervisor ", supervisor(sup) | explanation(context, why, extra)]}
+      _ -> :none
+    end
+  end
+  defp child_failure(_, _), do: :none
+
+  defp explanation(context, reason, tail) do
+    cause = case {context, reason} do
+      {:start_error, {:EXIT, failure}} -> exit_text(failure)
+      _ -> exit_text(reason)
+    end
+    [32, action(context), "\n** (exit) ", cause | tail]
+  end
+
+  defp action(:child_terminated), do: "terminated"
+  defp action(:start_error), do: "failed to start"
+  defp action(:shutdown_error), do: "shut down abnormally"
+  defp action(:shutdown), do: "caused shutdown"
+
+  defp supervisor({:via, _, name}), do: inspect(name)
+  defp supervisor({:local, name}), do: inspect(name)
+  defp supervisor({:global, name}), do: inspect(name)
+  defp supervisor({owner, callback}), do: [inspect(owner), " (", inspect(callback), 41]
+  defp supervisor(name), do: inspect(name)
+
+  defp child_details(level, [{key, {m, f, args}} | rest])
+       when :erlang.orelse(key === :mfargs, key === :mfa) do
+    call = case args do
+      :undefined -> [inspect(m), 46, Macro.inspect_atom(:remote_call, f) | "/?"]
+      _ -> Exception.format_mfa(m, f, args)
+    end
+    ["\nStart Call: ", call | attributes(level, rest)]
+  end
+  defp child_details(level, [{:mod, module} | rest]),
+    do: ["\nStart Module: ", inspect(module) | attributes(level, rest)]
+  defp child_details(_, _), do: []
+
+  defp attributes(:debug, [{key, value} | rest]),
+    do: [attribute(key, value) | attributes(:debug, rest)]
+  defp attributes(:debug, [_ | rest]), do: attributes(:debug, rest)
+  defp attributes(_, _), do: []
+
+  defp attribute(:restart_type, value), do: ["\nRestart: " | inspect(value)]
+  defp attribute(:shutdown, value), do: ["\nShutdown: " | inspect(value)]
+  defp attribute(:child_type, value), do: ["\nType: " | inspect(value)]
+  defp attribute(:significant, value) when value not in [false, nil], do: "\nSignificant: true"
+  defp attribute(_, _), do: []
+
   defp server_report(minimum, %{name: name, client_info: client, reason: reason,
       last_message: last, state: state} = report) do
     options = Application.fetch_env!(:logger, :translator_inspect_opts)
-    stop = ["\n** (stop) " | exit_text(reason)]
+    {stop, crash} = server_failure(reason)
     label = server_label(report, options)
     message = ["GenServer ", inspect(name), " terminating", stop, label,
       "\nLast message", sender(client), ": ", display(last, options)]
-    meta = [{:crash_reason, {reason, []}} | registered(name)]
+    meta = [{:crash_reason, crash} | registered(name)]
     case minimum do
       :debug -> {:ok, [message, "\nState: ", display(state, options) | client_info(client)], meta}
       _ -> {:ok, message, meta}
     end
   end
   defp server_report(_, _), do: unsupported()
+
+  # An empty list is ordinary exit data. Only a nonempty trace can
+  # carry a reason separately from the stack in crash metadata.
+  defp server_failure({cause, [frame = {_, _, _, _} | _] = trace}) do
+    {banner, normalized} = traced_failure(cause, frame)
+    {[banner | stack_lines(trace)], {normalized, trace}}
+  end
+
+  defp server_failure(reason), do: {stop_banner(reason), {reason, []}}
+
+  defp failure_banner(:badarg), do: exception_banner(%ArgumentError{})
+  defp failure_banner(:badarith), do: exception_banner(%ArithmeticError{})
+  defp failure_banner(:system_limit), do: exception_banner(%SystemLimitError{})
+  defp failure_banner(%{__exception__: true} = exception), do: exception_banner(exception)
+  defp failure_banner(:cond_clause), do: exception_banner(%CondClauseError{})
+  defp failure_banner(reason), do: {stop_banner(reason), reason}
+
+  # OTP may rewrite :undef before sending the termination report.
+  # Keep the rewritten reason and the original frames in crash_reason.
+  defp traced_failure(:function_clause, {m, f, args, _}),
+    do: exception_banner(%FunctionClauseError{module: m, function: f, arity: frame_arity(args)})
+  defp traced_failure(:undef, frame), do: undefined_call(nil, frame)
+  defp traced_failure(:"module could not be loaded", frame),
+    do: undefined_call(:"module could not be loaded", frame)
+  defp traced_failure(:"function not exported", frame),
+    do: undefined_call(:"function not exported", frame)
+  defp traced_failure(reason, _), do: failure_banner(reason)
+
+  defp undefined_call(reason, {m, f, args, _}) do
+    # Keep the default nil message visible to Exception.message/1.
+    # A shared helper parameter widens atom fields to arbitrary atoms.
+    exception = %UndefinedFunctionError{module: m, function: f,
+      arity: frame_arity(args), reason: reason}
+    banner(UndefinedFunctionError, Exception.message(exception), exception)
+  end
+
+  defp frame_arity(args) when is_list(args), do: length(args)
+  defp frame_arity(arity) when is_integer(arity), do: arity
+  defp frame_arity(_), do: unsupported()
+
+  defp exception_banner(%{__struct__: module} = exception) do
+    banner(module, Exception.message(exception), exception)
+  end
+
+  defp banner(module, message, exception) do
+    text = <<"** (", inspect(module)::binary, ") ", message::binary>>
+    {[?\n | text], exception}
+  end
+
+  defp stop_banner(reason), do: ["\n** (stop) " | exit_text(reason)]
+
+  defp stack_lines(trace) do
+    Enum.map(trace, fn entry -> ["\n    " | Exception.format_stacktrace_entry(entry)] end)
+  end
 
   defp display(value, []), do: inspect(value)
   defp display(value, [charlists: :as_lists]), do: inspect(value, charlists: :as_lists)
@@ -79,7 +244,12 @@ defmodule ExNative.Std.Logger.Translator do
 
   defp client_info({from, :dead}), do: ["\nClient ", inspect(from), " is dead"]
   defp client_info({_, {name, []}}), do: ["\nClient ", inspect(name), " is alive\n"]
+  defp client_info({_, {name, [_ | _] = trace}}) do
+    ["\nClient ", inspect(name), " is alive\n" | stack_lines(trace)]
+  end
   defp client_info({_, {_, _}}), do: unsupported()
+  defp client_info({from, :remote}) when is_pid(from),
+    do: ["\nClient ", inspect(from), " is remote on node ", inspect(node(from))]
   defp client_info({_, :remote}), do: unsupported()
   defp client_info(_), do: []
 

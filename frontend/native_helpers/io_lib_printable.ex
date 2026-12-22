@@ -10,6 +10,41 @@ defmodule ExNative.Std.Erlang.IoLib do
   def deep_latin1_char_list(value), do: characters(value, :latin1, :deep)
   def deep_unicode_char_list(value), do: deep_char_list(value)
   def scan_format(format, arguments), do: ExNative.Native.ErlangFormatScan.scan(format, arguments)
+  def build_text([]), do: []
+  def build_text([point | rest]) when is_integer(point), do: [point | build_text(rest)]
+  def build_text([%{width: :none, precision: :none, control_char: c,
+                     encoding: encoding, args: args} | rest]) do
+    :erlang.++(render(c, encoding, args), build_text(rest))
+  end
+  def build_text(_), do: :erlang.error(:unsupported_logger_format)
+
+  defp render(?~, _, []), do: [?~]
+  defp render(?n, _, []), do: [10]
+  defp render(?i, _, [_]), do: []
+  defp render(?c, :unicode, [n]) when is_integer(n), do: [n]
+  defp render(?c, :latin1, [n]) when is_integer(n), do: [:erlang.band(n, 255)]
+  defp render(?B, _, [n]) when is_integer(n), do: Integer.to_charlist(n)
+  defp render(?b, _, [n]) when is_integer(n), do: Integer.to_charlist(n)
+  defp render(?s, encoding, [atom]) when is_atom(atom),
+    do: string_chars(Atom.to_charlist(atom), encoding)
+  defp render(?s, encoding, [data]), do: [string_chars(data, encoding)]
+  defp render(_, _, _), do: :erlang.error(:unsupported_logger_format)
+
+  defp string_chars([point | tail], :latin1) when :erlang.andalso(is_integer(point),
+        :erlang.andalso(point >= 0, point <= 255)), do: [point | string_chars(tail, :latin1)]
+  defp string_chars([point | tail], :unicode) when :erlang.andalso(is_integer(point), point >= 0),
+    do: [point | string_chars(tail, :unicode)]
+  defp string_chars([head | tail], enc), do: [string_chars(head, enc) | string_chars(tail, enc)]
+  defp string_chars([], _), do: []
+  defp string_chars(bytes, :latin1) when is_binary(bytes), do: :binary.bin_to_list(bytes)
+  defp string_chars(bytes, :unicode) when is_binary(bytes) do
+    case :unicode.characters_to_list(bytes) do
+      points when is_list(points) -> points
+      _ -> :binary.bin_to_list(bytes)
+    end
+  end
+  defp string_chars(_, _), do: :erlang.error(:badarg)
+
 
   defp characters([], _encoding, _depth), do: true
 

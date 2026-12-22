@@ -1098,3 +1098,107 @@ decision 0011. A single helper also reads a handler, an integer, an
 ordinary data atom and an absent key. Both targets matched pinned
 Elixir with one, two and four workers. The test includes a runtime
 key, an alternate default type and prepended duplicate and new keys.
+
+### Converting and updating configuration maps
+
+The compiler follows the selected field across Map.new/1,
+Map.to_list/1, Map.fetch/2, Map.pop/3 and Map.pop!/2. It checks
+application writes at the path used by the call. This includes
+whole settings, nested records, keyword entries and batch updates.
+Integer and float keys cannot replace an atom field. An unrestricted
+atom key can. The unbounded-module diagnostic distinguishes an
+application write from a startup configuration expression.
+
+A field's type describes successful lookups. It does not guarantee
+that the key is still present after a removal. Rebuilding the storage
+layout after deletion lost the owner PID in a telemetry handler and
+used the wrong Rust union variants during Logger restoration. The
+compiler keeps the storage layout and handles missing fields at the
+lookup. Map.get returns the default and dot access raises KeyError.
+
+The regression compares 12 lines with pinned Elixir for both targets
+with one, two and four workers. It covers caller-supplied keys,
+repeated removals, inspection, a caught KeyError and a missing module
+used only as data. Both targets must reject eleven missing handlers
+with the full diagnostic and one unbounded application write with
+the selected key path.
+
+### Local copies and pattern bindings
+
+A local map can copy a configured module into a different field.
+Keep the configuration path when that field reaches a receiver,
+including through patterns, keyword writes, tuple results and
+helpers. Resolve parameter keys at the call site. In particular,
+writing a missing module under a label leaves a valid handler alone.
+A right-hand map literal replaces its fields even when assigned
+to a variable before the merge.
+
+The extended comparison now checks 18 lines on each of the six
+runtime configurations. Both targets reject 16 missing handlers
+and the unbounded write. The tests include a helper choosing
+between two fetch results, keys supplied to a keyword update, a
+map pattern after a merge and a deleted field with a default.
+The emitted reports still name only the handler under the live
+setting as a configured receiver.
+
+### Collecting pairs with different layouts
+
+A single list can hold pairs with different key and value types.
+The map collector accepts each two-element tuple variant and
+converts both fields to the output layout. Each possible starting
+map contributes its existing fields. Collection still rejects a
+non-pair, a three-element tuple or a target that can be an integer.
+
+The 71-line collection test matched pinned Elixir on native and
+actor targets with one, two and four workers. It includes repeated
+keys, nested stop reasons and map seeds selected at runtime.
+
+### Dispatch after collecting pairs
+
+A map consumes a list from left to right, so the final value for a
+key wins. Keyword.fetch! selects its first occurrence. Preserve the
+ordered pairs from the original binding to tell these operations
+apart, even if the key is held in a variable. A selective comprehension
+can rename a configured entry without changing the diagnostic path.
+
+The first comparison covered 26 output lines on both targets, each
+with one, two and four workers. Both targets rejected 24 missing
+handlers with the complete diagnostic and an unbounded write with
+the selected path.
+
+### Selecting handlers inside a callback
+
+Track the source of each key and value when a unary callback collects
+pairs into a map. An earlier callback can invoke a missing module even
+when its result is overwritten. A filter that rejects the current pair
+leaves the old handler in the destination. The tests cover dispatch on
+the pair key, value and a captured argument, including a closure stored
+in a variable.
+
+A keyword can contain the same key twice, even when loaded through
+Config.Reader. The position of the entry matters independently of its
+atom value. Record each occurrence within the selected field so a
+separate configuration call that adds another key cannot move the
+receiver to an unrelated alias. Required startup merges preserve the
+relative order of untouched keys.
+
+Both targets matched 43 lines of output from pinned Elixir with one,
+two and four workers. They rejected 39 missing handlers and an
+unbounded write. The reachability report selects nine exact paths
+and distinguishes the earlier and later aliases of the same module.
+Arbitrary callback bodies, conditional writes and computed filters
+still need wider coverage.
+
+### Duplicate keys introduced at startup
+
+A call in `runtime.exs` can replace an earlier handler with two
+entries for the same key. Remove the old entry once per call and
+preserve both new entries in order. Keyword lookup selects the first
+entry. Collecting the list into a map selects the last. The source
+report must identify the corresponding runtime alias in both cases.
+
+Before this change the compiler accepted a missing first handler
+and rejected a reachable first handler when the last was missing.
+Both targets now diagnose all 41 missing handlers and an unbounded
+write, identify 11 receiver paths and match the 45 reference lines
+with one, two and four workers.

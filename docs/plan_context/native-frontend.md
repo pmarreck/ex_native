@@ -1893,3 +1893,34 @@ observer must receive the original event name, handler ID, class
 and reason with integer system and monotonic times. The Logger
 handler checks the domain and report callback. A second attempt
 to detach the broken handler must report that it is already gone.
+
+### Independent compiler acceptance on December 19, 2026
+
+Both Linux AMD64 runtime profiles passed the independent frontend
+comparison for 262 source programs, 60 native and 202 actor. The
+Rust compiler read source under the default branch policy. Every
+project report had empty original functions, original macro expansions
+and unmeasured macro functions. The executables ran with an empty
+environment apart from the worker count and an unavailable command
+path. All 262 stdout and 262 stderr files matched the separate
+Elixir 1.20.5 and OTP 28.5.0.8 reference in each profile. Actor
+programs also reproduced both streams with two and four workers.
+
+The supervised recovery fixture previously silenced its reference
+process only. Both executions now set the primary Logger level inside
+the same source program. A separate comparison checks that enabling
+reports still produces the expected crash messages and state.
+
+The input audit followed 1,626 application generators and 22 source
+test builds. Neither the runtime nor the compiler requires Elixir,
+Erlang, pre-expanded frames or recorded oracle results for these
+builds. Two explicit control builds still depend on the reference
+compiler and must trigger the detector. The normal compiler and SDK
+roots passed the independent closure check.
+
+Reproduce with the Nix checks `independentFrontend`,
+`preferSafe-independentFrontend` and `declaredChecks`. This result
+covers the supported source corpus. The explicit Mix compiler remains
+available for projects with unsupported build steps. Further work on
+module selection, Logger and individual library APIs continues
+separately.

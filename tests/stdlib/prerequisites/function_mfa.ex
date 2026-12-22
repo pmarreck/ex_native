@@ -8,6 +8,9 @@ defmodule NativeFunMfaContract do
     IO.inspect({:union, :erlang.fun_info_mfa(choose(visible_choice(:elixir)))})
     IO.inspect({:union, :erlang.fun_info_mfa(choose(visible_choice(:erlang)))})
     IO.inspect({:wrong_argument, raw_error(:invalid)})
+    identity = &Function.identity/1
+    IO.inspect({:identity, Function.identity(visible_choice(:once)), identity.({:ok, 42})})
+    IO.inspect({:identity_info, :erlang.fun_info_mfa(identity)})
     identity_fields()
     named_captures()
     IO.puts("completed")
@@ -63,6 +66,7 @@ defmodule NativeFunMfaContract do
       :negative -> :erlang.make_fun(__MODULE__, :passthrough, -1)
       :too_large -> :erlang.make_fun(__MODULE__, :passthrough, 256)
       :wrong_module -> :erlang.make_fun({:not, :atom}, :passthrough, 1)
+      _ -> :erlang.error(:invalid_fixture)
     end
   catch
     :error, reason -> reason

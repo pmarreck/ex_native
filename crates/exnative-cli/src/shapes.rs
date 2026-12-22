@@ -44,6 +44,8 @@ pub enum Shape<T = Type> {
         element: T,
         facts: ListFacts<T>,
     },
+    // The second component describes field types if present. A map
+    // can keep its layout after an entry has been removed.
     Map(Option<(T, T)>, Option<BTreeMap<String, T>>),
     Function {
         id: FunctionId,
@@ -159,6 +161,9 @@ struct ShapeLayout<T = Type> {
     distinct_float_keys: bool,
     // A map can keep this proof when its alternatives have different field sets.
     no_struct_tag: bool,
+    // Set after maps:remove/maps:take so known field types narrow a hit
+    // without claiming the key is guaranteed present.
+    partial_fields: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -305,6 +310,7 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys: false,
             no_struct_tag: false,
+            partial_fields: false,
         })
     }
 
@@ -1149,6 +1155,7 @@ impl Shapes {
                 iso_inspection: false,
                 distinct_float_keys: false,
                 no_struct_tag: false,
+                partial_fields: false,
             }),
         }
     }
@@ -1243,6 +1250,7 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys,
             no_struct_tag: false,
+            partial_fields: false,
         })
     }
 
@@ -1286,6 +1294,7 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys: false,
             no_struct_tag: false,
+            partial_fields: false,
         })
     }
 
@@ -1302,6 +1311,7 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys: false,
             no_struct_tag: false,
+            partial_fields: false,
         })
     }
 
@@ -1444,6 +1454,7 @@ impl Shapes {
             iso_inspection,
             distinct_float_keys: false,
             no_struct_tag: false,
+            partial_fields: false,
         })
     }
 
@@ -1543,6 +1554,7 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys: false,
             no_struct_tag: false,
+            partial_fields: false,
         })
     }
 
@@ -1566,6 +1578,43 @@ impl Shapes {
         assert!(matches!(layout.shape, Shape::Map(_, None)));
         layout.no_struct_tag = true;
         self.intern_layout(layout)
+    }
+
+    pub(crate) fn has_partial_fields(&self, ty: Type) -> bool {
+        self.alternatives(&ty).iter().any(
+            |&member| matches!(member, Type::Shape(index) if self.shapes[index.0].partial_fields),
+        )
+    }
+
+    pub(crate) fn with_partial_fields(&mut self, ty: Type) -> Type {
+        let members = self.alternatives(&ty).to_vec();
+        let mut changed = false;
+        let updated: Vec<_> = members
+            .into_iter()
+            .map(|member| {
+                let Type::Shape(index) = member else {
+                    return member;
+                };
+                if matches!(self.shapes[index.0].shape, Shape::Map(_, Some(_)))
+                    && !self.shapes[index.0].partial_fields
+                {
+                    let mut layout = self.shapes[index.0].clone();
+                    layout.partial_fields = true;
+                    changed = true;
+                    self.intern_layout(layout)
+                } else {
+                    member
+                }
+            })
+            .collect();
+        if !changed {
+            return ty;
+        }
+        if updated.len() == 1 {
+            updated[0]
+        } else {
+            self.union(updated)
+        }
     }
 }
 impl Shapes {

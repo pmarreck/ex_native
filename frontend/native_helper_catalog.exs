@@ -92,7 +92,7 @@ defmodule ExNative.Frontend.NativeHelperCatalog do
               {"lstat", 1}, {"lstat", 2}, {"lstat!", 1}, {"lstat!", 2}]
   @helpers [
     {"io_lib_printable.ex", "io_lib",
-      [{"printable_unicode_list", 1}, {"printable_latin1_list", 1}, {"scan_format", 2},
+      [{"build_text", 1}, {"printable_unicode_list", 1}, {"printable_latin1_list", 1}, {"scan_format", 2},
        {"char_list", 1}, {"latin1_char_list", 1}, {"deep_char_list", 1},
        {"deep_latin1_char_list", 1}, {"deep_unicode_char_list", 1}]},
     {"io_lib_scan.ex", "io_lib", [{"scan_format", 2}]},
@@ -123,7 +123,7 @@ defmodule ExNative.Frontend.NativeHelperCatalog do
       [{"levels", 0}, {"get_process_level", 1}, {"delete_process_level", 1},
        {"put_module_level", 2}, {"get_module_level", 1}, {"delete_module_level", 1},
        {"delete_all_module_levels", 0}]},
-    {"logger_utils.ex", "Logger.Utils", [{"process_level", 2}, {"translator", 2}, {"truncate_n", 2}]},
+    {"logger_utils.ex", "Logger.Utils", [{"process_level", 2}, {"translator", 2}, {"truncate_n", 2}, {"scan_inspect", 3}]},
     {"logger_translator.ex", "Logger.Translator", [{"translate", 4}]},
     {"logger_filters.ex", "logger_filters",
       [{"domain", 2}, {"level", 2}, {"progress", 2}, {"remote_gl", 2}]},

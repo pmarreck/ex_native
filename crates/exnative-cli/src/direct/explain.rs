@@ -72,15 +72,27 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                     let [app, key, keys @ ..] = path else {
                         return false;
                     };
-                    !fact.assumed
-                        && project::runtime::active(files, refs, path, site)
-                        && program.application_env.iter().any(|cell| {
-                            matches!(&cell.name, EnvKey::Application(a, k) if a == app && k == key)
-                                && cell
-                                    .module_receivers
-                                    .get(keys)
-                                    .is_some_and(|names| names.contains(module))
-                        })
+                    if fact.assumed {
+                        return false;
+                    }
+                    let Some(cell) = program.application_env.iter().find(|cell| {
+                        matches!(&cell.name, EnvKey::Application(a, k) if a == app && k == key)
+                    }) else {return false};
+                    if !cell
+                        .module_receivers
+                        .get(keys)
+                        .is_some_and(|names| names.contains(module))
+                    {
+                        return false;
+                    }
+                    // A winning keyword list may contain several aliases
+                    // at one key path. Use the selected row within that list.
+                    if let [key] = keys
+                        && let Some(rows) = cell.keyword_receivers.get(key)
+                    {
+                        return project::runtime::keyword_active(files, refs, path, site, rows);
+                    }
+                    project::runtime::active(files, refs, path, site)
                 };
                 // Inside a configuration expression (for example Keyword.put)
                 // the parser knows the enclosing setting. Only the loader

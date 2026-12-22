@@ -46,8 +46,14 @@ pub struct EnvCell {
     /// A reached application write outside the generated startup loader.
     #[cfg(feature = "independent")]
     pub(super) written_by_application: bool,
+    /// Individual write layouts retain field choices lost in a storage union.
+    #[cfg(feature = "independent")]
+    pub(super) application_writes:
+        BTreeSet<(Option<crate::shapes::TypeKey>, crate::shapes::TypeKey)>,
     /// An application configuration value used as the module in apply/3.
     pub module_receivers: BTreeMap<Vec<String>, BTreeSet<String>>,
+    /// Distinguish duplicate fields even when their atom values are equal.
+    pub keyword_receivers: BTreeMap<String, std::collections::BTreeSet<usize>>,
     /// Only the exact field used for dispatch counts, even with repeated atoms.
     pub pair_receivers: BTreeMap<(usize, usize), String>,
     pub name: EnvKey,
@@ -249,9 +255,10 @@ impl Analyzer<'_> {
         Ok(match op {
             EnvOp::Put { .. } => {
                 let value = args.next().expect("resolved application environment value");
+                #[cfg(not(feature = "independent"))]
                 let written = value.ty;
                 #[cfg(feature = "independent")]
-                let written = self.boot_write_layout(cell, written);
+                let written = self.boot_write_layout(cell, &value);
                 self.env.writes.entry(env_key).or_default().insert(written);
                 return self.lower_environment_update(
                     op,
@@ -489,8 +496,11 @@ impl Analyzer<'_> {
         self.env.cells.push(EnvCell {
             #[cfg(feature = "independent")]
             written_by_application: false,
+            #[cfg(feature = "independent")]
+            application_writes: Default::default(),
             module_receivers: Default::default(),
             pair_receivers: Default::default(),
+            keyword_receivers: Default::default(),
             name: env_key.clone(),
             layout,
             initial,

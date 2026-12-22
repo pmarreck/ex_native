@@ -73,7 +73,9 @@ impl Analyzer<'_> {
                 let wrap = FunctionId::new(builtin, "open_custom", 1);
                 return self.lower_call(wrap, None, vec![protocol], span);
             }
-            Some(Shape::Map(..)) => FunctionId::new(builtin, "open_map", 1),
+            // A branch can choose different map shapes. They all use the
+            // same callback and merge their entries with the chosen seed.
+            _ if self.map_layouts(seed.ty).is_some() => FunctionId::new(builtin, "open_map", 1),
             _ if self.shapes.is_list_domain(seed.ty) => FunctionId::new(builtin, "open_list", 1),
             _ if seed.ty.is_bit_sequence() => FunctionId::new(builtin, "open_bits", 1),
             _ => {

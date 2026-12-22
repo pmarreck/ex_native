@@ -2,11 +2,14 @@
 //! A summary refers to parameter *positions*, not the union of all
 //! arguments ever passed to a shared function. In particular, identity(x)
 //! can feed a dispatch at one call site and ordinary data at another.
+mod calls;
+mod collect;
 use super::compiled_module;
 use super::paths::{Path, Paths};
-use super::sources::{Source, Sources, lookup, payload, via};
+use super::sources::{Source, Sources, field, insert, lookup, pair, via, without};
 use crate::analysis::{
-    EnvKey, ExprKind, FunctionId, LoweredFunction, MatchStep, Program, Projection, TypedExpr,
+    EnvKey, ExprKind, ForCollection, ForDomain, FunctionId, LoweredFunction, MapPart,
+    MapsOperation, MatchCheck, MatchStep, Program, Projection, TypedExpr,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Function, Project};
@@ -19,6 +22,14 @@ struct Summary<'a> {
 }
 
 struct Trace<'a, 'b> {
+    shapes: &'b crate::shapes::Shapes,
+    map_fields: BTreeMap<usize, Sources>,
+    // A literal right operand guarantees overwrites even when bound to a variable.
+    literals: BTreeMap<u32, &'a TypedExpr>,
+    // One trace borrows one immutable lowered body. Match an expression
+    // by identity even when synthetic expressions share its source id.
+    entries: BTreeMap<*const TypedExpr, Vec<(Sources, Sources)>>,
+    captures: BTreeMap<*const TypedExpr, Vec<Sources>>,
     paths: &'b Paths,
     known: &'b BTreeMap<FunctionId, Summary<'a>>,
     functions: &'a BTreeMap<FunctionId, LoweredFunction>,
@@ -26,6 +37,17 @@ struct Trace<'a, 'b> {
 }
 
 impl<'a> Trace<'a, '_> {
+    fn literal(&self, expr: &'a TypedExpr) -> Option<&'a TypedExpr> {
+        match &expr.kind {
+            ExprKind::Map(_) | ExprKind::List { .. } => Some(expr),
+            ExprKind::Variable(version) => self.literals.get(version).copied(),
+            ExprKind::Tuple(_) if self.captures.contains_key(&std::ptr::from_ref(expr)) => {
+                Some(expr)
+            }
+            _ => None,
+        }
+    }
+
     fn visit(
         &mut self,
         expr: &'a TypedExpr,
@@ -34,6 +56,19 @@ impl<'a> Trace<'a, '_> {
     ) -> Sources {
         match &expr.kind {
             ExprKind::Atom(atom) => Sources::from([Source::Literal(atom.clone())]),
+            ExprKind::Tuple(fields)
+                if matches!(
+                    self.shapes.get(expr.ty),
+                    Some(crate::shapes::Shape::Closure { .. })
+                ) =>
+            {
+                let captures = fields
+                    .iter()
+                    .map(|v| self.visit(v, vars, subjects))
+                    .collect();
+                self.captures.insert(std::ptr::from_ref(expr), captures);
+                Sources::from([Source::Unknown])
+            }
             ExprKind::Tuple(fields)
                 if fields.len() == 3 && expr.first_tuple_atom() == Some("via") =>
             {
@@ -57,7 +92,10 @@ impl<'a> Trace<'a, '_> {
                         MatchStep::Variant(_)
                         | MatchStep::Variants(_)
                         | MatchStep::TupleFields(_) => (),
-                        MatchStep::Field(1) => projected = payload(&projected),
+                        MatchStep::Field(i @ (0 | 1)) => projected = field(*i, &projected),
+                        MatchStep::MapValue(id) | MatchStep::OwnedMapValue(id) => {
+                            projected = self.map_fields.get(id).cloned().unwrap_or_default();
+                        }
                         _ => return Sources::from([Source::Unknown]),
                     }
                 }
@@ -66,8 +104,11 @@ impl<'a> Trace<'a, '_> {
             ExprKind::Project {
                 value,
                 projection:
-                    Projection::TupleElement(1) | Projection::ActorTupleElement { index: 1, .. },
-            } => payload(&self.visit(value, vars, subjects)),
+                    Projection::TupleElement(i @ (0 | 1))
+                    | Projection::ActorTupleElement {
+                        index: i @ (0 | 1), ..
+                    },
+            } => field(*i, &self.visit(value, vars, subjects)),
             // get_all_env/1 appends one optional [{key, value}] per
             // setting. Retain each key until a keyword lookup selects it.
             ExprKind::ListAppend(entry, rest) => {
@@ -104,7 +145,140 @@ impl<'a> Trace<'a, '_> {
                 for child in expr.children() {
                     self.visit(child, vars, subjects);
                 }
-                Sources::from([Source::Cell(*cell, Vec::new())])
+                Sources::from([Source::Cell(*cell, None, Vec::new())])
+            }
+            ExprKind::Maps {
+                operation: MapsOperation::List(MapPart::Entries),
+                operands,
+                ..
+            } => self.visit(&operands[0], vars, subjects),
+            ExprKind::Maps {
+                operation: MapsOperation::Take,
+                operands,
+                ..
+            } => {
+                let keys = self.visit(&operands[0], vars, subjects);
+                let roots = self.visit(&operands[1], vars, subjects);
+                let mut result = pair(0, lookup(&roots, &keys, self.paths));
+                result.extend(pair(1, without(roots, &keys)));
+                result
+            }
+            ExprKind::Tuple(fields) if fields.len() == 2 => {
+                let mut result = pair(0, self.visit(&fields[0], vars, subjects));
+                result.extend(pair(1, self.visit(&fields[1], vars, subjects)));
+                result
+            }
+            ExprKind::ForCollect {
+                collection: ForCollection::Map { .. },
+                seed,
+                body,
+                ..
+            } if let ExprKind::ForLoop {
+                source,
+                domain: ForDomain::List(_) | ForDomain::Map,
+                body,
+            } = &body.kind =>
+            {
+                let seed = seed
+                    .as_deref()
+                    .map(|v| self.visit(v, vars, subjects))
+                    .unwrap_or_default();
+                let incoming = self.visit(source, vars, subjects);
+                self.visit(body, vars, subjects);
+                self.collected(
+                    source,
+                    collect::projection(body, None),
+                    incoming,
+                    seed,
+                    expr.ty.canonical_key(),
+                )
+            }
+            ExprKind::List { items, tail } => {
+                let mut roots = tail
+                    .as_ref()
+                    .map(|t| self.visit(t, vars, subjects))
+                    .unwrap_or_default();
+                let mut entries = Vec::new();
+                for item in items {
+                    if let ExprKind::Tuple(pair) = &item.kind
+                        && let [key, value] = pair.as_slice()
+                    {
+                        let keys = self.visit(key, vars, subjects);
+                        let fields = self.visit(value, vars, subjects);
+                        entries.push((keys, fields));
+                    } else {
+                        self.visit(item, vars, subjects);
+                    }
+                }
+                // A keyword lookup chooses the first match. A map
+                // collector consumes the very same list in forward order.
+                for (keys, fields) in entries.iter().rev() {
+                    roots = insert(roots, keys, fields.clone(), expr.ty.canonical_key());
+                }
+                if tail.is_none() && entries.len() == items.len() && !entries.is_empty() {
+                    self.entries.insert(std::ptr::from_ref(expr), entries);
+                }
+                roots
+            }
+            ExprKind::Map(entries) => {
+                let mut roots = Sources::new();
+                let mut fields_written = Vec::new();
+                for (key, value) in entries {
+                    let keys = self.visit(key, vars, subjects);
+                    let fields = self.visit(value, vars, subjects);
+                    if self
+                        .shapes
+                        .alternatives(&key.ty)
+                        .iter()
+                        .any(|k| k.is_atom())
+                    {
+                        roots = insert(roots, &keys, fields.clone(), expr.ty.canonical_key());
+                        fields_written.push((keys, fields));
+                    }
+                }
+                self.entries
+                    .insert(std::ptr::from_ref(expr), fields_written);
+                roots
+            }
+            ExprKind::MapPut {
+                map, key, value, ..
+            } => {
+                let roots = self.visit(map, vars, subjects);
+                let keys = self.visit(key, vars, subjects);
+                let fields = self.visit(value, vars, subjects);
+                if self
+                    .shapes
+                    .alternatives(&key.ty)
+                    .iter()
+                    .any(|k| k.is_atom())
+                {
+                    insert(roots, &keys, fields, expr.ty.canonical_key())
+                } else {
+                    roots
+                }
+            }
+            ExprKind::Maps {
+                operation: MapsOperation::Merge,
+                operands,
+                ..
+            } => {
+                let seed = self.visit(&operands[0], vars, subjects);
+                let incoming = self.visit(&operands[1], vars, subjects);
+                self.overlay(&operands[1], incoming, seed, expr.ty.canonical_key())
+            }
+            ExprKind::MapFetch { map, key, .. } => {
+                let roots = self.visit(map, vars, subjects);
+                let keys = self.visit(key, vars, subjects);
+                pair(1, lookup(&roots, &keys, self.paths))
+            }
+            ExprKind::Maps {
+                operation: MapsOperation::Remove,
+                operands,
+                ..
+            } => {
+                let keys = self.visit(&operands[0], vars, subjects);
+                let roots = self.visit(&operands[1], vars, subjects);
+                without(roots, &keys)
             }
             ExprKind::KeywordGet {
                 list: input,
@@ -163,8 +337,19 @@ impl<'a> Trace<'a, '_> {
                 }
                 let mut returned = Sources::new();
                 for clause in clauses {
+                    let outer = std::mem::take(&mut self.map_fields);
+                    let mut shadowed = Vec::new();
                     let mut local = vars.clone();
                     for check in &clause.checks {
+                        if let MatchCheck::MapField { value, key, id, .. }
+                        | MatchCheck::MapFields { value, key, id, .. } = check
+                        {
+                            let roots = self.visit(value, vars, &values);
+                            let keys = self.visit(key, vars, &values);
+                            self.map_fields
+                                .insert(*id, lookup(&roots, &keys, self.paths));
+                            continue;
+                        }
                         for item in check.expressions() {
                             self.visit(item, vars, &values);
                         }
@@ -172,42 +357,46 @@ impl<'a> Trace<'a, '_> {
                     for (version, value) in &clause.bindings {
                         let origins = self.visit(value, &local, &values);
                         local.insert(*version, origins);
+                        let assigned = match &value.kind {
+                            ExprKind::CaseValue { subject, steps } if steps.is_empty() => {
+                                &inputs[*subject]
+                            }
+                            _ => value,
+                        };
+                        let literal = self.literal(assigned);
+                        let previous = self.literals.remove(version);
+                        if let Some(entries) = literal {
+                            self.literals.insert(*version, entries);
+                        }
+                        shadowed.push((*version, previous));
                     }
                     for guard in &clause.guards {
                         self.visit(guard, &local, &values);
                     }
                     returned.extend(self.visit(&clause.body, &local, &values));
+                    self.map_fields = outer;
+                    for (version, previous) in shadowed.into_iter().rev() {
+                        self.literals.remove(&version);
+                        if let Some(entries) = previous {
+                            self.literals.insert(version, entries);
+                        }
+                    }
                 }
                 returned
             }
             ExprKind::Call(id, inputs) => {
-                let args: Vec<_> = inputs
+                let mut args: Vec<_> = inputs
                     .iter()
                     .map(|arg| self.visit(arg, vars, subjects))
                     .collect();
-                // The native fetch! helper returns the selected field or raises.
-                // Its recursive list walk obscures the projection in its body.
-                if let [roots, keys] = args.as_slice()
-                    && self
-                        .functions
-                        .get(id)
-                        .is_some_and(|f| f.native_keyword_fetch)
+                if self.functions.get(id).is_some_and(|f| f.native_map_into)
+                    && let [_, _, transform] = inputs.as_slice()
+                    && let Some(closure) = self.literal(transform)
+                    && let Some(captures) = self.captures.get(&std::ptr::from_ref(closure))
                 {
-                    return lookup(roots, keys, self.paths);
+                    args.extend_from_slice(captures);
                 }
-                let Some(callee) = self.known.get(id) else {
-                    return Sources::new();
-                };
-                for (source, &span) in &callee.receivers {
-                    for origin in source.resolve(&args, self.paths) {
-                        self.receivers.entry(origin).or_insert(span);
-                    }
-                }
-                callee
-                    .returned
-                    .iter()
-                    .flat_map(|s| s.resolve(&args, self.paths))
-                    .collect()
+                self.call(id, inputs, &args, expr.ty.canonical_key())
             }
             _ => {
                 // Descendants may contain a dispatch. A comparison or a
@@ -222,6 +411,7 @@ impl<'a> Trace<'a, '_> {
 }
 
 fn receivers<'a>(
+    shapes: &crate::shapes::Shapes,
     functions: &'a BTreeMap<FunctionId, LoweredFunction>,
     paths: &Paths,
 ) -> BTreeMap<(usize, Path), &'a Span> {
@@ -243,6 +433,11 @@ fn receivers<'a>(
                 })
                 .collect();
             let mut trace = Trace {
+                shapes,
+                map_fields: BTreeMap::new(),
+                literals: BTreeMap::new(),
+                entries: BTreeMap::new(),
+                captures: BTreeMap::new(),
                 paths,
                 known: &known,
                 functions,
@@ -290,11 +485,20 @@ impl Program {
         let paths = Paths::from_cells(&self.application_env);
         #[cfg(feature = "independent")]
         let paths = paths.hydrate(&self.application_env, project.runtime_writes.iter());
-        for ((index, path), span) in receivers(&self.functions, &paths) {
+        #[cfg(feature = "independent")]
+        let paths = paths.with_application_writes(&self.application_env, &self.shapes);
+        for ((index, path), span) in receivers(&self.shapes, &self.functions, &paths) {
             let cell = &mut self.application_env[index];
             let EnvKey::Application(app, key) = &cell.name else {
                 continue;
             };
+            // Standalone files have no Mix configuration; their default
+            // :elixir/:time_zone_database setting still tests runtime
+            // UndefinedFunctionError on uncompiled providers.
+            #[cfg(feature = "independent")]
+            if project.standalone && app == "elixir" && key == "time_zone_database" {
+                continue;
+            }
             let Some(atoms) = paths.atoms(index, path) else {
                 continue;
             };
@@ -302,9 +506,17 @@ impl Program {
             if atoms.is_empty() {
                 return Err(Diagnostic::error(
                     "EXN-CONFIG-MODULE",
-                    super::unbounded(app, key, keys),
+                    super::unbounded(app, key, keys, paths.unbounded_source(index, path)),
                 )
                 .at(span));
+            }
+            if keys.len() == 1
+                && let Some(row) = paths.duplicate(index, path)
+            {
+                cell.keyword_receivers
+                    .entry(keys[0].clone())
+                    .or_default()
+                    .insert(row);
             }
             for atom in atoms {
                 if !cell

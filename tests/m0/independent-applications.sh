@@ -24,12 +24,12 @@ fi
 
 source "$sources/m0/independent-observe.sh"
 
-compare_native() {
-  local fixture=$1 entry=$2 name=$3
+compare_program() {
+  local fixture=$1 entry=$2 name=$3 target=${4-native}
   if [[ $mode == oracle ]]; then
     elixir -r "$fixture" -e "$entry()" >"$out/$name"
   else
-    exn emit-rust "$fixture" --native --entry "$entry/0" --out-dir "$name"
+    exn emit-rust "$fixture" "--$target" --entry "$entry/0" --out-dir "$name"
     jq -e '.original == {} and .original_macro_expansions == {} and
            .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
     RUSTFLAGS="-L native=$float_lib" build_independent_program "$name"
@@ -106,12 +106,12 @@ cat "$sources/project/io-ansi-sequences/fixture.ex" >ansi.ex
 # parser corpus: captured ansi
 } >>ansi.ex
 if [[ $mode == rust ]]; then capture_parser_source ansi ansi.ex; fi
-compare_native ansi.ex AnsiSequences.main sequences
+compare_program ansi.ex AnsiSequences.main sequences
 test "$(grep -c '^:function_clause$' "$out/sequences")" = 6
 
-compare_native "$sources/project/logger-formatter-default-construction/fixture.ex" \
+compare_program "$sources/project/logger-formatter-default-construction/fixture.ex" \
   NativeLoggerDefaultFormatter.main defaults
-compare_native "$sources/project/logger-template-rendering/fixture.ex" \
+compare_program "$sources/project/logger-template-rendering/fixture.ex" \
   NativeLoggerTemplateRendering.main rendering
 cat >custom.ex <<'EX'
 defmodule CustomFormatter do
@@ -131,13 +131,13 @@ defmodule CustomFormatter do
   end
 end
 EX
-compare_native custom.ex CustomFormatter.main custom
+compare_program custom.ex CustomFormatter.main custom
 grep -Fx 'log notice request_id=42 hello' "$out/custom"
 test "$(grep -Fxc "{8096, false}" "$out/custom")" = 2
 
-compare_native "$sources/project/exception-format-mfa/fixture.ex" \
+compare_program "$sources/project/exception-format-mfa/fixture.ex" \
   NativeExceptionFormatMfa.main mfa
-compare_native "$sources/project/exception-file-location/fixture.ex" \
+compare_program "$sources/project/exception-file-location/fixture.ex" \
   NativeExceptionLocation.main locations
 
 # Run the reference in a fresh VM with both modules loaded. This keeps
@@ -202,7 +202,7 @@ defmodule TerminalControl do
   end
 end
 EX
-compare_native control.ex TerminalControl.main control
+compare_program control.ex TerminalControl.main control
 test "$(grep -c '^invalid ANSI sequence specification:' "$out/control")" = 6
 
 cat >event.ex <<'EX'
@@ -224,7 +224,28 @@ defmodule EventFormatter do
     show(event, live)
     :ok = Application.put_env(:elixir, :ansi_enabled, true)
     show(event, live)
+    format(~c"~ts", ["hello"], :infinity)
+    format("~ts", ["ééé"], 3)
+    format(:"~ts", [:hello], :infinity)
+    format("~ts", [["hi", "世界"]], 3)
+    format("~ts", [[97, "é", [?λ | "z"]]], :infinity)
+    format("~ts", [[<<255>>, <<195>>, <<169>>]], :infinity)
+    format("~ts", [[]], 0)
+    format("ready~~!~n", [], :infinity)
+    format("~ts:~ts", ["é", "foo"], 3)
+    format("~ts~s", ["é", <<255>>], :infinity)
+    format("~s", [[97, [98, 99], "ab"]], :infinity)
+    format("~B ~b ~n ~c ~tc", [-33, 101, 955, 955], :infinity)
+    format("~i/**/~ts", [:ignored, :done], :infinity)
+    format("~p ~w", [:ok, {1, 2}], :infinity)
+    format("~p", [%{a: :b}], :infinity)
+    format("~p", ["abcdef"], 4)
     IO.puts("completed")
+  end
+
+  defp format(template, args, limit) do
+    text = Logger.Formatter.format_event(%{msg: {template, args}, meta: %{}}, limit)
+    IO.inspect(text, charlists: :as_lists)
   end
 
   defp show(event, options) do
@@ -235,7 +256,7 @@ defmodule EventFormatter do
   end
 end
 EX
-compare_native event.ex EventFormatter.main event
+compare_program event.ex EventFormatter.main event
 
 cat >fragments.ex <<'EX'
 defmodule FragmentConversions do
@@ -286,7 +307,7 @@ defmodule FragmentConversions do
   end
 end
 EX
-compare_native fragments.ex FragmentConversions.main fragments
+compare_program fragments.ex FragmentConversions.main fragments
 
 cat >fragment_bytes.ex <<'EX'
 defmodule FragmentBytes do
@@ -327,7 +348,7 @@ defmodule FragmentBytes do
   end
 end
 EX
-compare_native fragment_bytes.ex FragmentBytes.main fragment-bytes
+compare_program fragment_bytes.ex FragmentBytes.main fragment-bytes
 
 # The only reference to the standard handler is its registration. Flush
 # must discover the module and wait for its device before the next write.

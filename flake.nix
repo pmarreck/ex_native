@@ -2395,7 +2395,8 @@
         report=${functionMfaApp.src}/reachability.json
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("erlang.fun_info_mfa/1") and has("erlang.fun_info/2") and
-            has("Function.info/2") and has("erlang.make_fun/3") and has("Function.capture/3"))' "$report"
+            has("Function.info/2") and has("erlang.make_fun/3") and has("Function.capture/3") and
+            has("Function.identity/1"))' "$report"
         cp "$report" "$out/reachability.json"
       '';
       posixTimeEvidence = quietScriptEvidence {
@@ -6613,7 +6614,7 @@
         map_set = native "map_set" "NativeMapSetContract.main/0" bigintVendor;
         enum_module_order = withOptions "native" "enum_module_order" "NativeModuleOrderContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         mapset_enumerable = native "mapset_enumerable" "MapSetEnumerableContract.main/0" bigintVendor;
-        collection_into = native "collection_into" "NativeIntoContract.main/0" bigintVendor;
+        collection_into = withOptions "native" "collection_into" "NativeIntoContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         process = native "process" "NativeStdlibProcess.main/0" bigintVendor;
         term_order = withOptions "native" "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         access_paths = native "access_paths" "NativeAccessPaths.main/0" bigintVendor;
@@ -6886,6 +6887,19 @@
         elixir -r ${./tests/stdlib/native/collection_into.ex} -e 'NativeIntoContract.main()' > collection-into-beam.out
         ${stdlibNativeApplications.collection_into} > collection-into-native.out
         diff -u collection-into-beam.out collection-into-native.out
+        for entry in invalid_entry invalid_arity invalid_seed; do
+          message="map collector requires a key-value pair"
+          if [[ $entry == invalid_seed ]]; then
+            message="comprehension collector requires an empty list, binary, or typed map"
+          fi
+          if exnative check ${./tests/stdlib/native/collection_into.ex} --native \
+              --entry "NativeIntoContract.$entry/0" --diagnostics json > "collection-$entry.json" 2>&1; then
+            echo "accepted invalid map collection in $entry" >&2
+            exit 1
+          fi
+          jq -se --arg message "$message" 'any(.[]; .code == "EXN-TYPE-UNRESOLVED" and
+            (.message | contains($message)))' "collection-$entry.json" > /dev/null
+        done
         jq -e '.original == {}' ${stdlibNativeApplications.collection_into.src}/reachability.json > /dev/null
         if EXN_ALLOW_MISSING_ELSE=1 exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
           echo "a map with an unresolved struct tag was accepted as a plain enumerable map" >&2

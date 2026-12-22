@@ -404,3 +404,45 @@ pub(in crate::direct) fn active(
     std::ptr::eq(file, source)
         && matches!(&write.value, BootValue::Choices(names) if names.iter().any(|(_, pos)| *pos == Some(site)))
 }
+
+// Walk back from the last assignment to this particular field, stopping
+// at its enclosing list. Unrelated keys from prior config calls can shift
+// absolute row numbers in the merged setting.
+pub(in crate::direct) fn keyword_active(
+    files: &[References],
+    file: &References,
+    path: &[String],
+    site: (usize, usize),
+    rows: &std::collections::BTreeSet<usize>,
+) -> bool {
+    let selected = |rank: usize, write: &BootWrite| {
+        rows.contains(&rank)
+            && matches!(&write.value, BootValue::Choices(names) if names.iter().any(|(_, at)| *at == Some(site)))
+    };
+    for source in files.iter().rev() {
+        if let Some(end) = source.boot.iter().rposition(|w| w.replaces(path, &w.path)) {
+            return std::ptr::eq(source, file)
+                && source.boot[..=end]
+                    .iter()
+                    .rev()
+                    .take_while(|w| w.path.len() >= path.len())
+                    .filter(|w| w.path == path)
+                    .enumerate()
+                    .any(|(rank, w)| selected(rank, w));
+        }
+    }
+    let Some((source, winner)) = last_setting(files, path) else {
+        return false;
+    };
+    if !std::ptr::eq(source, file) {
+        return false;
+    }
+    file.settings
+        .iter()
+        .rev()
+        .skip_while(|(_, w)| !std::ptr::eq(w, winner))
+        .take_while(|(_, w)| w.path.len() >= path.len())
+        .filter(|(_, w)| w.path == path)
+        .enumerate()
+        .any(|(row, (_, w))| selected(row, w))
+}

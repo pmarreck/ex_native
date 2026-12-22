@@ -204,7 +204,7 @@ pub(super) fn collect<'a>(
         ForCollection::Map {
             key,
             value,
-            seed_entry,
+            seed_entries,
             ..
         } => {
             let storage = super::map_keys::storage_type(*key, representation);
@@ -216,23 +216,34 @@ pub(super) fn collect<'a>(
                 representation.rust_type(*value)
             )
             .unwrap();
-            if let Some((seed_key, seed_value)) = seed_entry {
-                let key = representation
-                    .shapes
-                    .convert("(*key).clone()", *seed_key, *key);
-                let value = representation
-                    .shapes
-                    .convert("(*value).clone()", *seed_value, *value);
-                write!(
+            if let Some(seed) = seed {
+                map_variants(
                     rust,
-                    "for (key, value) in _for_seed.iter() {{ _collected.insert({key}, {value}); }} "
-                )
-                .unwrap();
+                    "_for_seed",
+                    seed.ty,
+                    seed_entries,
+                    representation,
+                    |rust, entry| {
+                        if let Some((seed_key, seed_value)) = entry {
+                            let key =
+                                representation
+                                    .shapes
+                                    .convert("(*key).clone()", *seed_key, *key);
+                            let value = representation.shapes.convert(
+                                "(*value).clone()",
+                                *seed_value,
+                                *value,
+                            );
+                            write!(rust, "for (key, value) in _for_seed.iter() {{ _collected.insert({key}, {value}); }} ").unwrap();
+                        }
+                    },
+                );
             }
         }
         ForCollection::Seed => {}
     }
     if let Some(element) = element {
+        let item_type = *element;
         let element = representation.rust_type(*element);
         write!(
             rust,
@@ -246,12 +257,25 @@ pub(super) fn collect<'a>(
             }
             ForCollection::Bits => rust.push_str("_collected.append(item.bit_view())?; "),
             ForCollection::Map {
-                key,
-                value,
-                item_entry,
-                ..
+                key, value, items, ..
             } => {
-                map_item(rust, *key, *value, *item_entry, representation);
+                map_variants(
+                    rust,
+                    "item",
+                    item_type,
+                    items,
+                    representation,
+                    |rust, &(source_key, source_value)| {
+                        let key = representation
+                            .shapes
+                            .convert("item.0.clone()", source_key, *key);
+                        let value =
+                            representation
+                                .shapes
+                                .convert("item.1.clone()", source_value, *value);
+                        write!(rust, "_collected.insert({key}, {value}); ").unwrap();
+                    },
+                );
             }
             ForCollection::Seed => unreachable!("a seed-only collector has no yielded elements"),
         }
@@ -290,16 +314,25 @@ pub(super) fn collect<'a>(
     });
 }
 
-fn map_item(
+fn map_variants<T>(
     rust: &mut String,
-    domain: Type,
-    values: Type,
-    (key, value): (Type, Type),
+    name: &str,
+    ty: Type,
+    variants: &[T],
     representation: Representation<'_>,
+    emit: impl Fn(&mut String, &T),
 ) {
-    let key = representation.shapes.convert("item.0.clone()", key, domain);
-    let value = representation
-        .shapes
-        .convert("item.1.clone()", value, values);
-    write!(rust, "_collected.insert({key}, {value}); ").unwrap();
+    if let (crate::shapes::Repr::Shape(id), Some(Shape::Union(_))) =
+        representation.shapes.layout(ty)
+    {
+        write!(rust, "match {name} {{ ").unwrap();
+        for (i, variant) in variants.iter().enumerate() {
+            write!(rust, "Shape{id}::V{i}({name}) => {{ ").unwrap();
+            emit(rust, variant);
+            rust.push_str("}, ");
+        }
+        rust.push_str("} ");
+    } else {
+        emit(rust, &variants[0]);
+    }
 }

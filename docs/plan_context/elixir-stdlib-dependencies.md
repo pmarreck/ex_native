@@ -1197,3 +1197,62 @@ This covers ordinary stops, dead clients and live clients with an empty
 stack. Remote clients, nonempty stack traces and other formatter options
 still need work. An incomplete report must still raise the unsupported
 translation error before the unknown label fallback.
+
+### Supervisor child reports
+
+Structured supervisor events and legacy progress and failure reports
+use the same child fields. The comparison includes named and anonymous
+children, bridge callbacks, unknown arity, group counts, start failures
+and shutdown. Debug settings preserve even empty list entries.
+
+The 12 supervisor lines, 44 GenServer lines, 28 existing reports and five
+unsupported diagnostics matched on both targets with one, two and four
+workers. The actor probe checks another nine lines using a live process.
+Only its printed identity is replaced. Child termination prints that ID
+and shutdown of a named child omits it.
+
+### Restoring the Logger device
+
+The release application comparison exercises the standard handler
+with nested formatter output. The byte walker accepts split UTF-8
+sequences across binary leaves. The application and iodata checks
+passed together after preserving those boundaries.
+
+### Client frames and Logger format arguments
+
+Structured GenServer events now include client stack entries and the
+remote marker. A nonempty exception stack contributes its original
+frames to the crash metadata. An empty list can be ordinary exit data.
+The restored default handler receives a timeout event after restart.
+The remote marker test uses a known local PID to check formatting.
+It does not exercise a distributed connection.
+
+The formatter scans the format string after truncating binary
+arguments against a shared byte budget. The final truncation applies
+to the entire rendered message. The comparison checks the returned
+character data, including nested lists, split or malformed UTF-8 and
+the flat character list for an atom. Sixteen examples matched the
+pinned reference on both targets with one, two and four workers.
+
+The tested controls cover plain strings, Unicode, unpadded decimal
+integers, characters, literal tildes, newlines, ignored arguments and
+short inspected terms. Arbitrary field widths, pretty-printing long
+terms and additional exception banners still need work.
+
+### Exceptions in termination reports
+
+Compare both the returned iodata and the crash metadata. An undefined
+call may arrive as `:undef` or as one of the two reasons OTP substitutes
+when it logs a failure. Keep the reason and the complete stack, and use
+the first frame to recover the module, function and arity. The tests
+exercise both an arity and a list of arguments. They also cover failed
+function clauses, failed conditions, a bad formatter return with and
+without a stack, positional client arguments and the error_logger
+supervisor envelope.
+
+The old program passed static checking and stopped at runtime with
+`:unsupported_logger_translation`. The expanded server and supervisor
+examples now match all 209 reference lines on both targets with one,
+two and four workers. A shared helper can widen a nil message field
+to an arbitrary atom, so the translator resolves the default message
+when it constructs the exception.

@@ -39,7 +39,7 @@ impl Analyzer<'_> {
                 let cell = self.environment_cell(app.clone(), key.clone())?;
                 #[cfg(feature = "independent")]
                 {
-                    self.env.cells[cell].written_by_application = true;
+                    self.record_application_write(cell, value);
                 }
                 self.env
                     .writes

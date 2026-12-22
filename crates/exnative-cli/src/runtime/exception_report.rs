@@ -17,6 +17,8 @@ struct KeyStructError {
     /// The term's keys in Map.keys/1 or Keyword.keys/1 order, when it is a
     /// map whose keys are all atoms or a keyword list.
     keys: Option<Box<[&'static str]>>,
+    /// Whether the raise carried `error_info: %{module: Exception}`.
+    error_info: bool,
     /// The raised struct, which a rescue binding takes back by its layout.
     value: Box<dyn std::any::Any /*exn:send*/>,
 }
@@ -60,6 +62,8 @@ struct RaisedException {
     /// The inspected exception, for the text Exception.message/1 reports
     /// when message/1 raises.
     inspected: Box<dyn Fn() -> String /*exn:send*/>,
+    /// Whether the raise carried `error_info: %{module: Exception}`.
+    error_info: bool,
     /// The raised struct, which a rescue binding takes back by its layout.
     value: Box<dyn std::any::Any /*exn:send*/>,
 }

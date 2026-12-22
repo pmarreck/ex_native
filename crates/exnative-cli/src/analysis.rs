@@ -599,6 +599,7 @@ pub enum Adapter {
     MessageException(RaiseKind),
     NormalizeRaise,
     UnicodeConversionException,
+    FunctionIdentity,
     FunctionInfo {
         elixir: bool,
     },
@@ -1582,6 +1583,7 @@ impl Adapter {
             ("Kernel.Utils", "raise", 1) => Some(Self::NormalizeRaise),
             ("UnicodeConversionError", "exception", 1) => Some(Self::UnicodeConversionException),
             ("erlang", "fun_info", 2) => Some(Self::FunctionInfo { elixir: false }),
+            ("Function", "identity", 1) => Some(Self::FunctionIdentity),
             ("Function", "info", 2) => Some(Self::FunctionInfo { elixir: true }),
             ("erlang", "fun_info_mfa", 1) => Some(Self::FunctionMfa),
             ("erlang", "function_exported", 3) | ("Kernel", "function_exported?", 3) => {
@@ -2238,10 +2240,13 @@ impl Adapter {
             Self::ErlangErrorArgs => "erlang.error/2",
             Self::ErlangReraise => "erlang.raise/3",
             Self::MessageException(RaiseKind::Argument) => "ArgumentError.exception/1",
-            Self::MessageException(RaiseKind::Runtime) => "RuntimeError.exception/1",
+            Self::MessageException(RaiseKind::Runtime | RaiseKind::ExplicitRuntime) => {
+                "RuntimeError.exception/1"
+            }
             Self::NormalizeRaise => "Kernel.Utils.raise/1",
             Self::UnicodeConversionException => "UnicodeConversionError.exception/1",
             Self::FunctionInfo { elixir: false } => "erlang.fun_info/2",
+            Self::FunctionIdentity => "Function.identity/1",
             Self::FunctionInfo { elixir: true } => "Function.info/2",
             Self::FunctionMfa => "erlang.fun_info_mfa/1",
             Self::FunctionExported => "erlang.function_exported/3",
@@ -2831,6 +2836,7 @@ impl Adapter {
             Self::FunctionInfo { .. } | Self::FunctionMfa | Self::FunctionExported => {
                 "function-introspection"
             }
+            Self::FunctionIdentity => "function-identity",
             Self::FunctionCapture { .. } => "function-capture",
             Self::HasFunctionArity => "function-arity-test",
             Self::FunctionApply | Self::MfaApply | Self::CalendarCallback(_) => "function-apply",
@@ -3386,6 +3392,9 @@ pub struct Reachability {
 pub struct LoweredFunction {
     /// Determined before instance naming or stack frame attribution.
     pub native_keyword_fetch: bool,
+    pub native_map_pop: bool,
+    pub native_keyword_put: bool,
+    pub native_map_into: bool,
     pub native_helper: bool,
     pub span: Span,
     pub origin: FunctionId,
@@ -4660,6 +4669,7 @@ pub enum SystemEnvOp {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RaiseKind {
     Runtime,
+    ExplicitRuntime,
     Argument,
 }
 
@@ -5299,6 +5309,7 @@ pub enum ExprKind {
     RaiseKeyError {
         exception: Box<TypedExpr>,
         origin: Option<RaiseOrigin>,
+        error_info: bool,
     },
     /// The report reads the saved exception only after the raise.
     RaiseException {
@@ -5306,6 +5317,7 @@ pub enum ExprKind {
         message: RaisedMessage,
         exception: Box<TypedExpr>,
         origin: Option<RaiseOrigin>,
+        error_info: bool,
     },
     BadMap {
         value: Box<TypedExpr>,
@@ -5409,6 +5421,7 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
         known: Option<MapFieldAccess>,
+        present: bool,
     },
     MapGetRequired {
         map: Box<TypedExpr>,
@@ -5762,8 +5775,8 @@ pub enum ForCollection {
     Map {
         key: Type,
         value: Type,
-        seed_entry: Option<(Type, Type)>,
-        item_entry: (Type, Type),
+        seed_entries: Vec<Option<(Type, Type)>>,
+        items: Vec<(Type, Type)>,
     },
     Seed,
 }
@@ -7245,6 +7258,18 @@ impl Analyzer<'_> {
             instance.clone(),
             LoweredFunction {
                 native_keyword_fetch: function.native_keyword_fetch(),
+                native_map_into: function.native_helper
+                    && function.module == "ExNative.Native.CollectionInto"
+                    && matches!(function.name.as_str(), "enum_into" | "enum_into_protocol")
+                    && matches!(function.arity, 2 | 3),
+                native_keyword_put: function.native_helper
+                    && function.module == "Keyword"
+                    && function.name == "put"
+                    && function.arity == 3,
+                native_map_pop: function.native_helper
+                    && function.module == "Map"
+                    && function.name == "pop"
+                    && matches!(function.arity, 2 | 3),
                 native_helper: function.native_helper,
                 span: function.span.clone(),
                 origin,
@@ -7745,23 +7770,27 @@ impl Analyzer<'_> {
                 (layout, ExprKind::TryStacktrace { stop_before: None })
             }
             Node::Try { .. } => self.try_expression(expr, caller, params)?,
-            Node::Raise { message } => {
+            Node::Raise {
+                message,
+                error_info,
+            } => {
                 let message = self.expression(message, caller, params)?;
                 if message.ty.is_binary() {
                     self.record_capability("raise", "raise RuntimeError");
+                    let kind = if *error_info {
+                        RaiseKind::Runtime
+                    } else {
+                        RaiseKind::ExplicitRuntime
+                    };
                     (
                         Type::ATOM,
-                        ExprKind::Raise(
-                            RaiseKind::Runtime,
-                            Box::new(message),
-                            self.source_origin(),
-                        ),
+                        ExprKind::Raise(kind, Box::new(message), self.source_origin()),
                     )
                 } else {
                     // raise/1 with an exception struct, such as raise %Overdrawn{},
                     // raises that struct through Kernel.Utils.raise/1.
                     let span = message.span.clone();
-                    match self.exception_struct_raise(message, &span)? {
+                    match self.exception_struct_raise_with_info(message, &span, *error_info)? {
                         Ok(lowered) => lowered,
                         Err(message) => {
                             return Err(self.reject(
@@ -8153,7 +8182,7 @@ impl Analyzer<'_> {
                         .as_ref()
                         .map_or(Some(*storage), |fields| fields.get(name).copied());
                     if let Some(field) = field {
-                        let present = known.is_some();
+                        let present = known.is_some() && !self.shapes.has_partial_fields(value.ty);
                         if !present {
                             missing_maps.push(member);
                         }
@@ -8876,7 +8905,7 @@ impl Analyzer<'_> {
             let (layout, tag) = match source {
                 RawErrorKind::Raised(kind) => {
                     let class = match kind {
-                        RaiseKind::Runtime => "RuntimeError",
+                        RaiseKind::Runtime | RaiseKind::ExplicitRuntime => "RuntimeError",
                         RaiseKind::Argument => "ArgumentError",
                     };
                     (self.exception_shape(class), None)
@@ -9655,7 +9684,7 @@ impl Analyzer<'_> {
         options: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let (class, default) = match kind {
-            RaiseKind::Runtime => ("RuntimeError", "runtime error"),
+            RaiseKind::Runtime | RaiseKind::ExplicitRuntime => ("RuntimeError", "runtime error"),
             RaiseKind::Argument => ("ArgumentError", "argument error"),
         };
         let unsupported = || {
@@ -11635,6 +11664,10 @@ impl Analyzer<'_> {
                     ExprKind::HasFunctionArity(Box::new(function), Box::new(arity)),
                 )
             }
+            Adapter::FunctionIdentity => {
+                let value = args.next().expect("resolved identity argument");
+                (value.ty, value.kind)
+            }
             Adapter::FunctionInfo { .. } => {
                 let function = args.next().expect("resolved fun_info arity");
                 let field = args.next().expect("resolved fun_info arity");
@@ -13097,8 +13130,15 @@ impl Analyzer<'_> {
                     && let Some(field) = self.known_map_field(&map, name)
                 {
                     self.record_capability("known-map-field", adapter.name());
+                    let present = !self.shapes.has_partial_fields(map.ty);
+                    let result = if present {
+                        field
+                    } else {
+                        let fallback = default.as_ref().map_or(Type::ATOM, |value| value.ty);
+                        self.shapes.union([field, fallback])
+                    };
                     return Ok((
-                        field,
+                        result,
                         ExprKind::MapGet {
                             map: Box::new(map),
                             key: Box::new(key),
@@ -13108,6 +13148,7 @@ impl Analyzer<'_> {
                                 storage: *storage,
                                 field,
                             }),
+                            present,
                         },
                     ));
                 }
@@ -13130,6 +13171,7 @@ impl Analyzer<'_> {
                         key: Box::new(key),
                         default,
                         known: None,
+                        present: false,
                     },
                 )
             }

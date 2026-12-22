@@ -20,7 +20,11 @@ defmodule ExNative.Std.Logger.Formatter do
     paint(body, level, meta, options.colors)
   end
 
-  defp select_fields(:all, meta), do: :lists.keysort(1, Map.to_list(meta))
+  # Only the keys participate in ordering. Values may include report
+  # callbacks and other opaque metadata.
+  defp select_fields(:all, meta) do
+    for key <- :lists.sort(Map.keys(meta)), do: {key, Map.fetch!(meta, key)}
+  end
   defp select_fields([], _meta), do: []
 
   defp select_fields([key | rest], meta) when is_atom(key) do
