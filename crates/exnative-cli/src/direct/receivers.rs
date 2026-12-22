@@ -102,6 +102,7 @@ pub(super) struct Flow {
     returns: returns::Returns,
     directory_roles: directory_roles::Roles,
     reads: BTreeSet<Parameter>,
+    writes: BTreeSet<Parameter>,
     // A forwarded module may be implemented by standard library source
     // independently of whether it has a native helper.
     owners: BTreeMap<Parameter, BTreeSet<(usize, String)>>,
@@ -344,6 +345,11 @@ impl Flow {
                                 origin(arg).unwrap_or(arg),
                                 param,
                             );
+                        }
+                        ("Elixir.Application", "put_env", 2) | ("application", "set_env", 2)
+                            if matches!(args.len(), 3 | 4) && !exports.defines_module(target) =>
+                        {
+                            self.writes.insert(callee.clone());
                         }
                         ("Elixir.Application" | "application", "get_env", 0 | 1)
                             if matches!(args.len(), 2 | 3) =>

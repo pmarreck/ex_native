@@ -7,13 +7,22 @@ use std::collections::BTreeMap;
 use std::io::{self, Read};
 
 #[cfg(feature = "independent")]
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct KeywordNames {
     pub atoms: std::collections::BTreeSet<String>,
     pub unknown: bool,
 }
 #[cfg(feature = "independent")]
-pub(crate) type KeywordAssignment = BTreeMap<String, KeywordNames>;
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct KeywordAssignment {
+    pub guaranteed: BTreeMap<String, KeywordNames>,
+    // A computed fetch! can see a key present in only one assignment.
+    // None means a list could introduce keys we cannot enumerate.
+    pub possible: Option<BTreeMap<String, KeywordNames>>,
+    // A known key with a non-atom first value cannot be used for
+    // dispatch. Its presence does not affect lookups of other keys.
+    pub non_atoms: std::collections::BTreeSet<String>,
+}
 #[cfg(feature = "independent")]
 type MutableSettings = BTreeMap<(String, String), KeywordAssignment>;
 
@@ -189,6 +198,11 @@ pub struct Function {
     /// Application and key arguments forwarded to environment reads.
     #[serde(default)]
     pub read_params: Vec<usize>,
+    /// Positions forwarded as a whole value to a configuration write.
+    /// Derived by the independent frontend, never accepted from a frame.
+    #[cfg(feature = "independent")]
+    #[serde(skip)]
+    pub write_params: Vec<usize>,
     #[serde(default)]
     pub struct_constructor: Option<StructConstructor>,
     pub span: Span,

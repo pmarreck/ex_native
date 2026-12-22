@@ -7,15 +7,22 @@ use crate::wire::{Function, Project};
 
 impl Analyzer<'_> {
     pub(super) fn startup_keyword(&self, expr: &TypedExpr) -> Option<(usize, String)> {
-        if self.project.runtime_loader.is_none() || self.in_loader() {
+        self.project.runtime_loader.as_ref()?;
+        let (list, key) = self.keyword_input(expr)?;
+        let cell = self.startup_cell(list)?;
+        self.startup_supplies(cell, key)
+            .then(|| (cell, key.clone()))
+    }
+
+    pub(super) fn startup_cell(&self, list: &TypedExpr) -> Option<usize> {
+        if self.in_loader() {
             return None;
         }
-        let (list, key) = self.keyword_input(expr)?;
         let ExprKind::EnvRead {
             cell,
             present,
             absent,
-        } = &list.kind
+        } = &self.getter_read(list).kind
         else {
             return None;
         };
@@ -43,8 +50,7 @@ impl Analyzer<'_> {
         {
             return None;
         }
-        self.startup_supplies(*cell, key)
-            .then(|| (*cell, key.clone()))
+        Some(*cell)
     }
 
     pub(super) fn startup_supplies(&self, cell: usize, key: &str) -> bool {
@@ -61,6 +67,9 @@ impl Analyzer<'_> {
         for write in self.project.runtime_writes.iter() {
             match write.path.as_slice() {
                 [a, k] if a == app && k == setting => {
+                    // A keyword merge can leave this exact field untouched,
+                    // even when the incoming list is empty.
+                    written = true;
                     if !matches!(write.value, crate::direct::BootValue::Keyword) {
                         assigned = false;
                         preserves_initial = false;
@@ -104,6 +113,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn startup_keyword_type(&mut self, cell: usize, key: String) -> Option<Type> {
+        self.env.cells[cell].keyword_read = true;
         let paths = self.boot_paths();
         let path = paths.append(Path::default(), &[key])?;
         let names = paths.atoms(cell, path)?;

@@ -62,19 +62,16 @@ impl Program {
                 .at(span));
             }
             #[cfg(feature = "independent")]
-            if !cell.deferred_directories.is_empty()
+            if !cell.deferred_server_modules.is_empty()
                 && let [field] = keys
             {
                 let site = (_site.0.clone(), _site.1.to_owned(), field.clone());
-                if let Some(proof) = cell.deferred_directories.get_mut(&site) {
+                if let Some(proof) = cell.deferred_server_modules.get_mut(&site) {
                     proof.verified = true;
                     for atom in atoms {
                         if !proof.branches.contains(atom) {
                             return Err(if compiled_module(project, atom, definitions.iter()) {
-                                Diagnostic::error(
-                                    "EXN-GENSERVER",
-                                    "expected a known set of via directories",
-                                )
+                                Diagnostic::error("EXN-GENSERVER", proof.failure)
                             } else {
                                 Diagnostic::error(
                                     "EXN-CONFIG-MODULE",
@@ -117,15 +114,11 @@ impl Program {
         #[cfg(feature = "independent")]
         for cell in &self.application_env {
             if let Some(proof) = cell
-                .deferred_directories
+                .deferred_server_modules
                 .values()
                 .find(|proof| !proof.verified)
             {
-                return Err(Diagnostic::error(
-                    "EXN-GENSERVER",
-                    "expected a known set of via directories",
-                )
-                .at(&proof.span));
+                return Err(Diagnostic::error("EXN-GENSERVER", proof.failure).at(&proof.span));
             }
         }
         Ok(())

@@ -341,10 +341,17 @@ pub(super) fn expression(
             }
         }
     };
-    if let Node::Call { name, args, .. } = &mut node
-        && let Some((_, meta, _)) = triple(term)
-    {
-        refs.argument_sites.locate(meta, name, args, &refs.report);
+    if let Some((_, meta, _)) = triple(term) {
+        match &mut node {
+            Node::Call { name, args, .. } => {
+                refs.argument_sites.locate(meta, name, args, &refs.report)
+            }
+            Node::Assignment { value, .. } if matches!(value.node, Node::List { .. }) => {
+                refs.argument_sites
+                    .locate_assignment(meta, value, &refs.report);
+            }
+            _ => {}
+        }
     }
     if let Node::FunctionRef {
         module_atom: Some(module),

@@ -11,6 +11,9 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct Calls<'a> {
     sites: BTreeMap<&'a str, Vec<(&'a Term, &'a [Term])>>,
+    // Default wrappers constrain operands but do not prove which float
+    // literals were supplied at explicit calls.
+    defaults: BTreeMap<&'a str, Vec<(&'a Term, &'a [Term])>>,
 }
 
 fn float(term: &Term) -> bool {
@@ -44,7 +47,15 @@ impl<'a> Calls<'a> {
             && let Some(args) = list(args)
             && !args.is_empty()
         {
-            self.sites.entry(name).or_default().push((meta, args));
+            if name == "super"
+                && exnative_expander::meta::is_true(meta, "default")
+                && let Some(target) = super::get(meta, "super")
+                && let [_, Term::Atom(callee)] = super::tuple(target)
+            {
+                self.defaults.entry(callee).or_default().push((meta, args));
+            } else {
+                self.sites.entry(name).or_default().push((meta, args));
+            }
         }
         match term {
             Term::Tuple(items) => {
@@ -111,56 +122,135 @@ impl<'a> Calls<'a> {
     }
 }
 
+// A direct private helper has a single callee. Work backwards from
+// arithmetic operations, carrying only parameters used as operands.
+// A recursive cycle has no arithmetic root and contributes no facts.
+struct Requirement<'a> {
+    operation: &'a str,
+    integers: bool,
+    positions: Vec<usize>,
+}
+
+fn requirements(functions: &[Function]) -> BTreeMap<usize, Requirement<'_>> {
+    let mut callers: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    let mut pending = Vec::new();
+    for (index, f) in functions.iter().enumerate() {
+        if f.public {
+            continue;
+        }
+        let Some(Implementation::Direct { body, .. }) = &f.implementation else {
+            continue;
+        };
+        let Node::Call { module, name, args } = &body.node else {
+            continue;
+        };
+        match module.as_deref() {
+            None => callers
+                .entry((name.as_str(), args.len()))
+                .or_default()
+                .push(index),
+            Some("erlang") => {
+                let integers = match name.as_str() {
+                    "div" | "rem" => true,
+                    "+" | "-" | "*" | "/" => false,
+                    _ => continue,
+                };
+                pending.push((
+                    index,
+                    Requirement {
+                        operation: name,
+                        integers,
+                        positions: (0..args.len()).collect(),
+                    },
+                ));
+            }
+            _ => (),
+        }
+    }
+    let mut inferred = BTreeMap::new();
+    while let Some((index, mut required)) = pending.pop() {
+        let f = &functions[index];
+        let Some(Implementation::Direct { params, body }) = &f.implementation else {
+            unreachable!()
+        };
+        let Node::Call { args, .. } = &body.node else {
+            unreachable!()
+        };
+        required.positions = required
+            .positions
+            .iter()
+            .filter_map(|&i| {
+                let Node::Variable { version } = args[i].node else {
+                    return None;
+                };
+                params.iter().position(|v| *v == version)
+            })
+            .collect();
+        if required.positions.is_empty() {
+            continue;
+        }
+        if let Some(users) = callers.remove(&(f.name.as_str(), params.len())) {
+            for user in users {
+                pending.push((
+                    user,
+                    Requirement {
+                        operation: required.operation,
+                        integers: required.integers,
+                        positions: required.positions.clone(),
+                    },
+                ));
+            }
+        }
+        inferred.insert(index, required);
+    }
+    inferred
+}
+
 impl Calls<'_> {
-    /// A private single-expression arithmetic helper requires numeric
-    /// parameters only where it uses them as operands. Warn at a call
-    /// only for a literal that cannot satisfy the required type. The
-    /// analyzer separately reports the operation that can fail.
-    pub(super) fn warnings(&self, function: &Function, diagnostics: &mut Vec<super::Diagnostic>) {
-        if function.public {
-            return;
+    /// Warn only at incompatible literal arguments. The analyzer
+    /// separately reports operations that can fail at run time.
+    pub(super) fn warnings(
+        &self,
+        functions: &[Function],
+        diagnostics: &mut Vec<super::Diagnostic>,
+    ) {
+        for (index, required) in requirements(functions) {
+            self.warn(&functions[index], required, diagnostics);
         }
-        let Some(Implementation::Direct { params, body }) = &function.implementation else {
-            return;
-        };
-        let Node::Call {
-            module: Some(module),
-            name,
-            args,
-        } = &body.node
-        else {
-            return;
-        };
-        if module != "erlang" {
-            return;
-        }
-        let integers = match name.as_str() {
-            "div" | "rem" => true,
-            "+" | "-" | "*" | "/" => false,
-            _ => return,
-        };
-        let Some(sites) = self.sites.get(function.name.as_str()) else {
-            return;
-        };
-        for (meta, values) in sites {
-            if values.len() != params.len() {
+    }
+
+    fn warn(
+        &self,
+        function: &Function,
+        required: Requirement<'_>,
+        diagnostics: &mut Vec<super::Diagnostic>,
+    ) {
+        let Requirement {
+            operation: name,
+            integers,
+            positions,
+        } = required;
+        let function_name = function.name.as_str();
+        let explicit = self.sites.get(function_name).into_iter().flatten();
+        let defaults = self.defaults.get(function_name).into_iter().flatten();
+        for (meta, values) in explicit.chain(defaults) {
+            if values.len() != function.arity {
                 continue;
             }
-            let conflict = args.iter().any(|operand| {
-                let Node::Variable { version } = operand.node else {
-                    return false;
-                };
-                let Some(index) = params.iter().position(|v| *v == version) else {
-                    return false;
-                };
-                match &values[index] {
-                    Term::Float(_) => integers,
-                    Term::Atom(_)
-                    | Term::Binary(_)
-                    | Term::BitBinary { .. }
-                    | Term::List { .. } => true,
-                    _ => false,
+            let conflict = positions.iter().any(|&index| match &values[index] {
+                Term::Float(_) => integers,
+                // Quoted pairs are raw tuples. Larger tuples and maps
+                // have constructor nodes. A generic three-element
+                // tuple could instead be a variable or numeric call.
+                Term::Tuple(pair) if pair.len() == 2 => true,
+                Term::Tuple(_) => triple(&values[index]).is_some_and(|(op, _, args)| {
+                    matches!(atom(op), Some("{}" | "%{}")) && list(args).is_some()
+                }),
+                Term::Map(_) => true,
+                Term::Atom(_) | Term::Binary(_) | Term::BitBinary { .. } | Term::List { .. } => {
+                    true
                 }
+                _ => false,
             });
             if conflict
                 && super::get(meta, "generated").is_none()
@@ -168,10 +258,15 @@ impl Calls<'_> {
             {
                 let span = super::location(meta, &function.span);
                 let expected = if integers { "an integer" } else { "a number" };
+                let context = if exnative_expander::meta::is_true(meta, "default") {
+                    " as default arguments"
+                } else {
+                    ""
+                };
                 let mut warning = super::Diagnostic::error(
                     "EXN-SOURCE",
                     format!(
-                        "incompatible types given to {}/{}: {name} requires {expected} operand",
+                        "incompatible types given{context} to {}/{}: {name} requires {expected} operand",
                         function.name, function.arity
                     ),
                 )
@@ -204,4 +299,73 @@ end"#;
         .map(|w| w.span.as_ref().unwrap().line)
         .collect();
     assert_eq!(warnings, [4, 6]);
+}
+
+#[test]
+fn arithmetic_warnings_follow_forwarded_arguments_by_position() {
+    let source = r#"defmodule Wrapped do
+  def main(x) do
+    outer(1, "unused")
+    outer("bad", 2)
+    outer(1.5, x)
+    outer(x, x)
+    outer("different arity")
+  end
+  defp outer(x, ignored), do: step(ignored, x)
+  defp step(_ignored, n), do: quotient(n, 2)
+  defp quotient(a, b), do: div(a, b)
+  defp outer(x), do: x
+end"#;
+    let program = super::lower("wrapped.ex", source, Some(Default::default())).unwrap();
+    let warnings: Vec<_> = program
+        .warnings
+        .iter()
+        .filter(|w| w.code == "EXN-SOURCE")
+        .map(|w| (w.span.as_ref().unwrap().line, w.message.as_str()))
+        .collect();
+    let message = "incompatible types given to outer/2: div requires an integer operand";
+    assert_eq!(warnings, [(4, message), (5, message)]);
+}
+
+#[test]
+fn arithmetic_calls_distinguish_quoted_containers_from_computations() {
+    let source = r#"defmodule Containers do
+  defp wrapped(n), do: quotient(n, 2)
+  defp quotient(a, b), do: div(a, b)
+  def main(x) do
+    wrapped({:ok, 2})
+    wrapped({:ok, 2, x})
+    wrapped(%{value: x})
+    wrapped(x)
+    wrapped(abs(-5))
+    wrapped(1 + 2)
+  end
+end"#;
+    let program = super::lower("containers.ex", source, Some(Default::default())).unwrap();
+    let lines: Vec<_> = program
+        .warnings
+        .iter()
+        .filter(|w| w.code == "EXN-SOURCE")
+        .map(|w| w.span.as_ref().unwrap().line)
+        .collect();
+    assert_eq!(lines, [5, 6, 7]);
+}
+
+#[test]
+fn invalid_default_points_to_the_default_argument() {
+    let source = r#"defmodule Defaults do
+  def main, do: {f(3), g(3)}
+  defp f(n, d \\ :x), do: div(n, d)
+  defp g(n, d \\ 2), do: div(n, d)
+end"#;
+    let program = super::lower("defaults.ex", source, Some(Default::default())).unwrap();
+    let warnings: Vec<_> = program
+        .warnings
+        .iter()
+        .filter(|w| w.code == "EXN-SOURCE")
+        .collect();
+    assert_eq!(warnings.len(), 1);
+    let span = warnings[0].span.as_ref().unwrap();
+    assert_eq!((span.line, span.column), (3, 15));
+    assert!(warnings[0].message.contains("default arguments to f/2"));
 }

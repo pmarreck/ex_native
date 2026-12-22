@@ -11,6 +11,7 @@ type Site = *const TypedExpr;
 // each complete list even if it has no members to trace through a call.
 mod handlers;
 mod list;
+mod observations;
 mod recursion;
 mod replacements;
 pub(super) use list::List;
@@ -50,6 +51,9 @@ impl Demand {
 pub(super) struct Usage {
     demand: BTreeMap<(usize, Site), Demand>,
     calls: BTreeMap<(usize, Site), Demand>,
+    // A store can be shared by several invocations. Record every
+    // caller, including arguments without a traceable source.
+    inputs: BTreeMap<Site, BTreeSet<(Site, Option<Site>)>>,
     reaching: BTreeMap<usize, BTreeSet<Site>>,
     lists: Lists,
     iterated: BTreeSet<usize>,
@@ -120,103 +124,8 @@ impl Usage {
     }
 }
 
-pub(super) fn usage(
-    program: &Program,
-    summaries: &BTreeMap<FunctionId, Summary<'_>>,
-    writes: &Writes,
-) -> Usage {
-    let lists: BTreeMap<_, _> = summaries
-        .values()
-        .flat_map(|s| s.lists.iter().map(|(&k, v)| (k, v)))
-        .collect();
-    let candidates: BTreeSet<_> = writes
-        .iter()
-        .filter_map(|(cell, source, _)| {
-            matches!(source, Source::Member(..) | Source::Values(..)).then_some(*cell)
-        })
-        .chain(lists.keys().map(|(cell, _)| *cell))
-        .collect();
-    let mut result = Usage::default();
-    for cell in candidates {
-        let keywords =
-            program.application_env[cell]
-                .application_writes
-                .iter()
-                .all(|(key, layout)| {
-                    key.is_none()
-                        && program
-                            .shapes
-                            .alternatives(&layout.ty())
-                            .iter()
-                            .all(|ty| program.shapes.list_element(*ty).is_some())
-                });
-        let mut reads = BTreeMap::<Site, Demand>::new();
-        let receivers = summaries
-            .values()
-            .flat_map(|s| s.receivers.keys().map(|(source, _)| source));
-        let copies = writes
-            .iter()
-            .filter_map(|(_, source, _)| source.copied_root());
-        for source in receivers.chain(copies) {
-            let mut source = source;
-            while let Source::Via(inner) = source {
-                source = inner;
-            }
-            if let Source::Cell(index, position, keys, Some(site)) = source
-                && *index == cell
-            {
-                // Symbolic helper keys contribute when a caller
-                // instantiates them, just as in Source::receivers.
-                if keys.iter().any(|key| key.unresolved()) {
-                    continue;
-                }
-                let use_at = reads.entry(*site).or_default();
-                if let Some(key) = keys.first() {
-                    use_at.fields.insert(key.clone());
-                } else {
-                    use_at.unknown = true;
-                }
-                match position {
-                    Some(Position::Collected) => use_at.last = true,
-                    None => use_at.first = true,
-                    Some(Position::Row(_) | Position::Every) => {
-                        use_at.first = true;
-                        use_at.last = true;
-                        use_at.every = true;
-                    }
-                }
-            }
-        }
-        if reads.values().any(|usage| usage.every) {
-            result.iterated.insert(cell);
-        }
-        if !reads.is_empty()
-            && let Some(proof) = Proof::run(program, cell, reads)
-        {
-            result.demand.extend(proof.demand.clone());
-            result.calls.extend(proof.calls);
-            // A literal map can follow a delete. Only apply the replacement
-            // proof when every reaching layout has known field names.
-            let closed = proof.reaching.get(&cell).is_some_and(|sites| {
-                sites.iter().all(|site| {
-                    lists
-                        .get(&(cell, *site))
-                        .is_some_and(|fields| fields.names.is_some())
-                })
-            });
-            if keywords || closed {
-                result.reaching.extend(proof.reaching);
-                result.startup.extend(proof.startup);
-                for &site in proof.demand.keys() {
-                    if let Some(&list) = lists.get(&site) {
-                        result.lists.insert(site, list.clone());
-                    }
-                }
-            }
-        }
-    }
-    result
-}
+mod usage;
+pub(super) use usage::usage;
 
 struct Proof<'a> {
     program: &'a Program,
@@ -228,13 +137,14 @@ struct Proof<'a> {
     cache: BTreeMap<(FunctionId, Demand), Demand>,
 }
 impl<'a> Proof<'a> {
-    fn run(program: &'a Program, cell: usize, reads: BTreeMap<Site, Demand>) -> Option<Usage> {
+    fn run(program: &'a Program, cell: usize, mut reads: BTreeMap<Site, Demand>) -> Option<Usage> {
         let mut relevant = BTreeSet::new();
         let mut callers: BTreeMap<FunctionId, BTreeSet<FunctionId>> = BTreeMap::new();
         let mut escaped = BTreeSet::new();
         let mut unsupported = false;
         for (id, function) in &program.functions {
             function.body.walk(&mut |e| {
+                observations::record(e, cell, &mut reads, program);
                 match &e.kind {
                     ExprKind::EnvRead { cell: c, .. } | ExprKind::EnvWrite { cell: c, .. }
                         if *c == cell =>
@@ -364,17 +274,18 @@ impl<'a> Proof<'a> {
                 // A helper whose body is the write itself can be reused.
                 // Keep the demand at each invocation separate.
                 let mut before = self.call(id, after.clone())?;
-                // Visit the getter first to check its children and record
-                // coverage. A direct getter has no other relevant effects.
-                if let Some(f) = self.program.functions.get(id)
-                    && super::calls::direct_getter(&f.body) == Some(self.cell)
-                {
-                    // Only this invocation's result can create new demand.
-                    // Reading and discarding it does not dispatch through it.
-                    before = after.clone();
-                    if let Some(read) = self.reads.get(&site) {
-                        before.add(read.clone());
+                // A getter can be shared by callers on opposite sides of
+                // a write. Replace its conservative demand only when this
+                // invocation has a known use (including a proven discard).
+                // Keep the effects of arguments, visited below.
+                if let Some(read) = self.reads.get(&site) {
+                    if let Some(f) = self.program.functions.get(id)
+                        && observations::snapshot(&f.body, self.program)
+                            .is_some_and(|(cell, _)| cell == self.cell)
+                    {
+                        before = after.clone();
                     }
+                    before.add(read.clone());
                 }
                 if let Some(f) = self.program.functions.get(id)
                     && self

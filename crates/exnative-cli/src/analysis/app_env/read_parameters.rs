@@ -26,11 +26,22 @@ pub(in crate::analysis) struct ReadParameters {
     /// atom layouts may select different callbacks in two calls to a helper.
     pub(in crate::analysis) pair_fields: BTreeMap<u32, (usize, usize, usize)>,
     pub(in crate::analysis) pair_sources: BTreeMap<u32, PairSources>,
+    // The layout of a heterogeneous list loses which key selected
+    // an atom. Retain only facts about whole, immutable lists.
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) keyword_fields: BTreeMap<u32, crate::wire::KeywordAssignment>,
+    /// An immutable whole-list read can outlive a write to its cell.
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) keyword_snapshots: BTreeMap<u32, usize>,
     bindings: BTreeMap<u32, (usize, BTreeSet<String>)>,
 }
 
 impl ReadParameters {
     pub(in crate::analysis) fn is_empty(&self) -> bool {
+        #[cfg(feature = "independent")]
+        if !self.keyword_fields.is_empty() || !self.keyword_snapshots.is_empty() {
+            return false;
+        }
         self.receiver_cells.is_empty()
             && self.bindings.is_empty()
             && self.pair_fields.is_empty()
@@ -38,6 +49,10 @@ impl ReadParameters {
     }
 
     pub(in crate::analysis) fn remove(&mut self, target: u32) {
+        #[cfg(feature = "independent")]
+        self.keyword_fields.remove(&target);
+        #[cfg(feature = "independent")]
+        self.keyword_snapshots.remove(&target);
         self.bindings.remove(&target);
         self.receiver_cells.remove(&target);
         self.pair_fields.remove(&target);
@@ -45,6 +60,14 @@ impl ReadParameters {
     }
 
     pub(in crate::analysis) fn bind(&mut self, target: u32, previous: &Self, source: u32) {
+        #[cfg(feature = "independent")]
+        if let Some(fields) = previous.keyword_fields.get(&source) {
+            self.keyword_fields.insert(target, fields.clone());
+        }
+        #[cfg(feature = "independent")]
+        if let Some(cell) = previous.keyword_snapshots.get(&source) {
+            self.keyword_snapshots.insert(target, *cell);
+        }
         if let Some(cells) = previous.receiver_cells.get(&source) {
             self.receiver_cells.insert(target, cells.clone());
         }
@@ -82,7 +105,11 @@ impl Analyzer<'_> {
     ) -> ReadParameters {
         let mut parameters = ReadParameters::default();
         let mut groups = BTreeMap::new();
-        if function.read_params.is_empty() && self.env.cells.is_empty() {
+        #[cfg(feature = "independent")]
+        let writes = !function.write_params.is_empty();
+        #[cfg(not(feature = "independent"))]
+        let writes = false;
+        if !writes && function.read_params.is_empty() && self.env.cells.is_empty() {
             return parameters;
         }
         for (index, input) in inputs.iter().enumerate() {
@@ -97,6 +124,15 @@ impl Analyzer<'_> {
                     .unwrap_or(u32::MAX - index as u32),
                 None => continue,
             };
+            // Avoid specializing unrelated list consumers. A helper
+            // storing two lists with equal layouts can receive different
+            // callbacks, even if the set of atom values is identical.
+            #[cfg(feature = "independent")]
+            if function.write_params.contains(&index)
+                && let Some(fields) = self.keyword_fields(input)
+            {
+                parameters.keyword_fields.insert(version, fields);
+            }
             if !self.env.cells.is_empty() {
                 if function.registration_params.contains(&index)
                     || function.module_params.contains(&index)
@@ -106,6 +142,13 @@ impl Analyzer<'_> {
                     if !cells.is_empty() {
                         parameters.receiver_cells.insert(version, cells);
                     }
+                }
+                // A read before a write can be used after the write by
+                // a different function. Carry its cell into specialization.
+                // The final pass distinguishes individual read sites.
+                #[cfg(feature = "independent")]
+                if let Some(cell) = self.keyword_snapshot(input) {
+                    parameters.keyword_snapshots.insert(version, cell);
                 }
                 let cells = self.pair_sources(input);
                 if !cells.is_empty() {

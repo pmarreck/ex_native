@@ -3,6 +3,8 @@
 //! Neither an equal atom nor an unrelated read creates a dependency.
 #[cfg(feature = "independent")]
 mod boot;
+#[cfg(feature = "independent")]
+mod computed;
 mod flow;
 mod pair;
 mod paths;
@@ -36,6 +38,63 @@ fn compiled_module<'a>(
 }
 
 impl Analyzer<'_> {
+    // A helper can return the entire list instead of a projected field.
+    // The caller still evaluates the call. Inspect only an actual read,
+    // never a callee variable that shares a number with a caller binding.
+    #[cfg(feature = "independent")]
+    fn getter_read<'a>(&'a self, value: &'a TypedExpr) -> &'a TypedExpr {
+        let mut current = value;
+        // Forwarders can form a cycle. Only follow completed instances
+        // and stop after at most one pass through the function table.
+        for _ in 0..self.lowered.len() {
+            let ExprKind::Call(id, _) = &current.kind else {
+                break;
+            };
+            let Some(function) = self.lowered.get(id) else {
+                break;
+            };
+            match &function.body.kind {
+                ExprKind::EnvRead { .. } => return &function.body,
+                ExprKind::Call(_, args) if args.is_empty() => current = &function.body,
+                _ => break,
+            }
+        }
+        value
+    }
+
+    // Record only a lookup that supplies the whole result. A tuple
+    // containing a module, a discarded call and one arm of a conditional
+    // cannot establish the callback of a caller. Active recursive calls
+    // have no completed result to reuse.
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) fn remember_returned_projection(
+        &mut self,
+        instance: &FunctionId,
+        body: &TypedExpr,
+    ) {
+        if self.target != crate::analysis::Target::Actor || self.env.cells.is_empty() {
+            return;
+        }
+        let mut result = body;
+        while let ExprKind::Block(items) = &result.kind {
+            let Some(last) = items.last() else { return };
+            result = last;
+        }
+        if !matches!(
+            result.kind,
+            ExprKind::Call(..) | ExprKind::KeywordGet { .. }
+        ) {
+            return;
+        }
+        let mut origins = BTreeSet::new();
+        self.module_cells(result, &mut origins);
+        if !origins.is_empty() {
+            self.env
+                .returned_projections
+                .insert(instance.clone(), origins);
+        }
+    }
+
     // Follow only expressions whose result becomes the module. Walking
     // all descendants would also mark conditions and discarded values.
     pub(in crate::analysis) fn module_cells(
@@ -61,7 +120,19 @@ impl Analyzer<'_> {
                             ReceiverSource::Written { key, .. } => {
                                 ReceiverSource::Written { key, direct: false }
                             }
-                            other => other,
+                            ReceiverSource::Computed { keys, .. } => ReceiverSource::Computed {
+                                keys,
+                                direct: false,
+                            },
+                            ReceiverSource::Startup { key, .. } => {
+                                ReceiverSource::Startup { key, direct: false }
+                            }
+                            ReceiverSource::Fixed { key, atom, .. } => ReceiverSource::Fixed {
+                                key,
+                                atom,
+                                direct: false,
+                            },
+                            ReceiverSource::Setting | ReceiverSource::KeywordDefault(_) => source,
                         };
                         out.insert((cell, source));
                     }
@@ -94,22 +165,101 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::KeywordGet { .. } | ExprKind::Call(..) => {
+                #[cfg(feature = "independent")]
+                if let ExprKind::Call(id, _) = &expr.kind
+                    && let Some(origins) = self.env.returned_projections.get(id)
+                {
+                    for (cell, origin) in origins {
+                        // An earlier call can lower the same getter before
+                        // the first write, even when it only prints the result.
+                        // The cached projection identifies a key, not a value
+                        // that every later invocation is guaranteed to read.
+                        let projection = match origin {
+                            ReceiverSource::Fixed { key, direct, .. }
+                            | ReceiverSource::Startup { key, direct }
+                                if self.env.cells[*cell].written_by_application =>
+                            {
+                                ReceiverSource::Written {
+                                    key: key.clone(),
+                                    direct: *direct,
+                                }
+                            }
+                            _ => origin.clone(),
+                        };
+                        out.insert((*cell, projection));
+                    }
+                    return;
+                }
                 if let Some(origin) = self.keyword_origin(expr) {
                     out.insert(origin);
                     #[cfg(feature = "independent")]
                     return;
                 }
                 #[cfg(feature = "independent")]
-                if let Some((cell, entries)) = self.computed_keywords(expr) {
-                    out.extend(
-                        entries
-                            .into_iter()
-                            .map(|(key, atom)| (cell, ReceiverSource::Fixed { key, atom })),
-                    );
+                if let Some(selection) = self.computed_written(expr) {
+                    out.insert((
+                        selection.cell,
+                        ReceiverSource::Computed {
+                            keys: selection.keys,
+                            direct: true,
+                        },
+                    ));
+                } else if let Some(selection) = self.computed_startup(expr) {
+                    if selection.can_default {
+                        out.extend(self.keyword_default(expr));
+                    }
+                    out.extend(selection.keys.into_iter().map(|key| {
+                        (
+                            selection.cell,
+                            ReceiverSource::Startup { key, direct: false },
+                        )
+                    }));
+                } else if let Some((cell, entries)) = self.computed_keywords(expr) {
+                    out.extend(entries.into_iter().map(|(key, atom)| {
+                        (
+                            cell,
+                            ReceiverSource::Fixed {
+                                key,
+                                atom,
+                                direct: false,
+                            },
+                        )
+                    }));
+                } else {
+                    // A fixed or computed projection above proves the field
+                    // exists. A remaining get can return its default.
+                    out.extend(self.keyword_default(expr));
                 }
             }
             _ => (),
         }
+    }
+
+    #[cfg(feature = "independent")]
+    fn keyword_default(&self, expr: &TypedExpr) -> Option<(usize, ReceiverSource)> {
+        let ExprKind::KeywordGet {
+            list,
+            default: Some(value),
+            ..
+        } = &expr.kind
+        else {
+            return None;
+        };
+        let ExprKind::Atom(name) = &value.kind else {
+            return None;
+        };
+        let cell = self
+            .written_cell(list)
+            .or_else(|| self.startup_cell(list))?;
+        Some((
+            cell,
+            ReceiverSource::KeywordDefault(crate::analysis::app_env::WrittenAtom {
+                name: name.clone(),
+                file: value.span.file.clone(),
+                line: value.span.line as usize,
+                column: value.span.column as usize,
+            }),
+        ))
     }
 
     pub(in crate::analysis) fn configuration_scope<T>(
@@ -175,9 +325,11 @@ impl Analyzer<'_> {
                 continue;
             };
             let (keys, atom) = match &projection {
-                ReceiverSource::Fixed { key, atom } => (vec![key.clone()], atom),
+                ReceiverSource::Fixed { key, atom, .. } => (vec![key.clone()], atom),
                 #[cfg(feature = "independent")]
-                ReceiverSource::Written { .. } => continue,
+                ReceiverSource::Written { .. }
+                | ReceiverSource::Computed { .. }
+                | ReceiverSource::KeywordDefault(_) => continue,
                 #[cfg(feature = "independent")]
                 ReceiverSource::Startup { .. } => unreachable!("loader validation is deferred"),
                 ReceiverSource::Setting => {

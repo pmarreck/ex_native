@@ -210,7 +210,12 @@ pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Pat
             {
                 // A last-only value still needs a key path for the collector.
                 // Without an initial field keep both endpoints as witnesses.
-                if !copied.contains(cell)
+                // All copies can precede the first write. In that
+                // case a later literal cannot supply any copied field.
+                if (!copied.contains(cell)
+                    || usage
+                        .list_sites(*cell)
+                        .is_some_and(|(sites, _)| sites.is_empty()))
                     && (!usage.reads(*cell, *site, &names) || !usage.allows(*cell, *site, side))
                     && (paths.replaced.contains(&(*cell, names.clone()))
                         || paths.has_field(*cell, &names))

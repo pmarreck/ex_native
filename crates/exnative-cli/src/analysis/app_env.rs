@@ -30,7 +30,7 @@ mod operation;
 pub use operation::EnvOp;
 mod cell;
 #[cfg(feature = "independent")]
-pub(super) use cell::{DeferredDirectory, WrittenAtom};
+pub(super) use cell::{DeferredServerModule, WrittenAtom};
 pub use cell::{EnvCell, EnvKey};
 pub(super) use cell::{ReceiverOrigins, ReceiverSource};
 
@@ -39,6 +39,10 @@ pub struct EnvState {
     pub(super) read_keys: BTreeMap<(usize, u32), BTreeSet<String>>,
     /// (call depth, variable version) -> possible settings and projections.
     pub(super) origins: BTreeMap<(usize, u32), ReceiverOrigins>,
+    /// A returned projection belongs to a lowered instance. Callers
+    /// cannot interpret the callee's variable numbers in their own scope.
+    #[cfg(feature = "independent")]
+    pub(super) returned_projections: BTreeMap<super::FunctionId, ReceiverOrigins>,
     pub cells: Vec<EnvCell>,
     pub index: BTreeMap<EnvKey, usize>,
     pub writes: BTreeMap<EnvKey, CanonicalTypes>,
@@ -457,7 +461,7 @@ impl Analyzer<'_> {
             #[cfg(feature = "independent")]
             keyword_read: false,
             #[cfg(feature = "independent")]
-            deferred_directories: Default::default(),
+            deferred_server_modules: Default::default(),
             #[cfg(feature = "independent")]
             replaced_defaults: Default::default(),
             #[cfg(feature = "independent")]

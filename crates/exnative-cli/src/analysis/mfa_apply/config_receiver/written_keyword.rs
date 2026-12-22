@@ -13,19 +13,43 @@ use std::collections::BTreeSet;
 // alternatives per key so different combinations do not require
 // remembering every possible list.
 pub(super) fn merge(current: &mut KeywordAssignment, mut incoming: KeywordAssignment) -> bool {
-    let mut changed = false;
-    current.retain(|key, names| {
-        let Some(extra) = incoming.remove(key) else {
+    let old_count = current.non_atoms.len();
+    current.non_atoms.extend(incoming.non_atoms);
+    let mut changed = current.non_atoms.len() != old_count;
+    current.guaranteed.retain(|key, names| {
+        let Some(extra) = incoming.guaranteed.remove(key) else {
             changed = true;
             return false;
         };
-        let before = names.atoms.len();
-        names.atoms.extend(extra.atoms);
-        changed |= before != names.atoms.len() || extra.unknown && !names.unknown;
-        names.unknown |= extra.unknown;
+        changed |= names.include(extra);
         true
     });
+    if let Some(known) = &mut current.possible {
+        if let Some(fields) = incoming.possible {
+            for (key, value) in fields {
+                if let Some(existing) = known.get_mut(&key) {
+                    changed |= existing.include(value);
+                } else {
+                    known.insert(key, value);
+                    changed = true;
+                }
+            }
+        } else {
+            current.possible = None;
+            changed = true;
+        }
+    }
     changed
+}
+
+impl KeywordNames {
+    pub(super) fn include(&mut self, extra: Self) -> bool {
+        let before = self.atoms.len();
+        self.atoms.extend(extra.atoms);
+        let changed = before != self.atoms.len() || extra.unknown && !self.unknown;
+        self.unknown |= extra.unknown;
+        changed
+    }
 }
 
 impl Analyzer<'_> {
@@ -33,32 +57,31 @@ impl Analyzer<'_> {
         if self.target != Target::Actor {
             return;
         }
-        let mut fields = KeywordAssignment::new();
-        if let ExprKind::List { items, tail: None } = &value.kind {
-            let mut seen = BTreeSet::new();
-            for entry in items {
-                let ExprKind::Tuple(pair) = &entry.kind else {
-                    break;
-                };
-                let [key, item] = pair.as_slice() else { break };
-                let ExprKind::Atom(name) = &key.kind else {
-                    break;
-                };
-                // Keyword.get and fetch! stop on the first matching key.
-                // An unknown earlier key may shadow any subsequent pair.
-                // A non-atom is not an unknown module name. It invalidates
-                // the guarantee, even if a later duplicate is an atom.
-                if seen.insert(name) && item.ty.is_atom() {
-                    let atoms = self.shapes.exact_atoms(item.ty).cloned();
-                    fields.insert(
-                        name.clone(),
-                        KeywordNames {
-                            unknown: atoms.is_none(),
-                            atoms: atoms.unwrap_or_default(),
-                        },
-                    );
-                }
-            }
+        let mut fields = self.keyword_fields(value).unwrap_or_default();
+        // Putting a different field back into the same setting preserves
+        // the original key. Other assignments are joined below and can
+        // invalidate the guarantee or add alternate names. Keep a loader
+        // replacement and copies from other settings conservative.
+        if let ExprKind::Call(id, args) = &value.kind
+            && self.lowered.get(id).is_some_and(|f| f.native_keyword_put)
+            && let [list, key, _] = args.as_slice()
+            && let ExprKind::Atom(name) = &key.kind
+            && self.direct_keyword_cell(list) == Some(cell)
+            && let EnvKey::Application(app, setting) = &self.env.cells[cell].name
+            && !self.env_lifecycle.contains(app)
+            && !self.env.lifecycle.contains(app)
+            && !self
+                .project
+                .runtime_writes
+                .iter()
+                .any(|write| matches!(write.path.as_slice(), [a,k,..] if a == app && k == setting))
+            && let Some(initial) = self.env.cells[cell].initial.as_ref()
+            && let Some(mut previous) = self.keyword_fields(initial)
+        {
+            previous.guaranteed.remove(name);
+            previous.non_atoms.remove(name);
+            fields.guaranteed.extend(previous.guaranteed);
+            fields.non_atoms.extend(previous.non_atoms);
         }
         let assignments = &mut self.env.cells[cell].keyword_assignments;
         if let Some(current) = assignments {
@@ -68,16 +91,127 @@ impl Analyzer<'_> {
         }
     }
 
+    pub(in crate::analysis) fn keyword_fields(
+        &self,
+        value: &TypedExpr,
+    ) -> Option<KeywordAssignment> {
+        if self.target != Target::Actor {
+            return None;
+        }
+        if let ExprKind::Variable(version) = value.kind {
+            return self
+                .stack
+                .last()?
+                .read_parameters
+                .keyword_fields
+                .get(&version)
+                .cloned();
+        }
+        if let ExprKind::Call(id, args) = &value.kind
+            && self.lowered.get(id).is_some_and(|f| f.native_keyword_put)
+            && let [input, key, item] = args.as_slice()
+            && let ExprKind::Atom(name) = &key.kind
+        {
+            // Keyword.put removes every older occurrence of the key.
+            // An open input still guarantees this field after the put.
+            let mut fields = self.keyword_fields(input).unwrap_or_default();
+            fields.guaranteed.remove(name);
+            fields.non_atoms.remove(name);
+            if let Some(known) = &mut fields.possible {
+                known.remove(name);
+            }
+            if item.ty.is_atom() {
+                let atoms = self.shapes.exact_atoms(item.ty).cloned();
+                let names = KeywordNames {
+                    unknown: atoms.is_none(),
+                    atoms: atoms.unwrap_or_default(),
+                };
+                if let Some(known) = &mut fields.possible {
+                    known.insert(name.clone(), names.clone());
+                }
+                fields.guaranteed.insert(name.clone(), names);
+            } else {
+                fields.non_atoms.insert(name.clone());
+            }
+            return Some(fields);
+        }
+        let mut fields = KeywordAssignment::default();
+        if let ExprKind::List { items, tail: None } = &value.kind {
+            let mut seen = BTreeSet::new();
+            let mut complete = true;
+            for entry in items {
+                let ExprKind::Tuple(pair) = &entry.kind else {
+                    complete = false;
+                    break;
+                };
+                let [key, item] = pair.as_slice() else {
+                    complete = false;
+                    break;
+                };
+                let ExprKind::Atom(name) = &key.kind else {
+                    complete = false;
+                    break;
+                };
+                // Keyword.get and fetch! stop on the first matching key.
+                // An unknown earlier key may shadow any subsequent pair.
+                // A non-atom is not an unknown module name. It invalidates
+                // the guarantee, even if a later duplicate is an atom.
+                if seen.insert(name) {
+                    if !item.ty.is_atom() {
+                        fields.non_atoms.insert(name.clone());
+                        continue;
+                    }
+                    let atoms = self.shapes.exact_atoms(item.ty).cloned();
+                    fields.guaranteed.insert(
+                        name.clone(),
+                        KeywordNames {
+                            unknown: atoms.is_none(),
+                            atoms: atoms.unwrap_or_default(),
+                        },
+                    );
+                }
+            }
+            if complete {
+                fields.possible = Some(fields.guaranteed.clone());
+            }
+            return (fields != KeywordAssignment::default()).then_some(fields);
+        }
+        None
+    }
+
     pub(super) fn written_keyword(&self, expr: &TypedExpr) -> Option<(usize, String)> {
         if self.target != Target::Actor || self.in_loader() {
             return None;
         }
         let (list, key) = self.keyword_input(expr)?;
+        let cell = self.written_cell(list)?;
+        self.field_choices(cell, key)?;
+        Some((cell, key.clone()))
+    }
+
+    pub(in crate::analysis) fn keyword_snapshot(&self, list: &TypedExpr) -> Option<usize> {
+        if self.target != Target::Actor {
+            return None;
+        }
+        if let ExprKind::Variable(version) = list.kind {
+            return self
+                .stack
+                .last()?
+                .read_parameters
+                .keyword_snapshots
+                .get(&version)
+                .copied();
+        }
+        let cell = self.direct_keyword_cell(list)?;
+        self.shapes.is_list_domain(list.ty).then_some(cell)
+    }
+
+    fn direct_keyword_cell(&self, list: &TypedExpr) -> Option<usize> {
         let ExprKind::EnvRead {
             cell,
             present,
             absent,
-        } = &list.kind
+        } = &self.getter_read(list).kind
         else {
             return None;
         };
@@ -88,7 +222,14 @@ impl Analyzer<'_> {
         {
             return None;
         }
-        let entry = &self.env.cells[*cell];
+        Some(*cell)
+    }
+
+    pub(super) fn written_cell(&self, list: &TypedExpr) -> Option<usize> {
+        let cell = self
+            .direct_keyword_cell(list)
+            .or_else(|| self.keyword_snapshot(list))?;
+        let entry = &self.env.cells[cell];
         let EnvKey::Application(app, setting) = &entry.name else {
             return None;
         };
@@ -106,8 +247,7 @@ impl Analyzer<'_> {
         {
             return None;
         }
-        self.field_choices(*cell, key)?;
-        Some((*cell, key.clone()))
+        Some(cell)
     }
 
     // Keep bounded alternatives available even when a different write
@@ -163,7 +303,7 @@ impl Analyzer<'_> {
             .get(&(app.clone(), setting.clone()));
         let mut unknown = names.is_empty();
         for fields in entry.keyword_assignments.iter().chain(previous) {
-            let values = fields.get(key)?;
+            let values = fields.guaranteed.get(key)?;
             names.extend(values.atoms.iter().cloned());
             unknown |= values.unknown;
         }
@@ -187,14 +327,59 @@ impl Analyzer<'_> {
         Some(self.shapes.union(choices))
     }
 
-    pub(in crate::analysis) fn written_directories(
+    pub(in crate::analysis) fn configured_server_modules(
         &mut self,
         expr: &TypedExpr,
         mut providers: Option<BTreeSet<String>>,
+        failure: &'static str,
     ) -> Result<Option<BTreeSet<String>>, Diagnostic> {
         let mut cells = BTreeSet::new();
         self.module_cells(expr, &mut cells);
         for (cell, origin) in cells {
+            // A later application write can invalidate a startup projection
+            // on the next pass, including when the list layout is mixed.
+            if let ReceiverSource::KeywordDefault(site) = origin {
+                // On the first pass later assignments may be unknown.
+                // Recheck whether they all supply the requested key.
+                self.env.cells[cell].keyword_read = true;
+                if providers
+                    .as_ref()
+                    .is_some_and(|names| names.contains(&site.name))
+                {
+                    self.env.cells[cell].written_receivers.insert(site);
+                }
+                continue;
+            }
+            if let ReceiverSource::Fixed { atom, direct, .. } = origin {
+                // The first read may precede discovery of a recursive
+                // write even if there is no runtime loader. Revisit it
+                // after collecting every reached application assignment.
+                self.env.cells[cell].keyword_read = true;
+                if direct && providers.is_none() {
+                    providers = Some(BTreeSet::from([atom]));
+                }
+                continue;
+            }
+            if let ReceiverSource::Startup { key, direct } = origin {
+                self.env.cells[cell].keyword_read = true;
+                // A mixed list retains its full element layout. Only a
+                // direct projection is guaranteed to use this field.
+                if direct && providers.is_none() {
+                    let paths = self.boot_paths();
+                    providers = paths
+                        .append(super::paths::Path::default(), &[key])
+                        .and_then(|path| paths.atoms(cell, path))
+                        .filter(|names| !names.is_empty())
+                        .map(|names| names.iter().cloned().collect());
+                }
+                continue;
+            }
+            if let ReceiverSource::Computed { keys, direct } = origin {
+                self.env.cells[cell].keyword_read = true;
+                providers =
+                    self.computed_server_modules(cell, keys, expr, providers, direct, failure)?;
+                continue;
+            }
             let ReceiverSource::Written { key, direct } = origin else {
                 continue;
             };
@@ -234,12 +419,13 @@ impl Analyzer<'_> {
                     let owner = self
                         .stack
                         .last()
-                        .expect("directory lookup inside a function");
-                    self.env.cells[cell].deferred_directories.insert(
+                        .expect("server dispatch inside a function");
+                    self.env.cells[cell].deferred_server_modules.insert(
                         (owner.instance.clone(), expr.id.clone(), keys[0].clone()),
-                        crate::analysis::app_env::DeferredDirectory {
+                        crate::analysis::app_env::DeferredServerModule {
                             span: expr.span.clone(),
                             branches: branches.clone(),
+                            failure,
                             verified: false,
                         },
                     );

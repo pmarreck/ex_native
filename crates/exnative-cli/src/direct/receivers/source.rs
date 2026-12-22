@@ -154,6 +154,26 @@ pub(in crate::direct) struct ArgumentSites {
 }
 
 impl ArgumentSites {
+    // A match has a pattern on its left. Only the expression on the
+    // right can supply a list to a subsequent configuration write.
+    pub(in crate::direct) fn locate_assignment(
+        &self,
+        meta: &Term,
+        value: &mut crate::wire::Expr,
+        refs: &References,
+    ) {
+        if let Some(site) = position(meta).filter(|_| !is_true(meta, "generated"))
+            && let Some(fields) = self.lists.get(&Argument {
+                site,
+                name: "=".into(),
+                arity: 2,
+                index: 1,
+            })
+        {
+            fields.locate(value, refs);
+        }
+    }
+
     pub(in crate::direct) fn locate(
         &self,
         meta: &Term,

@@ -51,6 +51,7 @@ impl Flow {
             self.reads.retain(|p| p.module != "Elixir.Keyword");
         }
         let reads = propagate(self.reads);
+        let writes = propagate(self.writes);
         for f in functions {
             if f.lifted {
                 continue;
@@ -70,6 +71,9 @@ impl Flow {
                 }
                 if apply_args.contains(&key) {
                     f.apply_args.push(index);
+                }
+                if writes.contains(&key) {
+                    f.write_params.push(index);
                 }
                 if reads.contains(&key) {
                     f.read_params.push(index);

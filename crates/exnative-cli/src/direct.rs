@@ -380,7 +380,6 @@ fn translate(
             }
             function.struct_constructor = constructor.map(|(_, layout)| layout);
             function.direct_float_frame = float_calls.frame(&function);
-            float_calls.warnings(&function, &mut diagnostics);
             function.specs = signatures
                 .remove(&(name.to_owned(), arity))
                 .unwrap_or_default();
@@ -404,6 +403,7 @@ fn translate(
             refs.finish_origins();
             functions.push(function);
         }
+        float_calls.warnings(&functions[first_function..], &mut diagnostics);
         functions.append(&mut refs.lifted);
         if let std::borrow::Cow::Owned(key) = refs.exports.module_id(&module.name) {
             for function in &mut functions[first_function..] {

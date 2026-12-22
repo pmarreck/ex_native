@@ -15,6 +15,26 @@ pub(super) fn direct_getter(body: &TypedExpr) -> Option<usize> {
 }
 
 impl<'a> Trace<'a, '_> {
+    // Identify a snapshot taken on entry. A wrapper with no arguments
+    // can forward its callee's read at the same point. Do not move reads
+    // across argument evaluation or an earlier statement in the body.
+    #[cfg(feature = "independent")]
+    fn projected_read(&self, id: &FunctionId) -> Option<*const TypedExpr> {
+        use super::ExprKind;
+        let body = &self.functions.get(id)?.body;
+        let input = match &body.kind {
+            ExprKind::Call(_, args) if args.is_empty() => body,
+            ExprKind::Call(target, args) if self.functions.get(target)?.native_keyword_fetch => {
+                args.first()?
+            }
+            ExprKind::KeywordGet { list, .. } => list.as_ref(),
+            _ => return None,
+        };
+        (direct_getter(input).is_some()
+            || matches!(&input.kind, ExprKind::Call(_, args) if args.is_empty()))
+        .then(|| std::ptr::from_ref(input))
+    }
+
     pub(super) fn call(
         &mut self,
         id: &FunctionId,
@@ -137,10 +157,28 @@ impl<'a> Trace<'a, '_> {
                 Some(std::ptr::from_ref(expr)),
             )]);
         }
+        #[cfg(feature = "independent")]
+        let projection = self.writes.as_ref().and_then(|_| self.projected_read(id));
         callee
             .into_iter()
             .flat_map(|summary| &summary.returned)
             .flat_map(|s| {
+                #[cfg(feature = "independent")]
+                let returned;
+                #[cfg(feature = "independent")]
+                let s = if let super::Source::Cell(cell, position, keys, Some(site)) = s
+                    && projection == Some(*site)
+                {
+                    returned = super::Source::Cell(
+                        *cell,
+                        *position,
+                        keys.clone(),
+                        Some(std::ptr::from_ref(expr)),
+                    );
+                    &returned
+                } else {
+                    s
+                };
                 s.resolve_with(args, self.paths, &|index, output, values| {
                     self.overlay_argument(
                         index.and_then(|i| inputs.get(i)),

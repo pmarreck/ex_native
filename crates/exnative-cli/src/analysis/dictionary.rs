@@ -417,7 +417,7 @@ impl Analyzer<'_> {
             #[cfg(feature = "independent")]
             keyword_read: false,
             #[cfg(feature = "independent")]
-            deferred_directories: Default::default(),
+            deferred_server_modules: Default::default(),
             #[cfg(feature = "independent")]
             replaced_defaults: Default::default(),
             #[cfg(feature = "independent")]

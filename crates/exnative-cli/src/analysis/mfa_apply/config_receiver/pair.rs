@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 
 impl Analyzer<'_> {
     fn pair_list(&self, expr: &TypedExpr) -> Option<PairSource> {
+        #[cfg(feature = "independent")]
+        let expr = self.getter_read(expr);
         match &expr.kind {
             ExprKind::EnvRead {
                 cell,
@@ -133,11 +135,21 @@ impl Analyzer<'_> {
         value: &TypedExpr,
         body: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        if self.env.cells.is_empty() {
+        // Cells are allocated lazily. A list can be bound before the
+        // very first write creates the corresponding cell.
+        #[cfg(feature = "independent")]
+        let keywords = self.keyword_fields(value);
+        #[cfg(feature = "independent")]
+        let snapshot = self.keyword_snapshot(value);
+        #[cfg(feature = "independent")]
+        let has_fields = keywords.is_some() || snapshot.is_some();
+        #[cfg(not(feature = "independent"))]
+        let has_fields = false;
+        if self.env.cells.is_empty() && !has_fields {
             return body(self);
         }
         let sources = self.pair_sources(value);
-        if sources.is_empty() {
+        if sources.is_empty() && !has_fields {
             return body(self);
         }
         let Some(frame) = self.stack.last_mut() else {
@@ -147,7 +159,18 @@ impl Analyzer<'_> {
         let previous = params.clone();
         for (version, index, steps) in bindings {
             params.remove(version);
-            params.project_pairs(version, index, steps, checks, &sources);
+            #[cfg(feature = "independent")]
+            if index == 0 && steps.is_empty() {
+                if let Some(fields) = &keywords {
+                    params.keyword_fields.insert(version, fields.clone());
+                }
+                if let Some(cell) = snapshot {
+                    params.keyword_snapshots.insert(version, cell);
+                }
+            }
+            if !sources.is_empty() {
+                params.project_pairs(version, index, steps, checks, &sources);
+            }
         }
         let result = body(self);
         self.stack
@@ -402,7 +425,10 @@ impl Analyzer<'_> {
         };
         Some((list, key))
     }
-    fn keyword_operands<'b>(&self, expr: &'b TypedExpr) -> Option<(&'b TypedExpr, &'b TypedExpr)> {
+    pub(super) fn keyword_operands<'b>(
+        &self,
+        expr: &'b TypedExpr,
+    ) -> Option<(&'b TypedExpr, &'b TypedExpr)> {
         let (list, key) = match &expr.kind {
             ExprKind::KeywordGet { list, key, .. } => (&**list, &**key),
             ExprKind::Call(id, args)
@@ -493,14 +519,21 @@ impl Analyzer<'_> {
     pub(super) fn keyword_origin(&self, expr: &TypedExpr) -> Option<(usize, ReceiverSource)> {
         #[cfg(feature = "independent")]
         if let Some((cell, key)) = self.startup_keyword(expr) {
-            return Some((cell, ReceiverSource::Startup { key }));
+            return Some((cell, ReceiverSource::Startup { key, direct: true }));
         }
         #[cfg(feature = "independent")]
         if let Some((cell, key)) = self.written_keyword(expr) {
             return Some((cell, ReceiverSource::Written { key, direct: true }));
         }
         let (cell, key, atom) = self.fixed_keyword(expr)?;
-        Some((cell, ReceiverSource::Fixed { key, atom }))
+        Some((
+            cell,
+            ReceiverSource::Fixed {
+                key,
+                atom,
+                direct: true,
+            },
+        ))
     }
 
     pub(in crate::analysis) fn configured_keyword_type(
@@ -517,6 +550,22 @@ impl Analyzer<'_> {
         #[cfg(feature = "independent")]
         if let Some((cell, key)) = self.written_keyword(expr) {
             return self.written_keyword_type(cell, &key);
+        }
+        #[cfg(feature = "independent")]
+        if let Some(selection) = self
+            .computed_written(expr)
+            .or_else(|| self.computed_startup(expr))
+        {
+            self.env.cells[selection.cell].keyword_read = true;
+            if selection.atoms.is_empty() {
+                return Some(crate::analysis::Type::ATOM);
+            }
+            let members = selection
+                .atoms
+                .iter()
+                .map(|v| self.shapes.atom(v))
+                .collect::<Vec<_>>();
+            return Some(self.shapes.union(members));
         }
         #[cfg(feature = "independent")]
         if let Some((_, fields)) = self.computed_keywords(expr) {

@@ -241,19 +241,15 @@ impl Analyzer<'_> {
         if self.project.runtime_loader.is_some() {
             self.check_configured_operand(first)?;
         }
+        let failure = match selector {
+            Selector::Via(_) => "expected a known set of via directories",
+            Selector::Module(_) => "GenServer needs a literal callback module",
+        };
         let names = self.shapes.exact_atoms(provider).cloned();
         #[cfg(feature = "independent")]
-        let names = if matches!(selector, Selector::Via(_)) {
-            self.written_directories(first, names)?
-        } else {
-            names
-        };
+        let names = self.configured_server_modules(first, names, failure)?;
         let Some(names) = names else {
-            return Err(self.reject(
-                "EXN-GENSERVER",
-                "expected a known set of via directories",
-                &first.span,
-            ));
+            return Err(self.reject("EXN-GENSERVER", failure, &first.span));
         };
         let expr = |suffix: &str, ty, kind| TypedExpr {
             id: format!("{}.directory.{suffix}", first.id),
@@ -321,7 +317,19 @@ impl Analyzer<'_> {
         relation: super::api::Relation,
         span: &super::Span,
     ) -> Result<(super::Type, ExprKind), Diagnostic> {
-        if self.literal_module(&module).is_none() && self.shapes.exact_atoms(module.ty).is_some() {
+        // The callback can be a field in a mixed keyword list. Preserve
+        // its storage layout and select only proven module values. A via
+        // tuple is a registration address, never a callback module.
+        if self.literal_module(&module).is_none()
+            && (self.shapes.exact_atoms(module.ty).is_some()
+                || cfg!(feature = "independent")
+                    && !self.env.cells.is_empty()
+                    && self
+                        .shapes
+                        .alternatives(&module.ty)
+                        .iter()
+                        .any(|ty| ty.is_atom()))
+        {
             return self.select_callback(module, argument, options, api, relation, span);
         }
         let multiple = options.name.as_ref().and_then(|name| {

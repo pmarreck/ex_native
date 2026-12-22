@@ -3,6 +3,7 @@
 //! arguments ever passed to a shared function. In particular, identity(x)
 //! can feed a dispatch at one call site and ordinary data at another.
 mod calls;
+mod clauses;
 mod collect;
 #[cfg(feature = "independent")]
 mod concat;
@@ -10,6 +11,8 @@ mod inputs;
 #[cfg(feature = "independent")]
 mod iteration;
 mod list;
+#[cfg(feature = "independent")]
+mod mailbox;
 mod project;
 #[cfg(feature = "independent")]
 mod sequence;
@@ -56,6 +59,8 @@ struct Trace<'a, 'b> {
     shapes: &'b crate::shapes::Shapes,
     map_fields: BTreeMap<usize, Sources>,
     #[cfg(feature = "independent")]
+    sent: BTreeMap<Option<&'a str>, Sources>,
+    #[cfg(feature = "independent")]
     prefixes: BTreeMap<usize, (usize, Sources)>,
     // A literal right operand guarantees overwrites even when bound to a variable.
     literals: BTreeMap<u32, &'a TypedExpr>,
@@ -83,6 +88,26 @@ impl<'a> Trace<'a, '_> {
         }
         match &expr.kind {
             ExprKind::Atom(atom) => Sources::from([Source::Literal(atom.clone())]),
+            #[cfg(feature = "independent")]
+            ExprKind::ActorSend {
+                pid,
+                value,
+                options,
+            } if matches!(pid.kind, ExprKind::ActorSelf) => {
+                let sent = self.visit(value, vars, subjects);
+                if let Some(opts) = options {
+                    self.visit(opts, vars, subjects);
+                }
+                self.sent
+                    .entry(value.first_tuple_atom())
+                    .or_default()
+                    .extend(sent.iter().cloned());
+                if options.is_some() {
+                    Sources::from([Source::Unknown])
+                } else {
+                    sent
+                }
+            }
             ExprKind::Tuple(fields)
                 if matches!(
                     self.shapes.get(expr.ty),
@@ -390,80 +415,30 @@ impl<'a> Trace<'a, '_> {
                 module_subject,
                 clauses,
                 ..
-            } => {
-                let values: Vec<_> = inputs
-                    .iter()
-                    .map(|input| self.visit(input, vars, subjects))
-                    .collect();
-                if let Some(index) = module_subject {
-                    for origin in &values[*index] {
-                        self.receivers
-                            .entry((origin.clone(), (self.owner, inputs[*index].id.as_str())))
-                            .or_insert(&inputs[*index].span);
+            } => self.trace_case(inputs, *module_subject, clauses, vars, subjects),
+            // The lowered init/1 call uses an actor input placeholder.
+            // Resolve its parameter against the value passed at startup,
+            // including a snapshot taken before an environment write.
+            ExprKind::GenServerStart(plan)
+                if matches!(&plan.init.kind, ExprKind::Call(_, args)
+                    if matches!(args.as_slice(), [arg] if matches!(arg.kind, ExprKind::ActorCallback))) =>
+            {
+                let ExprKind::Call(id, _) = &plan.init.kind else {
+                    unreachable!()
+                };
+                let start = self.visit(&plan.argument, vars, subjects);
+                self.call(
+                    id,
+                    std::slice::from_ref(&plan.argument),
+                    &[start],
+                    &plan.init,
+                );
+                for child in expr.children() {
+                    if !std::ptr::eq(child, &plan.argument) && !std::ptr::eq(child, &plan.init) {
+                        self.visit(child, vars, subjects);
                     }
                 }
-                let mut returned = Sources::new();
-                for clause in clauses {
-                    let outer = std::mem::take(&mut self.map_fields);
-                    #[cfg(feature = "independent")]
-                    let prefixes = std::mem::take(&mut self.prefixes);
-                    let mut shadowed = Vec::new();
-                    let mut local = vars.clone();
-                    for check in &clause.checks {
-                        #[cfg(feature = "independent")]
-                        if let MatchCheck::ListPrefix { id, len, value, .. }
-                        | MatchCheck::ListFields { id, len, value, .. } = check
-                        {
-                            let roots = self.visit(value, vars, &values);
-                            self.prefixes.insert(*id, (*len, roots));
-                            continue;
-                        }
-                        if let MatchCheck::MapField { value, key, id, .. }
-                        | MatchCheck::MapFields { value, key, id, .. } = check
-                        {
-                            let roots = self.visit(value, vars, &values);
-                            let keys = self.visit(key, vars, &values);
-                            self.map_fields
-                                .insert(*id, lookup(&roots, &keys, self.paths));
-                            continue;
-                        }
-                        for item in check.expressions() {
-                            self.visit(item, vars, &values);
-                        }
-                    }
-                    for (version, value) in &clause.bindings {
-                        let origins = self.visit(value, &local, &values);
-                        local.insert(*version, origins);
-                        let assigned = match &value.kind {
-                            ExprKind::CaseValue { subject, steps } if steps.is_empty() => {
-                                &inputs[*subject]
-                            }
-                            _ => value,
-                        };
-                        let literal = self.literal(assigned);
-                        let previous = self.literals.remove(version);
-                        if let Some(entries) = literal {
-                            self.literals.insert(*version, entries);
-                        }
-                        shadowed.push((*version, previous));
-                    }
-                    for guard in &clause.guards {
-                        self.visit(guard, &local, &values);
-                    }
-                    returned.extend(self.visit(&clause.body, &local, &values));
-                    self.map_fields = outer;
-                    #[cfg(feature = "independent")]
-                    {
-                        self.prefixes = prefixes;
-                    }
-                    for (version, previous) in shadowed.into_iter().rev() {
-                        self.literals.remove(&version);
-                        if let Some(entries) = previous {
-                            self.literals.insert(version, entries);
-                        }
-                    }
-                }
-                returned
+                Sources::from([Source::Unknown])
             }
             ExprKind::Call(id, inputs)
             | ExprKind::TailCall {

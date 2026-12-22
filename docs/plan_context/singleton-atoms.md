@@ -1836,3 +1836,320 @@ values, including a numeric sibling. A registration probe using
 output and error stream with one, two and four workers. The committed
 directory tests also cover missing names, unbounded writes, loader
 replacements and computed keys used with `Keyword.fetch!/2`.
+
+### Computed directory keys after a startup merge
+
+A keyword read with a computed key can return a value inherited from the
+original setting or a replacement from the startup loader. Use the merged
+field names and the final choices at each field. A finite key set excludes
+unrelated fields. An arbitrary atom can select any first occurrence.
+A failed `Keyword.fetch!/2` raises before dispatch. A `Keyword.get/3` can
+instead return its literal fallback when a key is optional. Keep the
+original call and evaluate its arguments even when a fallback cannot win.
+
+With the previous compiler, the dynamic lookup failed with EXN-GENSERVER
+and the finite lookup tried to call the overwritten Missing.Replaced.
+Both now select the inherited label and replacement directory. Separate
+Mix runs confirmed both choices and the optional fallback. The executable
+checks exercise one, two and four workers. A missing unrelated module is
+ignored under the finite selector and diagnosed under an arbitrary key.
+The fixture compares the complete missing-module and unbounded-module
+diagnostics against decision 0011.
+
+### Computed directory keys after application writes
+
+Track the fields common to all assignments separately from the union of
+possible fields. Only a complete inventory can bound an arbitrary key.
+A numeric value in the first matching row cannot borrow a module from a
+later duplicate. Verify fields with omitted candidates against the writes
+that can reach each dispatch. A fully covered optional field can disappear
+after a whole-list replacement. Its absence needs no extra branch.
+
+The regression uses a dynamic loader, an optional extra key, a stale
+application assignment and a final batch replacement with a duplicate.
+Only the two first matching module occurrences from the batch supply the
+calls. Pinned Mix and the independent actor program agreed on both keys.
+The negative controls cover a name introduced on only one branch, a
+missing first value followed by a valid duplicate, and a computed module
+name written by application code. These cases cover direct keyword
+reads. They do not establish completeness for arbitrary transformations
+of configuration values.
+
+### Computed directory keys in mixed keyword lists
+
+The type of a keyword list includes every value. A numeric retry count
+may share a list with two directory modules. A finite selector lets the
+compiler check just the selected fields while preserving the original
+list and its full element type. A non-atom first value blocks that key,
+even if a later duplicate names a compiled module.
+
+A recursive lookup reads before it writes and swaps the two directories
+for its next call. The previous compiler rejected the lookup. Both key
+choices now match pinned Mix with one, two and four actor workers. The
+source role check covers the two original values and both replacements.
+A missing replacement reports the affected key and module. A numeric
+first value followed by a module still fails the directory check.
+
+### Fixed directory keys before recursive application writes
+
+An empty startup merge and a merge of only a sibling field preserve the
+original directory. Without a startup loader the initial value also
+applies until the first write. Revisit these reads when analysis finds
+a later write, even if it leaves the storage layout unchanged. Only a
+direct lookup can use a field to bound an otherwise mixed result.
+A conditional may supply another value.
+
+The no-loader and empty-merge executables agree with pinned Mix. With
+one, two and four workers each prints the original directory on the
+first call and the replacement on the second. Only these two source
+occurrences have receiver roles. Controls reject conditional choices
+and numeric first values. Missing initial and later modules have
+key-specific diagnostics. Arbitrary transformations of the list remain
+outside this proof.
+
+### Initial non-atoms and startup replacements
+
+A required startup assignment of a known module replaces all initial
+occurrences of its key. A numeric first value in the initial list can
+then no longer reach the lookup. A conditional assignment may leave it
+in place. The final list still determines the first matching value of
+the key.
+
+The earlier compiler rejected the required replacement. The new check
+accepts it and verifies the selected source positions for the inherited
+label, the startup directory and both application writes. Both key
+choices match pinned Mix in an actor program at one, two and four
+workers. The optional assignment still fails. A runtime numeric field
+reports the configuration path instead of using the initial module.
+
+### Application writes reached through a spawned function
+
+The spawned writer sends a completion message after replacing both
+directories. The parent waits for the message before its next lookup.
+This tests the compiler's treatment of a write reached through another
+actor without depending on execution order. Both selector values
+produce the same output as pinned Mix at one, two and four workers.
+The startup merge of a sibling field also runs as an executable at
+each worker count. The source checks retain both initial and both
+written module references for the computed selector.
+
+### Configured GenServer callbacks in mixed keyword lists
+
+Both GenServer.start and the named Erlang gen_server.start can take a
+callback selected from a list that includes integers. Check the same
+configuration choices as for a via directory, while using the callback
+argument itself for dispatch. Preserve Erlang's leading address and
+the order of the other arguments. A registration tuple passed as the
+callback is an error.
+
+The previous compiler required a literal callback in all of these
+cases. The actor program now selects either of two modules, then swaps
+their fields before a recursive call. The state of each server agrees
+with pinned Mix for both keys at one, two and four workers. The role
+checks include the selected occurrences in the initial configuration
+and application writes. A label naming the same module stays data.
+Missing and unbounded names report the selected callback path. A
+missing initial module overwritten before use does not reach startup.
+
+### Distinguishing omitted callback fields from numeric values
+
+A complete list of keys can include a numeric retry count. Track keys
+whose first value can be a non-atom separately from the union of possible
+module values. A missing key raises in Keyword.fetch! before startup. A
+present numeric value can reach startup and must prevent specializing
+that key, even when a later duplicate names a module.
+
+The combined program reads the original setting, starts registered and
+unregistered servers, swaps two callback fields and then drops one key
+in a final replacement. A second version changes the starting callback
+in the loader. Both now agree with pinned Mix on each input at one, two
+and four workers. The separate negative control rejects a numeric first
+value in an application write.
+
+### Server callback defaults in a configured keyword lookup
+
+Preserve a literal fallback's own source location through the call that
+selects a GenServer callback. A caller can supply the same atom as a
+label. Keep the fallback separate from configuration writes when checking
+which modules must exist. Revisit the fallback when the compiler discovers
+a write later in a recursive function.
+
+With the original entry point both keys exist throughout the loop. The
+default at line 33, column 71 of the fixture does not supply a callback.
+A second entry point drops one key and calls the loop again. The same
+alias now supplies the third callback for that key. Before this change the
+compiler left it unmarked in both programs. The new test checks both
+source reports. The state of each server agrees with pinned Mix for
+both key choices at one, two and four workers.
+
+### The implicit nil in Keyword.get/2
+
+When every possible key is present, a get without an explicit default
+can still select a finite set of callbacks. Check the initial assignment
+before the first recursive write and require that each later assignment
+preserves the guarantee. With a final replacement that omits the key, the
+VM produced nil and the independent compiler rejected callback dispatch.
+The earlier compiler rejected both entry points.
+
+The actor test also passes an explicit timeout to the named Erlang
+startup API and checks that the registered process is the returned pid.
+The adjacent lookups of identical fallback aliases have different roles.
+Only the first is a callback. Unrestricted keys that can select a numeric
+field and numeric initial duplicates remain rejected.
+
+### Configuration written from a local keyword list
+
+Track the first value for each literal key while a whole keyword list
+is bound or copied. A binding can precede the first access to the setting.
+Carry the original alias positions through expansion by matching the
+assignment and its key sequence. A field projection cannot inherit the
+whole list.
+
+The original compiler rejected a copied list containing a callback, an
+integer and a label. Preserving just the field types allowed the call
+but attributed both aliases to the equals sign. The actor test checks
+the selected alias at column 23 and the state returned by the second
+server. A missing module or runtime name now identifies the callback key.
+A numeric first duplicate still fails before emission.
+
+### Lists forwarded to a configuration writer
+
+Follow the value parameter of Application.put_env and :application.set_env
+through helper calls. Include the known fields in the specialization
+of these parameters so two lists with identical layouts can select
+different callbacks. These facts are internal to the Rust frontend.
+
+The test passes two lists through the same two helpers. They contain
+the same atoms with the callback and label exchanged. Pinned Mix and
+the actor executable at one, two and four workers start the second
+callback through GenServer, then the first through the named Erlang
+server. Only the two callback occurrences supply modules. Missing or
+unbounded replacements are rejected at the selected key.
+
+### Reading a list before replacing its callbacks
+
+A direct read can be ignored when the program discards the built-in
+IO.inspect result or binds the list to a variable it never uses. Keep
+the original read when a final assignment returns it, even if the
+name never appears again. A regression test sends that result to a
+receiver after replacing the list. Keep untracked uses conservative. A message, a map, an ETS row or a
+server argument can preserve the old settings across a replacement.
+Tests check the exact key and missing module on each path, both with
+a numeric field and with only atoms in the list.
+
+The actor test prints Missing.Stale and starts MyApp.Second after a
+write. Only the replacement alias supplies a module. A second test
+starts both servers after the write, using a saved list for the original
+one. Both states match pinned Mix at one, two and four workers.
+
+### Startup arguments and init/1
+
+The lowered call to init/1 has a placeholder for the startup argument.
+Resolve the parameter against the actual argument before tracing the
+callback. A saved list can select a module inside init/1 without any
+later read of the setting by the parent.
+
+With MyApp.First configured the server prints {:ok, {:first, :probe}}
+and reports :done as its state. Missing.Old produces EXN-CONFIG-MODULE
+at the callback key. When init/1 prints that atom instead of calling
+it, only the server alias supplies a module. Both runnable cases match
+pinned Mix at one, two and four workers.
+
+### Helpers returning a configured callback
+
+Retain a returned field projection when the callee has finished lowering.
+Use the field selected at the invocation, since another call can observe
+a different version of the same setting. A getter can return the whole
+list or one of its fields. Preserve the effects of the arguments.
+
+For discarded reads, follow only built-in inspection and known lookup
+operations. A helper that forwards its arguments to Keyword.get_values
+can feed an unused List.first result. An untracked use still retains
+the startup setting. Passing the list through an actor message tests
+the difference between a discarded result and an escaping one.
+
+One test calls the label in the original list and the callback after a
+write. The other field in each version names an unavailable module.
+The program prints the same two states as pinned Mix. The source roles
+identify precisely the two selected sites.
+
+### Passing a saved list across functions
+
+An argument can carry an earlier snapshot to a helper even when the
+application has replaced the setting. Propagate that fact into the
+function instance. Follow chains of zero-argument wrappers when
+identifying a getter, with a traversal bound for cycles.
+
+Separate programs check a list captured before a write, a write that
+runs during argument evaluation, and a recursive call that sees the
+new settings on its second iteration. Another program passes through
+two wrappers and starts both the old and the new server. The states
+agree with pinned Mix at one, two and four workers.
+
+### Replacing a callback with Keyword.put
+
+A literal key supplied to Keyword.put replaces every prior occurrence.
+Keep other fields available and carry the inserted atom through an
+application write. Narrow the observed fields only for an input read
+consumed directly by the put. A saved input can still be used after
+the replacement, including through a message.
+
+Tests use a missing original module, a missing replacement, an
+unrestricted computed name and a numeric value. The state and output
+of the valid counterparts agree with pinned Mix at one, two and four
+workers. A batch write exercises the same source roles.
+
+Calling the same writer with a forwarded setting and an updated
+setting can produce two specialized functions. Check the callers of
+each store before ruling out the original setting. A whole setting
+copied through a getter supplies the source field when the getter
+has one known return source.
+
+### Updating a label in the same setting
+
+An update of an unrelated key carries the initial callback forward.
+Join every reached assignment before relying on that fact. Leave
+copies from other settings and runtime configuration replacements
+conservative. The actor check starts the original server after a
+label change, verifies its precise source site and rejects a missing
+callback at the same key.
+
+### Callbacks in messages sent to self
+
+Track a local send to self as a possible input to subsequent receive
+clauses in the same function. Distinguish exact atom tags using both explicit
+comparisons and the variants selected by the receive pattern. A list
+sent before a replacement keeps the original callback even when
+the program never reads the setting again. The test executes the
+saved callback, checks its source, then changes the receive pattern
+to select a missing module in the other message. Other processes,
+helper calls and general mailbox ordering still need separate analysis.
+
+### Arithmetic requirements at private calls
+
+The independent compiler follows a parameter through private functions
+whose bodies are direct calls. Integer division and remainder require
+integers. Addition, subtraction, multiplication and division accept
+numbers. A wrapper can change the order of its parameters or leave some
+unused. The warning belongs at the incompatible call, and the analyzer
+also reports the operation that can fail.
+
+Pinned Elixir 1.20.5 and the Rust frontend both flag a string forwarded
+to integer division. They agree on the position of the first invalid
+call. Rust also reports subsequent incompatible calls in the same body.
+This analysis does not infer types across guards, multiple clauses or
+arbitrary expressions.
+
+The comparison also covers two-element tuples, tuple constructors
+and maps. Quoted calls and variables also use tuples internally.
+The checks keep a valid numeric expression and an unknown parameter
+free of spurious warnings.
+
+### Invalid default arguments
+
+When the expander supplies a default value to a private arithmetic
+helper, check that value against the required operand type. Report
+the source location of the default argument. Pinned Elixir 1.20.5
+and the independent frontend selected the same location for a bad
+divisor in a direct helper, a forwarding helper and an unused
+default. A valid integer divisor produced no such warning.

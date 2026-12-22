@@ -265,6 +265,8 @@ jq -e '.source_aliases |
 
 bash "$3" "$decision"
 bash "$sources/m0/independent-directories.sh"
+bash "$sources/m0/independent-computed-directories.sh"
+bash "$sources/m0/independent-configured-callbacks.sh"
 bash "$4"
 bash "$sources/m0/independent-imports.sh"
 bash "$5"

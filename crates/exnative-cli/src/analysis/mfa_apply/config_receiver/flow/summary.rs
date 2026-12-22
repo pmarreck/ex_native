@@ -48,6 +48,8 @@ pub(super) fn summaries<'a>(
                 shapes,
                 map_fields: BTreeMap::new(),
                 #[cfg(feature = "independent")]
+                sent: BTreeMap::new(),
+                #[cfg(feature = "independent")]
                 prefixes: BTreeMap::new(),
                 literals: BTreeMap::new(),
                 entries: BTreeMap::new(),

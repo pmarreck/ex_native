@@ -7264,6 +7264,8 @@ impl Analyzer<'_> {
                 .check_result(id, &body, &self.shapes)
                 .map_err(|diagnostic| self.with_path(diagnostic))?;
         }
+        #[cfg(feature = "independent")]
+        self.remember_returned_projection(&instance, &body);
         self.stack.pop();
         self.active.remove(&instance);
         let direct_float_frame = function.direct_float_frame.filter(|frame| {

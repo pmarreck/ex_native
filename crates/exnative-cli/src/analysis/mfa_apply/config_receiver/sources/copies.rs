@@ -13,6 +13,21 @@ impl Source {
         }
     }
 
+    // A put forwards the other fields of a whole setting. Exclusions
+    // on a nested projection do not remove keys of the outer setting.
+    pub(in super::super) fn copied_fields(&self) -> Option<Selection> {
+        if let Self::Without(root, removed, true) = self
+            && matches!(root.as_ref(), Self::Cell(_, None, keys, _) if keys.is_empty())
+            && removed.iter().all(|key| matches!(key, Key::Literal(_)))
+        {
+            return Some(Selection {
+                key: Key::Any,
+                removed: removed.clone(),
+            });
+        }
+        None
+    }
+
     pub(in super::super) fn copied_cell(&self) -> Option<usize> {
         match self.copied_root()? {
             Self::Cell(cell, ..) | Self::Entry(cell, ..) => Some(*cell),

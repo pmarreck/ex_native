@@ -95,8 +95,12 @@ impl Analyzer<'_> {
             use super::ReceiverSource;
             let keys = match projection {
                 ReceiverSource::Setting => Vec::new(),
-                ReceiverSource::Written { .. } => continue,
-                ReceiverSource::Fixed { key, .. } | ReceiverSource::Startup { key } => vec![key],
+                ReceiverSource::Written { .. }
+                | ReceiverSource::Computed { .. }
+                | ReceiverSource::KeywordDefault(_) => continue,
+                ReceiverSource::Fixed { key, .. } | ReceiverSource::Startup { key, .. } => {
+                    vec![key]
+                }
             };
             let Some(atoms) = paths
                 .append(Path::default(), &keys)

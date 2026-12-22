@@ -18,18 +18,36 @@ impl Usage {
                 && writes
                     .iter()
                     .any(|(_, value, _)| match value.copied_root() {
-                        Some(Source::Cell(i, _, keys, _)) if cell == *i => keys
-                            .first()
-                            .is_none_or(|field| field.unresolved() || field.may_read(key)),
+                        Some(Source::Cell(i, _, keys, _)) if cell == *i => {
+                            let fields = value.copied_fields();
+                            keys.first()
+                                .or(fields.as_ref())
+                                .is_none_or(|field| field.unresolved() || field.may_read(key))
+                        }
                         Some(Source::Entry(i, ..)) => cell == *i,
                         _ => false,
                     })
         };
         let mut fields = BTreeMap::<_, BTreeSet<Site>>::new();
         let mut computed = BTreeSet::new();
+        let mut copies = BTreeMap::<_, BTreeSet<_>>::new();
         let mut first = BTreeSet::new();
         let mut last = BTreeSet::new();
         for (cell, source, site) in writes {
+            // A helper can specialize separately for a forwarded setting
+            // and a literal update. A whole copy supplies its own fields
+            // through Paths::copies even without a literal member here.
+            if let Source::Cell(input, None, keys, Some(read)) = source
+                && input != cell
+                && keys.is_empty()
+                && let Some(caller) = site.caller
+                && self.allows(*cell, *site, Side::Both)
+            {
+                copies
+                    .entry((*cell, site.store))
+                    .or_default()
+                    .insert((caller, Some(*read)));
+            }
             if self
                 .lists
                 .get(&(*cell, site.store))
@@ -73,7 +91,25 @@ impl Usage {
         // Replacing a whole keyword list can remove the selected field.
         // A surviving default of Keyword.get belongs to the caller, not
         // to the previous contents of the written application setting.
-        if !self.lists.is_empty() {
+        // Only count a forwarded argument when every reaching call
+        // passes a whole read directly. The write summaries omit unknown
+        // sources, so their absence cannot prove a complete replacement.
+        let forwarded: BTreeSet<_> = copies
+            .into_iter()
+            .filter_map(|((cell, store), seen)| {
+                self.inputs
+                    .get(&store)?
+                    .iter()
+                    .all(|input| {
+                        self.calls
+                            .get(&(cell, input.0))
+                            .is_some_and(|d| d == &super::Demand::default())
+                            || seen.contains(input)
+                    })
+                    .then_some((cell, store))
+            })
+            .collect();
+        if !self.lists.is_empty() || !forwarded.is_empty() {
             for (cell, keys) in paths.application_fields() {
                 if let [key] = keys.as_slice()
                     && !protects(cell, key)
@@ -83,7 +119,8 @@ impl Usage {
                         // A complete list either supplies the selected
                         // field itself or removes it. The dynamic write pass
                         // still validates its value for every candidate key.
-                        if computed.contains(&(cell, *site))
+                        if forwarded.contains(&(cell, *site))
+                            || computed.contains(&(cell, *site))
                             || self.lists.get(&(cell, *site)).is_some_and(List::complete)
                             || self
                                 .lists

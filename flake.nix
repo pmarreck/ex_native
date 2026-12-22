@@ -1625,6 +1625,9 @@
           ./tests/m0/independent-calculated.sh
           ./tests/m0/independent-imports.sh
           ./tests/m0/independent-directories.sh
+          ./tests/m0/independent-computed-directories.sh
+          ./tests/m0/independent-configured-callbacks.sh
+          ./tests/m0/independent-callback-updates.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup

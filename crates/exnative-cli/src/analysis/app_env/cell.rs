@@ -15,7 +15,7 @@ pub enum EnvKey {
 }
 
 #[cfg(feature = "independent")]
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WrittenAtom {
     pub name: String,
     pub file: String,
@@ -26,9 +26,10 @@ pub struct WrittenAtom {
 /// Each dispatch needs its own evidence, even when several expressions
 /// read the same keyword. More than one path can reach a single dispatch.
 #[cfg(feature = "independent")]
-pub(in crate::analysis) struct DeferredDirectory {
+pub(in crate::analysis) struct DeferredServerModule {
     pub span: crate::diagnostic::Span,
     pub branches: BTreeSet<String>,
+    pub failure: &'static str,
     pub verified: bool,
 }
 
@@ -45,8 +46,8 @@ pub struct EnvCell {
     #[cfg(feature = "independent")]
     pub(in crate::analysis) keyword_read: bool,
     #[cfg(feature = "independent")]
-    pub(in crate::analysis) deferred_directories:
-        BTreeMap<(crate::analysis::FunctionId, String, String), DeferredDirectory>,
+    pub(in crate::analysis) deferred_server_modules:
+        BTreeMap<(crate::analysis::FunctionId, String, String), DeferredServerModule>,
     /// Individual write layouts retain field choices lost in a storage union.
     #[cfg(feature = "independent")]
     pub(in crate::analysis) application_writes:
@@ -71,9 +72,13 @@ pub struct EnvCell {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::analysis) enum ReceiverSource {
     Setting,
+    // This alias is a caller-provided argument, not a configured field.
+    #[cfg(feature = "independent")]
+    KeywordDefault(WrittenAtom),
     Fixed {
         key: String,
         atom: String,
+        direct: bool,
     },
     #[cfg(feature = "independent")]
     Written {
@@ -83,6 +88,12 @@ pub(in crate::analysis) enum ReceiverSource {
     #[cfg(feature = "independent")]
     Startup {
         key: String,
+        direct: bool,
+    },
+    #[cfg(feature = "independent")]
+    Computed {
+        keys: BTreeSet<String>,
+        direct: bool,
     },
 }
 
