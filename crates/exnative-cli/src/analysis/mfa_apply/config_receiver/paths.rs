@@ -6,7 +6,11 @@ mod application;
 #[cfg(feature = "independent")]
 mod atom_lists;
 #[cfg(feature = "independent")]
+mod leading;
+#[cfg(feature = "independent")]
 pub(super) use atom_lists::{PairKey, RowSource, RowSources};
+#[cfg(feature = "independent")]
+pub(super) use leading::Prefix;
 #[cfg(feature = "independent")]
 mod nested;
 mod optional;
@@ -58,6 +62,13 @@ pub(super) struct Paths {
     pub(super) written_depth: usize,
     #[cfg(feature = "independent")]
     pub(super) max_list: usize,
+    #[cfg(feature = "independent")]
+    pub(super) leading: std::collections::BTreeMap<usize, leading::Leading>,
+    #[cfg(feature = "independent")]
+    pub(super) startup_appends:
+        std::collections::BTreeMap<usize, std::collections::BTreeSet<usize>>,
+    #[cfg(feature = "independent")]
+    pub(super) stored_appends: std::collections::BTreeMap<(usize, usize), super::sources::Sources>,
     #[cfg(feature = "independent")]
     pub(super) row_sources: std::collections::BTreeMap<usize, RowSources>,
     #[cfg(feature = "independent")]

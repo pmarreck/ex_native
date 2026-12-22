@@ -15,6 +15,7 @@ expander/cases/warnings-blocks.ex
 expander/cases/warnings-deprecated.ex
 expander/cases/warnings-guards.ex
 expander/cases/warnings-lexical.ex
+expander/cases/warnings-map.ex
 expander/cases/warnings-mixed-defaults.ex
 expander/cases/warnings-module-defined.ex
 expander/cases/warnings-special-forms.ex
@@ -36,4 +37,5 @@ expander/rejects/undefined_function/reach.ex
 expander/rejects/undefined_var/defined-in-sibling-argument.ex
 expander/rejects/undefined_var/top-level-after-warning.ex
 expander/rejects/undefined_var/with-right-side.ex
+m0/positions.ex
 m6/source-enumerable-range-shadow.ex

@@ -13,18 +13,16 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct WriteSite {
     pub(super) store: *const TypedExpr,
     pub(super) caller: Option<*const TypedExpr>,
+    pub(super) heads: Option<*const TypedExpr>,
 }
 pub(super) type Writes = BTreeSet<(usize, Source, WriteSite)>;
 
 impl<'a> Trace<'a, '_> {
     pub(super) fn record(&mut self, cell: usize, site: WriteSite, values: Sources) {
         if let Some(writes) = &mut self.writes {
-            writes.extend(
-                values
-                    .into_iter()
-                    .filter(|v| !matches!(v, Source::Unknown))
-                    .map(|v| (cell, v, site)),
-            );
+            // Unknown is a reachable alternative. Dropping it here makes
+            // a conditional list look like its only literal branch.
+            writes.extend(values.into_iter().map(|v| (cell, v, site)));
         }
     }
 
@@ -121,11 +119,13 @@ impl<'a> Trace<'a, '_> {
                     ),
                 );
             }
+            let heads = self.list_heads(actual, &sources);
             self.record(
                 cell,
                 WriteSite {
                     store: std::ptr::from_ref(expr),
                     caller: None,
+                    heads,
                 },
                 sources,
             );
@@ -191,15 +191,9 @@ pub(super) fn include(
                 super::summary::summaries(shapes, &program.functions, &paths, Some(project));
         }
     }
-    let writes: Writes = summaries
-        .values()
-        .flat_map(|s| s.writes.iter().cloned())
-        .collect();
-    let usage = if written {
-        super::sequence::usage(program, &summaries, &writes, &paths.boot_set)
-    } else {
-        Default::default()
-    };
+    let (writes, usage) = rows::resolve(program, &mut paths, &mut summaries, written, |paths| {
+        super::summary::summaries(shapes, &program.functions, paths, Some(project))
+    });
     for ((cell, key), diagnostic) in std::mem::take(&mut program.local_dispatch.startup_only) {
         if !usage.only_startup(cell, &key) {
             return Err(diagnostic);
@@ -358,6 +352,7 @@ pub(super) fn include(
     rows::include(
         &mut paths, program, &usage, startup, &writes, &summaries, &external,
     );
+    heads::include(&mut paths, program, &usage, &writes, &summaries);
     for (cell, source, site) in &writes {
         if !cells[*cell].written_by_application {
             continue;
@@ -535,7 +530,9 @@ pub(super) fn include(
     Ok(paths)
 }
 
+mod copied;
 mod duplicates;
 mod fields;
+pub(super) mod heads;
 mod rows;
 pub(super) use duplicates::duplicates;

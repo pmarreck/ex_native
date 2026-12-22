@@ -25,7 +25,9 @@ impl<'a> Trace<'a, '_> {
             #[cfg(feature = "independent")]
             ExprKind::ActorCallback => self.callback,
             #[cfg(feature = "independent")]
-            ExprKind::Integer(_) if self.writes.is_some() => Some(expr),
+            ExprKind::Integer(_) if self.writes.is_some() || !self.paths.leading.is_empty() => {
+                Some(expr)
+            }
             #[cfg(feature = "independent")]
             ExprKind::CaseValue { .. }
             | ExprKind::KeywordGet { .. }
@@ -39,7 +41,8 @@ impl<'a> Trace<'a, '_> {
             #[cfg(feature = "independent")]
             ExprKind::Case { .. } | ExprKind::Cond(_) | ExprKind::Block(_)
                 if self.shapes.is_list_domain(expr.ty)
-                    || (self.writes.is_some() && expr.ty.is_integer()) =>
+                    || ((self.writes.is_some() || !self.paths.leading.is_empty())
+                        && expr.ty.is_integer()) =>
             {
                 Some(expr)
             }

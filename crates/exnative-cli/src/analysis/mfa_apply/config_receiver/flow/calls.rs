@@ -101,6 +101,7 @@ impl<'a> Trace<'a, '_> {
         self.writes.is_some()
             || self.paths.saved_reads.contains_key(&cell)
             || self.paths.row_sources.contains_key(&cell)
+            || self.paths.leading.contains_key(&cell)
     }
 
     // Preserve the invocation as the read site when a writer can
@@ -171,15 +172,15 @@ impl<'a> Trace<'a, '_> {
             }
             #[cfg(feature = "independent")]
             if self.writes.is_some() {
+                let writer = super::writes::heads::writer(self.functions, id);
                 for (cell, source, site) in &callee.writes {
                     let values = self.instantiate(source, inputs, args);
                     let mut site = *site;
-                    if self
-                        .functions
-                        .get(id)
-                        .is_some_and(|f| std::ptr::eq(&f.body, site.store))
+                    if let Some(writer) = &writer
+                        && std::ptr::eq(writer.store, site.store)
                     {
                         site.caller = Some(std::ptr::from_ref(expr));
+                        self.writer_argument(writer, inputs, args, expr, &mut site);
                     }
                     self.record(*cell, site, values);
                 }

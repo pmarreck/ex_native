@@ -294,12 +294,11 @@ impl<'a> Trace<'a, '_> {
         !choices.is_empty()
             && !roots.is_empty()
             && roots.iter().all(|root| {
-                let Some(len) = root.fixed_list_len(self.paths) else {
-                    return false;
-                };
                 choices.iter().all(|choice| match choice.kind {
-                    ExprKind::Integer(n) if n < 0 => n.unsigned_abs() <= len as u64,
-                    ExprKind::Integer(n) => n.unsigned_abs() < len as u64,
+                    ExprKind::Integer(n) if n < 0 => {
+                        root.guarantees_item(self.paths, n.unsigned_abs() - 1)
+                    }
+                    ExprKind::Integer(n) => root.guarantees_item(self.paths, n.unsigned_abs()),
                     _ => false,
                 })
             })

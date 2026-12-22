@@ -47,6 +47,7 @@ impl<'a> Trace<'a, '_> {
             let read = super::writes::WriteSite {
                 store: std::ptr::from_ref(expr),
                 caller: None,
+                heads: None,
             };
             self.fallbacks
                 .extend(default.iter().cloned().map(|v| (cell, v, read)));

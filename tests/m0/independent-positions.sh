@@ -195,6 +195,92 @@ for target in native actor; do
   rejected Order.skip_active Missing.Late late
   rejected Order.duplicate_bad Missing.Raw reverse
   selected Order.duplicate_ok '[[3,41]]'
+  # The prefix occupies real positions, including before a saved tail.
+  # Appending one more list must retain those original source locations.
+  rejected Order.cons_bad Missing.Late late
+  selected Order.cons_first '[[10,27]]'
+  selected Order.cons_second '[[5,25]]'
+  rejected Order.cons_head Missing.Default alternate
+  selected Order.cons_tail '[[5,25]]'
+  rejected Order.cons_nested Missing.Default alternate
+  rejected Order.via_bad Missing.Late late
+  selected Order.via_first '[[10,27]]'
+  selected Order.via_second '[[5,25]]'
+  rejected Order.via_head Missing.Default alternate
+  rejected Order.via_nested Missing.Default alternate
+  rejected Order.prefix_bad Missing.Late late
+  selected Order.prefix_good '[[5,40]]'
+  rejected Order.prefix_head Missing.Default alternate
+  rejected Order.via_write unknown late
+  selected Order.via_data '[]'
+  rejected Order.suffix_missing Missing.Default alternate
+  selected Order.suffix_selected '[[10,27]]'
+  rejected Order.joined_cons_missing Missing.Late late
+  selected Order.joined_cons_ok '[[5,40]]'
+  rejected Order.wrap_prepend_bad Missing.Default alternate
+  rejected Order.prepended_saved Missing.Late late
+  rejected Order.prepended_changed Missing.Later late
+  selected Order.prepended_reset '[]' '[[280,60]]'
+  rejected Order.written_head unknown handler
+  # A bare atom cannot hide the first occurrence of a keyword.
+  rejected Order.flag_pairs Missing.First 'pairs, key path [:handler]'
+  rejected Order.flag_wrapped Missing.First 'pairs, key path [:handler]'
+  rejected Order.mark_changed Missing.Later late
+  rejected Order.lead_bad Missing.Late late
+  selected Order.chain_ok '[[10,27]]'
+  selected Order.chain_long '[[10,27]]'
+  selected Order.improper_ok '[]'
+  # A keyword projection skips bare atoms. A positional lookup sees them.
+  selected Order.mixed_good '[[9,33]]'
+  rejected Order.mixed_bad Missing.First 'pairs, key path [:handler]'
+  rejected Order.mixed_head Missing.Default alternate
+  rejected Order.mixed_wrapped Missing.First 'pairs, key path [:handler]'
+  rejected Order.mixed_improper Missing.Default alternate
+  selected Order.indirect_chain '[[10,27]]'
+  rejected Order.chain_endpoint Missing.Late late
+  selected Order.chain_inside '[[5,25]]'
+  rejected Order.atom_simple Missing.Default alternate
+  rejected Order.atom_only Missing.Default alternate
+  rejected Order.atom_pair Missing.Default alternate
+  selected Order.atom_data '[[10,27]]'
+  rejected Order.atom_end Missing.Default alternate
+  rejected Order.atom_head Missing.Default alternate
+  rejected Order.atom_extra Missing.Default alternate
+  selected Order.atom_adjust '[[10,27]]'
+  rejected Order.atom_after Missing.Default alternate
+  rejected Order.terminal_pattern Missing.Default alternate
+  rejected Order.terminal_twice Missing.Default alternate
+  selected Order.terminal_kept '[[10,27]]'
+  # Reading a setting to replace it captures the earlier list. A
+  # computed prefix affects the first element but leaves the second intact.
+  rejected Order.save_cons_head Missing.Default alternate
+  selected Order.save_cons_second '[[5,25]]'
+  rejected Order.save_cons_last Missing.Late late
+  rejected Order.save_literal_tail Missing.Written late
+  rejected Order.save_unknown_tail unknown late
+  selected Order.ignore_unknown_tail '[]' '[[357,42]]'
+  selected Order.ignore_unknown_head '[]' '[[361,53]]'
+  rejected Order.save_helper_head Missing.Default alternate
+  rejected Order.save_helper_last Missing.Late late
+  selected Order.cross_save_second '[[5,25]]'
+  rejected Order.cross_save_last Missing.Late late
+  rejected Order.save_replace Missing.Written late
+  rejected Order.save_conditional Missing.Optional late
+  selected Order.save_earlier '[[5,25]]'
+  rejected Order.save_unknown_prefix unknown late
+  selected Order.save_skip_unknown '[[5,25]]'
+  selected Order.save_tail_data '[]'
+  # Only the chosen alias is a receiver, even with duplicate values.
+  # A quoted atom spelled like a module has no source alias.
+  selected Order.explicit_first '[]' '[[413,42]]'
+  selected Order.explicit_last '[]' '[[417,51]]'
+  selected Order.literal_first '[]' '[[421,42]]'
+  selected Order.literal_last '[]' '[[425,61]]'
+  selected Order.identical_head '[]' '[[429,42]]'
+  selected Order.identical_tail '[]' '[[433,59]]'
+  selected Order.bare_head '[]'
+  selected Order.bare_tail '[]'
+  selected Order.deep_tail '[]' '[[445,78]]'
   # Counts are relative to the current list. Negative counts select
   # from the end without changing the order of the retained rows.
   selected taken '[[2,25]]'
@@ -329,6 +415,140 @@ for target in native actor; do
     jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
         [.line, .column, .atom, .config_receiver, .receiver_argument]] | sort ==
         [[3,41,"Elixir.MyApp.Handler",true,false], [112,59,"Elixir.MyApp.Handler",false,true]]'
+done
+
+# A replacement may read the old list. Only the assignments reaching
+# that read can supply items to the new list. Keep this fixture out of
+# the earlier projects so their compilation inputs stay small.
+cp "$(dirname "$fixture")/positions-writes.ex" positions/lib/writes.ex
+for target in native actor; do
+  selected Writes.prior_tail_good '[]' '[[9,59]]'
+  selected Writes.prior_head_good '[[10,27]]'
+  rejected Writes.prior_tail_bad Missing.Earlier late
+  rejected Writes.prior_unknown unknown late
+  selected Writes.prior_skip_unknown '[]' '[[29,51]]'
+  selected Writes.prior_empty '[[10,27]]'
+  selected Writes.prior_captured '[]' '[[39,42]]'
+  selected Writes.prior_helper '[]' '[[46,42]]'
+  selected Writes.prior_double '[[10,27]]'
+  rejected Writes.prior_double_bad Missing.Default alternate
+  rejected Writes.optional_before Missing.Optional late
+  rejected Writes.both_branches Missing.Branch late
+  rejected Writes.fallback_across_empty Missing.Default alternate
+  selected Writes.three_writes '[]' '[[85,42]]'
+  rejected Writes.three_bad Missing.Default alternate
+  rejected Writes.repeated_read Missing.Default alternate
+  selected Writes.shared_writer '[]' '[[104,30]]'
+  rejected Writes.shared_missing Missing.First late
+  rejected Writes.captured_writer unknown late
+  rejected Writes.opaque_branch unknown late
+  rejected Writes.startup_direct Missing.Late late
+  rejected Writes.deleted_between Missing.Deleted late
+  selected Writes.shared_chain '[]' '[[139,15]]'
+  rejected Writes.shared_chain_bad Missing.Chain late
+  selected Writes.startup_ok '[[5,25]]'
+  rejected Writes.opaque_final unknown late
+  rejected Writes.opaque_shared unknown late
+  rejected Writes.opaque_unconditional unknown late
+  selected Writes.cross_setting '[]' '[[172,42]]'
+  # A computed tail can change the last element, but it cannot change a
+  # known prefix. Dropping or reversing that tail may expose another value.
+  selected Writes.overwritten '[]' '[[180,42]]'
+  selected Writes.opaque_head '[[10,27]]'
+  rejected Writes.missing_head Missing.Head late
+  rejected Writes.unknown_tail unknown late
+  selected Writes.overwritten_shared '[]' '[[200,15]]'
+  rejected Writes.missing_shared unknown late
+  rejected Writes.unknown_direct unknown late
+  selected Writes.known_direct '[]' '[[213,42]]'
+  selected Writes.sealed_head '[]' '[[217,15]]'
+  rejected Writes.missing_nested Missing.Head late
+  selected Writes.first_of_two '[]' '[[227,42]]'
+  selected Writes.second_of_two '[]' '[[231,57]]'
+  rejected Writes.second_missing Missing.Second late
+  rejected Writes.last_unknown unknown late
+  rejected Writes.take_unknown unknown late
+  selected Writes.alias_expression '[]' '[[247,11]]'
+  rejected Writes.branch_loses_prefix unknown late
+  selected Writes.moved_head '[]' '[[257,15]]'
+  rejected Writes.reverse_tail unknown late
+  rejected Writes.drop_tail unknown late
+  # A prefix proves a default is unreachable at a fixed index. The
+  # default expression still runs and can affect a subsequent read.
+  selected Writes.first_default '[]' '[[274,15]]'
+  selected Writes.index_default '[]' '[[278,15]]'
+  rejected Writes.missing_default unknown late
+  rejected Writes.switched_branch unknown late
+  selected Writes.alternating_sites '[]' '[[294,15]]'
+  rejected Writes.transformed unknown late
+  rejected Writes.passed_parameter unknown late
+  rejected Writes.eager_effect Missing.Evaluated late
+  rejected Writes.index_effect Missing.Evaluated late
+  selected Writes.input_before_effect '[]' '[[325,15]]'
+  selected Writes.second_default '[]' '[[329,30]]'
+  selected Writes.zero_or_one '[]' '[[333,15],[333,30]]'
+  selected Writes.deep_default '[]' '[[338,15]]'
+  rejected Writes.last_default unknown late
+  rejected Writes.negative_default unknown late
+  rejected Writes.param_head_a Missing.Param late
+  selected Writes.param_head_b '[]' '[[359,14]]'
+  rejected Writes.body_sorted unknown late
+  rejected Writes.body_reverse unknown late
+  rejected Writes.body_rejected unknown late
+  selected Writes.effect_replaces '[]' '[[378,42],[382,15]]'
+  selected Writes.full_after_partial '[]' '[[387,15],[389,30]]'
+  selected Writes.partial_after_full '[]' '[[393,30],[395,15]]'
+  rejected Writes.full_after_partial_bad Missing.First late
+  rejected Writes.full_after_partial_branch unknown late
+  # A transparent helper preserves both values and argument order.
+  selected Writes.forwarded_list '[]' '[[419,15],[424,16]]'
+  selected Writes.forwarded_tail '[]' '[[419,15],[430,17]]'
+  selected Writes.forwarded_atom '[]' '[[419,15],[436,15]]'
+  selected Writes.single_argument '[]' '[[419,15],[442,9]]'
+  selected Writes.another_slot '[]' '[[419,15],[448,10]]'
+  selected Writes.forwarded_pair '[]' '[[419,15],[453,28]]'
+  rejected Writes.swapped_arguments unknown late
+  rejected Writes.mixed_missing Missing.Bad late
+  rejected Writes.forwarded_opaque unknown late
+  rejected Writes.forwarded_snapshot Missing.Bad late
+done
+
+# Locally built lists and copied heads keep the original receiver sites.
+# A recursive copy needs a known input. An unbounded alternative still
+# reaches the same getter and invalidates a single-source answer.
+cp "$(dirname "$fixture")/positions-copies.ex" positions/lib/copies.ex
+for target in native actor; do
+  rejected Copies.mixed_chain Missing.Bad late
+  selected Copies.saved_chain '[]' '[[11,15],[24,16]]'
+  rejected Copies.recursive_forward unknown late
+  rejected Copies.build_bad Missing.Bad late
+  selected Copies.build_ok '[]' '[[11,15],[53,11]]'
+  selected Copies.self_ref '[]' '[[11,15]]'
+  rejected Copies.self_bad Missing.Bad late
+  rejected Copies.circular_copy Missing.Bad late
+  selected Copies.circular_good '[]' '[[11,15]]'
+  selected Copies.from_call '[]' '[[11,15],[92,11]]'
+  rejected Copies.from_call_bad Missing.Bad late
+  selected Copies.argument_second '[]' '[[11,15],[104,14]]'
+  rejected Copies.argument_first Missing.Other late
+  rejected Copies.transformed_builder unknown late
+  rejected Copies.current_after_copy Missing.Bad late
+  selected Copies.old_after_copy '[]' '[[11,15]]'
+  rejected Copies.absent_second unknown late
+  rejected Copies.branch_head unknown late
+  rejected Copies.recursive_unknown unknown late
+  rejected Copies.recursive_change unknown late
+  rejected Copies.copy_after_drop unknown late
+  rejected Copies.copy_after_reverse unknown late
+  rejected Copies.copy_branch_literal unknown late
+  rejected Copies.copy_branch_local unknown late
+  rejected Copies.outer_bad Missing.Bad late
+  selected Copies.outer_ok '[]' '[[11,15],[197,11]]'
+  rejected Copies.build_copy_bad Missing.Bad late
+  selected Copies.build_copy_ok '[]' '[[11,15]]'
+  rejected Copies.last_after_copy unknown late
+  rejected Copies.last_list unknown late
+  rejected Copies.last_match Missing.Bad late
 done
 
 # Unlike the compile-time literal above, one occurrence now depends on

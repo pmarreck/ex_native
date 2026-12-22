@@ -123,6 +123,33 @@ impl<'a> Trace<'a, '_> {
                     self.prefixes.insert(*id, (*len, roots));
                     continue;
                 }
+                #[cfg(feature = "independent")]
+                if let MatchCheck::ConsFields {
+                    id, value, output, ..
+                } = check
+                {
+                    // The pattern builds a synthetic tuple of heads followed
+                    // by the remainder, which may itself be an atom.
+                    use super::Source;
+                    let roots = self.visit(value, vars, values);
+                    let mut fields = Sources::new();
+                    let last = output.len() - 1;
+                    for (index, ty) in output.iter().enumerate() {
+                        let sources = if index == last && !ty.is_atom() {
+                            Source::tail(roots.clone(), index, self.paths)
+                        } else {
+                            Source::project_item(
+                                &roots,
+                                index,
+                                Some(crate::analysis::ListEnd::First),
+                                self.paths,
+                            )
+                        };
+                        fields.extend(super::super::sources::pair(index, sources));
+                    }
+                    self.pattern_slots.insert(*id, fields);
+                    continue;
+                }
                 if let MatchCheck::MapField { value, key, id, .. }
                 | MatchCheck::MapFields { value, key, id, .. } = check
                 {

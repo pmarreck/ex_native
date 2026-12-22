@@ -3740,6 +3740,189 @@ The fixture now lives in `tests/m0/positions-order.ex`. The parser
 checks it with and without token and column metadata. The separate
 expansion check compares its entire module with pinned Elixir.
 
+### Module references in lists with a tail
+
+In `[a, b | rest]`, the two heads occupy positions zero and one. The
+first element of `rest` moves to position two. Keep each source location
+as the list passes through helpers or becomes either operand of `++`.
+A read saved before a write still refers to the earlier list. A getter
+in a helper runs after the caller evaluates its arguments.
+
+Bare atoms do not supply keyword keys. A lookup of `:handler` past an
+atom still selects the first matching pair, including when its module
+is missing. Retain the original key path in that diagnostic.
+
+For an improper list ending in an atom, keep the terminal after the
+heads. A read of the head skips the terminal. Consuming every head
+with `tl/1` or binding the remainder in a pattern can return that atom.
+Keep a finite bound for positional summaries using the widest prefix
+and the count of list-producing calls and constructors in a function.
+A forwarding call can add heads even when its own body contains no
+list literal. The bound still permits conservative answers for
+unknown lengths and recursive growth.
+
+The position fixture checks 52 additional entries on each target.
+Nineteen successful entries ran with one, two and four workers per
+target. All 114 outputs agreed with separate runs of pinned Elixir.
+The missing-module controls also check calls on the reference runtime,
+including a missing keyword value behind an atom and an atom bound by
+a tail pattern.
+
+### Reading a list before replacing it
+
+A callback can come from the old value of a setting. For example,
+after saving `[prefix | old]` in that setting, index one refers to the
+first item in `old`. A computed prefix can be irrelevant to that call.
+The same applies if the caller saved the old list, changed the setting,
+then built a replacement from the saved value.
+
+Track the read when the length is still unknown. If the reaching
+writes prove that only the initial list can supply it, resolve the
+offsets and repeat the write analysis once. A possible intervening
+write still needs checking. The position fixture includes a conditional
+replacement with a missing module in the newly selected row.
+
+To report a written module, match the quoted head and tail against
+the corresponding expanded expressions. Require both shapes to match
+before assigning tokens. Identical aliases can occupy different
+positions. A quoted atom with the same spelling has no alias token.
+
+The fixture adds 26 checks per target. Sixteen successful programs
+matched pinned Elixir over 96 runs with one, two and four workers
+on both targets. Ten missing-module controls on the reference runtime
+verify the attempted call, including the unrestricted input cases.
+
+### Following consecutive replacements
+
+After writing a list, reading it, then prepending an element, index one
+can identify the first element of the earlier write. Trace the setting
+at the time of the read. A later assignment cannot change the saved
+list. A shared writer has one parameter in its body, but each invocation
+can put a different list into the same setting.
+
+Resolve a saved list only when one assignment reaches the read and
+accounts for every position, including the possibility of an empty
+list. Keep the read site with its layout. Repeat only when another
+read has been resolved. A cycle without a known layout stops there.
+This can require a new pass per dependent prepend.
+
+A literal branch can describe every position and still omit another
+branch that builds its list at runtime. Preserve that unknown value
+through calls and retain the possible element types at dispatch. When
+all paths overwrite a startup list of atoms, exclude its old names
+from the diagnostic.
+
+The fixture checks 29 entries on each target. Twelve successful entries
+match pinned Elixir with one, two and four workers. For the other 17,
+pinned Elixir attempts the missing callback with inputs chosen to
+exercise the failing path. The compiler must identify the missing
+module or report that the runtime choice has no known set of names.
+
+### Known positions before a computed tail
+
+After storing `[Handler | runtime_list]`, a read of the first item can
+only select `Handler`. This holds even when no module in the tail is
+known at compile time. If the read instead selects the last item, the
+tail can matter.
+
+Record the literal heads before merging list operands. A tail that
+is exactly one getter can link to the prefix visible when the getter
+ran. Each new assignment keeps its own heads and shares the rest.
+An intervening assignment cannot change a saved value. A reverse,
+a drop or a branch with an unknown alternative can change the first
+item, so a read through those operations cannot reuse the old prefix.
+
+Restrict these proofs to selections from the front with a known
+offset. Keep the source locations of written aliases separate from
+the rows examined by other selectors. The fixture covers twenty
+programs on each target. Pinned Elixir runs nine successfully and
+attempts a specific unavailable callback in the other eleven.
+
+### Prefix arguments and eager defaults
+
+A function that stores `[module | tail]` can receive a different
+module each time. Bind its parameter at each invocation of the writer.
+Check the expression being stored before transferring a prefix from
+an argument. A sorted or reversed list can have a different first
+item, even when the set of names stays the same. Refresh the proof
+when new information arrives about the function.
+
+For `Enum.at/3`, use a known prefix as a lower bound on length. Every
+possible index must be present to discard the default as a receiver.
+A negative index can be in bounds without identifying the selected
+module. Preserve the effects of evaluating the default either way.
+In particular, a default can replace the list after the lookup has
+already captured the input.
+
+The fixture checks twenty more programs per target. Eight run
+successfully. The execution comparison runs both values of the
+conditional index on each target with one, two and four workers.
+Pinned Elixir attempts unavailable callbacks in the other twelve
+programs. Two print a successful result before the write in the
+default becomes visible to the following read.
+
+### Successive list assignments
+
+A setting can hold a list with a runtime tail for one read and a
+complete literal for another. A single fixed length for the setting
+does not describe either lookup. Retain the positions of a proper
+literal when a write or a direct writer argument supplies one. Use
+them only when the read has a unique reaching assignment. An
+unresolved branch or a transformed list still needs every possible
+callback checked.
+
+The fixture exercises both orders and a default that overwrites the
+setting after the first read. It checks the selected source locations
+and the name of the missing module when a later read fails. Changing
+the branch input in the last example can turn a successful call into
+an unavailable callback, so the compiler must reject it.
+
+### Local list bindings and repeated head copies
+
+The helper can store its argument through an intermediate list. For
+example, it can bind `xs = [m]` and pass `xs` to a single writer. Bind
+the list elements at each outer call. Visit each function in the
+backward pass, counting the forwarding step once. The intermediate
+call uses symbolic parameters and adds no separate assignment.
+Restrict this proof to simple lists of literals and parameters, with
+no intervening checks, guards, effects or rearrangement.
+
+Writing `[hd(get())]` transfers the first item of the previous
+snapshot. It says nothing about later positions. Follow this
+dependency from read to read. A cycle with a known initial module
+can preserve it. A cycle without an input cannot prove a module.
+An unknown assignment or a second origin invalidates the unique
+source for that read and every copy that depends on it.
+
+A writer can also build the singleton inside the helper. For
+`build(hd(get()))` with a body that stores `[m]`, track the argument
+at the caller. The getter observes the setting before the store.
+Keep the call sites distinct even when several calls reuse the same
+list expression. A branch returning different lists cannot borrow
+the known source of just one of them.
+
+The list-copy fixture checks both orders of assignment, an older
+snapshot, changing branches and repeated copies through recursion.
+It also checks transformed lists, selection beyond a copied head,
+two forms of last-element access and a list pattern. Nine of the 31
+programs run successfully for both tested inputs. In the other 22
+an unavailable callback is reachable for at least one input. Unit
+tests also cover a chain of 4,096 steps, an unseeded cycle and a
+late conflict.
+
+### Forwarding writer calls
+
+A chain of helpers can forward the same arguments to a writer. Walk
+the entire chain during the backward pass so every relevant function
+is accounted for. Keep the demand from each outer call distinct.
+Only collapse a call that passes the parameters in their original
+order without doing anything else. A cycle proves nothing.
+
+The writer can construct a list with literals and parameters in
+different slots. Record the source of each selected module. A getter
+used as a tail still needs its own proof. The fixture checks repeated
+calls, a saved list, a swap and a runtime replacement.
+
 ### Indexed callbacks
 
 For a configured list, trace the element chosen by `Enum.at/2`,

@@ -1637,7 +1637,9 @@
           ./tests/m0/computed-project/mix.exs
           ./tests/m0/independent-routing.sh
           ./tests/m0/positions.ex
+          ./tests/m0/positions-copies.ex
           ./tests/m0/positions-order.ex
+          ./tests/m0/positions-writes.ex
           ./tests/m0/independent-observe.sh
           ./tests/m0/independent-calculated.sh
           ./tests/m0/independent-imports.sh

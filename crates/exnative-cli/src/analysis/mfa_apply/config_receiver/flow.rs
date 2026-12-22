@@ -62,6 +62,8 @@ struct Summary<'a> {
     #[cfg(feature = "independent")]
     fallbacks: writes::Writes,
     #[cfg(feature = "independent")]
+    cons: writes::heads::Literals,
+    #[cfg(feature = "independent")]
     lists: sequence::Lists,
     #[cfg(feature = "independent")]
     endpoints: BTreeMap<*const TypedExpr, list::Choices>,
@@ -76,6 +78,8 @@ struct Trace<'a, 'b> {
     tuple_sites: Option<&'b crate::wire::TupleSites>,
     #[cfg(feature = "independent")]
     fallbacks: writes::Writes,
+    #[cfg(feature = "independent")]
+    cons: writes::heads::Literals,
     #[cfg(feature = "independent")]
     lists: sequence::Lists,
     #[cfg(feature = "independent")]
@@ -210,7 +214,12 @@ impl<'a> Trace<'a, '_> {
                 {
                     return self.project(capture, rest);
                 }
-                self.project(values, steps)
+                let roots = self.project(values, steps);
+                #[cfg(feature = "independent")]
+                if matches!(steps.last(), Some(MatchStep::ListTail { .. })) {
+                    return self.tail_result(expr, roots);
+                }
+                roots
             }
             ExprKind::Project {
                 value,
@@ -302,7 +311,8 @@ impl<'a> Trace<'a, '_> {
             }
             #[cfg(feature = "independent")]
             ExprKind::ListAccess(crate::analysis::ListAccess::Tail, value) => {
-                Source::tail(self.visit(value, vars, subjects), 1, self.paths)
+                let roots = Source::tail(self.visit(value, vars, subjects), 1, self.paths);
+                self.tail_result(expr, roots)
             }
             #[cfg(feature = "independent")]
             ExprKind::ListAccess(crate::analysis::ListAccess::Head, value) => {
@@ -399,6 +409,10 @@ impl<'a> Trace<'a, '_> {
                     seed,
                     expr.ty.canonical_key(),
                 )
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::ConsVariants { items, tail, .. } if tail.ty.is_atom() => {
+                self.terminated_list(items, tail, vars, subjects)
             }
             ExprKind::List { .. } => self.list(expr, vars, subjects),
             ExprKind::Map(entries) => self.map_literal(expr, entries, vars, subjects),

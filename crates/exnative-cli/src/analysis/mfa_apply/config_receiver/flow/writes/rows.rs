@@ -37,6 +37,21 @@ pub(super) fn include(
             }
             continue;
         }
+        // A computed list can be one arm of the same assignment as a
+        // literal. Keep its element type even when the literal alone
+        // accounts for every index. The startup atoms can still be
+        // excluded when every path to the getter replaces the list.
+        if writes.iter().any(|(target, source, site)| {
+            *target == cell
+                && matches!(source, Source::Unknown)
+                && sites.contains(&site.store)
+                && usage.allows(cell, *site, Side::Both)
+        }) {
+            if !keep_startup {
+                paths.exclude_initial_atoms(cell);
+            }
+            continue;
+        }
         let mut assigned = BTreeSet::new();
         let mut rows = BTreeSet::new();
         let mut forwarded = BTreeSet::new();
@@ -161,4 +176,145 @@ pub(super) fn include(
             paths.row_sources.insert(cell, sources);
         }
     }
+}
+
+// A write can prepend to the previous value of its own setting. The
+// first pass keeps both operands with unknown offsets. Revisit calls
+// only when the reaching writes prove another complete list layout.
+pub(super) fn resolve<'a>(
+    program: &Program,
+    paths: &mut Paths,
+    summaries: &mut BTreeMap<FunctionId, Summary<'a>>,
+    written: bool,
+    refresh: impl Fn(&Paths) -> BTreeMap<FunctionId, Summary<'a>>,
+) -> (Writes, Usage) {
+    let collect = |values: &BTreeMap<FunctionId, Summary<'a>>, paths: &Paths| {
+        let writes: Writes = values
+            .values()
+            .flat_map(|s| s.writes.iter().cloned())
+            .collect();
+        let usage = if written {
+            super::super::sequence::usage(program, values, &writes, &paths.boot_set)
+        } else {
+            Usage::default()
+        };
+        (writes, usage)
+    };
+    // A read can be resolved at most once. A cyclic dependency with
+    // no complete assignment adds nothing and stops immediately.
+    loop {
+        let (writes, usage) = collect(summaries, paths);
+        if !written || !capture(paths, &writes, &usage) {
+            paths.startup_appends.clear();
+            paths.stored_appends.clear();
+            return (writes, usage);
+        }
+        *summaries = refresh(paths);
+    }
+}
+
+fn capture(paths: &mut Paths, writes: &Writes, usage: &Usage) -> bool {
+    use super::Sources;
+    let mut needed = BTreeMap::<usize, BTreeSet<usize>>::new();
+    for (_, source, _) in writes {
+        if let Source::Window(_, inner) = source
+            && let Source::Cell(cell, None, keys, Some(site)) = inner.as_ref()
+            && keys.is_empty()
+            && !paths.stored_appends.contains_key(&(*cell, site.addr()))
+            && !paths
+                .startup_appends
+                .get(cell)
+                .is_some_and(|seen| seen.contains(&site.addr()))
+        {
+            needed.entry(*cell).or_default().insert(site.addr());
+        }
+    }
+    if needed.is_empty() {
+        return false;
+    }
+    let mut stores = BTreeMap::<(usize, RowSource), Sources>::new();
+    for (cell, source, site) in writes {
+        if needed.contains_key(cell) {
+            stores
+                .entry((*cell, usage.row_store(*cell, *site)))
+                .or_default()
+                .insert(source.clone());
+        }
+    }
+    // A writer's body records its parameter. Its caller supplies the
+    // concrete list at a separate site. Discard the symbolic template
+    // only for reads where that exact invocation reaches the getter.
+    let mut templates = BTreeMap::new();
+    for (cell, _, site) in writes {
+        let origin = usage.row_store(*cell, *site);
+        let body = RowSource::Store(site.store);
+        if origin != body
+            && stores.get(&(*cell, body)).is_some_and(|rows| {
+                rows.iter()
+                    .all(|v| matches!(v, Source::Parameter(_, keys) if keys.is_empty()))
+            })
+        {
+            templates.insert((*cell, origin), body);
+        }
+    }
+    let mut progress = false;
+    for (cell, reads) in needed {
+        if usage.list_sites(cell).is_none() {
+            continue;
+        }
+        let mut reaching = BTreeMap::<_, BTreeSet<_>>::new();
+        for (read, source) in usage.row_reads(cell) {
+            if reads.contains(&read) {
+                reaching.entry(read).or_default().insert(source);
+            }
+        }
+        for (read, mut sources) in reaching {
+            let bodies = sources
+                .iter()
+                .filter_map(|source| templates.get(&(cell, *source)))
+                .copied()
+                .collect::<Vec<_>>();
+            for body in bodies {
+                sources.remove(&body);
+            }
+            if sources.len() != 1 || usage.deletion_reaches(cell, read) {
+                continue;
+            }
+            let origin = *sources.first().unwrap();
+            if origin == RowSource::Startup && paths.initial_atom_len(cell).is_some() {
+                paths.startup_appends.entry(cell).or_default().insert(read);
+                progress = true;
+            } else if let Some(rows) = stores.get(&(cell, origin))
+                && complete(rows)
+            {
+                paths.stored_appends.insert((cell, read), rows.clone());
+                progress = true;
+            }
+        }
+    }
+    progress
+}
+
+// A partial row set could shift every later position. Keep the original
+// layout and all alternative values when the write covers every index.
+fn complete(rows: &super::Sources) -> bool {
+    let mut lengths = BTreeMap::<usize, BTreeSet<usize>>::new();
+    for row in rows {
+        if matches!(row, Source::ListLength(0)) {
+            continue;
+        }
+        let Source::Values(Some(pos), inner) = row else {
+            return false;
+        };
+        if pos.index >= pos.len {
+            return false;
+        }
+        match inner.as_ref() {
+            Source::Stored(ty, _) if ty.ty().is_atom() => (),
+            Source::Cell(_, _, keys, _) if keys.is_empty() => (),
+            _ => return false,
+        }
+        lengths.entry(pos.len).or_default().insert(pos.index);
+    }
+    !rows.is_empty() && lengths.iter().all(|(len, indices)| *len == indices.len())
 }

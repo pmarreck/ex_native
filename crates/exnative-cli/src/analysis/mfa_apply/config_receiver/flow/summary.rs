@@ -60,6 +60,8 @@ pub(super) fn summaries<'a>(
                 #[cfg(feature = "independent")]
                 fallbacks: Default::default(),
                 #[cfg(feature = "independent")]
+                cons: Default::default(),
+                #[cfg(feature = "independent")]
                 list_atoms: indexed.then(BTreeMap::new),
                 #[cfg(feature = "independent")]
                 item: Default::default(),
@@ -109,9 +111,10 @@ pub(super) fn summaries<'a>(
             #[cfg(feature = "independent")]
             let fallbacks = trace.fallbacks;
             #[cfg(feature = "independent")]
-            let (writes, lists, endpoints, mut sent, transfers) = (
+            let (writes, lists, cons, endpoints, mut sent, transfers) = (
                 trace.writes,
                 trace.lists,
+                trace.cons,
                 trace.endpoints,
                 trace.sent,
                 trace.protected.escaping,
@@ -194,6 +197,9 @@ pub(super) fn summaries<'a>(
             #[cfg(feature = "independent")]
             if let Some(writes) = writes {
                 summary.lists.extend(lists);
+                // Prefixes describe the latest complete visit. A wider input
+                // can invalidate an earlier choice.
+                summary.cons = cons;
                 summary.endpoints.extend(endpoints);
                 summary.fallbacks.extend(fallbacks);
                 let previous = summary.writes.len();

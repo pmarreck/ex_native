@@ -100,6 +100,7 @@ impl Paths {
         origin: Option<WrittenAtom>,
         shapes: &Shapes,
     ) {
+        debug_assert!(!self.leading.contains_key(&cell));
         let atoms: Vec<String> = shapes
             .exact_atoms(ty)
             .into_iter()
@@ -321,6 +322,9 @@ impl Paths {
     }
 
     pub(in super::super) fn list_len(&self, cell: usize) -> Option<usize> {
+        if let Some(prefix) = self.leading.get(&cell) {
+            return Some(prefix.visible);
+        }
         let len = self.initial_len(cell) + self.written_lists.get(&cell).map_or(0, Vec::len);
         (len > 0).then_some(len)
     }
@@ -334,6 +338,27 @@ impl Paths {
         }
         self.initial_lists.get(&cell)?;
         Some(self.initial_len(cell))
+    }
+
+    // Only atom rows can be renumbered without moving field witnesses.
+    // Require a real element layout for the application writes.
+    pub(in super::super) fn exclude_initial_atoms(&mut self, cell: usize) {
+        if self.initial_atom_len(cell).is_some()
+            && self
+                .written_lists
+                .get(&cell)
+                .is_some_and(|rows| !rows.is_empty() && rows.iter().all(|row| row.atoms.is_some()))
+        {
+            self.initial_lists.remove(&cell);
+            self.replaced.insert((cell, Vec::new()));
+        }
+    }
+
+    pub(in super::super) fn initial_atom_len(&self, cell: usize) -> Option<usize> {
+        match self.initial_lists.get(&cell)? {
+            Initial::Atoms(names) => Some(names.len()),
+            _ => None,
+        }
     }
 
     fn initial_len(&self, cell: usize) -> usize {

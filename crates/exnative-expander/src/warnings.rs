@@ -68,6 +68,8 @@ reasons! {
     ComplexModuleCapture => ("elixir_fn", "complex_module_capture"),
     /// A `__struct__` key given to a struct.
     IgnoredStructKeyInStruct => ("elixir_map", "ignored_struct_key_in_struct"),
+    /// A literal key supplied again outside a map pattern.
+    RepeatedKey => ("elixir_map", "repeated_key"),
     /// An alias no lookup used.
     UnusedAlias => ("elixir_lexical", "unused_alias"),
     /// An import no call dispatched through, or a function it named

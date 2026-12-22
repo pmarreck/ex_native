@@ -37,6 +37,17 @@ impl Source {
         Some(rows)
     }
 
+    // A known prefix proves an index is present without fixing the
+    // whole length. It does not tell us which item is last.
+    pub(in super::super) fn guarantees_item(&self, paths: &Paths, offset: u64) -> bool {
+        if let Some(len) = self.fixed_list_len(paths) {
+            return offset < len as u64;
+        }
+        matches!(self,Self::Cell(cell,None,keys,Some(site))
+            if keys.is_empty() && usize::try_from(offset).is_ok_and(|index|
+                paths.leading_item(*cell,site.addr(),index).is_some()))
+    }
+
     // Length proofs can discard an eager default's value, never its
     // effects. Reverse and sort preserve length. An arbitrary slice
     // or duplicate removal can shorten the list by an unknown amount.
@@ -148,6 +159,20 @@ impl Source {
                     }
                     if let Some(len) = paths.list_len(*index) {
                         let read = site.map(|p| p.addr());
+                        if pick == Pick::First
+                            && !view.reversed
+                            && !view.arbitrary
+                            && let Some(offset) = match view.cuts.as_slice() {
+                                [] => Some(0),
+                                [(false, Step::Drop(n))] => Some(*n),
+                                _ => None,
+                            }
+                            && let Some(values) =
+                                read.and_then(|id| paths.leading_item(*index, id, offset))
+                        {
+                            items.extend(values.iter().cloned());
+                            continue;
+                        }
                         let ordered = view.ordered_rows(paths, *index, len, read, pick);
                         for row in 0..len {
                             if ordered.as_ref().map_or_else(

@@ -9,7 +9,12 @@ use std::collections::BTreeSet;
 // for both once, so recursive appends cannot grow summaries forever.
 pub(super) fn list_bound(program: &crate::analysis::Program, mut largest: usize) -> usize {
     let mut appends = false;
+    let mut prefixes = 0usize;
+    let mut widest = 0usize;
     for function in program.functions.values() {
+        // Several calls to the same constructor can extend one list
+        // in a single expression. Count each site once, even in a loop.
+        let mut added = 0usize;
         function.body.walk(&mut |e| match &e.kind {
             ExprKind::ListAppend(..) => appends = true,
             ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. }
@@ -22,12 +27,31 @@ pub(super) fn list_bound(program: &crate::analysis::Program, mut largest: usize)
             {
                 appends = true
             }
-            ExprKind::List { items, tail: None } => largest = largest.max(items.len()),
+            // A forwarding helper may reorder its arguments or call
+            // another constructor. Bound its contribution by the largest
+            // prefix in this program without walking the call graph again.
+            ExprKind::Call(..) | ExprKind::TailCall { .. }
+                if program.shapes.is_list_domain(e.ty) =>
+            {
+                added = added.saturating_add(1);
+            }
+            ExprKind::ConsVariants { items, tail, .. } if tail.ty.is_atom() => {
+                largest = largest.max(items.len().saturating_add(1));
+            }
+            ExprKind::List { items, tail } => {
+                largest = largest.max(items.len());
+                if tail.is_some() && items.iter().all(|item| item.ty.is_atom()) {
+                    appends = true;
+                    widest = widest.max(items.len());
+                    added = added.saturating_add(1);
+                }
+            }
             _ => (),
         });
+        prefixes = prefixes.max(added);
     }
     if appends {
-        largest.saturating_mul(2)
+        largest.saturating_add(largest.max(prefixes.saturating_mul(widest)))
     } else {
         largest
     }
@@ -35,6 +59,27 @@ pub(super) fn list_bound(program: &crate::analysis::Program, mut largest: usize)
 
 fn native_concat(id: &FunctionId, f: &super::LoweredFunction) -> bool {
     id.module == "ExNative.Native.EnumFinite" && f.native_helper && f.origin.name == "concat"
+}
+
+// The location of each element, including untracked data, determines
+// which configuration row a later lookup can select.
+fn atom_rows<'a>(
+    items: &'a [TypedExpr],
+    resolve: impl Fn(&'a TypedExpr) -> Option<Sources>,
+) -> Option<Sources> {
+    use super::super::sources::projection::Ordinal;
+    let mut values = Sources::new();
+    for (i, item) in items.iter().enumerate() {
+        if !item.ty.is_atom() {
+            return None;
+        }
+        let roots = match &item.kind {
+            ExprKind::Atom(atom) => Sources::from([Source::Literal(atom.clone())]),
+            _ => resolve(item)?,
+        };
+        values.extend(Source::elements(Some(Ordinal::new(i, items.len())), roots));
+    }
+    Some(super::list::literal_roots(values, items.len()))
 }
 
 impl<'a> Trace<'a, '_> {
@@ -79,9 +124,20 @@ impl<'a> Trace<'a, '_> {
                 aliases.push((*version, value));
                 body = &clause.body;
             }
+            // A cons expression has an implicit left operand containing
+            // the elements before the bar. Resolve those in this frame.
+            if let ExprKind::List {
+                items,
+                tail: Some(_),
+            } = &body.kind
+                && items.iter().all(|item| item.ty.is_atom())
+            {
+                frames.push((function, aliases, &[][..]));
+                break (body, None);
+            }
             if let Some(pair) = self.append_operands(body) {
                 frames.push((function, aliases, &[][..]));
-                break pair;
+                break (pair.0, Some(pair.1));
             }
             let (target, inputs) = match &body.kind {
                 ExprKind::Call(target, inputs)
@@ -113,11 +169,27 @@ impl<'a> Trace<'a, '_> {
             }
             args.get(slot?).map(std::borrow::Cow::Borrowed)
         };
-        self.append_positions(supplied(left)?.as_ref(), supplied(right)?.as_ref())
+        let operand = |expr: &'a TypedExpr| {
+            let ExprKind::List { items, tail } = &expr.kind else {
+                return supplied(expr);
+            };
+            let rows = atom_rows(items, |item| supplied(item).map(|s| s.into_owned()))?;
+            // A list operand can itself have a tail. Include it before
+            // computing the offset of the other operand.
+            let rows = match tail {
+                Some(rest) => self.append_positions(&rows, supplied(rest)?.as_ref())?,
+                None => rows,
+            };
+            Some(std::borrow::Cow::Owned(rows))
+        };
+        let rows = operand(left)?;
+        match right {
+            Some(right) => self.append_positions(rows.as_ref(), operand(right)?.as_ref()),
+            None => Some(rows.into_owned()),
+        }
     }
 
     fn static_operand(&self, expr: &'a TypedExpr) -> Option<Sources> {
-        use super::super::sources::projection::Ordinal;
         // A getter inside this wrapper can run after a write in one
         // of its arguments. Use the exact call site from the summary.
         let read = match &expr.kind {
@@ -132,20 +204,7 @@ impl<'a> Trace<'a, '_> {
         let ExprKind::List { items, tail: None } = &expr.kind else {
             return self.fixed_getter(expr);
         };
-        let mut result = Sources::new();
-        if items.is_empty() {
-            result.insert(Source::ListLength(0));
-        }
-        for (index, item) in items.iter().enumerate() {
-            let ExprKind::Atom(atom) = &item.kind else {
-                return None;
-            };
-            result.insert(Source::Values(
-                Some(Ordinal::new(index, items.len())),
-                Box::new(Source::Literal(atom.clone())),
-            ));
-        }
-        Some(result)
+        atom_rows(items, |_| None)
     }
 
     fn append_operands(&self, body: &'a TypedExpr) -> Option<(&'a TypedExpr, &'a TypedExpr)> {
@@ -172,6 +231,15 @@ impl<'a> Trace<'a, '_> {
                     grouped.entry(row.len).or_default().insert(root.clone());
                 }
                 Source::Window(..) => alternatives.push(root.append_slice(self.paths)?),
+                Source::Cell(cell, None, keys, Some(site)) if keys.is_empty() => {
+                    if let Some(rows) = self.paths.stored_appends.get(&(*cell, site.addr())) {
+                        // Stored layouts contain only ordinals and empty
+                        // alternatives, so this cannot follow another read.
+                        alternatives.extend(self.layouts(rows)?);
+                    } else {
+                        alternatives.push(Sources::from([root.clone()]));
+                    }
+                }
                 Source::Cell(_, None, ..) | Source::ListLength(_) => {
                     alternatives.push(Sources::from([root.clone()]));
                 }
@@ -254,6 +322,15 @@ impl<'a> Trace<'a, '_> {
         use super::super::paths::RowSource;
         if let Some(size) = self.paths.fixed_length(cell) {
             return Some((0..size).collect());
+        }
+        if let Some(read) = read
+            && self
+                .paths
+                .startup_appends
+                .get(&cell)
+                .is_some_and(|reads| reads.contains(&read))
+        {
+            return Some((0..self.paths.initial_atom_len(cell)?).collect());
         }
         let sources = self.paths.row_sources.get(&cell)?;
         let reaching = sources.reads.get(&read?)?;

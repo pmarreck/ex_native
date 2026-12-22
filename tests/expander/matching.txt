@@ -156,6 +156,7 @@ expander/cases/warnings-guards.ex Elixir.ExpanderCase.WarningsGuards
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexical
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalHelpers
 expander/cases/warnings-lexical.ex Elixir.ExpanderLexicalReplaced
+expander/cases/warnings-map.ex Elixir.ExpanderCase.WarningsMap
 expander/cases/warnings-mixed-defaults.ex Elixir.ExpanderCase.LaterDefaults
 expander/cases/warnings-mixed-defaults.ex Elixir.ExpanderCase.WarningsMixedDefaults
 expander/cases/warnings-module-defined.ex Elixir.ExpanderCase.Redefined
@@ -250,7 +251,9 @@ m0/lexical.ex Elixir.M0.Inner
 m0/lexical.ex Elixir.M0.Lexical
 m0/lexical.ex Elixir.M0.Macros
 m0/lexical.ex Elixir.M0.Outer
+m0/positions-copies.ex Elixir.MyApp.Copies
 m0/positions-order.ex Elixir.MyApp.Order
+m0/positions-writes.ex Elixir.MyApp.Writes
 m0/positions.ex Elixir.MyApp
 m0/positions.ex Elixir.MyApp.Handler
 m1/cross-target.ex Elixir.NativeCrossTarget

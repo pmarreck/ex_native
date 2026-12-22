@@ -71,6 +71,9 @@ impl Demand {
 pub(super) struct Usage {
     demand: BTreeMap<(usize, Site), Demand>,
     calls: BTreeMap<(usize, Site), Demand>,
+    // Forwarded calls have no separate continuation. Remember the
+    // inner sites so their symbolic arguments do not mask real writes.
+    pub(super) forwarded_calls: BTreeSet<(usize, Site)>,
     // A store can be shared by several invocations. Record every
     // caller, including arguments without a traceable source.
     inputs: BTreeMap<Site, BTreeSet<(Site, Option<Site>)>>,
@@ -194,7 +197,24 @@ impl<'a> Proof<'a> {
         if let Some(estimate) = self.recursion.enter(&key) {
             return Some(estimate);
         }
-        let before = self.visit(&self.program.functions.get(id)?.body, after)?;
+        let body = &self.program.functions.get(id)?.body;
+        // Visit every wrapper so the coverage check still sees the whole
+        // chain. A pure forwarding call has no argument effects or reads
+        // of its own and must not join all callers into a second store.
+        let before = if let Some(next) =
+            super::writes::heads::writer(&self.program.functions, id).and_then(|w| w.next)
+        {
+            let inner = match &body.kind {
+                ExprKind::Case { clauses, .. } => &clauses.first()?.body,
+                _ => body,
+            };
+            self.writes
+                .forwarded_calls
+                .insert((self.cell, std::ptr::from_ref(inner)));
+            self.call(next, after)?
+        } else {
+            self.visit(body, after)?
+        };
         self.recursion.leave(&key, &before);
         self.cache.insert(key, before.clone());
         Some(before)
@@ -230,11 +250,11 @@ impl<'a> Proof<'a> {
                     }
                     before.add(read.clone());
                 }
-                if let Some(f) = self.program.functions.get(id)
+                if let Some(writer) = super::writes::heads::writer(&self.program.functions, id)
                     && self
                         .writes
                         .demand
-                        .contains_key(&(self.cell, std::ptr::from_ref(&f.body)))
+                        .contains_key(&(self.cell, std::ptr::from_ref(writer.store)))
                 {
                     self.writes
                         .calls

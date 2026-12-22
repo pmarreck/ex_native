@@ -24,6 +24,41 @@ impl<'a> Trace<'a, '_> {
         })
     }
 
+    // An improper list with an atom terminal lowers to ConsVariants.
+    // Keep that final atom after the heads so tl/1 can return it once
+    // the last cons has been consumed. It is never itself a cons.
+    #[cfg(feature = "independent")]
+    pub(super) fn terminated_list(
+        &mut self,
+        items: &'a [TypedExpr],
+        tail: &'a TypedExpr,
+        vars: &BTreeMap<u32, Sources>,
+        subjects: &[Sources],
+    ) -> Sources {
+        let mut roots = Sources::new();
+        for (i, item) in items.iter().chain([tail]).enumerate() {
+            let values = self.visit(item, vars, subjects);
+            roots.extend(super::Source::elements(
+                Some(Ordinal::new(i, items.len() + 1)),
+                values,
+            ));
+        }
+        roots
+    }
+
+    #[cfg(feature = "independent")]
+    pub(super) fn tail_result(&self, expr: &TypedExpr, roots: Sources) -> Sources {
+        if expr.ty.is_atom() {
+            super::Source::list_projection(
+                &roots,
+                Some(crate::analysis::ListEnd::First),
+                self.paths,
+            )
+        } else {
+            roots
+        }
+    }
+
     pub(super) fn list(
         &mut self,
         expr: &'a TypedExpr,
@@ -33,25 +68,16 @@ impl<'a> Trace<'a, '_> {
         let ExprKind::List { items, tail } = &expr.kind else {
             unreachable!()
         };
-        let mut roots = tail
-            .as_ref()
-            .map(|t| self.visit(t, vars, subjects))
-            .unwrap_or_default();
-        let mut entries = Vec::new();
         #[cfg(feature = "independent")]
-        let mut batches = Vec::new();
-        #[cfg(feature = "independent")]
-        let mut alternative_atoms = Vec::new();
-        #[cfg(feature = "independent")]
-        if tail.is_none()
-            && items.iter().all(|item| {
-                item.ty.is_atom()
-                    || matches!(
+        if items.iter().all(|item| {
+            item.ty.is_atom()
+                || (tail.is_none()
+                    && matches!(
                         self.shapes.get(item.ty),
                         Some(crate::shapes::Shape::ActorPid | crate::shapes::Shape::Map(..))
-                    )
-            })
-        {
+                    ))
+        }) {
+            let mut roots = Sources::new();
             // A list of pids can select the actor that receives a message.
             // apply/2 passes keys through a list even in the read-only
             // trace. Keep each position so a lookup can exclude unrelated
@@ -66,8 +92,39 @@ impl<'a> Trace<'a, '_> {
                     values,
                 ));
             }
-            return literal_roots(roots, items.len());
+            let prefix = literal_roots(roots, items.len());
+            let Some(rest) = tail else {
+                return prefix;
+            };
+            // The head occupies physical positions before the tail.
+            let suffix = self.visit(rest, vars, subjects);
+            if self.writes.is_some() {
+                let key = std::ptr::from_ref(expr);
+                if let Some(known) = super::writes::heads::prefix(&prefix, items.len(), &suffix) {
+                    self.cons.direct.insert(key, known);
+                } else {
+                    self.cons.direct.remove(&key);
+                }
+            }
+            if let Some(rows) = self.append_positions(&prefix, &suffix) {
+                return rows;
+            }
+            // Atoms cannot shadow a key. Keep the tail's keyword and
+            // parameter projections intact when it has no atom layout.
+            let mut roots = super::Source::slice(&prefix, false, None, self.paths);
+            roots.extend(suffix);
+            return roots;
         }
+        let mut roots = tail
+            .as_ref()
+            .map(|t| self.visit(t, vars, subjects))
+            .unwrap_or_default();
+        let mut entries = Vec::new();
+        #[cfg(feature = "independent")]
+        let mut batches = Vec::new();
+        #[cfg(feature = "independent")]
+        let mut alternative_atoms = Vec::new();
+
         for (row, item) in items.iter().enumerate() {
             #[cfg(not(feature = "independent"))]
             let _ = row;
@@ -177,7 +234,7 @@ impl<'a> Trace<'a, '_> {
 // Even a list of integers or strings can be the shorter arm of a
 // branch. Its length determines whether a default is reachable.
 #[cfg(feature = "independent")]
-fn literal_roots(mut roots: Sources, len: usize) -> Sources {
+pub(super) fn literal_roots(mut roots: Sources, len: usize) -> Sources {
     if roots.is_empty() {
         roots.insert(super::Source::ListLength(len));
     }
@@ -267,9 +324,7 @@ impl<'a> Trace<'a, '_> {
         // only when at least one possible list can be empty.
         if fallback.is_some()
             && !roots.is_empty()
-            && roots
-                .iter()
-                .all(|root| root.fixed_list_len(self.paths).is_some_and(|len| len > 0))
+            && roots.iter().all(|root| root.guarantees_item(self.paths, 0))
         {
             return values;
         }

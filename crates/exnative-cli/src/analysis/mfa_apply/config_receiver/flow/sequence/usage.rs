@@ -25,7 +25,7 @@ pub(in super::super) fn usage(
     let candidates: BTreeSet<_> = writes
         .iter()
         .filter_map(|(cell, source, _)| {
-            (matches!(source, Source::Member(..) | Source::Values(..))
+            (matches!(source, Source::Member(..) | Source::Values(..) | Source::Window(..))
                 || matches!(source, Source::Cell(i, None, keys, _) if keys.is_empty() && (i != cell || program.application_env[*cell].application_writes.iter()
                     .any(|(_, ty)| program.shapes.is_list_domain(ty.ty())))))
             .then_some(*cell)
@@ -311,6 +311,14 @@ pub(in super::super) fn usage(
                             .all(|ty| program.shapes.list_element(*ty).is_some())
                 });
         let mut reads = BTreeMap::<Site, Demand>::new();
+        for (input, site) in summaries.values().flat_map(|s| s.cons.copied.values()) {
+            if *input == cell {
+                let demand = reads.entry(*site).or_default();
+                demand.first = true;
+                demand.unknown = true;
+                demand.snapshots.insert(site.addr());
+            }
+        }
         let mut selected = BTreeSet::new();
         let mut forwarded = Vec::new();
         let mut restores = BTreeSet::new();
@@ -326,7 +334,9 @@ pub(in super::super) fn usage(
         // A module fetched into a list observes the scalar setting at
         // the fetch, even if dispatch happens after another assignment.
         let items = writes.iter().filter_map(|(_, source, _)| match source {
-            Source::Values(_, item) if matches!(item.as_ref(), Source::Cell(..)) => {
+            Source::Values(_, item) | Source::Window(_, item)
+                if matches!(item.as_ref(), Source::Cell(..)) =>
+            {
                 Some((item.as_ref(), None))
             }
             _ => None,
@@ -484,6 +494,7 @@ pub(in super::super) fn usage(
             }
             result.demand.extend(proof.demand.clone());
             result.calls.extend(proof.calls);
+            result.forwarded_calls.extend(proof.forwarded_calls);
             // A literal map can follow a delete. For a put only the
             // inserted member qualifies, never the other keys.
             let closed = proof.reaching.get(&cell).is_some_and(|sites| {

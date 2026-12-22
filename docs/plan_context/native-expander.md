@@ -1943,3 +1943,18 @@ has run, inspect the arguments and guards for remaining fragments
 without evaluating the name again. The expanded guarded and unguarded
 definitions match pinned Elixir. All 996 modules and 182 rejections
 still agree.
+
+### Repeated literal keys in maps
+
+Compare expanded literal keys by their external term encoding. A repeated
+key in a map pattern still stops expansion. An expression or map update
+warns at the map and continues. Each repetition warns again. Variables
+do not count as literal keys, and an integer is distinct from the float
+with the same numeric value.
+
+The position fixture formerly accounted for the only missing warning.
+The new map fixture covers a third occurrence, a binary key in an
+update, a tuple key, two distinct numeric keys and a repeated variable.
+The separate comparison against pinned Elixir 1.20.5 matches all 776
+programs, including the exact warnings for 41. It matches 1,002 module
+expansions and all 182 rejection messages as well.

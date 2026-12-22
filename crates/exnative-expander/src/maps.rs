@@ -244,12 +244,19 @@ fn validate_kv(meta: &Term, pairs: &[Term], original: &[Term], e: &Env) -> Expan
         };
         if e.context == Context::Match {
             validate_match_key(meta, key)?;
-            // Elixir's `function_error/4` here is given the file rather
-            // than the environment, so it stops the file.
-            if is_literal(key) && !used.insert(format!("{key:?}")) {
-                let message = quoted::to_string(key)
-                    .map(|key| format!("key {key} will be overridden in map"));
+        }
+        // Literal keys compare as Erlang terms. Integer and float
+        // keys are distinct, and a repeated variable is not a literal.
+        if is_literal(key) && !used.insert(exnative_syntax::etf::encode(key)) {
+            let message =
+                quoted::to_string(key).map(|key| format!("key {key} will be overridden in map"));
+            // Both diagnostics have file coordinates without a function site.
+            if e.context == Context::Match {
                 return file_error(meta, worded("repeated_key", message));
+            }
+            match message {
+                Some(message) => file_warn_in_file(meta, e, Reason::RepeatedKey, message),
+                None => crate::warnings::unsupported(e, "cannot format a repeated map key"),
             }
         }
     }

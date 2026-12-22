@@ -12,6 +12,7 @@ pub(super) enum ListSites {
     Branches(super::BTreeMap<Position, (FieldKey, PairSites)>),
     Alternatives(Vec<Vec<ItemSite>>),
     Items(Vec<ItemSite>),
+    Cons(Vec<ItemSite>),
     Tuple(Vec<ItemSite>),
 }
 #[derive(Clone)]
@@ -22,6 +23,7 @@ pub(super) enum ItemSite {
     Float(u64),
     Binary(Vec<u8>),
     List(Vec<ItemSite>),
+    Cons(Vec<ItemSite>, Box<ItemSite>),
     Result(Position, Vec<Position>),
     Tuple(Vec<ItemSite>),
     Map(Position, Option<PairSites>),
@@ -75,7 +77,13 @@ impl ListSites {
             }
             return (!pairs.is_empty()).then_some(Self::Branches(pairs));
         }
-        ItemSite::read(list(term)?).map(Self::Items)
+        let items = list(term)?;
+        if let Some((op, _, _)) = items.last().and_then(triple)
+            && atom(op) == Some("|")
+        {
+            return ItemSite::read(std::slice::from_ref(term)).map(Self::Cons);
+        }
+        ItemSite::read(items).map(Self::Items)
     }
 
     pub(super) fn locate(
@@ -176,6 +184,10 @@ impl ListSites {
                 }
                 return;
             }
+            Self::Cons(sites) => {
+                ItemSite::locate(sites, std::slice::from_mut(arg), refs, remote);
+                return;
+            }
             Self::Items(sites) => sites,
         };
         let parent = (arg.span.line as usize, arg.span.column as usize);
@@ -226,6 +238,7 @@ impl ItemSite {
     fn has_alias(&self) -> bool {
         match self {
             Self::Tuple(items) | Self::List(items) => items.iter().any(Self::has_alias),
+            Self::Cons(items, tail) => items.iter().any(Self::has_alias) || tail.has_alias(),
             Self::Result(_, aliases) => !aliases.is_empty(),
             Self::Alias(_) | Self::Map(_, Some(_)) => true,
             Self::Bits(_)
@@ -239,7 +252,7 @@ impl ItemSite {
 
     // Keep even a nested tuple with no aliases so that its shape
     // participates in matching without hiding a sibling's alias.
-    fn shape(items: &[Term]) -> Option<Vec<Self>> {
+    fn shape<'a>(items: impl IntoIterator<Item = &'a Term>) -> Option<Vec<Self>> {
         let mut sites = Vec::new();
         for item in items {
             if let Some((head, meta, _)) = triple(item)
@@ -263,7 +276,15 @@ impl ItemSite {
             } else if let Some(fields) = Self::tuple(item) {
                 sites.push(Self::Tuple(Self::shape(fields)?));
             } else if let Some(fields) = list(item) {
-                sites.push(Self::List(Self::shape(fields)?));
+                // Lowering splits the quoted | node into heads and a
+                // tail. Check both shapes before assigning any tokens.
+                let (heads, tail) = crate::direct::expressions::list_parts(fields, None);
+                let heads = Self::shape(heads)?;
+                sites.push(if let Some(rest) = tail {
+                    Self::Cons(heads, Box::new(Self::shape([rest])?.pop()?))
+                } else {
+                    Self::List(heads)
+                });
             } else if let Some((head, meta, _)) = triple(item)
                 && matches!(
                     atom(head),
@@ -309,6 +330,12 @@ impl ItemSite {
             Self::Number(n) => matches!(&item.node, Node::Integer { decimal } if decimal == n),
             Self::Float(n) => matches!(&item.node, Node::Float { bits } if u64::from_str_radix(bits, 16) == Ok(*n)),
             Self::Binary(bytes) => matches!(&item.node, Node::Binary { hex } if *hex == crate::direct::bits::hex(bytes)),
+            Self::Cons(heads, rest) => {
+                let parent = Some((item.span.line as usize, item.span.column as usize));
+                matches!(&item.node, Node::List { items, tail: Some(tail) }
+                    if Self::matches(heads, items, refs, remote, parent)
+                    && Self::matches(std::slice::from_ref(rest.as_ref()), std::slice::from_ref(tail.as_ref()), refs, remote, parent))
+            }
             Self::List(children) => {
                 matches!(&item.node, Node::List { items, tail: None } if Self::matches(children, items, refs, remote, Some((item.span.line as usize, item.span.column as usize))))
             }
@@ -354,6 +381,22 @@ impl ItemSite {
             match site {
                 Self::Alias(pos) if tuple => refs.tuple_sites.record(item, *pos),
                 Self::Alias(pos) => locate_atom(*pos, item, refs),
+                Self::Cons(heads, rest) => {
+                    if let crate::wire::Node::List {
+                        items,
+                        tail: Some(tail),
+                    } = &mut item.node
+                    {
+                        Self::apply(heads, items, refs, remote, true);
+                        Self::apply(
+                            std::slice::from_ref(rest.as_ref()),
+                            std::slice::from_mut(tail.as_mut()),
+                            refs,
+                            remote,
+                            true,
+                        );
+                    }
+                }
                 Self::List(children) => {
                     if let crate::wire::Node::List { items, .. } = &mut item.node {
                         Self::apply(children, items, refs, remote, tuple);

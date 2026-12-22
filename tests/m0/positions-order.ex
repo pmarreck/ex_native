@@ -246,4 +246,203 @@ defmodule MyApp.Order do
     saved = from_right()
     dispatch(List.last(wrapping(write_suffix(), saved)))
   end
+  defp prepend(a, list), do: [a | list]
+  defp prefix(a, list), do: [a] ++ list
+  defp paired(a, b, list), do: [a, b | list]
+  defp success, do: Application.fetch_env!(:my_app, :handler)
+  def cons_bad, do: dispatch(List.last([MyApp.Handler | get()]))
+  def cons_first, do: dispatch(List.first([success() | get()]))
+  def cons_second, do: dispatch(Enum.at([alternate() | get()], 1))
+  def cons_head, do: dispatch(hd([alternate() | get()]))
+  def cons_tail, do: dispatch(hd(tl([alternate() | get()])))
+  def cons_nested, do: dispatch(Enum.at([success(), alternate() | get()], 1))
+  def via_bad, do: dispatch(List.last(prepend(success(), get())))
+  def via_first, do: dispatch(List.first(prepend(success(), get())))
+  def via_second, do: dispatch(Enum.at(prepend(alternate(), get()), 1))
+  def via_head, do: dispatch(hd(prepend(alternate(), get())))
+  def via_nested, do: dispatch(Enum.at(paired(success(), alternate(), get()), 1))
+  def prefix_bad, do: dispatch(List.last(prefix(success(), get())))
+  def prefix_good, do: dispatch(Enum.at(prefix(alternate(), get()), 2))
+  def prefix_head, do: dispatch(hd(prefix(alternate(), get())))
+  def via_write do
+    Application.put_env(:my_app, :late, [MyApp.Handler, field()])
+    dispatch(List.last(prepend(success(), get())))
+  end
+  def via_data, do: IO.inspect(List.last(prepend(success(), get())))
+  defp suffix(list, a), do: list ++ [a]
+  defp joined_cons(head, list, right), do: [head | list] ++ right
+  defp wrap_prepend(list, head), do: prepend(head, list)
+  defp set_late do
+    Application.put_env(:my_app, :late, [MyApp.Handler, Missing.Later])
+    success()
+  end
+  defp reset_late do
+    Application.put_env(:my_app, :late, [Missing.Previous, MyApp.Handler])
+    get()
+  end
+  def suffix_missing, do: dispatch(List.last(suffix(get(), alternate())))
+  def suffix_selected, do: dispatch(List.last(suffix(get(), success())))
+  def joined_cons_missing, do: dispatch(Enum.at(joined_cons(success(), get(), from_right()), 3))
+  def joined_cons_ok, do: dispatch(Enum.at(joined_cons(success(), get(), from_right()), 2))
+  def wrap_prepend_bad, do: dispatch(List.first(wrap_prepend(get(), alternate())))
+  def prepended_saved do
+    saved = get()
+    dispatch(List.last([set_late() | saved]))
+  end
+  def prepended_changed, do: dispatch(List.last([set_late() | get()]))
+  def prepended_reset, do: dispatch(List.last([set_late() | reset_late()]))
+  def written_head do
+    Application.put_env(:my_app, :handler, field())
+    dispatch(List.first([success() | get()]))
+  end
+  defp flag(l), do: [:inet6 | l]
+  def flag_pairs, do: dispatch(Keyword.get([:inet6 | Application.fetch_env!(:my_app, :pairs)], :handler))
+  def flag_wrapped, do: dispatch(Keyword.get(flag(Application.fetch_env!(:my_app, :pairs)), :handler))
+  defp mark(a), do: [a | get()]
+  def mark_changed, do: dispatch(List.last(mark(set_late())))
+  defp lead(l), do: prepend(MyApp.Handler, l)
+  def lead_bad, do: dispatch(List.last(lead(get())))
+  def chain_ok, do: dispatch(List.first(prepend(success(), prepend(success(), prepend(success(), prepend(success(), get()))))))
+  def improper_ok, do: dispatch(hd([MyApp.Handler | alternate()]))
+  def chain_long, do: dispatch(List.first(prepend(success(), prepend(success(), prepend(success(), prepend(success(), prepend(success(), prepend(success(), get()))))))))
+  defp pairs, do: Application.fetch_env!(:my_app, :pairs)
+  def mixed_good, do: dispatch(Keyword.get([alternate() | Application.fetch_env!(:my_app, :both)], :handler))
+  def mixed_bad, do: dispatch(Keyword.get([alternate() | pairs()], :handler))
+  def mixed_head, do: dispatch(hd([alternate() | pairs()]))
+  def mixed_wrapped, do: dispatch(Keyword.get(prepend(alternate(), pairs()), :handler))
+  def mixed_improper, do: dispatch(hd([alternate() | success()]))
+  defp pass(a, b), do: prepend(a, b)
+  def indirect_chain, do: dispatch(List.first(pass(success(), pass(success(), pass(success(), pass(success(), get()))))))
+  def chain_endpoint, do: dispatch(List.last(prepend(success(), prepend(success(), prepend(success(), prepend(success(), get()))))))
+  def chain_inside, do: dispatch(Enum.at(prepend(success(), prepend(success(), prepend(success(), prepend(success(), get())))), 4))
+  def atom_simple, do: dispatch(alternate())
+  def atom_only, do: dispatch(hd([alternate()]))
+  def atom_pair, do: dispatch(hd([alternate(), success()]))
+  def atom_data, do: dispatch(hd([success() | alternate()]))
+  def atom_end, do: dispatch(tl([success() | alternate()]))
+  def atom_head, do: dispatch(hd([alternate() | :ok]))
+  def atom_extra do
+    IO.inspect(get())
+    dispatch(hd([alternate() | success()]))
+  end
+  def atom_adjust, do: dispatch(hd([success(), alternate() | :ok]))
+  def atom_after, do: dispatch(hd(tl([success(), alternate() | :ok])))
+  def terminal_pattern do
+    [_ | last] = [success() | alternate()]
+    dispatch(last)
+  end
+  def terminal_twice, do: dispatch(tl(tl([success(), success() | alternate()])))
+  def terminal_kept, do: dispatch(tl([alternate() | success()]))
+  def save_cons_head do
+    Application.put_env(:my_app, :late, [alternate() | get()])
+    dispatch(hd(get()))
+  end
+  def save_cons_second do
+    Application.put_env(:my_app, :late, [alternate() | get()])
+    dispatch(Enum.at(get(), 1))
+  end
+  def save_cons_last do
+    Application.put_env(:my_app, :late, [success() | get()])
+    dispatch(List.last(get()))
+  end
+  def save_literal_tail do
+    Application.put_env(:my_app, :late, [MyApp.Handler | [Missing.Written]])
+    dispatch(List.last(get()))
+  end
+  def save_unknown_tail do
+    Application.put_env(:my_app, :late, [MyApp.Handler | [field()]])
+    dispatch(List.last(get()))
+  end
+  def ignore_unknown_tail do
+    Application.put_env(:my_app, :late, [MyApp.Handler | [field()]])
+    dispatch(hd(get()))
+  end
+  def ignore_unknown_head do
+    Application.put_env(:my_app, :late, [field() | [MyApp.Handler]])
+    dispatch(List.last(get()))
+  end
+  def save_helper_head do
+    Application.put_env(:my_app, :late, prepend(alternate(), get()))
+    dispatch(hd(get()))
+  end
+  def save_helper_last do
+    Application.put_env(:my_app, :late, prepend(success(), get()))
+    dispatch(List.last(get()))
+  end
+  def cross_save_second do
+    Application.put_env(:my_app, :mods, [alternate() | get()])
+    dispatch(Enum.at(Application.fetch_env!(:my_app, :mods), 1))
+  end
+  def cross_save_last do
+    Application.put_env(:my_app, :mods, [success() | get()])
+    dispatch(List.last(Application.fetch_env!(:my_app, :mods)))
+  end
+  def save_replace do
+    Application.put_env(:my_app, :late, [Missing.Written, MyApp.Handler])
+    Application.put_env(:my_app, :late, [success() | get()])
+    dispatch(Enum.at(get(), 1))
+  end
+  def save_conditional do
+    if System.get_env("REPLACE", "yes") == "yes" do
+      Application.put_env(:my_app, :late, [Missing.Optional])
+    else
+      :ok
+    end
+    Application.put_env(:my_app, :late, [success() | get()])
+    dispatch(Enum.at(get(), 1))
+  end
+  def save_earlier do
+    captured = get()
+    Application.put_env(:my_app, :late, [Missing.Written])
+    Application.put_env(:my_app, :late, [success() | captured])
+    dispatch(Enum.at(get(), 1))
+  end
+  def save_unknown_prefix do
+    Application.put_env(:my_app, :late, [field() | get()])
+    dispatch(hd(get()))
+  end
+  def save_skip_unknown do
+    Application.put_env(:my_app, :late, [field() | get()])
+    dispatch(Enum.at(get(), 1))
+  end
+  def save_tail_data do
+    Application.put_env(:my_app, :late, [alternate() | get()])
+    IO.inspect(Enum.at(get(), 1))
+  end
+  def explicit_first do
+    Application.put_env(:my_app, :late, [MyApp.Handler, field()])
+    dispatch(hd(get()))
+  end
+  def explicit_last do
+    Application.put_env(:my_app, :late, [field(), MyApp.Handler])
+    dispatch(List.last(get()))
+  end
+  def literal_first do
+    Application.put_env(:my_app, :late, [MyApp.Handler | [Missing.Written]])
+    dispatch(hd(get()))
+  end
+  def literal_last do
+    Application.put_env(:my_app, :late, [Missing.Written | [MyApp.Handler]])
+    dispatch(List.last(get()))
+  end
+  def identical_head do
+    Application.put_env(:my_app, :late, [MyApp.Handler | [MyApp.Handler]])
+    dispatch(hd(get()))
+  end
+  def identical_tail do
+    Application.put_env(:my_app, :late, [MyApp.Handler | [MyApp.Handler]])
+    dispatch(List.last(get()))
+  end
+  def bare_head do
+    Application.put_env(:my_app, :late, [:"Elixir.MyApp.Handler" | [MyApp.Handler]])
+    dispatch(hd(get()))
+  end
+  def bare_tail do
+    Application.put_env(:my_app, :late, [MyApp.Handler | [:"Elixir.MyApp.Handler"]])
+    dispatch(List.last(get()))
+  end
+  def deep_tail do
+    Application.put_env(:my_app, :late, [Missing.Written | [Missing.Other | [MyApp.Handler]]])
+    dispatch(List.last(get()))
+  end
 end
