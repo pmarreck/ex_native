@@ -82,11 +82,11 @@ impl Usage {
         target: usize,
         store: Site,
         source: usize,
-    ) -> Option<&BTreeSet<Selection>> {
+    ) -> Option<BTreeSet<Selection>> {
         if source == target || self.lists.get(&(target, store))?.map_source != Some(source) {
             return None;
         }
         let demand = self.demand.get(&(target, store))?;
-        (!demand.unknown).then_some(&demand.fields)
+        (!demand.unknown).then(|| demand.fields.iter().map(|(key, _)| key.clone()).collect())
     }
 }

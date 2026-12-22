@@ -9,6 +9,7 @@ cd cargo-fixture
 cargo() {
   # A broken test setup must not look like a rejected artifact.
   test "${CARGO_INCREMENTAL-}" = 0 || return 67
+  test "$RUSTFLAGS" = "${prior_flags:+$prior_flags }-Drecursion-depth-exceeding-limit" || return 67
   local manifest= artifacts= program
   while (( $# )); do
     case $1 in
@@ -33,12 +34,14 @@ cargo() {
     else . end'
 }
 export -f cargo
+export prior_flags="-L native=fixture" RUSTFLAGS="-L native=fixture"
 for project in first second stale foreign wrong none duplicate; do
   mkdir "$project"
   status=0
   project=$project CARGO_INCREMENTAL=1 bash -euo pipefail -c '
     build_independent_program "$project"
     test "$CARGO_INCREMENTAL" = 1
+    test "${RUSTFLAGS-}" = "$prior_flags"
   ' || status=$?
   case $project in
     first|second) test "$status" = 0 ;;
@@ -56,9 +59,12 @@ done
   mkdir other-fixture
   cd other-fixture
   mkdir third
+  unset RUSTFLAGS
+  export prior_flags=
   project=third CARGO_INCREMENTAL=1 bash -euo pipefail -c '
     build_independent_program "$project"
     test "$CARGO_INCREMENTAL" = 1
+    test "${RUSTFLAGS-}" = "$prior_flags"
   '
   printf 'third\n' | cmp - third/target/debug/exnative-application
 )

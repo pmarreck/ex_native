@@ -18,197 +18,18 @@ config :my_app, :triple, [Missing.First, Missing.Middle, MyApp.Handler]
 config :my_app, :late, [MyApp.Handler, MyApp.Handler, Missing.Late]
 config :my_app, :same, [MyApp.Handler, MyApp.Handler, MyApp.Handler]
 config :my_app, :pairs, handler: Missing.First, label: Missing.Ignore, handler: MyApp.Handler, handler: Missing.Third
+config :my_app, :conditional, handler: Missing.Start, handler: MyApp.Handler, handler: MyApp.Handler
+config :my_app, :both, handler: MyApp.Handler, handler: MyApp.Handler
 EX
-cat >positions/lib/main.ex <<'EX'
-defmodule MyApp.Handler do
-  def run, do: "selected"
-end
-
-defmodule MyApp do
-  defp mods, do: Application.fetch_env!(:my_app, :mods)
-  defp triple, do: Application.fetch_env!(:my_app, :triple)
-  defp invoke(mod), do: IO.puts(apply(mod, :run, []))
-  defp field, do: String.to_atom(System.get_env("KEY", "label"))
-  defp second_of([_, m | _]), do: m
-  defp rest_of([_, _ | rest]), do: rest
-  defp reduced(xs), do: invoke(hd(rest_of(xs)))
-  defp walker([]), do: :ok
-  defp walker([m | more]) do
-    invoke(m)
-    walker(more)
-  end
-
-  def good_second do
-    [_, mod | _] = Application.fetch_env!(:my_app, :reverse)
-    invoke(mod)
-  end
-  def bad_second, do: invoke(second_of(mods()))
-  def last_of_tail, do: invoke(List.last(tl(triple())))
-  def middle_of_tail, do: invoke(hd(tl(triple())))
-  def hidden_third do
-    [_, _, mod] = triple()
-    invoke(mod)
-  end
-  def via_rest, do: reduced(triple())
-  def via_second, do: invoke(second_of(triple()))
-  def via_walk, do: walker(tl(triple()))
-  def via_walk_last, do: walker(tl(tl(triple())))
-  def via_walk_missing, do: walker(Application.fetch_env!(:my_app, :late))
-  def same, do: invoke(second_of(Application.fetch_env!(:my_app, :same)))
-  def walk_same, do: walker(Application.fetch_env!(:my_app, :same))
-
-  def w_past do
-    Application.put_env(:my_app, :mods, [field(), MyApp.Handler])
-    invoke(List.last(mods()))
-  end
-  def w_skip_bad do
-    Application.put_env(:my_app, :mods, [field(), Missing.Last])
-    invoke(second_of(mods()))
-  end
-  def w_skip_unknown do
-    Application.put_env(:my_app, :mods, [MyApp.Handler, field()])
-    invoke(second_of(mods()))
-  end
-  def w_skip_three do
-    Application.put_env(:my_app, :mods, [Missing.First, MyApp.Handler, Missing.Last])
-    invoke(second_of(mods()))
-  end
-  def w_late do
-    Application.put_env(:my_app, :mods, [Missing.First, Missing.Last, MyApp.Handler])
-    reduced(mods())
-  end
-  defp pairs, do: Application.fetch_env!(:my_app, :pairs)
-  defp handlers, do: Keyword.get_values(pairs(), :handler)
-  defp get_second(opts, key), do: invoke(hd(tl(Keyword.get_values(opts, key))))
-  def kw_second, do: invoke(second_of(handlers()))
-  def kw_direct, do: invoke(hd(tl(Keyword.get_values(pairs(), :handler))))
-  def kw_helper, do: get_second(pairs(), :handler)
-  def kw_walk, do: walker(tl(handlers()))
-  def kw_third, do: reduced(handlers())
-  def kw_last, do: invoke(List.last(tl(handlers())))
-  defp store([]), do: Application.put_env(:my_app, :mods, [Missing.Skip, MyApp.Handler])
-  defp store([_ | tail]), do: store(tail)
-  defp store_bad([]), do: Application.put_env(:my_app, :mods, [MyApp.Handler, Missing.Selected])
-  defp store_bad([_ | tail]), do: store_bad(tail)
-  defp store_unknown([]), do: Application.put_env(:my_app, :mods, [MyApp.Handler, field()])
-  defp store_unknown([_ | tail]), do: store_unknown(tail)
-  def after_store do
-    store([1, 2])
-    invoke(second_of(mods()))
-  end
-  def after_bad do
-    store_bad([1, 2])
-    invoke(second_of(mods()))
-  end
-  def after_unknown do
-    store_unknown([1, 2])
-    invoke(second_of(mods()))
-  end
-  defp cycle([]), do: :ok
-  defp cycle([_ | tail]) do
-    Application.put_env(:my_app, :mods, [Missing.Skip, MyApp.Handler])
-    invoke(second_of(mods()))
-    cycle(tail)
-  end
-  def each_write, do: cycle([1, 2])
-  defp maybe([]), do: :ok
-  defp maybe([_ | tail]) do
-    Application.put_env(:my_app, :mods, [Missing.Skip, MyApp.Handler])
-    maybe(tail)
-  end
-  def optional_store do
-    maybe(if System.get_env("KEY") == "handler", do: [], else: [1, 2])
-    invoke(second_of(mods()))
-  end
-  defp visit([]), do: invoke(second_of(mods()))
-  defp visit([_ | tail]) do
-    Application.put_env(:my_app, :mods, [Missing.Ignore, Missing.Inside])
-    visit(tail)
-  end
-  def inside do
-    Application.put_env(:my_app, :mods, [Missing.Ignore, MyApp.Handler])
-    visit([1, 2])
-  end
-  defp optional([]), do: :ok
-  defp optional([_ | tail]) do
-    Application.put_env(:my_app, :reverse, [Missing.Skip, MyApp.Handler])
-    optional(tail)
-  end
-  def choose do
-    optional(if System.get_env("KEY") == "handler", do: [], else: [1, 2])
-    invoke(second_of(Application.fetch_env!(:my_app, :reverse)))
-  end
-  defp via, do: mods()
-  def after_via do
-    Application.put_env(:my_app, :mods, [MyApp.Handler, Missing.Selected])
-    invoke(second_of(via()))
-  end
-  defp a([]), do: :ok
-  defp a([_ | tail]) do
-    invoke(second_of(mods()))
-    b(tail)
-  end
-  defp b(tail) do
-    Application.put_env(:my_app, :mods, [Missing.Skip, MyApp.Handler])
-    a(tail)
-  end
-  def mutual, do: a([1, 2, 3])
-  def mutual_ok do
-    Application.put_env(:my_app, :mods, [Missing.Skip, MyApp.Handler])
-    a([1, 2, 3])
-  end
-  def except do
-    try do
-      Application.put_env(:my_app, :mods, [Missing.Skip, Missing.Rescue])
-      raise ArgumentError
-    rescue
-      ArgumentError -> invoke(second_of(mods()))
-    end
-  end
-  def except_ok do
-    try do
-      Application.put_env(:my_app, :mods, [Missing.Skip, MyApp.Handler])
-      raise ArgumentError
-    rescue
-      ArgumentError -> invoke(second_of(mods()))
-    end
-  end
-  def early do
-    try do
-      if System.get_env("KEY") == "handler", do: raise(ArgumentError), else: :ok
-      Application.put_env(:my_app, :mods, [Missing.Skip, MyApp.Handler])
-      raise ArgumentError
-    rescue
-      ArgumentError -> invoke(second_of(mods()))
-    end
-  end
-  def main do
-    kw_second()
-    kw_direct()
-    kw_helper()
-    good_second()
-    last_of_tail()
-    hidden_third()
-    via_rest()
-    via_walk_last()
-    same()
-    walk_same()
-    w_past()
-    after_store()
-    each_write()
-    choose()
-    mutual_ok()
-    except_ok()
-  end
-end
-EX
+cp "${1:-$(dirname "$0")/positions.ex}" positions/lib/main.ex
 
 selected() {
   exn explain-reachability positions --"$target" --entry "MyApp.$1/0" |
-    jq -e --argjson expected "$2" --arg role "${3:-config_receiver}" '
-      [.source_aliases[] | select(.config_receiver or .receiver_argument)] as $sites |
-        all($sites[]; .[$role] and .atom == "Elixir.MyApp.Handler") and
-        ([$sites[] | [.line, .column]] | sort) == $expected'
+    jq -e --argjson config "$2" --argjson written "${3:-[]}" '
+      [.source_aliases[] | select(.receiver_argument or .config_receiver)] as $sites |
+      all($sites[]; .atom == "Elixir.MyApp.Handler") and
+      ([$sites[] | select(.config_receiver) | [.line,.column]] | sort) == $config and
+      ([$sites[] | select(.receiver_argument) | [.line,.column]] | sort) == $written'
 }
 rejected() {
   if exn check positions --"$target" --entry "MyApp.$1/0" --diagnostics json >stdout 2>stderr; then
@@ -218,9 +39,57 @@ rejected() {
   tail -n1 stderr | jq -e --arg module "$2" --arg key "$3" '
     .code == "EXN-CONFIG-MODULE" and
     (.message | startswith((if $module == "unknown" then "An application write computes a module for"
+      elif $module == "runtime" then "config/runtime.exs computes a module for"
       else "configuration names module " + $module end) + "\n(config :my_app, :" + $key + ")"))'
 }
 for target in native actor; do
+  # Each branch must replace the missing handler before the final read.
+  # The :maps calls evaluate bad_map last and leave its handler installed.
+  selected strict_operands '[]' '[[165,54],[165,76]]'
+  rejected predicate_last Missing.Final 'pairs, key path [:handler]'
+  rejected put_last Missing.Final 'pairs, key path [:handler]'
+  # A strict operator evaluates both operands, even when the result
+  # is printed and discarded. A short-circuit can skip the last write.
+  selected scalar_operands '[]' '[[165,54],[165,76]]'
+  rejected sum_last Missing.Final 'pairs, key path [:handler]'
+  rejected compare_last Missing.Final 'pairs, key path [:handler]'
+  rejected lazy_write Missing.Third 'pairs, key path [:handler]'
+  # When the write can be skipped, both the original keyword order
+  # and the order in the replacement remain observable.
+  rejected missing_first Missing.Start 'conditional, key path [:handler]'
+  selected valid_last '[[8,88]]' '[[365,60]]'
+  selected both_first '[[9,33]]' '[[366,53]]'
+  selected both_last '[[9,57]]' '[[366,77]]'
+  selected both_directions '[[9,33],[9,57]]' '[[366,53],[366,77]]'
+  # A lookup captures its input before the default runs, even on a hit.
+  # The fallback write affects later calls, never the current receiver.
+  for entry in inline_get inline_raw before_get later_get; do
+    selected "$entry" '[]' '[[165,54],[165,76]]'
+  done
+  selected inline_kw '[]' '[[165,54]]'
+  rejected after_get Missing.Third 'pairs, key path [:handler]'
+  rejected after_fall Missing.Third 'pairs, key path [:handler]'
+  rejected after_kw Missing.First 'pairs, key path [:handler]'
+  # A computed second key can also be :handler. A first lookup
+  # uses only the earlier value. Map.new keeps the last match and a
+  # comprehension visits them all. Preserve both source locations
+  # even though they contain the same atom.
+  selected computed_first '[]' '[[165,54]]'
+  for entry in computed_last computed_bound computed_all before_map before_find; do
+    selected "$entry" '[]' '[[165,54],[165,76]]'
+  done
+  # Both key expressions write :pairs. The Erlang calls read the new
+  # rows above. Elixir evaluates the map first and sees the startup value.
+  for entry in after_map after_find; do
+    rejected "$entry" Missing.Third "pairs, key path [:handler]"
+  done
+  # The first :handler and the last :label hide the computed key
+  # from both reads. Swapping the keys exposes the missing module.
+  selected mixed '[]' '[[203,54],[203,102]]'
+  rejected inverted Missing.Exposed "pairs, key path [:handler]"
+  selected together '[]' '[[165,54],[165,76]]'
+  selected reverse_first '[]' '[[220,49],[220,76]]'
+  selected reverse_last '[]' '[[220,76]]'
   selected good_second '[[3,41]]'
   for entry in last_of_tail hidden_third via_rest via_walk_last; do
     selected "$entry" '[[4,58]]'
@@ -232,9 +101,9 @@ for target in native actor; do
       [["config",25,false], ["config",40,true], ["config",55,false]]' \
     "same-$target/source-aliases.json"
   selected walk_same '[[6,25],[6,40],[6,55]]'
-  selected w_past '[[39,51]]' receiver_argument
-  selected w_skip_three '[[51,57]]' receiver_argument
-  selected w_late '[[55,71]]' receiver_argument
+  selected w_past '[]' '[[39,51]]'
+  selected w_skip_three '[]' '[[51,57]]'
+  selected w_late '[]' '[[55,71]]'
   for entry in kw_second kw_direct kw_helper; do
     selected "$entry" '[[7,81]]'
   done
@@ -248,8 +117,8 @@ for target in native actor; do
   rejected via_walk_missing Missing.Late late
   rejected w_skip_bad Missing.Last mods
   rejected w_skip_unknown unknown mods
-  selected after_store '[[67,74]]' receiver_argument
-  selected each_write '[[87,56]]' receiver_argument
+  selected after_store '[]' '[[67,74]]'
+  selected each_write '[]' '[[87,56]]'
   rejected after_bad Missing.Selected mods
   rejected after_unknown unknown mods
   rejected optional_store Missing.Raw mods
@@ -257,9 +126,9 @@ for target in native actor; do
   rejected inside Missing.Inside mods
   rejected after_via Missing.Selected mods
   rejected mutual Missing.Raw mods
-  selected mutual_ok '[[130,56],[135,56]]' receiver_argument
+  selected mutual_ok '[]' '[[130,56],[135,56]]'
   rejected except Missing.Rescue mods
-  selected except_ok '[[148,58]]' receiver_argument
+  selected except_ok '[]' '[[148,58]]'
   rejected early Missing.Raw mods
   # Zero iterations preserve the startup receiver. Later iterations
   # replace it with a distinct source occurrence of the same atom.
@@ -267,4 +136,23 @@ for target in native actor; do
     jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
         [.line, .column, .atom, .config_receiver, .receiver_argument]] | sort ==
         [[3,41,"Elixir.MyApp.Handler",true,false], [112,59,"Elixir.MyApp.Handler",false,true]]'
+done
+
+# Unlike the compile-time literal above, one occurrence now depends on
+# the environment. Only the operation selecting it needs a closed set.
+cat >positions/config/runtime.exs <<'EX'
+import Config
+config :my_app, :conditional, handler: String.to_atom(System.get_env("USER_HANDLER", "Elixir.MyApp.Handler")), handler: MyApp.Handler
+EX
+for target in native actor; do
+  selected valid_last '[[2,121]]' '[[365,60]]'
+  rejected missing_first runtime 'conditional, key path [:handler]'
+done
+cat >positions/config/runtime.exs <<'EX'
+import Config
+config :my_app, :conditional, handler: MyApp.Handler, handler: String.to_atom(System.get_env("USER_HANDLER", "Elixir.MyApp.Handler"))
+EX
+for target in native actor; do
+  selected missing_first '[[2,40]]' '[[365,60]]'
+  rejected valid_last runtime 'conditional, key path [:handler]'
 done

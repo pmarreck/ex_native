@@ -1,8 +1,8 @@
-//! Track the first and last occurrences of repeated keyword entries.
+//! Preserve keyword entries that can share a key at run time.
 use super::{BTreeSet, Side, Source, Sources};
 use crate::analysis::mfa_apply::config_receiver::sources::{Key, Selection};
-// Fold in both directions only for lists containing repeated literal
-// atom keys. Retain the endpoints through parameter substitution.
+// A computed key can duplicate any named key. First lookup, map
+// collection and enumeration must each see their own matching rows.
 pub(in super::super) fn duplicates(
     entries: &[(Sources, Sources)],
     layout: crate::shapes::TypeKey,
@@ -10,20 +10,27 @@ pub(in super::super) fn duplicates(
 ) {
     let mut seen = BTreeSet::new();
     let mut repeated = BTreeSet::new();
+    let mut computed = false;
     for (keys, _) in entries {
-        let Some(Source::Stored(_, origin)) = keys.first().filter(|_| keys.len() == 1) else {
+        let Some(Source::Stored(_, Some(site))) = keys.first().filter(|_| keys.len() == 1) else {
+            computed |= !keys.is_empty();
             continue;
         };
-        let Some(site) = origin else { continue };
         let name = &site.name;
         if !seen.insert(name) {
             repeated.insert(name);
         }
     }
-    if repeated.is_empty() {
+    if repeated.is_empty() && !computed {
         return;
     }
-    let duplicate = |value: &Source| matches!(value, Source::Member(Selection { key: Key::Literal(name), .. }, ..) if repeated.contains(name));
+    let duplicate = |value: &Source| match value {
+        Source::Member(Selection { key, .. }, ..) => match key {
+            Key::Literal(name) => repeated.contains(name),
+            Key::Any | Key::Parameter(_) => true,
+        },
+        _ => false,
+    };
     let mut last = Sources::new();
     for (keys, fields) in entries {
         // The list can arrive through an argument or contain one. Carry

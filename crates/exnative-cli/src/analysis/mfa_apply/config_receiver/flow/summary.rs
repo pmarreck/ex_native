@@ -9,6 +9,8 @@ pub(super) fn summaries<'a>(
     paths: &Paths,
     #[cfg(feature = "independent")] writer: Option<&Project>,
 ) -> BTreeMap<FunctionId, Summary<'a>> {
+    #[cfg(feature = "independent")]
+    let indexed = writer.is_some() && functions.keys().any(super::indexed::selector);
     let mut known = BTreeMap::new();
     #[cfg(feature = "independent")]
     let mut inboxes = BTreeMap::<FunctionId, super::delivery::Inbox>::new();
@@ -54,7 +56,11 @@ pub(super) fn summaries<'a>(
                 #[cfg(feature = "independent")]
                 lists: BTreeMap::new(),
                 #[cfg(feature = "independent")]
+                endpoints: BTreeMap::new(),
+                #[cfg(feature = "independent")]
                 fallbacks: Default::default(),
+                #[cfg(feature = "independent")]
+                list_atoms: indexed.then(BTreeMap::new),
                 #[cfg(feature = "independent")]
                 item: Default::default(),
                 #[cfg(feature = "independent")]
@@ -103,9 +109,10 @@ pub(super) fn summaries<'a>(
             #[cfg(feature = "independent")]
             let fallbacks = trace.fallbacks;
             #[cfg(feature = "independent")]
-            let (writes, lists, mut sent, transfers) = (
+            let (writes, lists, endpoints, mut sent, transfers) = (
                 trace.writes,
                 trace.lists,
+                trace.endpoints,
                 trace.sent,
                 trace.protected.escaping,
             );
@@ -187,6 +194,7 @@ pub(super) fn summaries<'a>(
             #[cfg(feature = "independent")]
             if let Some(writes) = writes {
                 summary.lists.extend(lists);
+                summary.endpoints.extend(endpoints);
                 summary.fallbacks.extend(fallbacks);
                 let previous = summary.writes.len();
                 summary.writes.extend(writes);

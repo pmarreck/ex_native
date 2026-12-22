@@ -10,6 +10,8 @@ mod concat;
 mod defaults;
 #[cfg(feature = "independent")]
 mod delivery;
+#[cfg(feature = "independent")]
+mod indexed;
 mod inputs;
 #[cfg(feature = "independent")]
 mod iteration;
@@ -61,6 +63,8 @@ struct Summary<'a> {
     fallbacks: writes::Writes,
     #[cfg(feature = "independent")]
     lists: sequence::Lists,
+    #[cfg(feature = "independent")]
+    endpoints: BTreeMap<*const TypedExpr, list::Choices>,
     receivers: Receivers<'a>,
 }
 
@@ -74,6 +78,10 @@ struct Trace<'a, 'b> {
     fallbacks: writes::Writes,
     #[cfg(feature = "independent")]
     lists: sequence::Lists,
+    #[cfg(feature = "independent")]
+    endpoints: BTreeMap<*const TypedExpr, list::Choices>,
+    #[cfg(feature = "independent")]
+    list_atoms: Option<BTreeMap<*const TypedExpr, Sources>>,
     #[cfg(feature = "independent")]
     item: Sources,
     #[cfg(feature = "independent")]
@@ -302,17 +310,7 @@ impl<'a> Trace<'a, '_> {
             #[cfg(feature = "independent")]
             ExprKind::ListEndpoint {
                 list, end, default, ..
-            } => {
-                let mut values = Source::list_projection(
-                    &self.visit(list, vars, subjects),
-                    Some(*end),
-                    self.paths,
-                );
-                if let Some(other) = default {
-                    values.extend(self.visit(other, vars, subjects));
-                }
-                values
-            }
+            } => self.endpoint(expr, list, *end, default.as_deref(), vars, subjects),
             #[cfg(feature = "independent")]
             ExprKind::ForReduce {
                 source,

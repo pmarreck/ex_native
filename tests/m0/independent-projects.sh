@@ -273,7 +273,7 @@ bash "$5"
 bash "$7"
 bash "$8"
 bash "$9"
-bash "${10}"
+bash "${10}" "$fixtures/positions.ex"
 bash "$6"
 
 # The dependency declares two defaults. The project overrides only one.

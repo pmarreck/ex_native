@@ -1,6 +1,6 @@
 //! Join ordinary application writes with startup choices. Each written
 //! value contributes only to the fields it can actually replace.
-use super::{EnvCell, Leaf, Paths};
+use super::{EnvCell, LastValue, Leaf, Paths};
 pub(in super::super) struct StartupAtoms(Vec<Leaf>);
 
 impl Paths {
@@ -48,6 +48,7 @@ impl Paths {
                 if let Some(order) = self.ordered.remove(&cell)
                     && !self.optional.contains_key(&cell)
                 {
+                    self.remember_endpoints(cell, &order);
                     startup.insert(cell, order);
                 }
                 self.optional.remove(&cell);
@@ -87,6 +88,43 @@ impl Paths {
         self
     }
 
+    // An application assignment removes the common order, but a
+    // conditional write can leave the startup list in place. Preserve
+    // the collector's last value separately from the first keyword hit.
+    fn remember_endpoints(&mut self, cell: usize, order: &[String]) {
+        let mut counts = std::collections::BTreeMap::new();
+        for (row, key) in order.iter().enumerate() {
+            let (count, last) = counts.entry(key).or_insert((0usize, row));
+            *count += 1;
+            *last = row;
+        }
+        counts.retain(|_, (count, _)| *count > 1);
+        if counts.is_empty() {
+            return;
+        }
+        // Scan the leaves once, even when many keys have duplicates.
+        for leaf in &self.leaves {
+            if leaf.cell == cell
+                && !leaf.non_atom
+                && let [key] = leaf.keys.as_slice()
+                && let Some(&(count, last)) = counts.get(key)
+                && leaf.position == Some(last)
+            {
+                self.startup_ranks
+                    .entry(cell)
+                    .or_default()
+                    .insert(key.clone(), count - 1);
+                self.collected.entry(cell).or_default().insert(
+                    leaf.keys.clone(),
+                    LastValue {
+                        atoms: leaf.atoms.clone(),
+                        application_unknown: leaf.application_unknown,
+                    },
+                );
+            }
+        }
+    }
+
     pub(in super::super) fn restore_order(&mut self, cell: usize, order: Vec<String>) {
         if matches!(
             self.initial_lists.get(&cell),
@@ -120,6 +158,39 @@ impl Paths {
         shapes: &crate::shapes::Shapes,
         active: &mut Vec<crate::shapes::TypeKey>,
     ) {
+        self.contribute(cell, keys, value, shapes, active, true)
+    }
+
+    // A first-only contribution must leave the map result untouched,
+    // including when a map field contains another map.
+    pub(in super::super) fn write_first(
+        &mut self,
+        cell: usize,
+        keys: Vec<String>,
+        value: crate::analysis::Type,
+        shapes: &crate::shapes::Shapes,
+        active: &mut Vec<crate::shapes::TypeKey>,
+    ) {
+        self.contribute(cell, keys, value, shapes, active, false)
+    }
+
+    fn contribute(
+        &mut self,
+        cell: usize,
+        keys: Vec<String>,
+        value: crate::analysis::Type,
+        shapes: &crate::shapes::Shapes,
+        active: &mut Vec<crate::shapes::TypeKey>,
+        include_last: bool,
+    ) {
+        if include_last
+            && self
+                .collected
+                .get(&cell)
+                .is_some_and(|map| map.contains_key(&keys))
+        {
+            self.collect_last(cell, &keys, value, shapes);
+        }
         for &member in shapes.alternatives(&value) {
             if let Some(crate::shapes::Shape::Map(_, Some(fields))) = shapes.get(member) {
                 if active.contains(&member.canonical_key()) {
@@ -129,7 +200,7 @@ impl Paths {
                 for (key, &inner) in fields {
                     let mut nested = keys.clone();
                     nested.push(key.clone());
-                    self.written_value(cell, nested, inner, shapes, active);
+                    self.contribute(cell, nested, inner, shapes, active, include_last);
                 }
                 active.pop();
             }
@@ -173,29 +244,45 @@ impl Paths {
         value: crate::analysis::Type,
         shapes: &crate::shapes::Shapes,
     ) {
-        let initial = self
-            .leaves
-            .iter()
-            .find(|l| l.cell == cell && l.keys == names);
+        use std::collections::btree_map::Entry;
         let entry = self
             .collected
             .entry(cell)
             .or_default()
             .entry(names.to_vec());
-        let mut unknown = initial.is_some_and(|l| !l.non_atom && l.atoms.is_empty())
-            || matches!(&entry,std::collections::btree_map::Entry::Occupied(v) if v.get().is_empty());
-        let atoms = entry.or_insert_with(|| initial.map_or_else(Vec::new, |l| l.atoms.clone()));
+        // Once the last occurrence is tracked separately, the first
+        // occurrence no longer describes what Map.new can return.
+        let (last, mut unknown) = match entry {
+            Entry::Occupied(entry) => {
+                let last = entry.into_mut();
+                let unknown = last.atoms.is_empty();
+                (last, unknown)
+            }
+            Entry::Vacant(entry) => {
+                let initial = self
+                    .leaves
+                    .iter()
+                    .find(|l| l.cell == cell && l.keys == names);
+                let unknown = initial.is_some_and(|leaf| !leaf.non_atom && leaf.atoms.is_empty());
+                let last = entry.insert(LastValue {
+                    atoms: initial.map_or_else(Vec::new, |leaf| leaf.atoms.clone()),
+                    application_unknown: initial.is_some_and(|leaf| leaf.application_unknown),
+                });
+                (last, unknown)
+            }
+        };
         for &member in shapes.alternatives(&value) {
             if member.is_atom() {
                 if let Some(exact) = shapes.exact_atoms(member) {
-                    atoms.extend(exact.iter().cloned());
+                    last.atoms.extend(exact.iter().cloned());
                 } else {
+                    last.application_unknown = true;
                     unknown = true;
                 }
             }
         }
         if unknown {
-            atoms.clear();
+            last.atoms.clear();
         }
     }
 }
@@ -232,6 +319,16 @@ impl Paths {
         }
         self.leaves
             .retain(|leaf| !fields.contains(&(leaf.cell, leaf.keys.clone())));
+        for (cell, names) in &fields {
+            if let [key] = names.as_slice() {
+                if let Some(ranks) = self.startup_ranks.get_mut(cell) {
+                    ranks.remove(key);
+                }
+                if let Some(values) = self.collected.get_mut(cell) {
+                    values.remove(names);
+                }
+            }
+        }
         self.replaced.extend(fields);
     }
 }

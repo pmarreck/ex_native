@@ -222,6 +222,12 @@ pub fn package(
         .collect();
     let indices = &indices;
     let mut rust = String::new();
+    let actors = program.target == Target::Actor;
+    if actors {
+        // Checking Send and Sync for nested exit reasons and boxed
+        // GenServer futures can exceed rustc's default trait query depth.
+        rust.push_str("#![recursion_limit = \"256\"]\n");
+    }
     let file_info = program.reachability.capabilities.contains_key("file-info");
     if file_info {
         rust.push_str("#![cfg_attr(windows, feature(windows_by_handle))]\n\n");
@@ -1672,7 +1678,6 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         });
     }
     let entry = indices[&program.entry];
-    let actors = program.target == Target::Actor;
     if let Some(failures) = representation.actor_failures {
         source_stack::emit(&mut rust, failures, representation);
     }

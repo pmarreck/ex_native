@@ -37,6 +37,13 @@ struct Leaf {
     application_unknown: bool,
 }
 
+// Map.new observes the last occurrence, which may have a different
+// source of uncertainty than the first occurrence seen by Keyword.
+struct LastValue {
+    atoms: Vec<String>,
+    application_unknown: bool,
+}
+
 // None means that any projection can observe this copy.
 #[cfg(feature = "independent")]
 type CopySource = (
@@ -69,8 +76,10 @@ pub(super) struct Paths {
     >,
     #[cfg(feature = "independent")]
     pub(super) copies: std::collections::BTreeMap<usize, std::collections::BTreeSet<CopySource>>,
+    #[cfg(feature = "independent")]
+    startup_ranks: std::collections::BTreeMap<usize, std::collections::BTreeMap<String, usize>>,
     collected:
-        std::collections::BTreeMap<usize, std::collections::BTreeMap<Vec<String>, Vec<String>>>,
+        std::collections::BTreeMap<usize, std::collections::BTreeMap<Vec<String>, LastValue>>,
     leaves: Vec<Leaf>,
     // Only literal keys in an unmodified setting establish presence.
     // A map layout can survive deletion and is insufficient here.
@@ -350,18 +359,22 @@ impl Paths {
         if keys.is_empty() && path.position.is_some() && self.written_lists.contains_key(&index) {
             return "An application write";
         }
-        let last_unknown = path.collected
+        if path.collected
             && !path.further
-            && self
+            && let Some(last) = self
                 .collected
                 .get(&index)
                 .and_then(|fields| fields.get(keys))
-                .is_some_and(Vec::is_empty);
-        if last_unknown
-            || self.leaves.iter().any(|leaf| {
-                leaf.cell == index && leaf.application_unknown && keys.starts_with(&leaf.keys)
-            })
         {
+            return if last.application_unknown {
+                "An application write"
+            } else {
+                "config/runtime.exs"
+            };
+        }
+        if self.leaves.iter().any(|leaf| {
+            leaf.cell == index && leaf.application_unknown && keys.starts_with(&leaf.keys)
+        }) {
             "An application write"
         } else {
             "config/runtime.exs"
@@ -378,12 +391,12 @@ impl Paths {
         }
         if path.collected
             && !path.further
-            && let Some(names) = self
+            && let Some(last) = self
                 .collected
                 .get(&index)
                 .and_then(|fields| fields.get(self.keys(path)))
         {
-            return Some(names);
+            return Some(&last.atoms);
         }
         let keys = self.keys(path);
         if !path.further

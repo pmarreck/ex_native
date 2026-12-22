@@ -1,13 +1,13 @@
 //! Select atom-valued settings before joining possible callback modules.
+use super::super::super::list::Choices;
 use super::{BTreeMap, BTreeSet, Demand, FunctionId, Program, Site, Source, Summary, Usage};
-use crate::analysis::Type;
 
 pub(super) fn record(
     result: &mut Usage,
     cell: usize,
     program: &Program,
     proof: &Usage,
-    atoms: &BTreeMap<(usize, Site), Type>,
+    atoms: &BTreeMap<(usize, Site), Choices>,
     summaries: &BTreeMap<FunctionId, Summary<'_>>,
     boot_set: bool,
 ) {
@@ -46,8 +46,8 @@ pub(super) fn record(
         BTreeSet::new()
     };
     for &store in sites {
-        if let Some(&ty) = atoms.get(&(cell, store)) {
-            values.push(ty);
+        if let Some(choices) = atoms.get(&(cell, store)) {
+            values.extend_from_slice(choices);
         } else if result.deletes.contains(&store) {
             let reads = &proof.demand[&(cell, store)].snapshots;
             if reads.is_empty() {

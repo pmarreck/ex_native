@@ -279,7 +279,7 @@ pub(super) fn include(
                 Source::Cell(_, None, _, Some(_)) => usage.copy_fields(*cell, site.store, input),
                 _ => None,
             };
-            if fields.is_some_and(BTreeSet::is_empty) {
+            if fields.as_ref().is_some_and(BTreeSet::is_empty) {
                 continue;
             }
             copied.insert(input);
@@ -292,7 +292,7 @@ pub(super) fn include(
                 .copies
                 .entry(*cell)
                 .or_default()
-                .insert((source.clone(), fields.cloned()));
+                .insert((source.clone(), fields));
         }
     }
 
@@ -448,7 +448,11 @@ pub(super) fn include(
                     duplicates.push((*cell, names, ty.ty(), side));
                 }
             } else if !keys.iter().any(|field| field.unresolved()) {
-                dynamic.push((*cell, keys, leaf, *site));
+                // A computed row can be shadowed from one end but not
+                // the other. Honor the direction before expanding its keys.
+                if side == Side::Both || usage.allows(*cell, *site, side) {
+                    dynamic.push((*cell, keys, leaf, *site));
+                }
             }
         }
     }
@@ -495,7 +499,7 @@ pub(super) fn include(
     }
     for (cell, names, ty, side) in &duplicates {
         if *side == Side::First {
-            paths.written_value(*cell, names.clone(), *ty, shapes, &mut Vec::new());
+            paths.write_first(*cell, names.clone(), *ty, shapes, &mut Vec::new());
         }
     }
     // A last-only read still needs a path after the startup field was removed.

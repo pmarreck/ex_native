@@ -1,5 +1,7 @@
 # A call to the running server itself exits before enqueueing. A cast
 # joins the same mailbox as send/2 and sees the next callback state.
+# Only the final external read may print a dispatch marker. This also
+# catches a self-call that exits but still queues the request.
 # Check both APIs and both pid and local name destinations. With the
 # callbacks in FIFO order, the state changes from 1 to 11, 12 and 24.
 (
@@ -32,7 +34,10 @@ defmodule SelfRequests do
   def init(owner), do: {:ok, {owner, 1}}
 
   @impl true
-  def handle_call(:read, _from, {_, n} = state), do: {:reply, n, state}
+  def handle_call(:read, _from, {_, n} = state) do
+    IO.puts("read dispatched")
+    {:reply, n, state}
+  end
 
   def handle_call(:begin, _from, {owner, n}) do
     pid = self()
@@ -73,6 +78,7 @@ timeout evaluated
 named self-call
 1
 24
+read dispatched
 24
 TEXT
 exn emit-rust self.ex --actor --entry SelfRequests.main/0 --out-dir self-out

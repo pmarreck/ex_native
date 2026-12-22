@@ -364,7 +364,7 @@ impl<'a> Trace<'a, '_> {
 impl<'a> Trace<'a, '_> {
     pub(super) fn invoke(
         &mut self,
-        id: &FunctionId,
+        id: &'a FunctionId,
         inputs: &'a [TypedExpr],
         expr: &'a TypedExpr,
         vars: &super::BTreeMap<u32, Sources>,
@@ -395,7 +395,41 @@ impl<'a> Trace<'a, '_> {
         {
             args.extend_from_slice(captures);
         }
-        self.call(id, inputs, &args, expr)
+        let result = self.call(id, inputs, &args, expr);
+        #[cfg(feature = "independent")]
+        if self.writes.is_some()
+            && let Some(values) = self.indexed(id, inputs, &args, expr)
+        {
+            return values;
+        }
+        #[cfg(feature = "independent")]
+        if self.writes.is_some()
+            && self
+                .functions
+                .get(id)
+                .is_some_and(|f| f.native_keyword_fetch)
+            && let [input, key] = inputs
+            && let Some(choices) = self.keyword_choice(input, key)
+        {
+            self.endpoints.insert(std::ptr::from_ref(expr), choices);
+            return result;
+        }
+        // The summary already accounts for the helper's effects, including
+        // evaluation of an explicit default. Only refine its returned value
+        // when the caller proves which element the helper must return.
+        #[cfg(feature = "independent")]
+        if self.writes.is_some()
+            && let Some(f) = self.functions.get(id)
+            && let super::ExprKind::ListEndpoint { end, list, .. } = &f.body.kind
+            && let super::ExprKind::Variable(version) = list.kind
+            && let Some(index) = f.params.iter().position(|(v, _)| *v == version)
+            && let Some(input) = inputs.get(index)
+            && let Some((choices, false)) = self.endpoint_choices(input, *end, None)
+        {
+            self.endpoints.insert(std::ptr::from_ref(expr), choices);
+            return Source::list_projection(&args[index], Some(*end), self.paths);
+        }
+        result
     }
 }
 

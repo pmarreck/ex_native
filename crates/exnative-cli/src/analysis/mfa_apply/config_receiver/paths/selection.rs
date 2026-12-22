@@ -75,6 +75,12 @@ impl Paths {
                 .into_iter()
                 .collect();
         }
+        #[cfg(feature = "independent")]
+        if path.position.is_none()
+            && let Some(rank) = self.startup_ranks.get(&cell).and_then(|r| r.get(key))
+        {
+            return vec![(None, if path.collected { 0 } else { *rank })];
+        }
         if let Some(variants) = self.optional.get(&cell) {
             return variants.selected(key, path.position);
         }

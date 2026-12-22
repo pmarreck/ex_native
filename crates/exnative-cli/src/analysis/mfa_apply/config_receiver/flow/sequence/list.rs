@@ -2,7 +2,7 @@
 //! literal in Keyword.get or a later one in Map.new. Preserve the source
 //! of the corresponding value, including repeated uses of the same atom.
 use super::super::super::paths::RowSource;
-use super::{Demand, ExprKind, Source, TypedExpr};
+use super::{Demand, ExprKind, Side, Source, TypedExpr};
 use crate::analysis::mfa_apply::config_receiver::sources::Sources;
 use std::collections::BTreeSet;
 
@@ -278,8 +278,12 @@ impl List {
         let Some(rows) = &self.rows else { return true };
         let visible = |row: &&Row| !matches!(row, Row::Named(key) if key == name);
         let supplies = |row: &Row| matches!(row, Row::Computed(source) if source == value);
-        (demand.first && rows.iter().take_while(visible).any(supplies))
-            || (demand.last && rows.iter().rev().take_while(visible).any(supplies))
+        (demand.first
+            && demand.reads_from(name, Side::First)
+            && rows.iter().take_while(visible).any(supplies))
+            || (demand.last
+                && demand.reads_from(name, Side::Last)
+                && rows.iter().rev().take_while(visible).any(supplies))
     }
 }
 

@@ -114,18 +114,52 @@ impl<'a> Trace<'a, '_> {
                 {
                     return None;
                 }
-                // A binary or tuple occupies the key even when it has no
-                // atom source of its own. Keep the field's original sources
-                // above for projections into the tuple. Only the top-level
-                // lookup uses this marker to order conflicting bindings.
+                // Every replacement occupies its key, including a list,
+                // map or tuple. Nested lookups still use the original
+                // fields above. Only top-level atoms enter this ordering.
                 let ty = entry.value_type;
-                if ty.is_bit_sequence()
-                    || matches!(self.shapes.get(ty), Some(crate::shapes::Shape::Tuple(_)))
-                {
+                let variants = self.shapes.alternatives(&ty);
+                if variants.iter().all(|t| !t.is_atom()) {
                     return Some((
                         entry.version?,
                         Sources::from([super::Source::Stored(ty.canonical_key(), None)]),
                     ));
+                }
+                if variants.iter().any(|t| !t.is_atom()) {
+                    // An is_atom guard can select only the atom arms.
+                    // Never discard an opaque arm that might supply a
+                    // module missing from the recorded alternatives.
+                    let mut atoms = Sources::new();
+                    let mut names = BTreeSet::new();
+                    for source in entry.values {
+                        match &source {
+                            super::Source::Stored(layout, _) if layout.ty().is_atom() => {
+                                names.extend(self.shapes.exact_atoms(layout.ty())?.iter().cloned());
+                            }
+                            super::Source::Cell(cell, None, keys, Some(_)) if keys.is_empty() => {
+                                // A getter contributes its own receiver site.
+                                // Distinct origins can share the same atom.
+                                let choices = self.paths.atoms(*cell, super::Path::default())?;
+                                if choices.is_empty() {
+                                    return None;
+                                }
+                                names.extend(choices.iter().cloned());
+                            }
+                            super::Source::Stored(..)
+                            | super::Source::Unknown
+                            | super::Source::TupleField(..)
+                            | super::Source::Values(..)
+                            | super::Source::Member(..) => continue,
+                            _ => return None,
+                        }
+                        atoms.insert(source);
+                    }
+                    for &t in variants.iter().filter(|t| t.is_atom()) {
+                        if !self.shapes.exact_atoms(t)?.is_subset(&names) {
+                            return None;
+                        }
+                    }
+                    return (!atoms.is_empty()).then_some((entry.version?, atoms));
                 }
                 if entry.values.is_empty()
                     || !entry

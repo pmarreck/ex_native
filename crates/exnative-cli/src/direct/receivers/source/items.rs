@@ -10,12 +10,19 @@ pub(super) enum ListSites {
     Pairs(PairSites),
     Pair(FieldKey, PairSites),
     Branches(super::BTreeMap<Position, (FieldKey, PairSites)>),
+    Alternatives(Vec<Vec<ItemSite>>),
     Items(Vec<ItemSite>),
     Tuple(Vec<ItemSite>),
 }
 #[derive(Clone)]
 pub(super) enum ItemSite {
     Other(FieldKey),
+    Number(String),
+    Bits(Position),
+    Float(u64),
+    Binary(Vec<u8>),
+    List(Vec<ItemSite>),
+    Result(Position, Vec<Position>),
     Tuple(Vec<ItemSite>),
     Map(Position, Option<PairSites>),
     Alias(Position),
@@ -47,7 +54,11 @@ impl ListSites {
             )
         {
             let mut pairs = super::BTreeMap::new();
+            let mut lists = Vec::new();
             super::directory_roles::return_values(term, &mut |result| {
+                if let Some(items) = list(result).and_then(ItemSite::read) {
+                    lists.push(items);
+                }
                 if let [key, value] = super::super::tuple(result)
                     && let Some((head, meta, _)) = triple(value)
                     && atom(head) == Some("%{}")
@@ -59,6 +70,9 @@ impl ListSites {
                     pairs.insert(site, (key, fields));
                 }
             });
+            if pairs.is_empty() && !lists.is_empty() {
+                return Some(Self::Alternatives(lists));
+            }
             return (!pairs.is_empty()).then_some(Self::Branches(pairs));
         }
         ItemSite::read(list(term)?).map(Self::Items)
@@ -72,6 +86,55 @@ impl ListSites {
     ) {
         use crate::wire::Node;
         let sites = match self {
+            Self::Alternatives(lists) => {
+                let mut pending = vec![arg];
+                while let Some(result) = pending.pop() {
+                    let site = (result.span.line as usize, result.span.column as usize);
+                    match &mut result.node {
+                        Node::Case { clauses, .. } => {
+                            pending.extend(clauses.iter_mut().map(|c| &mut c.body))
+                        }
+                        Node::Block { items } => pending.extend(items.last_mut()),
+                        Node::Cond { entries } => {
+                            pending.extend(entries.iter_mut().map(|(_, body)| body))
+                        }
+                        Node::List { items, tail: None } => {
+                            // Several source branches can have the same
+                            // expanded list. Share a token only within one
+                            // position of this particular result, even when
+                            // adjacent entries have the same module name.
+                            let mut locations = super::BTreeMap::new();
+                            for sites in lists {
+                                if !ItemSite::matches(sites, items, refs, remote, Some(site)) {
+                                    continue;
+                                }
+                                for (index, (source, item)) in
+                                    sites.iter().zip(items.iter_mut()).enumerate()
+                                {
+                                    if let ItemSite::Alias(alias) = source {
+                                        if let Some(&first) = locations.get(&index) {
+                                            refs.result_sites.insert(*alias, first);
+                                        } else {
+                                            locations.insert(index, *alias);
+                                            refs.tuple_sites.record(item, *alias);
+                                        }
+                                    } else {
+                                        ItemSite::apply(
+                                            std::slice::from_ref(source),
+                                            std::slice::from_mut(item),
+                                            refs,
+                                            remote,
+                                            true,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                return;
+            }
             Self::Pairs(fields) => return fields.locate(arg, refs, remote),
             Self::Pair(expected, fields) => {
                 if let Node::Tuple { items } = &mut arg.node
@@ -115,8 +178,9 @@ impl ListSites {
             }
             Self::Items(sites) => sites,
         };
+        let parent = (arg.span.line as usize, arg.span.column as usize);
         if let Node::List { items, tail: None } = &mut arg.node
-            && ItemSite::matches(sites, items, refs, remote)
+            && ItemSite::matches(sites, items, refs, remote, Some(parent))
         {
             let nested = sites.iter().any(|site| matches!(site, ItemSite::Tuple(_)));
             ItemSite::apply(sites, items, refs, remote, nested);
@@ -125,6 +189,21 @@ impl ListSites {
 }
 
 impl ItemSite {
+    fn negative(term: &Term) -> Option<Self> {
+        use exnative_syntax::term::Integer;
+        match term {
+            Term::Integer(Integer::Small(n)) => Some(Self::Number((-i128::from(*n)).to_string())),
+            Term::Integer(Integer::Big {
+                negative,
+                magnitude,
+            }) => Some(Self::Number(
+                exnative_eval::bigint::Big::from_le_bytes(!*negative, magnitude).to_decimal(),
+            )),
+            Term::Float(n) => Some(Self::Float((-n).to_bits())),
+            _ => None,
+        }
+    }
+
     // Two-element tuples have no enclosing metadata in quoted syntax.
     // Larger literals carry their items as the arguments of {}.
     pub(super) fn tuple(term: &Term) -> Option<&[Term]> {
@@ -146,9 +225,15 @@ impl ItemSite {
 
     fn has_alias(&self) -> bool {
         match self {
-            Self::Tuple(items) => items.iter().any(Self::has_alias),
+            Self::Tuple(items) | Self::List(items) => items.iter().any(Self::has_alias),
+            Self::Result(_, aliases) => !aliases.is_empty(),
             Self::Alias(_) | Self::Map(_, Some(_)) => true,
-            Self::Other(_) | Self::Map(_, None) => false,
+            Self::Bits(_)
+            | Self::Number(_)
+            | Self::Float(_)
+            | Self::Binary(_)
+            | Self::Other(_)
+            | Self::Map(_, None) => false,
         }
     }
 
@@ -165,10 +250,46 @@ impl ItemSite {
                 && atom(head) == Some("%{}")
             {
                 sites.push(ItemSite::Map(position(meta)?, PairSites::read(item)));
+            } else if let Some((head, meta, _)) = triple(item)
+                && atom(head) == Some("<<>>")
+            {
+                sites.push(Self::Bits(position(meta)?));
+            } else if let Some((head, _, args)) = triple(item)
+                && atom(head) == Some("-")
+                && let Some([number]) = list(args)
+                && let Some(site) = Self::negative(number)
+            {
+                sites.push(site);
             } else if let Some(fields) = Self::tuple(item) {
                 sites.push(Self::Tuple(Self::shape(fields)?));
+            } else if let Some(fields) = list(item) {
+                sites.push(Self::List(Self::shape(fields)?));
+            } else if let Some((head, meta, _)) = triple(item)
+                && matches!(
+                    atom(head),
+                    Some("if" | "unless" | "cond" | "case" | "__block__")
+                )
+                && !super::is_true(meta, "generated")
+            {
+                sites.push(Self::Result(
+                    position(meta)?,
+                    super::directory_roles::result_aliases(item),
+                ));
             } else {
-                sites.push(Self::Other(FieldKey::read(item)?));
+                use exnative_syntax::term::Integer;
+                sites.push(match item {
+                    Term::Integer(Integer::Small(n)) => Self::Number(n.to_string()),
+                    Term::Integer(Integer::Big {
+                        negative,
+                        magnitude,
+                    }) => Self::Number(
+                        exnative_eval::bigint::Big::from_le_bytes(*negative, magnitude)
+                            .to_decimal(),
+                    ),
+                    Term::Float(n) => Self::Float(n.to_bits()),
+                    Term::Binary(bytes) => Self::Binary(bytes.clone()),
+                    _ => Self::Other(FieldKey::read(item)?),
+                });
             }
         }
         Some(sites)
@@ -179,10 +300,25 @@ impl ItemSite {
         items: &[crate::wire::Expr],
         refs: &References,
         remote: &RemoteAliases,
+        parent: Option<Position>,
     ) -> bool {
         use crate::wire::Node;
         sites.len() == items.len() && sites.iter().zip(items).all(|(site, item)| match site {
             Self::Other(key) => key.matches(item, refs, remote),
+            Self::Bits(site) => matches!(item.node, Node::BitBuild { .. }) && *site == (item.span.line as usize, item.span.column as usize),
+            Self::Number(n) => matches!(&item.node, Node::Integer { decimal } if decimal == n),
+            Self::Float(n) => matches!(&item.node, Node::Float { bits } if u64::from_str_radix(bits, 16) == Ok(*n)),
+            Self::Binary(bytes) => matches!(&item.node, Node::Binary { hex } if *hex == crate::direct::bits::hex(bytes)),
+            Self::List(children) => {
+                matches!(&item.node, Node::List { items, tail: None } if Self::matches(children, items, refs, remote, Some((item.span.line as usize, item.span.column as usize))))
+            }
+            Self::Result(site, _) => {
+                // Expansion can give a conditional its enclosing list's
+                // span. The whole list must still match, item for item.
+                let actual = (item.span.line as usize, item.span.column as usize);
+                matches!(item.node, Node::Case { .. } | Node::Cond { .. } | Node::Block { .. })
+                    && (*site == actual || parent == Some(actual))
+            }
             Self::Map(location, _) => {
                 matches!(item.node, Node::Map { .. })
                     && *location == (item.span.line as usize, item.span.column as usize)
@@ -191,7 +327,7 @@ impl ItemSite {
                 matches!(&item.node,Node::Atom{value,..} if alias_at(*pos,value,refs))
             }
             Self::Tuple(children) => {
-                matches!(&item.node,Node::Tuple{items} if Self::matches(children,items,refs,remote))
+                matches!(&item.node,Node::Tuple{items} if Self::matches(children, items, refs, remote, Some((item.span.line as usize, item.span.column as usize))))
             }
         })
     }
@@ -202,7 +338,7 @@ impl ItemSite {
         refs: &mut References,
         remote: &RemoteAliases,
     ) {
-        if Self::matches(sites, items, refs, remote) {
+        if Self::matches(sites, items, refs, remote, None) {
             Self::apply(sites, items, refs, remote, true);
         }
     }
@@ -218,13 +354,43 @@ impl ItemSite {
             match site {
                 Self::Alias(pos) if tuple => refs.tuple_sites.record(item, *pos),
                 Self::Alias(pos) => locate_atom(*pos, item, refs),
+                Self::List(children) => {
+                    if let crate::wire::Node::List { items, .. } = &mut item.node {
+                        Self::apply(children, items, refs, remote, tuple);
+                    }
+                }
+                Self::Result(_, aliases) => {
+                    super::ArgumentSites::result_atoms(item, |result, value| {
+                        // Expansion can give the same span to every result.
+                        // Keep a single token for each expression identity.
+                        // All matching aliases in this item denote that same
+                        // result, never a namesake in a different position.
+                        let mut tokens = aliases
+                            .iter()
+                            .copied()
+                            .filter(|&site| alias_at(site, value, refs))
+                            .collect::<Vec<_>>()
+                            .into_iter();
+                        if let Some(first) = tokens.next() {
+                            refs.tuple_sites.record(result, first);
+                            for alias in tokens {
+                                refs.result_sites.insert(alias, first);
+                            }
+                        }
+                    });
+                }
                 Self::Tuple(children) => {
                     if let crate::wire::Node::Tuple { items } = &mut item.node {
                         Self::apply(children, items, refs, remote, true);
                     }
                 }
                 Self::Map(_, Some(fields)) => fields.locate(item, refs, remote),
-                Self::Other(_) | Self::Map(_, None) => (),
+                Self::Bits(_)
+                | Self::Number(_)
+                | Self::Float(_)
+                | Self::Binary(_)
+                | Self::Other(_)
+                | Self::Map(_, None) => (),
             }
         }
     }

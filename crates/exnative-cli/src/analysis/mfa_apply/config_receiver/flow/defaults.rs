@@ -76,6 +76,14 @@ impl<'a> Trace<'a, '_> {
             .unwrap_or_default();
         #[cfg(feature = "independent")]
         if self.writes.is_some()
+            && matches!(expr.kind, ExprKind::KeywordGet { .. })
+            && let Some(choices) = self.keyword_choice(input, key)
+        {
+            self.endpoints.insert(std::ptr::from_ref(expr), choices);
+            return lookup(&roots, &keys, self.paths);
+        }
+        #[cfg(feature = "independent")]
+        if self.writes.is_some()
             && !values.is_empty()
             && matches!(expr.kind, ExprKind::KeywordGet { .. })
             && let Some(names) = self.shapes.exact_atoms(key.ty)

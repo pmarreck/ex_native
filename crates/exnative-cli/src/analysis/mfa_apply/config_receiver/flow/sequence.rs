@@ -14,8 +14,10 @@ mod entry;
 mod handlers;
 mod insertions;
 mod list;
+mod loops;
 mod observations;
 pub(in crate::analysis::mfa_apply::config_receiver) use observations::printed;
+mod proof;
 mod recursion;
 mod replacements;
 pub(super) use list::List;
@@ -27,7 +29,7 @@ struct Demand {
     last: bool,
     every: bool,
     // Only reads before the first write can observe startup fields.
-    fields: BTreeSet<Selection>,
+    fields: BTreeSet<(Selection, Side)>,
     // Distinguish lookups on snapshots taken on either side of a store.
     snapshots: BTreeSet<usize>,
     unknown: bool,
@@ -42,7 +44,17 @@ impl Demand {
         snapshots: BTreeSet::new(),
     };
     fn reads(&self, field: &str) -> bool {
-        self.unknown || self.fields.iter().any(|key| key.may_read(field))
+        self.unknown || self.fields.iter().any(|(key, _)| key.may_read(field))
+    }
+
+    // A first lookup of one key and a last lookup of another do not
+    // make both directions observable for either key.
+    fn reads_from(&self, field: &str, side: Side) -> bool {
+        self.unknown
+            || self
+                .fields
+                .iter()
+                .any(|(key, read)| (*read == side || *read == Side::Each) && key.may_read(field))
     }
 
     fn add(&mut self, other: Self) {
@@ -81,7 +93,7 @@ impl Usage {
         self.startup.get(&cell).is_some_and(|d| {
             d.fields
                 .iter()
-                .any(|field| field.literal().as_deref() == Some(key))
+                .any(|(field, _)| field.literal().as_deref() == Some(key))
         }) && self.reaching.get(&cell).is_some_and(|sites| {
             sites.iter().all(|site| {
                 self.demand
@@ -135,7 +147,9 @@ impl Usage {
             .and_then(|caller| self.calls.get(&(cell, caller)))
             .or_else(|| self.demand.get(&key));
         match (self.lists.get(&key), demand) {
-            (Some(list), Some(uses)) if !uses.every => list.selects(name, value, uses),
+            (Some(list), Some(uses)) if !(uses.every && uses.reads_from(name, Side::Each)) => {
+                list.selects(name, value, uses)
+            }
             _ => true,
         }
     }
@@ -169,121 +183,6 @@ struct Proof<'a> {
     cache: BTreeMap<(FunctionId, Demand), Demand>,
 }
 impl<'a> Proof<'a> {
-    fn run(
-        program: &'a Program,
-        cell: usize,
-        mut reads: BTreeMap<Site, Demand>,
-        escaped: &BTreeSet<FunctionId>,
-    ) -> Option<Usage> {
-        let mut relevant = BTreeSet::new();
-        let mut callers: BTreeMap<FunctionId, BTreeSet<FunctionId>> = BTreeMap::new();
-        let mut unsupported = false;
-        let mut spawned = Vec::new();
-        for (id, function) in &program.functions {
-            function.body.walk(&mut |e| {
-                observations::record(e, cell, &mut reads, program);
-                match &e.kind {
-                    ExprKind::EnvRead { cell: c, .. } | ExprKind::EnvWrite { cell: c, .. }
-                        if *c == cell =>
-                    {
-                        relevant.insert(id.clone());
-                    }
-                    ExprKind::Call(callee, args)
-                    | ExprKind::TailCall {
-                        target: callee,
-                        args,
-                        ..
-                    } if entry::may_enter(program, callee, args) => {
-                        callers
-                            .entry(callee.clone())
-                            .or_default()
-                            .insert(id.clone());
-                    }
-                    ExprKind::EnvBatchWrite { cells, .. }
-                        if cells.iter().any(|(c, _)| *c == cell) =>
-                    {
-                        if cells.iter().filter(|(c, _)| *c == cell).count() == 1 {
-                            relevant.insert(id.clone());
-                        } else {
-                            unsupported = true;
-                        }
-                    }
-                    ExprKind::ActorSpawn { body, .. } => spawned.push(body.as_ref()),
-                    ExprKind::ActorHibernate { .. }
-                    | ExprKind::EnvTransition { .. }
-                    | ExprKind::EnvironmentSuspend(_) => unsupported = true,
-                    _ => (),
-                }
-            });
-            if unsupported {
-                return None;
-            }
-        }
-        // The generated startup loader runs exactly once before entry.
-        // Its writes already contributed to the initial choices. Keep
-        // refusing the proof for a loader called from the program, a
-        // loader that dispatches through this cell, or a call into a
-        // relevant helper (the caller closure below will add it back).
-        if let Some(loader) = &program.prelude
-            && loader != &program.entry
-            && !callers.contains_key(loader)
-            && !escaped.contains(loader)
-        {
-            let mut dispatch = false;
-            program.functions.get(loader)?.body.walk(&mut |e| {
-                dispatch |= reads.contains_key(&std::ptr::from_ref(e));
-            });
-            if !dispatch {
-                relevant.remove(loader);
-            }
-        }
-        let mut pending = relevant.clone();
-        while let Some(id) = pending.pop_first() {
-            for caller in callers.get(&id).into_iter().flatten() {
-                if relevant.insert(caller.clone()) {
-                    pending.insert(caller.clone());
-                }
-            }
-        }
-        if !relevant.is_disjoint(escaped)
-            || program
-                .prelude
-                .as_ref()
-                .is_some_and(|id| relevant.contains(id))
-        {
-            return None;
-        }
-        let mut proof = Self {
-            program,
-            cell,
-            reads,
-            writes: Usage::default(),
-            relevant,
-            recursion: recursion::Cycles::default(),
-            cache: BTreeMap::new(),
-        };
-        // An unrelated worker (for example the Registry owner) cannot
-        // observe or modify this setting. Decline the order proof for a
-        // child that accesses it either directly or through a callee.
-        if spawned.into_iter().any(|body| proof.touches(body)) {
-            return None;
-        }
-        let startup = proof.solve()?;
-        proof.writes.startup.insert(cell, startup);
-        proof.writes.reaching.insert(
-            cell,
-            proof
-                .writes
-                .demand
-                .iter()
-                .filter_map(|((_, site), usage)| (*usage != Demand::default()).then_some(*site))
-                .collect(),
-        );
-        // A callback or secondary entry may access the same writer with a
-        // different continuation. Require coverage of every relevant body.
-        let visited: BTreeSet<_> = proof.cache.keys().map(|(id, _)| id.clone()).collect();
-        proof.relevant.is_subset(&visited).then_some(proof.writes)
-    }
     fn call(&mut self, id: &FunctionId, after: Demand) -> Option<Demand> {
         if !self.relevant.contains(id) {
             return Some(after);
@@ -473,15 +372,54 @@ impl<'a> Proof<'a> {
                     after = self.visit(name, after)?;
                 }
             }
-            ExprKind::ListAccess(_, value) => after = self.visit(value, after)?,
-            ExprKind::ListEndpoint { list, default, .. } => {
-                // List.first/2 and List.last/2 evaluate both arguments,
-                // even when there is an element. Visit in reverse order.
-                if let Some(fallback) = default {
-                    after = self.visit(fallback, after)?;
+            // Only strict operands belong here. TypedExpr::children keeps
+            // source order, including the different argument positions in
+            // Map and :maps and the eager defaults on successful lookups.
+            // Callbacks, lazy branches and repeated bodies need their own
+            // control flow and cannot use this rule.
+            ExprKind::IntegerUnary(..)
+            | ExprKind::FloatUnary(..)
+            | ExprKind::IntegerBinary(..)
+            | ExprKind::FloatBinary(..)
+            | ExprKind::Math(..)
+            | ExprKind::Compare(..)
+            | ExprKind::Extremum(..)
+            | ExprKind::TypePredicate(..)
+            | ExprKind::BooleanNot(_)
+            | ExprKind::StrictBoolean(..)
+            | ExprKind::Puts(..)
+            | ExprKind::StringChars(_)
+            | ExprKind::InspectScalar(_)
+            | ExprKind::InspectValue { custom: None, .. }
+            | ExprKind::MapGet { .. }
+            | ExprKind::MapGetRequired { .. }
+            | ExprKind::MapFetch { .. }
+            | ExprKind::MapHasKey { .. }
+            | ExprKind::MapPut { .. }
+            | ExprKind::MapSize { .. }
+            | ExprKind::MapField { .. }
+            | ExprKind::KeywordGet { .. }
+            | ExprKind::ListEndpoint { .. }
+            | ExprKind::ListSequence { .. } => {
+                for operand in e.children().collect::<Vec<_>>().into_iter().rev() {
+                    after = self.visit(operand, after)?;
                 }
-                after = self.visit(list, after)?;
             }
+            ExprKind::Map(entries) => {
+                for (key, value) in entries.iter().rev() {
+                    after = self.visit(value, after)?;
+                    after = self.visit(key, after)?;
+                }
+            }
+            ExprKind::List { items, tail } => {
+                if let Some(tail) = tail {
+                    after = self.visit(tail, after)?;
+                }
+                for item in items.iter().rev() {
+                    after = self.visit(item, after)?;
+                }
+            }
+            ExprKind::ListAccess(_, value) => after = self.visit(value, after)?,
             ExprKind::ForReduce {
                 source,
                 initial,
@@ -493,20 +431,31 @@ impl<'a> Proof<'a> {
                 after = self.visit(initial, after)?;
                 after = self.visit(source, after)?;
             }
-            ExprKind::ForCollect { body, seed, .. } => {
-                // The seed and outermost source are evaluated once, even
-                // if the loop body never runs. A nested writer inside a
-                // repeated body still precludes a straight-line proof.
-                if let ExprKind::ForLoop { source, body, .. } = &body.kind {
-                    after.add(self.nested_reads(body)?);
-                    after = self.visit(source, after)?;
-                } else {
-                    after.add(self.nested_reads(body)?);
-                }
+            ExprKind::ForCollect {
+                body,
+                seed,
+                element: _,
+                collection: _,
+                unique: _,
+            } => {
+                after = self.visit(body, after)?;
                 if let Some(seed) = seed {
                     after = self.visit(seed, after)?;
                 }
             }
+            ExprKind::ForLoop {
+                source,
+                body,
+                domain: _,
+            } => {
+                after = self.repeated(body, after)?;
+                after = self.visit(source, after)?;
+            }
+            ExprKind::ForFilter { condition, body } => {
+                after.add(self.visit(body, after.clone())?);
+                after = self.visit(condition, after)?;
+            }
+            ExprKind::ForYield { value, unique: _ } => after = self.visit(value, after)?,
             _ => after.add(self.nested_reads(e)?),
         }
         Some(after)

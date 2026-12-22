@@ -1,5 +1,5 @@
 //! Propagate receiver selections through saved snapshots.
-use super::super::Selection;
+use super::super::{Selection, Side};
 use super::{BTreeMap, BTreeSet, Demand, FunctionId, Program, Proof, Site, Usage};
 // First assume every forwarded snapshot is observable. If a later
 // replacement makes a store irrelevant, drop only that store's demand
@@ -46,7 +46,7 @@ pub(super) fn trace_reads(
     for (input, _, fields) in &forwarded {
         let d = all.get_mut(input)?;
         d.first = true;
-        d.fields.insert(fields.clone());
+        d.fields.insert((fields.clone(), Side::First));
     }
     let proof = prove(all)?;
     let mut changed = false;
@@ -56,7 +56,7 @@ pub(super) fn trace_reads(
         } else {
             let d = reads.get_mut(&input)?;
             d.first = true;
-            d.fields.insert(fields);
+            d.fields.insert((fields, Side::First));
         }
     }
     if changed { prove(reads) } else { Some(proof) }

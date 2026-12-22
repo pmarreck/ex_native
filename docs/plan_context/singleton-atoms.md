@@ -3546,3 +3546,194 @@ after the read leaves the saved list unchanged.
 Pinned Mix produced seven successful outcomes and six undefined calls.
 The independent native and actor tests verify 42 executions at one, two
 and four workers, the exact receiver locations and 12 diagnostics.
+
+### Conditional callbacks in maps
+
+When two keys can refer to the same entry, a later write can replace
+the first callback. Keep each possible module at its return expression,
+including values read from settings, even when another branch returns
+a number. Conditions and unrelated fields do not designate callbacks.
+An atom used as data keeps its original value.
+
+Across 29 programs and four input combinations per program, pinned Mix
+produced 97 successful outcomes and 19 undefined calls. Both independent
+targets reject the eight programs with a reachable missing callback.
+The remaining 21 programs check the receiver locations and run under
+all four inputs with one, two and four workers for 504 executions.
+
+### Callbacks selected from a list
+
+For a list with known elements, the first and last positions retain
+their own atom choices. A later application write can use that
+information even through a local binding or a direct selector helper.
+A default argument still runs for a nonempty list. Only the selected
+element supplies the callback. If the list could be empty, the
+default remains a possible result.
+
+Pinned Mix ran 28 programs with two inputs each. It returned 46
+successful results and raised 10 undefined calls. Both independent
+targets check the exact source locations and compare 264 executions
+with one, two and four workers. Six programs with a possible missing
+or unbounded callback are rejected on each target.
+
+### Choosing between lists of callbacks
+
+A branch can supply a whole list. Track the selected position on
+each return path. If any list is empty, account for its explicit
+default. A first matching keyword pair can also supply a module
+even when bare atoms occupy other list positions.
+
+The source report distinguishes repeated aliases at separate list
+positions and preserves each branch token. Number and string literals
+alongside an alias do not hide its location. A raw atom can select
+the same module without contributing an alias token.
+
+The expanded test set covers 55 programs. Pinned Mix produced 94
+successful results and 16 undefined calls. The two independent targets
+check 90 source reports, 540 executions and 20 exact diagnostics.
+
+### Configured modules selected by list index
+
+Trace a module selected by `Enum.at/2`, `Enum.at/3` or `Enum.fetch!/2`
+before an application write. Resolve each negative index against the
+length of its own list. Keep positions distinct even when two elements
+contain the same atom. Evaluate every argument, including a default
+that cannot be returned. An out-of-bounds fetch raises before the write.
+
+For forwarding functions, follow bound argument positions and literal
+defaults. Pair branches only when the same bound subject is tested by
+the same ordered atom patterns or the same false-or-nil guard. Separate
+evaluations and arbitrary guards can have different results.
+
+The regression cases in `tests/m0/independent-config-endpoints.sh` check
+source positions, callback output, eager fallback effects, and build
+diagnostics for unbounded and unavailable modules on both targets.
+An absent implicit default, a non-atom receiver or an unresolved
+projection can still reach the general write diagnostic. Continue
+checking computed writes under decision 0011.
+
+### Writes inside comprehensions
+
+A loop can run zero times. Preserve a setting's prior value on that
+path, and follow reads at the top of one iteration back to stores at
+the end of the previous iteration. Track both outcomes of a filter.
+The analysis joins possible iterations and does not infer an exact
+trip count from the source list.
+
+### Nested list generators
+
+In `for row <- [list], x <- row`, the outer generator supplies an
+entire list to the inner generator. The compiler now passes the
+origins of its elements through that binding. Use this rule only
+when iterating the whole outer list. A summary of all rows cannot
+identify the first row, the last row or a suffix.
+
+The regression cases in `tests/m0/independent-config-endpoints.sh`
+cover both a read before the next write and a filter before a write.
+Previously the report included only the initial module. It now
+includes both list elements at their own source locations. The
+ordinary atom beside the selected item remains data. The native
+and actor tests also check the missing module diagnostic.
+
+The focused comparison on December 20 covered 24 runs with one, two
+and four workers plus two exact diagnostics. The two successful
+programs matched pinned Elixir for both inputs. The failing program
+reaches the missing callback on the second iteration in Elixir.
+ExNative diagnoses that callback at build time under decision 0011.
+
+### Computed keys and duplicate rows
+
+A computed key can repeat an earlier literal. Given
+`[{:handler, A}, {key, B}]`, a first lookup always returns A.
+When the key is `:handler`, a map made from those pairs selects B
+and enumeration sees both. For `:label` only A is a handler.
+Keep the source occurrence of each possible receiver, including
+when A and B name the same atom.
+
+The order proof visits both operands of a map lookup in reverse
+evaluation order. For a key expression that changes the setting,
+`Map.fetch!` and `Map.fetch` see the previous map. The corresponding
+Erlang calls `:maps.get` and `:maps.find` see the updated map.
+The tests in `tests/m0/independent-positions.sh` check the exact
+module sites and missing-module diagnostics in both target modes.
+
+On December 20 the focused comparison against Elixir 1.20.5
+covered both keys and all three selections. The six answers matched
+in 36 native and actor runs with one, two and four workers.
+The four operand-order examples also matched the reference. The
+two map-first cases reach the missing module in Elixir and receive
+a build-time diagnostic in ExNative under decision 0011.
+
+When one write feeds several lookups, keep each field with its
+lookup direction. In a list with a literal handler, a computed key
+and a literal label, the first handler and last label always come
+from the literals. Looking up the first label and last handler
+instead can expose the computed value. The regression checks both
+directions, including the case where the middle module is missing.
+
+### Eager lookup defaults
+
+The result of a lookup and the effects of its arguments are separate.
+Both `Keyword.get/3` and `Map.get/3` evaluate the collection before
+the key and default. If a default overwrites a setting, the lookup
+uses the snapshot already taken, and later lookups see the new
+setting even when the first lookup found its key. The argument order
+of `:maps.get/3` puts the key first.
+
+The source-position fixture covers inline and nested getters, a write
+from the key, and a write from a default on a hit. The initial
+duplicate handlers have distinct missing module names so a check
+cannot pass by rejecting the wrong one. On December 20 the five
+successful entries matched pinned Elixir across 60 native and actor
+runs with two keys and one, two and four workers.
+
+### Writes inside collection operations
+
+A predicate can change the next receiver even though it returns a
+boolean. For example, if `bad_map()` installs a missing handler and
+`set_handler()` restores the real one, `Map.has_key?(bad_map(),
+set_handler())` leaves the real handler installed. In
+`:maps.is_key(set_handler(), bad_map())`, the missing handler wins.
+The same distinction applies to `Map.put/3` and `:maps.put/3`.
+Use the typed operands in source order for eager operations. Branch
+bodies and callbacks still require separate control flow.
+
+On December 20, pinned Elixir 1.20.5 selected the real handler in
+14 of 16 examples and reached the final missing handler in two.
+Both targets had previously blamed the initial handler in all 16.
+The corrected build matched all 32 receiver checks. The 14 valid
+examples also matched the reference in 168 native and actor runs
+across two keys and one, two and four workers.
+
+Order tests need two writers. The grouped regression includes
+competing writes in map entries, list elements and tails,
+and the index of `Enum.take/2`. The Kernel and Erlang predicates
+take their map arguments in opposite positions. The `:maps.get/3`
+adapter also evaluates the key first. A second comparison used two
+available handlers to check the runtime result in both directions.
+The 48 executions and all 192 runs through the grouped example
+agreed with pinned Elixir. The grouped cases reuse one compiler
+invocation per target.
+
+### Strict operands and duplicate keyword entries
+
+When two operands write an application setting, the second evaluated
+operand determines what a subsequent read observes. A backwards walk
+therefore visits eager operands in reverse. A skipped operand of
+`and` or `or` cannot be counted on to replace the startup value.
+
+A conditional replacement can leave the original keyword list
+visible. `Keyword.fetch!/2` takes the first occurrence. `Map.new/1`
+retains the last. Track each endpoint's module choices, source
+locations and origin of uncertainty separately. An unrestricted
+module in the other position is ordinary data for that lookup.
+An unrestricted selected module still requires
+`EXN-CONFIG-MODULE` pointing to its source.
+
+The positions fixture checks both target modes, including distinct
+locations for repeated occurrences of the same module. In a separate
+comparison against pinned Elixir, 17 scalar branches and four
+conditional reads agreed for two keys with one, two and four workers
+on each target (252 runs). Swapping the dynamic entry between the
+two ends added 48 matching runs. These include a missing module
+supplied at startup in the position the program never calls.

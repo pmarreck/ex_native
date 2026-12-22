@@ -1941,3 +1941,23 @@ A call on another module with the same name and arity must remain
 independent. The pinned Elixir 1.20.5 comparison checks a qualified
 call at column 16, signed floats, valid integers, and an unrelated
 module. The Rust regression checks the overload separately.
+
+### Rust trait checks for actor programs
+
+The generated types for nested exit reasons and boxed GenServer
+futures can exceed rustc's default recursion limit while it checks
+`Send` and `Sync`. For example, the Logger restoration program
+needs a synchronized application registry containing an exit reason
+whose alternatives can themselves contain nested terms. These checks
+happen at compile time. They do not set the actor's runtime stack size.
+
+Actor crates now request a recursion limit of 256. The independent
+build helper treats `recursion_depth_exceeding_limit` as an error and
+keeps any library search paths that the fixture supplied. The suite
+checks that the flag applies only to the build invocation.
+
+On December 20 the stricter build failed on the previous generated
+global system upgrade and Logger restoration programs. With the
+higher limit, the 19 affected GenServer examples and Logger restoration
+matched the pinned reference at one, two and four workers. The
+comparison includes both output streams for the GenServer programs.

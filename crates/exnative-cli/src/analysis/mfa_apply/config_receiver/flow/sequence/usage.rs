@@ -1,6 +1,6 @@
 //! Identify which settings need a backward pass and which reads can reach dispatch.
 use super::{
-    BTreeMap, BTreeSet, Demand, ExprKind, FunctionId, Position, Program, Proof, Site, Source,
+    BTreeMap, BTreeSet, Demand, ExprKind, FunctionId, Position, Program, Proof, Side, Site, Source,
     Summary, Usage, Writes,
 };
 struct BoundMap {
@@ -71,15 +71,15 @@ pub(in super::super) fn usage(
                 result.deletes.insert(std::ptr::from_ref(expr));
             }
             let mut record = |cell, value: &super::TypedExpr| {
-                if value.ty.is_atom() {
-                    atoms.insert((cell, std::ptr::from_ref(expr)), value.ty);
-                }
-                let Some(list) = lists.get(&(cell, std::ptr::from_ref(expr))) else {
-                    return;
-                };
                 let actual = match value.kind {
                     ExprKind::EnvironmentArgument { index, .. } => &args[index],
                     _ => value,
+                };
+                if let Some(types) = summaries[id].atom_choices(actual, value.ty) {
+                    atoms.insert((cell, std::ptr::from_ref(expr)), types);
+                }
+                let Some(list) = lists.get(&(cell, std::ptr::from_ref(expr))) else {
+                    return;
                 };
                 if let Some(source) = list.map_source
                     && source != cell
@@ -335,6 +335,11 @@ pub(in super::super) fn usage(
                     continue;
                 }
                 let use_at = reads.entry(*site).or_default();
+                let direction = match position {
+                    Some(Position::Collected) => Side::Last,
+                    None => Side::First,
+                    Some(Position::Row(_) | Position::Every) => Side::Each,
+                };
                 // Writing a whole list back to its own setting preserves
                 // the snapshot at this getter, including its default.
                 if keywords
@@ -356,11 +361,18 @@ pub(in super::super) fn usage(
                     // snapshot. A missing read means it might escape.
                     if let Some(independent) = projected.get(site) {
                         use_at.first = true;
-                        use_at.fields.extend(independent.iter().cloned());
+                        use_at.fields.extend(
+                            independent
+                                .iter()
+                                .cloned()
+                                .map(|field| (field, Side::First)),
+                        );
                     }
                     if !fields.is_empty() {
                         use_at.first = true;
-                        use_at.fields.extend(fields.iter().cloned());
+                        use_at
+                            .fields
+                            .extend(fields.iter().cloned().map(|field| (field, Side::First)));
                         use_at.snapshots.insert(site.addr());
                     }
                     continue;
@@ -371,7 +383,7 @@ pub(in super::super) fn usage(
                     {
                         selected.insert(name);
                     }
-                    use_at.fields.insert(key.clone());
+                    use_at.fields.insert((key.clone(), direction));
                     use_at.snapshots.insert(site.addr());
                 } else if let Some((target, store, Some(fields))) = copied
                     && inputs.contains(site)
@@ -380,13 +392,15 @@ pub(in super::super) fn usage(
                     // dead. They were selected from the original snapshot.
                     if let Some(fields) = projected.get(site) {
                         use_at.first = true;
-                        use_at.fields.extend(fields.iter().cloned());
+                        use_at
+                            .fields
+                            .extend(fields.iter().cloned().map(|field| (field, Side::First)));
                     }
                     if target == cell && position.is_none() {
                         forwarded.push((*site, store, fields));
                         continue;
                     }
-                    use_at.fields.insert(fields);
+                    use_at.fields.insert((fields, direction));
                 } else {
                     use_at.unknown = true;
                     if position.is_none() {

@@ -119,6 +119,12 @@ impl Source {
                         paths,
                     ));
                 }
+                // A generator over a list of lists consumes one layer.
+                // The batch joins all inner lists, so it cannot identify
+                // a particular outer position or a remaining suffix.
+                Self::Batch(_, inner) if skip == 0 && end.is_none() => {
+                    items.insert(*inner.clone());
+                }
                 Self::Values(side, Some(row), inner) => {
                     if includes(*side, *row, skip, end) {
                         items.insert(*inner.clone());

@@ -57,11 +57,16 @@ impl<'a> Trace<'a, '_> {
             for (i, item) in items.iter().enumerate() {
                 let side = side(i, items.len());
                 let values = self.visit(item, vars, subjects);
+                if self.writes.is_some() && item.ty.is_atom() {
+                    self.remember_atom(item, &values);
+                }
                 roots.extend(super::Source::elements(side, Some(i), values));
             }
             return roots;
         }
-        for item in items {
+        for (row, item) in items.iter().enumerate() {
+            #[cfg(not(feature = "independent"))]
+            let _ = row;
             if let ExprKind::Tuple(pair) = &item.kind
                 && let [key, value] = pair.as_slice()
             {
@@ -72,9 +77,10 @@ impl<'a> Trace<'a, '_> {
                 let values = self.visit(item, vars, subjects);
                 #[cfg(feature = "independent")]
                 if self.writes.is_some() && item.ty.is_atom() {
+                    self.remember_atom(item, &values);
                     // Plain atoms next to a pair still occupy a physical
                     // slot. They contribute no keyword lookup.
-                    alternative_atoms.push((entries.len(), values));
+                    alternative_atoms.push((row, values));
                     entries.push((Sources::new(), Sources::new()));
                     continue;
                 }
@@ -91,7 +97,7 @@ impl<'a> Trace<'a, '_> {
                             matches!(source, super::Source::Stored(..) | super::Source::Cell(..))
                         });
                     if !atoms.is_empty() {
-                        alternative_atoms.push((entries.len(), atoms));
+                        alternative_atoms.push((row, atoms));
                     }
                     entries.push((field(0, &pair), field(1, &pair)));
                     continue;
@@ -111,6 +117,17 @@ impl<'a> Trace<'a, '_> {
                 self.join(&batches),
             ));
         }
+        #[cfg(feature = "independent")]
+        if tail.is_none() {
+            // Non-pair data also consumes positions in a mixed list.
+            for (row, atoms) in alternative_atoms {
+                roots.extend(super::Source::elements(
+                    side(row, items.len()),
+                    Some(row),
+                    atoms,
+                ));
+            }
+        }
         // A keyword lookup chooses the first match. A map
         // collector consumes the very same list in forward order.
         for (keys, fields) in entries.iter().rev() {
@@ -119,13 +136,6 @@ impl<'a> Trace<'a, '_> {
         if tail.is_none() && entries.len() == items.len() && !entries.is_empty() {
             #[cfg(feature = "independent")]
             if self.writes.is_some() {
-                for (row, atoms) in alternative_atoms {
-                    roots.extend(super::Source::elements(
-                        side(row, entries.len()),
-                        Some(row),
-                        atoms,
-                    ));
-                }
                 super::writes::duplicates(&entries, expr.ty.canonical_key(), &mut roots);
                 // Preserve physical positions in addition to the first
                 // and last occurrence used by name-based selectors.
@@ -163,5 +173,153 @@ fn side(row: usize, count: usize) -> super::super::sources::Side {
         (true, false) => Side::First,
         (false, true) => Side::Last,
         (false, false) => Side::Each,
+    }
+}
+
+#[cfg(feature = "independent")]
+pub(super) type Choices = std::sync::Arc<[crate::analysis::Type]>;
+
+#[cfg(feature = "independent")]
+impl<'a> Trace<'a, '_> {
+    // Only return a summary if every possible result is a proper list
+    // with a known endpoint or an explicitly supplied fallback. Do not
+    // evaluate conditions, helpers or default expressions a second time.
+    pub(super) fn endpoint_choices(
+        &self,
+        list: &'a TypedExpr,
+        end: crate::analysis::ListEnd,
+        default: Option<&TypedExpr>,
+    ) -> Option<(Choices, bool)> {
+        let mut choices = Vec::new();
+        let mut uses_default = false;
+        for value in self.alternatives(list)? {
+            let ExprKind::List { items, tail: None } = &value.kind else {
+                return None;
+            };
+            let selected = match end {
+                crate::analysis::ListEnd::First => items.first(),
+                crate::analysis::ListEnd::Last => items.last(),
+            };
+            uses_default |= selected.is_none();
+            let ty = selected.or(default)?.ty;
+            if !ty.is_atom() {
+                return None;
+            }
+            choices.push(ty);
+        }
+        (!choices.is_empty()).then(|| (choices.into(), uses_default))
+    }
+
+    // The list and its index may both branch. Walk lowered results
+    // only, without evaluating a condition or a fallback twice.
+    pub(super) fn alternatives(&self, expr: &'a TypedExpr) -> Option<Vec<&'a TypedExpr>> {
+        let mut pending = vec![self.literal(expr).unwrap_or(expr)];
+        let mut results = Vec::new();
+        while let Some(value) = pending.pop() {
+            let value = self.literal(value).unwrap_or(value);
+            match &value.kind {
+                ExprKind::Case { clauses, .. } => {
+                    pending.extend(clauses.iter().map(|c| &c.body));
+                }
+                ExprKind::Cond(clauses) => {
+                    pending.extend(
+                        super::clauses::conditions(self.shapes, clauses)
+                            .filter_map(|(_, result)| result),
+                    );
+                }
+                ExprKind::Block(items) => pending.push(items.last()?),
+                _ => results.push(value),
+            }
+        }
+        Some(results)
+    }
+
+    pub(super) fn endpoint(
+        &mut self,
+        expr: &'a TypedExpr,
+        list: &'a TypedExpr,
+        end: crate::analysis::ListEnd,
+        default: Option<&'a TypedExpr>,
+        vars: &BTreeMap<u32, Sources>,
+        subjects: &[Sources],
+    ) -> Sources {
+        // Both arguments run, even if the fallback cannot be returned.
+        let roots = self.visit(list, vars, subjects);
+        let fallback = default.map(|other| self.visit(other, vars, subjects));
+        let mut values = super::Source::list_projection(&roots, Some(end), self.paths);
+        if let Some((types, uses_default)) = self.endpoint_choices(list, end, default) {
+            if self.writes.is_some() {
+                self.endpoints.insert(std::ptr::from_ref(expr), types);
+            }
+            if !uses_default {
+                return values;
+            }
+        }
+        values.extend(fallback.into_iter().flatten());
+        values
+    }
+}
+
+#[cfg(feature = "independent")]
+impl super::Summary<'_> {
+    pub(super) fn atom_choices(
+        &self,
+        expr: &TypedExpr,
+        ty: crate::analysis::Type,
+    ) -> Option<Choices> {
+        self.endpoints
+            .get(&std::ptr::from_ref(expr))
+            .cloned()
+            .or_else(|| ty.is_atom().then(|| Choices::from([ty])))
+    }
+}
+
+// Keyword.get and Keyword.fetch! use the first matching pair. A bare
+// atom can occupy a list position without contributing any key. A
+// possible earlier match with an unknown value prevents refinement.
+#[cfg(feature = "independent")]
+impl<'a> Trace<'a, '_> {
+    pub(super) fn keyword_choice(&self, input: &'a TypedExpr, key: &TypedExpr) -> Option<Choices> {
+        let sought = self.shapes.singleton_atom(key.ty)?;
+        let ExprKind::List { items, tail: None } = &self.literal(input)?.kind else {
+            return None;
+        };
+        let mut choices = Vec::new();
+        for item in items {
+            if self.shapes.lacks_tuple_key(item.ty) {
+                continue;
+            }
+            let ExprKind::Tuple(pair) = &item.kind else {
+                return None;
+            };
+            let [key, value] = pair.as_slice() else {
+                return None;
+            };
+            if !key.ty.is_atom() {
+                return None;
+            }
+            if self.shapes.can_be_atom(key.ty, sought) {
+                if !value.ty.is_atom() {
+                    return None;
+                }
+                choices.push(value.ty);
+                if self.shapes.singleton_atom(key.ty) == Some(sought) {
+                    return Some(choices.into());
+                }
+            }
+        }
+        None
+    }
+}
+
+#[cfg(feature = "independent")]
+impl Trace<'_, '_> {
+    fn remember_atom(&mut self, item: &TypedExpr, values: &Sources) {
+        if let Some(atoms) = self.list_atoms.as_mut() {
+            atoms
+                .entry(std::ptr::from_ref(item))
+                .or_default()
+                .extend(values.iter().cloned());
+        }
     }
 }

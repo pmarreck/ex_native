@@ -25,6 +25,24 @@ impl<'a> Trace<'a, '_> {
             #[cfg(feature = "independent")]
             ExprKind::ActorCallback => self.callback,
             #[cfg(feature = "independent")]
+            ExprKind::Integer(_) if self.writes.is_some() => Some(expr),
+            #[cfg(feature = "independent")]
+            ExprKind::KeywordGet { .. }
+            | ExprKind::ListEndpoint { .. }
+            | ExprKind::Call(..)
+            | ExprKind::TailCall { .. }
+                if self.endpoints.contains_key(&std::ptr::from_ref(expr)) =>
+            {
+                Some(expr)
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::Case { .. } | ExprKind::Cond(_) | ExprKind::Block(_)
+                if self.shapes.is_list_domain(expr.ty)
+                    || (self.writes.is_some() && expr.ty.is_integer()) =>
+            {
+                Some(expr)
+            }
+            #[cfg(feature = "independent")]
             ExprKind::ActorSelf | ExprKind::MapPut { .. } | ExprKind::EnvRead { .. } => Some(expr),
             // Keep boxed addresses available through a let binding.
             #[cfg(feature = "independent")]
@@ -157,31 +175,40 @@ impl<'a> Trace<'a, '_> {
         }
         let result = self.trace(expr, vars, subjects);
         #[cfg(feature = "independent")]
+        if let ExprKind::Variable(version) = expr.kind
+            && let Some(assigned) = self.literals.get(&version)
+            && let Some(ty) = self.endpoints.get(&std::ptr::from_ref(*assigned))
+        {
+            self.endpoints.insert(std::ptr::from_ref(expr), ty.clone());
+        }
+        #[cfg(feature = "independent")]
         if self.writes.is_some() && expr.ty.is_atom() {
             return result
                 .into_iter()
                 .map(|v| match v {
-                    Source::Literal(name) => {
-                        let (line, column) = self
-                            .tuple_sites
-                            .and_then(|sites| sites.token(&expr.id, &expr.span, &name))
-                            .unwrap_or((expr.span.line as usize, expr.span.column as usize));
-                        Source::Stored(
-                            expr.ty.canonical_key(),
-                            Some(Box::new(crate::analysis::app_env::WrittenAtom {
-                                map_default: None,
-                                name,
-                                file: expr.span.file.clone(),
-                                line,
-                                column,
-                            })),
-                        )
-                    }
+                    Source::Literal(name) => self.stored_atom(expr, name),
                     Source::Unknown => Source::Stored(expr.ty.canonical_key(), None),
                     other => other.atom_projection(expr.ty.canonical_key()),
                 })
                 .collect();
         }
         result
+    }
+    #[cfg(feature = "independent")]
+    pub(super) fn stored_atom(&self, expr: &TypedExpr, name: String) -> Source {
+        let (line, column) = self
+            .tuple_sites
+            .and_then(|sites| sites.token(&expr.id, &expr.span, &name))
+            .unwrap_or((expr.span.line as usize, expr.span.column as usize));
+        Source::Stored(
+            expr.ty.canonical_key(),
+            Some(Box::new(crate::analysis::app_env::WrittenAtom {
+                map_default: None,
+                name,
+                file: expr.span.file.clone(),
+                line,
+                column,
+            })),
+        )
     }
 }

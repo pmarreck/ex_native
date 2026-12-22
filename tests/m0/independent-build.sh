@@ -9,6 +9,9 @@ build_independent_program() {
   local binary="$artifacts/debug/exnative-application"
   # Each fixture requires a fresh application. Keep Cargo's shared
   # dependencies, but skip rustc's per-application incremental cache.
+  # Treat trait solver overflow as a build failure on the pinned toolchain.
+  # Preserve native library paths and keep the flag local to this build.
+  RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Drecursion-depth-exceeding-limit" \
   CARGO_INCREMENTAL=0 cargo build --offline --frozen --manifest-path "$package/Cargo.toml" \
     --target-dir "$artifacts" --message-format=json-render-diagnostics >"$package/build.jsonl"
   jq -se --arg manifest "$PWD/$package/Cargo.toml" --arg binary "$binary" '

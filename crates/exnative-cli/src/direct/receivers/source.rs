@@ -208,6 +208,18 @@ impl ArgumentSites {
     }
 
     fn locate_result(aliases: &[Position], body: &crate::wire::Expr, refs: &mut References) {
+        Self::result_atoms(body, |result, value| {
+            for &alias in aliases {
+                if alias_at(alias, value, refs) {
+                    let span = &result.span;
+                    refs.result_sites
+                        .insert(alias, (span.line as usize, span.column as usize));
+                }
+            }
+        });
+    }
+
+    fn result_atoms(body: &crate::wire::Expr, mut visit: impl FnMut(&crate::wire::Expr, &str)) {
         use crate::wire::Node;
         let mut pending = vec![body];
         while let Some(result) = pending.pop() {
@@ -217,15 +229,7 @@ impl ArgumentSites {
                 }
                 Node::Block { items } => pending.extend(items.last()),
                 Node::Cond { entries } => pending.extend(entries.iter().map(|(_, body)| body)),
-                Node::Atom { value, .. } => {
-                    let span = &result.span;
-                    for &alias in aliases {
-                        if alias_at(alias, value, refs) {
-                            refs.result_sites
-                                .insert(alias, (span.line as usize, span.column as usize));
-                        }
-                    }
-                }
+                Node::Atom { value, .. } => visit(result, value),
                 _ => {}
             }
         }
@@ -294,35 +298,16 @@ impl ArgumentSites {
             fields.locate(arg, refs, &self.remote);
             // An alternative result can itself be an alias. Only visit
             // returned values, never tuple fields, keys, or conditions.
-            if let ListSites::Branches(_) = fields
+            if let ListSites::Branches(_) | ListSites::Alternatives(_) = fields
                 && let Some(aliases) = self.branches.get(key)
             {
                 Self::locate_result(aliases, arg, refs);
             }
-        } else if let Node::Case { clauses, .. } = &mut arg.node
-            && let Some(sites) = self.branches.get(key)
-            && clauses.len() == sites.len()
-        {
-            // An expanded if can reverse its branches. Match all returned
-            // atoms to distinct source aliases without moving diagnostics.
-            // The subject and guards never supply a result.
-            let mut remaining = sites.clone();
-            let mut matched = Vec::new();
-            for clause in clauses.iter() {
-                let Node::Atom { value, .. } = &clause.body.node else {
-                    return;
-                };
-                let Some(index) = remaining.iter().position(|pos| alias_at(*pos, value, refs))
-                else {
-                    return;
-                };
-                matched.push(remaining.swap_remove(index));
-            }
-            for (clause, alias) in clauses.iter().zip(matched) {
-                let span = &clause.body.span;
-                refs.result_sites
-                    .insert(alias, (span.line as usize, span.column as usize));
-            }
+        } else if let Some(aliases) = self.branches.get(key) {
+            // A branch can return a module alongside a raw atom, a number
+            // or a container. Follow just the results, including nested
+            // branches and the last expression in a block.
+            Self::locate_result(aliases, arg, refs);
         }
     }
 }
