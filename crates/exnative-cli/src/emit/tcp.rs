@@ -1,5 +1,5 @@
-use super::{FunctionId, Mapping, Representation, TcpCall, TcpOperation, Type};
-use super::{expression, integer_option};
+use super::{FunctionId, Mapping, Representation, Shape, TcpCall, TcpOperation, Type, TypedExpr};
+use super::{expression, integer_option, iodata};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -14,43 +14,31 @@ pub(super) fn emit<'a>(
 ) {
     use TcpOperation::*;
     rust.push_str("{ ");
-    for (index, argument) in call.args.iter().enumerate() {
+    let (args, exit) = call.arguments();
+    for (index, argument) in args.iter().enumerate() {
         write!(rust, "let _tcp_arg{index} = ").unwrap();
         expression(argument, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
-    let options = format!(
-        "tcp_runtime::TcpOptions {{ exit_on_close: {} }}",
-        call.exit_on_close
-    );
+    let exit = exit.map(|exit| {
+        let mut code = String::new();
+        expression(exit, indices, &mut code, line, mappings, representation);
+        code
+    });
     let operation = match call.operation {
-        Listen => {
-            let port = unsigned("_tcp_arg0", "u16", representation);
-            let address = if call.args.len() == 1 {
-                "std::net::Ipv4Addr::UNSPECIFIED".into()
-            } else {
-                ipv4("_tcp_arg1", representation)
-            };
-            format!("tcp_runtime::TcpSocket::listen({address}, {port}, {options})")
-        }
+        Listen => listen(call, exit.as_deref(), representation),
         Accept => {
-            let timeout = timeout(call, 1, representation);
+            let timeout = timeout(args, 1, representation);
             format!("_tcp_arg0.accept({timeout}).await")
         }
-        Connect => {
-            let address = ipv4("_tcp_arg0", representation);
-            let port = unsigned("_tcp_arg1", "u16", representation);
-            let timeout = timeout(call, 2, representation);
-            format!(
-                "tcp_runtime::TcpSocket::connect({address}, {port}, {options}, {timeout}).await"
-            )
-        }
+        Connect => connect(call, exit.as_deref(), representation),
         Receive => {
             let length = unsigned("_tcp_arg1", "usize", representation);
-            let timeout = timeout(call, 2, representation);
+            let timeout = timeout(args, 2, representation);
             format!("_tcp_arg0.recv({length}, {timeout}).await")
         }
-        Send => "_tcp_arg0.send(_tcp_arg1.as_bytes()).await".into(),
+        Send if call.args[1].ty.is_binary() => "_tcp_arg0.send(_tcp_arg1.as_bytes()).await".into(),
+        Send => send_iodata(call.args[1].ty, representation),
         Shutdown => r#"{
             let how = match _tcp_arg1 {
                 "read" => std::net::Shutdown::Read,
@@ -95,6 +83,108 @@ pub(super) fn emit<'a>(
     write!(rust, "{success} }}, Err(_error) => {error} }} }}").unwrap();
 }
 
+/// The result of a listen call. With an `exit`, the call makes it for a port
+/// or an address out of range, and for any address of the other family.
+fn listen(call: &TcpCall, exit: Option<&str>, representation: Representation<'_>) -> String {
+    let (args, _) = call.arguments();
+    let options = options(call);
+    let Some(exit) = exit else {
+        let port = unsigned("_tcp_arg0", "u16", representation);
+        let address = if args.len() == 1 {
+            "std::net::Ipv4Addr::UNSPECIFIED".into()
+        } else {
+            ipv4("_tcp_arg1", representation)
+        };
+        return format!("tcp_runtime::TcpSocket::listen(({address}, {port}).into(), {options})");
+    };
+    let address = bind_address("_tcp_arg1", args.get(1), call.mismatched, representation);
+    let port = integer_option("_tcp_arg0", "u16", representation);
+    format!(
+        "match {address}.zip({port}) {{ \
+         Some(_tcp_address) => tcp_runtime::TcpSocket::listen(_tcp_address.into(), {options}), \
+         None => {exit} }}"
+    )
+}
+
+/// The address to bind an IPv6 socket to, or None if OTP refuses it.
+pub(super) fn bind_address(
+    value: &str,
+    address: Option<&TypedExpr>,
+    mismatched: bool,
+    representation: Representation<'_>,
+) -> String {
+    match address {
+        _ if mismatched => "None::<std::net::Ipv6Addr>".into(),
+        Some(address) => address_option(value, address.ty, representation),
+        None => "Some(std::net::Ipv6Addr::UNSPECIFIED)".into(),
+    }
+}
+
+/// The result of a connect call. OTP checks the timeout, the address, its
+/// family and the port in turn. With an `exit`, the call makes it for every
+/// :einval, whether a part of the address is out of range or the system
+/// refuses it, as for a link-local address without its scope.
+fn connect(call: &TcpCall, exit: Option<&str>, representation: Representation<'_>) -> String {
+    let (args, _) = call.arguments();
+    let timeout = timeout(args, 2, representation);
+    let port = unsigned("_tcp_arg1", "u16", representation);
+    let options = options(call);
+    let connected = |address: &str| {
+        format!(
+            "tcp_runtime::TcpSocket::connect(({address}, {port}).into(), {options}, _tcp_timeout).await"
+        )
+    };
+    let result = if let Some(exit) = exit {
+        let address = address_option("_tcp_arg0", args[0].ty, representation);
+        let connected = if call.mismatched {
+            "Err::<tcp_runtime::TcpSocket, _>(tcp_runtime::TcpError::AddressFamilyUnsupported)"
+                .into()
+        } else {
+            connected("_tcp_address")
+        };
+        format!(
+            "match match {address} {{ \
+             Some(_tcp_address) => {connected}, \
+             None => Err(tcp_runtime::TcpError::Invalid) }} {{ \
+             Err(tcp_runtime::TcpError::Invalid) => {exit}, \
+             _tcp_result => _tcp_result }}"
+        )
+    } else {
+        connected(&ipv4("_tcp_arg0", representation))
+    };
+    format!("{{ let _tcp_timeout: Option<std::time::Duration> = {timeout}; {result} }}")
+}
+
+fn options(call: &TcpCall) -> String {
+    format!(
+        "tcp_runtime::TcpOptions {{ exit_on_close: {}, reuseaddr: {} }}",
+        call.options.exit_on_close, call.options.reuseaddr
+    )
+}
+
+/// Flattens the payload before sending any of it, because the VM refuses a
+/// term that is not iodata before the driver writes a byte.
+fn send_iodata(payload: Type, representation: Representation<'_>) -> String {
+    let payload = flatten("_tcp_arg1", payload, representation);
+    format!(
+        "{{ let _payload = {payload};
+           match _payload {{
+               Ok(_bytes) => _tcp_arg0.send(&_bytes).await,
+               Err(_) => Err(_tcp_arg0.refuse_payload()) }} }}"
+    )
+}
+
+/// The bytes of a payload, or an error if it is not iodata. OTP passes the
+/// payload on as an element of a list, where a bare byte is iodata too.
+pub(super) fn flatten(value: &str, payload: Type, representation: Representation<'_>) -> String {
+    let append = iodata::append_element(payload, representation);
+    format!(
+        "{{ let _source = {value};
+           (|| -> Result<Vec<u8>, RuntimeError> {{
+               let mut _iodata = Vec::new(); {append}; Ok(_iodata) }})() }}"
+    )
+}
+
 pub(super) fn ipv4(value: &str, representation: Representation<'_>) -> String {
     let octets = (0..4)
         .map(|field| unsigned(&format!("{value}.{field}"), "u8", representation))
@@ -102,12 +192,27 @@ pub(super) fn ipv4(value: &str, representation: Representation<'_>) -> String {
     format!("std::net::Ipv4Addr::new({})", octets.join(", "))
 }
 
-fn timeout(call: &TcpCall, index: usize, representation: Representation<'_>) -> String {
-    if call
-        .args
-        .get(index)
-        .is_none_or(|argument| argument.ty.is_atom())
-    {
+/// An address of either family, or None if one of its parts is out of range.
+pub(super) fn address_option(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    let Some(Shape::Tuple(parts)) = representation.shapes.get(ty) else {
+        unreachable!("validated IP address")
+    };
+    let (name, primitive) = if parts.len() == 8 {
+        ("Ipv6Addr", "u16")
+    } else {
+        ("Ipv4Addr", "u8")
+    };
+    let parts = (0..parts.len())
+        .map(|part| {
+            let part = integer_option(&format!("{value}.{part}"), primitive, representation);
+            format!("({part})?")
+        })
+        .collect::<Vec<_>>();
+    format!("(|| Some(std::net::{name}::new({})))()", parts.join(", "))
+}
+
+fn timeout(args: &[TypedExpr], index: usize, representation: Representation<'_>) -> String {
+    if args.get(index).is_none_or(|argument| argument.ty.is_atom()) {
         return "None".into();
     }
     let milliseconds = unsigned(&format!("_tcp_arg{index}"), "u64", representation);
@@ -117,4 +222,26 @@ fn timeout(call: &TcpCall, index: usize, representation: Representation<'_>) -> 
 pub(super) fn unsigned(value: &str, primitive: &str, representation: Representation<'_>) -> String {
     let conversion = integer_option(value, primitive, representation);
     format!("({conversion}).ok_or(RuntimeError::SocketArgument)?")
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../runtime/tcp_error.rs"]
+#[expect(
+    dead_code,
+    reason = "runtime template: generated programs use what the compiler's tests do not"
+)]
+mod tcp_error;
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::tcp_error::TcpError;
+
+    // Linux refuses an IPv6 address on an IPv4 socket with the error that it
+    // gives for an IPv6 socket where the kernel has no IPv6.
+    #[test]
+    fn names_an_address_family_that_the_system_lacks() {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let error = socket.connect("[::1]:9").unwrap_err();
+        assert_eq!(TcpError::from(error).atom(), "eafnosupport");
+    }
 }

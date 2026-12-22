@@ -57,6 +57,7 @@ impl ShapeLayout {
             distinct_float_keys,
             no_struct_tag,
             partial_fields,
+            ipv6_socket,
         } = self;
         ShapeLayout {
             shape: shape.project(Type::canonical_key),
@@ -70,6 +71,7 @@ impl ShapeLayout {
             distinct_float_keys: *distinct_float_keys,
             no_struct_tag: *no_struct_tag,
             partial_fields: *partial_fields,
+            ipv6_socket: *ipv6_socket,
         }
     }
 }

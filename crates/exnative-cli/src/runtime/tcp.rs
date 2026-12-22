@@ -3,7 +3,7 @@ use std::fmt;
 use std::future::{Future, poll_fn};
 use std::io::{self, ErrorKind, Read};
 use std::mem;
-use std::net::{Ipv4Addr, Shutdown, SocketAddrV4};
+use std::net::{Shutdown, SocketAddr};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
@@ -21,90 +21,7 @@ const READ_CHUNK: usize = 9 * 1024;
 #[derive(Clone, Copy, Debug)]
 pub struct TcpOptions {
     pub exit_on_close: bool,
-}
-
-impl Default for TcpOptions {
-    fn default() -> Self {
-        Self {
-            exit_on_close: true,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TcpError {
-    Already,
-    AddressInUse,
-    AddressNotAvailable,
-    BadFileDescriptor,
-    Closed,
-    ConnectionAborted,
-    ConnectionRefused,
-    ConnectionReset,
-    HostUnreachable,
-    Interrupted,
-    Invalid,
-    Io,
-    NetworkDown,
-    NetworkUnreachable,
-    NoMemory,
-    NotConnected,
-    Permission,
-    TimedOut,
-    Timeout,
-    Unsupported,
-}
-
-impl TcpError {
-    pub fn atom(self) -> &'static str {
-        match self {
-            Self::Already => "ealready",
-            Self::AddressInUse => "eaddrinuse",
-            Self::AddressNotAvailable => "eaddrnotavail",
-            Self::BadFileDescriptor => "ebadf",
-            Self::Closed => "closed",
-            Self::ConnectionAborted => "econnaborted",
-            Self::ConnectionRefused => "econnrefused",
-            Self::ConnectionReset => "econnreset",
-            Self::HostUnreachable => "ehostunreach",
-            Self::Interrupted => "eintr",
-            Self::Invalid => "einval",
-            Self::Io => "eio",
-            Self::NetworkDown => "enetdown",
-            Self::NetworkUnreachable => "enetunreach",
-            Self::NoMemory => "enomem",
-            Self::NotConnected => "enotconn",
-            Self::Permission => "eacces",
-            Self::TimedOut => "etimedout",
-            Self::Timeout => "timeout",
-            Self::Unsupported => "enotsup",
-        }
-    }
-}
-
-impl From<io::Error> for TcpError {
-    fn from(error: io::Error) -> Self {
-        match error.kind() {
-            ErrorKind::AddrInUse => Self::AddressInUse,
-            ErrorKind::AddrNotAvailable => Self::AddressNotAvailable,
-            ErrorKind::BrokenPipe => Self::Closed,
-            ErrorKind::ConnectionAborted => Self::ConnectionAborted,
-            ErrorKind::ConnectionRefused => Self::ConnectionRefused,
-            ErrorKind::ConnectionReset => Self::ConnectionReset,
-            ErrorKind::HostUnreachable => Self::HostUnreachable,
-            ErrorKind::Interrupted => Self::Interrupted,
-            ErrorKind::InvalidInput | ErrorKind::InvalidData => Self::Invalid,
-            ErrorKind::NetworkDown => Self::NetworkDown,
-            ErrorKind::NetworkUnreachable => Self::NetworkUnreachable,
-            ErrorKind::NotConnected => Self::NotConnected,
-            ErrorKind::OutOfMemory => Self::NoMemory,
-            ErrorKind::PermissionDenied => Self::Permission,
-            ErrorKind::TimedOut => Self::TimedOut,
-            ErrorKind::WouldBlock => Self::Timeout,
-            ErrorKind::Unsupported => Self::Unsupported,
-            _ => Self::Io,
-        }
-    }
+    pub reuseaddr: bool,
 }
 
 #[derive(Clone)]
@@ -271,9 +188,20 @@ impl ReadState {
 }
 
 impl TcpSocket {
-    pub fn listen(ip: Ipv4Addr, port: u16, options: TcpOptions) -> Result<Self, TcpError> {
-        let socket = TokioSocket::new_v4()?;
-        socket.bind(SocketAddrV4::new(ip, port).into())?;
+    pub fn listen(address: SocketAddr, options: TcpOptions) -> Result<Self, TcpError> {
+        // As in OTP, the system decides whether an IPv6 wildcard address
+        // takes IPv4 connections too.
+        let socket = match address {
+            SocketAddr::V4(_) => TokioSocket::new_v4()?,
+            SocketAddr::V6(_) => TokioSocket::new_v6()?,
+        };
+        // Linux reuses a port only if the connections left on it were opened
+        // with SO_REUSEADDR too, and accepted sockets inherit it from here.
+        // OTP ignores the option on Windows unless reuseport is also set,
+        // because SO_REUSEADDR would let another socket take a port in use
+        // there.
+        socket.set_reuseaddr(options.reuseaddr && cfg!(not(windows)))?;
+        socket.bind(address)?;
         let listener = socket.listen(5)?;
         let port = listener.local_addr()?.port();
         Ok(Self::new(
@@ -284,14 +212,13 @@ impl TcpSocket {
     }
 
     pub async fn connect(
-        ip: Ipv4Addr,
-        port: u16,
+        address: SocketAddr,
         options: TcpOptions,
         timeout: Option<Duration>,
     ) -> Result<Self, TcpError> {
-        let address = SocketAddrV4::new(ip, port);
         let stream = if immediate(timeout) {
-            let socket = RawSocket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+            let domain = Domain::for_address(address);
+            let socket = RawSocket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
             // Attempt the nonblocking connect once. socket2 returns immediately
             // if it would need to wait, and the attempt still reaches the peer.
             match socket.connect_timeout(&address.into(), Duration::ZERO) {
@@ -412,6 +339,17 @@ impl TcpSocket {
             Ok(())
         })
         .await
+    }
+
+    /// The error for a payload that is not iodata. OTP looks the port up
+    /// first, so a closed one reports `closed`. Otherwise the VM refuses the
+    /// payload before the driver sees it, so the `closed` that the first send
+    /// after EOF reports is still due to the next one.
+    pub fn refuse_payload(&self) -> TcpError {
+        match *lock(&self.0.state) {
+            State::Closed => TcpError::Closed,
+            _ => TcpError::Invalid,
+        }
     }
 
     pub fn shutdown(&self, mode: Shutdown) -> Result<(), TcpError> {

@@ -8554,12 +8554,25 @@
         passive-tcp = applicationTargetWith "actor" networkFixtures "passive-tcp" "NativePassiveTcp.main/0" { actorVendor = networkVendor; };
         shared-listener = applicationTargetWith "actor" networkFixtures "shared-listener" "NativeSharedTcpListener.main/0" { actorVendor = networkVendor; };
         shutdown-tcp = applicationTargetWith "actor" networkFixtures "shutdown-tcp" "NativeTcpShutdown.main/0" { actorVendor = networkVendor; };
+        reuseaddr-tcp = applicationTargetWith "actor" networkFixtures "reuseaddr-tcp" "NativeTcpReuseaddr.main/0" { actorVendor = networkVendor; };
+        iodata-tcp = applicationTargetWith "actor" networkFixtures "iodata-tcp" "NativeTcpIodata.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        ipv6-tcp = applicationTargetWith "actor" networkFixtures "ipv6-tcp" "NativeTcpIpv6.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
         http-loopback = applicationTargetWith "actor" ./examples "http-loopback" "ExNativeHttpLoopback.main/0" {
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;
         };
         passive-udp = applicationTargetWith "actor" networkFixtures "passive-udp" "NativePassiveUdp.main/0" { actorVendor = networkVendor; };
         shared-udp = applicationTargetWith "actor" networkFixtures "shared-udp" "NativeSharedUdp.main/0" { actorVendor = networkVendor; };
+        ipv6-udp = applicationTargetWith "actor" networkFixtures "ipv6-udp" "NativeUdpIpv6.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
       };
       actorNetworking = pkgs.runCommand "exnative-actor-networking-check" {
         nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];

@@ -4,7 +4,7 @@
 use std::fmt;
 use std::future::{Future, poll_fn};
 use std::io::{self, ErrorKind};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket as StdUdpSocket};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, ready};
@@ -20,19 +20,29 @@ use tokio::net::UdpSocket as TokioUdpSocket;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 const RECEIVE_BUFFER_SIZE: usize = 9 * 1024;
-const MAX_PAYLOAD_SIZE: usize = u16::MAX as usize - 20 - 8;
+// The length in an IPv4 header counts the header, and the one in IPv6 does not.
+const MAX_IPV4_PAYLOAD_SIZE: usize = u16::MAX as usize - 20 - 8;
+const MAX_IPV6_PAYLOAD_SIZE: usize = u16::MAX as usize - 8;
 const MAX_FINITE_TIMEOUT: Duration = Duration::from_millis(u32::MAX as u64 - 1);
 #[cfg(unix)]
 const MESSAGE_TOO_LARGE: i32 = libc::EMSGSIZE;
 #[cfg(windows)]
 const MESSAGE_TOO_LARGE: i32 = 10040; // WSAEMSGSIZE
+// The standard library has no error kind for this one.
+#[cfg(unix)]
+const ADDRESS_FAMILY_UNSUPPORTED: i32 = libc::EAFNOSUPPORT;
+#[cfg(windows)]
+const ADDRESS_FAMILY_UNSUPPORTED: i32 = 10047; // WSAEAFNOSUPPORT
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct UdpOptions;
+#[derive(Clone, Copy, Debug)]
+pub struct UdpOptions {
+    pub reuseaddr: bool,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UdpError {
     Already,
+    AddressFamilyUnsupported,
     AddressInUse,
     AddressNotAvailable,
     Closed,
@@ -57,6 +67,7 @@ impl UdpError {
     pub fn atom(self) -> &'static str {
         match self {
             Self::Already => "ealready",
+            Self::AddressFamilyUnsupported => "eafnosupport",
             Self::AddressInUse => "eaddrinuse",
             Self::AddressNotAvailable => "eaddrnotavail",
             Self::Closed => "closed",
@@ -83,6 +94,10 @@ impl From<io::Error> for UdpError {
     fn from(error: io::Error) -> Self {
         if error.raw_os_error() == Some(MESSAGE_TOO_LARGE) {
             return Self::MessageTooLarge;
+        }
+        // The system refuses an IPv6 socket this way where it has no IPv6.
+        if error.raw_os_error() == Some(ADDRESS_FAMILY_UNSUPPORTED) {
+            return Self::AddressFamilyUnsupported;
         }
         match error.kind() {
             ErrorKind::AddrInUse => Self::AddressInUse,
@@ -164,6 +179,7 @@ impl Drop for UdpOwner {
 }
 
 struct Socket {
+    ipv6: bool,
     port: u16,
     fd: Mutex<Option<UdpIo>>,
     closed: Notify,
@@ -255,14 +271,22 @@ impl UdpIo {
 
 impl UdpSocket {
     /// The current Tokio runtime must have its I/O driver enabled.
-    pub fn open(ip: Ipv4Addr, port: u16, _options: UdpOptions) -> Result<Self, UdpError> {
-        let socket = RawSocket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    pub fn open(address: SocketAddr, options: UdpOptions) -> Result<Self, UdpError> {
+        // As in OTP, the system decides whether an IPv6 wildcard address
+        // takes IPv4 packets too.
+        let domain = Domain::for_address(address);
+        let socket = RawSocket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
         socket.set_nonblocking(true)?;
-        socket.bind(&SocketAddrV4::new(ip, port).into())?;
+        // OTP ignores the option on Windows unless reuseport is also set.
+        if options.reuseaddr && cfg!(not(windows)) {
+            socket.set_reuse_address(true)?;
+        }
+        socket.bind(&address.into())?;
         let socket = StdUdpSocket::from(socket);
         let port = socket.local_addr()?.port();
         let fd = UdpIo::new(socket)?;
         Ok(Self(Arc::new(Socket {
+            ipv6: address.is_ipv6(),
             port,
             fd: Mutex::new(Some(fd)),
             closed: Notify::new(),
@@ -289,16 +313,32 @@ impl UdpSocket {
         self.0.closed.notify_waiters();
     }
 
-    pub async fn send(&self, ip: Ipv4Addr, port: u16, data: &[u8]) -> Result<(), UdpError> {
-        let _writer = self.0.writer.lock().await;
-        if data.len() > MAX_PAYLOAD_SIZE {
-            return Err(if self.is_open() {
-                UdpError::MessageTooLarge
-            } else {
-                UdpError::Closed
-            });
+    /// Whether the socket is open and can send to an address of this family.
+    /// OTP checks this before the port.
+    pub fn check_destination(&self, ip: IpAddr) -> Result<(), UdpError> {
+        if !self.is_open() {
+            Err(UdpError::Closed)
+        } else if ip.is_ipv6() != self.0.ipv6 {
+            Err(UdpError::AddressFamilyUnsupported)
+        } else {
+            Ok(())
         }
-        let destination = SocketAddrV4::new(ip, port);
+    }
+
+    /// Without data, the payload was not iodata.
+    pub async fn send(&self, ip: IpAddr, port: u16, data: Option<&[u8]>) -> Result<(), UdpError> {
+        let _writer = self.0.writer.lock().await;
+        self.check_destination(ip)?;
+        let data = data.ok_or(UdpError::Invalid)?;
+        let limit = if self.0.ipv6 {
+            MAX_IPV6_PAYLOAD_SIZE
+        } else {
+            MAX_IPV4_PAYLOAD_SIZE
+        };
+        if data.len() > limit {
+            return Err(UdpError::MessageTooLarge);
+        }
+        let destination = SocketAddr::new(ip, port);
         self.io(Direction::Write, None, |socket| {
             socket.send_to(data, destination)
         })
@@ -310,7 +350,7 @@ impl UdpSocket {
         &self,
         length: i64,
         timeout: Option<Duration>,
-    ) -> Result<(Ipv4Addr, u16, Vec<u8>), UdpError> {
+    ) -> Result<(SocketAddr, Vec<u8>), UdpError> {
         if !self.is_open() {
             return Err(UdpError::Closed);
         }
@@ -322,24 +362,19 @@ impl UdpSocket {
         let _reader = self.0.reader.try_lock().map_err(|_| UdpError::Already)?;
         // The pinned inet driver ignores the requested length for UDP. The
         // system receive call determines what happens beyond its 9 KiB buffer.
-        let (source, data) = self
-            .io(Direction::Read, timeout, |socket| {
-                let mut buffer = [0; RECEIVE_BUFFER_SIZE];
-                let (count, source) = socket.recv_from(&mut buffer)?;
-                let mut data = Vec::new();
-                data.try_reserve_exact(count)
-                    .map_err(|_| io::Error::from(ErrorKind::OutOfMemory))?;
-                data.extend_from_slice(&buffer[..count]);
-                Ok((source, data))
-            })
-            .await?;
-        let SocketAddr::V4(source) = source else {
-            return Err(UdpError::Invalid);
-        };
-        Ok((*source.ip(), source.port(), data))
+        self.io(Direction::Read, timeout, |socket| {
+            let mut buffer = [0; RECEIVE_BUFFER_SIZE];
+            let (count, source) = socket.recv_from(&mut buffer)?;
+            let mut data = Vec::new();
+            data.try_reserve_exact(count)
+                .map_err(|_| io::Error::from(ErrorKind::OutOfMemory))?;
+            data.extend_from_slice(&buffer[..count]);
+            Ok((source, data))
+        })
+        .await
     }
 
-    fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         lock(&self.0.fd).is_some()
     }
 

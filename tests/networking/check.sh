@@ -23,8 +23,13 @@ compare() {
 compare passive-tcp NativePassiveTcp.main
 compare shared-listener NativeSharedTcpListener.main
 compare shutdown-tcp NativeTcpShutdown.main
+compare reuseaddr-tcp NativeTcpReuseaddr.main
+# The VM logs every payload it refuses to send, for UDP too.
+compare iodata-tcp 'Logger.configure(level: :none); NativeTcpIodata.main'
+compare ipv6-tcp NativeTcpIpv6.main
 compare passive-udp NativePassiveUdp.main
 compare shared-udp NativeSharedUdp.main
+compare ipv6-udp 'Logger.configure(level: :none); NativeUdpIpv6.main'
 
 http_server=$(jq -er '."http-loopback".executable' "$paths") || exit
 coproc HTTP_SERVER {
@@ -64,4 +69,21 @@ run 1 exn check "$sources/passive-tcp.ex" --native --entry NativePassiveTcp.main
 last_diagnostic EXN-TARGET 'gen_tcp.listen/2 requires the actor target; build with --actor'
 run 1 exn check "$sources/passive-udp.ex" --native --entry NativePassiveUdp.main/0 --diagnostics json
 last_diagnostic EXN-TARGET 'gen_udp.open/2 requires the actor target; build with --actor'
-printf 'Passive IPv4 TCP and UDP behavior matched pinned Elixir with one and four actor workers\n'
+run 1 exn check "$sources/reuseaddr-tcp.ex" --actor --entry NativeTcpReuseaddr.not_boolean/0 --diagnostics json
+last_diagnostic EXN-ACTOR-UNSUPPORTED \
+    'TCP currently requires passive binary raw options. Listen accepts an IPv4 :ip option and a literal boolean :reuseaddr, and both calls accept a literal boolean :exit_on_close.'
+run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.not_boolean/0 --diagnostics json
+last_diagnostic EXN-ACTOR-UNSUPPORTED \
+    'TCP currently requires passive binary raw options. Listen accepts an IPv6 :ip option and a literal boolean :reuseaddr, and both calls accept a literal boolean :exit_on_close.'
+run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.host_name/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected an IPv6 address as an eight-integer tuple'
+run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.host_name_without_family/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected an IPv4 address as a four-integer tuple'
+run 1 exn check "$sources/ipv6-udp.ex" --actor --entry NativeUdpIpv6.not_boolean/0 --diagnostics json
+last_diagnostic EXN-ACTOR-UNSUPPORTED \
+    'UDP currently requires literal :binary and active: false options with an optional IPv6 :ip and an optional literal boolean :reuseaddr'
+run 1 exn check "$sources/ipv6-udp.ex" --actor --entry NativeUdpIpv6.host_name/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected an IPv4 address as a four-integer tuple'
+run 1 exn check "$sources/ipv6-udp.ex" --actor --entry NativeUdpIpv6.host_name_from_ipv6/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected an IPv6 address as an eight-integer tuple'
+printf 'Passive TCP and UDP over IPv4 and IPv6 matched pinned Elixir with one and four actor workers\n'

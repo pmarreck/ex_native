@@ -32,6 +32,7 @@ struct StorageKey {
     iso_inspection: bool,
     distinct_float_keys: bool,
     no_struct_tag: bool,
+    ipv6_socket: bool,
 }
 
 impl Storage {
@@ -73,6 +74,7 @@ impl Storage {
             distinct_float_keys,
             no_struct_tag,
             partial_fields: _,
+            ipv6_socket,
         } = layout;
         if recursive_map.is_some() || matches!(shape, Shape::Union(items) if items.is_empty()) {
             self.reserve(id);
@@ -104,6 +106,7 @@ impl Storage {
             iso_inspection: *iso_inspection,
             distinct_float_keys: *distinct_float_keys,
             no_struct_tag: *no_struct_tag,
+            ipv6_socket: *ipv6_socket,
         };
         let storage = *self.ids.entry(key).or_insert_with(|| {
             let next = self.witnesses.len();

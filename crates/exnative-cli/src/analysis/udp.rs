@@ -1,3 +1,4 @@
+use super::tcp::{IpFamily, split_exit};
 use super::{Adapter, Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -40,9 +41,25 @@ impl UdpOperation {
 
 pub struct UdpCall {
     pub operation: UdpOperation,
+    /// The call's arguments, and after them its exit if `exits` is set.
     pub args: Vec<TypedExpr>,
+    /// Only open takes it.
+    pub reuseaddr: bool,
+    /// Set when the socket or the address may be IPv6. As in OTP, open and
+    /// send then exit with :badarg for an address out of range, and open for a
+    /// port out of range. An IPv4 call raises an ArgumentError for them instead.
+    exits: bool,
+    /// Set when the options to open name another family than the address has.
+    pub mismatched: bool,
     pub success: Type,
     pub error: Option<Type>,
+}
+
+impl UdpCall {
+    /// The arguments to evaluate, and the exit for those that OTP refuses.
+    pub fn arguments(&self) -> (&[TypedExpr], Option<&TypedExpr>) {
+        split_exit(&self.args, self.exits)
+    }
 }
 
 impl Analyzer<'_> {
@@ -58,43 +75,63 @@ impl Analyzer<'_> {
         }
         self.record_capability("actor-context", adapter.name);
         let operation = adapter.operation;
-        if operation != Open && !matches!(self.shapes.get(args[0].ty), Some(Shape::UdpSocket)) {
-            return Err(self.reject("EXN-TYPE", "expected a local UDP socket", &args[0].span));
-        }
-        match operation {
+        let sockets = match operation {
+            Open => Vec::new(),
+            _ => self.udp_families(args[0].ty).ok_or_else(|| {
+                self.reject("EXN-TYPE", "expected a local UDP socket", &args[0].span)
+            })?,
+        };
+        let mut reuseaddr = false;
+        let mut mismatched = false;
+        let mut exits = false;
+        let payload = match operation {
             Open => {
                 self.require_integer(Adapter::Udp(adapter), &args[0])?;
-                let ip = self.udp_options(args.remove(1))?;
-                args.extend(ip);
+                let named = IpFamily::named(&args[1]);
+                let ip;
+                (ip, reuseaddr) = self.udp_options(args.remove(1), named)?;
+                let address = ip.map(|(ip, family)| {
+                    args.push(ip);
+                    family
+                });
+                let family;
+                (family, mismatched) = IpFamily::settle(named, address);
+                exits = mismatched || family == IpFamily::Inet6;
+                Some(self.shapes.udp_socket(family == IpFamily::Inet6))
             }
+            Port => Some(Type::Integer),
             Send => {
-                self.require_ipv4(&args[1])?;
+                let addresses = self.require_destination(&args[1], &sockets)?;
                 self.require_integer(Adapter::Udp(adapter), &args[2])?;
+                // OTP takes any term here and answers :einval for one that is
+                // not iodata, so no payload type is an error.
                 if !args[3].ty.is_binary() {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "passive gen_udp.send/4 requires a binary payload",
-                        &args[3].span,
-                    ));
+                    self.record_capability("iodata", adapter.name);
                 }
+                exits = sockets != [IpFamily::Inet] || addresses != [IpFamily::Inet];
+                None
             }
             Receive => {
                 self.require_integer(Adapter::Udp(adapter), &args[1])?;
                 if let Some(timeout) = args.get(2) {
                     self.require_socket_timeout(timeout)?;
                 }
+                // As in OTP, an IPv6 socket reports an IPv4 sender's address
+                // as an IPv6 one, so the socket alone decides its size.
+                let peers = sockets.iter().map(|family| match family {
+                    IpFamily::Inet => self.shapes.tuple(vec![Type::Integer; 4]),
+                    IpFamily::Inet6 => self.shapes.tuple(vec![Type::Integer; 8]),
+                });
+                let peers = peers.collect::<Vec<_>>();
+                let peer = self.shapes.union(peers);
+                Some(self.shapes.tuple(vec![peer, Type::Integer, Type::Binary]))
             }
-            Port | Close => {}
-        }
-        let payload = match operation {
-            Open => Some(self.shapes.udp_socket()),
-            Port => Some(Type::Integer),
-            Receive => {
-                let ip = self.shapes.tuple(vec![Type::Integer; 4]);
-                Some(self.shapes.tuple(vec![ip, Type::Integer, Type::Binary]))
-            }
-            Send | Close => None,
+            Close => None,
         };
+        if exits {
+            let exit = self.badarg_exit(&args[0], span);
+            args.push(exit);
+        }
         let success = payload.map_or(Type::ATOM, |payload| {
             self.shapes.tuple(vec![Type::ATOM, payload])
         });
@@ -108,17 +145,93 @@ impl Analyzer<'_> {
             ExprKind::Udp(UdpCall {
                 operation,
                 args,
+                reuseaddr,
+                exits,
+                mismatched,
                 success,
                 error,
             }),
         ))
     }
 
-    fn udp_options(&self, expression: TypedExpr) -> Result<Option<TypedExpr>, Diagnostic> {
+    /// Lowers inet.port/1 for a socket whose family only the running program
+    /// knows. The dispatcher has recorded that call as a TCP one. A program
+    /// has a TCP socket only from a gen_tcp call, which would have recorded
+    /// the capability first.
+    pub(super) fn lower_either_udp_port(
+        &mut self,
+        name: &'static str,
+        args: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let capabilities = &mut self.reachability.capabilities;
+        if capabilities
+            .get("tcp")
+            .is_some_and(|path| path.ends_with(&[name.to_owned(), "tcp".to_owned()]))
+        {
+            capabilities.remove("tcp");
+        }
+        let adapter = UdpAdapter {
+            operation: UdpOperation::Port,
+            name,
+        };
+        self.record_capability("udp", name);
+        self.lower_udp(adapter, args, span)
+    }
+
+    /// The families that a UDP socket of this type may have, or None if it
+    /// may be another term.
+    pub(super) fn udp_families(&self, ty: Type) -> Option<Vec<IpFamily>> {
+        let sockets = self.shapes.alternatives(&ty).iter();
+        let family = |&socket| match self.shapes.get(socket) {
+            Some(Shape::UdpSocket) if self.shapes.is_ipv6_socket(socket) => Some(IpFamily::Inet6),
+            Some(Shape::UdpSocket) => Some(IpFamily::Inet),
+            _ => None,
+        };
+        sockets.map(family).collect()
+    }
+
+    /// The families that the address to send to may have. The diagnostic for
+    /// any other term describes the socket's own family.
+    fn require_destination(
+        &self,
+        address: &TypedExpr,
+        sockets: &[IpFamily],
+    ) -> Result<Vec<IpFamily>, Diagnostic> {
+        let family = |&ty| match self.shapes.get(ty) {
+            Some(Shape::Tuple(parts)) if parts.iter().all(|ty| ty.is_integer()) => {
+                match parts.len() {
+                    4 => Some(IpFamily::Inet),
+                    8 => Some(IpFamily::Inet6),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let addresses = self.shapes.alternatives(&address.ty).iter();
+        match addresses.map(family).collect() {
+            Some(families) => Ok(families),
+            None => Ok(vec![self.require_ip(address, sockets.first().copied())?]),
+        }
+    }
+
+    /// The address to open a socket on with its family, and whether to reuse
+    /// it.
+    fn udp_options(
+        &self,
+        expression: TypedExpr,
+        named: Option<IpFamily>,
+    ) -> Result<(Option<(TypedExpr, IpFamily)>, bool), Diagnostic> {
         let invalid = || {
+            let family = match named {
+                None | Some(IpFamily::Inet) => "IPv4",
+                Some(IpFamily::Inet6) => "IPv6",
+            };
             self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
-                "UDP currently requires literal :binary and active: false options with an optional IPv4 :ip",
+                format!(
+                    "UDP currently requires literal :binary and active: false options with an optional {family} :ip and an optional literal boolean :reuseaddr"
+                ),
                 &expression.span,
             )
         };
@@ -127,10 +240,12 @@ impl Analyzer<'_> {
         };
         let mut binary = false;
         let mut passive = false;
+        let mut reuseaddr = false;
         let mut ip = None;
         for item in items {
             match item.kind {
                 ExprKind::Atom(value) if value == "binary" => binary = true,
+                ExprKind::Atom(value) if matches!(value.as_str(), "inet" | "inet6") => {}
                 ExprKind::Tuple(fields) => {
                     let [key, value] = <[_; 2]>::try_from(fields).map_err(|_| invalid())?;
                     let ExprKind::Atom(key) = key.kind else {
@@ -138,9 +253,14 @@ impl Analyzer<'_> {
                     };
                     match (key.as_str(), &value.kind) {
                         ("active", ExprKind::Atom(value)) if value == "false" => passive = true,
+                        ("reuseaddr", ExprKind::Atom(value))
+                            if matches!(value.as_str(), "true" | "false") =>
+                        {
+                            reuseaddr = value == "true";
+                        }
                         ("ip", _) if ip.is_none() => {
-                            self.require_ipv4(&value)?;
-                            ip = Some(value);
+                            let family = self.require_ip(&value, named)?;
+                            ip = Some((value, family));
                         }
                         _ => return Err(invalid()),
                     }
@@ -151,6 +271,6 @@ impl Analyzer<'_> {
         if !binary || !passive {
             return Err(invalid());
         }
-        Ok(ip)
+        Ok((ip, reuseaddr))
     }
 }

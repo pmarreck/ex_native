@@ -164,6 +164,9 @@ struct ShapeLayout<T = Type> {
     // Set after maps:remove/maps:take so known field types narrow a hit
     // without claiming the key is guaranteed present.
     partial_fields: bool,
+    // Whether a UDP socket is an IPv6 one, which decides the peer addresses that
+    // it reports. The sockets of both families share one Rust type.
+    ipv6_socket: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -311,6 +314,7 @@ impl Shapes {
             distinct_float_keys: false,
             no_struct_tag: false,
             partial_fields: false,
+            ipv6_socket: false,
         })
     }
 
@@ -1179,6 +1183,7 @@ impl Shapes {
                 distinct_float_keys: false,
                 no_struct_tag: false,
                 partial_fields: false,
+                ipv6_socket: false,
             }),
         }
     }
@@ -1274,6 +1279,7 @@ impl Shapes {
             distinct_float_keys,
             no_struct_tag: false,
             partial_fields: false,
+            ipv6_socket: false,
         })
     }
 
@@ -1318,6 +1324,7 @@ impl Shapes {
             distinct_float_keys: false,
             no_struct_tag: false,
             partial_fields: false,
+            ipv6_socket: false,
         })
     }
 
@@ -1335,6 +1342,7 @@ impl Shapes {
             distinct_float_keys: false,
             no_struct_tag: false,
             partial_fields: false,
+            ipv6_socket: false,
         })
     }
 
@@ -1478,6 +1486,7 @@ impl Shapes {
             distinct_float_keys: false,
             no_struct_tag: false,
             partial_fields: false,
+            ipv6_socket: false,
         })
     }
 
@@ -1549,8 +1558,24 @@ impl Shapes {
         self.intern(Shape::RawFile { binary })
     }
 
-    pub fn udp_socket(&mut self) -> Type {
-        self.intern(Shape::UdpSocket)
+    pub fn udp_socket(&mut self, ipv6: bool) -> Type {
+        self.intern_layout(ShapeLayout {
+            shape: Shape::UdpSocket,
+            first_tuple_atom: None,
+            tuple_tags: BTreeMap::new(),
+            start_targets: None,
+            io_scan_callback: None,
+            configured_fields: None,
+            recursive_map: None,
+            iso_inspection: false,
+            distinct_float_keys: false,
+            no_struct_key: false,
+            ipv6_socket: ipv6,
+        })
+    }
+
+    pub fn is_ipv6_socket(&self, ty: Type) -> bool {
+        matches!(ty, Type::Shape(id) if self.shapes[id.0].ipv6_socket)
     }
 
     pub fn stream_iterate(&mut self, initial: Type, next: Type) -> Type {
@@ -1578,6 +1603,7 @@ impl Shapes {
             distinct_float_keys: false,
             no_struct_tag: false,
             partial_fields: false,
+            ipv6_socket: false,
         })
     }
 

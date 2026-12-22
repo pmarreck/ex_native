@@ -2625,15 +2625,34 @@ networking	instructions	7227278	7228578	env EXN_WORKER_THREADS=4 exnative-applic
 networking	instructions	2209900269	2209627068	elixir -r networking/shutdown-tcp.ex -e NativeTcpShutdown.main()
 networking	instructions	7331375	7342319	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	7436020	7440634	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	2193115121	2192970000	elixir -r networking/reuseaddr-tcp.ex -e NativeTcpReuseaddr.main()
+networking	instructions	7436045	7440391	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	7564200	7558848	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	2301006715	2300620964	elixir -r networking/iodata-tcp.ex -e Logger.configure(level: :none); NativeTcpIodata.main()
+networking	instructions	7824228	7908166	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	8016731	8009726	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	2443019962	2443025521	elixir -r networking/ipv6-tcp.ex -e NativeTcpIpv6.main()
+networking	instructions	8106927	8145481	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	8251162	8322046	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2272622057	2272057899	elixir -r networking/passive-udp.ex -e NativePassiveUdp.main()
 networking	instructions	7533702	7547118	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	7643947	7649999	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2181946204	2182121730	elixir -r networking/shared-udp.ex -e NativeSharedUdp.main()
 networking	instructions	7086075	7087140	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	7166122	7172890	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	2949428455	2947581022	elixir -r networking/ipv6-udp.ex -e Logger.configure(level: :none); NativeUdpIpv6.main()
+networking	instructions	9350286	9544958	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	9467740	9615910	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2887686749	2887684367	exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
 networking	instructions	2312696174	2312707868	exn check networking/passive-tcp.ex --native --entry NativePassiveTcp.main/0 --diagnostics json
 networking	instructions	2307557354	2307558491	exn check networking/passive-udp.ex --native --entry NativePassiveUdp.main/0 --diagnostics json
+networking	instructions	2942556714	2942555752	exn check networking/reuseaddr-tcp.ex --actor --entry NativeTcpReuseaddr.not_boolean/0 --diagnostics json
+networking	instructions	2991553319	2991558329	exn check networking/ipv6-tcp.ex --actor --entry NativeTcpIpv6.not_boolean/0 --diagnostics json
+networking	instructions	2991621708	2991542718	exn check networking/ipv6-tcp.ex --actor --entry NativeTcpIpv6.host_name/0 --diagnostics json
+networking	instructions	2991536057	2991537846	exn check networking/ipv6-tcp.ex --actor --entry NativeTcpIpv6.host_name_without_family/0 --diagnostics json
+networking	instructions	3129351656	3129341058	exn check networking/ipv6-udp.ex --actor --entry NativeUdpIpv6.not_boolean/0 --diagnostics json
+networking	instructions	3129440403	3129365346	exn check networking/ipv6-udp.ex --actor --entry NativeUdpIpv6.host_name/0 --diagnostics json
+networking	instructions	3129396454	3129386793	exn check networking/ipv6-udp.ex --actor --entry NativeUdpIpv6.host_name_from_ipv6/0 --diagnostics json
 networking	backstop	120	-	ten times the longest command, 2 s: exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
 numeric	instructions	2095761845	2095973556	elixir -r fixtures/bitwise.ex -e BoundedBitwise.main()
 numeric	instructions	47591	47591	exnative-application-0.0.0

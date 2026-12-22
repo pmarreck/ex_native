@@ -1,4 +1,4 @@
-use super::{Adapter, Analyzer, ExprKind, Shape, Type, TypedExpr};
+use super::{Adapter, Analyzer, ExprKind, RaiseOrigin, Shape, TransferKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -53,12 +53,79 @@ impl TcpOperation {
     }
 }
 
+/// The literal options of a listen or connect call that change its socket.
+#[derive(Clone, Copy)]
+pub struct TcpOptions {
+    pub exit_on_close: bool,
+    /// Only listen takes it.
+    pub reuseaddr: bool,
+}
+
+impl Default for TcpOptions {
+    /// What OTP does without them.
+    fn default() -> Self {
+        Self {
+            exit_on_close: true,
+            reuseaddr: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum IpFamily {
+    Inet,
+    Inet6,
+}
+
+impl IpFamily {
+    /// The family that a call's options name. OTP takes the first of several.
+    pub(super) fn named(options: &TypedExpr) -> Option<Self> {
+        let ExprKind::List { items, .. } = &options.kind else {
+            return None;
+        };
+        items.iter().find_map(|item| match &item.kind {
+            ExprKind::Atom(name) if name == "inet" => Some(Self::Inet),
+            ExprKind::Atom(name) if name == "inet6" => Some(Self::Inet6),
+            _ => None,
+        })
+    }
+
+    /// The family of a call's socket, and whether the address has the other
+    /// one. The address decides the family that no option names.
+    pub(super) fn settle(named: Option<Self>, address: Option<Self>) -> (Self, bool) {
+        let family = named.or(address).unwrap_or(Self::Inet);
+        (family, address.is_some_and(|address| address != family))
+    }
+}
+
 pub struct TcpCall {
     pub operation: TcpOperation,
+    /// The call's arguments, and after them its exit if `exits` is set.
     pub args: Vec<TypedExpr>,
-    pub exit_on_close: bool,
+    pub options: TcpOptions,
+    /// Set when the socket or the address is IPv6. As in OTP, the call then
+    /// exits with :badarg for an address or a listen port out of range. An
+    /// IPv4 call raises an ArgumentError for them instead.
+    exits: bool,
+    /// Set when the options name another family than the address has.
+    pub mismatched: bool,
     pub success: Type,
     pub error: Option<Type>,
+}
+
+impl TcpCall {
+    /// The arguments to evaluate, and the exit for those that OTP refuses.
+    pub fn arguments(&self) -> (&[TypedExpr], Option<&TypedExpr>) {
+        split_exit(&self.args, self.exits)
+    }
+}
+
+/// Separates the arguments of a call from the exit that follows them.
+pub(super) fn split_exit(args: &[TypedExpr], exits: bool) -> (&[TypedExpr], Option<&TypedExpr>) {
+    match args.split_last() {
+        Some((exit, args)) if exits => (args, Some(exit)),
+        _ => (args, None),
+    }
 }
 
 impl Analyzer<'_> {
@@ -72,10 +139,14 @@ impl Analyzer<'_> {
         if self.target != super::Target::Actor {
             return Err(self.actor_error(adapter.name, span));
         }
+        if adapter.operation == Port && self.udp_families(args[0].ty).is_some() {
+            return self.lower_either_udp_port(adapter.name, args, span);
+        }
         self.record_capability("actor-context", adapter.name);
         let operation = adapter.operation;
         let full_adapter = Adapter::Tcp(adapter);
-        let mut exit_on_close = true;
+        let mut options = TcpOptions::default();
+        let (mut named, mut address) = (None, None);
         let socket = self.shapes.tcp_socket();
         if !operation.creates_socket() || operation == Accept {
             self.require_tcp_socket(&args[0])?;
@@ -83,15 +154,19 @@ impl Analyzer<'_> {
         match operation {
             Listen => {
                 self.require_integer(full_adapter, &args[0])?;
-                let (ip, flag) = self.tcp_options(args.remove(1), true)?;
-                exit_on_close = flag;
-                args.extend(ip);
+                named = IpFamily::named(&args[1]);
+                let (ip, given) = self.tcp_options(args.remove(1), true)?;
+                options = given;
+                if let Some((ip, family)) = ip {
+                    address = Some(family);
+                    args.push(ip);
+                }
             }
             Connect => {
-                self.require_ipv4(&args[0])?;
+                named = IpFamily::named(&args[2]);
+                address = Some(self.require_ip(&args[0], named)?);
                 self.require_integer(full_adapter, &args[1])?;
-                let (_, flag) = self.tcp_options(args.remove(2), false)?;
-                exit_on_close = flag;
+                (_, options) = self.tcp_options(args.remove(2), false)?;
                 if let Some(timeout) = args.get(2) {
                     self.require_socket_timeout(timeout)?;
                 }
@@ -108,12 +183,10 @@ impl Analyzer<'_> {
                 }
             }
             Send => {
+                // OTP takes any term here and answers :einval for one that is
+                // not iodata, so no payload type is an error.
                 if !args[1].ty.is_binary() {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "passive gen_tcp.send/2 requires a binary payload",
-                        &args[1].span,
-                    ));
+                    self.record_capability("iodata", adapter.name);
                 }
             }
             Shutdown => {
@@ -128,6 +201,12 @@ impl Analyzer<'_> {
                 }
             }
             Port | Close => {}
+        }
+        let (family, mismatched) = IpFamily::settle(named, address);
+        let exits = mismatched || family == IpFamily::Inet6;
+        if exits {
+            let exit = self.badarg_exit(&args[0], span);
+            args.push(exit);
         }
         let success = match operation {
             Listen | Accept | Connect => self.shapes.tuple(vec![Type::ATOM, socket]),
@@ -147,7 +226,9 @@ impl Analyzer<'_> {
             ExprKind::Tcp(TcpCall {
                 operation,
                 args,
-                exit_on_close,
+                options,
+                exits,
+                mismatched,
                 success,
                 error,
             }),
@@ -161,7 +242,55 @@ impl Analyzer<'_> {
         Err(self.reject("EXN-TYPE", "expected a local TCP socket", &expression.span))
     }
 
-    pub(super) fn require_ipv4(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
+    /// The exit for an address or a port that OTP refuses. The call makes it
+    /// once it has evaluated all of its arguments.
+    pub(super) fn badarg_exit(&mut self, argument: &TypedExpr, span: &Span) -> TypedExpr {
+        let id = format!("{}.badarg", argument.id);
+        let reason = TypedExpr {
+            id: format!("{id}.reason"),
+            span: span.clone(),
+            ty: self.shapes.atom("badarg"),
+            kind: ExprKind::Atom("badarg".into()),
+        };
+        self.observed_exits.insert(reason.ty);
+        let origin = self
+            .caught_stack_layout
+            .and_then(|_| self.source_origin())
+            .map(RaiseOrigin::Call);
+        TypedExpr {
+            id,
+            span: span.clone(),
+            ty: Type::ATOM,
+            kind: ExprKind::Transfer(TransferKind::Exit, Box::new(reason), origin),
+        }
+    }
+
+    /// The family of an address, which its size decides. The diagnostic for
+    /// any other term describes the family that the options name.
+    pub(super) fn require_ip(
+        &self,
+        expression: &TypedExpr,
+        named: Option<IpFamily>,
+    ) -> Result<IpFamily, Diagnostic> {
+        let parts = match self.shapes.get(expression.ty) {
+            Some(Shape::Tuple(parts)) if parts.iter().all(|ty| ty.is_integer()) => parts.len(),
+            _ => 0,
+        };
+        match (parts, named) {
+            (8, _) => Ok(IpFamily::Inet6),
+            (4, _) | (_, None | Some(IpFamily::Inet)) => {
+                self.require_ipv4(expression)?;
+                Ok(IpFamily::Inet)
+            }
+            (_, Some(IpFamily::Inet6)) => Err(self.reject(
+                "EXN-TYPE",
+                "expected an IPv6 address as an eight-integer tuple",
+                &expression.span,
+            )),
+        }
+    }
+
+    fn require_ipv4(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
         if matches!(self.shapes.get(expression.ty), Some(Shape::Tuple(fields))
             if fields.len() == 4 && fields.iter().all(|ty| ty.is_integer()))
         {
@@ -191,11 +320,18 @@ impl Analyzer<'_> {
         &self,
         expression: TypedExpr,
         listen: bool,
-    ) -> Result<(Option<TypedExpr>, bool), Diagnostic> {
+    ) -> Result<(Option<(TypedExpr, IpFamily)>, TcpOptions), Diagnostic> {
+        let named = IpFamily::named(&expression);
         let invalid = || {
+            let family = match named {
+                None | Some(IpFamily::Inet) => "IPv4",
+                Some(IpFamily::Inet6) => "IPv6",
+            };
             self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
-                "TCP currently requires passive binary raw options. Listen accepts an IPv4 :ip option, and both calls accept :exit_on_close.",
+                format!(
+                    "TCP currently requires passive binary raw options. Listen accepts an {family} :ip option and a literal boolean :reuseaddr, and both calls accept a literal boolean :exit_on_close."
+                ),
                 &expression.span,
             )
         };
@@ -204,11 +340,12 @@ impl Analyzer<'_> {
         };
         let mut binary = false;
         let mut passive = false;
-        let mut exit = true;
+        let mut options = TcpOptions::default();
         let mut ip = None;
         for item in items {
             match item.kind {
                 ExprKind::Atom(value) if value == "binary" => binary = true,
+                ExprKind::Atom(value) if matches!(value.as_str(), "inet" | "inet6") => {}
                 ExprKind::Tuple(fields) => {
                     let [key, value] = <[_; 2]>::try_from(fields).map_err(|_| invalid())?;
                     let ExprKind::Atom(key) = key.kind else {
@@ -221,11 +358,16 @@ impl Analyzer<'_> {
                         ("exit_on_close", ExprKind::Atom(value))
                             if matches!(value.as_str(), "true" | "false") =>
                         {
-                            exit = value == "true";
+                            options.exit_on_close = value == "true";
+                        }
+                        ("reuseaddr", ExprKind::Atom(value))
+                            if listen && matches!(value.as_str(), "true" | "false") =>
+                        {
+                            options.reuseaddr = value == "true";
                         }
                         ("ip", _) if listen && ip.is_none() => {
-                            self.require_ipv4(&value)?;
-                            ip = Some(value);
+                            let family = self.require_ip(&value, named)?;
+                            ip = Some((value, family));
                         }
                         _ => return Err(invalid()),
                     }
@@ -236,6 +378,6 @@ impl Analyzer<'_> {
         if !binary || !passive {
             return Err(invalid());
         }
-        Ok((ip, exit))
+        Ok((ip, options))
     }
 }

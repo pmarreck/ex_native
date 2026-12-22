@@ -1685,6 +1685,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         if program.uses_tcp() {
             rust.push_str("\nmod tcp_runtime {\n");
             rust.push_str(include_str!("runtime/tcp.rs"));
+            rust.push_str(include_str!("runtime/tcp_error.rs"));
             rust.push_str("\n}\n");
         }
         if program.uses_udp() {
