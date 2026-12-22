@@ -15,6 +15,8 @@ defmodule NativeComprehensions do
     empty = for _ <- [], do: IO.puts("unreachable")
     IO.puts(empty === [])
 
+    discard_empty([])
+
     range = for number <- 5..1//-2, number !== 3, do: number
     IO.puts(range === [5, 1])
 
@@ -62,6 +64,11 @@ defmodule NativeComprehensions do
 
   def tagged_map do
     for item <- %{__struct__: :missing_enumerable, value: :entry}, do: IO.puts(item)
+  end
+
+  defp discard_empty(values) do
+    for value <- values, do: IO.inspect(value)
+    IO.puts("done")
   end
 
   defp map_entries do

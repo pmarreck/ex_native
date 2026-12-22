@@ -103,7 +103,7 @@ check enum-string-join string-join NativeStringJoin.main $'enumerable\nseparator
 check enum-string-join string-join NativeStringJoin.main $'enumerable\nseparator\nmapper\n\n' map-join empty
 
 prefix=$'2\n5\n5\ntrue\n'
-suffix=$'true\ntrue\ntrue\ntrue\n'
+suffix=$'true\ntrue\ndone\ntrue\ntrue\n'
 check comprehensions comprehensions NativeComprehensions.main "$prefix"$'0\nempty\n'"$suffix"
 check comprehensions comprehensions NativeComprehensions.main "$prefix"$'1\nyes\n'"$suffix" skip yes
 check comprehensions comprehensions NativeComprehensions.main "$prefix"$'2\nother\n'"$suffix" same same other last

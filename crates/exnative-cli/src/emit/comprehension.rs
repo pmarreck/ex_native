@@ -3,6 +3,7 @@ use crate::analysis::{
     ExprKind, ForCollection, FunctionId, Projection, StreamOperation, Type, TypedExpr,
 };
 use crate::shapes::Shape;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -192,7 +193,12 @@ pub(super) fn collect<'a>(
         rust.push_str("; ");
     }
     match collection {
-        ForCollection::List => rust.push_str("let mut _collected = Vec::new(); "),
+        ForCollection::List => {
+            let item = element
+                .or_else(|| representation.shapes.list_element(expr.ty).flatten())
+                .map(|ty| representation.rust_type(ty));
+            rust.push_str(&list_collector_declaration(item));
+        }
         ForCollection::Binary => rust.push_str(if seed.is_some() {
             "let mut _collected = _for_seed.as_bytes().to_vec(); "
         } else {
@@ -334,5 +340,32 @@ fn map_variants<T>(
         rust.push_str("} ");
     } else {
         emit(rust, &variants[0]);
+    }
+}
+
+fn list_collector_declaration(element: Option<Cow<'_, str>>) -> String {
+    let item = element.as_deref().unwrap_or("()");
+    format!("let mut _collected: Vec<{item}> = Vec::new(); ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::list_collector_declaration;
+    use std::borrow::Cow;
+
+    #[test]
+    fn empty_list_comprehension_annotates_unit_element_type() {
+        assert_eq!(
+            list_collector_declaration(None),
+            "let mut _collected: Vec<()> = Vec::new(); "
+        );
+    }
+
+    #[test]
+    fn typed_list_comprehension_annotates_its_element_type() {
+        assert_eq!(
+            list_collector_declaration(Some(Cow::Borrowed("i64"))),
+            "let mut _collected: Vec<i64> = Vec::new(); "
+        );
     }
 }
