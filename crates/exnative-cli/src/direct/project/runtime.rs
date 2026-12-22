@@ -413,22 +413,31 @@ pub(in crate::direct) fn keyword_active(
     file: &References,
     path: &[String],
     site: (usize, usize),
-    rows: &std::collections::BTreeSet<usize>,
+    rows: &std::collections::BTreeSet<(Option<bool>, usize)>,
 ) -> bool {
-    let selected = |rank: usize, write: &BootWrite| {
-        rows.contains(&rank)
+    let across_calls = rows.iter().any(|(source, _)| *source == Some(true));
+    let selected = |runtime: bool, rank: usize, write: &BootWrite| {
+        (rows.contains(&(None, rank)) || rows.contains(&(Some(runtime), rank)))
             && matches!(&write.value, BootValue::Choices(names) if names.iter().any(|(_, at)| *at == Some(site)))
     };
     for source in files.iter().rev() {
         if let Some(end) = source.boot.iter().rposition(|w| w.replaces(path, &w.path)) {
-            return std::ptr::eq(source, file)
+            if std::ptr::eq(source, file)
                 && source.boot[..=end]
                     .iter()
                     .rev()
-                    .take_while(|w| w.path.len() >= path.len())
+                    // Optional orders identify a field by its reverse
+                    // position across the whole runtime configuration.
+                    .take_while(|w| across_calls || w.path.len() >= path.len())
                     .filter(|w| w.path == path)
                     .enumerate()
-                    .any(|(rank, w)| selected(rank, w));
+                    .any(|(rank, w)| selected(true, rank, w))
+            {
+                return true;
+            }
+            if !source.boot[end].optional {
+                return false;
+            }
         }
     }
     let Some((source, winner)) = last_setting(files, path) else {
@@ -444,5 +453,5 @@ pub(in crate::direct) fn keyword_active(
         .take_while(|(_, w)| w.path.len() >= path.len())
         .filter(|(_, w)| w.path == path)
         .enumerate()
-        .any(|(row, (_, w))| selected(row, w))
+        .any(|(row, (_, w))| selected(false, row, w))
 }

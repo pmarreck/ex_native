@@ -40,12 +40,21 @@ defmodule ExNative.Std.Exception do
 
   defp format_location(location) when is_list(location) do
     format_file_line_column(
-      Keyword.get(location, :file),
-      Keyword.get(location, :line),
-      Keyword.get(location, :column),
+      coordinate(Keyword.get(location, :file)),
+      coordinate(Keyword.get(location, :line)),
+      coordinate(Keyword.get(location, :column)),
       " "
     )
   end
+
+  # Native stack locations also contain :error_info maps. They share
+  # storage with the coordinates but are never themselves coordinates.
+  defp coordinate(value) when is_list(value), do: value
+  defp coordinate(value) when is_binary(value), do: value
+  defp coordinate(value) when is_integer(value), do: value
+  defp coordinate(value) when is_float(value), do: value
+  defp coordinate(value) when is_atom(value), do: value
+  defp coordinate(_), do: :erlang.error(:badarg)
 
   defp application_prefix(module) do
     case :application.get_application(module) do

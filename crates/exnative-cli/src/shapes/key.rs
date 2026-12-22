@@ -56,7 +56,6 @@ impl ShapeLayout {
             iso_inspection,
             distinct_float_keys,
             no_struct_tag,
-            partial_fields,
         } = self;
         ShapeLayout {
             shape: shape.project(Type::canonical_key),
@@ -69,7 +68,6 @@ impl ShapeLayout {
             iso_inspection: *iso_inspection,
             distinct_float_keys: *distinct_float_keys,
             no_struct_tag: *no_struct_tag,
-            partial_fields: *partial_fields,
         }
     }
 }

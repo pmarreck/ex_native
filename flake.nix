@@ -1585,7 +1585,7 @@
         touch "$out"
       '';
       independentProjects = independentTest "projects" ./tests/m0/independent-projects.sh
-        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh} ${./tests/m0/independent-selectors.sh} ${./tests/m0/independent-fetched.sh} ${./tests/m0/independent-destinations.sh} ${./tests/m0/independent-branches.sh}"
+        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh} ${./tests/m0/independent-selectors.sh} ${./tests/m0/independent-fetched.sh} ${./tests/m0/independent-destinations.sh} ${./tests/m0/independent-branches.sh} ${./tests/m0/independent-stored.sh}"
         ''cp forwarded.out "$out"'';
       independentProjectFixtures = pkgs.lib.fileset.toSource {
         root = ./tests;
@@ -6614,7 +6614,7 @@
         map_set = native "map_set" "NativeMapSetContract.main/0" bigintVendor;
         enum_module_order = withOptions "native" "enum_module_order" "NativeModuleOrderContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         mapset_enumerable = native "mapset_enumerable" "MapSetEnumerableContract.main/0" bigintVendor;
-        collection_into = withOptions "native" "collection_into" "NativeIntoContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        collection_into = native "collection_into" "NativeIntoContract.main/0" bigintVendor;
         process = native "process" "NativeStdlibProcess.main/0" bigintVendor;
         term_order = withOptions "native" "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         access_paths = native "access_paths" "NativeAccessPaths.main/0" bigintVendor;

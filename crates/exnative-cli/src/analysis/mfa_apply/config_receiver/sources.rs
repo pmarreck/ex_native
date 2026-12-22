@@ -1,6 +1,8 @@
 //! Keep parameter keys symbolic until the caller supplies an argument.
 //! A shared lookup helper may read both a label and a module from the
 //! same options. Only the keys at the dispatching call are receivers.
+#[cfg(feature = "independent")]
+mod batches;
 use super::paths::{Path, Paths};
 use crate::shapes::TypeKey;
 use std::collections::BTreeSet;
@@ -12,11 +14,29 @@ pub(super) enum Key {
     Any,
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Copy)]
+pub(super) enum Position {
+    Row(usize),
+    Collected,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Side {
+    Both,
+    #[cfg(feature = "independent")]
+    First,
+    #[cfg(feature = "independent")]
+    Last,
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Source {
     Parameter(usize, Vec<Selection>),
+    // The caller supplies the ordered pairs. Defer map insertion
+    // until then so a helper can select the last duplicate key.
+    Collected(usize, Vec<Selection>, TypeKey, Vec<Selection>),
     // Only an iteration of a known keyword list fixes the position.
-    Cell(usize, Option<usize>, Vec<Selection>),
+    Cell(usize, Option<Position>, Vec<Selection>),
     // A get_all_env entry needs one extra selection before the
     // receiver path begins. Its key can be supplied by a caller.
     Entry(usize, String, Vec<Selection>),
@@ -28,10 +48,16 @@ pub(super) enum Source {
     Via(Box<Source>),
     FieldParameter(usize, usize, Vec<Selection>),
     Pair(usize, Box<Source>),
-    Member(Key, TypeKey, Box<Source>),
+    Member(Key, TypeKey, Box<Source>, Side),
     Guarded(BTreeSet<Test>, Box<Source>),
     Without(Box<Source>, BTreeSet<Key>),
     Literal(String),
+    #[cfg(feature = "independent")]
+    Stored(TypeKey, Option<String>),
+    #[cfg(feature = "independent")]
+    Batch(TypeKey, Box<Source>),
+    #[cfg(feature = "independent")]
+    Flattened(usize),
     Unknown,
 }
 
@@ -40,6 +66,15 @@ pub(super) type Sources = BTreeSet<Source>;
 pub(super) struct Selection {
     key: Key,
     removed: BTreeSet<Key>,
+}
+
+impl Selection {
+    pub(super) fn literal(&self) -> Option<String> {
+        match &self.key {
+            Key::Literal(name) if self.removed.is_empty() => Some(name.clone()),
+            _ => None,
+        }
+    }
 }
 
 fn resolve_removed(keys: &BTreeSet<Key>, args: &[Sources]) -> BTreeSet<Key> {
@@ -60,6 +95,8 @@ impl Source {
     fn key(&self) -> Key {
         match self {
             Self::Literal(name) => Key::Literal(name.clone()),
+            #[cfg(feature = "independent")]
+            Self::Stored(_, Some(name)) => Key::Literal(name.clone()),
             Self::Parameter(index, path) if path.is_empty() => Key::Parameter(*index),
             _ => Key::Any,
         }
@@ -75,7 +112,9 @@ impl Source {
         }
         let mut result = self.clone();
         match &mut result {
-            Self::Member(name, _, value) => {
+            #[cfg(feature = "independent")]
+            Self::Member(_, _, _, Side::Last) => Self::Unknown,
+            Self::Member(name, _, value, _) => {
                 value
                     .as_ref()
                     .clone()
@@ -86,13 +125,17 @@ impl Source {
                 .guarded(tests.iter().cloned()),
             Self::Without(root, removed) => root.project_without(key, removed.clone(), paths),
             Self::Parameter(_, keys)
+            | Self::Collected(_, _, _, keys)
             | Self::FieldParameter(_, _, keys)
             | Self::Cell(_, _, keys)
             | Self::Entry(_, _, keys) => {
                 // One extra step distinguishes the leaf itself from a
                 // lookup inside it. Deeper steps cannot reach a new leaf,
                 // even when a recursive call keeps projecting its input.
-                let envelope = matches!(self, Self::Parameter(..) | Self::Entry(..));
+                let envelope = matches!(
+                    self,
+                    Self::Parameter(..) | Self::Collected(..) | Self::Entry(..)
+                );
                 if keys.len() <= paths.depth() + usize::from(envelope) {
                     keys.push(Selection { key, removed });
                 }
@@ -102,9 +145,14 @@ impl Source {
         }
     }
 
-    pub(super) fn resolve(&self, args: &[Sources], paths: &Paths) -> Sources {
+    pub(super) fn resolve_with(
+        &self,
+        args: &[Sources],
+        paths: &Paths,
+        collect: &impl Fn(Option<usize>, TypeKey, Sources) -> Sources,
+    ) -> Sources {
         if let Self::Via(directory) = self {
-            return via(directory.resolve(args, paths));
+            return via(directory.resolve_with(args, paths, collect));
         }
         let (mut roots, keys) = match self {
             Self::Cell(index, position, keys) => (
@@ -116,13 +164,32 @@ impl Source {
                 keys,
             ),
             Self::Parameter(index, keys) => (args[*index].clone(), keys),
+            #[cfg(feature = "independent")]
+            Self::Batch(layout, item) => {
+                return Self::batch(*layout, item.resolve_with(args, paths, collect));
+            }
+            #[cfg(feature = "independent")]
+            Self::Flattened(index) => return Self::flatten(args[*index].clone()),
+            Self::Collected(index, prefix, layout, keys) => {
+                // Project the container before folding its entries. Only
+                // a bare argument can use the caller's literal list.
+                let source = Self::Parameter(*index, prefix.clone());
+                let values = source.resolve_with(args, paths, collect);
+                (
+                    collect(prefix.is_empty().then_some(*index), *layout, values),
+                    keys,
+                )
+            }
             Self::FieldParameter(index, position, keys) => (field(*position, &args[*index]), keys),
             Self::Without(root, removed) => {
-                return exclude(root.resolve(args, paths), resolve_removed(removed, args));
+                return exclude(
+                    root.resolve_with(args, paths, collect),
+                    resolve_removed(removed, args),
+                );
             }
             Self::Guarded(tests, value) => {
                 return value
-                    .resolve(args, paths)
+                    .resolve_with(args, paths, collect)
                     .into_iter()
                     .map(|item| {
                         item.guarded(
@@ -133,15 +200,25 @@ impl Source {
                     })
                     .collect();
             }
-            Self::Member(key, layout, value) => {
+            Self::Member(key, layout, value, side) => {
                 let keys = match key {
                     Key::Parameter(i) => args[*i].clone(),
                     Key::Literal(name) => Sources::from([Self::Literal(name.clone())]),
                     Key::Any => Sources::from([Self::Unknown]),
                 };
-                return insert(Sources::new(), &keys, value.resolve(args, paths), *layout);
+                return insert(
+                    Sources::new(),
+                    &keys,
+                    value.resolve_with(args, paths, collect),
+                    *layout,
+                )
+                .into_iter()
+                .map(|v| v.on_side(*side))
+                .collect();
             }
-            Self::Pair(position, source) => return pair(*position, source.resolve(args, paths)),
+            Self::Pair(position, source) => {
+                return pair(*position, source.resolve_with(args, paths, collect));
+            }
             _ => return Sources::from([self.clone()]),
         };
         for key in keys {
@@ -182,7 +259,11 @@ impl Source {
         };
         let mut start = Path::default();
         if let Self::Cell(_, position, _) = self {
-            start.position = *position;
+            match position {
+                Some(Position::Row(i)) => start.position = Some(*i),
+                Some(Position::Collected) => start.collected = true,
+                None => (),
+            }
         }
         let mut current = BTreeSet::from([start]);
         for key in keys {
@@ -296,12 +377,13 @@ fn exclude(roots: Sources, removed: BTreeSet<Key>) -> Sources {
         .into_iter()
         .map(|root| {
             root.transform(|root| match root {
-                Source::Member(name, layout, value) => {
+                Source::Member(name, layout, value, side) => {
                     let tests = removed.iter().map(|k| Test(name.clone(), k.clone(), false));
-                    Source::Member(name.clone(), layout, value).guarded(tests)
+                    Source::Member(name.clone(), layout, value, side).guarded(tests)
                 }
                 Source::Cell(..)
                 | Source::Parameter(..)
+                | Source::Collected(..)
                 | Source::FieldParameter(..)
                 | Source::Entry(..) => Source::Without(Box::new(root), removed.clone()),
                 Source::Without(inner, mut old) => {
@@ -330,6 +412,7 @@ pub(super) fn insert(roots: Sources, keys: &Sources, values: Sources, layout: Ty
                     name.clone(),
                     layout,
                     Box::new(value.clone()),
+                    Side::Both,
                 ));
             }
         }
@@ -350,9 +433,17 @@ impl Key {
 }
 
 impl Source {
+    pub(super) fn on_side(mut self, side: Side) -> Self {
+        if let Self::Member(_, _, _, current) = &mut self {
+            *current = side;
+        }
+        self
+    }
     fn contains_layout(&self, layout: TypeKey) -> bool {
         match self {
-            Self::Member(_, shape, item) => layout == *shape || item.contains_layout(layout),
+            #[cfg(feature = "independent")]
+            Self::Batch(shape, item) => layout == *shape || item.contains_layout(layout),
+            Self::Member(_, shape, item, _) => layout == *shape || item.contains_layout(layout),
             Self::Via(item)
             | Self::Pair(_, item)
             | Self::Without(item, _)

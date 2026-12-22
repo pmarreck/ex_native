@@ -269,6 +269,7 @@ bash "$4"
 bash "$sources/m0/independent-imports.sh"
 bash "$5"
 bash "$7"
+bash "$8"
 bash "$6"
 
 # The dependency declares two defaults. The project overrides only one.

@@ -1202,3 +1202,116 @@ and rejected a reachable first handler when the last was missing.
 Both targets now diagnose all 41 missing handlers and an unbounded
 write, identify 11 receiver paths and match the 45 reference lines
 with one, two and four workers.
+
+### Optional keyword overrides
+
+A single optional keyword call can produce two different lists. A
+lookup takes the first matching pair within each list. A map collector
+overwrites earlier entries within each list before joining the two
+possible results. A callback still sees each pair, including values
+that will be overwritten. Analyze alternatives separately per setting
+so unrelated settings do not multiply the number of cases.
+
+Before the change the compiler rejected two valid programs along
+with the two invalid ones. Both targets now distinguish all four.
+The larger fixture checks 15 aliases, 44 missing handlers and an
+unbounded write. With and without the override, all 47 reference
+lines matched for one, two and four workers. More than one optional
+write to the same setting and nested replacements still need work.
+
+### Dispatch from a mixed collection
+
+An unrelated integer field used to make a direct keyword call fail
+type checking. The same problem occurred after collecting pairs into
+a map. Evaluate the module, function and arguments once, then select
+the atom alternative for dispatch. Atom alternatives share a storage
+representation, including true and nil. Keep source roles on the
+original receiver when projecting that alternative.
+
+The native and actor checks exercise a successful call, missing atoms,
+ordinary data and maps containing a field named after the function.
+They compare the raw error, the rescued message and the order of
+argument effects. The 41 lines matched the pinned reference with one,
+two and four workers per target.
+
+The project regression checks 45 missing handlers plus an unbounded
+application write and an unbounded startup choice. The source report
+selects 15 aliases. Both startup outcomes match the 47 reference
+lines in all six runs. An unknown argument list together with an
+unknown module remains outside this dispatch path.
+
+### Module references selected from literal maps
+
+A field read can feed a remote call, an apply or a forwarded parameter.
+Follow versioned bindings and nested fields to the selected map entry.
+Use the original key and map position to find its source alias. A later
+write with an unknown key prevents the proof.
+
+In the reachability report for a map with the same Worker alias under
+label and handler, only the handler at line 6, column 38 gained a
+receiver role. The label at column 21 and a separate inspected Worker
+kept their data roles. Tests also cover copies, shadowing, duplicate
+keys, explicit lookups, a default argument and dynamic keys.
+
+The unexpanded index requires both a line and a column. Skip generated
+maps as well. The binding table is local to one clause. Each projection
+can follow at most that many bindings, so a malformed version cycle
+cannot keep the compiler in a loop. Literal nesting has no size limit
+in this lookup. An atom field can still identify a dispatch owner.
+Only an original alias gets an alias role.
+
+## Keyword settings passed through helpers
+
+A keyword lookup uses the first occurrence. Map.new inserts pairs in
+order, so a map lookup uses the last. A conversion inside a helper must
+wait for its caller to supply the ordered list. This also applies to a
+list captured by a callback. Retain the parameter and its projections
+until that point.
+
+For successive conditional writes, track the possible orders for each
+field. An unrelated write leaves that field unchanged. Test a missing
+initial setting, different key sets, a mandatory first write and a
+captured lookup. Both targets must select the same aliases.
+
+Use the full key path for source positions inside nested settings.
+On both targets, the equal-valued nested aliases selected by keyword
+lookup were at column 41 on lines 2 and 4. The map lookups selected
+column 62 on those lines. The nested project matched pinned Mix in
+24 executions across the two targets and worker counts 1, 2 and 4.
+
+## Ordinary application writes
+
+A list element type can merge the values of handler and label. Keep
+the key with the value until a helper's arguments are known. Record
+the writes that reach the application environment, including batched
+writes and the actor controller's argument references. Then check
+the fields that can supply a module at a dispatch.
+
+The original compiler accepted a missing handler passed through a
+variable, a helper or a Keyword.put that changed only the label.
+A computed atom also bypassed the diagnostic. Both targets now report
+EXN-CONFIG-MODULE at the same key path. They accept a missing module
+used only as a label or replaced before the application write.
+
+### Duplicate keys in ordinary writes
+
+Remember which entry supplies the first and last value when a list
+is written directly, passed through a helper, or concatenated. A
+list of lists retains its outer boundary until Enum.concat consumes
+it. A computed last handler must identify the application write as
+its source. The analysis revisits callers and callbacks when a
+summary changes.
+
+The stored settings test covers 17 diagnostics and four successful
+entries on each target. Four separately compiled entries matched
+pinned Mix in 24 runs across both targets with 1, 2 and 4 workers.
+The generated manifests contained no original functions, macro
+expansions or unmeasured macro functions.
+
+One case remains open. Write a valid first handler and a missing last
+handler, then invoke the first. Next replace that list with the two
+handlers in reverse order and invoke the last through Map.new. Pinned
+Mix runs both calls. The compiler joins both writes at both reads
+and rejects this sequence. Narrow the choices only where the program
+proves which write reaches the read. Keep possible concurrent writes
+and test both branches of a conditional replacement.

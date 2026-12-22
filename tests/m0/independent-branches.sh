@@ -263,3 +263,168 @@ for target in native actor; do
   printf 'inner\ninner\nouter\n' | diff -u - "$app.run"
   printf 'inner\nouter\nouter\n' | diff -u - "$app.other"
 done
+
+# The build-time pair and either optional write can win. Keyword
+# fetch selects the first duplicate. Map.new selects the last one.
+mkdir -p writers/{lib,config}
+cat >writers/mix.exs <<'EX'
+defmodule MyApp.MixProject do
+  use Mix.Project
+  def project, do: [app: :my_app, version: "0.1.0"]
+end
+EX
+cat >writers/config/config.exs <<'EX'
+import Config
+config :my_app, :router, handler: MyApp.Base, handler: MyApp.Last
+EX
+cat >writers/config/runtime.exs <<'EX'
+import Config
+if System.get_env("USE_ONE") == "yes" do
+  config :my_app, :router, handler: MyApp.One, handler: MyApp.LastOne
+else
+  :ok
+end
+if System.get_env("USE_TWO") == "yes" do
+  config :my_app, :router, handler: MyApp.Two, handler: MyApp.LastTwo
+else
+  :ok
+end
+EX
+cat >writers/lib/main.ex <<'EX'
+defmodule MyApp.Base do
+  def run, do: "Base"
+end
+defmodule MyApp.Last do
+  def run, do: "Last"
+end
+defmodule MyApp.One do
+  def run, do: "One"
+end
+defmodule MyApp.LastOne do
+  def run, do: "LastOne"
+end
+defmodule MyApp.Two do
+  def run, do: "Two"
+end
+defmodule MyApp.LastTwo do
+  def run, do: "LastTwo"
+end
+defmodule MyApp do
+  def main do
+    IO.puts(first())
+    IO.puts(last())
+  end
+  def first do
+    settings = Application.fetch_env!(:my_app, :router)
+    apply(Keyword.fetch!(settings, :handler), :run, [])
+  end
+  def last do
+    settings = Application.fetch_env!(:my_app, :router)
+    apply(Map.fetch!(Map.new(settings), :handler), :run, [])
+  end
+end
+EX
+for target in native actor; do
+  app=writers-$target
+  exn emit-rust writers --"$target" --out-dir "$app"
+  jq -e '.original == {} and .original_macro_expansions == {} and
+    .unmeasured_macro_functions == []' "$app/reachability.json"
+  exn explain-reachability writers --"$target" |
+    jq -e '([.source_aliases[] | select(.config_receiver)] | length)==6'
+  build_independent_program "$app"
+  for one in yes no; do
+    for two in yes no; do
+      env -i PATH=/unavailable USE_ONE=$one USE_TWO=$two "$app/target/debug/exnative-application" >"$app.out"
+      case "$one-$two" in
+        *-yes) printf 'Two\nLastTwo\n' ;;
+        yes-no) printf 'One\nLastOne\n' ;;
+        no-no) printf 'Base\nLast\n' ;;
+      esac | diff -u - "$app.out"
+    done
+  done
+done
+
+# A required runtime write removes the initial pair even if the
+# second write is skipped. Keep its two positions distinct.
+cp -r writers required
+sed -i '2d;4,6d' required/config/runtime.exs
+sed -i -e 's/Map.fetch!(Map.new(settings), :handler)/pick(settings)/' \
+  -e '/^defmodule MyApp do$/a\  defp pick(opts), do: Map.new(opts)[:handler]\
+  def captured do\
+    settings = Application.fetch_env!(:my_app, :router)\
+    result = Enum.into([{:k, :v}], %{}, fn {k, _} -> {k, apply(pick(settings), :run, [])} end)\
+    IO.puts(Map.fetch!(result, :k))\
+  end' required/lib/main.ex
+for target in native actor; do
+  for entry in first last captured; do
+    exn explain-reachability required --"$target" --entry "MyApp.$entry/0" |
+      jq -e --arg entry "$entry" '
+        [.source_aliases[] | select(.config_receiver) | .atom] | sort ==
+          (if $entry=="first" then ["Elixir.MyApp.One","Elixir.MyApp.Two"]
+           else ["Elixir.MyApp.LastOne","Elixir.MyApp.LastTwo"] end)'
+  done
+done
+
+# A call can change a different field, replace just part of a
+# previous call, or supply the first ever value at runtime.
+cp -r required varying
+sed -i '2d' varying/config/config.exs
+sed -i '4s/$/, label: MyApp.Base/' varying/config/runtime.exs
+cp -r required unrelated
+sed -i '4s/handler:/label:/g' unrelated/config/runtime.exs
+for target in native actor; do
+  exn explain-reachability varying --"$target" --entry MyApp.captured/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver) | .atom] | sort ==
+      ["Elixir.MyApp.LastOne","Elixir.MyApp.LastTwo"]'
+  exn explain-reachability unrelated --"$target" --entry MyApp.last/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver) | .atom] == ["Elixir.MyApp.LastOne"]'
+done
+
+# Project the containing field before converting its keyword list.
+# A list passed as an argument and a nested runtime setting both
+# retain the selected duplicate's source position.
+for wrapper in map keyword nested; do
+  project="writers-$wrapper"
+  cp -r required "$project"
+  file=$project/lib/main.ex
+  case $wrapper in
+    map) sed -i 's/Map.new(opts)/Map.new(opts.x)/;s/pick(settings)/pick(%{x: settings})/g' "$file" ;;
+    keyword) sed -i 's/Map.new(opts)/Map.new(opts[:x])/;s/pick(settings)/pick([x: settings])/g' "$file" ;;
+    nested)
+      sed -i 's/Map.new(opts)/Map.new(opts[:x])/' "$file"
+      sed -i -E 's/:router, (.*)/:router, x: [\1]/' "$project/config/"{config,runtime}.exs
+      ;;
+  esac
+  for target in native actor; do
+    exn explain-reachability "$project" --"$target" --entry MyApp.last/0 |
+      jq -e '[.source_aliases[] | select(.config_receiver) | .atom] | sort ==
+        ["Elixir.MyApp.LastOne","Elixir.MyApp.LastTwo"]'
+  done
+done
+
+cp -r writers together
+# One condition covers both calls, so the first cannot win.
+sed -i '4,7d' together/config/runtime.exs
+# Replacing a field need not replace the whole earlier call.
+cp -r together partial
+sed -i '3s/$/, label: MyApp.One/' partial/config/runtime.exs
+for target in native actor; do
+  exn explain-reachability partial --"$target" --entry MyApp.last/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver) | .atom] | sort ==
+      ["Elixir.MyApp.Last","Elixir.MyApp.LastTwo"]'
+done
+for target in native actor; do
+  exn explain-reachability together --"$target" --entry MyApp.first/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver) | .atom] == ["Elixir.MyApp.Base","Elixir.MyApp.Two"]'
+done
+
+# Equal values do not identify a site. Check both positions directly.
+sed -i -E 's/MyApp\.(Base|Last[A-Za-z]*|One|Two)/MyApp.Base/g' writers/config/{config,runtime}.exs
+for target in native actor; do
+  for entry in first last; do
+    exn explain-reachability writers --"$target" --entry "MyApp.$entry/0" |
+      jq -e --arg entry "$entry" '
+        [.source_aliases[] | select(.config_receiver) | [.line,.column]] ==
+          (if $entry=="first" then [[2,35],[3,37],[8,37]] else [[2,56],[3,58],[8,58]] end)'
+  done
+done

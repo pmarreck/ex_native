@@ -9,6 +9,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct Arguments {
     literals: BTreeMap<Argument, Position>,
+    pub(super) fields: BTreeMap<(Position, String), Position>,
     branches: BTreeMap<Argument, Vec<Position>>,
 }
 
@@ -49,6 +50,7 @@ impl Flow {
     pub(in crate::direct) fn enter(&mut self, file: usize, forms: &Term) {
         self.file = file;
         self.source.literals.clear();
+        self.source.fields.clear();
         self.source.branches.clear();
         self.literal_returns.clear();
         self.children.clear();
@@ -60,6 +62,9 @@ impl Flow {
             };
             let Some(site) = position(meta) else { return };
             self.directory_roles.index(site, name, args);
+            if name == "%{}" && !is_true(meta, "generated") {
+                self.source.index_fields(site, args);
+            }
             if matches!(name, "def" | "defp")
                 && let Some((clause, alias)) = returns::literal_return(site.0, args)
             {

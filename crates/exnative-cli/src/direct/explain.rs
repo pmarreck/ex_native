@@ -87,9 +87,7 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                     }
                     // A winning keyword list may contain several aliases
                     // at one key path. Use the selected row within that list.
-                    if let [key] = keys
-                        && let Some(rows) = cell.keyword_receivers.get(key)
-                    {
+                    if let Some(rows) = cell.keyword_receivers.get(keys) {
                         return project::runtime::keyword_active(files, refs, path, site, rows);
                     }
                     project::runtime::active(files, refs, path, site)

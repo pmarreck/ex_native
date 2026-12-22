@@ -1,4 +1,13 @@
 defmodule MixedRescue do
+  defp constructed(true), do: raise(ArithmeticError)
+  defp constructed(false), do: raise(ArithmeticError, message: "custom arithmetic")
+
+  defp catch_constructed(flag) do
+    constructed(flag)
+  rescue
+    e in ArithmeticError -> {e.message, Exception.message(e)}
+  end
+
   def run do
     for flag <- [true, false] do
       IO.inspect(argument(flag))
@@ -10,6 +19,7 @@ defmodule MixedRescue do
       IO.inspect(with_clause(flag))
       IO.inspect(try_clause(flag))
       IO.inspect(arithmetic(flag))
+      IO.inspect(catch_constructed(flag))
       IO.inspect(system_limit(flag))
       IO.inspect(empty(flag))
       IO.inspect(regex(flag))

@@ -124,6 +124,11 @@ mkdir -p converted/{lib,config}
 cp configured-handler/mix.exs converted/mix.exs
 cat >converted/config/config.exs <<'EX'
 import Config
+config :my_app, :maybe_first, handler: MyApp.Other, label: MyApp.Handler
+config :my_app, :maybe_last, handler: MyApp.Other, limit: 1
+config :my_app, :mixed, handler: MyApp.Other, limit: 2
+config :my_app, :unknown_choice, handler: MyApp.Other, limit: 2
+config :my_app, :maybe_base, handler: MyApp.Handler, label: MyApp.Other
 config :my_app, :runtime_first, handler: MyApp.Other, label: MyApp.Other
 config :my_app, :runtime_last, handler: MyApp.Other, label: MyApp.Other
 config :my_app, :repeat, label: MyApp.Other
@@ -144,12 +149,25 @@ config :my_app, :opts, %{router: %{handler: MyApp.Other, label: MyApp.Handler}}
 EX
 cat >converted/config/runtime.exs <<'EX'
 import Config
+if System.get_env("EXN_OVERRIDE") == "yes" do
+  config :my_app, :maybe_first, handler: MyApp.Handler, handler: MyApp.Override
+  config :my_app, :maybe_last, handler: MyApp.Override, handler: MyApp.Handler
+  config :my_app, :maybe_base, handler: MyApp.Override
+  config :my_app, :unknown_choice, handler: String.to_atom(System.get_env("CHOSEN", "Elixir.MyApp.Override"))
+  config :my_app, :mixed, handler: MyApp.Handler, handler: MyApp.Override
+else
+  :ok
+end
 config :my_app, :runtime_first, handler: MyApp.Handler, handler: MyApp.Other
 config :my_app, :runtime_last, handler: MyApp.Other, handler: MyApp.Handler
 config :my_app, :boot_first, label: MyApp.Other
 config :my_app, :boot_last, label: MyApp.Other
 EX
 cat >converted/lib/main.ex <<'EX'
+defmodule MyApp.Override do
+  def run, do: "override"
+end
+
 defmodule MyApp.Other do
   def run, do: "other"
 end
@@ -245,6 +263,32 @@ defmodule MyApp do
     IO.inspect(invoke_module(Keyword.fetch!(added, :handler)))
     gathered = Enum.into(Application.fetch_env!(:my_app, :runtime_first), %{})
     IO.inspect(invoke_module(Map.fetch!(gathered, :handler)))
+    IO.inspect(apply(Keyword.fetch!(Application.fetch_env!(:my_app, :maybe_last), :handler), :run, []))
+    updates = Application.fetch_env!(:my_app, :maybe_first)
+    IO.inspect(invoke_module(Map.fetch!(Enum.into(updates, %{}), :handler)))
+  end
+
+  def unknown_choice do
+    apply(Keyword.fetch!(Application.fetch_env!(:my_app, :unknown_choice), :handler), :run, [])
+  end
+
+  def mixed do
+    apply(Keyword.fetch!(Application.fetch_env!(:my_app, :mixed), :handler), :run, [])
+  end
+
+  def maybe_keyword do
+    list = Application.fetch_env!(:my_app, :maybe_first)
+    invoke_module(Keyword.fetch!(list, :handler))
+  end
+
+  def maybe_collect do
+    list = Application.fetch_env!(:my_app, :maybe_last)
+    invoke_module(Map.fetch!(Enum.into(list, %{}), :handler))
+  end
+
+  def maybe_default do
+    list = Application.fetch_env!(:my_app, :maybe_base)
+    invoke_module(Keyword.fetch!(list, :handler))
   end
 
   def runtime_keyword do
@@ -522,7 +566,7 @@ defmodule MyApp do
 end
 EX
 for target in native actor; do
-  for entry in pop entries converted write batch computed nested arbitrary fetch root keyword put_pick kw_pick drop_pick wrapped kept into_setting seed pairs rename last_enum last_for last_list first_keyword last_match no_match last_setting select_handler first_entry last_entry skip_replacement identity forward_pair transform inside key_callback captured boot_keyword boot_collect runtime_keyword runtime_collect; do
+  for entry in pop entries converted write batch computed nested arbitrary fetch root keyword put_pick kw_pick drop_pick wrapped kept into_setting seed pairs rename last_enum last_for last_list first_keyword last_match no_match last_setting select_handler first_entry last_entry skip_replacement identity forward_pair transform inside key_callback captured boot_keyword boot_collect runtime_keyword runtime_collect maybe_keyword maybe_collect maybe_default mixed; do
     field=:handler
     case $entry in
       pop|entries|fetch|put_pick|kw_pick|drop_pick|wrapped|kept|seed|last_enum|last_for|last_list|first_keyword|last_match|no_match|skip_replacement|transform|inside|key_callback|captured) setting=routes ;;
@@ -534,6 +578,10 @@ for target in native actor; do
       last_entry) setting=last ;;
       boot_keyword) setting=boot_first ;;
       boot_collect) setting=boot_last ;;
+      maybe_keyword) setting=maybe_first ;;
+      maybe_collect) setting=maybe_last ;;
+      maybe_default) setting=maybe_base ;;
+      mixed) setting=mixed ;;
       runtime_keyword) setting=runtime_first ;;
       runtime_collect) setting=runtime_last ;;
       write|batch|computed|arbitrary) setting=live ;;
@@ -549,6 +597,12 @@ for target in native actor; do
     sed "s/config :my_app, :handler)/config :my_app, :$setting$path)/" expected-config-error |
       diff -u - actual
   done
+  if exn check converted "--$target" --entry MyApp.unknown_choice/0 --diagnostics json >stdout 2>stderr; then
+    echo "accepted an unbounded mixed keyword handler ($target)" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -e '.code == "EXN-CONFIG-MODULE" and
+    (.message | startswith("config/runtime.exs computes a module for\n(config :my_app, :unknown_choice, key path [:handler]) whose possible names are unknown at build time"))'
   if exn check converted "--$target" --entry MyApp.dynamic/0 --diagnostics json >stdout 2>stderr; then
     echo "accepted an unbounded application write ($target)" >&2
     exit 1
@@ -571,7 +625,10 @@ for target in native actor; do
         ["my_app", "boot_first", "handler"], ["my_app", "boot_last", "handler"],
         ["my_app", "equal_keyword", "handler"], ["my_app", "equal_map", "handler"],
         ["my_app", "first", "handler"], ["my_app", "last", "handler"],
-        ["my_app", "live", "handler"], ["my_app", "repeat", "handler"],
+        ["my_app", "live", "handler"],
+        ["my_app", "maybe_first", "handler"], ["my_app", "maybe_first", "handler"],
+        ["my_app", "maybe_last", "handler"], ["my_app", "maybe_last", "handler"],
+        ["my_app", "repeat", "handler"],
         ["my_app", "runtime_first", "handler"], ["my_app", "runtime_last", "handler"],
         ["my_app", "settings", "label"]
       ])'
@@ -582,5 +639,8 @@ for target in native actor; do
   {
     printf '%s\n' ':missing' '%{handler: MyApp.Other}' 'caught KeyError' '%{handler: MyApp.Other}' true
     printf '"other"\n%.0s' {1..40}
+    printf '"other"\n"other"\n'
   } | diff -u - actual
+  env -i PATH=/unavailable EXN_OVERRIDE=yes "$dir/target/debug/exnative-application" >override
+  { head -n 45 actual; printf '"override"\n"override"\n'; } | diff -u - override
 done

@@ -1,4 +1,5 @@
 mod config_receiver;
+mod mixed;
 use super::{
     Adapter, Analyzer, CaseClause, Comparison, ExprKind, FunctionId, MatchCheck, MatchFailure,
     MatchStep, Shape, Type, TypedExpr,
@@ -71,10 +72,16 @@ impl Analyzer<'_> {
         let public_module = match self.literal_module(&module).or(configured) {
             Some(module) => module,
             None => {
-                if module.ty.is_atom()
-                    && let ExprKind::List { items, tail: None } = arguments.kind
-                {
-                    return self.apply_runtime_module(module, function, &name, items, span);
+                if let ExprKind::List { items, tail: None } = arguments.kind {
+                    if module.ty.is_atom() {
+                        return self.apply_runtime_module(module, function, &name, items, span);
+                    }
+                    if let Some(Shape::Union(members)) = self.shapes.get(module.ty)
+                        && let Some(index) = members.iter().position(|t| t.is_atom())
+                    {
+                        return self
+                            .apply_mixed_module(module, function, &name, items, index, span);
+                    }
                 }
                 return Err(unavailable("module", &module.span));
             }

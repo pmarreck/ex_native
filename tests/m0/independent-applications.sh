@@ -38,6 +38,73 @@ compare_program() {
   grep -Fx completed "$out/$name"
 }
 
+# The same lookup can produce a valid module, an absent module or
+# ordinary data. Arguments run before badarg, once per attempted call.
+cat >mixed-receiver.ex <<'EX'
+defmodule MixedReceiver do
+  def main do
+    run(:call)
+    run(:count)
+    run(:label)
+    run(:nested)
+    run(:absent)
+    run(:flag)
+    run(:none)
+    run(:map)
+    run(:fun)
+    zero(:call)
+    zero(:count)
+    zero(:map)
+    zero(:fun)
+    IO.puts("completed")
+  end
+
+  defp zero(key) do
+    table = %{call: Receiver, count: 7, map: %{run: 1}, fun: %{run: &Receiver.run/1}}
+    receiver = Map.fetch!(table, key)
+    try do
+      IO.inspect(apply(receiver, :run, []))
+    rescue
+      e in ArgumentError -> IO.puts(Exception.message(e))
+    end
+  end
+
+  defp run(key) do
+    table = %{call: Receiver, count: 7, label: "text", nested: {:ok, 2}, absent: Absent, flag: true, none: nil,
+      map: %{run: 1}, fun: %{run: &Receiver.run/1}}
+    receiver = Map.fetch!(table, key)
+    try do
+      IO.inspect(apply(receiver, :run, [argument(key)]))
+    rescue
+      e in ArgumentError -> IO.puts(Exception.message(e))
+      e in UndefinedFunctionError -> IO.inspect({e.module, e.function, e.arity})
+    end
+    try do
+      IO.inspect(apply(receiver, :run, [argument(key)]))
+    catch
+      :error, :badarg -> IO.puts("badarg")
+      :error, :undef -> IO.puts("undef")
+    end
+  end
+
+  defp argument(key) do
+    IO.inspect({:argument, key})
+    key
+  end
+end
+
+defmodule Receiver do
+  def run, do: :success
+  def run(a), do: {:success, a}
+end
+EX
+compare_program mixed-receiver.ex MixedReceiver.main mixed-native
+if [[ $mode == oracle ]]; then
+  cp "$out/mixed-native" "$out/mixed-actor"
+else
+  compare_program mixed-receiver.ex MixedReceiver.main mixed-actor actor
+fi
+
 observe startup actor NativeAppStartup.lifecycle boot
 observe startup native NativeAppStartup.metadata metadata
 observe lifecycle native EnvLifecycle.main native-env

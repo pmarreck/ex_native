@@ -1,12 +1,18 @@
 //! A projection can only be a subsequence of keys that actually occurs
 //! in a configured value. Represent it as a slice of a known path. This
 //! bounds recursive summaries without choosing an arbitrary depth limit.
+#[cfg(feature = "independent")]
+mod application;
+#[cfg(feature = "independent")]
+mod nested;
+mod optional;
 use crate::analysis::{EnvCell, EnvKey, ExprKind, TypedExpr};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Path {
     leaf: usize,
     pub(super) position: Option<usize>,
+    pub(super) collected: bool,
     start: usize,
     end: usize,
     // A suffix outside the finite projection vocabulary can only
@@ -25,7 +31,14 @@ struct Leaf {
 
 #[derive(Default)]
 pub(super) struct Paths {
+    collected:
+        std::collections::BTreeMap<usize, std::collections::BTreeMap<Vec<String>, Vec<String>>>,
     leaves: Vec<Leaf>,
+    optional: std::collections::BTreeMap<usize, optional::Orders>,
+    nested: std::collections::BTreeMap<
+        usize,
+        std::collections::BTreeMap<Vec<String>, optional::Orders>,
+    >,
     // A complete, unmodified keyword setting has a known iteration
     // order. This includes entries that contain no atom-valued leaves.
     ordered: std::collections::BTreeMap<usize, Vec<String>>,
@@ -51,6 +64,8 @@ impl Paths {
         boot: impl Iterator<Item = &'a crate::direct::BootWrite>,
     ) -> Self {
         use crate::direct::BootValue;
+        let boot: Vec<_> = boot.collect();
+        self.optional_orders(cells, &boot);
         let mut group = None;
         let mut fields = std::collections::BTreeSet::new();
         for write in boot {
@@ -231,9 +246,18 @@ impl Paths {
 
     pub(super) fn unbounded_source(&self, index: usize, path: Path) -> &'static str {
         let keys = self.keys(path);
-        if self.leaves.iter().any(|leaf| {
-            leaf.cell == index && leaf.application_unknown && keys.starts_with(&leaf.keys)
-        }) {
+        let last_unknown = path.collected
+            && !path.further
+            && self
+                .collected
+                .get(&index)
+                .and_then(|fields| fields.get(keys))
+                .is_some_and(Vec::is_empty);
+        if last_unknown
+            || self.leaves.iter().any(|leaf| {
+                leaf.cell == index && leaf.application_unknown && keys.starts_with(&leaf.keys)
+            })
+        {
             "An application write"
         } else {
             "config/runtime.exs"
@@ -261,8 +285,72 @@ impl Paths {
         (rank > 0 || keys[..row].contains(key)).then_some(rank)
     }
 
+    pub(super) fn orders(&self, cell: usize, prefix: &[String]) -> Option<Vec<&[String]>> {
+        if !prefix.is_empty() {
+            return Some(
+                self.nested
+                    .get(&cell)?
+                    .get(prefix)?
+                    .keys
+                    .iter()
+                    .map(Vec::as_slice)
+                    .collect(),
+            );
+        }
+        if let Some(variants) = self.optional.get(&cell) {
+            return Some(variants.keys.iter().map(Vec::as_slice).collect());
+        }
+        Some(vec![self.ordered_keys(cell)?])
+    }
+
+    pub(super) fn selected_rows(
+        &self,
+        cell: usize,
+        path: Path,
+        key: &str,
+    ) -> Vec<(Option<bool>, usize)> {
+        if let [prefix @ .., _] = self.keys(path)
+            && !prefix.is_empty()
+        {
+            return self
+                .nested
+                .get(&cell)
+                .and_then(|group| group.get(prefix))
+                .map(|orders| orders.selected(key, path.position))
+                .unwrap_or_default();
+        }
+        if let Some(variants) = self.optional.get(&cell) {
+            return variants.selected(key, path.position);
+        }
+        self.duplicate(cell, path)
+            .map(|rank| (None, rank))
+            .into_iter()
+            .collect()
+    }
+
     pub fn atoms(&self, index: usize, path: Path) -> Option<&[String]> {
+        if path.collected
+            && !path.further
+            && let Some(names) = self
+                .collected
+                .get(&index)
+                .and_then(|fields| fields.get(self.keys(path)))
+        {
+            return Some(names);
+        }
         let keys = self.keys(path);
+        if !path.further
+            && let [prefix @ .., key] = keys
+            && let Some(orders) = self.nested.get(&index).and_then(|group| group.get(prefix))
+        {
+            return orders.atoms(key, path.position);
+        }
+        if !path.further
+            && let [key] = keys
+            && let Some(variants) = self.optional.get(&index)
+        {
+            return variants.atoms(key, path.position);
+        }
         let position = self.position(index, path);
         let closest = self
             .leaves
@@ -300,6 +388,7 @@ impl Paths {
                     end: start + length,
                     further: false,
                     position: prefix.position,
+                    collected: prefix.collected,
                 })
             })
             .or_else(|| {
@@ -344,6 +433,7 @@ impl Paths {
                     end: keys.len() + 1,
                     further: false,
                     position: prefix.position,
+                    collected: prefix.collected,
                 });
             }
         }
@@ -352,99 +442,6 @@ impl Paths {
                 further: true,
                 ..prefix
             });
-        }
-    }
-}
-
-#[cfg(feature = "independent")]
-impl Paths {
-    // Application writes can run conditionally after startup. Keep the
-    // startup choices and join each written field only with the same path.
-    pub(super) fn with_application_writes(
-        mut self,
-        cells: &[EnvCell],
-        shapes: &crate::shapes::Shapes,
-    ) -> Self {
-        for (cell, entry) in cells.iter().enumerate() {
-            if !entry.application_writes.is_empty() {
-                self.ordered.remove(&cell);
-            }
-            for (key, layout) in &entry.application_writes {
-                if let Some(key) = key {
-                    // Only atom keys can overwrite a named configuration field.
-                    let Some(&atom) = shapes
-                        .alternatives(&key.ty())
-                        .iter()
-                        .find(|ty| ty.is_atom())
-                    else {
-                        continue;
-                    };
-                    let names = shapes.exact_atoms(atom).cloned().unwrap_or_else(|| {
-                        self.leaves
-                            .iter()
-                            .filter(|leaf| leaf.cell == cell)
-                            .filter_map(|leaf| leaf.keys.first().cloned())
-                            .collect()
-                    });
-                    for name in names {
-                        self.written_value(cell, vec![name], layout.ty(), shapes, &mut Vec::new());
-                    }
-                    continue;
-                }
-                self.written_value(cell, Vec::new(), layout.ty(), shapes, &mut Vec::new());
-            }
-        }
-        self
-    }
-
-    fn written_value(
-        &mut self,
-        cell: usize,
-        keys: Vec<String>,
-        value: crate::analysis::Type,
-        shapes: &crate::shapes::Shapes,
-        active: &mut Vec<crate::shapes::TypeKey>,
-    ) {
-        for &member in shapes.alternatives(&value) {
-            if let Some(crate::shapes::Shape::Map(_, Some(fields))) = shapes.get(member) {
-                if active.contains(&member.canonical_key()) {
-                    continue;
-                }
-                active.push(member.canonical_key());
-                for (key, &inner) in fields {
-                    let mut nested = keys.clone();
-                    nested.push(key.clone());
-                    self.written_value(cell, nested, inner, shapes, active);
-                }
-                active.pop();
-            }
-            // Only atom-valued leaves can be module names.
-            if !member.is_atom() {
-                continue;
-            }
-            let names = shapes.exact_atoms(member);
-            if let Some(leaf) = self
-                .leaves
-                .iter_mut()
-                .find(|leaf| leaf.cell == cell && leaf.keys == keys)
-            {
-                if let Some(names) = names {
-                    if !leaf.atoms.is_empty() {
-                        leaf.atoms.extend(names.iter().cloned());
-                    }
-                } else {
-                    leaf.atoms.clear();
-                    leaf.application_unknown = true;
-                }
-            } else {
-                self.leaves.push(Leaf {
-                    position: None,
-                    application_unknown: names.is_none(),
-                    cell,
-                    keys: keys.clone(),
-                    atoms: names.into_iter().flatten().cloned().collect(),
-                });
-            }
         }
     }
 }

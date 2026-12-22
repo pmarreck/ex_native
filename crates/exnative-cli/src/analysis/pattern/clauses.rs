@@ -51,6 +51,20 @@ impl Analyzer<'_> {
             ExprKind::ShortBoolean(BooleanOp::And, left, right) => {
                 self.statically_true(left) && self.statically_true(right)
             }
+            // The alternatives may pass different tests. Restrict this
+            // proof to total predicates on the very same variable.
+            ExprKind::ShortBoolean(BooleanOp::Or, left, right) => {
+                let (ExprKind::TypePredicate(a, x), ExprKind::TypePredicate(b, y)) =
+                    (&left.kind, &right.kind)
+                else {
+                    return false;
+                };
+                matches!((&x.kind, &y.kind), (ExprKind::Variable(v), ExprKind::Variable(w)) if v == w)
+                    && self.shapes.alternatives(&x.ty).iter().all(|&ty| {
+                        a.result_for(ty, &self.shapes) == Some(true)
+                            || b.result_for(ty, &self.shapes) == Some(true)
+                    })
+            }
             _ => false,
         }
     }
@@ -87,6 +101,17 @@ impl Analyzer<'_> {
             .collect();
         let mut lowered = Vec::new();
         let mut exhaustive = false;
+        // Only count clauses that survive lowering. An impossible
+        // function-clause failure can otherwise feed a formatter's
+        // own arguments back into the stack it is formatting.
+        let mut uncovered = match (&failure, roots.as_slice()) {
+            (MatchFailure::Function(..), [subject])
+                if clauses.iter().any(|c| !c.guards.is_empty()) =>
+            {
+                Some(self.shapes.alternatives(&subject.ty).to_vec())
+            }
+            _ => None,
+        };
         let mut remaining = match (&failure, roots.as_slice()) {
             (MatchFailure::Case | MatchFailure::SourceCase, [subject]) => {
                 Some(self.shapes.alternatives(&subject.ty).to_vec())
@@ -394,11 +419,24 @@ impl Analyzer<'_> {
                     },
                 );
             }
+            if let Some(types) = &mut uncovered
+                && let PatternNode::Variable {
+                    version: Some(version),
+                } = clause.patterns[0].node
+            {
+                types.retain(|&ty| {
+                    !clause.guards.iter().any(|guard| {
+                        case_guard_result(guard, &[version], ty, &self.shapes)
+                            == GuardFact::Boolean(true)
+                    })
+                });
+            }
             lowered.push(plan.clause(guards, body));
             if exhaustive {
                 break;
             }
         }
+        exhaustive |= uncovered.is_some_and(|types| types.is_empty());
         Ok(self.case_expression(subjects, lowered, exhaustive, failure))
     }
 

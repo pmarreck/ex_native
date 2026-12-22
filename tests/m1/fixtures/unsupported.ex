@@ -2,7 +2,10 @@ defmodule Unsupported do
   def finite_list, do: [1 | :tail]
 
   def main do
-    # Bare rescue without a class list has no native lowering here.
-    try do hd(System.argv()) rescue e -> e end
+    [size] = System.argv()
+    [0 | nested(String.to_integer(size))]
   end
+
+  defp nested(0), do: [:last]
+  defp nested(size) when size > 0, do: [size, nested(size - 1)]
 end

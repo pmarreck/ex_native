@@ -164,17 +164,8 @@ impl Analyzer<'_> {
     pub(in crate::analysis) fn record_application_write(&mut self, cell: usize, value: &TypedExpr) {
         let cell = &mut self.env.cells[cell];
         cell.written_by_application = true;
-        if let crate::analysis::ExprKind::List { items, tail: None } = &value.kind {
-            for item in items {
-                if let crate::analysis::ExprKind::Tuple(parts) = &item.kind
-                    && let [key, field] = parts.as_slice()
-                    && key.ty.is_atom()
-                {
-                    cell.application_writes
-                        .insert((Some(key.ty.canonical_key()), field.ty.canonical_key()));
-                }
-            }
-        }
+        // The write pass retains keyword order. A union of the literal
+        // fields here would reintroduce every shadowed duplicate.
         cell.application_writes
             .insert((None, value.ty.canonical_key()));
         if let crate::analysis::ExprKind::MapPut { key, value, .. } = &value.kind {

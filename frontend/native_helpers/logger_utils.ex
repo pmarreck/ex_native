@@ -29,17 +29,39 @@ defmodule ExNative.Std.Logger.Utils do
 
   def translator(%{msg: message, meta: metadata, level: level} = event,
                  %{translators: translators}) do
-    %{level: minimum} = :logger.get_primary_config()
+    # Primary configuration validates levels before storing them.
+    # The same map also contains the metadata and filter list.
+    minimum = case :logger.get_primary_config() do
+      %{level: configured} when is_atom(configured) -> configured
+      _ -> :erlang.error(:badarg)
+    end
     {kind, data} = translation_input(message)
 
-    result = dispatch(translators, minimum, level, kind, data)
-    case result do
+    try do
+      dispatch(translators, minimum, level, kind, data)
+    rescue
+      error in RuntimeError ->
+        failed(event, RuntimeError, Exception.message(error), __STACKTRACE__)
+      error in ArgumentError ->
+        failed(event, ArgumentError, Exception.message(error), __STACKTRACE__)
+      error in ArithmeticError ->
+        failed(event, ArithmeticError, Exception.message(error), __STACKTRACE__)
+    else
       :none -> :ignore
       :skip -> :stop
       {:ok, text} -> translated(event, metadata, text)
       {:ok, text, extra} -> translated(event, Enum.into(extra, metadata), text)
-      _ -> :erlang.error({:try_clause, result})
+      result -> :erlang.error({:try_clause, result})
     end
+  end
+
+  defp failed(event, class, message, frames) do
+    banner = <<"** (", inspect(class)::binary, ") ", message::binary>>
+    detail = case frames do
+      [] -> banner
+      _ -> <<banner::binary, ?\n, Exception.format_stacktrace(frames)::binary>>
+    end
+    %{event | msg: {:string, ["Failure while translating Erlang's logger event\n", detail]}}
   end
 
   defp dispatch([], _minimum, _level, _kind, _data), do: :none
@@ -91,7 +113,10 @@ defmodule ExNative.Std.Logger.Utils do
 
   def truncate_n(_data, remaining) when remaining < 0, do: {"", remaining}
 
-  def truncate_n(data, remaining) when is_binary(data) do
+  def truncate_n(data, remaining) when is_list(data), do: cut_list(data, remaining, [])
+  def truncate_n(data, remaining), do: truncate_scalar(data, remaining)
+
+  defp truncate_scalar(data, remaining) when is_binary(data) do
     next = remaining - byte_size(data)
     case next < 0 do
       true -> {cut_binary(data, remaining), next}
@@ -99,7 +124,7 @@ defmodule ExNative.Std.Logger.Utils do
     end
   end
 
-  def truncate_n(point, remaining) when :erlang.andalso(is_integer(point), point >= 0) do
+  defp truncate_scalar(point, remaining) when :erlang.andalso(is_integer(point), point >= 0) do
     width =
       cond do
         point < 0x80 -> 1
@@ -111,9 +136,7 @@ defmodule ExNative.Std.Logger.Utils do
     {point, remaining - width}
   end
 
-  def truncate_n(data, remaining) when is_list(data), do: cut_list(data, remaining, [])
-
-  def truncate_n(other, _remaining) do
+  defp truncate_scalar(other, _remaining) do
     term = Kernel.inspect(other)
     message = <<"cannot truncate chardata because it contains something that is not valid chardata: ", term::binary>>
     :erlang.error(%ArgumentError{message: message})
@@ -130,7 +153,9 @@ defmodule ExNative.Std.Logger.Utils do
   end
 
   defp cut_list(tail, remaining, reversed) do
-    {last, next} = truncate_n(tail, remaining)
+    # Both list forms matched above. This improper tail cannot recurse
+    # into the list walker, even when the head contains nested chardata.
+    {last, next} = truncate_scalar(tail, remaining)
     {:erlang.++(:lists.reverse(reversed), last), next}
   end
 

@@ -1256,3 +1256,77 @@ examples now match all 209 reference lines on both targets with one,
 two and four workers. A shared helper can widen a nil message field
 to an arbitrary atom, so the translator resolves the default message
 when it constructs the exception.
+
+### Formatting through the installed handler
+
+The default handler could not compile a formatted request because
+the compiler inferred an ever-growing return type for truncation.
+The terminal tail of an improper list has already failed the two
+list patterns. Route it directly to the scalar truncator. This keeps
+nested heads recursive and preserves the byte count and binary tail.
+
+The lifecycle test now logs a request with Unicode, decimal and
+inspected arguments, a failed GenServer function clause and a
+terminated supervisor child. Before the change only adding the
+formatted arguments reproduced the compiler error. All 50 output
+lines matched pinned Elixir with one, two and four actor workers.
+
+### Constructing arithmetic errors
+
+The translator failure test exposed a missing constructor for
+ArithmeticError. Use the pinned struct defaults for literal keyword
+options, preserving supplied evaluation order and user overrides.
+The mixed rescue test includes raise/1 and a custom message through
+raise/2. Both targets matched all 27 output lines from pinned Elixir
+with one, two and four workers.
+
+### Recursive stack formatting
+
+Calling Exception.format_stacktrace from a translator rescue exposed
+three problems in the compiler.
+
+* A guard that accepts integers or lists covers every frame argument.
+  Recognize two total predicates on one variable. For unary functions
+  accumulate coverage across the guards of clauses that reached
+  lowering. The negative tests keep a missing clause, a narrower list
+  condition and predicates on different variables.
+* The formatter reads the stack that can include its own failures.
+  Clearing the recursive return estimates whenever a nominal stack
+  changed made the stack alternate between two shapes. Advance the
+  estimates alongside the stack when server inputs are stable. Keep
+  checking all calls against their final bodies. The unchanged pass
+  budget also covers the handler restart regression.
+* An iterator for each possible argument list led to a generated chain
+  too deep for Rust. Balance both list and mixed generators, keeping
+  lazy iteration and source order. The test checks depth nine and
+  exact order for 257 inputs.
+
+### Reporting translator exceptions through the installed handler
+
+RuntimeError, ArgumentError and ArithmeticError from a translator now
+produce an error message containing the original application frame.
+The next event uses the same handler. The check validates the entire
+21-line actor trace and the entire 36-line reference output separately.
+Their internal stack frames differ. Native execution visits the helper
+source and Elixir runs its logger backend and probe. After those checks,
+compare the 15 common lines including all three application frames.
+Changing the translator name in either trace failed the comparison.
+
+The restart test still matches all 50 reference lines with one, two
+and four actor workers. It covers default formatting, argument
+substitution, GenServer and supervisor reports, and a replacement
+handler. Arbitrary user exception classes remain outside the three
+verified translator rescues.
+
+The release comparison caught two additional problems. A primary
+level could acquire the layout of the metadata map, which then
+appeared as a possible argument in a startup error. Check the atom
+level at the read. Keyword lookup on a mixed list also has to skip
+scalars, preserving the first matching pair and the default when
+there is no pair.
+
+All nine focused report comparisons passed after these changes.
+Both release profiles passed the source project, application and
+function reference comparisons. The startup probe covers disabled
+and built-in handlers and a translator that prints before returning
+:skip. The native stack check still verifies the exact helper lines.

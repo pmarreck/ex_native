@@ -4,6 +4,7 @@
 mod apply;
 mod children;
 mod directory_roles;
+mod fields;
 mod registrations;
 mod registry;
 mod requests;
@@ -225,10 +226,15 @@ impl Flow {
                         (owner, function)
                     } else {
                         // The no-parentheses form is a field read.
-                        if !(args.is_empty() && is_true(meta, "no_parens"))
-                            && let Some(p) = param(receiver)
-                        {
-                            self.receivers.insert(p);
+                        if !(args.is_empty() && is_true(meta, "no_parens")) {
+                            let field = fields::project(receiver, &specs);
+                            if let Some(p) = param(field.map_or(receiver, |f| f.value)) {
+                                self.receivers.insert(p);
+                            } else if let Some(field) = field
+                                && let Some((alias, value)) = self.source.field_alias(field)
+                            {
+                                self.dispatch_sites.push((self.file, alias, value.into()));
+                            }
                         }
                         return;
                     }
@@ -469,6 +475,8 @@ impl Flow {
                             );
                         }
                     });
+                    let field = fields::project(arg, &specs);
+                    let arg = field.map_or(arg, |f| f.value);
                     if let Some(owner) = atom(arg) {
                         self.owners
                             .entry(callee.clone())
@@ -483,6 +491,11 @@ impl Flow {
                     }
                     if let Some(p) = param(arg) {
                         self.forwarded.entry(callee).or_default().insert(p);
+                    } else if let Some(field) = field {
+                        if let Some((alias, value)) = self.source.field_alias(field) {
+                            self.arguments
+                                .push((callee, self.file, alias, value.into()));
+                        }
                     } else if let Some(value) = atom(arg)
                         && !is_true(meta, "generated")
                         && let Some(site) = position(meta)

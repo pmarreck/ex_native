@@ -283,8 +283,10 @@ pub(super) fn constructor(
 /// Only specialize the generated exception/1. Overridden constructors can
 /// transform their inputs or return another module's struct.
 pub(super) fn exception(module: &str, args: &[Term], refs: &Lowering) -> Option<[Term; 2]> {
-    if module == "Elixir.KeyError" && !refs.exports.defines_module(module) {
-        return key_error(args);
+    if matches!(module, "Elixir.KeyError" | "Elixir.ArithmeticError")
+        && !refs.exports.defines_module(module)
+    {
+        return builtin_exception(module, args);
     }
     if !refs.exports.default_exception(module) {
         return None;
@@ -302,9 +304,8 @@ pub(super) fn exception(module: &str, args: &[Term], refs: &Lowering) -> Option<
     )
 }
 
-fn key_error(args: &[Term]) -> Option<[Term; 2]> {
+fn builtin_exception(module: &str, args: &[Term]) -> Option<[Term; 2]> {
     let [options] = args else { return None };
-    let module = "Elixir.KeyError";
     let fields = exnative_expander::structs::fields(module)?;
     construct(
         module,
@@ -355,9 +356,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn arithmetic_error_accepts_message_but_not_unknown_keys() {
+        let module = "Elixir.ArithmeticError";
+        let message = Term::keywords(vec![("message", Term::Binary(b"m".to_vec()))]);
+        let constructor = builtin_exception(module, std::slice::from_ref(&message)).unwrap();
+        let (_, fields) = parts(&constructor).unwrap();
+        assert_eq!(&fields[1..], list(&message).unwrap());
+        assert!(
+            builtin_exception(module, &[Term::keywords(vec![("other", Term::int(0))])]).is_none()
+        );
+    }
+
+    #[test]
     fn key_error_preserves_evaluation_order_and_checks_keys() {
         let args = Term::keywords(vec![("term", Term::int(1)), ("key", Term::int(2))]);
-        let result = key_error(std::slice::from_ref(&args)).unwrap();
+        let result = builtin_exception("Elixir.KeyError", std::slice::from_ref(&args)).unwrap();
         let (_, fields) = parts(&result).unwrap();
         assert_eq!(&fields[2..], list(&args).unwrap());
         assert_eq!(
@@ -369,13 +382,22 @@ mod tests {
             Term::tuple(vec![Term::atom("message"), Term::atom("nil")])
         );
         assert!(
-            key_error(&[Term::keywords(vec![
-                ("key", Term::int(1)),
-                ("key", Term::int(2))
-            ])])
+            builtin_exception(
+                "Elixir.KeyError",
+                &[Term::keywords(vec![
+                    ("key", Term::int(1)),
+                    ("key", Term::int(2))
+                ])]
+            )
             .is_none()
         );
-        assert!(key_error(&[Term::keywords(vec![("bad", Term::int(1))])]).is_none());
-        assert!(key_error(&[Term::atom("options")]).is_none());
+        assert!(
+            builtin_exception(
+                "Elixir.KeyError",
+                &[Term::keywords(vec![("bad", Term::int(1))])]
+            )
+            .is_none()
+        );
+        assert!(builtin_exception("Elixir.KeyError", &[Term::atom("options")]).is_none());
     }
 }

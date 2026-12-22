@@ -5,6 +5,8 @@ use super::{ExprKind, MatchCheck, MatchStep, Source, Sources, Trace, TypedExpr, 
 use crate::compare::Comparison;
 use crate::shapes::TypeKey;
 
+type Entries<'a> = std::borrow::Cow<'a, [(Sources, Sources)]>;
+
 pub(super) enum Yield<'a> {
     Identity,
     Constant(&'a str),
@@ -141,7 +143,7 @@ impl<'a> Trace<'a, '_> {
     // transform body is already lowered and is never evaluated here.
     pub(super) fn transform(
         &mut self,
-        args: &[TypedExpr],
+        args: &'a [TypedExpr],
         source: &'a TypedExpr,
         incoming: &Sources,
         captures: &[Sources],
@@ -170,12 +172,13 @@ impl<'a> Trace<'a, '_> {
         }
         // Calls within the transform see every pair, even the ones
         // whose result is later overwritten in the collected map.
+        self.dependencies.insert(id.clone());
         if let Some(summary) = self.known.get(id)
             && !summary.receivers.is_empty()
         {
             let mut item = Sources::new();
             if let Some(entries) = self.ordered(self.literal(source).unwrap_or(source), incoming) {
-                for (keys, values) in entries.iter() {
+                for (keys, values) in entries.iter().flat_map(|group| group.iter()) {
                     item.extend(super::pair(0, keys.clone()));
                     item.extend(super::pair(1, values.clone()));
                 }
@@ -185,8 +188,23 @@ impl<'a> Trace<'a, '_> {
             }
             let mut args = captures.to_vec();
             args.push(item);
+            // The captured list still has its original ordering. A
+            // Map.new inside the callback must see the same last
+            // duplicate as a direct call with that argument.
+            let fields = match self.literal(callback).map(|expr| &expr.kind) {
+                Some(ExprKind::Tuple(fields)) => fields.as_slice(),
+                _ => &[],
+            };
             for (receiver, &span) in &summary.receivers {
-                for origin in receiver.resolve(&args, self.paths) {
+                let origins = receiver.resolve_with(&args, self.paths, &|index, layout, values| {
+                    self.overlay_argument(
+                        index.and_then(|i| fields.get(i)),
+                        values,
+                        Sources::new(),
+                        layout,
+                    )
+                });
+                for origin in origins {
                     self.receivers.entry(origin).or_insert(span);
                 }
             }
@@ -212,28 +230,34 @@ impl<'a> Trace<'a, '_> {
                 if !matches!(source.kind, ExprKind::Map(_))
                     && let Some(entries) = self.ordered(source, &incoming)
                 {
-                    for (keys, values) in entries.iter() {
-                        if let Some(name) = key {
-                            if let Some(Source::Literal(candidate)) = keys.first()
-                                && keys.len() == 1
-                            {
-                                if candidate != name {
+                    let mut results = Sources::new();
+                    for branch in entries {
+                        let mut seed = seed.clone();
+                        for (keys, values) in branch.iter() {
+                            if let Some(name) = key {
+                                if let Some(Source::Literal(candidate)) = keys.first()
+                                    && keys.len() == 1
+                                {
+                                    if candidate != name {
+                                        continue;
+                                    }
+                                } else {
+                                    let possible =
+                                        insert(Sources::new(), keys, values.clone(), layout);
+                                    let selected = lookup(
+                                        &possible,
+                                        &Sources::from([Source::Literal(name.into())]),
+                                        self.paths,
+                                    );
+                                    seed.extend(insert(Sources::new(), &target, selected, layout));
                                     continue;
                                 }
-                            } else {
-                                let possible = insert(Sources::new(), keys, values.clone(), layout);
-                                let selected = lookup(
-                                    &possible,
-                                    &Sources::from([Source::Literal(name.into())]),
-                                    self.paths,
-                                );
-                                seed.extend(insert(Sources::new(), &target, selected, layout));
-                                continue;
                             }
+                            seed = insert(seed, &target, values.clone(), layout);
                         }
-                        seed = insert(seed, &target, values.clone(), layout);
+                        results.extend(seed);
                     }
-                    return seed;
+                    return results;
                 }
                 let field = key.map_or(Source::Unknown, |name| Source::Literal(name.into()));
                 let values = lookup(&incoming, &Sources::from([field]), self.paths);
@@ -244,7 +268,7 @@ impl<'a> Trace<'a, '_> {
                 let source = self.literal(source).unwrap_or(source);
                 if self
                     .ordered(source, &incoming)
-                    .is_some_and(|items| !items.is_empty())
+                    .is_some_and(|orders| orders.iter().all(|items| !items.is_empty()))
                 {
                     super::without(seed, &Sources::from([Source::Literal(name.into())]))
                 } else {
@@ -255,32 +279,48 @@ impl<'a> Trace<'a, '_> {
         }
     }
 
-    fn ordered(
-        &self,
-        source: &TypedExpr,
-        incoming: &Sources,
-    ) -> Option<std::borrow::Cow<'_, [(Sources, Sources)]>> {
+    fn ordered(&self, source: &TypedExpr, incoming: &Sources) -> Option<Vec<Entries<'_>>> {
         if let Some(entries) = self.entries.get(&std::ptr::from_ref(source)) {
-            return Some(std::borrow::Cow::Borrowed(entries));
+            return Some(vec![std::borrow::Cow::Borrowed(entries)]);
         }
+        self.cell_entries(incoming)
+    }
+
+    fn cell_entries(&self, incoming: &Sources) -> Option<Vec<Entries<'_>>> {
         let Source::Cell(cell, None, path) = incoming.first()? else {
             return None;
         };
-        if incoming.len() != 1 || !path.is_empty() {
+        if incoming.len() != 1 {
             return None;
         }
-        let keys = self.paths.ordered_keys(*cell)?;
-        Some(std::borrow::Cow::Owned(
-            keys.iter()
-                .enumerate()
-                .map(|(position, key)| {
-                    let field = Sources::from([Source::Literal(key.clone())]);
-                    let pair = Sources::from([Source::Cell(*cell, Some(position), Vec::new())]);
-                    let values = lookup(&pair, &field, self.paths);
-                    (field, values)
+        let prefix = path
+            .iter()
+            .map(|key| key.literal())
+            .collect::<Option<Vec<_>>>()?;
+        let mut position = 0;
+        Some(
+            self.paths
+                .orders(*cell, &prefix)?
+                .into_iter()
+                .map(|keys| {
+                    std::borrow::Cow::Owned(
+                        keys.iter()
+                            .map(|key| {
+                                let field = Sources::from([Source::Literal(key.clone())]);
+                                let pair = Sources::from([Source::Cell(
+                                    *cell,
+                                    Some(super::super::sources::Position::Row(position)),
+                                    path.clone(),
+                                )]);
+                                position += 1;
+                                let values = lookup(&pair, &field, self.paths);
+                                (field, values)
+                            })
+                            .collect(),
+                    )
                 })
                 .collect(),
-        ))
+        )
     }
 
     // Reuse the facts from the original binding, not the variables at
@@ -289,17 +329,50 @@ impl<'a> Trace<'a, '_> {
         &self,
         source: &'a TypedExpr,
         incoming: Sources,
+        seed: Sources,
+        layout: TypeKey,
+    ) -> Sources {
+        self.overlay_argument(Some(source), incoming, seed, layout)
+    }
+
+    pub(super) fn overlay_argument(
+        &self,
+        source: Option<&'a TypedExpr>,
+        incoming: Sources,
         mut seed: Sources,
         layout: TypeKey,
     ) -> Sources {
-        let source = self.literal(source).unwrap_or(source);
-        if let Some(entries) = self.ordered(source, &incoming) {
-            for (keys, values) in entries.iter() {
-                seed = insert(seed, keys, values.clone(), layout);
+        let entries = match source {
+            Some(expr) => self.ordered(self.literal(expr).unwrap_or(expr), &incoming),
+            None => self.cell_entries(&incoming),
+        };
+        if let Some(entries) = entries {
+            let mut results = Sources::new();
+            for branch in entries {
+                let mut branch_seed = seed.clone();
+                for (keys, values) in branch.iter() {
+                    branch_seed = insert(branch_seed, keys, values.clone(), layout);
+                }
+                results.extend(branch_seed);
             }
-            return seed;
+            return results;
         }
-        seed.extend(incoming);
+        if seed.is_empty()
+            && incoming.len() == 1
+            && let Some(Source::Parameter(index, keys)) = incoming.first()
+            // A lookup can return nil. Only the list alternative has
+            // ordered pairs to collect when the parameter is resolved.
+            && source.is_none_or(|expr| self.shapes.alternatives(&expr.ty).iter()
+                    .any(|ty| self.shapes.list_element(*ty).is_some()))
+        {
+            return Sources::from([Source::Collected(*index, keys.clone(), layout, Vec::new())]);
+        }
+        seed.extend(incoming.into_iter().map(|source| match source {
+            Source::Cell(cell, None, keys) => {
+                Source::Cell(cell, Some(super::super::sources::Position::Collected), keys)
+            }
+            other => other,
+        }));
         seed
     }
 }

@@ -2240,9 +2240,7 @@ impl Adapter {
             Self::ErlangErrorArgs => "erlang.error/2",
             Self::ErlangReraise => "erlang.raise/3",
             Self::MessageException(RaiseKind::Argument) => "ArgumentError.exception/1",
-            Self::MessageException(RaiseKind::Runtime | RaiseKind::ExplicitRuntime) => {
-                "RuntimeError.exception/1"
-            }
+            Self::MessageException(RaiseKind::Runtime) => "RuntimeError.exception/1",
             Self::NormalizeRaise => "Kernel.Utils.raise/1",
             Self::UnicodeConversionException => "UnicodeConversionError.exception/1",
             Self::FunctionInfo { elixir: false } => "erlang.fun_info/2",
@@ -3681,7 +3679,8 @@ impl TypedExpr {
             | ExprKind::UndefinedExternalCall { module: value, .. }
             | ExprKind::BadFunction(value)
             | ExprKind::BifArgumentError {
-                details: BifArgumentDetails::Computed(value),
+                details:
+                    BifArgumentDetails::Computed(value) | BifArgumentDetails::InvalidModule(value, ..),
                 ..
             }
             | ExprKind::Raise(_, value, _)
@@ -4451,10 +4450,7 @@ pub enum Projection {
 
 pub enum DotFieldAccess {
     Struct,
-    Map {
-        field: MapFieldAccess,
-        present: bool,
-    },
+    Map { field: MapFieldAccess },
     Missing,
     BadMap,
 }
@@ -4669,7 +4665,6 @@ pub enum SystemEnvOp {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RaiseKind {
     Runtime,
-    ExplicitRuntime,
     Argument,
 }
 
@@ -5309,7 +5304,6 @@ pub enum ExprKind {
     RaiseKeyError {
         exception: Box<TypedExpr>,
         origin: Option<RaiseOrigin>,
-        error_info: bool,
     },
     /// The report reads the saved exception only after the raise.
     RaiseException {
@@ -5317,7 +5311,6 @@ pub enum ExprKind {
         message: RaisedMessage,
         exception: Box<TypedExpr>,
         origin: Option<RaiseOrigin>,
-        error_info: bool,
     },
     BadMap {
         value: Box<TypedExpr>,
@@ -5421,7 +5414,6 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
         known: Option<MapFieldAccess>,
-        present: bool,
     },
     MapGetRequired {
         map: Box<TypedExpr>,
@@ -5701,6 +5693,7 @@ pub enum ExprKind {
 pub enum BifArgumentDetails {
     Literal(String),
     Computed(Box<TypedExpr>),
+    InvalidModule(Box<TypedExpr>, String, usize),
 }
 
 #[derive(Clone)]
@@ -6223,6 +6216,7 @@ fn lower_functions<'a>(
         // All observations come from the same lowered program. Advance the
         // approximations together before rebuilding their consumers.
         let mut unstable = None;
+        let mut retain_return_hints = false;
         if analyzer.shapes.finish_message_fields() {
             unstable = Some("recursive mailbox fields did not stabilize");
         }
@@ -6463,11 +6457,18 @@ fn lower_functions<'a>(
                 .and_then(|slot| analyzer.shapes.recursive_source_stack_body(slot));
             let previous_message =
                 actor_message.map(|ty| analyzer.shapes.mailbox_body(ty).unwrap_or(ty));
-            if refined.map(Type::canonical_key) != previous_message.map(Type::canonical_key)
-                || refined_exit.canonical_key() != previous_exit.canonical_key()
-                || refined_stack.map(Type::canonical_key)
-                    != bound_stack.or(caught_stack_layout).map(Type::canonical_key)
-            {
+            let messages_changed =
+                refined.map(Type::canonical_key) != previous_message.map(Type::canonical_key);
+            let exits_changed = refined_exit.canonical_key() != previous_exit.canonical_key();
+            let stack_changed = refined_stack.map(Type::canonical_key)
+                != bound_stack.or(caught_stack_layout).map(Type::canonical_key);
+            if messages_changed || exits_changed || stack_changed {
+                // A nominal stack keeps its identity across passes.
+                // Dropping recursive return hints here can make a
+                // formatter alternate between its base and complete results.
+                // Recheck these hints against the next complete lowering.
+                retain_return_hints =
+                    bound_stack.is_some() && refined_stack.is_some() && !server_changed;
                 caught_stack_layout = match (caught_stack_layout, refined_stack) {
                     (Some(slot), Some(body)) if bound_stack.is_some() => {
                         analyzer.shapes.bind_recursive_source_stack(slot, body);
@@ -6481,7 +6482,13 @@ fn lower_functions<'a>(
                     }
                     (_, layout) => layout,
                 };
-                unstable.get_or_insert("actor message layouts did not stabilize");
+                unstable.get_or_insert(if messages_changed {
+                    "actor message layouts did not stabilize"
+                } else if exits_changed {
+                    "actor exit layouts did not stabilize"
+                } else {
+                    "caught stack layouts did not stabilize"
+                });
                 if introduces_exit_cycle {
                     actor_exit = analyzer.shapes.reserve_recursive_actor_exit(refined_exit);
                     actor_message = analyzer.shapes.refine_mailbox(None, None);
@@ -6504,17 +6511,20 @@ fn lower_functions<'a>(
             if remaining == 0 {
                 return Err(Diagnostic::error("EXN-TYPE-UNRESOLVED", message).at(span));
             }
-            if server_changed {
-                server_requests = analyzer.servers.observed;
-                server_states = analyzer.servers.observed_states;
-                server_replies = analyzer.servers.observed_replies;
-                server_continuations = analyzer.servers.observed_continuations;
+            if !retain_return_hints || analyzer.recursive.is_empty() {
+                if server_changed {
+                    server_requests = analyzer.servers.observed;
+                    server_states = analyzer.servers.observed_states;
+                    server_replies = analyzer.servers.observed_replies;
+                    server_continuations = analyzer.servers.observed_continuations;
+                }
+                shapes = analyzer.shapes;
+                return_layouts = ReturnLayouts::new();
+                continue;
             }
-            shapes = analyzer.shapes;
-            return_layouts = ReturnLayouts::new();
-            continue;
-        }
-        if catch_changed {
+            // Advance the recursive results in the same pass. The next
+            // lowering validates the hints against each instance body.
+        } else if catch_changed {
             remaining -= 1;
             if remaining == 0 {
                 return Err(Diagnostic::error(
@@ -6549,9 +6559,16 @@ fn lower_functions<'a>(
             });
         }
         let Some((target, call)) = mismatches.first_key_value() else {
+            if unstable.is_some() {
+                shapes = analyzer.shapes;
+                return_layouts = analyzer.return_layouts;
+                continue;
+            }
             break analyzer;
         };
-        remaining -= 1;
+        if unstable.is_none() {
+            remaining -= 1;
+        }
         if remaining == 0 {
             return Err(Diagnostic::error(
                 "EXN-TYPE-UNRESOLVED",
@@ -7770,27 +7787,23 @@ impl Analyzer<'_> {
                 (layout, ExprKind::TryStacktrace { stop_before: None })
             }
             Node::Try { .. } => self.try_expression(expr, caller, params)?,
-            Node::Raise {
-                message,
-                error_info,
-            } => {
+            Node::Raise { message } => {
                 let message = self.expression(message, caller, params)?;
                 if message.ty.is_binary() {
                     self.record_capability("raise", "raise RuntimeError");
-                    let kind = if *error_info {
-                        RaiseKind::Runtime
-                    } else {
-                        RaiseKind::ExplicitRuntime
-                    };
                     (
                         Type::ATOM,
-                        ExprKind::Raise(kind, Box::new(message), self.source_origin()),
+                        ExprKind::Raise(
+                            RaiseKind::Runtime,
+                            Box::new(message),
+                            self.source_origin(),
+                        ),
                     )
                 } else {
                     // raise/1 with an exception struct, such as raise %Overdrawn{},
                     // raises that struct through Kernel.Utils.raise/1.
                     let span = message.span.clone();
-                    match self.exception_struct_raise_with_info(message, &span, *error_info)? {
+                    match self.exception_struct_raise(message, &span)? {
                         Ok(lowered) => lowered,
                         Err(message) => {
                             return Err(self.reject(
@@ -8182,10 +8195,10 @@ impl Analyzer<'_> {
                         .as_ref()
                         .map_or(Some(*storage), |fields| fields.get(name).copied());
                     if let Some(field) = field {
-                        let present = known.is_some() && !self.shapes.has_partial_fields(value.ty);
-                        if !present {
-                            missing_maps.push(member);
-                        }
+                        // Per-field types narrow a successful lookup. Removing a
+                        // key leaves that storage layout intact, so the lookup
+                        // still has to handle an absent key.
+                        missing_maps.push(member);
                         values.push(field);
                         DotFieldAccess::Map {
                             field: MapFieldAccess::Map {
@@ -8193,7 +8206,6 @@ impl Analyzer<'_> {
                                 storage: *storage,
                                 field,
                             },
-                            present,
                         }
                     } else {
                         missing_maps.push(member);
@@ -8905,7 +8917,7 @@ impl Analyzer<'_> {
             let (layout, tag) = match source {
                 RawErrorKind::Raised(kind) => {
                     let class = match kind {
-                        RaiseKind::Runtime | RaiseKind::ExplicitRuntime => "RuntimeError",
+                        RaiseKind::Runtime => "RuntimeError",
                         RaiseKind::Argument => "ArgumentError",
                     };
                     (self.exception_shape(class), None)
@@ -9684,7 +9696,7 @@ impl Analyzer<'_> {
         options: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let (class, default) = match kind {
-            RaiseKind::Runtime | RaiseKind::ExplicitRuntime => ("RuntimeError", "runtime error"),
+            RaiseKind::Runtime => ("RuntimeError", "runtime error"),
             RaiseKind::Argument => ("ArgumentError", "argument error"),
         };
         let unsupported = || {
@@ -13130,13 +13142,9 @@ impl Analyzer<'_> {
                     && let Some(field) = self.known_map_field(&map, name)
                 {
                     self.record_capability("known-map-field", adapter.name());
-                    let present = !self.shapes.has_partial_fields(map.ty);
-                    let result = if present {
-                        field
-                    } else {
-                        let fallback = default.as_ref().map_or(Type::ATOM, |value| value.ty);
-                        self.shapes.union([field, fallback])
-                    };
+                    // This field can be absent after maps:take or maps:remove.
+                    let fallback = default.as_ref().map_or(Type::ATOM, |value| value.ty);
+                    let result = self.shapes.union([field, fallback]);
                     return Ok((
                         result,
                         ExprKind::MapGet {
@@ -13148,7 +13156,6 @@ impl Analyzer<'_> {
                                 storage: *storage,
                                 field,
                             }),
-                            present,
                         },
                     ));
                 }
@@ -13171,7 +13178,6 @@ impl Analyzer<'_> {
                         key: Box::new(key),
                         default,
                         known: None,
-                        present: false,
                     },
                 )
             }
@@ -14536,6 +14542,9 @@ impl Analyzer<'_> {
                 );
             }
             for (index, &entry) in entries.iter().enumerate() {
+                if self.shapes.lacks_tuple_key(entry) {
+                    continue;
+                }
                 let Some(Shape::Tuple(fields)) = self.shapes.get(entry) else {
                     return Err(self.invalid_keyword_list(&list.span));
                 };

@@ -229,6 +229,13 @@ defmodule NativeLoggerBoot do
     :ok = :logger.error(%{label: {:gen_server, :terminate}, name: :cache, state: :idle,
       reason: {:timeout, [{Worker, :handle_call, 3, [file: ~c"worker.ex", line: 11]}]},
       client_info: {:caller, :dead}, last_message: {:request, message}})
+    :ok = :logger.log(:error, ~c"request ~ts count=~B result=~p", [message, 7, :ok])
+    :ok = :logger.error(%{label: {:gen_server, :terminate}, name: :store, state: :idle,
+      reason: {:function_clause, [{Worker, :handle_call, 3, [file: ~c"worker.ex", line: 17]}]},
+      client_info: :undefined, last_message: :invalid})
+    :ok = :logger.error(%{label: {:supervisor, :child_terminated}, report: [
+      supervisor: {:local, :root}, errorContext: :child_terminated, reason: :killed,
+      offender: [pid: :undefined, id: :jobs, mfargs: {Worker, :start_link, [7]}]]})
     :ok = Logger.flush()
     case vacate do
       true -> :ok = :logger.remove_handler(:default)
@@ -437,3 +444,72 @@ defmodule ChildPid do
 end
 EX
 compare_program child_pid.ex ChildPid.main child-pid actor
+
+# Report a failed callback and deliver the next event using the same
+# installed handler. Test the actual implementation frames separately.
+cp -r --no-preserve=mode,ownership "$sources/project/logger-app-disabled-default" logger-failure
+cat >logger-failure/config/config.exs <<'EX'
+import Config
+
+config :logger,
+  translators: [{BrokenReporter, :translate}],
+  default_formatter: [format: "log-$level $message\n", colors: [enabled: false], utc_log: true],
+  level: :info
+EX
+cat >logger-failure/lib/boot.ex <<'EX'
+defmodule BrokenReporter do
+  def translate(_, _, :report, {:logger, %{kind: :broken}}), do: raise("boom")
+  def translate(_, _, :report, {:logger, %{kind: :invalid}}), do: raise(ArgumentError, "invalid report")
+  def translate(_, _, :report, {:logger, %{kind: :arithmetic}}), do: :erlang.error(:badarith)
+  def translate(_, _, :report, {:logger, %{kind: :next}}), do: {:ok, "still here"}
+  def translate(_, _, _, _), do: :none
+end
+
+defmodule NativeLoggerBoot do
+  def main do
+    IO.inspect(Application.ensure_all_started(:logger))
+    :ok = :logger.error(%{kind: :broken})
+    :ok = :logger.error(%{kind: :invalid})
+    :ok = :logger.error(%{kind: :arithmetic})
+    :ok = :logger.error(%{kind: :next})
+    :ok = Logger.flush()
+    IO.puts("completed")
+  end
+end
+EX
+check_lifecycle logger-failure failed-translator
+check_translation() {
+  local line message
+  echo '{:ok, [:logger]}'
+  while IFS='|' read -r line message; do
+    echo "log-error Failure while translating Erlang's logger event"
+    echo "** $message"
+    echo "    (native_logger_boot 0.1.0) lib/boot.ex:$line: BrokenReporter.translate/4"
+    if [[ $mode == oracle ]]; then
+      cat <<TEXT
+    (logger 1.20.5) lib/logger/utils.ex:79: Logger.Utils.translate/5
+    (logger 1.20.5) lib/logger/utils.ex:29: Logger.Utils.translator/2
+    (kernel 10.6.3.4) logger_backend.erl:104: :logger_backend.do_apply_filters/4
+    (kernel 10.6.3.4) logger_backend.erl:89: :logger_backend.apply_filters/4
+    (kernel 10.6.3.4) logger_backend.erl:35: :logger_backend.log_allowed/3
+    (native_logger_boot 0.1.0) lib/boot.ex:$((line + 10)): NativeLoggerBoot.main/0
+    probe.exs:7: (file)
+TEXT
+    else
+      cat <<'TEXT'
+    (logger 1.20.5) frontend/native_helpers/logger_utils.ex:70: Logger.Utils.dispatch/5
+    (logger 1.20.5) frontend/native_helpers/logger_utils.ex:41: Logger.Utils.translator/2
+TEXT
+    fi
+    echo
+  done <<'TEXT'
+2|(RuntimeError) boom
+3|(ArgumentError) invalid report
+4|(ArithmeticError) bad argument in arithmetic expression
+TEXT
+  echo 'log-error still here'
+  echo completed
+}
+check_translation | diff -u - "$out/failed-translator"
+# Compare all shared output after validating each complete trace.
+sed -i '/^    /{ /BrokenReporter.translate\/4/!d; }' "$out/failed-translator"

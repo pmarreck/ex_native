@@ -353,6 +353,48 @@ pub(super) fn join(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<BootWrite
         .collect()
 }
 
+// Keep duplicates inside each config call. A later unconditional
+// keyword merge in this same branch replaces just the named fields
+// before the enclosing condition makes its writes optional.
+fn live_keyword_calls(mut writes: Vec<BootWrite>) -> Vec<BootWrite> {
+    let mut replaced = BTreeSet::new();
+    let mut keep = vec![true; writes.len()];
+    let mut end = writes.len();
+    for call in writes.chunk_by(|_, next| next.path.len() != 2).rev() {
+        let start = end - call.len();
+        let [parent, fields @ ..] = call else {
+            unreachable!()
+        };
+        if parent.path.len() != 2
+            || !matches!(parent.value, BootValue::Keyword)
+            || fields.is_empty()
+            || !fields
+                .iter()
+                .all(|field| field.path.len() == 3 && matches!(field.value, BootValue::Choices(_)))
+        {
+            return writes;
+        }
+        // Compare the whole call before recording its assignments so
+        // equal keys within one call do not hide each other.
+        for (slot, field) in keep[start + 1..end].iter_mut().zip(fields) {
+            *slot = !replaced.contains(&field.path[2]);
+        }
+        keep[start] = keep[start + 1..end].iter().any(|&live| live);
+        if !parent.optional {
+            replaced.extend(
+                fields
+                    .iter()
+                    .filter(|w| !w.optional)
+                    .map(|w| w.path[2].clone()),
+            );
+        }
+        end = start;
+    }
+    let mut keep = keep.into_iter();
+    writes.retain(|_| keep.next().expect("one flag per write"));
+    writes
+}
+
 // When a whole setting is absent in one branch the other branch's
 // writes may run or be skipped. Do not invent a write of nil, or
 // discard the prior module if skipping the write leaves it active.
@@ -367,7 +409,7 @@ pub(super) fn statements(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<Boo
         .into_values()
         .flat_map(|[left, right]| {
             if left.is_empty() || right.is_empty() {
-                let mut writes = if left.is_empty() { right } else { left };
+                let mut writes = live_keyword_calls(if left.is_empty() { right } else { left });
                 for write in &mut writes {
                     write.optional = true;
                 }

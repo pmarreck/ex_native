@@ -97,12 +97,7 @@ impl Analyzer<'_> {
                     self.shapes.get(reason.ty),
                     Some(super::Shape::Struct { .. })
                 ) {
-                    match self.exception_struct_raise_at(
-                        reason,
-                        span,
-                        Some(RaiseOrigin::Caught),
-                        false,
-                    )? {
+                    match self.exception_struct_raise_at(reason, span, Some(RaiseOrigin::Caught))? {
                         Ok(raised) => return Ok(raised),
                         Err(raw) => raw,
                     }

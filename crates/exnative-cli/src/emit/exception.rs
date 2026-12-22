@@ -12,7 +12,7 @@ use std::fmt::Write;
 
 /// A `RuntimeError::KeyStruct` built from the KeyError struct in
 /// `_exception`.
-pub(super) fn key_struct(ty: Type, error_info: bool, representation: Representation<'_>) -> String {
+pub(super) fn key_struct(ty: Type, representation: Representation<'_>) -> String {
     let Some(Shape::Struct { fields, .. }) = representation.shapes.get(ty) else {
         unreachable!("the analysis raises KeyError structs");
     };
@@ -27,7 +27,7 @@ pub(super) fn key_struct(ty: Type, error_info: bool, representation: Representat
     let (term, term_ty) = field("term");
     let (message, message_ty) = field("message");
     format!(
-        "RuntimeError::KeyStruct(Box::new(KeyStructError {{ message: {}, key: {}, key_atom: {}, term_atom: {}, term: {}, keys: {}, error_info: {error_info}, value: Box::new(_exception) }}))",
+        "RuntimeError::KeyStruct(Box::new(KeyStructError {{ message: {}, key: {}, key_atom: {}, term_atom: {}, term: {}, keys: {}, value: Box::new(_exception) }}))",
         binary_of(&message, message_ty, representation),
         case::value_text(&key, key_ty, representation),
         atom_of(&key, key_ty, representation),
@@ -43,7 +43,6 @@ pub(super) fn raised(
     module: &str,
     message: &RaisedMessage,
     ty: Type,
-    error_info: bool,
     indices: &std::collections::BTreeMap<&FunctionId, usize>,
     representation: Representation<'_>,
 ) -> String {
@@ -89,7 +88,7 @@ pub(super) fn raised(
     };
     let inspected = case::value_text("&_exception", ty, representation);
     format!(
-        "{{ let _value = _exception.clone(); RuntimeError::Exception(Box::new(RaisedException {{ module: {module:?}, message: {message}, inspected: Box::new(move || {inspected}), error_info: {error_info}, value: Box::new(_value) }})) }}"
+        "{{ let _value = _exception.clone(); RuntimeError::Exception(Box::new(RaisedException {{ module: {module:?}, message: {message}, inspected: Box::new(move || {inspected}), value: Box::new(_value) }})) }}"
     )
 }
 

@@ -161,9 +161,6 @@ struct ShapeLayout<T = Type> {
     distinct_float_keys: bool,
     // A map can keep this proof when its alternatives have different field sets.
     no_struct_tag: bool,
-    // Set after maps:remove/maps:take so known field types narrow a hit
-    // without claiming the key is guaranteed present.
-    partial_fields: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -310,7 +307,6 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys: false,
             no_struct_tag: false,
-            partial_fields: false,
         })
     }
 
@@ -890,6 +886,29 @@ impl Shapes {
         }
     }
 
+    // lists:keyfind ignores terms without a first tuple element.
+    // Keep opaque native representations out of this proof.
+    pub(crate) fn lacks_tuple_key(&self, ty: Type) -> bool {
+        match self.get(ty) {
+            None => ty.comparison_rank().is_some() || ty.is_binary_list(),
+            Some(Shape::Tuple(items)) => items.is_empty(),
+            Some(
+                Shape::List(_)
+                | Shape::ListPrefix { .. }
+                | Shape::ImproperList { .. }
+                | Shape::ImproperCons { .. }
+                | Shape::RecursiveList(_)
+                | Shape::Map(..)
+                | Shape::Struct { .. }
+                | Shape::Function { .. }
+                | Shape::Closure { .. }
+                | Shape::ActorPid
+                | Shape::ActorReference,
+            ) => true,
+            _ => false,
+        }
+    }
+
     pub fn is_list_domain(&self, ty: Type) -> bool {
         self.alternatives(&ty)
             .iter()
@@ -1155,7 +1174,6 @@ impl Shapes {
                 iso_inspection: false,
                 distinct_float_keys: false,
                 no_struct_tag: false,
-                partial_fields: false,
             }),
         }
     }
@@ -1250,7 +1268,6 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys,
             no_struct_tag: false,
-            partial_fields: false,
         })
     }
 
@@ -1294,7 +1311,6 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys: false,
             no_struct_tag: false,
-            partial_fields: false,
         })
     }
 
@@ -1311,7 +1327,6 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys: false,
             no_struct_tag: false,
-            partial_fields: false,
         })
     }
 
@@ -1454,7 +1469,6 @@ impl Shapes {
             iso_inspection,
             distinct_float_keys: false,
             no_struct_tag: false,
-            partial_fields: false,
         })
     }
 
@@ -1554,7 +1568,6 @@ impl Shapes {
             iso_inspection: false,
             distinct_float_keys: false,
             no_struct_tag: false,
-            partial_fields: false,
         })
     }
 
@@ -1578,43 +1591,6 @@ impl Shapes {
         assert!(matches!(layout.shape, Shape::Map(_, None)));
         layout.no_struct_tag = true;
         self.intern_layout(layout)
-    }
-
-    pub(crate) fn has_partial_fields(&self, ty: Type) -> bool {
-        self.alternatives(&ty).iter().any(
-            |&member| matches!(member, Type::Shape(index) if self.shapes[index.0].partial_fields),
-        )
-    }
-
-    pub(crate) fn with_partial_fields(&mut self, ty: Type) -> Type {
-        let members = self.alternatives(&ty).to_vec();
-        let mut changed = false;
-        let updated: Vec<_> = members
-            .into_iter()
-            .map(|member| {
-                let Type::Shape(index) = member else {
-                    return member;
-                };
-                if matches!(self.shapes[index.0].shape, Shape::Map(_, Some(_)))
-                    && !self.shapes[index.0].partial_fields
-                {
-                    let mut layout = self.shapes[index.0].clone();
-                    layout.partial_fields = true;
-                    changed = true;
-                    self.intern_layout(layout)
-                } else {
-                    member
-                }
-            })
-            .collect();
-        if !changed {
-            return ty;
-        }
-        if updated.len() == 1 {
-            updated[0]
-        } else {
-            self.union(updated)
-        }
     }
 }
 impl Shapes {

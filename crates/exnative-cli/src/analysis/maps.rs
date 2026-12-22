@@ -328,9 +328,8 @@ impl Analyzer<'_> {
                 let (key, map) = (&operands[0], &operands[1]);
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
                 let entries = layouts(self, map)?;
-                let remaining = self.shapes.with_partial_fields(map.ty);
                 if operation == MapsOperation::Remove {
-                    remaining
+                    map.ty
                 } else {
                     let values: Vec<_> = entries
                         .iter()
@@ -342,7 +341,7 @@ impl Analyzer<'_> {
                         Type::ATOM
                     } else {
                         let value = self.shapes.union(values);
-                        let found = self.shapes.tuple(vec![value, remaining]);
+                        let found = self.shapes.tuple(vec![value, map.ty]);
                         self.shapes.union([found, Type::ATOM])
                     }
                 }

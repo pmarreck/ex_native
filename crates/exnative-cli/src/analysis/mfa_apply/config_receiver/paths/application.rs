@@ -1,0 +1,140 @@
+//! Join ordinary application writes with startup choices. Each written
+//! value contributes only to the fields it can actually replace.
+use super::{EnvCell, Leaf, Paths};
+impl Paths {
+    // Application writes can run conditionally after startup. Keep the
+    // startup choices and join each written field only with the same path.
+    pub(in super::super) fn with_application_writes(
+        mut self,
+        cells: &[EnvCell],
+        shapes: &crate::shapes::Shapes,
+    ) -> Self {
+        for (cell, entry) in cells.iter().enumerate() {
+            if !entry.application_writes.is_empty() {
+                self.ordered.remove(&cell);
+                self.optional.remove(&cell);
+                self.nested.remove(&cell);
+            }
+            for (key, layout) in &entry.application_writes {
+                if let Some(key) = key {
+                    // Only atom keys can overwrite a named configuration field.
+                    let Some(&atom) = shapes
+                        .alternatives(&key.ty())
+                        .iter()
+                        .find(|ty| ty.is_atom())
+                    else {
+                        continue;
+                    };
+                    let names = shapes.exact_atoms(atom).cloned().unwrap_or_else(|| {
+                        self.leaves
+                            .iter()
+                            .filter(|leaf| leaf.cell == cell)
+                            .filter_map(|leaf| leaf.keys.first().cloned())
+                            .collect()
+                    });
+                    for name in names {
+                        self.written_value(cell, vec![name], layout.ty(), shapes, &mut Vec::new());
+                    }
+                    continue;
+                }
+                self.written_value(cell, Vec::new(), layout.ty(), shapes, &mut Vec::new());
+            }
+        }
+        self
+    }
+
+    pub(in super::super) fn application_fields(
+        &self,
+    ) -> std::collections::BTreeSet<(usize, Vec<String>)> {
+        self.leaves
+            .iter()
+            .map(|leaf| (leaf.cell, leaf.keys.clone()))
+            .collect()
+    }
+
+    pub(in super::super) fn written_value(
+        &mut self,
+        cell: usize,
+        keys: Vec<String>,
+        value: crate::analysis::Type,
+        shapes: &crate::shapes::Shapes,
+        active: &mut Vec<crate::shapes::TypeKey>,
+    ) {
+        for &member in shapes.alternatives(&value) {
+            if let Some(crate::shapes::Shape::Map(_, Some(fields))) = shapes.get(member) {
+                if active.contains(&member.canonical_key()) {
+                    continue;
+                }
+                active.push(member.canonical_key());
+                for (key, &inner) in fields {
+                    let mut nested = keys.clone();
+                    nested.push(key.clone());
+                    self.written_value(cell, nested, inner, shapes, active);
+                }
+                active.pop();
+            }
+            // Only atom-valued leaves can be module names.
+            if !member.is_atom() {
+                continue;
+            }
+            let names = shapes.exact_atoms(member);
+            if let Some(leaf) = self
+                .leaves
+                .iter_mut()
+                .find(|leaf| leaf.cell == cell && leaf.keys == keys)
+            {
+                if let Some(names) = names {
+                    if !leaf.atoms.is_empty() {
+                        leaf.atoms.extend(names.iter().cloned());
+                    }
+                } else {
+                    leaf.atoms.clear();
+                    leaf.application_unknown = true;
+                }
+            } else {
+                self.leaves.push(Leaf {
+                    position: None,
+                    application_unknown: names.is_none(),
+                    cell,
+                    keys: keys.clone(),
+                    atoms: names.into_iter().flatten().cloned().collect(),
+                });
+            }
+        }
+    }
+}
+
+impl Paths {
+    pub(in super::super) fn collect_last(
+        &mut self,
+        cell: usize,
+        names: &[String],
+        value: crate::analysis::Type,
+        shapes: &crate::shapes::Shapes,
+    ) {
+        let initial = self
+            .leaves
+            .iter()
+            .find(|l| l.cell == cell && l.keys == names);
+        let entry = self
+            .collected
+            .entry(cell)
+            .or_default()
+            .entry(names.to_vec());
+        let mut unknown = initial.is_some_and(|l| l.atoms.is_empty())
+            || matches!(&entry,std::collections::btree_map::Entry::Occupied(v) if v.get().is_empty());
+        let atoms = entry.or_insert_with(|| initial.map_or_else(Vec::new, |l| l.atoms.clone()));
+        for &member in shapes.alternatives(&value) {
+            if member.is_atom() {
+                if let Some(exact) = shapes.exact_atoms(member) {
+                    atoms.extend(exact.iter().cloned());
+                } else {
+                    unknown = true;
+                }
+            }
+        }
+        if unknown {
+            atoms.clear();
+        }
+    }
+}

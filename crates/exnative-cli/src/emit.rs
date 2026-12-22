@@ -2772,16 +2772,12 @@ fn dot_field_read(
             result,
             representation,
         ),
-        DotFieldAccess::Map { field, present } => {
+        DotFieldAccess::Map { field } => {
             let read = case::field_lookup(field, "_product", Type::ATOM, result, representation);
-            if *present {
-                format!("({read}).expect(\"proven map field is present\")")
-            } else {
-                format!(
-                    "match ({read}) {{ Some(value) => value, None => {} }}",
-                    missing_key()
-                )
-            }
+            format!(
+                "match ({read}) {{ Some(value) => value, None => {} }}",
+                missing_key()
+            )
         }
         DotFieldAccess::Missing => missing_key(),
         DotFieldAccess::BadMap => {
@@ -2828,82 +2824,8 @@ fn list_member(value: &str, source: Type, needle: Type, shapes: &Shapes) -> Stri
     format!("({value}).iter().any(|_item| {compare}(&_needle, _item))")
 }
 
-fn list_iteration(rust: &mut String, source: Type, domain: &ListDomain, shapes: &Shapes) {
-    match domain {
-        ListDomain::Direct => rust.push_str("_source.iter().cloned()"),
-        ListDomain::Union(element) => {
-            let Repr::Shape(id) = shapes.repr(source) else {
-                unreachable!("list union has a shape")
-            };
-            rust.push_str("{ ");
-            // Only the selected variant has an iterator. Chaining the options
-            // preserves each iterator's type and lets the consumer stop early.
-            let mut candidates = Vec::new();
-            for (index, variant) in shapes.alternatives(&source).iter().enumerate() {
-                let Some(member) = list_element(*variant, shapes) else {
-                    continue;
-                };
-                write!(rust, "let _list_{index} = if let Shape{id}::V{index}(list) = &_source {{ Some(list.iter()) }} else {{ None }}; ").unwrap();
-                let mut iterator = format!("_list_{index}.into_iter().flatten().cloned()");
-                if !shapes.same_repr(member, *element) {
-                    let item = shapes.convert("item", member, *element);
-                    write!(iterator, ".map(|item| {item})").unwrap();
-                }
-                candidates.push(iterator);
-            }
-            let (first, rest) = candidates.split_first().expect("list union has elements");
-            rust.push_str(first);
-            for iterator in rest {
-                write!(rust, ".chain({iterator})").unwrap();
-            }
-            rust.push_str(" }");
-        }
-    }
-}
-
-fn range_iteration(source: &str, [first, last, step]: [usize; 3], bigint: bool) -> String {
-    if bigint {
-        format!("integer_range(&{source}.{first}, &{source}.{last}, &{source}.{step})")
-    } else {
-        format!(
-            "for_range({source}.{first}, {source}.{last}, {source}.{step}, 0i64, |current, step| current.checked_add(*step))"
-        )
-    }
-}
-
-fn mixed_iteration(
-    rust: &mut String,
-    source: Type,
-    members: &[(usize, CollectionArm)],
-    element: Type,
-    representation: Representation<'_>,
-) {
-    let Repr::Shape(id) = representation.shapes.repr(source) else {
-        unreachable!("mixed generator uses a union");
-    };
-    rust.push_str("{ ");
-    let mut chains = Vec::with_capacity(members.len());
-    for (index, arm) in members {
-        let (iterator, item) = match arm {
-            CollectionArm::List(item) => ("value.iter().cloned()".into(), *item),
-            CollectionArm::Range(fields) => (
-                range_iteration("value", *fields, representation.bigint),
-                Type::Integer,
-            ),
-        };
-        let value = representation.shapes.convert("item", item, element);
-        write!(rust, "let _items_{index} = if let Shape{id}::V{index}(value) = &_source {{ Some({iterator}.map(|item| {value})) }} else {{ None }}; ").unwrap();
-        chains.push(format!("_items_{index}.into_iter().flatten()"));
-    }
-    let (first, rest) = chains
-        .split_first()
-        .expect("a mixed generator has an iterable branch");
-    rust.push_str(first);
-    for chain in rest {
-        write!(rust, ".chain({chain})").unwrap();
-    }
-    rust.push_str(" }");
-}
+mod iteration;
+use iteration::{list_iteration, mixed_iteration, range_iteration};
 
 fn collect_list_items(
     rust: &mut String,
@@ -5209,7 +5131,7 @@ fn expression<'a>(
             let boundary = module.as_deref().unwrap_or("None");
             write!(
                 rust,
-                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; source_stack(failure, failure.cause.has_exception_info(), {boundary}) }}"
+                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; source_stack(failure, matches!(failure.cause, RuntimeError::Raised(_)), {boundary}) }}"
             )
             .unwrap();
         }
@@ -5244,7 +5166,6 @@ fn expression<'a>(
             };
             let variant = match kind {
                 RaiseKind::Runtime => "Raised",
-                RaiseKind::ExplicitRuntime => "ExplicitRuntime",
                 RaiseKind::Argument => "ExplicitArgument",
             };
             let error = sourced_error(
@@ -7118,6 +7039,19 @@ fn expression<'a>(
                 BifArgumentDetails::Literal(details) => {
                     format!("RuntimeError::BifArgument({details:?})")
                 }
+                BifArgumentDetails::InvalidModule(value, function, arity) => {
+                    rust.push_str("{ let _module = ");
+                    expression(value, indices, rust, line, mappings, representation);
+                    rust.push_str("; ");
+                    let text = case::value_text("&_module", value.ty, representation);
+                    let field = diagnostic_text::module_field(
+                        "&_module",
+                        value.ty,
+                        function,
+                        representation.shapes,
+                    );
+                    format!("RuntimeError::InvalidModule({text}, {function:?}, {arity}, {field})")
+                }
                 BifArgumentDetails::Computed(value) => {
                     rust.push_str("{ let _details = ");
                     expression(value, indices, rust, line, mappings, representation);
@@ -7127,18 +7061,14 @@ fn expression<'a>(
             };
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "return Err({error})").unwrap();
-            if matches!(details, BifArgumentDetails::Computed(_)) {
+            if !matches!(details, BifArgumentDetails::Literal(_)) {
                 rust.push_str("; }");
             }
         }
-        ExprKind::RaiseKeyError {
-            exception,
-            origin,
-            error_info,
-        } => {
+        ExprKind::RaiseKeyError { exception, origin } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
-            let error = exception::key_struct(exception.ty, *error_info, representation);
+            let error = exception::key_struct(exception.ty, representation);
             let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
@@ -7147,18 +7077,10 @@ fn expression<'a>(
             message,
             exception,
             origin,
-            error_info,
         } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
-            let error = exception::raised(
-                module,
-                message,
-                exception.ty,
-                *error_info,
-                indices,
-                representation,
-            );
+            let error = exception::raised(module, message, exception.ty, indices, representation);
             let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
@@ -7784,7 +7706,10 @@ fn expression<'a>(
                     list_iteration(rust, list.ty, domain, representation.shapes);
                 }
                 rust.push_str(" { ");
-                let visit = |index: usize, ty| {
+                let visit = |index: usize, ty: Type| {
+                    if representation.shapes.lacks_tuple_key(ty) {
+                        return "{}".to_owned();
+                    }
                     if possible.as_ref().is_some_and(|allowed| !allowed[index]) {
                         return "{ debug_assert_ne!(_pair.0, _key); }".to_owned();
                     }
@@ -7832,7 +7757,6 @@ fn expression<'a>(
             key,
             default,
             known,
-            present,
         } => {
             let shapes = representation.shapes;
             let union = match shapes.layout(map.ty) {
@@ -7880,16 +7804,8 @@ fn expression<'a>(
             }
             if let Some(access) = known {
                 let read = case::field_lookup(access, "_map", key.ty, expr.ty, representation);
-                if *present {
-                    write!(
-                        rust,
-                        "; ({read}).expect(\"proven map field is present\") }}"
-                    )
-                    .unwrap();
-                } else {
-                    let fallback = shapes.convert("_fallback", fallback_type, expr.ty);
-                    write!(rust, "; ({read}).unwrap_or({fallback}) }}").unwrap();
-                }
+                let fallback = shapes.convert("_fallback", fallback_type, expr.ty);
+                write!(rust, "; ({read}).unwrap_or({fallback}) }}").unwrap();
                 return;
             }
             let fallback = shapes.convert("_fallback", fallback_type, expr.ty);
@@ -8834,7 +8750,7 @@ fn expression<'a>(
                     let message = match binding.message {
                         RescueMessage::ExceptionStruct => "",
                         RescueMessage::Raised => {
-                            rust.push_str("{ let (RuntimeError::Raised(bytes) | RuntimeError::ExplicitRuntime(bytes)) = _try_error.source_error() else { unreachable!(\"RuntimeError has a message\") }; ");
+                            rust.push_str("{ let RuntimeError::Raised(bytes) = _try_error.source_error() else { unreachable!(\"RuntimeError has a message\") }; ");
                             "Binary::from_buffer(bytes.clone())"
                         }
                         RescueMessage::Arithmetic => {
@@ -11053,7 +10969,6 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
             RawErrorKind::Raised(kind) => {
                 let runtime = match kind {
                     RaiseKind::Runtime => "Raised",
-                    RaiseKind::ExplicitRuntime => "ExplicitRuntime",
                     RaiseKind::Argument => "ExplicitArgument",
                 };
                 let payload = coerce_reason(
@@ -11275,7 +11190,6 @@ fn emit_actor_failures(
     for (&kind, layout) in &failures.raised {
         let (variant, metadata) = match kind {
             RaiseKind::Runtime => ("Raised", true),
-            RaiseKind::ExplicitRuntime => ("ExplicitRuntime", false),
             RaiseKind::Argument => ("ExplicitArgument", false),
         };
         let payload = representation.rust_type(layout.payload);
@@ -11300,7 +11214,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = shapes.convert("reason", layout, target);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", source_stack(failure, false, None))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::InvalidModule(..) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.erlang_atom {
         let reason = shapes.convert("reason", layout, target);
@@ -11398,7 +11312,7 @@ fn emit_actor_failures(
             let name = representation.rust_type(ty);
             let reason = shapes.convert("reason", layout.reason, target);
             format!(
-                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), raised_stack(failure, error.error_info, None))); {reason} }} else "
+                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), raised_stack(failure, false, None))); {reason} }} else "
             )
         };
         let arms: String = failures

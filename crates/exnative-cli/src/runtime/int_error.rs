@@ -41,7 +41,6 @@ enum RuntimeError {
         message: String,
     },
     Raised(Vec<u8>),
-    ExplicitRuntime(Vec<u8>),
     RaisedArgument(Vec<u8>),
     ExplicitArgument(Vec<u8>),
     Thrown(TransferReason),
@@ -109,6 +108,7 @@ enum RuntimeError {
     // A built-in function's badarg with Elixir's argument lines, or none.
     BifArgument(&'static str),
     ComputedBifArgument(Vec<u8>),
+    InvalidModule(String, &'static str, usize, Option<bool>),
     BadArgumentValue(String, Option<Box<MatchExceptionTerm>>),
     UnsupportedEtsMatchExpression,
     UnsupportedActorOption(&'static str),
@@ -226,7 +226,7 @@ impl RuntimeError {
             Self::ProcessNoProc => "noproc",
             Self::SystemLimit => "system_limit",
             Self::NonAtomArgument | Self::MathArgument(..) | Self::TupleElementType
-            | Self::TupleElementIndex(..) | Self::BifArgument(_) | Self::ComputedBifArgument(_)
+            | Self::TupleElementIndex(..) | Self::BifArgument(_) | Self::ComputedBifArgument(_) | Self::InvalidModule(..)
             | Self::BitSizeType | Self::TupleSizeType | Self::InvalidBinaryPart | Self::ArgumentRange(_)
             | Self::NonbinaryArgument | Self::BinaryPartTypeAndPosition
             | Self::NonemptyList | Self::InvalidListLength | Self::InvalidChardata => "badarg",
@@ -317,15 +317,6 @@ impl RuntimeError {
         message
     }
 
-    fn has_exception_info(&self) -> bool {
-        match self {
-            Self::Raised(_) => true,
-            Self::KeyStruct(error) => error.error_info,
-            Self::Exception(error) => error.error_info,
-            _ => false,
-        }
-    }
-
     fn class(&self) -> Option<&'static str> {
         Some(match self {
             Self::Arithmetic/*exn:arithmetic pattern*/ => "ArithmeticError",
@@ -341,6 +332,7 @@ impl RuntimeError {
             | Self::InvalidListLength
             | Self::BifArgument(_)
             | Self::ComputedBifArgument(_)
+            | Self::InvalidModule(..)
             | Self::BadArgumentValue(..)
             | Self::InvalidBinaryPart
             | Self::SocketArgument
@@ -367,7 +359,7 @@ impl RuntimeError {
             Self::UnicodeConversion { .. } => "UnicodeConversionError",
             Self::EmptyEnumeration => "Enum.EmptyError",
             Self::EnumerableAtom(_) => "Protocol.UndefinedError",
-            Self::Raised(_) | Self::ExplicitRuntime(_) => "RuntimeError",
+            Self::Raised(_) => "RuntimeError",
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
             Self::FunctionClause(_)
@@ -657,10 +649,7 @@ impl std::fmt::Display for RuntimeError {
             Self::UnicodeConversion { message, .. } => {
                 write!(formatter, "** (UnicodeConversionError) {message}")
             }
-            Self::Raised(bytes)
-            | Self::ExplicitRuntime(bytes)
-            | Self::RaisedArgument(bytes)
-            | Self::ExplicitArgument(bytes) => {
+            Self::Raised(bytes) | Self::RaisedArgument(bytes) | Self::ExplicitArgument(bytes) => {
                 let class = self.class().expect("raised exceptions have a class");
                 match std::str::from_utf8(bytes) {
                     Ok(message) => write!(formatter, "** ({class}) {message}"),
@@ -742,6 +731,23 @@ impl std::fmt::Display for RuntimeError {
                 write!(formatter, "** (ArgumentError) argument error: {value}")
             }
             Self::BifArgument(details) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n{details}"),
+            Self::InvalidModule(_, function, _, Some(callable)) => {
+                write!(formatter, "** (ArgumentError) you attempted to apply a function named {} on a map/struct. If you are using Kernel.apply/3, make sure the module is an atom. ", inspect_atom(function))?;
+                if *callable {
+                    write!(formatter, "If you are trying to invoke an anonymous function in a map/struct, add a dot between the function name and the parenthesis: map.{function}.()")
+                } else {
+                    write!(formatter, "If you are using the dot syntax, ensure there are no parentheses after the field name, such as map.{function}")
+                }
+            }
+            Self::InvalidModule(value, _, 1.., None) => write!(
+                formatter,
+                "** (ArgumentError) you attempted to apply a function on {value}. Modules (the first argument of apply) must always be an atom",
+            ),
+            Self::InvalidModule(value, function, 0, None) => write!(
+                formatter,
+                "** (ArgumentError) you attempted to apply a function named {} on {value}. If you are using Kernel.apply/3, make sure the module is an atom. If you are using the dot syntax, such as module.function(), make sure the left-hand side of the dot is an atom representing a module",
+                inspect_atom(function),
+            ),
             Self::ComputedBifArgument(details) if details.is_empty() =>
                 formatter.write_str("** (ArgumentError) argument error"),
             Self::ComputedBifArgument(details) => write!(

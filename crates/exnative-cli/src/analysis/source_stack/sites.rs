@@ -128,7 +128,6 @@ impl Analyzer<'_> {
                 ExprKind::RaiseKeyError {
                     exception,
                     origin: Some(_),
-                    ..
                 }
                 | ExprKind::RaiseException {
                     exception,

@@ -108,8 +108,6 @@ pub enum Node {
     },
     Raise {
         message: Box<Expr>,
-        #[serde(default)]
-        error_info: bool,
     },
     For {
         steps: Vec<ForStep>,

@@ -53,7 +53,7 @@ pub struct EnvCell {
     /// An application configuration value used as the module in apply/3.
     pub module_receivers: BTreeMap<Vec<String>, BTreeSet<String>>,
     /// Distinguish duplicate fields even when their atom values are equal.
-    pub keyword_receivers: BTreeMap<String, std::collections::BTreeSet<usize>>,
+    pub keyword_receivers: BTreeMap<Vec<String>, BTreeSet<(Option<bool>, usize)>>,
     /// Only the exact field used for dispatch counts, even with repeated atoms.
     pub pair_receivers: BTreeMap<(usize, usize), String>,
     pub name: EnvKey,

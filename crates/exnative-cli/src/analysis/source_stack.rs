@@ -150,7 +150,7 @@ impl Analyzer<'_> {
             .into_iter()
             .map(|kind| {
                 let class = match kind {
-                    RaiseKind::Runtime | RaiseKind::ExplicitRuntime => "RuntimeError",
+                    RaiseKind::Runtime => "RuntimeError",
                     RaiseKind::Argument => "ArgumentError",
                 };
                 let payload = self.exception_shape(class);

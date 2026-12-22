@@ -11,10 +11,34 @@ impl<'a> Trace<'a, '_> {
         args: &[Sources],
         layout: TypeKey,
     ) -> Sources {
+        self.dependencies.insert(id.clone());
         let callee = self.known.get(id);
+
         if let Some(callee) = callee {
+            #[cfg(feature = "independent")]
+            if self.writes.is_some() {
+                for (cell, source) in &callee.writes {
+                    let values = source.resolve_with(args, self.paths, &|index, output, values| {
+                        self.overlay_argument(
+                            index.and_then(|i| inputs.get(i)),
+                            values,
+                            Sources::new(),
+                            output,
+                        )
+                    });
+                    self.record(*cell, values);
+                }
+            }
             for (source, &span) in &callee.receivers {
-                for origin in source.resolve(args, self.paths) {
+                let origins = source.resolve_with(args, self.paths, &|index, output, values| {
+                    self.overlay_argument(
+                        index.and_then(|i| inputs.get(i)),
+                        values,
+                        Sources::new(),
+                        output,
+                    )
+                });
+                for origin in origins {
                     self.receivers.entry(origin).or_insert(span);
                 }
             }
@@ -67,7 +91,16 @@ impl<'a> Trace<'a, '_> {
         callee
             .into_iter()
             .flat_map(|summary| &summary.returned)
-            .flat_map(|s| s.resolve(args, self.paths))
+            .flat_map(|s| {
+                s.resolve_with(args, self.paths, &|index, output, values| {
+                    self.overlay_argument(
+                        index.and_then(|i| inputs.get(i)),
+                        values,
+                        Sources::new(),
+                        output,
+                    )
+                })
+            })
             .collect()
     }
 }

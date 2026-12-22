@@ -293,7 +293,7 @@ pub(super) fn expression(
                             }
                             if module == "erlang"
                                 && name == "error"
-                                && let Some((message, error_info)) = super::handlers::raised(args)
+                                && let Some(message) = super::handlers::raised(args)
                             {
                                 let node = Node::Raise {
                                     message: Box::new(expression(
@@ -302,7 +302,6 @@ pub(super) fn expression(
                                         &span,
                                         refs,
                                     )?),
-                                    error_info,
                                 };
                                 return Ok(Expr { id, span, node });
                             }

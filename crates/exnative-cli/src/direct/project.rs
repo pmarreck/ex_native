@@ -448,7 +448,6 @@ pub(super) fn bootstrap(out: &mut Compilation, file: &str, metadata: bool) -> Re
     // user writes. Mix projects always have a root application spec and
     // load Logger only through their declared dependencies.
     if out.project.application_specs.is_empty() {
-        out.project.standalone = true;
         settings.extend(
             resources::logger_defaults()
                 .into_iter()

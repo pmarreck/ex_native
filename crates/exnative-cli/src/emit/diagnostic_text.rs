@@ -216,3 +216,68 @@ fn map_text(value: &str, key: Type, item: Type, representation: Representation<'
     let item = value_text("_item", item, representation);
     format!("inspect_map(({value}).iter(), |_key| {label}, |_key| {key}, |_item| {item})")
 }
+
+// Exception.normalize/3 distinguishes a field access from other invalid
+// receivers, including when a field itself is an anonymous function.
+pub(super) fn module_field(
+    value: &str,
+    ty: Type,
+    function: &str,
+    shapes: &crate::shapes::Shapes,
+) -> String {
+    let callable = |value: &str, ty: Type| match shapes.layout(ty) {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
+            let arms: Vec<_> = members
+                .iter()
+                .enumerate()
+                .filter(|(_, member)| shapes.function_arity(**member).is_some())
+                .map(|(n, _)| format!("Shape{id}::V{n}(_)"))
+                .collect();
+            if arms.is_empty() {
+                "false".into()
+            } else {
+                format!("matches!({value}, {})", arms.join(" | "))
+            }
+        }
+        _ => shapes.function_arity(ty).is_some().to_string(),
+    };
+    match shapes.layout(ty) {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
+            let mut result = format!("match {value} {{ ");
+            for (n, member) in members.iter().enumerate() {
+                let field = module_field("_member", *member, function, shapes);
+                write!(result, "Shape{id}::V{n}(_member) => {field}, ").unwrap();
+            }
+            result.push('}');
+            result
+        }
+        (_, Some(Shape::Struct { fields, .. })) => {
+            if function == "__struct__" {
+                return "Some(false)".into();
+            }
+            fields
+                .iter()
+                .enumerate()
+                .find(|(_, (key, _))| key == function)
+                .map(|(index, (_, field))| {
+                    format!("Some({})", callable(&format!("&({value}).{index}"), *field))
+                })
+                .unwrap_or_else(|| "None".into())
+        }
+        (_, Some(Shape::Map(Some((key, item)), _))) => {
+            let test = match shapes.layout(*key) {
+                (Repr::Atom, _) => format!("*_key == {function:?}"),
+                (Repr::Shape(id), Some(Shape::Union(keys))) => {
+                    let Some(n) = keys.iter().position(|k| k.is_atom()) else {
+                        return "None".into();
+                    };
+                    format!("matches!(_key, Shape{id}::V{n}(atom) if *atom == {function:?})")
+                }
+                _ => return "None".into(),
+            };
+            let check = callable("_item", *item);
+            format!("({value}).iter().find_map(|(_key, _item)| ({test}).then(|| {check}))")
+        }
+        _ => "None".into(),
+    }
+}

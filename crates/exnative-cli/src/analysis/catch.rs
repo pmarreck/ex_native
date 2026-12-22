@@ -425,9 +425,7 @@ fn rescue_class(kind: &ExprKind) -> Option<Result<String, ()>> {
     match kind {
         ExprKind::RaiseKeyError { .. } => Some(Ok("KeyError".to_owned())),
         ExprKind::RaiseException { module, .. } => Some(Ok(module.clone())),
-        ExprKind::Raise(RaiseKind::Runtime | RaiseKind::ExplicitRuntime, ..) => {
-            Some(Ok("RuntimeError".to_owned()))
-        }
+        ExprKind::Raise(RaiseKind::Runtime, ..) => Some(Ok("RuntimeError".to_owned())),
         ExprKind::Raise(RaiseKind::Argument, ..) => Some(Ok("ArgumentError".to_owned())),
         ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
             Some(Ok("ArgumentError".to_owned()))

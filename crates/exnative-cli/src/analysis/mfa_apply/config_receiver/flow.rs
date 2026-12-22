@@ -4,24 +4,34 @@
 //! can feed a dispatch at one call site and ordinary data at another.
 mod calls;
 mod collect;
-use super::compiled_module;
+#[cfg(feature = "independent")]
+mod concat;
+mod summary;
+mod verify;
+#[cfg(feature = "independent")]
+mod writes;
 use super::paths::{Path, Paths};
 use super::sources::{Source, Sources, field, insert, lookup, pair, via, without};
 use crate::analysis::{
-    EnvKey, ExprKind, ForCollection, ForDomain, FunctionId, LoweredFunction, MapPart,
-    MapsOperation, MatchCheck, MatchStep, Program, Projection, TypedExpr,
+    ExprKind, ForCollection, ForDomain, FunctionId, LoweredFunction, MapPart, MapsOperation,
+    MatchCheck, MatchStep, Projection, TypedExpr,
 };
-use crate::diagnostic::{Diagnostic, Span};
-use crate::wire::{Function, Project};
+use crate::diagnostic::Span;
+#[cfg(feature = "independent")]
+use crate::wire::Project;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
 struct Summary<'a> {
     returned: Sources,
+    #[cfg(feature = "independent")]
+    writes: writes::Writes,
     receivers: BTreeMap<Source, &'a Span>,
 }
 
 struct Trace<'a, 'b> {
+    #[cfg(feature = "independent")]
+    writes: Option<writes::Writes>,
     shapes: &'b crate::shapes::Shapes,
     map_fields: BTreeMap<usize, Sources>,
     // A literal right operand guarantees overwrites even when bound to a variable.
@@ -32,6 +42,7 @@ struct Trace<'a, 'b> {
     captures: BTreeMap<*const TypedExpr, Vec<Sources>>,
     paths: &'b Paths,
     known: &'b BTreeMap<FunctionId, Summary<'a>>,
+    dependencies: std::collections::BTreeSet<FunctionId>,
     functions: &'a BTreeMap<FunctionId, LoweredFunction>,
     receivers: BTreeMap<Source, &'a Span>,
 }
@@ -54,6 +65,31 @@ impl<'a> Trace<'a, '_> {
         vars: &BTreeMap<u32, Sources>,
         subjects: &[Sources],
     ) -> Sources {
+        let result = self.trace(expr, vars, subjects);
+        #[cfg(feature = "independent")]
+        if self.writes.is_some() && expr.ty.is_atom() {
+            return result
+                .into_iter()
+                .map(|v| match v {
+                    Source::Literal(name) => Source::Stored(expr.ty.canonical_key(), Some(name)),
+                    Source::Unknown => Source::Stored(expr.ty.canonical_key(), None),
+                    other => other,
+                })
+                .collect();
+        }
+        result
+    }
+
+    fn trace(
+        &mut self,
+        expr: &'a TypedExpr,
+        vars: &BTreeMap<u32, Sources>,
+        subjects: &[Sources],
+    ) -> Sources {
+        #[cfg(feature = "independent")]
+        if self.writes.is_some() && self.write(expr, vars, subjects) {
+            return Sources::from([Source::Unknown]);
+        }
         match &expr.kind {
             ExprKind::Atom(atom) => Sources::from([Source::Literal(atom.clone())]),
             ExprKind::Tuple(fields)
@@ -112,8 +148,14 @@ impl<'a> Trace<'a, '_> {
             // get_all_env/1 appends one optional [{key, value}] per
             // setting. Retain each key until a keyword lookup selects it.
             ExprKind::ListAppend(entry, rest) => {
-                self.visit(entry, vars, subjects);
+                let left = self.visit(entry, vars, subjects);
                 let mut entries = self.visit(rest, vars, subjects);
+                #[cfg(feature = "independent")]
+                if self.writes.is_some() {
+                    return self.join(&[(entry, left), (rest, entries)]);
+                }
+                #[cfg(not(feature = "independent"))]
+                let _ = left;
                 if let ExprKind::EnvRead { cell, present, .. } = &entry.kind
                     && let ExprKind::List { items, tail: None } = &present.kind
                     && let [pair] = items.as_slice()
@@ -199,6 +241,8 @@ impl<'a> Trace<'a, '_> {
                     .map(|t| self.visit(t, vars, subjects))
                     .unwrap_or_default();
                 let mut entries = Vec::new();
+                #[cfg(feature = "independent")]
+                let mut batches = Vec::new();
                 for item in items {
                     if let ExprKind::Tuple(pair) = &item.kind
                         && let [key, value] = pair.as_slice()
@@ -207,8 +251,18 @@ impl<'a> Trace<'a, '_> {
                         let fields = self.visit(value, vars, subjects);
                         entries.push((keys, fields));
                     } else {
-                        self.visit(item, vars, subjects);
+                        let values = self.visit(item, vars, subjects);
+                        #[cfg(feature = "independent")]
+                        if self.writes.is_some() && self.shapes.is_list_domain(item.ty) {
+                            batches.push((item, values));
+                        }
+                        #[cfg(not(feature = "independent"))]
+                        let _ = values;
                     }
+                }
+                #[cfg(feature = "independent")]
+                if !batches.is_empty() {
+                    roots.extend(Source::batch(expr.ty.canonical_key(), self.join(&batches)));
                 }
                 // A keyword lookup chooses the first match. A map
                 // collector consumes the very same list in forward order.
@@ -216,6 +270,10 @@ impl<'a> Trace<'a, '_> {
                     roots = insert(roots, keys, fields.clone(), expr.ty.canonical_key());
                 }
                 if tail.is_none() && entries.len() == items.len() && !entries.is_empty() {
+                    #[cfg(feature = "independent")]
+                    if self.writes.is_some() {
+                        writes::duplicates(&entries, expr.ty.canonical_key(), &mut roots);
+                    }
                     self.entries.insert(std::ptr::from_ref(expr), entries);
                 }
                 roots
@@ -385,6 +443,18 @@ impl<'a> Trace<'a, '_> {
                 returned
             }
             ExprKind::Call(id, inputs) => {
+                #[cfg(feature = "independent")]
+                if self.writes.is_some() && self.is_concat(id) {
+                    match inputs.as_slice() {
+                        [left, right] => {
+                            let left_values = self.visit(left, vars, subjects);
+                            let right_values = self.visit(right, vars, subjects);
+                            return self.join(&[(left, left_values), (right, right_values)]);
+                        }
+                        [lists] => return Source::flatten(self.visit(lists, vars, subjects)),
+                        _ => (),
+                    }
+                }
                 let mut args: Vec<_> = inputs
                     .iter()
                     .map(|arg| self.visit(arg, vars, subjects))
@@ -407,137 +477,5 @@ impl<'a> Trace<'a, '_> {
                 Sources::from([Source::Unknown])
             }
         }
-    }
-}
-
-fn receivers<'a>(
-    shapes: &crate::shapes::Shapes,
-    functions: &'a BTreeMap<FunctionId, LoweredFunction>,
-    paths: &Paths,
-) -> BTreeMap<(usize, Path), &'a Span> {
-    let mut known = BTreeMap::new();
-    // Add facts monotonically. Each function has finitely many parameter
-    // positions and environment cells, including in a recursive cycle.
-    loop {
-        let mut changed = false;
-        for (id, function) in functions {
-            let vars = function
-                .params
-                .iter()
-                .enumerate()
-                .map(|(index, (version, _))| {
-                    (
-                        *version,
-                        Sources::from([Source::Parameter(index, Vec::new())]),
-                    )
-                })
-                .collect();
-            let mut trace = Trace {
-                shapes,
-                map_fields: BTreeMap::new(),
-                literals: BTreeMap::new(),
-                entries: BTreeMap::new(),
-                captures: BTreeMap::new(),
-                paths,
-                known: &known,
-                functions,
-                receivers: BTreeMap::new(),
-            };
-            let returned = trace.visit(&function.body, &vars, &[]);
-            let receivers = trace.receivers;
-            let summary = known.entry(id.clone()).or_default();
-            let size = summary.returned.len() + summary.receivers.len();
-            summary.returned.extend(returned);
-            for (origin, span) in receivers {
-                summary.receivers.entry(origin).or_insert(span);
-            }
-            changed |= size != summary.returned.len() + summary.receivers.len();
-        }
-        if !changed {
-            break;
-        }
-    }
-    known
-        .into_values()
-        .flat_map(|summary| summary.receivers)
-        .flat_map(|(origin, span)| {
-            origin
-                .receivers(paths)
-                .into_iter()
-                .map(move |key| (key, span))
-        })
-        .collect()
-}
-
-impl Program {
-    pub(crate) fn verify_configuration_receivers(
-        &mut self,
-        project: &Project,
-        definitions: &[Function],
-    ) -> Result<(), Diagnostic> {
-        if !self
-            .application_env
-            .iter()
-            .any(|cell| matches!(cell.name, EnvKey::Application(..)))
-        {
-            return Ok(());
-        }
-        let paths = Paths::from_cells(&self.application_env);
-        #[cfg(feature = "independent")]
-        let paths = paths.hydrate(&self.application_env, project.runtime_writes.iter());
-        #[cfg(feature = "independent")]
-        let paths = paths.with_application_writes(&self.application_env, &self.shapes);
-        for ((index, path), span) in receivers(&self.shapes, &self.functions, &paths) {
-            let cell = &mut self.application_env[index];
-            let EnvKey::Application(app, key) = &cell.name else {
-                continue;
-            };
-            // Standalone files have no Mix configuration; their default
-            // :elixir/:time_zone_database setting still tests runtime
-            // UndefinedFunctionError on uncompiled providers.
-            #[cfg(feature = "independent")]
-            if project.standalone && app == "elixir" && key == "time_zone_database" {
-                continue;
-            }
-            let Some(atoms) = paths.atoms(index, path) else {
-                continue;
-            };
-            let keys = paths.keys(path);
-            if atoms.is_empty() {
-                return Err(Diagnostic::error(
-                    "EXN-CONFIG-MODULE",
-                    super::unbounded(app, key, keys, paths.unbounded_source(index, path)),
-                )
-                .at(span));
-            }
-            if keys.len() == 1
-                && let Some(row) = paths.duplicate(index, path)
-            {
-                cell.keyword_receivers
-                    .entry(keys[0].clone())
-                    .or_default()
-                    .insert(row);
-            }
-            for atom in atoms {
-                if !cell
-                    .module_receivers
-                    .entry(keys.to_vec())
-                    .or_default()
-                    .insert(atom.clone())
-                {
-                    continue;
-                }
-
-                if atom == "erlang" || compiled_module(project, atom, definitions.iter()) {
-                    continue;
-                }
-                return Err(Diagnostic::error(
-                    "EXN-CONFIG-MODULE",
-                    super::missing_module(app, key, keys, atom),
-                )
-                .at(span));
-            }
-        }
-        Ok(())
     }
 }
