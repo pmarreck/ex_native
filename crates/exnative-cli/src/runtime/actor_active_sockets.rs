@@ -113,12 +113,12 @@ impl<M: Send + 'static, R: ExitReason, D: Default> Actor<M, R, D> {
 
     /// Closes a socket and, as in OTP, forgets that its connection ended before.
     #[cfg(feature = "tcp")]
-    pub fn close_tcp(
+    pub async fn close_tcp(
         &self,
         socket: &super::tcp_runtime::TcpSocket,
         messages: SocketMessages<super::tcp_runtime::TcpSocket, M>,
     ) {
-        socket.close();
+        socket.close_after_output().await;
         self.flush_monitor(|message| messages.is_end(message, socket));
     }
 }

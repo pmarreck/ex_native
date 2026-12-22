@@ -22,6 +22,15 @@ enum Operation {
     Port,
 }
 
+/// Whose next call reports the end of a connection that could not send. If a
+/// read has found the end already, the next send does in any case.
+#[derive(Clone, Copy, PartialEq)]
+enum Told {
+    Nobody,
+    Reader,
+    ReaderAndSender,
+}
+
 impl State {
     fn is_live(&self) -> bool {
         matches!(self, Self::Listening(_) | Self::Connected(_))
@@ -124,7 +133,15 @@ impl TcpSocket {
     /// stays, while the system reports an error only once.
     fn finish_reads(&self, connection: &Connection, end: ReadEnd) -> TcpError {
         let error = match end {
-            ReadEnd::Closed => TcpError::Closed,
+            ReadEnd::Closed => {
+                // Synchronize with any concurrent write syscall that may have
+                // consumed the kernel's SO_ERROR reset right before read() saw EOF.
+                if lock(&connection.outgoing).write_reset && lock(&self.0.options).show_reset {
+                    TcpError::ConnectionReset
+                } else {
+                    TcpError::Closed
+                }
+            }
             ReadEnd::TooLong => TcpError::MessageSize,
             ReadEnd::Failed(error) => self.shown(error),
         };
@@ -154,9 +171,7 @@ impl TcpSocket {
     }
 
     /// Ends a connection that cannot send, and returns the error for the send.
-    /// The next read reports it too if `tells_reader`. If a read has found the
-    /// end already, the next send reports that again.
-    fn end_writes(&self, connection: &Connection, error: TcpError, tells_reader: bool) -> TcpError {
+    fn end_writes(&self, connection: &Connection, error: TcpError, told: Told) -> TcpError {
         let write_closed = connection.finished.load(Ordering::Relaxed);
         // It cannot become active before it has ended.
         #[cfg(feature = "active-sockets")]
@@ -172,8 +187,8 @@ impl TcpSocket {
             return error;
         }
         let next = State::Disconnected {
-            read_closed: tells_reader,
-            write_closed,
+            read_closed: told != Told::Nobody,
+            write_closed: write_closed || told == Told::ReaderAndSender,
             reset: error == TcpError::ConnectionReset,
         };
         self.detach(next, Operation::Write).err().unwrap_or(error)
@@ -182,6 +197,16 @@ impl TcpSocket {
     /// Changes the state of an open socket, or returns the error of a closed one
     /// for the operation.
     fn detach(&self, next: State, operation: Operation) -> Result<(), TcpError> {
+        self.detach_with(next, operation, Connection::abandon)
+    }
+
+    /// The same, with what becomes of a connection that was there.
+    fn detach_with(
+        &self,
+        next: State,
+        operation: Operation,
+        end: fn(&Connection),
+    ) -> Result<(), TcpError> {
         let previous = {
             let mut state = lock(&self.0.state);
             if matches!(*state, State::Closed) {
@@ -194,7 +219,8 @@ impl TcpSocket {
             }
         };
         if let State::Connected(connection) = previous {
-            connection.disconnect();
+            end(&connection);
+            lock(&self.0.traffic).set_unsent(0);
         }
         self.0.detached.notify_waiters();
         Ok(())

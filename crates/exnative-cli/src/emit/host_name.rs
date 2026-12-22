@@ -41,4 +41,10 @@ mod tests {
     fn finds_a_name() {
         assert_ne!(short(), UNKNOWN);
     }
+
+    #[cfg(target_os = "wasi")]
+    #[test]
+    fn falls_back_on_wasi() {
+        assert_eq!(short(), UNKNOWN);
+    }
 }

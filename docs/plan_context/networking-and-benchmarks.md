@@ -18,9 +18,22 @@ A worker can accept a connection on a shared listener. The connection closes
 when that worker exits, and the listener remains with its owner. The tested
 calls accept literal `:binary`, `active: false`, and optional raw packet
 settings. The adapter supports an IPv4 `:ip` option for listen and
-`:exit_on_close` for listen and connect. Send waits for OS write capacity.
-BEAM's driver can queue writes in the background.
+`:exit_on_close` for listen and connect.
 [Passive TCP fixtures](../../tests/networking)
+
+As in OTP, `send/2` returns `:ok` once a connection has accepted the data, which
+may be before the system has taken all of it. A task sends the rest. While 8 KiB
+or more are left, the next sender waits, and only that wait can time out. A close
+waits for the rest too, for up to three minutes, or five seconds if the peer takes
+nothing. After that, or when the owner exits, the rest still goes out.
+
+A program that ends waits for its connections to take what is left. OTP waits
+without a limit, so a peer that never reads keeps it from ending. A native program
+gives up after ten seconds and says so on standard error.
+`EXN_EXIT_FLUSH_TIMEOUT_MS` sets another limit in milliseconds. Zero does not
+wait at all, and `infinity` waits as OTP does. While a socket that the program
+has closed still sends, `:inet.port/1` returns `:einval`, where OTP still knows
+the port. [Send queue fixture](../../tests/networking/send-queue.ex)
 
 Passive raw IPv4 UDP supports `:gen_udp.open/2`, `send/4`, `recv/2,3`,
 `close/1`, and `:inet.port/1` on the actor target. Reads report the source

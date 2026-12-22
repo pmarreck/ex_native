@@ -77,6 +77,7 @@ sources! {
     File => "file",
     FileError => "file_error",
     InetError => "inet_error",
+    SendFile => "send_file",
     Chardata => "io_chardata",
     FileWrite => "file_write",
     ErlangBinary => "erlang_binary",
@@ -382,6 +383,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             File
         }
         Adapter::InetFormatError => InetError,
+        Adapter::SendFile(_) => SendFile,
         Adapter::WriteFile(_) => FileWrite,
         Adapter::BinaryFunction(_) => ErlangBinary,
         Adapter::StringUnicodeFunction(_) => StringUnicode,

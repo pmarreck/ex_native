@@ -437,6 +437,16 @@ impl<Owner: Eq> RawFile<Owner> {
         })
     }
 
+    /// Another descriptor of an open file, which a send can keep. As OTP does for
+    /// a send, call a closed one a bad argument.
+    pub fn duplicate(&self, owner: &Owner) -> Result<File, Error> {
+        self.check_owner(owner)?;
+        match &*self.descriptor.lock().unwrap() {
+            Some(session) => Ok(session.file.try_clone()?),
+            None => Err(Error::File("badarg")),
+        }
+    }
+
     pub fn position(&self, owner: &Owner, seek: SeekFrom) -> Result<u64, Error> {
         self.with_session(owner, |session| session.position(seek))
     }

@@ -2653,8 +2653,8 @@ networking	instructions	2904439640	2903805220	elixir -r networking/socket-owner.
 networking	instructions	11552313	11647986	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	12666833	12775059	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2678390952	2679226504	elixir -r networking/socket-options.ex -e NativeSocketOptions.main()
-networking	instructions	57182490	57296184	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
-networking	instructions	57615242	57801938	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	72513496	72654780	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	72955858	73012831	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2459273137	2458964502	elixir -r networking/socket-buffers.ex -e NativeSocketBuffers.main()
 networking	instructions	15705746	16145707	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	15930230	16416294	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
@@ -2679,6 +2679,12 @@ networking	instructions	16033869	16240049	env EXN_WORKER_THREADS=4 exnative-appl
 networking	instructions	4083885390	4083836879	elixir -r networking/inet-stats.ex -e NativeInetStats.main()
 networking	instructions	162238658	164792707	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	163367988	166040345	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	8711933432	8712799344	elixir -r networking/file-sendfile.ex -e NativeFileSendfile.main()
+networking	instructions	406128992	406399303	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	408534182	408844273	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	48879850096	48879551387	elixir -r networking/send-queue.ex -e NativeSendQueue.main()
+networking	instructions	2088682287	2088504990	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	2098541860	2097154452	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2927326466	2927602889	elixir -r networking/http-server.ex -e NativeHttpServer.main()
 networking	instructions	19557994	20703681	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	20986388	22377705	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
@@ -2700,9 +2706,11 @@ networking	instructions	3017509977	3016946408	elixir -r networking/decode-http.e
 networking	instructions	67936184	72263042	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	67492493	71499756	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	61586352	65972027	exnative-application-0.0.0
+networking	instructions	7017884	7017887	env EXN_EXIT_FLUSH_TIMEOUT_MS=soon exnative-application-0.0.0
 networking	instructions	2887686749	2887684367	exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
 networking	instructions	3304383560	3304606517	exn emit-rust networking/inet-dns.ex --actor --entry NativeInetDns.lookup_only/0 --out-dir lookup
 networking	instructions	3183132309	3183135362	exn emit-rust networking/passive-tcp.ex --actor --entry NativePassiveTcp.main/0 --out-dir passive
+networking	instructions	3791551945	3791531992	exn emit-rust networking/file-sendfile.ex --actor --entry NativeFileSendfile.name_only/0 --out-dir send-name
 networking	instructions	3311898675	3311810262	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.parse_only/0 --out-dir parse
 networking	instructions	3310047002	3310020686	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.format_only/0 --out-dir format
 networking	instructions	3514258972	3514356834	exn emit-rust networking/inet-errors.ex --native --entry NativeInetErrors.error_only/0 --out-dir inet-error
@@ -2747,6 +2755,8 @@ networking	instructions	3060652997	3060653072	exn check networking/socket-option
 networking	instructions	3060653166	3060653104	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.get_priority/0 --diagnostics json
 networking	instructions	3059653012	3059655235	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 networking	instructions	3059548291	3059549661	exn check networking/socket-options.ex --native --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
+networking	instructions	3657529283	3657526219	exn check networking/file-sendfile.ex --actor --entry NativeFileSendfile.not_a_socket/0 --diagnostics json
+networking	instructions	3657430537	3657427593	exn check networking/file-sendfile.ex --native --entry NativeFileSendfile.not_a_socket/0 --diagnostics json
 networking	instructions	3155774298	3155771344	exn check networking/inet-stats.ex --actor --entry NativeInetStats.not_a_socket/0 --diagnostics json
 networking	instructions	3155675158	3155677221	exn check networking/inet-stats.ex --native --entry NativeInetStats.names_only/0 --diagnostics json
 networking	instructions	3083335932	3083334130	exn check networking/decode-packet.ex --native --entry NativeDecodePacket.other_type/0 --diagnostics json

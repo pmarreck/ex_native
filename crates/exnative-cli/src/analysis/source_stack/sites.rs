@@ -2,7 +2,7 @@
 //! A startup result only carries failures from that initializer. The source
 //! stack and the actor monitor still use the program's shared representation.
 use super::*;
-use crate::analysis::{CanonicalTypes, Repr, TypedExpr};
+use crate::analysis::{CanonicalTypes, Repr, SendFileSource, TypedExpr};
 
 pub(super) struct Sites {
     pub(super) raised: BTreeSet<RaiseKind>,
@@ -109,6 +109,9 @@ impl Analyzer<'_> {
                     // Distinct literal atoms share one runtime representation.
                     let ty = if reason.ty.is_atom() { Type::ATOM } else { reason.ty };
                     erlang.extend([retained(ty)]);
+                }
+                ExprKind::SendFile(call) if call.source == SendFileSource::Handle => {
+                    has_erlang_atom = true;
                 }
                 ExprKind::ErlangAtomRaise { .. } => {
                     has_erlang_atom = true;

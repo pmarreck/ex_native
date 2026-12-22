@@ -43,6 +43,42 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         )
     }
 
+    #[cfg(all(feature = "tcp", feature = "send-file"))]
+    pub fn check_tcp_owner(
+        &self,
+        socket: &super::tcp_runtime::TcpSocket,
+    ) -> Result<(), &'static str> {
+        self.check_socket_owner(socket, |record| &mut record.tcp)
+    }
+
+    #[cfg(all(feature = "udp", feature = "send-file"))]
+    pub fn check_udp_owner(
+        &self,
+        socket: &super::udp_runtime::UdpSocket,
+    ) -> Result<(), &'static str> {
+        self.check_socket_owner(socket, |record| &mut record.udp)
+    }
+
+    /// Whether the socket is open and this process its owner, or what OTP answers
+    /// to a process that sends a file otherwise.
+    #[cfg(feature = "send-file")]
+    fn check_socket_owner<S: OwnedSocket>(
+        &self,
+        socket: &S,
+        sockets: fn(&mut ProcessRecord<M, R>) -> &mut Sockets<S>,
+    ) -> Result<(), &'static str> {
+        if socket.is_closed() {
+            return Err("einval");
+        }
+        let mut tasks = self.system.tasks.lock().unwrap();
+        let record = tasks.endpoints.get_mut(&self.pid().process).map(sockets);
+        if record.is_some_and(|sockets| sockets.contains(socket)) {
+            Ok(())
+        } else {
+            Err("not_owner")
+        }
+    }
+
     fn retain_socket<S: OwnedSocket>(
         &self,
         socket: &S,

@@ -288,6 +288,7 @@ defmodule ExNative.Frontend.NativeHelperCatalog do
     {"file_error.ex", "File.Error", [{"message", 1}]},
     {"file_error.ex", "file", [{"format_error", 1}]},
     {"inet_error.ex", "inet", [{"format_error", 1}]},
+    {"send_file.ex", "file", [{"sendfile", 2}, {"sendfile", 5}]},
     {"file.ex", "File", @file_mutations},
     {"file_error.ex", "File", @file_change_bangs},
     {"io_chardata.ex", "File", @file_mutations},

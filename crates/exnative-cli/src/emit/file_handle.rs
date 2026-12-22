@@ -3,6 +3,14 @@ use crate::analysis::{FileHandleCall, FileHandleOp, SeekOrigin};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+/// What a process gets that uses the raw file of another one.
+pub(super) const NOT_OWNER: &str = r#"return Err(RuntimeError::ErlangAtom {
+        reason: "not_on_controlling_process",
+        function: &FunctionClauseInfo {
+            module: "prim_file", name: "get_fd_data", arity: 1, formatted: "prim_file.get_fd_data/1",
+        },
+    })"#;
+
 pub(super) fn emit<'a>(
     result_type: Type,
     call: &'a FileHandleCall,
@@ -24,12 +32,7 @@ pub(super) fn emit<'a>(
     } else {
         "()"
     };
-    let not_owner = r#"return Err(RuntimeError::ErlangAtom {
-        reason: "not_on_controlling_process",
-        function: &FunctionClauseInfo {
-            module: "prim_file", name: "get_fd_data", arity: 1, formatted: "prim_file.get_fd_data/1",
-        },
-    })"#;
+    let not_owner = NOT_OWNER;
     let length = |arg| integer_option(arg, "usize", representation);
     let operation = match call.operation {
         Open => format!(

@@ -49,7 +49,7 @@ impl TcpOperation {
     pub fn suspends(self) -> bool {
         matches!(
             self,
-            Self::Accept | Self::Connect | Self::Receive | Self::Send
+            Self::Accept | Self::Connect | Self::Receive | Self::Send | Self::Close
         )
     }
 

@@ -1,4 +1,4 @@
-use super::socket_runtime::{OptionName, OptionValue, OwnedSocket, SocketOptions, Traffic, Unsent};
+use super::socket_runtime::{OptionName, OptionValue, OwnedSocket, SocketOptions, Traffic};
 
 /// The options of a call that makes a socket, each of them once.
 type GivenOptions<'a> = &'a [(OptionName, OptionValue)];

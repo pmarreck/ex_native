@@ -43,6 +43,8 @@ compare active-udp NativeActiveUdp.main
 compare tcp-packet NativeTcpPacket.main
 compare tcp-lines NativeTcpLines.main
 compare inet-stats NativeInetStats.main
+compare file-sendfile NativeFileSendfile.main
+compare send-queue NativeSendQueue.main
 # The calls that do no I/O need no actors.
 compare_native() {
     local fixture=$1 executable
@@ -78,6 +80,49 @@ if [[ -z $server_pid ]] || ! IFS= read -r -t 15 port <&"${HTTP_SERVER[0]}" ||
     die 'HTTP server did not report a bound port'
 fi
 
+# A program that ends right after a large send still sends all of it, to a peer
+# that reads only later.
+send_queue_ends=$(jq -er '."send-queue-ends".executable' "$paths") || exit
+for workers in 1 4; do
+    coproc SENDER {
+        timeout "${test_backstop:-10m}" env EXN_WORKER_THREADS="$workers" "$send_queue_ends" 2>send-queue.err
+    }
+    sender_pid=${SENDER_PID:-}
+    [[ -n $sender_pid ]] && IFS= read -r -t 15 sender_port <&"${SENDER[0]}" ||
+        die 'the program that ends after a send did not report a port'
+    exec {peer}<>"/dev/tcp/127.0.0.1/$sender_port" || die 'connection to the ending program failed'
+    IFS= read -r -t 15 sent <&"${SENDER[0]}" || die 'the large send did not return before the peer read'
+    [[ $sent == :ok ]] || die "the large send returned $sent"
+    received=$(timeout 60s head -c 20000001 <&"$peer" | wc -c)
+    exec {peer}>&-
+    [[ $received == 20000000 ]] || die "the peer of a program that ended after a send got $received bytes"
+    wait "$sender_pid" || die 'the program that ends after a send failed'
+    expect_bytes send-queue.err ''
+done
+
+# A peer that never reads does not keep a program that has ended for good. The
+# default limit has a unit test. Exits print nothing else.
+stuck_peer() {
+    local limit=$1 status=0 port in peer
+    coproc SENDER {
+        timeout "${test_backstop:-10m}" env EXN_EXIT_FLUSH_TIMEOUT_MS="$limit" "$send_queue_ends" 2>send-queue.err
+    }
+    local pid=$SENDER_PID
+    exec {in}<&"${SENDER[0]}"
+    IFS= read -r -t 15 port <&"$in" || die 'the program with a stuck peer did not report a port'
+    exec {peer}<>"/dev/tcp/127.0.0.1/$port" || die 'connection of the stuck peer failed'
+    wait "$pid" || status=$?
+    exec {in}<&- {peer}>&-
+    ((status == 0)) || die "the program with a stuck peer exited with $status"
+}
+for limit in 0 300; do
+    stuck_peer "$limit"
+    expect_bytes send-queue.err "warning: 1 connection(s) did not take all that the program had sent within $limit ms (EXN_EXIT_FLUSH_TIMEOUT_MS)"$'\n'
+done
+run 1 env EXN_EXIT_FLUSH_TIMEOUT_MS=soon "$send_queue_ends"
+expect_bytes "$stdout" ''
+expect_bytes "$stderr" 'EXN_EXIT_FLUSH_TIMEOUT_MS requires a number of milliseconds or infinity'$'\n'
+
 request() {
     local path=$1 wanted=$2 socket
     exec {socket}<>"/dev/tcp/127.0.0.1/$port" || die 'HTTP connection failed'
@@ -112,6 +157,13 @@ jq -e '.capabilities | has("tcp") and (has("active-sockets") | not)' passive/rea
 if grep -Eq 'enum Statistic|"recv_oct"' passive/src/main.rs; then
     die 'unreached socket statistics reached a passive package'
 fi
+if grep -Eq 'fn send_file|move_part' passive/src/main.rs || grep -q '^default = .*"send-file"' passive/Cargo.toml; then
+    die 'unreached code that sends files reached a passive package'
+fi
+# A file that a program sends by its name needs no handle.
+run 0 exn emit-rust "$sources/file-sendfile.ex" --actor --entry NativeFileSendfile.name_only/0 --out-dir send-name
+jq -e '.dependencies == ["tokio", "socket2"] and (.capabilities | has("send-file") and (has("raw-file") | not))' \
+    send-name/reachability.json >/dev/null || die 'sending a file by its name needs more than a socket'
 if grep -Eq 'SocketMessages|TcpEvent|"tcp_closed"' passive/src/main.rs ||
     grep -Eq '^default = .*"active-sockets"' passive/Cargo.toml; then
     die 'unreached code of active sockets reached a passive package'
@@ -225,6 +277,10 @@ run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions
 last_diagnostic EXN-TYPE 'expected a local TCP or UDP socket'
 run 1 exn check "$sources/socket-options.ex" --native --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 last_diagnostic EXN-TARGET 'inet.getopts/2 requires the actor target; build with --actor'
+run 1 exn check "$sources/file-sendfile.ex" --actor --entry NativeFileSendfile.not_a_socket/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected a local TCP or UDP socket'
+run 1 exn check "$sources/file-sendfile.ex" --native --entry NativeFileSendfile.not_a_socket/0 --diagnostics json
+last_diagnostic EXN-TARGET 'file.sendfile/2 requires the actor target; build with --actor'
 run 1 exn check "$sources/inet-stats.ex" --actor --entry NativeInetStats.not_a_socket/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected a local TCP or UDP socket'
 run 1 exn check "$sources/inet-stats.ex" --native --entry NativeInetStats.names_only/0 --diagnostics json
@@ -236,4 +292,4 @@ for entry in other_type any_type; do
 done
 run 1 exn check "$sources/socket-owner.ex" --actor --entry NativeSocketOwner.not_a_pid/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected a local PID'
-printf 'Passive and active TCP and UDP, socket owners, options and statistics, host names, inet errors, addresses as text over IPv4 and IPv6, packets, sockets that frame them and an HTTP server matched pinned Elixir with one and four actor workers\n'
+printf 'Passive and active TCP and UDP, socket owners, options and statistics, host names, inet errors, addresses as text over IPv4 and IPv6, packets, sockets that frame them, queue them and send files and an HTTP server matched pinned Elixir with one and four actor workers\n'

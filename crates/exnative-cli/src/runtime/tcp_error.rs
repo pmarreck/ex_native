@@ -7,6 +7,9 @@ const ADDRESS_FAMILY_UNSUPPORTED: i32 = if cfg!(windows) {
     97
 };
 
+// Nor for EBADF, which a file that is not open for reading gives.
+const BAD_FILE_DESCRIPTOR: i32 = 9;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TcpError {
     Already,
@@ -69,6 +72,9 @@ impl From<std::io::Error> for TcpError {
         // The system refuses an IPv6 socket this way where it has no IPv6.
         if error.raw_os_error() == Some(ADDRESS_FAMILY_UNSUPPORTED) {
             return Self::AddressFamilyUnsupported;
+        }
+        if cfg!(unix) && error.raw_os_error() == Some(BAD_FILE_DESCRIPTOR) {
+            return Self::BadFileDescriptor;
         }
         match error.kind() {
             ErrorKind::AddrInUse => Self::AddressInUse,

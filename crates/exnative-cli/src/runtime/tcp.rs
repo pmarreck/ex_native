@@ -53,7 +53,9 @@ struct Connection {
     reader: Mutex<ReadState>,
     /// The turn of the one process that may read.
     reading: AsyncMutex<()>,
-    writer: AsyncMutex<()>,
+    outgoing: Mutex<Outgoing>,
+    /// Tells that what is left to send has changed.
+    changed: Notify,
     /// Whether a read has found the end of what the peer sends.
     finished: AtomicBool,
 }
@@ -197,98 +199,6 @@ impl TcpSocket {
         result
     }
 
-    /// With a timeout, the bytes of a send that takes longer still go out ahead
-    /// of the next send's, as in OTP. OTP disconnects instead if the program
-    /// asked it to and gave the send any time at all.
-    pub async fn send(&self, bytes: &[u8]) -> Result<(), TcpError> {
-        let connection = self.connection(Operation::Write)?;
-        let options = *lock(&self.0.options);
-        let packet;
-        let bytes = match options.rules.framing.header_length() {
-            0 => bytes,
-            width => {
-                // OTP has no error for bytes that are too many for the length
-                // before them. It sends the low bytes of their number.
-                let length = (bytes.len() as u64).to_be_bytes();
-                packet = [&length[length.len() - width..], bytes].concat();
-                &packet
-            }
-        };
-        let (timeout, disconnects) = options.send_timeout();
-        let Some(timeout) = timeout else {
-            return self.write(&connection, bytes).await;
-        };
-        let (socket, bytes) = (self.clone(), bytes.to_vec());
-        let writing = connection.clone();
-        let mut write = Box::pin(async move { socket.write(&writing, &bytes).await });
-        if let Ok(result) = tokio::time::timeout(timeout, &mut write).await {
-            return result;
-        }
-        if disconnects {
-            self.end_writes(&connection, TcpError::Closed, false);
-        } else {
-            // It keeps its turn among the writers.
-            tokio::spawn(write);
-        }
-        Err(TcpError::Timeout)
-    }
-
-    async fn write(&self, connection: &Connection, mut bytes: &[u8]) -> Result<(), TcpError> {
-        self.while_open(Operation::Write, async {
-            // A program that repeats sends must let others run too.
-            consume_budget().await;
-            let mut unsent = Unsent::new(&self.0.traffic);
-            let (_writer, is_counted) = match connection.writer.try_lock() {
-                Ok(turn) => (turn, false),
-                Err(_) => {
-                    let is_counted = unsent.queue(bytes.len());
-                    (connection.writer.lock().await, is_counted)
-                }
-            };
-            // Even a send that fails counts, and so does an empty one.
-            if !is_counted {
-                lock(&self.0.traffic).send(bytes.len());
-            }
-            // The socket is nonblocking. The first attempt goes around the
-            // reactor, which may not have seen yet that a new one is writable.
-            let mut is_first = true;
-            while !bytes.is_empty() {
-                let sent = if mem::take(&mut is_first) {
-                    (&*SockRef::from(&connection.stream)).write(bytes)
-                } else {
-                    connection.stream.writable().await?;
-                    connection.stream.try_write(bytes)
-                };
-                match sent {
-                    Ok(0) => return Err(self.end_writes(connection, TcpError::Closed, true)),
-                    Ok(sent) => {
-                        bytes = &bytes[sent..];
-                        unsent.set(bytes.len());
-                    }
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            ErrorKind::Interrupted | ErrorKind::WouldBlock
-                        ) =>
-                    {
-                        unsent.set(bytes.len());
-                    }
-                    // As in OTP, any error ends the connection, and only a
-                    // reset may be told from its end.
-                    Err(error) => {
-                        let error = match self.shown(error) {
-                            TcpError::ConnectionReset => TcpError::ConnectionReset,
-                            _ => TcpError::Closed,
-                        };
-                        return Err(self.end_writes(connection, error, true));
-                    }
-                }
-            }
-            Ok(())
-        })
-        .await
-    }
-
     /// Counts a packet that the program gets.
     fn receive(&self, packet: Packet) -> Vec<u8> {
         lock(&self.0.traffic).receive(packet.length);
@@ -303,14 +213,6 @@ impl TcpSocket {
         match *lock(&self.0.state) {
             State::Closed => TcpError::Closed,
             _ => TcpError::Invalid,
-        }
-    }
-
-    pub fn shutdown(&self, mode: Shutdown) -> Result<(), TcpError> {
-        let mut state = lock(&self.0.state);
-        match &*state {
-            State::Connected(connection) => Ok(SockRef::from(&connection.stream).shutdown(mode)?),
-            _ => Err(state.error(Operation::Shutdown).unwrap_or(TcpError::Io)),
         }
     }
 
@@ -349,7 +251,7 @@ impl TcpSocket {
         let mut delivery = lock(&self.0.delivery);
         #[cfg(feature = "active-sockets")]
         delivery.close();
-        let _ = self.detach(State::Closed, Operation::Shutdown);
+        let _ = self.detach_with(State::Closed, Operation::Shutdown, Connection::release);
     }
 
     fn new(address: SocketAddr, options: SocketOptions, state: State) -> Self {
@@ -371,7 +273,8 @@ impl TcpSocket {
             stream,
             reader: Mutex::default(),
             reading: AsyncMutex::default(),
-            writer: AsyncMutex::default(),
+            outgoing: Mutex::default(),
+            changed: Notify::new(),
             finished: AtomicBool::new(false),
         };
         Ok(Self::new(

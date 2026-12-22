@@ -8622,6 +8622,15 @@
           cargoVendor = bigintVendor;
           ryu = floatShort;
         };
+        file-sendfile = applicationTargetWith "actor" networkFixtures "file-sendfile" "NativeFileSendfile.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        send-queue = applicationTargetWith "actor" networkFixtures "send-queue" "NativeSendQueue.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        send-queue-ends = applicationTargetWith "actor" networkFixtures "send-queue" "NativeSendQueue.ends/0" { actorVendor = networkVendor; };
         inet-stats = applicationTargetWith "actor" networkFixtures "inet-stats" "NativeInetStats.main/0" {
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;

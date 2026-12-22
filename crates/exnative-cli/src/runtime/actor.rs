@@ -260,6 +260,8 @@ fn run_actor_runtime<M, R: ExitReason, D: Default + Send + Sync + 'static, T>(
     ) -> io::Result<(RootOutcome<T, R>, bool)>,
 ) -> io::Result<RootOutcome<T, R>> {
     let configured = worker_count()?;
+    #[cfg(feature = "tcp")]
+    let exit_timeout = super::tcp_runtime::exit_timeout_from_environment()?;
     let workers = configured
         .map(|count| count.online)
         .or_else(|| std::thread::available_parallelism().ok());
@@ -338,6 +340,10 @@ fn run_actor_runtime<M, R: ExitReason, D: Default + Send + Sync + 'static, T>(
         .endpoints
         .insert(root.pid().process, root.record());
     let (result, closed) = run(&runtime, &system, root, process, single_worker)?;
+    #[cfg(feature = "tcp")]
+    if closed {
+        runtime.block_on(super::tcp_runtime::finish_output(exit_timeout));
+    }
     if !closed {
         runtime.shutdown_background();
         return Err(io::Error::new(

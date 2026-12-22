@@ -75,9 +75,9 @@ pub(super) fn emit<'a>(
         Close => {
             if representation.active_sockets {
                 let messages = socket_active::constant(true);
-                write!(rust, "_actor.close_tcp(_tcp_arg0, {messages}); ").unwrap();
+                write!(rust, "_actor.close_tcp(_tcp_arg0, {messages}).await; ").unwrap();
             } else {
-                rust.push_str("_tcp_arg0.close(); ");
+                rust.push_str("_tcp_arg0.close_after_output().await; ");
             }
             rust.push_str("\"ok\" }");
             return;
@@ -314,5 +314,26 @@ mod tests {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let error = socket.connect("[::1]:9").unwrap_err();
         assert_eq!(TcpError::from(error).atom(), "eafnosupport");
+    }
+}
+
+#[cfg(test)]
+mod exit_timeout_tests {
+    use std::ffi::OsStr;
+    use std::io::{self, ErrorKind};
+    use std::time::Duration;
+
+    include!("../runtime/exit_timeout.rs");
+
+    #[test]
+    fn has_a_limit_unless_the_user_takes_it_away() {
+        let limit = |value: &str| exit_timeout(Some(OsStr::new(value))).ok();
+        assert_eq!(exit_timeout(None).unwrap(), Some(Duration::from_secs(10)));
+        assert_eq!(limit("0"), Some(Some(Duration::ZERO)));
+        assert_eq!(limit("2500"), Some(Some(Duration::from_millis(2_500))));
+        assert_eq!(limit("infinity"), Some(None));
+        for value in ["", "-1", "1.5", "10s", "Infinity", "18446744073709551616"] {
+            assert_eq!(limit(value), None, "{value:?}");
+        }
     }
 }

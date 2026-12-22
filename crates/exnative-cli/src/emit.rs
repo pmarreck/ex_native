@@ -53,6 +53,7 @@ mod raw_grapheme;
 mod references;
 mod regex_raw;
 mod resource;
+mod send_file;
 mod socket_active;
 mod socket_options;
 mod source_map;
@@ -139,12 +140,15 @@ const GRAPHEME_DEPENDENCY: &str = "unicode-segmentation = \"=1.12.0\"";
 const DLMALLOC_DEPENDENCY: &str = "dlmalloc = { version = \"=0.2.14\", features = [\"global\"] }";
 const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"rt-multi-thread\", \"sync\", \"time\"] }";
 const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"net\", \"rt-multi-thread\", \"sync\", \"time\"] }";
-const SOCKET2_DEPENDENCY: &str = "socket2 = { version = \"=0.6.5\", default-features = false }";
+// Tokio needs all of its features too.
+const SOCKET2_DEPENDENCY: &str =
+    "socket2 = { version = \"=0.6.5\", default-features = false, features = [\"all\"] }";
 const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features = false }";
 pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "tcp",
     "udp",
     "active-sockets",
+    "send-file",
     "actor-aliases",
     "actor-global",
     "application-environment-controller",
@@ -885,7 +889,8 @@ pub fn package(
         || read_link
         || rename_file
         || create_link
-        || raw_file;
+        || raw_file
+        || capabilities.contains_key("send-file");
     if capabilities.contains_key("working-directory") || filesystem_path {
         rust.push_str(include_str!("runtime/filesystem_error.rs"));
         rust.push('\n');
@@ -1742,12 +1747,18 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str(include_str!("runtime/tcp_error.rs"));
             rust.push_str(include_str!("runtime/tcp_state.rs"));
             rust.push_str(include_str!("runtime/tcp_read.rs"));
+            rust.push_str(include_str!("runtime/tcp_send.rs"));
+            rust.push_str(include_str!("runtime/exit_timeout.rs"));
             rust.push_str(include_str!("runtime/tcp_options.rs"));
             if representation.active_sockets {
                 rust.push_str(include_str!("runtime/tcp_active.rs"));
             }
             if capabilities.contains_key("tcp-host-connect") {
                 rust.push_str(include_str!("runtime/tcp_host.rs"));
+            }
+            if capabilities.contains_key("send-file") {
+                rust.push_str(include_str!("runtime/tcp_file.rs"));
+                rust.push_str(include_str!("runtime/file_part.rs"));
             }
             rust.push_str("\n}\n");
         }
@@ -1993,6 +2004,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     if capabilities.contains_key("ets") {
         runtime_features.push("actor-ets");
+    }
+    if capabilities.contains_key("send-file") {
+        runtime_features.push("send-file");
     }
     if raw_file && actors {
         runtime_features.push("actor-raw-file");
@@ -4135,6 +4149,9 @@ fn expression<'a>(
             inet_text::emit(expr.ty, call, indices, rust, line, mappings, representation)
         }
         ExprKind::HostName => host_name::emit(rust, representation),
+        ExprKind::SendFile(call) => {
+            send_file::emit(expr.ty, call, indices, rust, line, mappings, representation)
+        }
         ExprKind::DecodePacket(call) => {
             decode_packet::emit(expr, call, indices, rust, line, mappings, representation)
         }

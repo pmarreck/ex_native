@@ -1573,7 +1573,8 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
-            no_struct_key: false,
+            no_struct_tag: false,
+            partial_fields: false,
             ipv6_socket: ipv6,
         })
     }

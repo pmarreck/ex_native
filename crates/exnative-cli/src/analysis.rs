@@ -90,11 +90,13 @@ mod given_options;
 mod host_name;
 mod inet;
 mod inet_text;
+mod send_file;
 mod socket_active;
 mod socket_options;
 mod tail;
 mod tcp;
 pub use file_handle::{FileHandleCall, FileHandleOp, SeekOrigin};
+pub use send_file::{SendFileCall, SendFileSource};
 mod persistent_term;
 mod time_units;
 mod tuple_set;
@@ -344,6 +346,8 @@ pub enum Adapter {
     SocketOptions(SocketOptionsAdapter),
     InetFormatError,
     HostName,
+    SendFile(&'static str),
+    SendFileTo(SendFileSource),
     DecodePacket,
     Enumerable(enumerable::Callback),
     EnumerableFunctionReduce,
@@ -1073,6 +1077,10 @@ impl Adapter {
             {
                 Some(Self::SocketOptions(adapter))
             }
+            ("file", "sendfile", 2) => Some(Self::SendFile("file.sendfile/2")),
+            ("file", "sendfile", 5) => Some(Self::SendFile("file.sendfile/5")),
+            ("exnative_bif", "send_file", 2) => Some(Self::SendFileTo(SendFileSource::Path)),
+            ("exnative_bif", "send_file", 4) => Some(Self::SendFileTo(SendFileSource::Handle)),
             ("inet", "format_error", 1) => Some(Self::InetFormatError),
             ("inet", "gethostname", 0) => Some(Self::HostName),
             (module @ ("gen_tcp" | "inet"), name, arity) => {
@@ -2353,6 +2361,8 @@ impl Adapter {
             Self::SocketOptions(adapter) => adapter.name,
             Self::InetFormatError => "inet.format_error/1",
             Self::HostName => "inet.gethostname/0",
+            Self::SendFile(name) => name,
+            Self::SendFileTo(source) => source.name(),
             Self::DecodePacket => "erlang.decode_packet/3",
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorIdentityText(ActorIdentityKind::Pid) => "erlang.pid_to_list/1",
@@ -2844,6 +2854,7 @@ impl Adapter {
             Self::InetText(adapter) => adapter.capability(),
             Self::InetFormatError => "inet-error-formatting",
             Self::HostName => "host-name",
+            Self::SendFile(_) | Self::SendFileTo(_) => "send-file",
             Self::DecodePacket => "packet-decoding",
             Self::Join { .. } | Self::IodataToBinary | Self::ListToBinary => "binary-assembly",
             Self::IodataLength => "iodata",
@@ -3539,6 +3550,7 @@ impl TypedExpr {
             ExprKind::Tcp(call) if call.operation.suspends() => true,
             ExprKind::Udp(call) if call.operation.suspends() => true,
             ExprKind::Inet(call) if call.suspends => true,
+            ExprKind::SendFile(_) => true,
             ExprKind::ActorSpawn {
                 callback, settings, ..
             } => {
@@ -3568,6 +3580,7 @@ impl TypedExpr {
             })
             | ExprKind::Udp(UdpCall { args: items, .. })
             | ExprKind::Inet(InetCall { args: items, .. })
+            | ExprKind::SendFile(SendFileCall { args: items, .. })
             | ExprKind::InetText(InetTextCall { args: items, .. })
             | ExprKind::SocketOptions(SocketOptionsCall { args: items, .. })
             | ExprKind::ActorTimer(TimerCall { args: items, .. })
@@ -4895,6 +4908,7 @@ pub enum ExprKind {
     SocketOptions(SocketOptionsCall),
     /// The name of the system, without its domain.
     HostName,
+    SendFile(SendFileCall),
     DecodePacket(Box<DecodePacketCall>),
     ActorMakeRef,
     ActorIdentityText(ActorIdentityKind, Box<TypedExpr>),
@@ -9930,6 +9944,10 @@ impl Analyzer<'_> {
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::HostName => return Ok(self.host_name()),
+            Adapter::SendFile(name) => return self.send_file(name, args.collect(), span),
+            Adapter::SendFileTo(source) => {
+                return self.lower_send_file(source, args.collect(), span);
+            }
             Adapter::DecodePacket => return self.lower_decode_packet(args.collect()),
             Adapter::SocketOptions(adapter) => {
                 return self.lower_socket_options(adapter, args.collect(), span);

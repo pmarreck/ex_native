@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 /// A handle to a socket that a process owns. Its copies are the same socket.
 pub trait OwnedSocket: Clone {
