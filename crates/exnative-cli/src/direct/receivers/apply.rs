@@ -16,7 +16,7 @@ impl Flow {
             .returns
             .apply(&mut registrations, &self.forwarded, refs);
         self.receivers.extend(returned.callers);
-        self.specialized.extend(returned.modules);
+        self.specialized.extend(returned.selectors);
         self.directory_roles.apply(&registrations, refs);
         for (callee, directory) in self.registrations.parameters {
             if registrations.contains(&callee) {
@@ -60,8 +60,14 @@ impl Flow {
                 if reads.contains(&key) {
                     f.read_params.push(index);
                 }
-                if receivers.contains(&key) || specialized.contains(&key) {
+                // A helper can return the same tuple to a request and a data
+                // consumer. Retain the module parameter inside the helper.
+                // Only the callers reached by the return graph contribute
+                // receiver sites below.
+                if receivers.contains(&key) || returned.modules.contains(&key) {
                     f.module_params.push(index);
+                } else if specialized.contains(&key) {
+                    f.literal_params.push(index);
                 }
             }
         }

@@ -3894,12 +3894,12 @@ project-string-io-eof-pattern	instructions	7295287	7317020	env -i PATH=/unavaila
 project-string-io-eof-pattern	backstop	120	-	ten times the longest command, 1 s: exnative emit-rust project/string-io-eof-pattern/control.ex --native --entry NativeScanLiteralEof.main/0 --diagnostics json --out-dir WORK/string-io-eof-pattern
 project-string-io-get-until	instructions	2285902704	2286244548	elixirc -o WORK/reference project/string-io-get-until/get_until.ex
 project-string-io-get-until	instructions	1289388262	1289374282	elixir -pa WORK/reference -e NativeStringIoGetUntil.main()
-project-string-io-get-until	instructions	4177209630	4177159584	exnative emit-rust project/string-io-get-until/get_until.ex --actor --entry NativeStringIoGetUntil.main/0 --diagnostics json --out-dir WORK/string-io-get-until
+project-string-io-get-until	instructions	5228185100	5228176066	exnative emit-rust project/string-io-get-until/get_until.ex --actor --entry NativeStringIoGetUntil.main/0 --diagnostics json --out-dir WORK/string-io-get-until
 project-string-io-get-until	instructions	28427446536	28470983551	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-get-until/Cargo.toml ...(213 bytes)
 project-string-io-get-until	rust-bytes	1024559	1024559	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-get-until/Cargo.toml ...(213 bytes)
-project-string-io-get-until	instructions	9789501	9788977	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)
-project-string-io-get-until	instructions	10067099	10107079	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)
-project-string-io-get-until	instructions	10144774	10142152	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)
+project-string-io-get-until	instructions	12860400	12868349	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)
+project-string-io-get-until	instructions	13326797	13345635	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)
+project-string-io-get-until	instructions	13246290	13303151	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)
 project-string-io-get-until	backstop	120	-	ten times the longest command, 4 s: env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-get-until/Cargo.toml ...(213 bytes)
 project-supervised-otp	instructions	3037682872	3037472378	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/supervised --actor --entry NativeOtpFixture.main/0 --diagnostics json --out-dir WORK/supervised-application
 project-supervised-otp	instructions	3229698436	3228308992	env MIX_BUILD_PATH=WORK/beam-mix mix compile

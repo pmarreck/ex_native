@@ -16,6 +16,33 @@ defmodule ExNative.Std.Erlang.Io do
   def setopts(options), do: setopts(:standard_io, options)
   def setopts(device, options), do: request(device, {:setopts, options})
 
+  def requests(messages), do: requests(:standard_io, messages)
+
+  # Send one message to the device so other callers cannot interleave
+  # requests. Convert output and flatten nested batches before sending.
+  def requests(device, messages) when is_atom(device) or is_pid(device) do
+    case :exnative_bif.io_input_device(device) do
+      pid when is_pid(pid) ->
+        prepared = Enum.reverse(prepare_batch(messages, []))
+        IoRequest.request(pid, {:requests, prepared})
+      _ -> {:error, :arguments}
+    end
+  end
+
+  # @big_o {"function":"Erlang.Io.prepare_batch/2","id":"request_list","n":"request cells including nested batches","work":"list cells visited excluding character conversion","model":"O(n)"}
+  # Join the accumulator shapes before the recursive call so each
+  # message kind shares the same traversal of the remaining requests.
+  defp prepare_batch([], acc), do: acc
+  defp prepare_batch([message | rest], acc) do
+    next =
+      case message do
+        {:requests, nested} -> prepare_batch(nested, acc)
+        :nl -> [{:put_chars, :unicode, <<"\n">>} | acc]
+        _ -> [prepare_request(message) | acc]
+      end
+    prepare_batch(rest, next)
+  end
+
   def request(message), do: request(:standard_io, message)
 
   def request(device, message) when is_atom(device) or is_pid(device) do

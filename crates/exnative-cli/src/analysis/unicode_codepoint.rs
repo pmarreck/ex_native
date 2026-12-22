@@ -210,8 +210,15 @@ impl Analyzer<'_> {
             return Ok(self.improper_unicode_codepoint(value));
         }
         let depth = self.shapes.unicode_improper_depth(value.ty).0;
-        if depth != 0 && chardata_value(&self.shapes, value.ty) {
-            return Ok(self.nested_unicode_codepoint(value, depth));
+        // A binary joined with a proper list has no improper cons cells in
+        // its input, but cp can still return a code point with a binary tail.
+        let binary = self
+            .shapes
+            .alternatives(&value.ty)
+            .iter()
+            .any(|ty| ty.is_binary());
+        if (depth != 0 || binary) && chardata_value(&self.shapes, value.ty) {
+            return Ok(self.nested_unicode_codepoint(value, depth.max(1)));
         }
         let is_flat = self.shapes.list_element(value.ty).is_some_and(|element| {
             element.is_none_or(|element| {

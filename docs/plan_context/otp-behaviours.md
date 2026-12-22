@@ -1347,3 +1347,67 @@ the caller queues a suspend request, then arms a zero timeout. A code
 change during suspension updates the state. On resume the timeout
 handler sees the updated value. All four programs matched pinned OTP
 on one, two and four workers.
+
+### Server protocol coverage on December 18, 2026
+
+Prioritize GenServer and its Erlang protocol. Rust supports both languages.
+See docs/plan_context/otp-behaviours.md for verified behavior. Forwarded
+startup preserves local, global and via registration. Forwarded via clients
+retain the original address in failures. Inline and forwarded lookups
+dispatch over finite directory choices. Both startup APIs evaluate the
+address in source order and release the selected name. Directory receiver
+roles follow conditional bindings and helpers returning a provider through
+if, unless, case, cond and with. Callback selection and via addresses follow
+both success and failure branches of with. Monitored startup through a
+runtime directory preserves pending DOWN messages and cleans up failed
+registrations. Startup and client wrappers accept mixed local, global and via
+addresses. The source role follows if and case branches constructing whole
+addresses. Returned and forwarded addresses preserve call-site receiver roles
+through identity helpers. Recursive return analysis retains specialized
+receiver identities across reordered parameters. On a standalone node abcast
+delivers each occurrence of the local node and ignores missing names and
+peers. Local multi_call supports repeated nodes, one deadline and ordered
+reply and failure lists. Tuples, lists and maps can carry the entire previous
+state, including deferred callers. Relative timers account for elapsed ticks
+at the VM time limit. GenServer and :gen_server starts can select a callback
+from a finite set of modules through helper calls and configuration. Both
+Elixir option orders and the named Erlang form preserve operand effects.
+Named starts check the directory in the caller, register in the child and
+release failed initializations before returning. Missing call and cast
+handlers use the current process identity. Unexpected messages produce
+structured error reports. Calls and monitors preserve callback exceptions and
+bad matches, including the first stack frame and the actual arguments on a
+function clause failure. Callbacks can return via throw, including during
+initialization. Both APIs handle startup timeouts and release the name before
+returning. Erlang start_monitor installs the monitor before initialization
+and removes its DOWN on a failed start. Supervisor calls child_spec/1 for
+modules and pairs with a literal startup argument list. Permanent restarts
+reuse computed values. Local :sys.get_state queries observe casts in order
+and discard late replies. Suspended local GenServers defer ordinary messages
+until resume and still process state queries and stops. System requests
+distinguish invalid timeouts from an oversized receive after dispatch. Local
+state replacement runs the function in the server and preserves the old state
+on error, exit and throw. A caller whose request times out drops the late
+reply while the update still commits. Local sys.change_code dispatches only
+during suspension and preserves the old state on a failed callback. When the
+caller times out, it discards the late reply while the server commits the
+change. Local sys termination acknowledges before the callback finishes.
+Compare full error frames and text crash reports against pinned OTP.
+Supervisors now accept finite waits above 4294967295 ms at startup. Shutdown,
+failed startup rollback and one_for_all recovery report timeout_value at the
+receive after signaling the child. The comparison checks the first OTP frame.
+Module child specifications and explicit startup tuples distinguish raw and
+Elixir callbacks with the same short name. Registration now precedes the
+runtime initialization hook. Module-based Supervisor.start_link and
+:supervisor.start_link select among finite callbacks, preserve computed local
+registration and run init in the supervisor process after any local
+registration. Startup preserves invalid flag values, duplicate IDs, callback
+exceptions and child refusal reasons. Duplicate name acquisition skips init.
+One callback can either ignore startup or return a supervisor plan. The
+compiler preserves each returned module, function and arity through startup
+and restart, even for different lengths of the same homogeneous argument
+list. Supervisor.stop waits for child shutdown and name release. The system
+termination reply precedes child cleanup. Module child specifications can
+choose restart and shutdown policies at runtime. Callback clauses may select
+different startup modules, functions, arguments and policies for the same
+child ID and arity.

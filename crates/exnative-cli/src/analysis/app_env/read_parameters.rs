@@ -111,10 +111,13 @@ impl Analyzer<'_> {
                 if !cells.is_empty() {
                     parameters.pair_sources.insert(version, cells);
                 }
+                // A configured pair can supply both parts of an MFA. Keep
+                // the selector available to callback_function without
+                // counting it as a module in receiver_cells.
                 if let ExprKind::Variable(source) = input.kind
                     && let Some(frame) = self.stack.last()
                     && let Some(field) = frame.read_parameters.pair_fields.get(&source)
-                    && function.module_params.contains(&index)
+                    && function.specializes_atom(index)
                 {
                     parameters.pair_fields.insert(version, *field);
                 }

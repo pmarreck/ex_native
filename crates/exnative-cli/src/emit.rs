@@ -8357,6 +8357,15 @@ fn expression<'a>(
                 rust.push_str("List::from_values(_items.into_iter()) }");
             }
         }
+        ExprKind::WidenImproperList(value) => {
+            let mut output = String::new();
+            expression(value, indices, &mut output, line, mappings, representation);
+            rust.push_str(
+                &representation
+                    .shapes
+                    .widen_argument(&output, value.ty, expr.ty),
+            );
+        }
         ExprKind::RecursiveList(value) => {
             let Some(Shape::RecursiveList(leaf)) = representation.shapes.get(expr.ty) else {
                 unreachable!("the recursive result has a recursive list type");
@@ -9870,6 +9879,16 @@ fn tuple_size(value: &str, ty: Type, error: &str, representation: Representation
 }
 
 fn prepend_cons(items: &[TypedExpr], tail: Type, result: Type, shapes: &Shapes) -> String {
+    if let Some(Shape::RecursiveList(leaf)) = shapes.get(result) {
+        let list = recursive_list("&_tail", tail, *leaf, false, shapes);
+        let mut text = format!("({list}).prepend([");
+        for (index, item) in items.iter().enumerate() {
+            let head = recursive_list(&format!("&_head{index}"), item.ty, *leaf, true, shapes);
+            write!(text, "{head}, ").unwrap();
+        }
+        text.push_str("].into_iter())");
+        return text;
+    }
     if let Some(Shape::ImproperList { item, terminal }) = shapes.get(result) {
         let mut text = String::from("{ let _prefix = [");
         for (index, value) in items.iter().enumerate() {

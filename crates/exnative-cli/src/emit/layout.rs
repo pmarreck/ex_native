@@ -90,6 +90,25 @@ fn widened_argument(value: &str, source: Repr, target: Repr, shapes: &Shapes) ->
         }
         return format!("match {value} {{ {arms} }}");
     }
+    if let (
+        Some(Shape::ImproperList {
+            item: old,
+            terminal: before,
+        }),
+        Some(Shape::ImproperList { item, terminal }),
+    ) = (source.shape(shapes), target.shape(shapes))
+    {
+        assert!(shapes.same_repr(*before, *terminal));
+        let element = coerce(
+            "_item.clone()",
+            shapes.repr(*old),
+            shapes.repr(*item),
+            shapes,
+        );
+        return format!(
+            "{{ let (_items, _end) = crate::ExnShared::unwrap_or_clone({value}); crate::ExnShared::new((List::from_values(_items.iter().map(|_item| {element}).collect::<Vec<_>>().into_iter()), _end)) }}"
+        );
+    }
     if let (Some(Shape::ImproperCons { .. }), Some(Shape::ImproperList { item, terminal })) =
         (source.shape(shapes), target.shape(shapes))
     {
@@ -130,9 +149,17 @@ fn widened_argument(value: &str, source: Repr, target: Repr, shapes: &Shapes) ->
     }
     if let Some((id, members)) = target.union(shapes)
         && target.variant(source, shapes).is_none()
-        && let Some(index) = members
-            .iter()
-            .position(|member| matches!(shapes.get(*member), Some(Shape::ImproperList { .. })))
+        && let Some(terminal) = match source.shape(shapes) {
+            Some(Shape::ImproperList { terminal, .. }) => Some(*terminal),
+            Some(Shape::ImproperCons { .. }) => {
+                let Repr::Shape(id) = source else { unreachable!() };
+                Some(shapes.cons_prefix(shapes.witness(id)).1)
+            }
+            _ => None,
+        }
+        && let Some(index) = members.iter().position(|member| {
+            matches!(shapes.get(*member), Some(Shape::ImproperList { terminal: end, .. }) if shapes.same_repr(terminal, *end))
+        })
     {
         let converted = widened_argument(value, source, shapes.repr(members[index]), shapes);
         return format!("Shape{id}::V{index}({converted})");

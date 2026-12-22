@@ -36,6 +36,7 @@ pub(super) fn function(
         enumerable_completion: None,
         enumerable_origin: None,
         module_params: vec![],
+        literal_params: vec![],
         registration_params: vec![],
         read_params: vec![],
         struct_constructor: None,

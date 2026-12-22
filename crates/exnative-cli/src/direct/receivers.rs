@@ -5,6 +5,7 @@ mod apply;
 mod children;
 mod directory_roles;
 mod registrations;
+mod requests;
 mod returns;
 mod source;
 use super::{References, number, tuple, variable};
@@ -81,31 +82,27 @@ fn remote(head: &Term) -> Option<(&Term, &str)> {
     Some((receiver, atom(method)?))
 }
 
-// A :via directory receives whereis_name/1. Its key is ordinary data.
-// Registry dispatch and scanner requests end in a module, function and
-// arguments. A get_until request can also specify its encoding.
-fn callback_tuple<'a>(
-    target: &str,
-    function: &str,
-    args: &'a [Term],
-) -> Option<(&'a Term, &'a [Term])> {
-    let (request, scanner) = match (target, function, args) {
-        ("Elixir.Registry", "dispatch", [_, _, callback] | [_, _, callback, _]) => {
-            (callback, false)
-        }
-        ("io", "request", [request] | [_, request]) => (request, true),
-        _ => return None,
-    };
-    let (op, meta, fields) = triple(request)?;
-    if atom(op) != Some("{}") {
+// Only a call to the captured function gives roles to its arguments.
+// Capturing a function as data or rebinding its variable does not.
+fn invoked_capture<'a>(
+    head: &'a Term,
+    arity: usize,
+    specs: &BTreeMap<u32, (&'a Term, &'a Term)>,
+) -> Option<(&'a str, &'a str)> {
+    let (dot, _, parts) = triple(head)?;
+    let [value] = list(parts)? else { return None };
+    if atom(dot) != Some(".") {
         return None;
     }
-    let fields = list(fields)?;
-    match (scanner, fields.len()) {
-        (true, 5 | 6) if atom(&fields[0]) == Some("get_until") => Some((meta, fields)),
-        (false, 3) => Some((meta, fields)),
-        _ => None,
+    let bound = variable(value)
+        .and_then(|v| specs.get(&v))
+        .map_or(value, |(_, term)| *term);
+    let (op, _, args) = triple(bound)?;
+    if atom(op) != Some("&") {
+        return None;
     }
+    let capture = super::closures::capture_target(list(args)?).ok()?;
+    (capture.arity == arity).then_some((capture.module?, capture.name))
 }
 
 fn roots(pattern: &Term, bind: &mut impl FnMut(u32)) {
@@ -175,6 +172,7 @@ impl Flow {
                 });
             }
             let mut returned = Vec::new();
+            let mut requests = Vec::new();
             let mut callbacks = Vec::new();
             let mut specs = BTreeMap::new();
             let mut child_lists = BTreeMap::new();
@@ -219,9 +217,14 @@ impl Flow {
                     }
                 } else if let Some(local) = atom(head) {
                     (module, local)
+                } else if let Some(remote) = invoked_capture(head, args.len(), &specs) {
+                    remote
                 } else {
                     return;
                 };
+                if let Some(usage) = requests::usage(target, function, args, &specs, exports) {
+                    requests.push(usage);
+                }
                 let registration = super::remote::registration(target, function, args);
                 let address = registration.or_else(|| {
                     super::remote::directory_operation(target, function, args.len())?;
@@ -257,33 +260,6 @@ impl Flow {
                             }
                         },
                     );
-                }
-                let callback = if address.is_some() {
-                    None
-                } else {
-                    callback_tuple(target, function, args)
-                };
-                if !exports.defines_module(target)
-                    && let Some((tuple_meta, fields)) = callback
-                {
-                    let index = fields.len() - 3;
-                    if let Some(receiver) = param(&fields[index]) {
-                        self.receivers.insert(receiver);
-                    } else if let Some(value) = atom(&fields[index])
-                        && !is_true(meta, "generated")
-                        && let Some(site) = position(tuple_meta)
-                        && let Some(&alias) = self.source.literal(&Argument {
-                            site,
-                            name: "{}".into(),
-                            arity: fields.len(),
-                            index,
-                        })
-                    {
-                        self.dispatch_sites.push((self.file, alias, value.into()));
-                    }
-                    if let Some(selector) = param(&fields[index + 1]) {
-                        self.specialized.insert(selector);
-                    }
                 }
                 if target == "Elixir.Supervisor"
                     && function == "child_spec"
@@ -500,6 +476,7 @@ impl Flow {
                 body,
                 returned,
                 callbacks,
+                requests,
             );
         }
     }

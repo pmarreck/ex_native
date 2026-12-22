@@ -12,6 +12,21 @@ defmodule NativeStdlibKeyword do
     # An improper second list is rejected before anything is merged.
     IO.inspect(merge_error([a: 1], [{:b, 2} | :tail]))
     IO.inspect(merge_error([{"a", 1}], [b: 2]))
+    # Both inputs are invalid. The two arities check them in different
+    # orders. A valid matching pair runs its callback before a bad tail.
+    IO.inspect(merge_error([11 | 12], [:x | :y]))
+    IO.inspect(callback_merge_error([11 | 12], [:x | :y]))
+    IO.inspect(callback_merge_error([a: 1], [{:a, 2} | :tail]))
+    IO.inspect(callback_merge_error([a: 1, a: 2], [{:a, 3}, {:a, 4}, :bad]))
+    IO.inspect(Keyword.merge([a: 1, a: 2], [a: 3, a: 4], fn _, x, y -> {x, y} end))
+  end
+
+  defp callback_merge_error(left, right) do
+    try do
+      Keyword.merge(left, right, fn key, x, y -> IO.inspect({:called, key, x, y}) end)
+    rescue
+      error in ArgumentError -> {:argument_error, Exception.message(error)}
+    end
   end
 
   defp merge_error(keywords1, keywords2) do

@@ -124,6 +124,56 @@ build_independent_program forwarded-exports
 forwarded-exports/target/debug/exnative-application >actual
 printf '{true, true}\n{false, true}\n' | diff -u - actual
 
+# Configuration can supply a single known function name. Only the owner
+# needs to be a compiled module, even if both values spell the same atom.
+mkdir -p configured-query/{config,lib}
+cp configured-handler/mix.exs configured-query/mix.exs
+cat >configured-query/config/config.exs <<'EX'
+import Config
+config :my_app, :callback, MyApp.Callback
+config :my_app, :method, :run
+config :my_app, :same, MyApp.Callback
+config :my_app, :label, MyApp.Missing
+EX
+cat >configured-query/lib/main.ex <<'EX'
+defmodule MyApp.Callback do
+  def run, do: :called
+end
+
+defmodule MyApp do
+  def main do
+    callback = Application.fetch_env!(:my_app, :callback)
+    method = Application.fetch_env!(:my_app, :method)
+    IO.inspect(query(callback, method))
+    IO.inspect(query(callback, Application.fetch_env!(:my_app, :same)))
+    IO.inspect(query(callback, Application.fetch_env!(:my_app, :label)))
+    owner = MyApp.Callback
+    IO.inspect(capture(owner, method))
+  end
+
+  defp query(owner, operation), do: function_exported?(owner, operation, 0)
+  defp capture(owner, operation), do: :erlang.make_fun(owner, operation, 0).()
+end
+EX
+exn explain-reachability configured-query --native | jq -e '
+  .source_aliases | map(select(.config_receiver) | .config_path) == [["my_app","callback"]]'
+exn emit-rust configured-query --native --out-dir queried
+build_independent_program queried
+env -i PATH=/unavailable queried/target/debug/exnative-application >actual
+printf 'true\nfalse\nfalse\n:called\n' | diff -u - actual
+
+# A runtime name with a default has no proven singleton.
+cat >configured-query/config/runtime.exs <<'EX'
+import Config
+config :my_app, :method, String.to_atom(System.get_env("EXN_METHOD", "run"))
+EX
+if exn check configured-query --native --diagnostics json >stdout 2>stderr; then
+  echo 'accepted an unrestricted function name' >&2
+  exit 1
+fi
+tail -n1 stderr | jq -e '.code == "EXN-TYPE-UNRESOLVED" and
+  .message == "native function_exported/3 requires a statically resolved function"'
+
 # Only one arm writes the handler. Either the initial setting or the
 # override can supply the receiver, independent of the build environment.
 mkdir -p optional/{lib,config}

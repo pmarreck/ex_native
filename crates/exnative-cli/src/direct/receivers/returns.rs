@@ -15,7 +15,11 @@ use super::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Role {
+pub(super) enum Role {
+    Registry,
+    Request,
+    Batch,
+    Selector,
     Address,
     Module,
 }
@@ -42,6 +46,9 @@ pub(super) fn literal_return(line: usize, args: &[Term]) -> Option<(Position, Ve
 }
 
 enum Origin {
+    Callback(Role, Nodes, Nodes),
+    Batch(Nodes),
+    Envelope(Nodes),
     Input(Parameter),
     Atoms(usize, Vec<Position>, BTreeSet<String>),
     Via(usize, Nodes),
@@ -54,6 +61,7 @@ pub(super) struct Returns {
     bodies: BTreeMap<FunctionId, Nodes>,
     uses: Vec<(Option<Parameter>, usize)>,
     callbacks: Nodes,
+    requests: Vec<(Role, usize)>,
     // These inputs have a module role only if a reached callback needs
     // the corresponding parameter. Calls to ordinary helpers stay data.
     arguments: BTreeMap<Parameter, Nodes>,
@@ -134,6 +142,7 @@ impl Returns {
         body: &Term,
         uses: Vec<(Option<Parameter>, &Term)>,
         callbacks: Vec<(Option<Parameter>, &Term, Vec<Position>)>,
+        requests: Vec<(Role, &Term)>,
     ) {
         let mut builder = Builder {
             context,
@@ -141,6 +150,14 @@ impl Returns {
             saved: BTreeMap::new(),
         };
         let output = builder.values(body, builder.context.output_aliases);
+        for (role, request) in requests {
+            self.requests.extend(
+                builder
+                    .values(request, &[])
+                    .into_iter()
+                    .map(|id| (role, id)),
+            );
+        }
         for (callee, term) in uses {
             for node in builder.values(term, &[]) {
                 self.uses.push((callee.clone(), node));
@@ -192,6 +209,13 @@ impl Builder<'_, '_> {
                     return;
                 }
             }
+            if let Some((op, _, args)) = triple(value)
+                && atom(op) == Some("=")
+                && let Some([_, rhs]) = list(args)
+            {
+                result.extend(self.values(rhs, sites));
+                return;
+            }
             if let Some(origin) = self.origin(value) {
                 result.push(self.nodes.len());
                 self.nodes.push(origin);
@@ -215,6 +239,28 @@ impl Builder<'_, '_> {
                 self.context.file,
                 self.values(&fields[1], self.context.directory_roles.sites(meta)),
             ));
+        }
+        if let [tag, messages] = super::tuple(term)
+            && atom(tag) == Some("requests")
+        {
+            return Some(Origin::Envelope(self.values(messages, &[])));
+        }
+        if let Some(items) = list(term) {
+            let mut batch = vec![];
+            for item in items {
+                if atom(item).is_none() && (triple(item).is_some() || super::tuple(item).len() == 2)
+                {
+                    batch.extend(self.values(item, &[]));
+                }
+            }
+            return (!batch.is_empty()).then_some(Origin::Batch(batch));
+        }
+        if let Some((role, meta, fields)) = super::requests::fields(term) {
+            let index = fields.len() - 3;
+            let sites = self.context.source.results(meta, "{}", fields.len(), index);
+            let modules = self.values(&fields[index], sites);
+            let selectors = self.values(&fields[index + 1], &[]);
+            return Some(Origin::Callback(role, modules, selectors));
         }
         let Target {
             module,
@@ -242,6 +288,7 @@ impl Builder<'_, '_> {
 pub(super) struct Specializations {
     pub addresses: BTreeSet<Parameter>,
     pub modules: BTreeSet<Parameter>,
+    pub selectors: BTreeSet<Parameter>,
     pub callers: BTreeSet<Parameter>,
 }
 
@@ -262,11 +309,13 @@ impl Returns {
         let mut result = Specializations::default();
         let mut summaries = BTreeMap::<Scope, Summary>::new();
         let mut seen = BTreeSet::new();
+        let mut reached_inputs = BTreeSet::new();
         let mut pending: Vec<_> = self
             .callbacks
             .into_iter()
             .map(|id| (None, Role::Module, id))
             .collect();
+        pending.extend(self.requests.into_iter().map(|(role, id)| (None, role, id)));
         let mut waiting = BTreeMap::<Parameter, Nodes>::new();
         for (callee, node) in self.uses {
             if let Some(slot) = callee {
@@ -305,11 +354,20 @@ impl Returns {
                     match role {
                         Role::Address => result.addresses.insert(slot.clone()),
                         Role::Module => result.modules.insert(slot.clone()),
+                        Role::Selector => result.selectors.insert(slot.clone()),
+                        Role::Request | Role::Registry | Role::Batch => false,
                     };
                     let Some(scope) = scope else {
                         match role {
                             Role::Address => {
                                 inputs.insert(slot.clone());
+                            }
+                            Role::Request | Role::Registry | Role::Batch | Role::Selector => {
+                                if reached_inputs.insert((role, slot))
+                                    && let Some(nodes) = self.arguments.get(slot)
+                                {
+                                    pending.extend(nodes.iter().map(|&id| (None, role, id)));
+                                }
                             }
                             Role::Module => {
                                 if result.callers.insert(slot.clone())
@@ -347,7 +405,41 @@ impl Returns {
                         }
                     }
                 }
+                Origin::Batch(messages) => {
+                    if role == Role::Batch {
+                        pending.extend(
+                            messages
+                                .iter()
+                                .map(|&id| (scope.clone(), Role::Request, id)),
+                        );
+                    }
+                }
+                Origin::Envelope(messages) => {
+                    if role == Role::Request {
+                        pending.extend(messages.iter().map(|&id| (scope.clone(), Role::Batch, id)));
+                    }
+                }
+                Origin::Callback(protocol, modules, selectors) => {
+                    if role == *protocol {
+                        pending.extend(modules.iter().map(|&id| (scope.clone(), Role::Module, id)));
+                        pending.extend(
+                            selectors
+                                .iter()
+                                .map(|&id| (scope.clone(), Role::Selector, id)),
+                        );
+                    }
+                }
                 Origin::Via(file, providers) => {
+                    // In Registry.dispatch the same three fields are an MFA
+                    // for the Erlang module :via. The second field is a
+                    // function selector in that context.
+                    if role == Role::Registry {
+                        pending.extend(
+                            providers
+                                .iter()
+                                .map(|&id| (scope.clone(), Role::Selector, id)),
+                        );
+                    }
                     if role == Role::Address {
                         refs[*file].helpers.insert(Helper::ServerReport);
                         pending.extend(

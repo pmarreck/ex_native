@@ -17,7 +17,7 @@ jq -e '
     (.functions | has("StringIO.open/1") and has("StringIO.open/2") and has("StringIO.open/3") and
         has("StringIO.close/1") and has("StringIO.contents/1") and has("StringIO.flush/1")) and
     (.adapters | has("unicode.characters_to_binary/3") and has("IO.inspect/3")) and
-    (.functions | has("io.get_password/1"))
+    (.functions | has("io.get_password/1") and has("io.requests/2"))
 ' "$report" >/dev/null || { cat "$report" >&2; die 'incomplete independent StringIO coverage'; }
 
 build_generated string-io-device CARGO_HOME="$work/cargo-actor" \

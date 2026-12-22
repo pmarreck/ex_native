@@ -802,3 +802,139 @@ write and after a batch write. The normal compiler rejected both.
 A directory whose possible modules are no longer
 known still fails compilation. Computed writes and keyword entries
 without a known initial value need separate support.
+
+### Configuration diagnostics on December 18, 2026
+
+Enforce EXN-CONFIG-MODULE before qualifying Phoenix. Check missing static and
+startup modules and unbounded runtime choices against the full guidance in
+decision 0011. Coverage includes apply, export queries and configured via
+directories, including inline and forwarded fixed keyword entries and startup
+replacements of known atom fields. Finish unrestricted writes, computed
+projections, remaining module consumers and normal project adoption per the
+owner decisions of 2026-12-05 and 2026-12-06
+
+### Module roles on December 18, 2026
+
+Prioritize module-reference metadata in the Rust compiler. Child
+specification calls follow the callback in literal, saved and forwarded
+pairs, preserving identical atoms in the argument and overrides as data.
+Static and dynamic export queries distinguish Api from :Api and recognize the
+module_info exports of empty modules. Direct calls, forwarded calls and apply
+with explicit or saved argument lists preserve the exact receiver atom.
+Captures retain that identity for equality, reflection and invocation.
+Primitive adapters and source modules also honor the exact atom in both
+directions. An uncaught missing-module error can suggest a matching export
+while the rescued message stays unchanged. Api and :Api can both define the
+same public function in one program. Primitive names remain available to
+Erlang when a source module uses their Elixir spelling. Directory roles
+follow with bindings and the selected fields of literal tuples, lists and
+atom-keyed maps. Source roles distinguish callers, struct tags and receiver
+arguments from ordinary atoms, including directories in saved asynchronous
+requests. Standalone and Mix compilation now use the expansion environment to
+resolve aliases introduced by macros. A reached apply/3 or export query
+follows configured modules across local bindings, branch results, helper
+arguments, return values and computed keyword or map lookups. Boot
+configuration checks both startup choices, including inherited defaults and a
+handler captured before rebinding. Finite write keys preserve each possible
+handler. Local and conditional application reads retain module roles through
+fetch results and environment snapshots. Helper arguments and results
+preserve finite choices of applications and keys. Logger registration tracks
+the handler module separately from the ID and options. Direct and forwarded
+apply/3 calls select exact fields of immutable configured callback pairs.
+Registry.dispatch now tracks the module in direct and forwarded callback
+tuples separately from the extra arguments. Logger.Utils selects configured
+translators through a policy map and recursive list patterns. Direct case
+selection distinguishes rows even when two name the same module. The proof
+survives primary filter storage and dispatch. Replacing the policy field
+invalidates it. Preserve ordinary atom equality. Type::Atom already carries
+an AtomSet (4b6d93b). Supervisor tracks bare and paired child modules and
+explicit startup tuples through locally bound lists of literal shape. The
+supervisor plan also confirms the alias in each selected child_spec startup
+tuple. Unused callbacks and equal data atoms retain value roles. Forwarding
+keeps the callback module separate from its arguments. GenServer and
+gen_server startup track the callback separately from registration and state.
+The via directory is also a receiver across inline, locally saved, forwarded
+and helper-returned forms. The key stays data. Spawn and timer calls preserve
+module roles across forwarding, with the function atom specialized
+separately. Keep atom sets out of emitted Rust
+
+### Literal tracking and instance sharing on December 18, 2026
+
+Track literal atom sets through joins and returns in C5. Share function
+instances by representation. All 146 entry points produced identical packages
+and unchanged restart counts. The first wider comparison passed on 1,626
+generated trees. Finish the comparisons for shared helpers and literal
+tracking before enabling consumers.
+
+### Saved scanner requests and registry callbacks
+
+A tuple can travel through local copies and helper parameters before an
+I/O request or a registry dispatch. Follow the parameter position for each
+protocol. Only a matching callback tuple contributes a module receiver.
+The function selector can specialize a call while retaining its data role.
+Rebinding the request, passing a second identical tuple in a different
+argument or defining a project module named Registry must not change this.
+
+Two scanner modules and two function selectors travel through helpers
+that swap the argument order. The prior compiler rejected the request as
+unresolved. All 19 observations now agree with pinned OTP at one, two
+and four actor workers. The generated program contains no original
+definitions, original expansions or unmeasured macro functions.
+
+The receiver analysis now follows chained assignments, helper returns,
+static apply/3 and both request envelopes and io.requests/2 lists.
+It follows the request's module and function fields only when their
+consumer expects that protocol. Registry.dispatch can use the Erlang
+module :via as a callback. Only a server address treats the next
+field as a directory module.
+
+The expanded scanner comparison covers 29 observations including
+two callback modules. The device comparison also covers empty batches,
+nested output, newlines and successive reads. Both match pinned OTP
+with one, two and four workers in both profiles. The batch helper
+sends one message to a process device. These checks do not cover
+all terminal request types or a host terminal as the default device.
+
+An immediate call through &:io.request/2 or a saved copy of the
+capture previously failed with EXN-TYPE-UNRESOLVED. The receiver
+pass now uses the same signature as closure lowering. It checks
+the invoked arity and follows versioned bindings. A different
+function assigned to the same variable cannot inherit those roles.
+
+Both captures and a macro wrapper agreed with pinned Elixir on all
+19 scanner observations at one, two and four workers. The source
+location test distinguishes the module from identical selector,
+prompt and payload atoms. It also checks a copied capture across
+rebinding, a changed target and an arity mismatch.
+
+### Data atoms and module parameters
+
+The direct frontend records module receivers separately from data atoms
+used for literal specialization. A selector, constant map key or :eof
+pattern still contributes to instance selection. It no longer causes
+the configuration analysis to collect receiver origins for that argument.
+A helper that returns a callback tuple keeps the module and selector
+positions distinct. Only calls that feed a protocol contribute source
+receiver sites.
+
+The earlier implementation marked the parameter of parse(:eof) as a
+module. The focused test reproduced that error. The corrected compiler
+passed 159 CLI tests. Across all 248 project source entries the original
+and revised direct compilers produced byte-identical packages and
+diagnostics with an unavailable runtime search path. This comparison
+covers the role change alone.
+
+### Configured function names
+
+A known atom can reach function_exported?/3 and erlang.make_fun/3
+through a configuration read or local binding. Use an exact singleton
+for a known name and for a capture owner. Keep argument evaluation in
+order. An unrestricted runtime name still requires a diagnostic even
+if its default is a known atom.
+
+The project test checks an existing function, two absent functions
+whose names look like modules, and a call through the resulting
+capture. Only the callback configuration path is a receiver. The
+independent native output agreed with pinned Elixir. Negative probes
+still reject a missing configured owner, an unrestricted selector and
+three mismatched captures after an export query.

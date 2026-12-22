@@ -61,3 +61,10 @@ for each kind of original code and for unmeasured definitions. Its
 controls reject reports with an observed stock macro, an adapted
 definition, an injected definition, an unmeasured function or missing
 evidence. See [the collection milestone](own-stdlib.md).
+
+### Project enforcement on December 18, 2026
+
+Extend original-code enforcement to the wider project corpus, resolve
+unmeasured macro expressions in reached definitions, and ratchet injected
+definitions and macro expansions once they reach zero; library functions and
+adapted adapters fail the project summary since dfab644.

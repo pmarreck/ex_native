@@ -1,5 +1,11 @@
 defmodule NativeNestedCodepointContract do
   def main do
+    # No input has an improper tail. Reading the binary can still
+    # produce one, even when the other alternative is a proper list.
+    for input <- ["abc", [97, 98], <<255>>, []] do
+      show(:unicode_util.cp(input))
+    end
+
     samples = [
       "", "ab", "µz", "€z", "🦀z", "àz", "👩🏽‍💻z", "\r\nz",
       <<255, 97>>, <<226, 130, 97>>, <<240, 159, 166>>, <<224, 128, 128>>, <<237, 160, 128>>

@@ -634,6 +634,16 @@ the shorter arities, and the measure counts them as injected code.
 
 ### Keyword (all 50 functions)
 
+Both merge functions now use their arguments directly. The compiler
+can represent a growing list prefix with several possible tail types.
+The native reachability check rejects a return of the copy helper.
+
+For nonempty lists, `merge/2` checks the second list before filtering
+the first. `merge/3` checks the first list and then processes the second
+in order. Each matching key consumes one occurrence. A malformed suffix
+raises after callbacks for earlier matches have run. The fixture records
+these calls as well as the exception message on both targets.
+
 - `tests/stdlib/differential.exs`: the API matches Elixir's `Keyword`
   exactly, and 757,760 deterministic calls on BEAM, over generated keyword
   lists with repeated keys, malformed lists, non-atom keys and random

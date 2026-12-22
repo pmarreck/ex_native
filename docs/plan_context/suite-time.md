@@ -962,3 +962,272 @@ All 31 reference directories matched the previous contents. Both
 profiles selected the same reference for each fixture. Adding a
 warning failed all 31 controls. Removing the expected warning or
 substituting an unrelated one failed the two ISO text controls.
+
+### Process information and hibernation
+
+Both profiles now share the three fixed reference calls and four
+more per scheduler count. This cuts the Elixir runs from 30 to 15.
+The worker loops still run every native program for one, two and
+four workers. Accounting checks, wake target, alias, monitor,
+group leader and reachability assertions stay in each profile.
+
+The reference reproduced on forced rebuild and both evidence trees
+matched in contents and modes across 110 files. All 114 one-byte
+corruptions reached the intended checks and failed, 38 per worker
+count. Five alternating rounds reproduced all 25 timed outputs on
+Linux AMD64. Median summed command CPU time fell from 20.443 to
+10.334 seconds including copies and excluding application builds.
+
+### Process dictionaries and actor exception messages
+
+Keep the main process dictionary reference and the three monitored
+actor invocations. The exception message check retains both scheduler
+counts, its compiled modules and the comparison between worker runs.
+Sharing the two reference directories removes six Elixir runs and one
+compilation. Forced rebuilds reproduced both directories.
+
+All 58 evidence files matched in contents and modes. All 48 one-byte
+corruptions failed in the intended comparisons. The 50 timed outputs
+all matched in five alternating rounds on Linux AMD64. Median total
+command CPU time fell from 8.220 to 4.274 seconds, including copies
+and excluding application builds.
+
+### Argument vectors in binary and Unicode checks
+
+One table per fixture supplies each argument vector to both sides.
+The binary string cases distinguish no arguments from one empty
+argument. Compiled patterns retain the original input order and
+append each result only after its individual comparison passes.
+Improper Unicode inputs keep the limit on each command. These
+three pairs now use ten Elixir invocations instead of twenty.
+
+Forced rebuilds reproduced all three references. All 32 evidence
+files matched in contents and modes. The initial control counter
+also expected stderr files that these fixtures do not publish.
+The corrected check verified all 40 corruptions of the two stdout
+streams across ten inputs and both profiles. All 75 timed outputs
+matched across five alternating rounds. Median summed command CPU
+time on Linux AMD64 fell from 12.415 to 6.486 seconds, including
+copies and excluding application builds.
+
+Across the latest 13 pairs the graph removes 63 Elixir executions
+and eight compilations when both profiles build from scratch.
+All 80 reference pairs share one reference per pair and have two
+distinct evidence derivations. The timings above measure individual
+groups. A whole-suite CPU comparison is still outstanding.
+
+### Registry startup and typed locks
+
+Both profiles still exercise the main and invalid startup paths and
+typed locks with one, two and four workers. Sharing the references
+removes five Elixir calls. Both references reproduced under forced
+rebuild. All 46 evidence files matched in contents and modes and
+all 40 one-byte corruptions failed at the intended comparisons.
+All 50 timed outputs matched. Median summed command CPU time fell
+from 6.614 to 3.365 seconds over five alternating rounds on Linux
+AMD64, including copies and excluding application builds.
+
+Across these six groups of 15 pairs, the two profiles together
+avoid 68 Elixir runs and eight compilations on a cold build. An
+independent recount verified 588 identical files and 498 rejected
+corruptions. Summing corresponding rounds from separate measurements
+of these groups gives a median of 95.073 seconds of command CPU
+before sharing and 48.782 after. This excludes the rest of the suite.
+All 82 converted pairs keep distinct evidence derivations.
+
+### Frontend-only reuse measurement on December 18, 2026
+
+Measure early cutoff for a change to the frontend alone, at a revision after
+the source-map fix (7ad34c8f): at the run's pinned revision 330 of the 1,614
+generated trees name the packaged frontend's store path, so a frontend edit
+rebuilds them even when their Rust is the same, while the run's two edits
+change only the compiler's Rust; its reuse figures hold for compiler changes,
+and this measurement gives the frontend's before CI's budget is decided on
+them. mechatron-prime (2026-12-13): prepare the design and fixture controls
+only, then send a separate request at one exact revision once Monday's
+results are reviewed, with an unedited baseline at that revision, costed
+apart if absent. Done 2026-12-13: the design, and controls on a fixture flake
+whose eight judgments each pass or fail for their reason
+
+### Parser push checks on December 18, 2026
+
+Build the parser-only push gate approved on 2026-12-11: a push whose changes
+the gate can show are confined to the parser is verified by the parser
+checks, frontendParser and projectScheduler; CI runs the full suite on it and
+a failure there blocks the next push. The corpus prerequisite landed
+(704099ef..c271e74e). The fleet coordinator answered on 2026-12-12: the
+fleet's dotfiles implement the tier in git-push-evidence, and the project
+keeps its exact paths and checks in a tracked contract of its own, which
+PROJECT_CONTRACT.md is since that day (three paths, 30 checks), marked not in
+force until the gate enforces it, CI completes and reports a full
+exact-commit run, and the shared contract's index names it
+
+### Suite measurements on December 18, 2026
+
+Prioritize test suite improvements without reducing validation. Measure
+whole-suite CPU savings for the shared Elixir references and per-sandbox
+Cargo reuse. The independent Erlang comparison cut ten dependency builds to
+two while retaining ten applications. A change to one project fixture reran
+15 of 222 references with all comparisons retained. Preserve every comparison
+and failure control.
+
+### Evidence checks on December 18, 2026
+
+Use the inventory below to decide which of the 149 evidence pairs can
+share references. If programs are grouped later, preserve each oracle
+run, diff, stderr check and reachability assertion. Report the failing
+case by name.
+
+### Registry locks, unique keys, process monitors and ETS
+
+The two profiles share seven Elixir calls across four more checks.
+Both profiles retain all worker counts, the Registry shutdown output
+and each application's reachability assertions. ETS lookup with a
+default value still uses the matching scheduler count. Each of the
+three stdout fixtures also rejects unexpected reference diagnostics.
+
+Forced rebuilds reproduced all four references. The 84 evidence files
+matched in contents and modes. The first control set combined normal
+and shutdown errors and some mutations hit read-only copies. With
+separate triggers and writable copies in the controls, all 88 one-byte
+changes failed at the intended comparisons. Production copies and the
+positive controls stayed unchanged.
+
+All 100 timed outputs matched over five alternating rounds on Linux
+AMD64. Median summed command CPU time fell from 10.262 to 5.570
+seconds, including copies and excluding application builds. The
+86 pairs each share their reference and retain two distinct evidence
+derivations.
+
+### Actor references and evidence inventory
+
+Both preferences use one reference per fixture for actor map keys,
+local nodes, process aliases, spawn options, system information and
+unique integers. These six references run thirteen Elixir commands.
+The reference and application still use matching scheduler counts for
+map keys and system information. The four actor configurations for
+system information include two with fewer online schedulers. Unique
+integers compare ordering and distinctness, never raw identifiers.
+
+Forced rebuilds reproduced all six references. All 84 evidence files
+matched the original contents and modes across both preferences. Some
+initial mutations failed at the write to a read-only copy. The controls
+used writable copies and checked the identity of each rejected change.
+All 86 one-byte changes to output or diagnostics reached the intended
+checks. The production copies and the positive controls stayed unchanged.
+
+Across five alternating rounds on Linux AMD64, the median summed
+command CPU time for these six pairs fell from 16.853 to 8.779
+seconds. The measurement includes the shared reference and copies,
+and excludes application builds. All 150 timed outputs matched.
+Whole-suite savings remain unmeasured.
+
+The Linux Nix graph has 149 paired checks ending in `Evidence`. For
+113 pairs the two profiles share a reference derivation and retain two
+distinct comparison derivations. The 36 other pairs below were checked
+against the evaluated commands. Names omit the common `Evidence` suffix.
+
+| Count | Check names | Reason to retain or investigate |
+| ---: | --- | --- |
+| 2 | pathSurface, runtimeCode | These aggregate reports or test compiler diagnostics. Neither runs an inline Elixir reference. |
+| 9 | calendarUTCProjections, dateTimeNow, dateTimeUtcNow, erlangClockArguments, erlangTimeOffset, operatingSystemClock, operatingSystemProcessId, processTimer, systemTimeNormalization | Keep live clock, timer and process probes in their original sandbox. Some compare properties of a reading or errors rather than literal values. |
+| 17 | changeDirectory, copyFile, fileErrors, fileInfo, fileLinks, fileType, filesystemMutation, findExecutable, listDirectory, pathAbsname, pathLexical, pathWildcard, readFile, renameFile, safeRelativePath, workingDirectory, writeFile | Preserve the shared working directory or filesystem setup, including links, timestamps, search paths and unlinked directories. |
+| 8 | cookedFile, dynamicFileModes, fileDescriptorInspection, fileStream, fileStreamCount, publicFileOpen, rawFile, rawFileAlias | Retain the sandbox for file and descriptor state. Any split needs separate proof of equivalent setup, cleanup and error cases. |
+
+Recheck the inventory after changing a fixture. Compare the sorted
+unshared names against the table and verify every shared reference
+using the derivation paths of both preferences. A separate comparison
+must remain for each preference.
+
+### Calendar compatibility, ranges and day boundaries
+
+Each fixture now shares compilation and both reference calls across
+preferences. Each profile still checks the missing rollover callback,
+the warning about descending date ranges and the actor rescue output
+with one and four workers. The reference must exit with status 1
+for the missing callback. Compilation must succeed without diagnostics.
+
+All three references reproduced on forced rebuilds. The original 92
+references kept their derivation paths. All 88 comparison files matched
+in contents and modes, and all 56 one-byte changes to compared streams
+or error headers failed at the intended checks. In five alternating
+rounds on Linux AMD64, median summed command CPU time fell from 9.418
+to 4.893 seconds, including references and copies. All 75 timed
+outputs matched. This comparison excludes application builds.
+
+### Atom conversions, string length and path chardata
+
+Both preferences use the same pinned reference for each of these three
+fixtures. Keep both string modes, both path argument lists and the
+separate actor and native atom entry points. Binary atom conversion
+intentionally passes an invalid argument. Require exactly one compiler
+warning about the incompatible argument to String.to_atom/1.
+
+All three references reproduced on forced rebuilds. The original 95
+reference derivations stayed unchanged. All 56 files across the six
+comparison directories matched in contents and modes. Appending one
+byte independently to either side of each comparison produced all
+24 expected failures. Five alternating Linux AMD64 rounds measured
+median summed command CPU of 9.191 seconds before sharing and 4.884
+seconds after sharing, including references and copies. All 75 timed
+outputs matched. These figures exclude application builds.
+
+### Filename, static apply and Unicode case context
+
+Share the deterministic script output and the generated Unicode inputs.
+Each profile still checks the join-only executable, unresolved apply/3
+diagnostic and full casing input set. The static apply check invokes
+the independent compiler directly. The reference runs separately.
+
+All 98 earlier references retained their derivation paths. The three
+new ones reproduced on forced rebuilds. All 34 files in six comparison
+directories matched in contents and modes. All 12 one-byte changes to
+the compared streams failed. Five alternating Linux AMD64 rounds had
+median summed command CPU of 5.357 seconds before sharing and 3.267
+seconds after sharing. All 75 timed outputs matched. These figures
+include the reference and copy steps and exclude application builds.
+
+### Generated inputs, device I/O and environment comparisons
+
+For each group, the previous references retained their derivation paths
+and the new references reproduced on forced rebuilds. Compare contents
+and modes for every file across both profiles. Mutations append a byte
+to one side of one comparison and must fail at that comparison.
+The last two columns give median summed command CPU seconds over five
+alternating Linux AMD64 rounds including references and copies. They
+exclude application builds. Every timed output matched.
+
+The Jaro comparison passes all 32,258 arguments, including empty
+strings, and checks 32,319 output lines. Local calendar inputs use
+fixed times in UTC and Eastern time, with the target rejection tests
+in each profile. Normalization retains the public corpus. The binary
+arity audit reads each profile's own reachability report. Unicode
+conversion checks both failures, including status and error headers.
+
+Both environment comparisons start with a fresh environment. Preserve
+empty, populated and missing home values as well as invalid bytes in
+variable names and values. Each profile still checks the required home.
+
+Stream and binary input tests enumerate the same entries in both runs.
+Keep redirected bytes, null inputs, EOF and stream completion checks.
+The process tests and I/O option checks use one, two and four workers.
+The standard option check uses two.
+
+Binary output includes raw stderr and the sorted actor errors. Standard
+input uses fresh named pipes for every runtime and worker count. Each
+reader waits until both readiness lines arrive before sending an answer.
+The harness compares the replies and verifies empty stderr.
+
+| Group | Cumulative pairs | Files | Mutations rejected | Timed outputs | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Jaro, local calendar and normalization | 104 | 56 | 20 | 75 | 61.781 | 54.803 |
+| Binary conversions and Unicode errors | 106 | 48 | 20 | 50 | 8.028 | 4.740 |
+| Home and environment | 108 | 38 | 20 | 50 | 6.011 | 3.156 |
+| Streams, binary input and options | 111 | 192 | 76 | 75 | 24.445 | 12.699 |
+| Binary output and standard input | 113 | 216 | 108 | 50 | 29.431 | 14.906 |
+
+A direct dependency audit verified all 226 connections from comparison
+derivations to their 113 references. The other 36 pairs match the
+inventory above. They cover live state, shared filesystem or descriptor
+setup, and two checks without an inline reference. The full suite CPU
+comparison, including Cargo reuse, remains open.

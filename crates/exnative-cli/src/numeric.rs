@@ -648,6 +648,7 @@ impl Proof<'_> {
             | ExprKind::ListAppendTail { .. }
             | ExprKind::ListFlatten { .. }
             | ExprKind::RecursiveList(_)
+            | ExprKind::WidenImproperList(_)
             | ExprKind::Tcp(_)
             | ExprKind::FileHandle(_)
             | ExprKind::Udp(_)

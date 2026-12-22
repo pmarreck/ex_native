@@ -98,11 +98,20 @@ defmodule StringIoEncodingOracle do
 end
 
 defmodule NativeStringIoDevice do
+  defp output_batch do
+    {:ok, device} = StringIO.open("abc")
+    IO.inspect(:io.requests(device, []))
+    IO.inspect(:io.requests(device, [{:requests, [{:put_chars, :unicode, ~c"xy"}]}, :nl]))
+    IO.inspect(:io.requests(device, [{:get_chars, "", 2}, {:get_chars, "", 1}]))
+    IO.inspect(StringIO.close(device))
+  end
+
   def main do
     StringIoLifecycleOracle.main()
     StringIoEncodingOracle.run()
     inspect_device()
     password_device()
+    output_batch()
   end
 
   defp password_device do

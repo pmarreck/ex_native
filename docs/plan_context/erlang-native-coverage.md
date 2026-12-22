@@ -263,3 +263,49 @@ Mixed and nested character data need more work. In particular,
 OTP can flatten nested charlists and return a binary tail from a
 list of binaries even when chomp removes no line ending. The
 flat-input comparisons do not establish these representation rules.
+
+### Survey results on December 18, 2026
+
+Close the native gaps the oracle survey finds. The independent compiler
+accepts 128 of 160 entries, all covered on native and actor targets by the
+source-only manifest. The separate generated comparison matches 3,412 output
+lines against pinned OTP. Resolve the 25 missing calls, two type diagnostics
+and five actor-only cases separately
+
+### Mixed lists in trim and chomp
+
+Seventeen source assertions now cover binary segments, improper
+binary tails, nested charlists, a final empty binary, CRLF split
+between segments and a combining mark in a separate binary. The
+standalone native and actor outputs also matched pinned OTP.
+
+For a list the scan records the number of retained code points,
+including every mark in a cluster. This avoids building a second
+list of points just to measure it. Binary slices still count
+graphemes. Rebuilding accepts an exhausted input only after consuming
+the requested count or when retaining the entire input. The temporary
+lists passed to Enum.reverse/1 are proper lists. The compiler lowers
+that call directly.
+
+The generated comparison still matches 3,412 lines for 128 functions
+in each profile. Instruction counts for the most changed command are
+22.21% and 24.30% above the existing baselines. Neither budget changed.
+
+### Nested binary heads, interior line endings and malformed suffixes
+
+The new scan keeps each binary segment and its continuation separate.
+When a separator spans two segments, an interior CRLF can keep the LF
+as a list of code points. A leading nested list can leave a bare binary
+after the first grapheme. The scanner preserves malformed bytes outside
+a candidate separator and checks the continuation of an interior match.
+
+The source manifest adds 15 assertions to the 17 above. An additional
+standalone comparison matched 40 results on both targets. Running the
+helper separately against OTP also matched 27,210 comparisons of short
+inputs, including overlapping cases, error terms, direction arguments
+and custom separators. These comparisons do not establish a bound on
+stack use for long lists of segments or long runs of separators.
+
+Both preferences matched all 3,412 output lines for 128 functions. The
+largest instruction changes were +20.98% and +22.65% against the existing
+baselines. The independent source and manifest comparisons also passed.

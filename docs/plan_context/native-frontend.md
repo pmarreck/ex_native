@@ -1571,3 +1571,55 @@ Protocols report their unconsolidated state. Computed declarations,
 explicit types in protocol bodies and consolidation remain outside
 this subset. The analyzer can warn about arithmetic in a numeric
 implementation when the caller also supplies atom-tagged maps.
+
+### Independent compilation on December 18, 2026
+
+Top priority. Make the Rust frontend the normal compiler for the supported
+source corpus before qualifying Phoenix. The default Linux AMD64 compiler now
+reads standalone modules, scripts and Mix projects with configured Erlang
+source roots and local dependencies selected by environment and target with
+separate build and startup requirements, evaluated manifest helpers and
+ordinary user-defined attributes, Elixir version requirements, build-time
+imports selected by if, unless, case and cond, computed configuration
+destinations, scoped configuration aliases and project-selected configuration
+paths, nested compile_env reads and application resources in Rust. The build
+graph check covers 1,626 independent generators and verifies both explicit
+stock map controls separately. All 246 project entries matched the separate
+pinned reference under the default branch policy with external tools
+unavailable during Rust compilation and execution. All 85 project checks
+passed in both profiles. The Linux AMD64, Linux ARM64 and macOS ARM64 SDK
+build graphs exclude Elixir and Erlang. Native macOS linking and UDP actor
+execution passed on Apple hardware. The Windows AMD64 compiler and SDK also
+use the Rust frontend. Native and actor applications match a separate Windows
+reference under Wine. The WASI compiler reads source directly and keeps
+explicit frame input for compatibility. Thirteen CLI groups use the
+independent compiler for all 106 compiler calls in both profiles. The
+external process watchdog and the default argument reference explicitly
+retain the comparison compiler. Keep comparing executable behavior with
+pinned Elixir. The ordinary builds now use Rust for the numeric, value,
+pattern, tail, binary, comprehension, pruning, actor, process, supervisor,
+networking and ETF programs, all 61 standard-library entries, the named
+prerequisite applications, both exception targets in all four build profiles,
+63 checked-in upstream comparison programs and 13 suites generated directly
+from pinned source. All 479 selected cases match the independent ExUnit
+reference. Source protocols now dispatch over known implementations on both
+targets and in compile-time attributes. Finish the remaining OTP
+applications, general Mix callbacks, general runtime configuration and
+support for computed protocol declarations and consolidation. Preserve module
+roles separately from literal atom identity. The Rust parser and expander
+match all 20,842 traced references in the 1,031 test files through the source
+protocol comparison, including evaluated quote options, dotted escapes and
+aliases injected by use. Expanding use GenServer confirms the last eleven
+references in the ETF oracle worker. The test comparison now rejects any
+assumption about aliases after use. Interpolated atom words now require a
+finite domain in the Rust frontend. Both profiles match the bounded cases and
+reject unrestricted input. Keep Elixir, Erlang, BEAM files, pre-expanded
+frames and recordings out of all independent build inputs.
+
+### Erlang sources on December 18, 2026
+
+Extend the Rust Erlang reader to third-party dependencies such as cowboy,
+ranch and telemetry. The local erlangdep fixture now matches pinned Mix on
+both targets for six successful entries and five failures. All five
+translation_basics exports and all 18 translation_effects exports have
+comparison cases. Preprocessing and general OTP source remain open

@@ -20,7 +20,8 @@ fn constant_map_keys_do_not_create_receiver_roles() {
         .iter()
         .find(|f| f.name == "pass")
         .unwrap();
-    assert_eq!(pass.module_params, [0, 1]);
+    assert_eq!(pass.module_params, [1]);
+    assert_eq!(pass.literal_params, [0]);
     assert_eq!(
         compiled.references[0].receivers,
         BTreeSet::from([(2, 39, "Elixir.Example".into())])
@@ -39,7 +40,8 @@ fn spawn_specializes_the_function_but_only_the_receiver_is_a_module() {
         .iter()
         .find(|f| f.name == "pass")
         .unwrap();
-    assert_eq!(pass.module_params, [0, 1]);
+    assert_eq!(pass.module_params, [0]);
+    assert_eq!(pass.literal_params, [1]);
     assert_eq!(
         compiled.references[0].receivers,
         BTreeSet::from([(2, 30, "Elixir.Example".into())])
@@ -61,7 +63,8 @@ fn timer_module_roles_survive_forwarding_without_changing_atoms() {
             .iter()
             .find(|f| f.name == "pass")
             .unwrap();
-        assert_eq!(pass.module_params, [0, 1], "{api}");
+        assert_eq!(pass.module_params, [0], "{api}");
+        assert_eq!(pass.literal_params, [1], "{api}");
         assert_eq!(
             compiled.references[0].receivers,
             BTreeSet::from([(2, 30, "Elixir.Example".into())]),
@@ -125,7 +128,9 @@ fn export_query_separates_module_function_and_data() {
         let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
         for name in ["pass", "query"] {
             let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
-            assert_eq!(f.module_params, [0, 1], "{api} via {name}");
+            let receiver = usize::from(name == "query");
+            assert_eq!(f.module_params, [receiver], "{api} via {name}");
+            assert_eq!(f.literal_params, [1 - receiver], "{api} via {name}");
         }
         assert_eq!(
             compiled.references[0].receivers,
@@ -185,14 +190,15 @@ fn scanner_specialization_keeps_only_the_module_role() {
         end"#
         );
         let compiled = lower("roles.ex", &text, Some(Default::default())).unwrap();
-        for (name, expected) in [
-            ("pass", &[0, 1][..]),
-            ("forward", &[0, 1]),
-            ("chunk", &[1]),
-            ("done", &[1]),
+        for (name, modules, literals) in [
+            ("pass", &[1][..], &[0][..]),
+            ("forward", &[0], &[1]),
+            ("chunk", &[], &[1]),
+            ("done", &[], &[1]),
         ] {
             let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
-            assert_eq!(f.module_params, expected, "{name}");
+            assert_eq!(f.module_params, modules, "{name}");
+            assert_eq!(f.literal_params, literals, "{name}");
         }
         assert_eq!(
             compiled.references[0].receivers,
@@ -440,5 +446,20 @@ end"#;
             .find(|f| f.name == "request")
             .unwrap();
         assert_eq!(request.registration_params, indices);
+    }
+}
+
+#[test]
+fn matching_eof_and_looking_up_a_key_are_data_operations() {
+    let text = r#"defmodule Roles do
+      def parse(:eof), do: :done
+      def parse(value), do: value
+      def remove(key), do: :maps.remove(key, %{})
+      def route(module, method), do: function_exported?(module, method, 0)
+    end"#;
+    let compiled = lower("roles.ex", text, Some(Default::default())).unwrap();
+    for (name, modules) in [("parse", &[][..]), ("remove", &[]), ("route", &[0])] {
+        let f = compiled.functions.iter().find(|f| f.name == name).unwrap();
+        assert_eq!(f.module_params, modules, "{name}");
     }
 }

@@ -11,7 +11,7 @@ defmodule ExNative.Std.Erlang.String do
     :erlang.binary_part(data, 0, count)
   end
 
-  def chomp(data), do: trim(data, :trailing, [[13, 10], 10])
+  def chomp(data), do: drop_trailing(data, [[13, 10], 10])
 
   defp chomp_size(_data, 0), do: 0
 
@@ -34,9 +34,32 @@ defmodule ExNative.Std.Erlang.String do
     do: trim(data, direction, [[13, 10], 9, 10, 11, 12, 13, 32, 133, 8206, 8207, 8232, 8233])
 
   def trim(data, _direction, []), do: data
-  def trim(data, :leading, separators), do: keep_original_empty_kind(data, drop_leading(data, separators))
+  def trim(data, :leading, separators), do: leading(data, separators)
   def trim(data, :trailing, separators), do: drop_trailing(data, separators)
-  def trim(data, :both, separators), do: drop_trailing(trim(data, :leading, separators), separators)
+  def trim(data, :both, separators), do: drop_trailing(leading(data, separators), separators)
+
+  defp leading(data, separators), do: drop_leading(data, separators)
+
+  # A binary segment in a list stays wrapped until exhausted. A
+  # grapheme spanning two segments can leave a bare binary instead.
+  defp drop_leading(<<>>, _), do: <<>>
+  defp drop_leading([<<>> | tail], separators), do: drop_leading(tail, separators)
+  defp drop_leading([bytes | tail] = data, separators) when is_binary(bytes) do
+    case next_grapheme(data) do
+      {:error, _} -> :erlang.error({:badarg, bytes})
+      clusters when is_list(clusters) ->
+        if :lists.member(:erlang.hd(clusters), separators) do
+          suffix = :erlang.tl(clusters)
+          if tail == [] and is_binary(suffix) do
+            drop_leading([suffix], separators)
+          else
+            drop_leading(suffix, separators)
+          end
+        else
+          data
+        end
+    end
+  end
 
   defp drop_leading(data, separators) do
     case next_grapheme(data) do
@@ -50,27 +73,105 @@ defmodule ExNative.Std.Erlang.String do
     end
   end
 
-  defp drop_trailing(data, separators) do
-    case retained_count(data, separators, 0, 0) do
-      :all -> data
-      count when is_integer(count) -> slice(data, 0, count)
+  # Traverse ordinary code points in tail position. A separator or a
+  # nested list needs grapheme handling because OTP can carry a binary
+  # continuation as a list element after a single grapheme.
+  defp drop_trailing(data, separators), do: scan_tail(data, separators, [])
+
+  defp scan_tail([], _separators, acc), do: Enum.reverse(acc)
+  defp scan_tail(bytes, separators, acc) when is_binary(bytes) do
+    {size, _, _} = scan_bytes(bytes, [], separators, 0, 0, false)
+    :lists.reverse(acc, :erlang.binary_part(bytes, 0, size))
+  end
+  defp scan_tail([point | tail] = data, separators, acc) when is_integer(point) do
+    if starts_separator(point, separators) do
+      scan_cluster(data, separators, acc)
+    else
+      scan_tail(tail, separators, [point | acc])
     end
   end
+  defp scan_tail([bytes | tail], separators, acc) when is_binary(bytes) do
+    {size, extra, rest} = scan_bytes(bytes, tail, separators, 0, 0, false)
+    suffix = scan_tail(rest, separators, [])
+    result = if size < byte_size(bytes) do
+      if is_empty(suffix) do
+        :erlang.binary_part(bytes, 0, size)
+      else
+        # An interior separator crosses back into character data.
+        # OTP checks the next code point even if no mark crossed over.
+        case next_codepoint(rest) do
+          {:error, _} = error -> :erlang.error({:case_clause, error})
+          _ -> join_part(bytes, join_part(extra, suffix))
+        end
+      end
+    else
+      join_part(bytes, suffix)
+    end
+    :lists.reverse(acc, result)
+  end
+  defp scan_tail(data, separators, acc), do: scan_cluster(data, separators, acc)
 
-  # Remember the end of the last non-separator. Interior runs survive.
-  defp retained_count(data, separators, seen, kept) do
+  defp join_part([], suffix), do: suffix
+  defp join_part(part, []), do: part
+  defp join_part(<<>>, suffix), do: suffix
+  defp join_part(part, suffix), do: [part | suffix]
+
+  defp starts_separator(_point, []), do: false
+  defp starts_separator(point, [point | _]), do: true
+  defp starts_separator(point, [[point | _] | _]), do: true
+  defp starts_separator(point, [_ | more]), do: starts_separator(point, more)
+
+  defp scan_cluster(data, separators, acc) do
     case next_grapheme(data) do
-      [] when seen == kept -> :all
-      [] -> kept
-      {:error, rest} -> :erlang.error({:badarg, rest})
+      [] -> Enum.reverse(acc)
       clusters when is_list(clusters) ->
-        tail = :erlang.tl(clusters)
-        case :lists.member(:erlang.hd(clusters), separators) do
-          true -> retained_count(tail, separators, seen + 1, kept)
-          false -> retained_count(tail, separators, seen + 1, seen + 1)
+        first = :erlang.hd(clusters)
+        suffix = scan_tail(:erlang.tl(clusters), separators, [])
+        if :lists.member(first, separators) and is_empty(suffix) do
+          Enum.reverse(acc)
+        else
+          case suffix do
+            <<>> -> :lists.reverse(acc, prepend_nested(first, []))
+            bytes when is_binary(bytes) -> :lists.reverse(acc, [first, bytes])
+            _ -> :lists.reverse(acc, prepend_nested(first, suffix))
+          end
         end
     end
   end
+
+  defp prepend_nested(point, tail) when is_integer(point), do: [point | tail]
+  defp prepend_nested(points, tail), do: prepend_cluster(points, tail)
+
+  # Scan a binary segment once. Only a possible separator requires
+  # a grapheme lookup. Preserve unexamined bytes, even malformed ones.
+  defp scan_bytes(<<>>, tail, _seps, _offset, kept, _pending), do: {kept, [], tail}
+  defp scan_bytes(<<cp::utf8, rest::binary>> = bytes, tail, seps, offset, kept, _pending) do
+    next = offset + byte_size(bytes) - byte_size(rest)
+    if starts_separator(cp, seps) do
+      clusters = next_grapheme([bytes | tail])
+      first = :erlang.hd(clusters)
+      if :lists.member(first, seps) do
+        case first do
+          point when is_integer(point) -> scan_bytes(rest, tail, seps, next, kept, true)
+          points -> skip_marks(:erlang.tl(points), rest, tail, seps, next, kept, :erlang.tl(clusters))
+        end
+      else
+        scan_bytes(rest, tail, seps, next, next, false)
+      end
+    else
+      scan_bytes(rest, tail, seps, next, next, false)
+    end
+  end
+  defp scan_bytes(invalid, _tail, _seps, _offset, _kept, true), do: :erlang.error({:badarg, invalid})
+  defp scan_bytes(<<_, rest::binary>>, tail, seps, offset, _kept, false),
+    do: scan_bytes(rest, tail, seps, offset + 1, offset + 1, false)
+
+  defp skip_marks([], bytes, tail, seps, offset, kept, _suffix),
+    do: scan_bytes(bytes, tail, seps, offset, kept, true)
+  defp skip_marks(points, <<>>, _tail, _seps, _offset, kept, suffix),
+    do: {kept, points, suffix}
+  defp skip_marks([_ | points], <<_::utf8, rest::binary>> = bytes, tail, seps, offset, kept, suffix),
+    do: skip_marks(points, rest, tail, seps, offset + byte_size(bytes) - byte_size(rest), kept, suffix)
 
   def is_empty([]), do: true
   def is_empty(<<>>), do: true

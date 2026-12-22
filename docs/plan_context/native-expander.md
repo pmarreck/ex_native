@@ -1737,3 +1737,86 @@ It now prints the specified provider file and line 6 under both targets.
 The full expansion comparison matches 984 modules across 583 standalone
 programs, the library and 21 projects, plus all 178 rejections and the
 warning comparisons on 761 programs.
+
+### Special forms and definitions on December 18, 2026
+
+Stage 2 of the expander, special forms and definitions in Rust
+(crates/exnative-expander), compared module by module with the oracle by the
+expanderComparison check: on 2026-12-18, 984 of the 984 recorded modules
+(including all 25 in ExNative's standard library) expand exactly as Elixir
+does and none differs, scripts and the directives alias, require and import
+included, and the 178 programs Elixir rejects (tests/expander/rejects and the
+two milestone cases) are rejected with Elixir's errors at the same positions,
+every recoverable one up to the end of the first failing module, then a fatal
+one or the exception, each in Elixir's words (tests/expander/worded.txt), and
+Elixir's modules are known by their functions and macros (modules_table.rs,
+generated from pinned Elixir); a program's warnings are Elixir's wherever the
+expander emits their reason, so far those for variables, unused aliases,
+imports and requires, a comprehension's unused :uniq, a complex module in a
+capture, a struct's __struct__ key, code whose value nothing uses, a 0.0
+pattern, a clause apart from its function, True, False or Nil as an alias,
+deprecated parentheses, an unknown bitstring type and an import's repeated or
+undefined functions, a try of do and else alone and a rescue after a catch,
+an else of a with whose clauses always match, defaults beside other clauses
+of their function, a list's length compared with 0 in a clause's guard, a
+private function nothing reaches, an import of a special form and a module
+defined again, every warning the recorded programs carry, those of the
+programs it rejects as Elixir does included (tests/expander/warned.txt).
+Calls to a macro without require match the checker's warnings including
+no_warn_undefined suppression. The project oracle compares 62 of 62 modules
+from successful non-Phoenix Mix builds. The comparison also covers the .ex
+fixtures from m0 through m10. The checker reports clauses hidden by an
+unconditional clause, including generated default wrappers. The focused
+comparison also covers identical partial patterns and nested rescue, catch,
+case, receive and anonymous function clauses. Definition metadata from quote
+location: :keep and generated: true also matches. Guarded definitions use the
+provider file and line inside the body. Unconditional arrow warnings
+distinguish bare catch reasons from catches of every class. Extend it to
+type-based redundancy reports and keep expanding library coverage before
+Phoenix
+
+### Kernel expansion on December 18, 2026
+
+Then ExNative's own Kernel, as Elixir source run by the evaluator, its macros
+implemented independently of kernel.ex, with a representative subset matching
+the oracle before the rest (owner's answer 2026-12-13); the subset (if,
+unless, !, &&, ||, and, or, |>, to_string, <>, in, .., ..//) matches since
+2026-12-14, ~c, ~s and ~w of plain text, raise, is_struct/1, put_in/2 and
+update_in/2 since 2026-12-15, then the escapes and interpolations of
+lowercase sigils, ~S, ~C, ~W, match?/2 and ~r, defstruct (ExNative's own, in
+the expander) and @enforce_keys since 2026-12-15, the rest to follow by the
+modules they stop: remaining defimpl forms (explicit targets and target lists
+for String.Chars, List.Chars, Inspect, Collectable and Enumerable since
+2026-12-16, nested implementations with implicit targets, __MODULE__ and
+inline bodies since 2026-12-17). Literal defexception and mixed update_in and
+get_and_update_in paths match since 2026-12-16. ISO date and time sigils and
+interpolated ~w match since 2026-12-16. Raw ~R patterns and explicit /E
+exports also match. The full range, tap, then, to_charlist, is_nil and
+is_non_struct_map now match too. get_in/1 and pop_in/1 now cover field and
+Access paths, including the three recorded invalid forms. Structs by name and
+exceptions with or without a name match in guards and expressions. Public and
+private guard macros match in guards and expressions, including defaults,
+repeated parameters and the guards from tests/m3. The evaluator runs
+generated forwarding clauses in source order alongside explicit clauses.
+Invalid option keys for if and unless raise ArgumentError at the call. The
+expander evaluates defoverridable lists in source order and selects earlier
+implementations of callbacks declared by OTP or an earlier source module.
+Function and macro callback signatures are grouped by their source key.
+Generated behaviour_info/1 supplies those keys to compile-time and runtime
+callers. It can replace or restore functions and macros. Explicit super calls
+and captures reach previous implementations of functions and macros. The
+evaluator runs before-compile macros in registration order. Application
+supplies an overridable stop callback. Agent, Task, Supervisor and
+DynamicSupervisor supply overridable child specifications. GenServer
+generates overridable callbacks and captures child options at compile time,
+including computed keywords and module attributes. The default handle_info
+callback emits a structured Logger report. Declarations by behaviour support
+GenServer, Supervisor, Application and their Erlang counterparts.
+Supervisor.init and DynamicSupervisor.init compute flags without an actor.
+Literal child lists in Supervisor.init preserve callback order after all
+argument expressions. Direct and forwarded child module calls distinguish
+missing Elixir modules from missing public callbacks at runtime. Extend these
+to user-defined callbacks and general child specifications. Integer parity,
+binding/0 and binding/1, explicit contexts with var! and list prefix patterns
+also match. Kernel.use/1 and use/2 now expand local source macros, including
+grouped targets and helpers chosen by apply/3

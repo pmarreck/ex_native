@@ -369,7 +369,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"standard_input.ex", "io", [{"get_line", 1}, {"get_line", 2}, {"get_chars", 2}, {"get_chars", 3}]},
     {"standard_input.ex", "io", [{"getopts", 0}, {"getopts", 1}]},
     {"standard_input.ex", "io", [{"get_password", 1}]},
-    {"standard_input.ex", "io", [{"setopts", 1}, {"setopts", 2}, {"request", 1}, {"request", 2}]},
+    {"standard_input.ex", "io", [{"setopts", 1}, {"setopts", 2}, {"request", 1}, {"request", 2}, {"requests", 1}, {"requests", 2}]},
     {"standard_input.ex", "io", [{"put_chars", 1}, {"put_chars", 2}]},
     {"standard_output.ex", "io", [{"put_chars", 1}, {"put_chars", 2}]},
     {"standard_input.ex", "IO", @io_character_writes},

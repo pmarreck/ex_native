@@ -851,3 +851,20 @@ The shell command labels are unchanged for ordinary compiler
 calls. A Rust-only compilation produces no frontend VM reduction count.
 Only explicit Mix controls still report one. The acceptance bounds and
 existing wall-clock backstops remain unchanged.
+
+### StringIO callback requests
+
+The scanner comparison grew from 19 to 29 observations. On the same
+compiler the prior fixture passed both profiles with the original
+budgets. Adding the ten observations took emit from about 5.015 to
+5.228 billion instructions. The three program runs now take 12.86 to
+13.35 million instructions each. Record the measured counts from both
+profiles for those four commands. Keep the existing compiler, generated
+byte count, reference, backstop and threshold checks.
+
+The initial implementation of mixed batches generated 171 versions
+of the recursive helper in a nested output probe. Joining accumulator
+types before recurring reduced that to ten in the same probe. The
+device fixture keeps mixed batches alongside other writes and reads.
+Its generated main source dropped from 2,919,420 bytes to 1,495,365
+bytes and both profiles pass its original budgets.

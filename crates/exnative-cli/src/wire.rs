@@ -163,6 +163,10 @@ pub struct Function {
     /// Argument positions that are receivers of `receiver.name(args)` calls.
     #[serde(default)]
     pub module_params: Vec<usize>,
+    /// Non-receiver atoms whose values select a clause, function or map key.
+    /// Keep these out of configuration module provenance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub literal_params: Vec<usize>,
     /// Parameters forwarded as OTP registration tuples. The tuple is data,
     /// even when its directory field selects a callback module.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -176,6 +180,12 @@ pub struct Function {
     #[serde(default)]
     pub specs: Vec<Spec>,
     pub implementation: Option<Implementation>,
+}
+
+impl Function {
+    pub fn specializes_atom(&self, index: usize) -> bool {
+        self.module_params.contains(&index) || self.literal_params.contains(&index)
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]

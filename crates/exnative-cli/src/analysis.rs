@@ -49,7 +49,9 @@ mod function_info;
 pub use filesystem_mutation::{FilesystemMutation, FilesystemPairOperation};
 mod calendar;
 mod gen_server;
+mod improper;
 mod inspection;
+use improper::{extends_argument, extends_recursive_tail, widen_improper_return};
 mod io_scan;
 mod iodata;
 pub use iodata::IodataOperation;
@@ -3543,6 +3545,7 @@ impl TypedExpr {
             | ExprKind::InspectScalar(value)
             | ExprKind::FlattenInspectionDocument { value, .. }
             | ExprKind::RecursiveList(value)
+            | ExprKind::WidenImproperList(value)
             | ExprKind::RecursiveMapReturn { value, .. }
             | ExprKind::BuiltinExceptionMessage(_, value)
             | ExprKind::FunctionClauseMessage {
@@ -5538,6 +5541,7 @@ pub enum ExprKind {
         custom: Option<InspectionDispatch>,
     },
     RecursiveList(Box<TypedExpr>),
+    WidenImproperList(Box<TypedExpr>),
     RecursiveMapReturn {
         value: Box<TypedExpr>,
         field: usize,
@@ -6520,8 +6524,8 @@ struct Callable {
     literal_captures: BTreeMap<usize, String>,
 }
 
-/// An instance's argument layouts and the literal modules it was called with
-/// at receiver positions (`Function::module_params`).
+/// Argument layouts, specialized atom values and configuration reads.
+/// A literal can specialize an instance without being a module receiver.
 type InstanceKey = (Vec<TypeKey>, Vec<(usize, String)>, app_env::ReadParameters);
 
 type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<InstanceKey, Type>>;
@@ -6728,7 +6732,7 @@ impl Analyzer<'_> {
                 // A computed callback must retain its finite set across
                 // forwarding functions. Literal receivers already participate
                 // in the instance key separately. Keep widening ordinary data.
-                if function.module_params.contains(&index)
+                if function.specializes_atom(index)
                     && self.literal_module(argument).is_none()
                     && self.shapes.exact_atoms(argument.ty).is_some()
                 {
@@ -6757,21 +6761,7 @@ impl Analyzer<'_> {
             })
             .unwrap_or_default();
         for (position, arg) in args.iter_mut().enumerate() {
-            // The argument extends the parameter when some tail of its cons
-            // chain is the parameter's layout in an active instance.
-            let mut extends = false;
-            let mut rest = *arg;
-            while let Some(Shape::ImproperCons { tail, .. }) = self.shapes.get(rest) {
-                rest = *tail;
-                if active
-                    .iter()
-                    .any(|layouts| layouts.get(position) == Some(&rest.canonical_key()))
-                {
-                    extends = true;
-                    break;
-                }
-            }
-            if extends {
+            if extends_argument(&self.shapes, *arg, &active, position) {
                 *arg = widen_improper_return(&mut self.shapes, *arg);
             }
         }
@@ -6783,11 +6773,7 @@ impl Analyzer<'_> {
         };
         let literals: Vec<(usize, String)> = (0..capture_count)
             .chain(
-                function
-                    .module_params
-                    .iter()
-                    .copied()
-                    .filter(|&index| index >= capture_count),
+                (capture_count..function.arity).filter(|&index| function.specializes_atom(index)),
             )
             .filter_map(|index| Some((index, self.literal_module(inputs.get(index)?)?)))
             .collect();
@@ -7081,6 +7067,27 @@ impl Analyzer<'_> {
                 span: body.span.clone(),
                 ty,
                 kind: ExprKind::RecursiveList(Box::new(body)),
+            };
+        }
+        // A fixed improper suffix remains a cons chain in the base
+        // clause. The recursive clause returns the same terminal with
+        // a variable-length prefix. Convert the base result as well,
+        // but only after checking that the entire new body still
+        // widens to exactly the layout used by the recursive call.
+        if let Some(&ty) = self
+            .return_layouts
+            .get(id)
+            .and_then(|layouts| layouts.get(&key))
+            && body.ty.canonical_key() != ty.canonical_key()
+            && extends_recursive_tail(&body, &instance)
+            && widen_improper_return(&mut self.shapes, body.ty).canonical_key()
+                == ty.canonical_key()
+        {
+            body = TypedExpr {
+                id: format!("{}.improper-list", body.id),
+                span: body.span.clone(),
+                ty,
+                kind: ExprKind::WidenImproperList(Box::new(body)),
             };
         }
         if let Some(recursive) = self.pending_recursive_maps.remove(&instance) {
@@ -13761,16 +13768,6 @@ impl Analyzer<'_> {
             {
                 let tail = tail.expect("explicit cons tail");
                 let members = self.shapes.alternatives(&tail.ty).to_vec();
-                if members
-                    .iter()
-                    .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_))))
-                {
-                    return Err(self.reject(
-                        "EXN-UNSUPPORTED",
-                        "prepending to a recursive list requires a recursive item layout",
-                        &tail.span,
-                    ));
-                }
                 let terminals: BTreeMap<_, _> = members
                     .iter()
                     .filter_map(|&member| match self.shapes.get(member) {
@@ -13783,7 +13780,16 @@ impl Analyzer<'_> {
                 let layouts: Vec<_> = members
                     .iter()
                     .map(|&member| {
-                        if let Some(element) = self.shapes.list_element(member) {
+                        if matches!(self.shapes.get(member), Some(Shape::RecursiveList(_))) {
+                            // Match recursive_list in the emitter. Nested lists become
+                            // branches and only their scalar leaves widen the tail.
+                            let mut leaves = flattened_elements(&self.shapes, member);
+                            for item in &items {
+                                leaves.extend(flattened_elements(&self.shapes, item.ty));
+                            }
+                            let leaf = self.shapes.union(leaves);
+                            self.shapes.recursive_list(leaf)
+                        } else if let Some(element) = self.shapes.list_element(member) {
                             let output = self
                                 .shapes
                                 .union(items.iter().map(|item| item.ty).chain(element));
@@ -14990,53 +14996,6 @@ fn wraps_recursive_call(expr: &TypedExpr, target: &FunctionId, nested: bool) -> 
         }
         _ => false,
     }
-}
-
-fn extends_recursive_tail(expr: &TypedExpr, target: &FunctionId) -> bool {
-    match &expr.kind {
-        ExprKind::Case { clauses, .. } => clauses
-            .iter()
-            .any(|clause| extends_recursive_tail(&clause.body, target)),
-        ExprKind::Cond(clauses) => clauses
-            .iter()
-            .any(|(_, body)| extends_recursive_tail(body, target)),
-        ExprKind::Block(items) => items
-            .last()
-            .is_some_and(|item| extends_recursive_tail(item, target)),
-        ExprKind::ConsVariants { tail, .. } => {
-            matches!(&tail.kind, ExprKind::Call(callee, _) if callee == target)
-        }
-        _ => false,
-    }
-}
-
-fn widen_improper_return(shapes: &mut Shapes, layout: Type) -> Type {
-    let mut leaves = CanonicalTypes::default();
-    let mut terminals = CanonicalTypes::default();
-    let mut base = Vec::new();
-    for &member in shapes.alternatives(&layout) {
-        match shapes.get(member) {
-            Some(Shape::ImproperCons { .. }) => {
-                let (prefix, terminal) = shapes.cons_prefix(member);
-                leaves.extend(prefix);
-                terminals.insert(terminal);
-            }
-            Some(Shape::ImproperList { item, terminal }) => {
-                leaves.insert(*item);
-                terminals.insert(*terminal);
-            }
-            _ => base.push(member),
-        }
-    }
-    let Some(terminal) = terminals.pop_first() else {
-        return layout;
-    };
-    if !terminals.is_empty() || terminal.comparison_rank().is_none() {
-        return layout;
-    }
-    let item = shapes.union(leaves);
-    let list = shapes.improper_list(item, terminal);
-    shapes.union(base.into_iter().chain([list]))
 }
 
 fn is_actor_operation(id: &FunctionId) -> bool {

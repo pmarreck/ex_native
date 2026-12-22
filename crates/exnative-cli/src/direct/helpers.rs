@@ -200,7 +200,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             "binread" | "binwrite" | "gets" | "getn" | "get_password" | "read" | "stream"
             | "binstream",
         )
-        | ("io", "get_chars" | "get_line" | "getopts" | "setopts" | "get_password")
+        | ("io", "get_chars" | "get_line" | "getopts" | "setopts" | "requests" | "get_password")
         | ("file", "read" | "read_line" | "write") => {
             refs.helpers
                 .extend([BinaryDevice, BinaryInput, Input, Output]);

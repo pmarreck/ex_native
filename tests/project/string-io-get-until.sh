@@ -14,7 +14,8 @@ check_json 'all(.[]; .severity != "error")'
 report=$work/string-io-get-until/reachability.json
 jq -e '
     .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-    (.functions | has("StringIO.open/2") and has("StringIO.close/1") and has("io.request/2"))
+    (.functions | has("StringIO.open/2") and has("StringIO.close/1") and has("io.request/2") and has("io.requests/2") and
+     has("StringIoScanner.stop_after_three/2") and has("OtherStringIoScanner.until_eof/2"))
 ' "$report" >/dev/null || { cat "$report" >&2; die 'incomplete independent StringIO callback coverage'; }
 
 build_generated string-io-get-until CARGO_HOME="$work/cargo-actor" \

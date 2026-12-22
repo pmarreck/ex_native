@@ -996,3 +996,41 @@ pinned Elixir on one, two and four workers. The bound check requires
 the IO.binwrite/2 call, its native request helper and a bound ErlangError
 handler without a raw catch. Deleting any required entry or adding a
 catch to the reachability report made this control fail.
+
+### Registry specifications on December 18, 2026
+
+Registry.select/2 follows helper and inline choices through bindings.
+Computed scalar results include bound fields, all bindings and whole rows.
+Runtime guards in count_select/2 and unregister_match/4 match pinned Elixir.
+Lock waiters enter in queue order after normal release or owner exit,
+skipping a dead waiter, on one, two and four schedulers. Finish unrestricted
+specification construction; listeners, key partitioning, parallel and MFA
+dispatch, typed lock keys, and cleanup are qualified.
+
+### Logger startup on December 18, 2026
+
+Finish native Logger startup with the default formatter and translators.
+Reduced startup, the group-leader lifecycle with Logger.App.stop/0, and
+custom formatting on both standard streams passed the full suite. Native
+event formatting now covers binary messages, metadata, timestamps, truncation
+and single ANSI colors. Flushing a registered standard handler with a custom
+formatter matches pinned Elixir. Configured translators run in order for map
+and keyword reports and format messages on native and actor targets. Only
+:none advances the chain. With the default handler disabled, startup now
+installs configured translators and restores the primary filters on stop. The
+bundled Logger.Translator handles ordinary reports and application starts and
+exits. Finish crash and supervisor reports, formatter failures and complex
+exit reasons. Finish formatter arguments, nested ANSI fragments, handler
+restoration and error diagnostics, then verify default-handler startup end to
+end.
+
+### Mixed binary and list input to unicode_util.cp/1
+
+A value selected from a binary and a proper list can yield an improper
+list even when neither input has an improper tail. The compiler now
+uses the typed codepoint walker with room for a binary tail in this
+case. The nested codepoint fixture adds four inputs, including an empty
+list and an invalid UTF-8 byte. The old compiler rejected the mixed
+input on both targets. All 204 observations now match pinned OTP on
+native and actor builds. Their reachability reports contain no original
+definitions, original macro expansions or unmeasured macro functions.

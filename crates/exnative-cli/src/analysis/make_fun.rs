@@ -6,6 +6,13 @@ use crate::shapes::Shape;
 use std::collections::BTreeSet;
 
 impl Analyzer<'_> {
+    // A selector can come from a binding or a configuration read. Use
+    // only a proven singleton and still evaluate every argument in order.
+    fn known_capture_atom(&self, expr: &TypedExpr) -> Option<String> {
+        self.literal_module(expr)
+            .or_else(|| self.shapes.singleton_atom(expr.ty).map(str::to_owned))
+    }
+
     pub(super) fn literal_external_equality(
         &self,
         left: &TypedExpr,
@@ -60,10 +67,10 @@ impl Analyzer<'_> {
                 self.bad_capture_argument(span)?
             } else {
                 let module = self
-                    .literal_module(module)
+                    .known_capture_atom(module)
                     .ok_or_else(|| unavailable("module", &module.span))?;
                 let name = self
-                    .literal_module(name)
+                    .known_capture_atom(name)
                     .ok_or_else(|| unavailable("function", &name.span))?;
                 (
                     self.external_capture(&module, &name, count as usize, span)?,
@@ -135,7 +142,7 @@ impl Analyzer<'_> {
                 self.bad_capture_argument(span)?
             } else {
                 let name = self
-                    .literal_module(name)
+                    .known_capture_atom(name)
                     .ok_or_else(|| unresolved("function", &name.span))?;
                 let module = match self.literal_module(module) {
                     Some(module) => module,

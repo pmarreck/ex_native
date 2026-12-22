@@ -277,25 +277,27 @@ defmodule ExNative.Std.Keyword do
 
   # Merging
 
+  # @big_o {"function":"Keyword.merge/2","id":"keyword_merge","n":"left entries plus one","m":"right entries plus one","work":"pair visits","model":"O(n*m)"}
   def merge(keywords1, []) when is_list(keywords1), do: keywords1
   def merge([], keywords2) when is_list(keywords2), do: keywords2
 
   def merge(keywords1, keywords2) when is_list(keywords1) and is_list(keywords2) do
-    case copy_keywords(keywords2, []) do
-      {:ok, checked} -> merge_kept(keywords1, checked, keywords1, [])
-      :error -> bad_merge_argument("second", keywords2)
+    case keyword?(keywords2) do
+      true -> merge_kept(keywords1, keywords2, keywords1, [])
+      false -> bad_merge_argument("second", keywords2)
     end
   end
 
+  # Check the left list first. Walk the right list in order so a valid
+  # prefix runs its callbacks before a malformed entry raises.
+  # @big_o {"function":"Keyword.merge/3","id":"keyword_merge_callback","n":"left entries plus one","m":"right entries plus one","work":"pair visits excluding callback bodies","model":"O(n*m)"}
   def merge(keywords1, keywords2, fun)
       when :erlang.andalso(is_list(keywords1), :erlang.andalso(is_list(keywords2), is_function(fun, 3))) do
-    with {:first, {:ok, checked1}} <- {:first, copy_keywords(keywords1, [])},
-         {:second, {:ok, checked2}} <- {:second, copy_keywords(keywords2, [])} do
-      merged = merge_pairs(checked2, only_keys(checked1, checked2), fun)
-      :lists.reverse(kept_reversed(checked1, checked2, []), merged)
-    else
-      {:first, :error} -> bad_merge_argument("first", keywords1)
-      {:second, :error} -> bad_merge_argument("second", keywords2)
+    case keyword?(keywords1) do
+      false -> bad_merge_argument("first", keywords1)
+      true ->
+        merged = merge_pairs(keywords2, keywords1, fun, keywords2)
+        :lists.reverse(kept_reversed(keywords1, keywords2, []), merged)
     end
   end
 
@@ -310,16 +312,6 @@ defmodule ExNative.Std.Keyword do
   end
 
   defp merge_kept([_entry | _rest], _keywords2, whole, _kept), do: bad_merge_argument("first", whole)
-
-  # A copy of a keyword list, or :error for anything else. merge/2 builds on
-  # the copy, so the native analysis never extends a list it has not
-  # checked. Recursive calls widen an improper argument with one scalar
-  # terminal, but a second list that may be any of several improper lists
-  # with different terminals (Elixir's merge tests pass [11 | 12] and
-  # [:x | :y]) would still exceed the layout limit without the copy.
-  defp copy_keywords([], copied), do: {:ok, :lists.reverse(copied, [])}
-  defp copy_keywords([{key, _value} = pair | rest], copied) when is_atom(key), do: copy_keywords(rest, [pair | copied])
-  defp copy_keywords(_other, _copied), do: :error
 
   # The first list's entries whose keys the second list lacks, in reverse.
   defp kept_reversed([], _keywords2, kept), do: kept
@@ -336,14 +328,20 @@ defmodule ExNative.Std.Keyword do
 
   # Each entry of the second list takes the next unused entry of the first
   # list with its key, if any, and merges with it.
-  defp merge_pairs([], _pending, _fun), do: []
+  # @big_o {"function":"Keyword.merge_pairs/4","id":"keyword_pending","n":"pending entries plus one","m":"right entries plus one","work":"pair visits excluding callback bodies","model":"O(n*m)"}
+  defp merge_pairs([], _pending, _fun, _whole), do: []
 
-  defp merge_pairs([{key, value2} | rest], pending, fun) do
+  defp merge_pairs([{key, value2} | rest], pending, fun, whole) when is_atom(key) do
     case :lists.keyfind(key, 1, pending) do
-      {^key, value1} -> [{key, fun.(key, value1, value2)} | merge_pairs(rest, without_first(pending, key), fun)]
-      false -> [{key, value2} | merge_pairs(rest, pending, fun)]
+      {^key, value1} ->
+        merged = fun.(key, value1, value2)
+        [{key, merged} | merge_pairs(rest, without_first(pending, key), fun, whole)]
+      false ->
+        [{key, value2} | merge_pairs(rest, pending, fun, whole)]
     end
   end
+
+  defp merge_pairs(_invalid, _pending, _fun, whole), do: bad_merge_argument("second", whole)
 
   # Validation
 
@@ -459,15 +457,6 @@ defmodule ExNative.Std.Keyword do
 
   defp without_first([{key, _value} | rest], key), do: rest
   defp without_first([{_other, _value} = pair | rest], key), do: [pair | without_first(rest, key)]
-
-
-  defp only_keys([], _keywords2), do: []
-
-  defp only_keys([{key, _value} = pair | rest], keywords2) do
-    if :lists.keymember(key, 1, keywords2),
-      do: [pair | only_keys(rest, keywords2)],
-      else: only_keys(rest, keywords2)
-  end
 
   defp select([], _keys, _wanted), do: []
 

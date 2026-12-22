@@ -434,14 +434,10 @@
       };
       unicodeCaseContextApp = applicationFor ./tests/stdlib/unicode_casing "unicode_case_contexts"
         "NativeUnicodeCaseContexts.main/0" null;
-      unicodeCaseContextEvidence = pkgs.runCommand "exnative-unicode-case-context-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        ERL_FLAGS = "+S 2:2";
-        LANG = "C.UTF-8";
-      } ''
-        mkdir "$out"
+      unicodeCaseContextEvidence = compareReferenceWith { copy = copyCorpus; } "unicode-case-context" ''
         elixir ${./tests/stdlib/unicode_casing/unicode_case_context_oracle.exs} \
           ${elixirDerivedUnicodeProperties} ${elixir.src}/lib/elixir/unicode/UnicodeData.txt "$out" > "$out/result"
+      '' ''
         mapfile -t inputs < "$out/inputs"
         env -i PATH=/unavailable ${unicodeCaseContextApp} "''${inputs[@]}" \
           > "$out/native.out" 2> "$out/native.stderr"
@@ -1247,6 +1243,8 @@
         "child-defaults-actor ${./tests/project/child-defaults.ex} actor ChildDefaults.run"
         "recursive-catch-native ${./tests/project/recursive-catch.ex} native RecursiveCatch.run"
         "recursive-catch-actor ${./tests/project/recursive-catch.ex} actor RecursiveCatch.run"
+        "recursive-prefix-native ${./tests/project/recursive-prefix.ex} native RecursivePrefix.run"
+        "recursive-prefix-actor ${./tests/project/recursive-prefix.ex} actor RecursivePrefix.run"
         "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"
         "mixed-rescue-actor ${./tests/project/mixed-rescue.ex} actor MixedRescue.run"
         "boolean-rescue-native ${./tests/project/boolean-rescue.ex} native BooleanRescue.run"
@@ -1997,13 +1995,14 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      jaroSimilarityEvidence = pkgs.runCommand "exnative-jaro-similarity-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      jaroSimilarityEvidence = compareReferenceWith {
+        environment = { ERL_CRASH_DUMP_SECONDS = 0; };
+        copy = reference: ''
+          cp ${reference}/beam.out "$out/"
+          mapfile -t arguments < ${reference}/inputs
+          test "''${#arguments[@]}" = 32258
+        '';
+      } "jaro-similarity" ''
         words=("")
         last=("")
         for length in 1 2 3 4 5 6; do
@@ -2021,6 +2020,8 @@
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/jaro_similarity.ex} \
           -e 'NativeJaroSimilarityContract.main(File.read!("inputs") |> String.split("\n") |> Enum.drop(-1))' \
           > "$out/beam.out"
+        cp inputs "$out/"
+      '' ''
         timeout 120 env -i PATH=/unavailable ${jaroSimilarityApp} "''${arguments[@]}" \
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
@@ -2376,53 +2377,53 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      localCalendarEvidence = pkgs.runCommand "exnative-local-calendar-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
-        for zone in 'UTC0' 'EST5EDT,M3.2.0/2,M11.1.0/2'; do
-          prefix="$out/''${zone:0:3}"
-          TZ="$zone" timeout 120 elixir -r ${./tests/stdlib/prerequisites/local_calendar.ex} \
-            -e 'NativeLocalCalendarContract.main()' > "$prefix.beam.out" 2> "$prefix.beam.stderr"
-          timeout 120 env -i PATH=/unavailable TZ="$zone" ${localCalendarApp} \
-            > "$prefix.native.out" 2> "$prefix.native.stderr"
-          test ! -s "$prefix.beam.stderr"
-          test ! -s "$prefix.native.stderr"
-          test "$(tail -n 1 "$prefix.beam.out")" = completed
-          diff -u "$prefix.beam.out" "$prefix.native.out"
-        done
-        report=${localCalendarApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.functions | has("Logger.Formatter.system_time_to_date_time_ms/1") and
-            has("Logger.Formatter.system_time_to_date_time_ms/2")) and
-          (.adapters | has("erlang.universaltime_to_localtime/1") and has("calendar.system_time_to_local_time/2")) and
-          (.dependencies | index("libc") != null)
-        ' "$report"
-        cp "$report" "$out/reachability.json"
-        status=0
-        timeout 120 ${independentCompiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
-          --entry NativeLocalCalendarContract.main/0 --native --platform wasm32-wasip1 --diagnostics json \
-          > "$out/wasi.stdout" 2> "$out/wasi.stderr" || status=$?
-        test "$status" = 1
-        test ! -s "$out/wasi.stdout"
-        jq -es 'any(.[]; .code == "EXN-TARGET" and .message == "WASI does not expose the host time zone")' \
-          "$out/wasi.stderr"
-        for target in mswin-amd64 mswin-arm64; do
+      localCalendarEvidence =
+        let zones = "'UTC0' 'EST5EDT,M3.2.0/2,M11.1.0/2'";
+        in compareCorpus "local-calendar" ''
+          for zone in ${zones}; do
+            prefix="$out/''${zone:0:3}"
+            TZ="$zone" timeout 120 elixir -r ${./tests/stdlib/prerequisites/local_calendar.ex} \
+              -e 'NativeLocalCalendarContract.main()' > "$prefix.beam.out" 2> "$prefix.beam.stderr"
+          done
+        '' ''
+          for zone in ${zones}; do
+            prefix="$out/''${zone:0:3}"
+            timeout 120 env -i PATH=/unavailable TZ="$zone" ${localCalendarApp} \
+              > "$prefix.native.out" 2> "$prefix.native.stderr"
+            test ! -s "$prefix.beam.stderr"
+            test ! -s "$prefix.native.stderr"
+            test "$(tail -n 1 "$prefix.beam.out")" = completed
+            diff -u "$prefix.beam.out" "$prefix.native.out"
+          done
+          report=${localCalendarApp.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("Logger.Formatter.system_time_to_date_time_ms/1") and
+              has("Logger.Formatter.system_time_to_date_time_ms/2")) and
+            (.adapters | has("erlang.universaltime_to_localtime/1") and has("calendar.system_time_to_local_time/2")) and
+            (.dependencies | index("libc") != null)
+          ' "$report"
+          cp "$report" "$out/reachability.json"
           status=0
           timeout 120 ${independentCompiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
-            --entry NativeLocalCalendarContract.main/0 --native --platform "$target" --diagnostics json \
-            > "$out/$target.stdout" 2> "$out/$target.stderr" || status=$?
+            --entry NativeLocalCalendarContract.main/0 --native --platform wasm32-wasip1 --diagnostics json \
+            > "$out/wasi.stdout" 2> "$out/wasi.stderr" || status=$?
           test "$status" = 1
-          test ! -s "$out/$target.stdout"
-          jq -es 'any(.[]; .code == "EXN-TARGET" and
-            .message == "Windows local time conversion requires a native time zone adapter")' \
-            "$out/$target.stderr"
-        done
-      '';
+          test ! -s "$out/wasi.stdout"
+          jq -es 'any(.[]; .code == "EXN-TARGET" and .message == "WASI does not expose the host time zone")' \
+            "$out/wasi.stderr"
+          for target in mswin-amd64 mswin-arm64; do
+            status=0
+            timeout 120 ${independentCompiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
+              --entry NativeLocalCalendarContract.main/0 --native --platform "$target" --diagnostics json \
+              > "$out/$target.stdout" 2> "$out/$target.stderr" || status=$?
+            test "$status" = 1
+            test ! -s "$out/$target.stdout"
+            jq -es 'any(.[]; .code == "EXN-TARGET" and
+              .message == "Windows local time conversion requires a native time zone adapter")' \
+              "$out/$target.stderr"
+          done
+        '';
       dateTimeConstructionEvidence = compiledEvidence {
         name = "datetime-construction";
         fixture = ./tests/stdlib/prerequisites/datetime_from_naive.ex;
@@ -2621,28 +2622,25 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarCompatibilityEvidence = pkgs.runCommand "exnative-calendar-compatibility-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarCompatibilityEvidence = compiledEvidence {
+        name = "calendar-compatibility";
+        fixture = ./tests/stdlib/prerequisites/calendar_compatibility.ex;
+        entry = "NativeCalendarCompatibilityContract.main";
+        extra = ''
+          beam_status=0
+          timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarCompatibilityContract.missing_rollover()' \
+            > "$out/missing.beam.out" 2> "$out/missing.beam.stderr" || beam_status=$?
+          test "$beam_status" = 1
+        '';
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_compatibility.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarCompatibilityContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarCompatibilityApp} > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
         diff -u "$out/beam.stderr" "$out/native.stderr"
-        beam_status=0
         native_status=0
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarCompatibilityContract.missing_rollover()' \
-          > "$out/missing.beam.out" 2> "$out/missing.beam.stderr" || beam_status=$?
         timeout 120 env -i PATH=/unavailable ${missingCalendarRolloverApp} \
           > "$out/missing.native.out" 2> "$out/missing.native.stderr" || native_status=$?
-        test "$beam_status" = 1
         test "$native_status" = 1
         diff -u "$out/missing.beam.out" "$out/missing.native.out"
         head -n 1 "$out/missing.beam.stderr" > "$out/missing.beam.error"
@@ -3072,16 +3070,15 @@
             has("file.read/2") and has("file.read_line/1") and has("file.write/2"))
         ' "$out/reachability.json"
       '';
-      actorExceptionMessageEvidence = pkgs.runCommand "exnative-actor-exception-message-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
+      actorExceptionMessageEvidence = compareCorpusWith null "actor-exception-message" ''
         mkdir -p "$out/beam"
         ERL_FLAGS="+S 2:2 -no_dot_erlang" timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/actor_exception_message_failure.ex}
         for workers in 1 4; do
           ERL_FLAGS="+S $workers:$workers -no_dot_erlang" timeout 120 elixir -pa "$out/beam" \
             -e 'NativeActorExceptionMessageFailure.main()' > "$out/$workers.beam" 2> "$out/$workers.beam.stderr"
+        done
+      '' ''
+        for workers in 1 4; do
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${actorExceptionMessageApp} \
             > "$out/$workers.native" 2> "$out/$workers.native.stderr"
           test "$(tail -n1 "$out/$workers.beam")" = completed
@@ -3295,16 +3292,15 @@
         }
         cp "$report" "$out/reachability.json"
       '';
-      calendarDateRangeEvidence = pkgs.runCommand "exnative-calendar-date-range-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarDateRangeEvidence = compiledEvidence {
+        name = "calendar-date-range";
+        fixture = ./tests/stdlib/prerequisites/calendar_date_range.ex;
+        entry = "NativeCalendarDateRangeContract.main";
+        extra = ''
+          timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarDateRangeContract.descending_warning()' \
+            > "$out/beam-warning.out" 2> "$out/beam-warning.stderr"
+        '';
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_date_range.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarDateRangeContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarDateRangeApp} \
@@ -3312,8 +3308,6 @@
         diff -u "$out/beam.out" "$out/native.out"
         diff -u "$out/beam.stderr" "$out/native.stderr"
 
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarDateRangeContract.descending_warning()' \
-          > "$out/beam-warning.out" 2> "$out/beam-warning.stderr"
         test "$(tail -n 1 "$out/beam-warning.out")" = completed
         timeout 120 env -i PATH=/unavailable ${calendarDateRangeWarningApp} \
           > "$out/native-warning.out" 2> "$out/native-warning.stderr"
@@ -3438,17 +3432,15 @@
           }
         cp "$report" "$out/reachability.json"
       '';
-      calendarDayBoundariesEvidence = pkgs.runCommand "exnative-calendar-day-boundaries-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      calendarDayBoundariesEvidence = compiledEvidence {
+        name = "calendar-day-boundaries";
+        fixture = "${./tests/stdlib/prerequisites/calendar_day_boundaries.ex} ${./tests/stdlib/prerequisites/actor_undefined_rescue.ex}";
+        entry = "NativeCalendarDayBoundariesContract.main";
+        extra = ''
+          timeout 120 elixir -pa "$out/beam" -e 'NativeActorUndefinedRescueContract.main()' \
+            > "$out/actor.beam.out" 2> "$out/actor.beam.stderr"
+        '';
       } ''
-        mkdir -p "$out/beam"
-        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_day_boundaries.ex} \
-          ${./tests/stdlib/prerequisites/actor_undefined_rescue.ex}
-        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarDayBoundariesContract.main()' \
-          > "$out/beam.out" 2> "$out/beam.stderr"
         test "$(tail -n 1 "$out/beam.out")" = completed
         test ! -s "$out/beam.stderr"
         timeout 120 env -i PATH=/unavailable ${calendarDayBoundariesApp} > "$out/native.out" 2> "$out/native.stderr"
@@ -3469,8 +3461,6 @@
           }
         cp "$report" "$out/reachability.json"
 
-        timeout 120 elixir -pa "$out/beam" -e 'NativeActorUndefinedRescueContract.main()' \
-          > "$out/actor.beam.out" 2> "$out/actor.beam.stderr"
         test "$(tail -n 1 "$out/actor.beam.out")" = completed
         test ! -s "$out/actor.beam.stderr"
         for workers in 1 4; do
@@ -3925,36 +3915,36 @@
           ${nestedGraphemeApp.src}/reachability.json
         cp ${nestedGraphemeApp.src}/reachability.json "$out/reachability.json"
       '';
-      erlangStringLengthEvidence = pkgs.runCommand "exnative-erlang-string-length-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out" beam
-        timeout 120 elixirc -o beam ${./tests/stdlib/prerequisites/erlang_string_length.ex}
-        for mode in binary nested; do
-          timeout 120 elixir -pa beam -e 'NativeErlangStringLengthContract.main()' -- "$mode" \
-            > "$out/beam-$mode.out" 2>"$out/beam-$mode.stderr"
-          test ! -s "$out/beam-$mode.stderr"
-          test "$(tail -n 1 "$out/beam-$mode.out")" = complete
-          timeout 120 env -i PATH=/unavailable ${erlangStringLengthApp} "$mode" \
-            > "$out/native-$mode.out" 2>"$out/native-$mode.stderr"
-          test ! -s "$out/native-$mode.stderr"
-          diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
-        done
-        timeout 120 env -i PATH=/unavailable ${erlangStringLengthBare} \
-          > "$out/bare.out" 2>"$out/bare.stderr"
-        test ! -s "$out/bare.out"
-        test ! -s "$out/bare.stderr"
-        for report in ${erlangStringLengthApp.src}/reachability.json ${erlangStringLengthBare.src}/reachability.json; do
-          jq -e '
-            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-            (.adapters | has("string.length/1"))
-          ' "$report"
-        done
-        cp ${erlangStringLengthApp.src}/reachability.json "$out/reachability.json"
-      '';
+      erlangStringLengthEvidence =
+        let modes = "binary nested";
+        in compareCorpus "erlang-string-length" ''
+          mkdir beam
+          ${compileReference "beam" ./tests/stdlib/prerequisites/erlang_string_length.ex null}
+          for mode in ${modes}; do
+            timeout 120 elixir -pa beam -e 'NativeErlangStringLengthContract.main()' -- "$mode" \
+              > "$out/beam-$mode.out" 2>"$out/beam-$mode.stderr"
+          done
+        '' ''
+          for mode in ${modes}; do
+            test ! -s "$out/beam-$mode.stderr"
+            test "$(tail -n 1 "$out/beam-$mode.out")" = complete
+            timeout 120 env -i PATH=/unavailable ${erlangStringLengthApp} "$mode" \
+              > "$out/native-$mode.out" 2>"$out/native-$mode.stderr"
+            test ! -s "$out/native-$mode.stderr"
+            diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
+          done
+          timeout 120 env -i PATH=/unavailable ${erlangStringLengthBare} \
+            > "$out/bare.out" 2>"$out/bare.stderr"
+          test ! -s "$out/bare.out"
+          test ! -s "$out/bare.stderr"
+          for report in ${erlangStringLengthApp.src}/reachability.json ${erlangStringLengthBare.src}/reachability.json; do
+            jq -e '
+              .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+              (.adapters | has("string.length/1"))
+            ' "$report"
+          done
+          cp ${erlangStringLengthApp.src}/reachability.json "$out/reachability.json"
+        '';
       improperGraphemeEvidence = graphemeEvidence {
         name = "improper-grapheme";
         fixture = ./tests/stdlib/prerequisites/unicode_improper_grapheme.ex;
@@ -4024,15 +4014,10 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      processDictionarySnapshotEvidence = pkgs.runCommand "exnative-process-dictionary-snapshot-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
+      processDictionarySnapshotEvidence = compareCorpus "process-dictionary-snapshot" ''
         mkdir -p "$out/main" "$out/actor"
-        compare_dictionary() {
-          local entry="$1" ending="$2" exe="$3" workers="$4" prefix="$out/$1/$4"
+        reference_dictionary() {
+          local entry="$1" workers="$2" prefix="$out/$1/$2"
           ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
             -r ${./tests/stdlib/prerequisites/process_dictionary_snapshot.ex} \
             -e "{pid, reference} = spawn_monitor(fn -> NativeProcessDictionarySnapshotContract.$entry() end);
@@ -4040,6 +4025,14 @@
                   {:DOWN, ^reference, :process, ^pid, :normal} -> :ok
                   {:DOWN, ^reference, :process, ^pid, reason} -> exit(reason)
                 end" > "$prefix.beam" 2> "$prefix.beam.stderr"
+        }
+        reference_dictionary main 1
+        for workers in 1 2 4; do
+          reference_dictionary actor "$workers"
+        done
+      '' ''
+        compare_dictionary() {
+          local ending="$2" exe="$3" workers="$4" prefix="$out/$1/$4"
           test "$(tail -n 1 "$prefix.beam")" = "$ending"
           test ! -s "$prefix.beam.stderr"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$exe" \
@@ -4090,81 +4083,81 @@
             (.adapters | has("erlang.error/1"))' "$report"
         done
       '';
-      binaryDeviceEvidence = pkgs.runCommand "exnative-binary-device-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_device.ex} \
-          -e 'NativeBinaryDeviceContract.main()' > "$out/beam.out" 2>"$out/beam.stderr"
-        timeout 120 env -i PATH=/unavailable ${binaryDeviceApp} \
-          > "$out/native.out" 2>"$out/native.stderr"
-        cmp "$out/beam.out" "$out/native.out"
-        cmp "$out/beam.stderr" "$out/native.stderr"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_device.ex} \
-          -e 'NativeBinaryDeviceContract.bare()' > "$out/beam-bare.out"
-        timeout 120 env -i PATH=/unavailable ${binaryDeviceBare} > "$out/native-bare.out"
-        cmp "$out/beam-bare.out" "$out/native-bare.out"
-        for report in ${binaryDeviceApp.src}/reachability.json ${binaryDeviceBare.src}/reachability.json; do
-          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-            (.functions | has("IO.binwrite/1") and has("IO.binwrite/2")) and
-            (.adapters | has("unicode.characters_to_binary/3"))' "$report"
-        done
-        cp ${binaryDeviceApp.src}/reachability.json "$out/reachability.json"
-        jq -e '.adapters | has("file.write/2")' "$out/reachability.json"
-        for workers in 1 2 4; do
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/process_binary_output.ex} \
-            -e 'NativeProcessBinaryOutputContract.main()' \
-            > "$out/process-$workers.beam" 2> "$out/process-$workers.beam.stderr"
-          test ! -s "$out/process-$workers.beam.stderr"
-          test "$(tail -n 1 "$out/process-$workers.beam")" = completed
-          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processBinaryOutputApp} \
-            > "$out/process-$workers.native" 2> "$out/process-$workers.native.stderr" ||
-            [ -s "$out/process-$workers.native.stderr" ]; then
-            cat "$out/process-$workers.native.stderr" >&2
-            exit 1
-          fi
-          diff -u "$out/process-$workers.beam" "$out/process-$workers.native"
-        done
-        report=${processBinaryOutputApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.functions | has("ExNative.Native.IoRequest.request/2") and has("IO.binwrite/1") and has("IO.binwrite/2")) and
-          (.adapters | has("file.write/2") and has("exnative_bif.io_input_device/1") and has("erlang.monitor/2"))
-        ' "$report"
-        mkdir "$out/process"
-        cp "$report" "$out/process/reachability.json"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/erlang_atom_error.ex} \
-          -e 'NativeErlangAtomErrorContract.main()' > "$out/atom-error.beam" 2> "$out/atom-error.beam.stderr"
-        timeout 120 env -i PATH=/unavailable ${erlangAtomErrorApp} \
-          > "$out/atom-error.native" 2> "$out/atom-error.native.stderr"
-        test "$(tail -n 1 "$out/atom-error.beam")" = completed
-        cmp "$out/atom-error.beam" "$out/atom-error.native"
-        cmp "$out/atom-error.beam.stderr" "$out/atom-error.native.stderr"
-        printf '%s\n' '** (ErlangError) Erlang error: :rejected' \
-          '** (SystemLimitError) a system limit has been reached' > "$out/atom-error.actor.stderr"
-        for workers in 1 2 4; do
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/erlang_atom_error.ex} \
-            -e 'Logger.configure(level: :none); NativeErlangAtomErrorContract.actor()' \
-            > "$out/atom-error-$workers.beam" 2> "$out/atom-error-$workers.beam.stderr"
-          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${erlangAtomErrorActor} \
-            > "$out/atom-error-$workers.native" 2> "$out/atom-error-$workers.native.stderr"
-          test "$(tail -n 1 "$out/atom-error-$workers.beam")" = 'actor completed'
-          test ! -s "$out/atom-error-$workers.beam.stderr"
-          cmp "$out/atom-error-$workers.beam" "$out/atom-error-$workers.native"
-          LC_ALL=C sort "$out/atom-error-$workers.native.stderr" | cmp - "$out/atom-error.actor.stderr"
-        done
-        mkdir "$out/atom-error" "$out/atom-error-actor"
-        cp ${erlangAtomErrorApp.src}/reachability.json "$out/atom-error/reachability.json"
-        cp ${erlangAtomErrorActor.src}/reachability.json "$out/atom-error-actor/reachability.json"
-        for report in "$out/atom-error/reachability.json" "$out/atom-error-actor/reachability.json"; do
-          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-            (.adapters | has("erlang.error/1"))' "$report"
-        done
-      '';
+      binaryDeviceEvidence =
+        let workerCounts = "1 2 4";
+        in compareReferenceWith { copy = copyCorpus; } "binary-device" ''
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_device.ex} \
+            -e 'NativeBinaryDeviceContract.main()' > "$out/beam.out" 2>"$out/beam.stderr"
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_device.ex} \
+            -e 'NativeBinaryDeviceContract.bare()' > "$out/beam-bare.out"
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/erlang_atom_error.ex} \
+            -e 'NativeErlangAtomErrorContract.main()' > "$out/atom-error.beam" 2> "$out/atom-error.beam.stderr"
+          for workers in ${workerCounts}; do
+            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+              -r ${./tests/stdlib/prerequisites/process_binary_output.ex} \
+              -e 'NativeProcessBinaryOutputContract.main()' \
+              > "$out/process-$workers.beam" 2> "$out/process-$workers.beam.stderr"
+            test ! -s "$out/process-$workers.beam.stderr"
+            test "$(tail -n 1 "$out/process-$workers.beam")" = completed
+            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+              -r ${./tests/stdlib/prerequisites/erlang_atom_error.ex} \
+              -e 'Logger.configure(level: :none); NativeErlangAtomErrorContract.actor()' \
+              > "$out/atom-error-$workers.beam" 2> "$out/atom-error-$workers.beam.stderr"
+          done
+        '' ''
+          timeout 120 env -i PATH=/unavailable ${binaryDeviceApp} \
+            > "$out/native.out" 2>"$out/native.stderr"
+          cmp "$out/beam.out" "$out/native.out"
+          cmp "$out/beam.stderr" "$out/native.stderr"
+          timeout 120 env -i PATH=/unavailable ${binaryDeviceBare} > "$out/native-bare.out"
+          cmp "$out/beam-bare.out" "$out/native-bare.out"
+          for report in ${binaryDeviceApp.src}/reachability.json ${binaryDeviceBare.src}/reachability.json; do
+            jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+              (.functions | has("IO.binwrite/1") and has("IO.binwrite/2")) and
+              (.adapters | has("unicode.characters_to_binary/3"))' "$report"
+          done
+          cp ${binaryDeviceApp.src}/reachability.json "$out/reachability.json"
+          jq -e '.adapters | has("file.write/2")' "$out/reachability.json"
+          for workers in ${workerCounts}; do
+            if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processBinaryOutputApp} \
+              > "$out/process-$workers.native" 2> "$out/process-$workers.native.stderr" ||
+              [ -s "$out/process-$workers.native.stderr" ]; then
+              cat "$out/process-$workers.native.stderr" >&2
+              exit 1
+            fi
+            diff -u "$out/process-$workers.beam" "$out/process-$workers.native"
+          done
+          report=${processBinaryOutputApp.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("ExNative.Native.IoRequest.request/2") and has("IO.binwrite/1") and has("IO.binwrite/2")) and
+            (.adapters | has("file.write/2") and has("exnative_bif.io_input_device/1") and has("erlang.monitor/2"))
+          ' "$report"
+          mkdir "$out/process"
+          cp "$report" "$out/process/reachability.json"
+          timeout 120 env -i PATH=/unavailable ${erlangAtomErrorApp} \
+            > "$out/atom-error.native" 2> "$out/atom-error.native.stderr"
+          test "$(tail -n 1 "$out/atom-error.beam")" = completed
+          cmp "$out/atom-error.beam" "$out/atom-error.native"
+          cmp "$out/atom-error.beam.stderr" "$out/atom-error.native.stderr"
+          printf '%s\n' '** (ErlangError) Erlang error: :rejected' \
+            '** (SystemLimitError) a system limit has been reached' > "$out/atom-error.actor.stderr"
+          for workers in ${workerCounts}; do
+            timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${erlangAtomErrorActor} \
+              > "$out/atom-error-$workers.native" 2> "$out/atom-error-$workers.native.stderr"
+            test "$(tail -n 1 "$out/atom-error-$workers.beam")" = 'actor completed'
+            test ! -s "$out/atom-error-$workers.beam.stderr"
+            cmp "$out/atom-error-$workers.beam" "$out/atom-error-$workers.native"
+            LC_ALL=C sort "$out/atom-error-$workers.native.stderr" | cmp - "$out/atom-error.actor.stderr"
+          done
+          mkdir "$out/atom-error" "$out/atom-error-actor"
+          cp ${erlangAtomErrorApp.src}/reachability.json "$out/atom-error/reachability.json"
+          cp ${erlangAtomErrorActor.src}/reachability.json "$out/atom-error-actor/reachability.json"
+          for report in "$out/atom-error/reachability.json" "$out/atom-error-actor/reachability.json"; do
+            jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+              (.adapters | has("erlang.error/1"))' "$report"
+          done
+        '';
       ioWriteEvidence = compareCorpus "io-write" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/io_write.ex} \
           -e 'NativeIoWriteContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
@@ -4272,28 +4265,27 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      systemHomeEvidence = pkgs.runCommand "exnative-system-home-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-      } ''
-        mkdir "$out"
-        for mode in empty set absent; do
+      systemHomeEvidence = environmentEvidence {
+        name = "system-home";
+        modes = "empty set absent";
+        setup = ''
           case "$mode" in
             empty) home_argument=('HOME=') ;;
             set) home_argument=('HOME=/fixture/café') ;;
             absent) home_argument=() ;;
           esac
+        '';
+        oracle = ''
           timeout 120 env -i "PATH=$PATH" "''${home_argument[@]}" LC_ALL=C.UTF-8 \
             'ERL_FLAGS=+S 2:2 -no_dot_erlang' ERL_CRASH_DUMP_SECONDS=0 ${elixir}/bin/elixir \
             -r ${./tests/stdlib/prerequisites/system_home.ex} \
             -e 'NativeSystemHomeContract.main()' > "$out/$mode.beam.out"
+        '';
+        native = ''
           timeout 120 env -i "''${home_argument[@]}" ${systemHomeApp} \
             > "$out/$mode.native.out" 2> "$out/$mode.stderr"
-          diff -u "$out/$mode.beam.out" "$out/$mode.native.out"
-          if [[ -s "$out/$mode.stderr" ]]; then
-            cat "$out/$mode.stderr"
-            exit 1
-          fi
-        done
+        '';
+      } ''
         timeout 120 env -i HOME=/fixture/required ${requiredHomeApp} > "$out/required.stdout" 2> "$out/required.stderr"
         test ! -s "$out/required.stdout"
         test ! -s "$out/required.stderr"
@@ -4360,15 +4352,16 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      osEnvironmentEvidence = pkgs.runCommand "exnative-os-environment-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-      } ''
-        mkdir "$out"
-        for mode in empty populated; do
+      osEnvironmentEvidence = environmentEvidence {
+        name = "os-environment";
+        modes = "empty populated";
+        setup = ''
           values=()
           if [[ "$mode" == populated ]]; then
             values=('EXN_EMPTY=' 'EXN_é=val=ξ' $'EXN_INVALID=abc\377' $'EXN_\377=opaque')
           fi
+        '';
+        oracle = ''
           timeout 120 env -i "PATH=$PATH" "HOME=$TMPDIR" LC_ALL=C.UTF-8 'ERL_FLAGS=+S 2:2' \
             ERL_CRASH_DUMP_SECONDS=0 "''${values[@]}" ${elixir}/bin/elixir \
             -r ${./tests/stdlib/prerequisites/os_environment.ex} -e '
@@ -4377,14 +4370,12 @@
               end
               NativeOsEnvironmentContract.main()
             ' > "$out/$mode.beam.out"
+        '';
+        native = ''
           timeout 120 env -i "''${values[@]}" ${osEnvironmentApp} \
             > "$out/$mode.native.out" 2> "$out/$mode.stderr"
-          diff -u "$out/$mode.beam.out" "$out/$mode.native.out"
-          if [[ -s "$out/$mode.stderr" ]]; then
-            cat "$out/$mode.stderr"
-            exit 1
-          fi
-        done
+        '';
+      } ''
         report=${osEnvironmentApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -4481,18 +4472,15 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      filenameEvidence = pkgs.runCommand "exnative-filename-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+      filenameEvidence = stdoutScriptEvidence {
+        name = "filename";
+        fixture = ./tests/stdlib/prerequisites/filename.ex;
+        entry = "NativeFilenameContract.main";
       } ''
-        mkdir "$out"
         timeout 120 env -i PATH=/unavailable ${filenameJoinOnlyApp} \
           > "$out/join-only.out" 2> "$out/join-only.stderr"
         test ! -s "$out/join-only.out"
         test ! -s "$out/join-only.stderr"
-        timeout 120 elixir -r ${./tests/stdlib/prerequisites/filename.ex} \
-          -e 'NativeFilenameContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${filenameApp} > "$out/native.out"
         diff -u "$out/beam.out" "$out/native.out"
         report=${filenameApp.src}/reachability.json
@@ -4610,39 +4598,44 @@
           jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' "$report"
         done
       '';
-      pathChardataEvidence = pkgs.runCommand "exnative-path-chardata-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2 +fnu -no_dot_erlang";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out" compiled
-        elixirc -o compiled ${./tests/stdlib/prerequisites/path_chardata.ex} \
-          2> "$out/compile.stderr" || { cat "$out/compile.stderr" >&2; exit 1; }
-        test ! -s "$out/compile.stderr"
-        for mode in list binary; do
-          arguments=()
-          if [[ $mode == binary ]]; then arguments=(binary); fi
-          timeout 120 elixir -pa compiled -e 'NativePathChardataContract.main()' -- "''${arguments[@]}" \
-            > "$out/$mode.beam" 2> "$out/$mode.beam.stderr" || { cat "$out/$mode.beam.stderr" >&2; exit 1; }
-          timeout 120 env -i PATH=/unavailable ${pathChardataApp} "''${arguments[@]}" \
-            > "$out/$mode.native" 2> "$out/$mode.native.stderr" || { cat "$out/$mode.native.stderr" >&2; exit 1; }
-          test "$(tail -n 1 "$out/$mode.beam")" = complete
-          test "$(wc -l < "$out/$mode.beam")" = 127
-          test ! -s "$out/$mode.beam.stderr"
-          test ! -s "$out/$mode.native.stderr"
-          diff -u "$out/$mode.beam" "$out/$mode.native"
-        done
-        timeout 120 env -i PATH=/unavailable ${barePathChardataApp} \
-          > "$out/bare.out" 2> "$out/bare.stderr"
-        test ! -s "$out/bare.out"
-        test ! -s "$out/bare.stderr"
-        for report in ${pathChardataApp.src}/reachability.json ${barePathChardataApp.src}/reachability.json; do
-          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-            (.capabilities | has("filename-chardata"))' "$report"
-        done
-        cp ${pathChardataApp.src}/reachability.json "$out/reachability.json"
-      '';
+      pathChardataEvidence =
+        let
+          modes = "list binary";
+          selectArgument = ''
+            arguments=()
+            if [[ $mode == binary ]]; then arguments=(binary); fi
+          '';
+        in compareCorpusWith "+S 2:2 +fnu -no_dot_erlang" "path-chardata" ''
+          mkdir compiled
+          elixirc -o compiled ${./tests/stdlib/prerequisites/path_chardata.ex} \
+            2> "$out/compile.stderr" || { cat "$out/compile.stderr" >&2; exit 1; }
+          test ! -s "$out/compile.stderr"
+          for mode in ${modes}; do
+            ${selectArgument}
+            timeout 120 elixir -pa compiled -e 'NativePathChardataContract.main()' -- "''${arguments[@]}" \
+              > "$out/$mode.beam" 2> "$out/$mode.beam.stderr" || { cat "$out/$mode.beam.stderr" >&2; exit 1; }
+          done
+        '' ''
+          for mode in ${modes}; do
+            ${selectArgument}
+            timeout 120 env -i PATH=/unavailable ${pathChardataApp} "''${arguments[@]}" \
+              > "$out/$mode.native" 2> "$out/$mode.native.stderr" || { cat "$out/$mode.native.stderr" >&2; exit 1; }
+            test "$(tail -n 1 "$out/$mode.beam")" = complete
+            test "$(wc -l < "$out/$mode.beam")" = 127
+            test ! -s "$out/$mode.beam.stderr"
+            test ! -s "$out/$mode.native.stderr"
+            diff -u "$out/$mode.beam" "$out/$mode.native"
+          done
+          timeout 120 env -i PATH=/unavailable ${barePathChardataApp} \
+            > "$out/bare.out" 2> "$out/bare.stderr"
+          test ! -s "$out/bare.out"
+          test ! -s "$out/bare.stderr"
+          for report in ${pathChardataApp.src}/reachability.json ${barePathChardataApp.src}/reachability.json; do
+            jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+              (.capabilities | has("filename-chardata"))' "$report"
+          done
+          cp ${pathChardataApp.src}/reachability.json "$out/reachability.json"
+        '';
       pathArgumentEvidence = rescueEvidence {
         name = "path-argument";
         fixture = ./tests/stdlib/prerequisites/path_argument_reasons.ex;
@@ -4712,45 +4705,45 @@
         "NativeUnicodeConversionContract.main/0" bigintVendor;
       unicodeConversionErrors = applicationFor ./tests/stdlib/native "unicode_conversion"
         "NativeUnicodeConversionContract.errors/0" bigintVendor;
-      unicodeConversionEvidence = pkgs.runCommand "exnative-unicode-conversion-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/unicode_conversion.ex} \
-          -e 'NativeUnicodeConversionContract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${unicodeConversionApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
-        for kind in incomplete invalid; do
-          beam_status=0
-          native_status=0
+      unicodeConversionEvidence =
+        let failures = "incomplete invalid";
+        in compareReference "unicode-conversion" ''
           timeout 120 elixir -r ${./tests/stdlib/native/unicode_conversion.ex} \
-            -e 'NativeUnicodeConversionContract.errors()' -- "$kind" \
-            > "$out/beam-$kind.stdout" 2> "$out/beam-$kind.stderr" || beam_status=$?
-          timeout 120 env -i PATH=/unavailable ${unicodeConversionErrors} "$kind" \
-            > "$out/native-$kind.stdout" 2> "$out/native-$kind.stderr" || native_status=$?
-          test "$beam_status" = 1
-          test "$native_status" = 1
-          test ! -s "$out/beam-$kind.stdout"
-          test ! -s "$out/native-$kind.stdout"
-          head -n 1 "$out/beam-$kind.stderr" > "$out/beam-$kind.message"
-          head -n 1 "$out/native-$kind.stderr" > "$out/native-$kind.message"
-          grep -F "** (UnicodeConversionError) $kind encoding" "$out/beam-$kind.message"
-          diff -u "$out/beam-$kind.message" "$out/native-$kind.message"
-        done
-        report=${unicodeConversionApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.adapters | has("unicode.characters_to_binary/1") and has("unicode.characters_to_binary/3") and
-            has("unicode.characters_to_list/1") and has("String.to_charlist/1"))
-        ' "$report"
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.adapters | has("String.to_charlist/1"))
-        ' ${unicodeConversionErrors.src}/reachability.json
-        cp "$report" "$out/reachability.json"
-      '';
+            -e 'NativeUnicodeConversionContract.main()' > "$out/beam.out"
+          for kind in ${failures}; do
+            beam_status=0
+            timeout 120 elixir -r ${./tests/stdlib/native/unicode_conversion.ex} \
+              -e 'NativeUnicodeConversionContract.errors()' -- "$kind" \
+              > "$out/beam-$kind.stdout" 2> "$out/beam-$kind.stderr" || beam_status=$?
+            test "$beam_status" = 1
+          done
+        '' ''
+          timeout 120 env -i PATH=/unavailable ${unicodeConversionApp} > "$out/native.out"
+          diff -u "$out/beam.out" "$out/native.out"
+          for kind in ${failures}; do
+            native_status=0
+            timeout 120 env -i PATH=/unavailable ${unicodeConversionErrors} "$kind" \
+              > "$out/native-$kind.stdout" 2> "$out/native-$kind.stderr" || native_status=$?
+            test "$native_status" = 1
+            test ! -s "$out/beam-$kind.stdout"
+            test ! -s "$out/native-$kind.stdout"
+            head -n 1 "$out/beam-$kind.stderr" > "$out/beam-$kind.message"
+            head -n 1 "$out/native-$kind.stderr" > "$out/native-$kind.message"
+            grep -F "** (UnicodeConversionError) $kind encoding" "$out/beam-$kind.message"
+            diff -u "$out/beam-$kind.message" "$out/native-$kind.message"
+          done
+          report=${unicodeConversionApp.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("unicode.characters_to_binary/1") and has("unicode.characters_to_binary/3") and
+              has("unicode.characters_to_list/1") and has("String.to_charlist/1"))
+          ' "$report"
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("String.to_charlist/1"))
+          ' ${unicodeConversionErrors.src}/reachability.json
+          cp "$report" "$out/reachability.json"
+        '';
       stringUnicodeEvidence = compareReference "string-unicode" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_unicode.ex} \
           -e 'NativeStringUnicodeContract.main()' > "$out/beam.out"
@@ -4881,51 +4874,48 @@
         diff -u "$out/string.expected" "$out/string.beam"
         printf '%s public String cases\n' "$(wc -l < "$out/string.inputs")" | tee "$out/public.txt"
       '';
-      unicodeNormalizationEvidence = pkgs.runCommand "exnative-unicode-normalization-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        for sample in "ﬁ lé 가" "é Ǻ Å" "" malformed truncated pictograph; do
-          elixir -r ${./tests/stdlib/prerequisites/unicode_binary.ex} \
-            -e 'ErlangUnicodeNormalizationContract.main()' -- "$sample" >> "$out/beam.out"
-          env -i PATH=/unavailable ${unicodeNormalizationApp} "$sample" >> "$out/native.out"
-        done
-        diff -u "$out/beam.out" "$out/native.out"
-        cat ${unicodeNormalizationConformance}/elixir.txt \
-          ${unicodeNormalizationConformance}/native.txt > "$out/conformance.txt"
-        corpus=${unicodeNormalizationPublicConformance}
-        cat "$corpus/scalars.txt" "$corpus/ordering.txt" "$corpus/public.txt" >> "$out/conformance.txt"
-        ${progressLimit} 60 4m xargs -r -d '\n' -s 98304 env -i PATH=/unavailable \
-          ${stringNormalizationConformanceApp} < "$corpus/string.inputs" \
-          > "$out/string.native" 2> "$out/string.native.stderr"
-        test ! -s "$out/string.native.stderr"
-        diff -u "$corpus/string.expected" "$out/string.native"
-        mkdir "$out/string"
-        string_report=${stringNormalizationConformanceApp.src}/reachability.json
-        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.adapters | has("String.normalize/2") and has("String.equivalent?/2"))' "$string_report"
-        cp "$string_report" "$out/string/reachability.json"
-        report=${unicodeNormalizationApp.src}/reachability.json
-        jq -e '
-          .entry as $entry | .adapters as $adapters |
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          all(("nfc", "nfd", "nfkc", "nfkd"); "unicode.characters_to_\(.)_binary/1" as $mfa |
-            $adapters[$mfa] == [$entry, "ErlangUnicodeNormalizationContract.normalize/2", $mfa])
-        ' "$report"
-        cp "$report" "$out/reachability.json"
-      '';
+      unicodeNormalizationEvidence =
+        let samples = ''"ﬁ lé 가" "é Ǻ Å" "" malformed truncated pictograph'';
+        in compareReference "unicode-normalization" ''
+          for sample in ${samples}; do
+            elixir -r ${./tests/stdlib/prerequisites/unicode_binary.ex} \
+              -e 'ErlangUnicodeNormalizationContract.main()' -- "$sample" >> "$out/beam.out"
+          done
+        '' ''
+          for sample in ${samples}; do
+            env -i PATH=/unavailable ${unicodeNormalizationApp} "$sample" >> "$out/native.out"
+          done
+          diff -u "$out/beam.out" "$out/native.out"
+          cat ${unicodeNormalizationConformance}/elixir.txt \
+            ${unicodeNormalizationConformance}/native.txt > "$out/conformance.txt"
+          corpus=${unicodeNormalizationPublicConformance}
+          cat "$corpus/scalars.txt" "$corpus/ordering.txt" "$corpus/public.txt" >> "$out/conformance.txt"
+          ${progressLimit} 60 4m xargs -r -d '\n' -s 98304 env -i PATH=/unavailable \
+            ${stringNormalizationConformanceApp} < "$corpus/string.inputs" \
+            > "$out/string.native" 2> "$out/string.native.stderr"
+          test ! -s "$out/string.native.stderr"
+          diff -u "$corpus/string.expected" "$out/string.native"
+          mkdir "$out/string"
+          string_report=${stringNormalizationConformanceApp.src}/reachability.json
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("String.normalize/2") and has("String.equivalent?/2"))' "$string_report"
+          cp "$string_report" "$out/string/reachability.json"
+          report=${unicodeNormalizationApp.src}/reachability.json
+          jq -e '
+            .entry as $entry | .adapters as $adapters |
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            all(("nfc", "nfd", "nfkc", "nfkd"); "unicode.characters_to_\(.)_binary/1" as $mfa |
+              $adapters[$mfa] == [$entry, "ErlangUnicodeNormalizationContract.normalize/2", $mfa])
+          ' "$report"
+          cp "$report" "$out/reachability.json"
+        '';
       processAliasApp = applicationTargetWith "actor" ./tests/stdlib/native "process_alias"
         "NativeProcessAliasContract.main/0" { actorVendor = actorBigintVendor; };
-      processAliasEvidence = pkgs.runCommand "exnative-process-alias-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+      processAliasEvidence = stdoutScriptEvidence {
+        name = "process-alias";
+        fixture = ./tests/stdlib/native/process_alias.ex;
+        entry = "NativeProcessAliasContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/process_alias.ex} \
-          -e 'NativeProcessAliasContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${processAliasApp} > "$out/native.out"
         diff -u "$out/beam.out" "$out/native.out"
         report=${processAliasApp.src}/reachability.json
@@ -4940,18 +4930,15 @@
         "NativeProcessMonitorContract.main/0" { actorVendor = actorBigintVendor; };
       staticApplyApp = applicationWith ./tests/stdlib/native "static_apply"
         "NativeStaticApplyContract.main/0" { cargoVendor = bigintVendor; };
-      staticApplyEvidence = pkgs.runCommand "exnative-static-apply-evidence" {
-        nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+      staticApplyEvidence = stdoutScriptEvidence {
+        name = "static-apply";
+        fixture = ./tests/stdlib/native/static_apply.ex;
+        entry = "NativeStaticApplyContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/static_apply.ex} \
-          -e 'NativeStaticApplyContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${staticApplyApp} > "$out/native.out"
         diff -u "$out/beam.out" "$out/native.out"
         status=0
-        exn check ${./tests/stdlib/native/static_apply.ex} --entry NativeStaticApplyContract.unresolved/0 \
+        ${independentCompiler}/bin/exn check ${./tests/stdlib/native/static_apply.ex} --entry NativeStaticApplyContract.unresolved/0 \
           --native --diagnostics json > "$out/unresolved.stdout" 2> "$out/unresolved.json" || status=$?
         test "$status" = 1
         jq -e '.code == "EXN-TYPE-UNRESOLVED" and .message == "apply/3 needs a statically resolved module"' "$out/unresolved.json"
@@ -5041,11 +5028,29 @@
       compareReference = compareReferenceWith {
         copy = reference: ''cp ${reference}/beam* "$out/"'';
       };
+      # Both programs start with an explicit environment. Replay the same
+      # setup so that an empty value stays distinct from a missing variable.
+      environmentEvidence = { name, modes, setup, oracle, native }: checks:
+        let each = run: ''
+          for mode in ${modes}; do
+            ${setup}
+            ${run}
+          done
+        '';
+        in compareReferenceWith { flags = null; copy = copyCorpus; } name
+          (each oracle) ((each (native + ''
+            diff -u "$out/$mode.beam.out" "$out/$mode.native.out"
+            if [[ -s "$out/$mode.stderr" ]]; then
+              cat "$out/$mode.stderr"
+              exit 1
+            fi
+          '')) + checks);
       compareCorpus = compareCorpusWith "+S 2:2";
+      copyCorpus = reference: ''cp -R --no-preserve=mode ${reference}/. "$out/"'';
       compareCorpusWith = flags: compareReferenceWith {
         inherit flags;
         environment = { ERL_CRASH_DUMP_SECONDS = 0; };
-        copy = reference: ''cp -R --no-preserve=mode ${reference}/. "$out/"'';
+        copy = copyCorpus;
       };
       # Fixed inputs allow both profiles to reuse compiled fixture
       # modules and their output. Keep live clock checks in their own sandbox.
@@ -5064,12 +5069,12 @@
           test "$(grep -c 'warning:' compile.stderr)" = 1
         ''}
       '';
-      compiledEvidence = { name, fixture, entry, warning ? null }: compareCorpus name ''
+      compiledEvidence = { name, fixture, entry, warning ? null, extra ? "" }: compareCorpus name (''
         mkdir -p "$out/beam"
         ${compileReference ''"$out/beam"'' fixture warning}
         timeout 120 elixir -pa "$out/beam" -e '${entry}()' \
           > "$out/beam.out" 2> "$out/beam.stderr"
-      '';
+      '' + extra);
       graphemeEvidence = { name, fixture, entry, flags }: assert builtins.isString flags && flags != ""; compareCorpusWith flags name ''
         mkdir beam
         ${compileReference "beam" fixture null}
@@ -5088,8 +5093,10 @@
       scriptEvidence = scriptWith compareCorpus;
       # These fixtures historically published only stdout from Elixir.
       # Reject unexpected diagnostics while keeping the evidence layout.
-      quietScriptEvidence = scriptWith (compareReferenceWith {
-        environment = { ERL_CRASH_DUMP_SECONDS = 0; };
+      quietScriptEvidence = quietScriptWith { ERL_CRASH_DUMP_SECONDS = 0; };
+      stdoutScriptEvidence = quietScriptWith {};
+      quietScriptWith = environment: scriptWith (compareReferenceWith {
+        inherit environment;
         copy = reference: ''
           cp ${reference}/beam.out "$out/"
           cp ${reference}/beam.stderr beam.stderr
@@ -5210,25 +5217,15 @@
         "NativeProcessGroupLeaderContract.direct/0" { actorVendor = actorBigintVendor; };
       actorMapKeysApp = applicationTargetWith "actor" ./tests/stdlib/native "actor_map_keys"
         "NativeActorMapKeysContract.main/0" { actorVendor = actorBigintVendor; };
-      actorMapKeysEvidence = pkgs.runCommand "exnative-actor-map-keys-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      actorMapKeysEvidence = taskEvidence {
+        name = "actor-map-keys";
+        cases = [{
+          label = "";
+          fixture = ./tests/stdlib/native/actor_map_keys.ex;
+          entry = "NativeActorMapKeysContract.main";
+          app = actorMapKeysApp;
+        }];
       } ''
-        mkdir "$out"
-        for workers in 1 2 4; do
-          prefix="$out/$workers"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/native/actor_map_keys.ex} \
-            -e 'NativeActorMapKeysContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
-          test ! -s "$prefix.beam.stderr"
-          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${actorMapKeysApp} \
-            > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
-            cat "$prefix.native.stderr" >&2
-            exit 1
-          fi
-          diff -u "$prefix.beam" "$prefix.native"
-        done
         report=${actorMapKeysApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -5236,30 +5233,36 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      processInfoEvidence = pkgs.runCommand "exnative-process-info-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
+      processInfoEvidence = compareReferenceWith {
+        copy = reference: ''cp -R --no-preserve=mode ${reference}/. "$out/"'';
+      } "process-info" ''
         timeout 120 elixir -r ${./tests/stdlib/native/process_info.ex} \
           -e 'NativeProcessInfoContract.main()' > "$out/beam.out"
         timeout 120 elixir -r ${./tests/stdlib/native/process_info.ex} \
           -e 'NativeProcessInfoContract.aliases()' > "$out/beam-aliases.out"
         timeout 120 elixir -r ${./tests/stdlib/native/process_group_leader.ex} \
           -e 'NativeProcessGroupLeaderContract.direct()' > "$out/beam-direct-group-leader.out"
+        for workers in 1 2 4; do
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_hibernate.ex} \
+            -e 'NativeHibernateContract.main()' > "$out/hibernate-beam-$workers.out"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_hibernate.ex} \
+            -e 'NativeRootHibernate.observe()' > "$out/wake-beam-$workers.out"
+          prefix="$out/monitors-$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_monitor_information.ex} \
+            -e 'NativeProcessMonitorInformationContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+          prefix="$out/group-leader-$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_group_leader.ex} \
+            -e 'NativeProcessGroupLeaderContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+        done
+      '' ''
         printf '{true, true, true}\n{true, true}\n' > accounting.expected
         for workers in 1 2 4; do
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoAccounting} > "$out/accounting-$workers.out"
           diff -u accounting.expected "$out/accounting-$workers.out"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoApp} > "$out/native-$workers.out"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_hibernate.ex} \
-            -e 'NativeHibernateContract.main()' > "$out/hibernate-beam-$workers.out"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processHibernateApp} \
             > "$out/hibernate-native-$workers.out"
           diff -u "$out/hibernate-beam-$workers.out" "$out/hibernate-native-$workers.out"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_hibernate.ex} \
-            -e 'NativeRootHibernate.observe()' > "$out/wake-beam-$workers.out"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processHibernateRoot} \
             > "$out/wake-native-$workers.out"
           diff -u "$out/wake-beam-$workers.out" "$out/wake-native-$workers.out"
@@ -5271,16 +5274,12 @@
             > "$out/native-direct-group-leader-$workers.out"
           diff -u "$out/beam-direct-group-leader.out" "$out/native-direct-group-leader-$workers.out"
           prefix="$out/monitors-$workers"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_monitor_information.ex} \
-            -e 'NativeProcessMonitorInformationContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
           test ! -s "$prefix.beam.stderr"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processMonitorInformationApp} \
             > "$prefix.native" 2> "$prefix.native.stderr"
           test ! -s "$prefix.native.stderr"
           diff -u "$prefix.beam" "$prefix.native"
           prefix="$out/group-leader-$workers"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_group_leader.ex} \
-            -e 'NativeProcessGroupLeaderContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
           test ! -s "$prefix.beam.stderr"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processGroupLeaderApp} \
             > "$prefix.native" 2> "$prefix.native.stderr"
@@ -5319,14 +5318,11 @@
       '';
       processSpawnApp = applicationTargetWith "actor" ./tests/stdlib/native "spawn_options"
         "NativeSpawnOptionsContract.main/0" { actorVendor = actorBigintVendor; };
-      processSpawnEvidence = pkgs.runCommand "exnative-process-spawn-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+      processSpawnEvidence = stdoutScriptEvidence {
+        name = "process-spawn";
+        fixture = ./tests/stdlib/native/spawn_options.ex;
+        entry = "NativeSpawnOptionsContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/spawn_options.ex} \
-          -e 'NativeSpawnOptionsContract.main()' > "$out/beam.out"
         for workers in 1 2 4; do
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processSpawnApp} > "$out/native-$workers.out"
           diff -u "$out/beam.out" "$out/native-$workers.out"
@@ -5342,18 +5338,14 @@
         "NativeUniqueIntegerContract.sequential/0" { };
       uniqueIntegerActors = applicationTargetWith "actor" ./tests/stdlib/native "unique_integer"
         "NativeUniqueIntegerContract.actors/0" { actorVendor = actorBigintVendor; };
-      uniqueIntegerEvidence = pkgs.runCommand "exnative-unique-integer-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
+      uniqueIntegerEvidence = compareReference "unique-integer" ''
         timeout 120 elixir -r ${./tests/stdlib/native/unique_integer.ex} \
           -e 'NativeUniqueIntegerContract.sequential()' > "$out/beam-native.out"
-        timeout 120 env -i PATH=/unavailable ${uniqueIntegerNative} > "$out/native.out"
-        diff -u "$out/beam-native.out" "$out/native.out"
         timeout 120 elixir -r ${./tests/stdlib/native/unique_integer.ex} \
           -e 'NativeUniqueIntegerContract.actors()' > "$out/beam-actor.out"
+      '' ''
+        timeout 120 env -i PATH=/unavailable ${uniqueIntegerNative} > "$out/native.out"
+        diff -u "$out/beam-native.out" "$out/native.out"
         for workers in 1 2 4; do
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${uniqueIntegerActors} > "$out/actor-$workers.out"
           diff -u "$out/beam-actor.out" "$out/actor-$workers.out"
@@ -5368,18 +5360,33 @@
       '';
       tupleUpdateApp = applicationFor ./tests/stdlib/native "dynamic_setelement"
         "NativeTupleUpdateContract.main/0" bigintVendor;
-      unicodeImproperEvidence = pkgs.runCommand "exnative-unicode-improper-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        for mode in valid malformed bad-tail; do
-          timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_improper.ex} \
-            -e 'UnicodeImproperContract.main()' -- "$mode" > "$out/beam-$mode.out"
-          timeout 120 env -i PATH=/unavailable ${unicodeImproperApp} "$mode" > "$out/native-$mode.out"
-          diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
-        done
+      # Preserve the distinction between an empty argv and a single
+      # empty argument. Emit the same argument vectors for both runtimes.
+      argumentEvidence = { name, fixture, entry, cases, limit ? "" }: run: checks:
+        assert cases != [];
+        assert pkgs.lib.allUnique (map (c: c.label) cases);
+        let
+          each = render: pkgs.lib.concatMapStringsSep "\n"
+            (c: render c.label (pkgs.lib.escapeShellArgs c.args)) cases;
+        in compareReferenceWith {
+          copy = reference: ''cp -R --no-preserve=mode ${reference} reference'';
+        } name (each (label: args: ''
+          ${limit}elixir -r ${fixture} -e '${entry}()' -- ${args} > "$out/${label}"
+        '')) ''
+          ${each run}
+          ${checks}
+        '';
+      unicodeImproperEvidence = argumentEvidence {
+        name = "unicode-improper";
+        fixture = ./tests/stdlib/prerequisites/unicode_improper.ex;
+        entry = "UnicodeImproperContract.main";
+        cases = map (label: { inherit label; args = [ label ]; }) [ "valid" "malformed" "bad-tail" ];
+        limit = "timeout 120 ";
+      } (label: args: ''
+        cp reference/${label} "$out/beam-${label}.out"
+        timeout 120 env -i PATH=/unavailable ${unicodeImproperApp} ${args} > "$out/native-${label}.out"
+        diff -u "$out/beam-${label}.out" "$out/native-${label}.out"
+      '') ''
         timeout 120 env -i PATH=/unavailable ${unicodeStringBare}
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("String.to_charlist/1"))' ${unicodeStringBare.src}/reachability.json
@@ -5390,18 +5397,14 @@
             has("List.to_string/1") and has("List.to_charlist/1") and
             has("String.to_charlist/1"))' "$out/reachability.json"
       '';
-      binaryAtomEvidence = pkgs.runCommand "exnative-binary-atom-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        elixirc -o beam-atoms ${./tests/stdlib/prerequisites/binary_atoms.ex}
+      binaryAtomEvidence = compareReference "binary-atom" ''
+        ${compileReference "beam-atoms" ./tests/stdlib/prerequisites/binary_atoms.ex "incompatible types given to String.to_atom/1"}
         timeout 120 elixir -pa beam-atoms -e 'BinaryAtomContract.main()' -- native_binary_default_中 > "$out/beam.out"
+        timeout 120 elixir -pa beam-atoms -e 'BinaryAtomContract.actor()' > "$out/beam-actor.out"
+      '' ''
         timeout 120 env -i PATH=/unavailable ${binaryAtomApp} native_binary_default_中 > "$out/native.out"
         diff -au "$out/beam.out" "$out/native.out"
         timeout 120 env -i PATH=/unavailable ${binaryAtomBare}
-        timeout 120 elixir -pa beam-atoms -e 'BinaryAtomContract.actor()' > "$out/beam-actor.out"
         timeout 120 env -i PATH=/unavailable ${binaryAtomActor} > "$out/actor.out"
         diff -u "$out/beam-actor.out" "$out/actor.out"
         for report in ${binaryAtomApp.src}/reachability.json ${binaryAtomBare.src}/reachability.json ${binaryAtomActor.src}/reachability.json; do
@@ -5438,18 +5441,22 @@
         "NativeSystemInformationContract.main/0" { cargoVendor = bigintVendor; pcre2 = regexPcre2.out; };
       systemInformationActor = applicationTargetWith "actor" ./tests/stdlib/native "system_information"
         "NativeSystemInformationContract.actor/0" { actorVendor = actorBigintVendor; pcre2 = regexPcre2.out; };
-      systemInformationEvidence = pkgs.runCommand "exnative-system-information-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-      } ''
-        mkdir "$out"
+      systemInformationEvidence = let
+        schedules = "1:1 2:1 4:2 4:4";
+      in compareReferenceWith {
+        flags = null;
+        copy = reference: ''cp ${reference}/beam* "$out/"'';
+      } "system-information" ''
         ERL_FLAGS="+S 1:1" timeout 120 elixir -r ${./tests/stdlib/native/system_information.ex} \
           -e 'NativeSystemInformationContract.main()' > "$out/beam.out"
-        timeout 120 env -i PATH=/unavailable ${systemInformationApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
-        for counts in 1:1 2:1 4:2 4:4; do
+        for counts in ${schedules}; do
           ERL_FLAGS="+S $counts" timeout 120 elixir -r ${./tests/stdlib/native/system_information.ex} \
             -e 'NativeSystemInformationContract.actor()' > "$out/beam-$counts.out"
+        done
+      '' ''
+        timeout 120 env -i PATH=/unavailable ${systemInformationApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        for counts in ${schedules}; do
           timeout 120 env -i PATH=/unavailable ERL_FLAGS="+S $counts" ${systemInformationActor} > "$out/actor-$counts.out"
           diff -u "$out/beam-$counts.out" "$out/actor-$counts.out"
         done
@@ -5497,14 +5504,11 @@
       '';
       localNodeApp = applicationFor ./tests/stdlib/native "local_nodes"
         "NativeLocalNodeContract.main/0" null;
-      localNodeEvidence = pkgs.runCommand "exnative-local-node-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+      localNodeEvidence = stdoutScriptEvidence {
+        name = "local-node";
+        fixture = ./tests/stdlib/native/local_nodes.ex;
+        entry = "NativeLocalNodeContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/local_nodes.ex} \
-          -e 'NativeLocalNodeContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${localNodeApp} > "$out/native.out"
         diff -u "$out/beam.out" "$out/native.out"
         report=${localNodeApp.src}/reachability.json
@@ -5614,16 +5618,14 @@
         "NativeRegistryLockContract.main/0" { actorVendor = actorBigintVendor; };
       registryTypedLockApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_typed_locks"
         "NativeRegistryTypedLockContract.main/0" { actorVendor = actorBigintVendor; };
-      registryTypedLockEvidence = pkgs.runCommand "exnative-registry-typed-lock-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      registryTypedLockEvidence = compareCorpusWith null "registry-typed-lock" ''
         for workers in 1 2 4; do
           ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
             -r ${./tests/stdlib/native/registry_typed_locks.ex} \
             -e 'NativeRegistryTypedLockContract.main()' > "$out/beam-$workers.out" 2> "$out/beam-$workers.stderr"
+        done
+      '' ''
+        for workers in 1 2 4; do
           test ! -s "$out/beam-$workers.stderr"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${registryTypedLockApp} \
             > "$out/native-$workers.out" 2> "$out/native-$workers.stderr"
@@ -5790,183 +5792,214 @@
         mkdir "$out/many"
         cp "$report" "$out/many/reachability.json"
       '';
-      standardInputEvidence = pkgs.runCommand "exnative-standard-input-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
-        printf 'aéBC\r\nλxy\nlast\r\nZ' > "$out/main.input"
-        printf '\303(\377xx\n' > "$out/malformed.input"
-        printf '%1023s🧪\r\n' "" > "$out/buffer_boundary.input"
-        printf 'éxY\r\nlast\né' > "$out/public_reads.input"
-        compare_input() {
-          entry=$1
-          program=$2
-          prefix="$out/$entry"
-          timeout 120 elixir -r ${./tests/stdlib/prerequisites/standard_input.ex} \
-            -e "NativeStandardInputContract.$entry()" < "$prefix.input" \
-            > "$prefix.beam" 2> "$prefix.beam.stderr"
-          test ! -s "$prefix.beam.stderr"
-          timeout 120 env -i PATH=/unavailable "$program" < "$prefix.input" \
-            > "$prefix.native" 2> "$prefix.native.stderr"
-          test ! -s "$prefix.native.stderr"
-          diff -u "$prefix.beam" "$prefix.native"
-        }
-        compare_input main ${standardInputApp}
-        compare_input malformed ${malformedInputApp}
-        compare_input buffer_boundary ${inputBufferBoundaryApp}
-        compare_input public_reads ${publicReadsApp}
-        coordinated_input() {
-          label=$1
-          shift
-          mkdir "$label"
-          mkfifo "$label/input" "$label/output"
-          exec 3<> "$label/input"
-          exec 4<> "$label/output"
-          "$@" < "$label/input" > "$label/output" 2> "$out/$label.stderr" 3>&- 4>&- &
-          child=$!
-          IFS= read -r -t 120 first <&4
-          IFS= read -r -t 120 second <&4
-          printf '%s\n' "$first" "$second" | LC_ALL=C sort > "$out/$label.ready"
-          diff -u <(printf 'input requested\nscheduler available\n') "$out/$label.ready"
-          printf 'answer\n' >&3
-          IFS= read -r -t 120 result <&4
-          printf '%s\n' "$result" > "$out/$label.reply"
-          wait "$child"
-          exec 3>&- 4>&-
-          test ! -s "$out/$label.stderr"
-        }
-        mkdir "$out/process-io-input"
-        mkdir "$out/process-io-read-eof"
-        for workers in 1 2 4; do
-          ERL_FLAGS="+S $workers:$workers" coordinated_input "beam-$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/standard_input.ex} -e 'NativeStandardInputContract.actors()'
-          coordinated_input "native-$workers" timeout 120 env -i PATH=/unavailable \
-            EXN_WORKER_THREADS="$workers" ${actorInputApp}
-          diff -u "$out/beam-$workers.reply" "$out/native-$workers.reply"
-          prefix="$out/process-io-input/$workers"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/process_io_input.ex} \
-            -e 'NativeProcessIOInputContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
-          test ! -s "$prefix.beam.stderr"
-          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOInputApp} \
-            > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
-            cat "$prefix.native.stderr" >&2
-            exit 1
-          fi
-          diff -u "$prefix.beam" "$prefix.native"
-          prefix="$out/process-io-read-eof/$workers"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/process_io_read_eof.ex} \
-            -e 'NativeProcessIOReadEofContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
-          test ! -s "$prefix.beam.stderr"
-          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOReadEofApp} \
-            > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
-            cat "$prefix.native.stderr" >&2
-            exit 1
-          fi
-          diff -u "$prefix.beam" "$prefix.native"
-        done
-        report=${standardInputApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.functions | has("IO.getn/1") and has("IO.getn/2") and has("IO.getn/3") and
-           has("IO.gets/1") and has("IO.gets/2") and has("io.get_line/1") and has("io.get_line/2") and
-           has("io.get_chars/2") and has("io.get_chars/3")) and
-          (.adapters | has("ExNative.Native.StandardInput.read_line/1") and
-           has("ExNative.Native.StandardInput.read_chars/2"))
-        ' "$report"
-        cp "$report" "$out/reachability.json"
-        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
-          ${malformedInputApp.src}/reachability.json
-        cp ${malformedInputApp.src}/reachability.json "$out/malformed.reachability.json"
-        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
-          ${inputBufferBoundaryApp.src}/reachability.json
-        cp ${inputBufferBoundaryApp.src}/reachability.json "$out/buffer-boundary.reachability.json"
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.functions | has("IO.read/1") and has("IO.read/2") and has("IO.iodata_empty?/1"))
-        ' ${publicReadsApp.src}/reachability.json
-        mkdir "$out/public-reads"
-        cp ${publicReadsApp.src}/reachability.json "$out/public-reads/reachability.json"
-        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
-          ${actorInputApp.src}/reachability.json
-        cp ${actorInputApp.src}/reachability.json "$out/actor.reachability.json"
-        report=${processIOInputApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.functions | has("IO.gets/1") and has("IO.getn/3") and has("io.get_line/2") and has("io.get_chars/3")) and
-          (.adapters | has("exnative_bif.io_input_device/1"))
-        ' "$report"
-        cp "$report" "$out/process-io-input/reachability.json"
-        report=${processIOReadEofApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.functions | has("IO.getn/3") and has("IO.read/2") and has("io.get_line/2")) and
-          (.adapters | has("List.flatten/1"))
-        ' "$report"
-        cp "$report" "$out/process-io-read-eof/reachability.json"
-      '';
+      standardInputEvidence =
+        let
+          workerCounts = "1 2 4";
+          entries = {
+            main = standardInputApp;
+            malformed = malformedInputApp;
+            buffer_boundary = inputBufferBoundaryApp;
+            public_reads = publicReadsApp;
+          };
+          # Each run gets fresh pipes. Verify scheduler progress before
+          # providing input to the waiting reader in both runtimes.
+          coordinator = ''
+            coordinated_input() {
+              label=$1
+              shift
+              mkdir "$label"
+              mkfifo "$label/input" "$label/output"
+              exec 3<> "$label/input"
+              exec 4<> "$label/output"
+              "$@" < "$label/input" > "$label/output" 2> "$out/$label.stderr" 3>&- 4>&- &
+              child=$!
+              IFS= read -r -t 120 first <&4
+              IFS= read -r -t 120 second <&4
+              printf '%s\n' "$first" "$second" | LC_ALL=C sort > "$out/$label.ready"
+              diff -u <(printf 'input requested\nscheduler available\n') "$out/$label.ready"
+              printf 'answer\n' >&3
+              IFS= read -r -t 120 result <&4
+              printf '%s\n' "$result" > "$out/$label.reply"
+              wait "$child"
+              exec 3>&- 4>&-
+              test ! -s "$out/$label.stderr"
+            }
+          '';
+        in compareCorpus "standard-input" ''
+          printf 'aéBC\r\nλxy\nlast\r\nZ' > "$out/main.input"
+          printf '\303(\377xx\n' > "$out/malformed.input"
+          printf '%1023s🧪\r\n' "" > "$out/buffer_boundary.input"
+          printf 'éxY\r\nlast\né' > "$out/public_reads.input"
+          for entry in ${builtins.concatStringsSep " " (builtins.attrNames entries)}; do
+            prefix="$out/$entry"
+            timeout 120 elixir -r ${./tests/stdlib/prerequisites/standard_input.ex} \
+              -e "NativeStandardInputContract.$entry()" < "$prefix.input" \
+              > "$prefix.beam" 2> "$prefix.beam.stderr"
+            test ! -s "$prefix.beam.stderr"
+          done
+          ${coordinator}
+          mkdir "$out/process-io-input"
+          mkdir "$out/process-io-read-eof"
+          for workers in ${workerCounts}; do
+            ERL_FLAGS="+S $workers:$workers" coordinated_input "beam-$workers" timeout 120 elixir \
+              -r ${./tests/stdlib/prerequisites/standard_input.ex} -e 'NativeStandardInputContract.actors()'
+            prefix="$out/process-io-input/$workers"
+            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+              -r ${./tests/stdlib/prerequisites/process_io_input.ex} \
+              -e 'NativeProcessIOInputContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+            test ! -s "$prefix.beam.stderr"
+            prefix="$out/process-io-read-eof/$workers"
+            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+              -r ${./tests/stdlib/prerequisites/process_io_read_eof.ex} \
+              -e 'NativeProcessIOReadEofContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+            test ! -s "$prefix.beam.stderr"
+          done
+        '' ''
+          ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (entry: app: ''
+            prefix="$out/${entry}"
+            timeout 120 env -i PATH=/unavailable ${app} < "$prefix.input" \
+              > "$prefix.native" 2> "$prefix.native.stderr"
+            test ! -s "$prefix.native.stderr"
+            diff -u "$prefix.beam" "$prefix.native"
+          '') entries)}
+          ${coordinator}
+          for workers in ${workerCounts}; do
+            coordinated_input "native-$workers" timeout 120 env -i PATH=/unavailable \
+              EXN_WORKER_THREADS="$workers" ${actorInputApp}
+            diff -u "$out/beam-$workers.reply" "$out/native-$workers.reply"
+            prefix="$out/process-io-input/$workers"
+            if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOInputApp} \
+              > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+              cat "$prefix.native.stderr" >&2
+              exit 1
+            fi
+            diff -u "$prefix.beam" "$prefix.native"
+            prefix="$out/process-io-read-eof/$workers"
+            if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOReadEofApp} \
+              > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+              cat "$prefix.native.stderr" >&2
+              exit 1
+            fi
+            diff -u "$prefix.beam" "$prefix.native"
+          done
+          report=${standardInputApp.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("IO.getn/1") and has("IO.getn/2") and has("IO.getn/3") and
+             has("IO.gets/1") and has("IO.gets/2") and has("io.get_line/1") and has("io.get_line/2") and
+             has("io.get_chars/2") and has("io.get_chars/3")) and
+            (.adapters | has("ExNative.Native.StandardInput.read_line/1") and
+             has("ExNative.Native.StandardInput.read_chars/2"))
+          ' "$report"
+          cp "$report" "$out/reachability.json"
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+            ${malformedInputApp.src}/reachability.json
+          cp ${malformedInputApp.src}/reachability.json "$out/malformed.reachability.json"
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+            ${inputBufferBoundaryApp.src}/reachability.json
+          cp ${inputBufferBoundaryApp.src}/reachability.json "$out/buffer-boundary.reachability.json"
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("IO.read/1") and has("IO.read/2") and has("IO.iodata_empty?/1"))
+          ' ${publicReadsApp.src}/reachability.json
+          mkdir "$out/public-reads"
+          cp ${publicReadsApp.src}/reachability.json "$out/public-reads/reachability.json"
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+            ${actorInputApp.src}/reachability.json
+          cp ${actorInputApp.src}/reachability.json "$out/actor.reachability.json"
+          report=${processIOInputApp.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("IO.gets/1") and has("IO.getn/3") and has("io.get_line/2") and has("io.get_chars/3")) and
+            (.adapters | has("exnative_bif.io_input_device/1"))
+          ' "$report"
+          cp "$report" "$out/process-io-input/reachability.json"
+          report=${processIOReadEofApp.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("IO.getn/3") and has("IO.read/2") and has("io.get_line/2")) and
+            (.adapters | has("List.flatten/1"))
+          ' "$report"
+          cp "$report" "$out/process-io-read-eof/reachability.json"
+        '';
       ioStreamApps = builtins.listToAttrs (map (entry: {
         name = entry;
         value = applicationWith ./tests/stdlib/prerequisites "io_stream"
           "NativeIOStreamContract.${entry}/0" { cargoVendor = bigintVendor; };
       }) [ "constructors" "text" "binary" "suspended" "collect" "error" ]);
-      ioStreamEvidence = pkgs.runCommand "exnative-io-stream-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      # Build the input files once. Enumerate the same entries on each
+      # side without putting an application path into the reference.
+      redirectedEvidence = {
+        name, apps, fixture, contract, inputs, nullInput ? [],
+        processFixture, processContract, processApp, completion ? false
+      }: checks:
+        let
+          each = render: pkgs.lib.concatMapStringsSep "\n" (entry:
+            render entry (if builtins.elem entry nullInput then "/dev/null"
+              else ''"$out/${entry}.input"'')) (builtins.attrNames apps);
+          workers = "1 2 4";
+        in compareCorpus name ''
+          ${inputs}
+          ${each (entry: input: ''
+            timeout 120 elixir -r ${fixture} -e "${contract}.${entry}()" < ${input} \
+              > "$out/${entry}.beam" 2> "$out/${entry}.beam.stderr"
+            test ! -s "$out/${entry}.beam.stderr"
+          '')}
+          for workers in ${workers}; do
+            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+              -r ${processFixture} -e '${processContract}.main()' \
+              > "$out/process-$workers.beam" 2> "$out/process-$workers.beam.stderr"
+            ${pkgs.lib.optionalString completion ''
+              test "$(tail -n 1 "$out/process-$workers.beam")" = completed
+            ''}
+            test ! -s "$out/process-$workers.beam.stderr"
+          done
+        '' ''
+          ${each (entry: input: ''
+            if ! timeout 120 env -i PATH=/unavailable ${apps.${entry}} < ${input} \
+              > "$out/${entry}.native" 2> "$out/${entry}.native.stderr" ||
+              [[ -s "$out/${entry}.native.stderr" ]]; then
+              cat "$out/${entry}.native.stderr" >&2
+              exit 1
+            fi
+            diff -u "$out/${entry}.beam" "$out/${entry}.native"
+            report=${apps.${entry}.src}/reachability.json
+            jq -e '.original == {} and .original_macro_expansions == {} and
+              .unmeasured_macro_functions == []' "$report"
+            mkdir "$out/${entry}"
+            cp "$report" "$out/${entry}/reachability.json"
+          '')}
+          for workers in ${workers}; do
+            if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processApp} \
+              > "$out/process-$workers.native" 2> "$out/process-$workers.native.stderr" ||
+              [[ -s "$out/process-$workers.native.stderr" ]]; then
+              cat "$out/process-$workers.native.stderr" >&2
+              exit 1
+            fi
+            diff -u "$out/process-$workers.beam" "$out/process-$workers.native"
+          done
+          ${checks}
+        '';
+      ioStreamEvidence = redirectedEvidence {
+        name = "io-stream";
+        apps = ioStreamApps;
+        fixture = ./tests/stdlib/prerequisites/io_stream.ex;
+        contract = "NativeIOStreamContract";
+        processFixture = ./tests/stdlib/prerequisites/process_io_stream.ex;
+        processContract = "NativeProcessIOStreamContract";
+        processApp = processIOStreamApp;
+        nullInput = [ "constructors" "collect" ];
+        completion = true;
+        inputs = ''
+          printf 'aé\r\nλx\nfinal' > "$out/text.input"
+          printf 'éAa\nZ' > "$out/binary.input"
+          printf 'éλx\n' > "$out/suspended.input"
+          printf 'λ' > "$out/error.input"
+        '';
       } ''
-        mkdir "$out"
-        printf 'aé\r\nλx\nfinal' > "$out/text.input"
-        printf 'éAa\nZ' > "$out/binary.input"
-        printf 'éλx\n' > "$out/suspended.input"
-        printf 'λ' > "$out/error.input"
-        compare_stream() {
-          local entry=$1 program=$2 input=$3 prefix="$out/$1"
-          timeout 120 elixir -r ${./tests/stdlib/prerequisites/io_stream.ex} \
-            -e "NativeIOStreamContract.$entry()" < "$input" > "$prefix.beam" 2> "$prefix.beam.stderr"
-          test ! -s "$prefix.beam.stderr"
-          if ! timeout 120 env -i PATH=/unavailable "$program" \
-            < "$input" > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
-            cat "$prefix.native.stderr" >&2
-            exit 1
-          fi
-          diff -u "$prefix.beam" "$prefix.native"
-        }
-        compare_stream constructors ${ioStreamApps.constructors} /dev/null
-        compare_stream text ${ioStreamApps.text} "$out/text.input"
-        compare_stream binary ${ioStreamApps.binary} "$out/binary.input"
-        compare_stream suspended ${ioStreamApps.suspended} "$out/suspended.input"
-        compare_stream collect ${ioStreamApps.collect} /dev/null
-        compare_stream error ${ioStreamApps.error} "$out/error.input"
-        ${builtins.concatStringsSep "\n" (builtins.attrValues (builtins.mapAttrs (entry: app: ''
-          report=${app.src}/reachability.json
-          jq -e '.original == {} and .original_macro_expansions == {} and
-            .unmeasured_macro_functions == []' "$report"
-          mkdir "$out/${entry}"
-          cp "$report" "$out/${entry}/reachability.json"
-        '') ioStreamApps))}
         jq -e '.functions | has("IO.stream/0") and has("IO.stream/1") and has("IO.stream/2") and
           has("IO.binstream/0") and has("IO.binstream/1") and has("IO.binstream/2")' \
           "$out/constructors/reachability.json"
-        for workers in 1 2 4; do
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/process_io_stream.ex} -e 'NativeProcessIOStreamContract.main()' \
-            > "$out/process-$workers.beam" 2> "$out/process-$workers.beam.stderr"
-          test "$(tail -n 1 "$out/process-$workers.beam")" = completed
-          test ! -s "$out/process-$workers.beam.stderr"
-          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOStreamApp} \
-            > "$out/process-$workers.native" 2> "$out/process-$workers.native.stderr" ||
-            [ -s "$out/process-$workers.native.stderr" ]; then
-            cat "$out/process-$workers.native.stderr" >&2
-            exit 1
-          fi
-          diff -u "$out/process-$workers.beam" "$out/process-$workers.native"
-        done
         report=${processIOStreamApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -5978,101 +6011,75 @@
         mkdir "$out/process"
         cp "$report" "$out/process/reachability.json"
       '';
-      ioOptionsEvidence = pkgs.runCommand "exnative-io-options-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
-        compare_options() {
-          local entry=$1 program=$2 workers=$3
-          local prefix="$out/$entry-$workers"
+      ioOptionsEvidence =
+        let
+          each = run: ''
+            check_options() {
+              local entry=$1 workers=$2
+              local prefix="$out/$entry-$workers"
+              ${run}
+            }
+            check_options standard 2
+            for workers in 1 2 4; do check_options actors "$workers"; done
+          '';
+        in compareCorpusWith null "io-options" (each ''
           ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
             -r ${./tests/stdlib/prerequisites/io_options.ex} \
             -e "NativeIOOptionsContract.$entry()" < /dev/null > "$prefix.beam" 2> "$prefix.beam.stderr"
           test ! -s "$prefix.beam.stderr"
+        '') ((each ''
+          case "$entry" in
+            standard) program=${ioOptionsApp} ;;
+            actors) program=${actorIOOptionsApp} ;;
+          esac
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$program" \
             < /dev/null > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
             cat "$prefix.native.stderr" >&2
             exit 1
           fi
           diff -u "$prefix.beam" "$prefix.native"
-        }
-        compare_options standard ${ioOptionsApp} 2
-        for workers in 1 2 4; do
-          compare_options actors ${actorIOOptionsApp} "$workers"
-        done
-        report=${ioOptionsApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.functions | has("io.getopts/0") and has("io.getopts/1")) and
-          (.adapters | has("exnative_bif.stdio_is_terminal/1"))
-        ' "$report"
-        cp "$report" "$out/reachability.json"
-        report=${actorIOOptionsApp.src}/reachability.json
-        jq -e '
-          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
-          (.functions | has("io.getopts/0") and has("io.getopts/1")) and
-          (.adapters | has("exnative_bif.io_input_device/1") and has("erlang.monitor/2"))
-        ' "$report"
-        mkdir "$out/actors"
-        cp "$report" "$out/actors/reachability.json"
-      '';
+        '') + ''
+          report=${ioOptionsApp.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("io.getopts/0") and has("io.getopts/1")) and
+            (.adapters | has("exnative_bif.stdio_is_terminal/1"))
+          ' "$report"
+          cp "$report" "$out/reachability.json"
+          report=${actorIOOptionsApp.src}/reachability.json
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("io.getopts/0") and has("io.getopts/1")) and
+            (.adapters | has("exnative_bif.io_input_device/1") and has("erlang.monitor/2"))
+          ' "$report"
+          mkdir "$out/actors"
+          cp "$report" "$out/actors/reachability.json"
+        '');
       binaryInputApps = builtins.listToAttrs (map (entry: {
         name = entry;
         value = applicationWith ./tests/stdlib/prerequisites "binary_input"
           "NativeBinaryInputContract.${entry}/0" { cargoVendor = bigintVendor; };
       }) [ "main" "untranslatable_chunk" "untranslatable_line" ]);
-      binaryInputEvidence = pkgs.runCommand "exnative-binary-input-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
+      binaryInputEvidence = redirectedEvidence {
+        name = "binary-input";
+        apps = binaryInputApps;
+        fixture = ./tests/stdlib/prerequisites/binary_input.ex;
+        contract = "NativeBinaryInputContract";
+        processFixture = ./tests/stdlib/prerequisites/process_binary_input.ex;
+        processContract = "NativeProcessBinaryInputContract";
+        processApp = processBinaryInputApp;
+        inputs = ''
+          printf 'éA\r\nñrest\nxøZ' > "$out/main.input"
+          printf 'aéB\r\nλxy\nZ' > "$out/untranslatable_chunk.input"
+          printf 'within λ\r\nfollowing\n' > "$out/untranslatable_line.input"
+        '';
       } ''
-        mkdir "$out"
-        printf 'éA\r\nñrest\nxøZ' > "$out/main.input"
-        printf 'aéB\r\nλxy\nZ' > "$out/untranslatable_chunk.input"
-        printf 'within λ\r\nfollowing\n' > "$out/untranslatable_line.input"
-        compare_input() {
-          entry=$1
-          program=$2
-          prefix="$out/$entry"
-          timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_input.ex} \
-            -e "NativeBinaryInputContract.$entry()" < "$prefix.input" \
-            > "$prefix.beam" 2> "$prefix.beam.stderr"
-          test ! -s "$prefix.beam.stderr"
-          timeout 120 env -i PATH=/unavailable "$program" < "$prefix.input" \
-            > "$prefix.native" 2> "$prefix.native.stderr"
-          test ! -s "$prefix.native.stderr"
-          diff -u "$prefix.beam" "$prefix.native"
-        }
-        ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (entry: app: ''
-          compare_input ${entry} ${app}
-          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
-            ${app.src}/reachability.json
-          mkdir "$out/${entry}"
-          cp ${app.src}/reachability.json "$out/${entry}/reachability.json"
-        '') binaryInputApps)}
         jq -e '
           (.functions | has("IO.binread/1") and has("IO.binread/2") and
            has("file.read/2") and has("file.read_line/1")) and
           (.adapters | has("ExNative.Native.StandardInput.read_binary_chars/2") and
            has("ExNative.Native.StandardInput.read_binary_line/1"))
         ' "$out/main/reachability.json"
-        for workers in 1 2 4; do
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/prerequisites/process_binary_input.ex} \
-            -e 'NativeProcessBinaryInputContract.main()' \
-            > "$out/process-$workers.beam" 2> "$out/process-$workers.beam.stderr"
-          test ! -s "$out/process-$workers.beam.stderr"
-          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processBinaryInputApp} \
-            > "$out/process-$workers.native" 2> "$out/process-$workers.native.stderr" ||
-            [ -s "$out/process-$workers.native.stderr" ]; then
-            cat "$out/process-$workers.native.stderr" >&2
-            exit 1
-          fi
-          diff -u "$out/process-$workers.beam" "$out/process-$workers.native"
-        done
         report=${processBinaryInputApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -6107,14 +6114,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      registryLockEvidence = pkgs.runCommand "exnative-registry-lock-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+      registryLockEvidence = stdoutScriptEvidence {
+        name = "registry-lock";
+        fixture = ./tests/stdlib/native/registry_lock.ex;
+        entry = "NativeRegistryLockContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/registry_lock.ex} \
-          -e 'NativeRegistryLockContract.main()' > "$out/beam.out"
         for workers in 1 2 4; do
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${registryLockApp} \
             > "$out/native-$workers.out" 2> "$out/native-$workers.stderr" ||
@@ -6136,19 +6140,17 @@
         value = applicationTargetWith "actor" ./tests/stdlib/native "registry_startup"
           "NativeRegistryStartupContract.${entry}/0" { actorVendor = actorBigintVendor; };
       }) [ "main" "invalid" ]);
-      registryStartupEvidence = pkgs.runCommand "exnative-registry-startup-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      registryStartupEvidence = compareCorpus "registry-startup" ''
+        for entry in ${pkgs.lib.escapeShellArgs (builtins.attrNames registryStartupApps)}; do
+          prefix="$out/$entry"
+          timeout 120 elixir -r ${./tests/stdlib/native/registry_startup.ex} \
+            -e "NativeRegistryStartupContract.$entry()" > "$prefix.beam" 2> "$prefix.beam.stderr"
+        done
+      '' ''
         compare_startup() {
           entry=$1
           program=$2
           prefix="$out/$entry"
-          timeout 120 elixir -r ${./tests/stdlib/native/registry_startup.ex} \
-            -e "NativeRegistryStartupContract.$entry()" > "$prefix.beam" 2> "$prefix.beam.stderr"
           test ! -s "$prefix.beam.stderr"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS=2 "$program" \
             > "$prefix.native" 2> "$prefix.native.stderr"
@@ -6166,14 +6168,11 @@
         '') registryStartupApps)}
         jq -e '.functions | has("Registry.child_spec/1")' "$out/main/reachability.json"
       '';
-      registryUniqueEvidence = pkgs.runCommand "exnative-registry-unique-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+      registryUniqueEvidence = stdoutScriptEvidence {
+        name = "registry-unique";
+        fixture = ./tests/stdlib/native/registry_unique.ex;
+        entry = "NativeUniqueRegistryContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/registry_unique.ex} \
-          -e 'NativeUniqueRegistryContract.main()' > "$out/beam.out"
         run_registry() {
           local workers=$1 application=$2 output=$3 status=0
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$application" \
@@ -6211,14 +6210,19 @@
         "NativeEtsTablesContract.main/0" { actorVendor = actorBigintVendor; };
       etsLookupDefaultApp = applicationTargetWith "actor" ./tests/stdlib/native "ets_lookup_default"
         "NativeEtsLookupDefaultContract.main/0" { actorVendor = actorBigintVendor; };
-      etsTablesEvidence = pkgs.runCommand "exnative-ets-tables-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
+      etsTablesEvidence = compareReferenceWith {
+        copy = reference: ''cp -R --no-preserve=mode ${reference}/. "$out/"'';
+      } "ets-tables" ''
         timeout 120 elixir -r ${./tests/stdlib/native/ets_tables.ex} \
           -e 'NativeEtsTablesContract.main()' > "$out/beam.out"
+        for workers in 1 2 4; do
+          prefix="$out/default-$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/native/ets_lookup_default.ex} -e 'NativeEtsLookupDefaultContract.main()' \
+            > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+        done
+      '' ''
         if ! timeout 120 env -i PATH=/unavailable ${etsTablesApp} \
           > "$out/native.out" 2> "$out/native.stderr" || [[ -s "$out/native.stderr" ]]; then
           cat "$out/native.stderr" >&2
@@ -6237,9 +6241,6 @@
         cp "$report" "$out/reachability.json"
         for workers in 1 2 4; do
           prefix="$out/default-$workers"
-          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
-            -r ${./tests/stdlib/native/ets_lookup_default.ex} -e 'NativeEtsLookupDefaultContract.main()' \
-            > "$prefix.beam" 2> "$prefix.beam.stderr"
           test ! -s "$prefix.beam.stderr"
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${etsLookupDefaultApp} \
             > "$prefix.native" 2> "$prefix.native.stderr" || [ -s "$prefix.native.stderr" ]; then
@@ -6279,14 +6280,11 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      processMonitorEvidence = pkgs.runCommand "exnative-process-monitor-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
+      processMonitorEvidence = stdoutScriptEvidence {
+        name = "process-monitor";
+        fixture = ./tests/stdlib/native/process_monitor.ex;
+        entry = "NativeProcessMonitorContract.main";
       } ''
-        mkdir "$out"
-        timeout 120 elixir -r ${./tests/stdlib/native/process_monitor.ex} \
-          -e 'NativeProcessMonitorContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${processMonitorApp} > "$out/native.out"
         diff -u "$out/beam.out" "$out/native.out"
         report=${processMonitorApp.src}/reachability.json
@@ -6622,19 +6620,21 @@
         '';
       };
       binaryBasicsApp = applicationFor ./tests/stdlib/native "binary_basics" "ErlangBinaryBasics.main/0" bigintVendor;
-      compiledBinaryPatternEvidence = pkgs.runCommand "exnative-compiled-binary-pattern-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        fixture=${./tests/stdlib/prerequisites/compiled_binary_pattern.ex}
-        for input in "zabaaba," "aaxa" "" "éaa"; do
-          elixir -r "$fixture" -e 'ErlangCompiledBinaryPatternContract.main()' -- "$input" > beam.out
-          env -i PATH=/unavailable ${compiledBinaryPatternApp} "$input" > native.out
-          diff -u beam.out native.out
-          cat native.out >> "$out/output.txt"
-        done
+      compiledBinaryPatternEvidence = argumentEvidence {
+        name = "compiled-binary-pattern";
+        fixture = ./tests/stdlib/prerequisites/compiled_binary_pattern.ex;
+        entry = "ErlangCompiledBinaryPatternContract.main";
+        cases = [
+          { label = "overlap"; args = [ "zabaaba," ]; }
+          { label = "missing"; args = [ "aaxa" ]; }
+          { label = "empty"; args = [ "" ]; }
+          { label = "unicode"; args = [ "éaa" ]; }
+        ];
+      } (label: args: ''
+        env -i PATH=/unavailable ${compiledBinaryPatternApp} ${args} > native.out
+        diff -u reference/${label} native.out
+        cat native.out >> "$out/output.txt"
+      '') ''
         report=${compiledBinaryPatternApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -6642,23 +6642,20 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
-      binaryStringEvidence = pkgs.runCommand "exnative-binary-string-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-      } ''
-        mkdir "$out"
-        fixture=${./tests/stdlib/prerequisites/binary_string.ex}
-        for case_name in default repeated empty; do
-          case "$case_name" in
-            default) args=() ;;
-            repeated) args=("aba,,,abababa,,") ;;
-            empty) args=("") ;;
-          esac
-          elixir -r "$fixture" -e 'ErlangBinaryStringPrerequisite.beam()' -- "''${args[@]}" > "$out/$case_name.beam"
-          env -i PATH=/unavailable ${binaryStringApp} "''${args[@]}" > "$out/$case_name.native"
-          diff -u "$out/$case_name.beam" "$out/$case_name.native"
-        done
+      binaryStringEvidence = argumentEvidence {
+        name = "binary-string";
+        fixture = ./tests/stdlib/prerequisites/binary_string.ex;
+        entry = "ErlangBinaryStringPrerequisite.beam";
+        cases = [
+          { label = "default"; args = []; }
+          { label = "repeated"; args = [ "aba,,,abababa,," ]; }
+          { label = "empty"; args = [ "" ]; }
+        ];
+      } (label: args: ''
+        cp reference/${label} "$out/${label}.beam"
+        env -i PATH=/unavailable ${binaryStringApp} ${args} > "$out/${label}.native"
+        diff -u "$out/${label}.beam" "$out/${label}.native"
+      '') ''
         jq -e '
           .original == {} and .original_macro_expansions == {} and
           .unmeasured_macro_functions == [] and
@@ -6667,23 +6664,21 @@
         ' ${binaryStringApp.src}/reachability.json
         cp ${binaryStringApp.src}/reachability.json "$out/reachability.json"
       '';
-      binaryBasicsEvidence = pkgs.runCommand "exnative-binary-basics-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
-        LANG = "C.UTF-8";
-        ERL_FLAGS = "+S 2:2";
-        ERL_CRASH_DUMP_SECONDS = 0;
-      } ''
-        mkdir "$out"
+      binaryBasicsEvidence = compareCorpus "binary-basics" ''
         elixir -r ${./tests/stdlib/native/binary_basics.ex} -e 'ErlangBinaryBasics.main()' > "$out/beam.out"
-        env -i PATH=/unavailable ${binaryBasicsApp} > "$out/native.out"
-        diff -u "$out/beam.out" "$out/native.out"
-        elixir ${./tests/erlang/stdlib_module_coverage.exs} ${./tests/stdlib/binary-basics-arities.tsv} \
-          binary ErlangBinaryBasics ${binaryBasicsApp.src}/reachability.json > "$out/direct.txt"
-        cp ${binaryBasicsApp.src}/reachability.json "$out/reachability.json"
         mkdir "$out/erlang-binary-to-list"
         prefix="$out/erlang-binary-to-list/result"
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/erlang_binary_to_list.ex} \
           -e 'NativeErlangBinaryToListContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+      '' ''
+        env -i PATH=/unavailable ${binaryBasicsApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        # This check reads each profile's own reachability report.
+        PATH=${pkgs.lib.makeBinPath [ elixir beam.erlang ]}:$PATH \
+          elixir ${./tests/erlang/stdlib_module_coverage.exs} ${./tests/stdlib/binary-basics-arities.tsv} \
+            binary ErlangBinaryBasics ${binaryBasicsApp.src}/reachability.json > "$out/direct.txt"
+        cp ${binaryBasicsApp.src}/reachability.json "$out/reachability.json"
+        prefix="$out/erlang-binary-to-list/result"
         test ! -s "$prefix.beam.stderr"
         timeout 120 env -i PATH=/unavailable ${erlangBinaryToListApp} \
           > "$prefix.native" 2> "$prefix.native.stderr"
@@ -6945,6 +6940,10 @@
         elixir -r ${./tests/stdlib/native/keyword.ex} -e "NativeStdlibKeyword.main()" > keyword-beam.out 2>/dev/null
         ${stdlibNativeApplications.keyword} > keyword-native.out
         diff -u keyword-beam.out keyword-native.out
+        jq -e '
+          .functions | has("Keyword.merge/2") and has("Keyword.merge/3") and
+          has("Keyword.keyword?/1") and (keys | all(startswith("Keyword.copy_keywords") | not))
+        ' ${stdlibNativeApplications.keyword.src}/reachability.json
         elixir -r ${./tests/stdlib/native/integer.ex} -e "NativeStdlibInteger.main()" > integer-beam.out 2>/dev/null
         ${stdlibNativeApplications.integer} > integer-native.out
         diff -u integer-beam.out integer-native.out

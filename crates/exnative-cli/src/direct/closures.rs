@@ -158,9 +158,13 @@ pub(super) fn lift_named(
     })
 }
 
-/// A named capture retains the module atom and its printed form. Local
-/// captures can refer to private functions and have no remote target.
-pub(super) fn capture(args: &[Term]) -> Result<Node, String> {
+pub(super) struct Capture<'a> {
+    pub(super) module: Option<&'a str>,
+    pub(super) name: &'a str,
+    pub(super) arity: usize,
+}
+
+pub(super) fn capture_target(args: &[Term]) -> Result<Capture<'_>, String> {
     let [signature] = args else {
         return Err("invalid function capture".into());
     };
@@ -180,12 +184,10 @@ pub(super) fn capture(args: &[Term]) -> Result<Node, String> {
     if let Some(name) = atom(head)
         && atom(context).is_some()
     {
-        return Ok(Node::FunctionRef {
+        return Ok(Capture {
             module: None,
-            module_atom: None,
-            name: name.to_owned(),
+            name,
             arity,
-            inspected: None,
         });
     }
     let Some((dot, _, pair)) = triple(head) else {
@@ -197,14 +199,38 @@ pub(super) fn capture(args: &[Term]) -> Result<Node, String> {
     if atom(dot) != Some(".") || list(context) != Some(&[]) {
         return Err("invalid remote capture signature".into());
     }
+    Ok(Capture {
+        module: Some(module),
+        name,
+        arity,
+    })
+}
+
+/// A named capture retains the module atom and its printed form. Local
+/// captures can refer to private functions and have no remote target.
+pub(super) fn capture(args: &[Term]) -> Result<Node, String> {
+    let Capture {
+        module,
+        name,
+        arity,
+    } = capture_target(args)?;
+    let Some(module) = module else {
+        return Ok(Node::FunctionRef {
+            module: None,
+            module_atom: None,
+            name: name.to_owned(),
+            arity,
+            inspected: None,
+        });
+    };
     let printed =
         exnative_expander::quoted::inspect_atom(module).ok_or("unsupported module spelling")?;
     let function =
         exnative_expander::quoted::remote_name(name).ok_or("unsupported function spelling")?;
     Ok(Node::FunctionRef {
         module: Some(super::module_name(module).to_owned()),
-        module_atom: Some(module.clone()),
-        name: name.clone(),
+        module_atom: Some(module.to_owned()),
+        name: name.to_owned(),
         arity,
         inspected: Some(format!("&{printed}.{function}/{arity}")),
     })

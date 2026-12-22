@@ -29,6 +29,57 @@ defmodule NativeStringIoGetUntil do
     observe_legacy()
     observe_actor()
     NativeStringIoScannerTargets.main()
+    saved(StringIoScanner, :until_eof)
+    saved(OtherStringIoScanner, :until_eof)
+    saved(StringIoScanner, :stop_after_three)
+    batches(StringIoScanner, :stop_after_three)
+    batches(OtherStringIoScanner, :until_eof)
+    returned(StringIoScanner, :stop_after_three)
+    returned(OtherStringIoScanner, :until_eof)
+    indirect(StringIoScanner, :stop_after_three)
+    indirect(OtherStringIoScanner, :until_eof)
+  end
+
+  defp deliver(device, request), do: :io.request(device, request)
+  defp forward(request, device), do: deliver(device, request)
+
+  defp open_scanner do
+    {:ok, device} = StringIO.open("abcde", capture_prompt: true)
+    device
+  end
+
+  defp scanner(owner, action), do: {:get_until, :unicode, ">", owner, action, []}
+
+  defp returned(owner, action) do
+    first = open_scanner()
+    copy = scanner(owner, action)
+    IO.inspect({forward(copy, first), StringIO.close(first)})
+  end
+
+  defp indirect(owner, action) do
+    device = open_scanner()
+    request = {:get_until, :unicode, ">", owner, action, []}
+    IO.inspect({apply(:io, :request, [device, request]), StringIO.close(device)})
+  end
+
+  defp batches(owner, action) do
+    first = open_scanner()
+    copy = _request = {:get_until, :unicode, ">", owner, action, []}
+    IO.inspect({forward(copy, first), StringIO.close(first)})
+
+    second = open_scanner()
+    IO.inspect({:io.request(second, {:requests, [copy]}), StringIO.close(second)})
+
+    third = open_scanner()
+    IO.inspect({:io.requests(third, [copy]), StringIO.close(third)})
+  end
+
+  defp saved(owner, action) do
+    device = open_scanner()
+    request = {:get_until, :unicode, ">", owner, action, []}
+    copy = request
+    reply = forward(copy, device)
+    IO.inspect({owner, action, reply, StringIO.close(device)})
   end
 
   defp observe(input, encoding, prompt, scanner) do

@@ -23,10 +23,6 @@ impl CanonicalTypes {
     pub(super) fn iter(&self) -> impl Iterator<Item = Type> + '_ {
         self.0.iter().copied().map(TypeKey::ty)
     }
-
-    pub(super) fn pop_first(&mut self) -> Option<Type> {
-        self.0.pop_first().map(TypeKey::ty)
-    }
 }
 
 impl Extend<Type> for CanonicalTypes {
