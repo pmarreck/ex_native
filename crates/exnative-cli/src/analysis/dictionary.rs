@@ -413,6 +413,10 @@ impl Analyzer<'_> {
             #[cfg(feature = "independent")]
             written_by_application: false,
             #[cfg(feature = "independent")]
+            replaced_defaults: Default::default(),
+            #[cfg(feature = "independent")]
+            written_receivers: Default::default(),
+            #[cfg(feature = "independent")]
             application_writes: Default::default(),
             module_receivers: Default::default(),
             pair_receivers: Default::default(),

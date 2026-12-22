@@ -27,7 +27,7 @@ struct Parameter {
 }
 
 type Position = (usize, usize);
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Clone)]
 struct Argument {
     site: Position,
     name: String,
@@ -42,36 +42,8 @@ pub(super) fn position(meta: &Term) -> Option<Position> {
     ))
 }
 
-fn walk<'a>(term: &'a Term, visit: &mut impl FnMut(&'a Term, &'a Term, &'a [Term])) {
-    if let Some((head, meta, args)) = triple(term)
-        && list(meta).is_some()
-    {
-        if let Some(args) = list(args) {
-            visit(head, meta, args);
-            walk(head, visit);
-            for arg in args {
-                walk(arg, visit);
-            }
-        }
-        return;
-    }
-    match term {
-        Term::Tuple(items) => {
-            for t in items {
-                walk(t, visit);
-            }
-        }
-        Term::List { items, tail } => {
-            for t in items {
-                walk(t, visit);
-            }
-            if let Some(t) = tail {
-                walk(t, visit);
-            }
-        }
-        _ => (),
-    }
-}
+pub(super) use source::ArgumentSites;
+use source::walk;
 
 fn remote(head: &Term) -> Option<(&Term, &str)> {
     let (op, _, parts) = triple(head)?;

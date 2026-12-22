@@ -1216,8 +1216,8 @@ Before the change the compiler rejected two valid programs along
 with the two invalid ones. Both targets now distinguish all four.
 The larger fixture checks 15 aliases, 44 missing handlers and an
 unbounded write. With and without the override, all 47 reference
-lines matched for one, two and four workers. More than one optional
-write to the same setting and nested replacements still need work.
+lines matched for one, two and four workers. Later checks cover multiple optional
+writes to the same setting and nested replacements.
 
 ### Dispatch from a mixed collection
 
@@ -1302,16 +1302,235 @@ it. A computed last handler must identify the application write as
 its source. The analysis revisits callers and callbacks when a
 summary changes.
 
-The stored settings test covers 17 diagnostics and four successful
+The initial stored settings test covered 17 diagnostics and four successful
 entries on each target. Four separately compiled entries matched
 pinned Mix in 24 runs across both targets with 1, 2 and 4 workers.
 The generated manifests contained no original functions, macro
 expansions or unmeasured macro functions.
 
-One case remains open. Write a valid first handler and a missing last
-handler, then invoke the first. Next replace that list with the two
-handlers in reverse order and invoke the last through Map.new. Pinned
-Mix runs both calls. The compiler joins both writes at both reads
-and rejects this sequence. Narrow the choices only where the program
-proves which write reaches the read. Keep possible concurrent writes
-and test both branches of a conditional replacement.
+### Successive writes to the same key
+
+Write a valid first handler and a missing last handler, then invoke the
+first. Replace the list with the handlers in reverse order and invoke
+the last through Map.new. The compiler previously joined both writes at
+both reads and rejected this sequence. The native and actor programs
+now match pinned Mix with 1, 2 and 4 workers.
+
+Walk straight-line control flow backwards. A complete replacement stops
+earlier writes from reaching the next read. Associate each projection
+with the read that obtained the snapshot, even when the program saves
+it until after another write. Keep the conservative union for uncertain
+branches, recursive writers, escaping callbacks and possible concurrent
+writers. Retain the key path when a field had no initial value.
+
+The focused matrix accepted 12 valid programs, reported 32 missing or
+unbounded module errors and rejected four calls with unresolved types.
+The stored settings regression script checks six successful entries per
+target and 41 diagnostics across both targets, including a spawned writer.
+
+### Settings copied into another key
+
+A receiver can come from a setting copied into another one, including
+a single field under a different name. Follow the selected path back
+to each source. Keep a set of visited projections so a cycle of copies
+terminates. Overwriting the handler removes that dependency. The label
+remains data even when its value is identical to a callable module.
+
+Before this change, both native and actor builds
+accepted a missing handler copied directly or through a field, and an
+unbounded runtime handler. Both targets now report the source setting.
+Tests cover copies through an intermediate key, a cycle, first and last
+selection, unrelated fields and overwrites. With the same handler at
+four sites, the only receiver aliases were on lines 2 and 4 at column
+35. The valid program matched pinned Mix in six runs.
+
+### Equality filters in map comprehensions
+
+A literal, a local binding and a helper argument can all select the
+same key. Preserve a symbolic argument until the call supplies it.
+If the result retains the original key, an unrestricted filter cannot
+move a label under the handler key. If it renames a selected field,
+check every value the filter could select. Keep the seed when the
+key can be absent. A known match replaces the seed.
+
+The original compiler rejected the missing handler for a literal
+filter and accepted the same program with a bound or computed key.
+Both targets now reject all three. The valid program chose aliases
+at line 2 column 59 and line 3 column 65 and matched the three lines
+from pinned Mix in all six runs.
+
+### Helpers that return pairs
+
+Follow a direct chain of helper calls back to the arguments of the
+comprehension or Enum.into callback. Parameter versions belong to
+each separate helper. A reordered key and value must keep their
+positions. Stop on recursive calls or expressions that cannot be
+resolved by substitution.
+
+Each target used to accept four missing receivers in these probes.
+Each now reports all four and accepts four valid controls. The
+combined program printed the same five lines as pinned Mix across
+both targets with one, two and four workers. The two receiver
+locations in the configuration stayed unchanged.
+
+### Excluding a key
+
+Both != and !== can exclude a key from an ordered keyword list.
+Carry a helper's comparison to its caller, preserving fields shared
+by both outcomes only once. The last surviving write wins. Keep
+a seeded value when no row survives.
+
+Ten probes on each target found five missed handlers and one
+spurious error per target before the change. All twenty outcomes
+now agree with the expected selection. The valid program matched
+eight lines of output from pinned Mix in all six runs.
+
+### Choosing between a configured default and an application write
+
+A straight-line replacement of a keyword field can make the
+configured default unreachable. Require evidence of a replacement
+at each reaching write and no earlier read. Keep startup choices
+for optional writes, escaped writers, copies, and layouts that
+might contribute independent map fields. Distinguish uses of a
+shared write helper by their call sites.
+
+Expanded arguments can lose their own locations. Use the original
+call, parameter index and resolved atom to restore the alias site.
+Carry that site with the written value through helper calls.
+Only a selected argument is a receiver. An identical label in the
+same call stays data. An overwritten config alias loses its receiver
+flag even when the replacement names the same module.
+
+The old diagnostic named Missing.Default even after unconditional
+replacement. The new checks require Missing.Handler when that is
+the replacement, and Missing.Default on an earlier read, a saved
+application snapshot or a conditional write. Both compilers
+passed their Rust tests. Both targets matched all seven lines of
+the pinned Mix program at one, two and four workers. The source
+report selected seven argument sites and excluded the label.
+
+### Nested environment reads
+
+Passing the result of Application.fetch_env! directly to
+Keyword.fetch! used to keep a stale default that disappeared if
+the read was first assigned to a variable. A nested expression
+that can only read the setting contributes all possible reads.
+An embedded writer or a call that can change it still requires
+an evaluation order.
+
+The regression uses two independent settings. Its control may
+skip the replacement and must still report the missing default.
+The combined program selected nine receiver arguments. All six
+runs matched the nine lines printed by pinned Mix.
+
+### Removed fields and literal keyword arguments
+
+A whole-list assignment can remove a handler. A subsequent
+Keyword.get then returns its own fallback. The previous contents
+of that setting must no longer trigger a missing-module error.
+When the new list has a single computed key, the written value
+can supply the handler. Keep checking that value for every field
+it can supply. An optional write can still leave the old handler.
+
+The source index now retains literal alias positions within
+keyword arguments. For each nested list require the same keys in
+the same order in the original and lowered forms. Confirm the
+resolved name against the source occurrence before assigning
+the position. An identical atom under label stays data.
+
+The compiler previously left both occurrences unmarked. Direct
+and batch writes now select only the handler at line 30 column 52
+and line 32 column 78 in the stored-settings regression. A closure
+reading after a write still reports a missing module. The combined
+program printed the same fourteen lines as pinned Mix on native
+and actor builds with one, two and four workers. The focused tests
+include a missing replacement under a computed key and a conditional
+write that can retain the default.
+
+### Replacing a whole setting
+
+The old check rejected empty lists, deletes and batches containing
+another setting. It also accepted a missing last handler passed to
+Map.new when a computed key appeared between two literal handlers.
+
+Keep the list and the read demand for each setting within a batch.
+A delete or a complete replacement removes the previous fields. A
+saved read before a delete can still observe the original handler.
+A computed key might supply the requested field unless a literal
+key takes precedence. Keyword.get selects the first match. Map.new
+selects the last one.
+
+Both targets diagnosed the missing last handler. They selected
+three exact alias locations and left an equal label atom unmarked.
+The handler and the fallback print different results. For both
+values of the computed key all seven lines matched pinned Mix on
+both targets with one, two and four workers.
+
+### Handlers between the first and last rows
+
+A reader that visits every matching pair can call a module that
+neither Keyword.get nor Map.new would choose. The old check accepted
+a missing handler between two valid entries. Pinned Mix reached
+Missing.Middle.run/0 when the computed key was handler. With label
+as the key the same comprehension called only the two valid handlers.
+A list with three literal handler keys always reached the missing one.
+
+Retain the source of each row through the generator pattern or the
+built-in Keyword.get_values call. Check the matching values even when
+the two endpoints are valid. A separate control reads both endpoints
+from one batch and leaves the intervening alias unmarked. For an
+argument containing a variable key, match the source location before
+relocating its values. For a call key also require the name and arity.
+A literal map that replaces a deleted setting can supply the handler.
+The same module under a label in the map remains data.
+
+Both targets rejected the three missing middle handlers and passed
+the two endpoint controls. The combined regression checked eight
+receiver positions and a separate handler location in the map. All
+twelve runs matched the twelve output lines and stderr of pinned Mix
+with the computed key set to handler or label, on native and actor
+targets with one, two and four workers.
+
+### Helpers that read and write a list of modules
+
+A helper can supply the list, the field name or the handler itself.
+A generator or Keyword.get_values can reach repeated entries that
+neither endpoint lookup would see. The compiler previously accepted
+a missing middle handler through both a reader and a writer. Pinned
+Mix called the missing module. It also called the module selected
+by MODULE when a writer accepted an unrestricted atom.
+
+Keep the selection until the call supplies the arguments. Track
+each direct getter at its call site. A startup read of label may
+precede a write that replaces handler. It does not read the old
+handler or the new label. A saved snapshot still sees the old
+handler. A runtime key must cover every matching entry.
+
+Both targets checked 17 selected locations in the combined program,
+including the startup label. Separate entries checked the two
+endpoints, an unbounded handler, a saved snapshot and positive and
+negative key filters. The focused script passed 50 checks across the
+two targets and the earlier stored settings script passed all 89.
+The combined program matched pinned Mix on all 27 output lines and
+stderr at one, two and four workers for each key on both targets.
+
+### Reading edited keywords
+
+Keyword.put replaces just one key. A handler on another key stays
+reachable. Keyword.delete with two arguments removes all entries for
+the supplied key. Keep these exclusions when iterating either pairs
+or the result of Keyword.get_values. A value inserted from a second
+setting retains that setting as its source.
+
+Before this change both targets accepted a missing configured
+handler after put on a label. They also missed an inserted handler
+from a second setting and incorrectly rejected a list after deleting
+its handler. Pinned Elixir called Missing.Default and Missing.Second
+respectively and yielded no values for the deleted handler. Both
+targets now agree on which configuration entries supply modules.
+A local, unconfigured literal passed to apply still follows ordinary
+runtime dispatch under decision 0011.
+
+The extended script passed 60 checks and the stored settings script
+passed 89. The two key choices again matched pinned Mix in all 12
+native and actor runs, including stderr.

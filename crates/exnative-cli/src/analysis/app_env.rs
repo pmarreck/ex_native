@@ -20,67 +20,19 @@ pub use controller::{
 };
 pub use lifecycle::ApplicationLifecycle;
 
-use super::dictionary::DictionaryKey;
 use super::pattern::{CaseClause, MatchFailure};
 use super::{Analyzer, ExprKind, RaiseKind, Type, TypedExpr};
 use crate::analysis::CanonicalTypes;
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A cell's identity: an application environment key, or a process
-/// dictionary key represented by its literal term.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum EnvKey {
-    Application(String, String),
-    Dictionary(DictionaryKey),
-    PersistentTerm(DictionaryKey),
-    LoggerPrimary,
-    LoggerModuleLevels,
-    LoggerHandlers,
-}
-
 mod operation;
 pub use operation::EnvOp;
-
-pub struct EnvCell {
-    /// A reached application write outside the generated startup loader.
-    #[cfg(feature = "independent")]
-    pub(super) written_by_application: bool,
-    /// Individual write layouts retain field choices lost in a storage union.
-    #[cfg(feature = "independent")]
-    pub(super) application_writes:
-        BTreeSet<(Option<crate::shapes::TypeKey>, crate::shapes::TypeKey)>,
-    /// An application configuration value used as the module in apply/3.
-    pub module_receivers: BTreeMap<Vec<String>, BTreeSet<String>>,
-    /// Distinguish duplicate fields even when their atom values are equal.
-    pub keyword_receivers: BTreeMap<Vec<String>, BTreeSet<(Option<bool>, usize)>>,
-    /// Only the exact field used for dispatch counts, even with repeated atoms.
-    pub pair_receivers: BTreeMap<(usize, usize), String>,
-    pub name: EnvKey,
-    /// Storage layout: the configured value and every stored value.
-    pub layout: Type,
-    /// The configured starting value, typed by its own layout.
-    pub initial: Option<TypedExpr>,
-    pub defaults: Option<TypedExpr>,
-    pub persisted: Option<TypedExpr>,
-}
-
-/// A startup projection may have no build-time atom. Its choices come
-/// from the final loader writes, never from an unrelated keyword value.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum ReceiverSource {
-    Setting,
-    Fixed {
-        key: String,
-        atom: String,
-    },
-    #[cfg(feature = "independent")]
-    Startup {
-        key: String,
-    },
-}
-
-pub(super) type ReceiverOrigins = BTreeSet<(usize, ReceiverSource)>;
+mod cell;
+#[cfg(feature = "independent")]
+pub(super) use cell::WrittenAtom;
+pub use cell::{EnvCell, EnvKey};
+pub(super) use cell::{ReceiverOrigins, ReceiverSource};
 
 #[derive(Default)]
 pub struct EnvState {
@@ -269,6 +221,10 @@ impl Analyzer<'_> {
                 );
             }
             EnvOp::Delete { .. } => {
+                #[cfg(feature = "independent")]
+                if self.stack.len() != 1 || !self.in_loader() {
+                    self.env.cells[cell].written_by_application = true;
+                }
                 self.env.deletions.insert(env_key);
                 return self.lower_environment_update(
                     op,
@@ -496,6 +452,10 @@ impl Analyzer<'_> {
         self.env.cells.push(EnvCell {
             #[cfg(feature = "independent")]
             written_by_application: false,
+            #[cfg(feature = "independent")]
+            replaced_defaults: Default::default(),
+            #[cfg(feature = "independent")]
+            written_receivers: Default::default(),
             #[cfg(feature = "independent")]
             application_writes: Default::default(),
             module_receivers: Default::default(),

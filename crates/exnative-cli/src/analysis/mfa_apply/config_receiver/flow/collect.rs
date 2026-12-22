@@ -1,6 +1,7 @@
 //! Map collectors can forward input pairs unchanged or select a
 //! configured value by pattern. Only unconditional writes can erase
 //! the original receiver under a seed key.
+mod excluded;
 use super::{ExprKind, MatchCheck, MatchStep, Source, Sources, Trace, TypedExpr, insert, lookup};
 use crate::compare::Comparison;
 use crate::shapes::TypeKey;
@@ -11,10 +12,23 @@ pub(super) enum Yield<'a> {
     Identity,
     Constant(&'a str),
     Renamed(Option<&'a str>, &'a str),
+    Filtered(Sources, Option<&'a str>),
+    Except(Sources, Option<&'a str>),
     Other,
 }
 
-pub(super) fn projection(body: &TypedExpr, input: Option<u32>) -> Yield<'_> {
+pub(super) fn projection<'a>(
+    functions: &'a std::collections::BTreeMap<super::FunctionId, super::LoweredFunction>,
+    body: &'a TypedExpr,
+    input: Option<u32>,
+    selector: impl Fn(&TypedExpr) -> Sources,
+) -> Yield<'a> {
+    let filtered = |(expr, exclude): (&'a TypedExpr, bool), dest: Option<&'a str>| match &expr.kind
+    {
+        _ if exclude => Yield::Except(selector(expr), dest),
+        ExprKind::Atom(key) => Yield::Renamed(Some(key), dest.unwrap_or(key)),
+        _ => Yield::Filtered(selector(expr), dest),
+    };
     let ExprKind::Case {
         subjects, clauses, ..
     } = &body.kind
@@ -64,11 +78,12 @@ pub(super) fn projection(body: &TypedExpr, input: Option<u32>) -> Yield<'_> {
         ExprKind::ForFilter { condition, body } if clause.checks.is_empty() => {
             // An equality test against an atom selects exactly one key
             // with either numeric comparison mode.
-            let ExprKind::Compare(Comparison::Equal | Comparison::ExactEqual, left, right) =
-                &condition.kind
-            else {
+            let ExprKind::Compare(comparison, left, right) = &condition.kind else {
                 return Yield::Other;
             };
+            if !comparison.equality() {
+                return Yield::Other;
+            }
             let atom = if original(left, Some(0)) {
                 right
             } else if original(right, Some(0)) {
@@ -76,10 +91,7 @@ pub(super) fn projection(body: &TypedExpr, input: Option<u32>) -> Yield<'_> {
             } else {
                 return Yield::Other;
             };
-            let ExprKind::Atom(name) = &atom.kind else {
-                return Yield::Other;
-            };
-            (&body.kind, Some(name.as_str()))
+            (&body.kind, Some((atom.as_ref(), comparison.negated())))
         }
         body => (body, None),
     };
@@ -95,10 +107,10 @@ pub(super) fn projection(body: &TypedExpr, input: Option<u32>) -> Yield<'_> {
     } else {
         value
     };
+    let pair = returned_pair(value, functions);
     if clause.checks.is_empty()
         && filter.is_none()
-        && let ExprKind::Tuple(fields) = &value.kind
-        && let [key, data] = fields.as_slice()
+        && let Some((key, data)) = pair
         && let ExprKind::Atom(name) = &key.kind
         && matches!(data.kind, ExprKind::Atom(_))
     {
@@ -106,17 +118,16 @@ pub(super) fn projection(body: &TypedExpr, input: Option<u32>) -> Yield<'_> {
     }
     if clause.checks.is_empty() && original(value, None) {
         return match filter {
-            Some(name) => Yield::Renamed(Some(name), name),
+            Some(expr) => filtered(expr, None),
             None => Yield::Identity,
         };
     }
-    if let ExprKind::Tuple(fields) = &value.kind
-        && let [key, data] = fields.as_slice()
+    if let Some((key, data)) = pair
         && original(data, Some(1))
     {
         if clause.checks.is_empty() && original(key, Some(0)) {
             return match filter {
-                Some(name) => Yield::Renamed(Some(name), name),
+                Some(expr) => filtered(expr, None),
                 None => Yield::Identity,
             };
         }
@@ -124,7 +135,10 @@ pub(super) fn projection(body: &TypedExpr, input: Option<u32>) -> Yield<'_> {
             return Yield::Other;
         };
         if clause.checks.is_empty() {
-            return Yield::Renamed(filter, dest);
+            return match filter {
+                Some(expr) => filtered(expr, Some(dest)),
+                None => Yield::Renamed(None, dest),
+            };
         }
         if let [MatchCheck::Predicate(check)] = clause.checks.as_slice()
             && let ExprKind::Compare(Comparison::ExactEqual, field, atom) = &check.kind
@@ -209,7 +223,9 @@ impl<'a> Trace<'a, '_> {
                 }
             }
         }
-        projection(&function.body, Some(*input))
+        projection(self.functions, &function.body, Some(*input), |_| {
+            Sources::from([Source::Unknown])
+        })
     }
 
     pub(super) fn collected(
@@ -222,6 +238,53 @@ impl<'a> Trace<'a, '_> {
     ) -> Sources {
         match projection {
             Yield::Identity => self.overlay(source, incoming, seed, layout),
+            Yield::Except(keys, dest) => {
+                let source = self.literal(source).unwrap_or(source);
+                if !matches!(source.kind, ExprKind::Map(_))
+                    && let Some(entries) = self.ordered(source, &incoming)
+                {
+                    return excluded::collect(entries, &keys, dest, &seed, layout);
+                }
+                let kept = super::without(incoming, &keys);
+                if let Some(name) = dest {
+                    let target = Sources::from([Source::Literal(name.into())]);
+                    let values = lookup(&kept, &Sources::from([Source::Unknown]), self.paths);
+                    seed.extend(insert(Sources::new(), &target, values, layout));
+                } else {
+                    seed.extend(kept);
+                }
+                seed
+            }
+            Yield::Filtered(keys, dest) => {
+                // A singleton choice is as strong as a literal. If its key
+                // occurs, the seeded value cannot survive this branch.
+                if let Some(Source::Literal(name)) = keys.first().filter(|_| keys.len() == 1) {
+                    return self.collected(
+                        source,
+                        Yield::Renamed(Some(name), dest.unwrap_or(name)),
+                        incoming,
+                        seed,
+                        layout,
+                    );
+                }
+                // Equality keeps every occurrence of the chosen key. The
+                // collector therefore sees the last one. A key can also be
+                // absent, in which case the original seed survives.
+                let table = self.overlay(source, incoming, Sources::new(), layout);
+                for key in keys {
+                    if dest.is_none() && matches!(key, Source::Unknown) {
+                        seed.extend(table.iter().cloned());
+                    } else {
+                        let key = Sources::from([key]);
+                        let selected = lookup(&table, &key, self.paths);
+                        let names = dest
+                            .map(|name| Sources::from([Source::Literal(name.into())]))
+                            .unwrap_or(key);
+                        seed.extend(insert(Sources::new(), &names, selected, layout));
+                    }
+                }
+                seed
+            }
             Yield::Renamed(key, dest) => {
                 let target = Sources::from([Source::Literal(dest.into())]);
                 let source = self.literal(source).unwrap_or(source);
@@ -287,7 +350,7 @@ impl<'a> Trace<'a, '_> {
     }
 
     fn cell_entries(&self, incoming: &Sources) -> Option<Vec<Entries<'_>>> {
-        let Source::Cell(cell, None, path) = incoming.first()? else {
+        let Source::Cell(cell, None, path, site) = incoming.first()? else {
             return None;
         };
         if incoming.len() != 1 {
@@ -311,6 +374,7 @@ impl<'a> Trace<'a, '_> {
                                     *cell,
                                     Some(super::super::sources::Position::Row(position)),
                                     path.clone(),
+                                    *site,
                                 )]);
                                 position += 1;
                                 let values = lookup(&pair, &field, self.paths);
@@ -368,11 +432,57 @@ impl<'a> Trace<'a, '_> {
             return Sources::from([Source::Collected(*index, keys.clone(), layout, Vec::new())]);
         }
         seed.extend(incoming.into_iter().map(|source| match source {
-            Source::Cell(cell, None, keys) => {
-                Source::Cell(cell, Some(super::super::sources::Position::Collected), keys)
-            }
+            Source::Cell(cell, None, keys, site) => Source::Cell(
+                cell,
+                Some(super::super::sources::Position::Collected),
+                keys,
+                site,
+            ),
             other => other,
         }));
         seed
+    }
+}
+
+// A helper can construct the same key/value pair as an inline
+// comprehension. Substitute only direct parameters and literal atoms.
+// Variable versions in the helper belong to a separate scope.
+fn returned_pair<'a>(
+    mut expr: &'a TypedExpr,
+    functions: &'a std::collections::BTreeMap<super::FunctionId, super::LoweredFunction>,
+) -> Option<(&'a TypedExpr, &'a TypedExpr)> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut seen = BTreeSet::new();
+    let mut scope: Option<BTreeMap<u32, &'a TypedExpr>> = None;
+    loop {
+        let resolve = |arg: &'a TypedExpr| match (&scope, &arg.kind) {
+            (None, _) | (_, ExprKind::Atom(_)) => Some(arg),
+            (Some(bindings), ExprKind::Variable(id)) => bindings.get(id).copied(),
+            _ => None,
+        };
+        match &expr.kind {
+            ExprKind::Tuple(fields) => {
+                let [key, value] = fields.as_slice() else {
+                    return None;
+                };
+                return Some((resolve(key)?, resolve(value)?));
+            }
+            ExprKind::Call(id, args) if seen.insert(id) => {
+                let callee = functions.get(id)?;
+                if args.len() != callee.params.len() {
+                    return None;
+                }
+                scope = Some(
+                    callee
+                        .params
+                        .iter()
+                        .zip(args)
+                        .filter_map(|((version, _), arg)| Some((*version, resolve(arg)?)))
+                        .collect(),
+                );
+                expr = &callee.body;
+            }
+            _ => return None,
+        }
     }
 }

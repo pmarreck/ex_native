@@ -3,6 +3,10 @@
 //! same options. Only the keys at the dispatching call are receivers.
 #[cfg(feature = "independent")]
 mod batches;
+#[cfg(feature = "independent")]
+mod copies;
+#[cfg(feature = "independent")]
+mod iteration;
 use super::paths::{Path, Paths};
 use crate::shapes::TypeKey;
 use std::collections::BTreeSet;
@@ -18,6 +22,8 @@ pub(super) enum Key {
 pub(super) enum Position {
     Row(usize),
     Collected,
+    #[cfg(feature = "independent")]
+    Every,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,16 +33,29 @@ pub(super) enum Side {
     First,
     #[cfg(feature = "independent")]
     Last,
+    // All occurrences, including rows hidden from both endpoints.
+    #[cfg(feature = "independent")]
+    Each,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Source {
     Parameter(usize, Vec<Selection>),
+    #[cfg(feature = "independent")]
+    EveryParameter(usize, Vec<Selection>, Selection),
+    // A list of already selected values, not raw keyword pairs.
+    #[cfg(feature = "independent")]
+    Values(Box<Source>),
     // The caller supplies the ordered pairs. Defer map insertion
     // until then so a helper can select the last duplicate key.
     Collected(usize, Vec<Selection>, TypeKey, Vec<Selection>),
     // Only an iteration of a known keyword list fixes the position.
-    Cell(usize, Option<Position>, Vec<Selection>),
+    Cell(
+        usize,
+        Option<Position>,
+        Vec<Selection>,
+        Option<*const super::TypedExpr>,
+    ),
     // A get_all_env entry needs one extra selection before the
     // receiver path begins. Its key can be supplied by a caller.
     Entry(usize, String, Vec<Selection>),
@@ -53,7 +72,7 @@ pub(super) enum Source {
     Without(Box<Source>, BTreeSet<Key>),
     Literal(String),
     #[cfg(feature = "independent")]
-    Stored(TypeKey, Option<String>),
+    Stored(TypeKey, Option<Box<crate::analysis::app_env::WrittenAtom>>),
     #[cfg(feature = "independent")]
     Batch(TypeKey, Box<Source>),
     #[cfg(feature = "independent")]
@@ -96,7 +115,7 @@ impl Source {
         match self {
             Self::Literal(name) => Key::Literal(name.clone()),
             #[cfg(feature = "independent")]
-            Self::Stored(_, Some(name)) => Key::Literal(name.clone()),
+            Self::Stored(_, Some(site)) => Key::Literal(site.name.clone()),
             Self::Parameter(index, path) if path.is_empty() => Key::Parameter(*index),
             _ => Key::Any,
         }
@@ -113,7 +132,7 @@ impl Source {
         let mut result = self.clone();
         match &mut result {
             #[cfg(feature = "independent")]
-            Self::Member(_, _, _, Side::Last) => Self::Unknown,
+            Self::Member(_, _, _, Side::Last | Side::Each) => Self::Unknown,
             Self::Member(name, _, value, _) => {
                 value
                     .as_ref()
@@ -127,7 +146,7 @@ impl Source {
             Self::Parameter(_, keys)
             | Self::Collected(_, _, _, keys)
             | Self::FieldParameter(_, _, keys)
-            | Self::Cell(_, _, keys)
+            | Self::Cell(_, _, keys, _)
             | Self::Entry(_, _, keys) => {
                 // One extra step distinguishes the leaf itself from a
                 // lookup inside it. Deeper steps cannot reach a new leaf,
@@ -155,8 +174,8 @@ impl Source {
             return via(directory.resolve_with(args, paths, collect));
         }
         let (mut roots, keys) = match self {
-            Self::Cell(index, position, keys) => (
-                Sources::from([Self::Cell(*index, *position, Vec::new())]),
+            Self::Cell(index, position, keys, site) => (
+                Sources::from([Self::Cell(*index, *position, Vec::new(), *site)]),
                 keys,
             ),
             Self::Entry(index, name, keys) => (
@@ -164,6 +183,18 @@ impl Source {
                 keys,
             ),
             Self::Parameter(index, keys) => (args[*index].clone(), keys),
+            #[cfg(feature = "independent")]
+            Self::Values(items) => return Self::values(items.resolve_with(args, paths, collect)),
+            #[cfg(feature = "independent")]
+            Self::EveryParameter(index, prefix, selector) => {
+                let input = Self::Parameter(*index, prefix.clone());
+                let selector = selector.in_caller(args);
+                let mut values = Sources::new();
+                for root in input.resolve_with(args, paths, collect) {
+                    root.matching_rows(&selector, paths, &mut values);
+                }
+                return values;
+            }
             #[cfg(feature = "independent")]
             Self::Batch(layout, item) => {
                 return Self::batch(*layout, item.resolve_with(args, paths, collect));
@@ -234,10 +265,10 @@ impl Source {
         roots
     }
 
-    pub(super) fn receivers(&self, paths: &Paths) -> BTreeSet<(usize, Path)> {
+    fn direct_receivers(&self, paths: &Paths) -> BTreeSet<(usize, Path)> {
         let (index, keys) = match self {
-            Self::Via(directory) => return directory.receivers(paths),
-            Self::Cell(index, _, keys) => (index, keys.as_slice()),
+            Self::Via(directory) => return directory.direct_receivers(paths),
+            Self::Cell(index, _, keys, _) => (index, keys.as_slice()),
             Self::Entry(index, name, keys) => match keys.split_first() {
                 Some((
                     Selection {
@@ -258,10 +289,12 @@ impl Source {
             _ => return BTreeSet::new(),
         };
         let mut start = Path::default();
-        if let Self::Cell(_, position, _) = self {
+        if let Self::Cell(_, position, _, _) = self {
             match position {
                 Some(Position::Row(i)) => start.position = Some(*i),
                 Some(Position::Collected) => start.collected = true,
+                #[cfg(feature = "independent")]
+                Some(Position::Every) => (),
                 None => (),
             }
         }
@@ -313,7 +346,9 @@ pub(super) fn field(index: usize, values: &Sources) -> Sources {
                 .next()
                 .map(|value| value.guarded(tests.iter().cloned())),
             Source::Via(directory) if index == 1 => Some(*directory.clone()),
-            Source::Fetched(cell) if index == 1 => Some(Source::Cell(*cell, None, Vec::new())),
+            Source::Fetched(cell) if index == 1 => {
+                Some(Source::Cell(*cell, None, Vec::new(), None))
+            }
             Source::Pair(position, source) => (*position == index).then(|| *source.clone()),
             Source::Parameter(arg, keys) if keys.is_empty() => {
                 Some(Source::FieldParameter(*arg, index, Vec::new()))
@@ -442,6 +477,8 @@ impl Source {
     fn contains_layout(&self, layout: TypeKey) -> bool {
         match self {
             #[cfg(feature = "independent")]
+            Self::Values(item) => item.contains_layout(layout),
+            #[cfg(feature = "independent")]
             Self::Batch(shape, item) => layout == *shape || item.contains_layout(layout),
             Self::Member(_, shape, item, _) => layout == *shape || item.contains_layout(layout),
             Self::Via(item)
@@ -477,4 +514,50 @@ impl Source {
             Self::Guarded(pending, Box::new(value))
         }
     }
+}
+
+impl Source {
+    pub(super) fn receivers(&self, paths: &Paths) -> BTreeSet<(usize, Path)> {
+        #[cfg(feature = "independent")]
+        if !paths.copies.is_empty() {
+            return self.copied_receivers(paths);
+        }
+        self.direct_receivers(paths)
+    }
+}
+
+// Keep a helper's comparison symbolic until the caller supplies the key.
+pub(super) fn compare_keys(
+    left: &Source,
+    right: &Source,
+    equal: &Sources,
+    different: &Sources,
+) -> Sources {
+    let (a, b) = (left.key(), right.key());
+    if matches!((&a, &b), (Key::Literal(_), Key::Literal(_))) {
+        return if a == b {
+            equal.clone()
+        } else {
+            different.clone()
+        };
+    }
+    let test = |same| Test(a.clone(), b.clone(), same);
+    // Keep shared fields unconditional. Branching every unrelated field
+    // at every step would double its number of guards on each row.
+    equal
+        .intersection(different)
+        .cloned()
+        .chain(
+            equal
+                .difference(different)
+                .cloned()
+                .map(|v| v.guarded([test(true)])),
+        )
+        .chain(
+            different
+                .difference(equal)
+                .cloned()
+                .map(|v| v.guarded([test(false)])),
+        )
+        .collect()
 }

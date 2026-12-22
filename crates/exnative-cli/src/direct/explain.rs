@@ -6,6 +6,19 @@ use serde_json::json;
 pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Result<String> {
     let mut report = serde_json::to_value(&program.reachability)?;
     let mut occurrences = Vec::new();
+    let written: std::collections::BTreeSet<_> = program
+        .application_env
+        .iter()
+        .flat_map(|cell| &cell.written_receivers)
+        .map(|atom| {
+            (
+                atom.file.as_str(),
+                atom.line,
+                atom.column,
+                atom.name.as_str(),
+            )
+        })
+        .collect();
     // A tuple may carry the same module atom as data. Only the first
     // element of a startup tuple actually selected by a supervisor plan
     // acts as a receiver. Keep the file in the join for Mix projects.
@@ -48,7 +61,12 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                 let forwarded = fact.role == Role::Value
                     && !fact.assumed
                     && !fact.typespec
-                    && (refs
+                    && (written.contains(&(
+                        refs.source.files[fact.file].as_str(),
+                        fact.line,
+                        fact.column,
+                        module.as_str(),
+                    )) || refs
                         .receivers
                         .contains(&(fact.line, fact.column, module.clone()))
                         || refs
@@ -78,6 +96,9 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                     let Some(cell) = program.application_env.iter().find(|cell| {
                         matches!(&cell.name, EnvKey::Application(a, k) if a == app && k == key)
                     }) else {return false};
+                    if cell.replaced_defaults.contains(keys) {
+                        return false;
+                    }
                     if !cell
                         .module_receivers
                         .get(keys)

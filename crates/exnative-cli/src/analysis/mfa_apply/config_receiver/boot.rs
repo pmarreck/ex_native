@@ -16,7 +16,7 @@ impl Analyzer<'_> {
             .hydrate(&self.env.cells, self.project.runtime_writes.iter())
     }
 
-    pub(super) fn in_loader(&self) -> bool {
+    pub(in crate::analysis) fn in_loader(&self) -> bool {
         self.stack.first().is_some_and(|frame| {
             Some(&frame.source.module) == self.project.runtime_loader.as_ref()
                 && frame.source.name == "load"

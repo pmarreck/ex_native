@@ -34,6 +34,19 @@ impl Program {
                 continue;
             };
             let keys = paths.keys(path);
+            #[cfg(feature = "independent")]
+            if let Some(sites) = paths.origins.get(&(index, keys.to_vec())) {
+                cell.written_receivers.extend(
+                    sites
+                        .iter()
+                        .filter(|atom| atoms.contains(&atom.name))
+                        .cloned(),
+                );
+            }
+            #[cfg(feature = "independent")]
+            if paths.replaced.contains(&(index, keys.to_vec())) {
+                cell.replaced_defaults.insert(keys.to_vec());
+            }
             if atoms.is_empty() {
                 return Err(Diagnostic::error(
                     "EXN-CONFIG-MODULE",

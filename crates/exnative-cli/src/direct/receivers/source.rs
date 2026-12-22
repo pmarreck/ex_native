@@ -2,13 +2,14 @@
 //! may return several aliases at the same argument position. Keep these
 //! distinct from a bare alias used in a tuple or a direct call.
 use super::{
-    Argument, BTreeMap, Flow, Position, Term, atom, child_modules, directory_roles, is_true,
-    position, remote, returns, triple, walk,
+    Argument, BTreeMap, Flow, Position, References, Term, atom, child_modules, directory_roles,
+    is_true, list, position, remote, returns, triple,
 };
 
 #[derive(Default)]
 pub(super) struct Arguments {
     literals: BTreeMap<Argument, Position>,
+    keywords: BTreeMap<Argument, PairSites>,
     pub(super) fields: BTreeMap<(Position, String), Position>,
     branches: BTreeMap<Argument, Vec<Position>>,
 }
@@ -50,6 +51,7 @@ impl Flow {
     pub(in crate::direct) fn enter(&mut self, file: usize, forms: &Term) {
         self.file = file;
         self.source.literals.clear();
+        self.source.keywords.clear();
         self.source.fields.clear();
         self.source.branches.clear();
         self.literal_returns.clear();
@@ -88,6 +90,17 @@ impl Flow {
                 }
             }
             for (index, arg) in args.iter().enumerate() {
+                if let Some(fields) = PairSites::read(arg) {
+                    self.source.keywords.insert(
+                        Argument {
+                            site,
+                            name: name.into(),
+                            arity: args.len(),
+                            index,
+                        },
+                        fields,
+                    );
+                }
                 if let Some((op, meta, _)) = triple(arg)
                     && atom(op) == Some("__aliases__")
                     && let Some(alias) = position(meta)
@@ -120,5 +133,209 @@ impl Flow {
                 }
             }
         });
+    }
+}
+
+impl Flow {
+    pub(in crate::direct) fn argument_sites(&self) -> ArgumentSites {
+        ArgumentSites {
+            atoms: self.source.literals.clone(),
+            keywords: self.source.keywords.clone(),
+        }
+    }
+}
+
+// Expansion turns alias arguments into bare atoms. Match the exact
+// call and parameter position before carrying a location into analysis.
+#[derive(Default)]
+pub(in crate::direct) struct ArgumentSites {
+    atoms: BTreeMap<Argument, Position>,
+    keywords: BTreeMap<Argument, PairSites>,
+}
+
+impl ArgumentSites {
+    pub(in crate::direct) fn locate(
+        &self,
+        meta: &Term,
+        name: &str,
+        args: &mut [crate::wire::Expr],
+        refs: &References,
+    ) {
+        let Some(site) = position(meta).filter(|_| !is_true(meta, "generated")) else {
+            return;
+        };
+        let arity = args.len();
+        for (index, arg) in args.iter_mut().enumerate() {
+            let key = Argument {
+                site,
+                name: name.into(),
+                arity,
+                index,
+            };
+            if let Some(&alias) = self.atoms.get(&key) {
+                locate_atom(alias, arg, refs);
+            } else if let Some(fields) = self.keywords.get(&key) {
+                fields.locate(arg, refs);
+            }
+        }
+    }
+}
+
+fn locate_atom((line, column): Position, arg: &mut crate::wire::Expr, refs: &References) {
+    if let crate::wire::Node::Atom { value, .. } = &arg.node
+        && refs.source.modules.get(value).is_some_and(|facts| {
+            facts.iter().any(|fact| {
+                !fact.assumed && !fact.typespec && (fact.line, fact.column) == (line, column)
+            })
+        })
+    {
+        arg.span.line = line as u32;
+        arg.span.column = column as u32;
+        arg.span.end_line = None;
+        arg.span.end_column = None;
+    }
+}
+
+// Validate the whole key sequence at each level. A macro can change
+// the arity or reorder fields. Duplicate keys keep their own positions.
+#[derive(Clone)]
+struct PairSites {
+    map: bool,
+    fields: Vec<(FieldKey, Option<FieldSite>)>,
+}
+#[derive(Clone, PartialEq, Eq)]
+enum FieldKey {
+    Atom(String),
+    Variable(Position),
+    Call(Position, String, usize),
+}
+#[derive(Clone)]
+enum FieldSite {
+    Alias(Position),
+    Nested(PairSites),
+}
+impl PairSites {
+    fn read(term: &Term) -> Option<Self> {
+        let mut fields = Vec::new();
+        let (map, items) = if let Some((head, _, args)) = triple(term)
+            && atom(head) == Some("%{}")
+        {
+            (true, list(args)?)
+        } else {
+            (false, list(term)?)
+        };
+        for item in items {
+            let [key, value] = super::tuple(item) else {
+                return None;
+            };
+            let key = match key {
+                Term::Atom(name) => FieldKey::Atom(name.clone()),
+                _ => {
+                    // A variable key keeps its own position through expansion.
+                    // Require that exact occurrence before relocating any value.
+                    let (head, meta, context) = triple(key)?;
+                    let name = atom(head)?;
+                    if let Some(args) = list(context) {
+                        FieldKey::Call(position(meta)?, name.into(), args.len())
+                    } else {
+                        atom(context)?;
+                        FieldKey::Variable(position(meta)?)
+                    }
+                }
+            };
+            let field = if let Some((head, meta, _)) = triple(value)
+                && atom(head) == Some("__aliases__")
+            {
+                position(meta).map(FieldSite::Alias)
+            } else {
+                Self::read(value).map(FieldSite::Nested)
+            };
+            fields.push((key, field));
+        }
+        fields
+            .iter()
+            .any(|(_, site)| site.is_some())
+            .then_some(Self { map, fields })
+    }
+    fn locate(&self, arg: &mut crate::wire::Expr, refs: &References) {
+        use crate::wire::Node;
+        let matches = |expected: &FieldKey, key: &crate::wire::Expr| {
+            let site = (key.span.line as usize, key.span.column as usize);
+            match (expected, &key.node) {
+                (FieldKey::Atom(name), Node::Atom { value, .. }) => name == value,
+                (FieldKey::Call(original, called, arity), Node::Call { name, args, .. }) => {
+                    *original == site && called == name && *arity == args.len()
+                }
+                (FieldKey::Variable(original), Node::Variable { .. }) => *original == site,
+                _ => false,
+            }
+        };
+        let locate = |site: &Option<FieldSite>, value: &mut crate::wire::Expr| match site {
+            Some(FieldSite::Alias(alias)) => locate_atom(*alias, value, refs),
+            Some(FieldSite::Nested(fields)) => fields.locate(value, refs),
+            None => (),
+        };
+        if self.map {
+            let Node::Map { entries } = &mut arg.node else {
+                return;
+            };
+            if self.fields.len() == entries.len()
+                && self
+                    .fields
+                    .iter()
+                    .zip(entries.iter())
+                    .all(|((expected, _), (key, _))| matches(expected, key))
+            {
+                for ((_, site), (_, value)) in self.fields.iter().zip(entries) {
+                    locate(site, value);
+                }
+            }
+            return;
+        }
+        let Node::List { items, tail: None } = &mut arg.node else {
+            return;
+        };
+        if items.len() != self.fields.len() || !self.fields.iter().zip(items.iter()).all(|((expected, _), item)| {
+            matches!(&item.node, Node::Tuple { items } if matches!(items.as_slice(), [key, _] if matches(expected, key)))
+        }) {
+            return;
+        }
+        for ((_, site), item) in self.fields.iter().zip(items) {
+            if let Node::Tuple { items } = &mut item.node
+                && let [_, value] = items.as_mut_slice()
+            {
+                locate(site, value);
+            }
+        }
+    }
+}
+pub(super) fn walk<'a>(term: &'a Term, visit: &mut impl FnMut(&'a Term, &'a Term, &'a [Term])) {
+    if let Some((head, meta, args)) = triple(term)
+        && list(meta).is_some()
+    {
+        if let Some(args) = list(args) {
+            visit(head, meta, args);
+            walk(head, visit);
+            for arg in args {
+                walk(arg, visit);
+            }
+        }
+        return;
+    }
+    match term {
+        Term::Tuple(items) => {
+            for t in items {
+                walk(t, visit);
+            }
+        }
+        Term::List { items, tail } => {
+            for t in items {
+                walk(t, visit);
+            }
+            if let Some(t) = tail {
+                walk(t, visit);
+            }
+        }
+        _ => (),
     }
 }

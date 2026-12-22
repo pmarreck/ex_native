@@ -6,6 +6,11 @@ mod calls;
 mod collect;
 #[cfg(feature = "independent")]
 mod concat;
+#[cfg(feature = "independent")]
+mod iteration;
+mod list;
+#[cfg(feature = "independent")]
+mod sequence;
 mod summary;
 mod verify;
 #[cfg(feature = "independent")]
@@ -26,12 +31,18 @@ struct Summary<'a> {
     returned: Sources,
     #[cfg(feature = "independent")]
     writes: writes::Writes,
+    #[cfg(feature = "independent")]
+    lists: sequence::Lists,
     receivers: BTreeMap<Source, &'a Span>,
 }
 
 struct Trace<'a, 'b> {
     #[cfg(feature = "independent")]
     writes: Option<writes::Writes>,
+    #[cfg(feature = "independent")]
+    lists: sequence::Lists,
+    #[cfg(feature = "independent")]
+    item: Sources,
     shapes: &'b crate::shapes::Shapes,
     map_fields: BTreeMap<usize, Sources>,
     // A literal right operand guarantees overwrites even when bound to a variable.
@@ -71,7 +82,15 @@ impl<'a> Trace<'a, '_> {
             return result
                 .into_iter()
                 .map(|v| match v {
-                    Source::Literal(name) => Source::Stored(expr.ty.canonical_key(), Some(name)),
+                    Source::Literal(name) => Source::Stored(
+                        expr.ty.canonical_key(),
+                        Some(Box::new(crate::analysis::app_env::WrittenAtom {
+                            name,
+                            file: expr.span.file.clone(),
+                            line: expr.span.line as usize,
+                            column: expr.span.column as usize,
+                        })),
+                    ),
                     Source::Unknown => Source::Stored(expr.ty.canonical_key(), None),
                     other => other,
                 })
@@ -187,7 +206,11 @@ impl<'a> Trace<'a, '_> {
                 for child in expr.children() {
                     self.visit(child, vars, subjects);
                 }
-                Sources::from([Source::Cell(*cell, None, Vec::new())])
+                #[cfg(feature = "independent")]
+                let site = self.writes.as_ref().map(|_| std::ptr::from_ref(expr));
+                #[cfg(not(feature = "independent"))]
+                let site = None;
+                Sources::from([Source::Cell(*cell, None, Vec::new(), site)])
             }
             ExprKind::Maps {
                 operation: MapsOperation::List(MapPart::Entries),
@@ -210,6 +233,21 @@ impl<'a> Trace<'a, '_> {
                 result.extend(pair(1, self.visit(&fields[1], vars, subjects)));
                 result
             }
+            #[cfg(feature = "independent")]
+            ExprKind::ForLoop {
+                source,
+                domain: ForDomain::List(_),
+                body,
+            } => {
+                let incoming = self.visit(source, vars, subjects);
+                let items = self.items(incoming, body, vars);
+                let outer = std::mem::replace(&mut self.item, items);
+                self.visit(body, vars, subjects);
+                self.item = outer;
+                Sources::from([Source::Unknown])
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::ForItem { .. } if !self.item.is_empty() => self.item.clone(),
             ExprKind::ForCollect {
                 collection: ForCollection::Map { .. },
                 seed,
@@ -229,55 +267,27 @@ impl<'a> Trace<'a, '_> {
                 self.visit(body, vars, subjects);
                 self.collected(
                     source,
-                    collect::projection(body, None),
+                    collect::projection(self.functions, body, None, |selector| {
+                        if let ExprKind::Variable(version) = selector.kind
+                            && let Some(values) = vars.get(&version)
+                            && !values.is_empty()
+                            && values
+                                .iter()
+                                .all(|v| matches!(v, Source::Literal(_) | Source::Parameter(..)))
+                        {
+                            return values.clone();
+                        }
+                        self.shapes
+                            .exact_atoms(selector.ty)
+                            .map(|names| names.iter().cloned().map(Source::Literal).collect())
+                            .unwrap_or_else(|| Sources::from([Source::Unknown]))
+                    }),
                     incoming,
                     seed,
                     expr.ty.canonical_key(),
                 )
             }
-            ExprKind::List { items, tail } => {
-                let mut roots = tail
-                    .as_ref()
-                    .map(|t| self.visit(t, vars, subjects))
-                    .unwrap_or_default();
-                let mut entries = Vec::new();
-                #[cfg(feature = "independent")]
-                let mut batches = Vec::new();
-                for item in items {
-                    if let ExprKind::Tuple(pair) = &item.kind
-                        && let [key, value] = pair.as_slice()
-                    {
-                        let keys = self.visit(key, vars, subjects);
-                        let fields = self.visit(value, vars, subjects);
-                        entries.push((keys, fields));
-                    } else {
-                        let values = self.visit(item, vars, subjects);
-                        #[cfg(feature = "independent")]
-                        if self.writes.is_some() && self.shapes.is_list_domain(item.ty) {
-                            batches.push((item, values));
-                        }
-                        #[cfg(not(feature = "independent"))]
-                        let _ = values;
-                    }
-                }
-                #[cfg(feature = "independent")]
-                if !batches.is_empty() {
-                    roots.extend(Source::batch(expr.ty.canonical_key(), self.join(&batches)));
-                }
-                // A keyword lookup chooses the first match. A map
-                // collector consumes the very same list in forward order.
-                for (keys, fields) in entries.iter().rev() {
-                    roots = insert(roots, keys, fields.clone(), expr.ty.canonical_key());
-                }
-                if tail.is_none() && entries.len() == items.len() && !entries.is_empty() {
-                    #[cfg(feature = "independent")]
-                    if self.writes.is_some() {
-                        writes::duplicates(&entries, expr.ty.canonical_key(), &mut roots);
-                    }
-                    self.entries.insert(std::ptr::from_ref(expr), entries);
-                }
-                roots
-            }
+            ExprKind::List { .. } => self.list(expr, vars, subjects),
             ExprKind::Map(entries) => {
                 let mut roots = Sources::new();
                 let mut fields_written = Vec::new();
@@ -466,7 +476,7 @@ impl<'a> Trace<'a, '_> {
                 {
                     args.extend_from_slice(captures);
                 }
-                self.call(id, inputs, &args, expr.ty.canonical_key())
+                self.call(id, inputs, &args, expr)
             }
             _ => {
                 // Descendants may contain a dispatch. A comparison or a

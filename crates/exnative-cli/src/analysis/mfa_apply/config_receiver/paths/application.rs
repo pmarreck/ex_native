@@ -43,6 +43,12 @@ impl Paths {
         self
     }
 
+    pub(in super::super) fn has_field(&self, cell: usize, names: &[String]) -> bool {
+        self.leaves
+            .iter()
+            .any(|leaf| leaf.cell == cell && leaf.keys == names)
+    }
+
     pub(in super::super) fn application_fields(
         &self,
     ) -> std::collections::BTreeSet<(usize, Vec<String>)> {
@@ -136,5 +142,19 @@ impl Paths {
         if unknown {
             atoms.clear();
         }
+    }
+}
+
+impl Paths {
+    pub(in super::super) fn replace_defaults(
+        &mut self,
+        fields: std::collections::BTreeSet<(usize, Vec<String>)>,
+    ) {
+        if fields.is_empty() {
+            return;
+        }
+        self.leaves
+            .retain(|leaf| !fields.contains(&(leaf.cell, leaf.keys.clone())));
+        self.replaced.extend(fields);
     }
 }

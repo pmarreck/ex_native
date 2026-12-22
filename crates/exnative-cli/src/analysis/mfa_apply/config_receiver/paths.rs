@@ -31,6 +31,15 @@ struct Leaf {
 
 #[derive(Default)]
 pub(super) struct Paths {
+    #[cfg(feature = "independent")]
+    pub(super) replaced: std::collections::BTreeSet<(usize, Vec<String>)>,
+    #[cfg(feature = "independent")]
+    pub(super) origins: std::collections::BTreeMap<
+        (usize, Vec<String>),
+        std::collections::BTreeSet<crate::analysis::app_env::WrittenAtom>,
+    >,
+    #[cfg(feature = "independent")]
+    pub(super) copies: std::collections::BTreeMap<usize, super::sources::Sources>,
     collected:
         std::collections::BTreeMap<usize, std::collections::BTreeMap<Vec<String>, Vec<String>>>,
     leaves: Vec<Leaf>,

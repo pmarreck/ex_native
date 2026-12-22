@@ -1,7 +1,6 @@
 //! Resolve the effects of a call even when the returned container
 //! has a more precise rule than the callee's generic return summary.
 use super::{FunctionId, Sources, Trace, TypedExpr, insert, lookup, pair, without};
-use crate::shapes::TypeKey;
 
 impl<'a> Trace<'a, '_> {
     pub(super) fn call(
@@ -9,15 +8,16 @@ impl<'a> Trace<'a, '_> {
         id: &FunctionId,
         inputs: &'a [TypedExpr],
         args: &[Sources],
-        layout: TypeKey,
+        expr: &TypedExpr,
     ) -> Sources {
+        let layout = expr.ty.canonical_key();
         self.dependencies.insert(id.clone());
         let callee = self.known.get(id);
 
         if let Some(callee) = callee {
             #[cfg(feature = "independent")]
             if self.writes.is_some() {
-                for (cell, source) in &callee.writes {
+                for (cell, source, site) in &callee.writes {
                     let values = source.resolve_with(args, self.paths, &|index, output, values| {
                         self.overlay_argument(
                             index.and_then(|i| inputs.get(i)),
@@ -26,7 +26,15 @@ impl<'a> Trace<'a, '_> {
                             output,
                         )
                     });
-                    self.record(*cell, values);
+                    let mut site = *site;
+                    if self
+                        .functions
+                        .get(id)
+                        .is_some_and(|f| std::ptr::eq(&f.body, site.store))
+                    {
+                        site.caller = Some(std::ptr::from_ref(expr));
+                    }
+                    self.record(*cell, site, values);
                 }
             }
             for (source, &span) in &callee.receivers {
@@ -41,6 +49,21 @@ impl<'a> Trace<'a, '_> {
                 for origin in origins {
                     self.receivers.entry(origin).or_insert(span);
                 }
+            }
+        }
+        #[cfg(feature = "independent")]
+        if let [roots, keys] = args
+            && id.module == "Keyword"
+            && self.functions.get(id).is_some_and(|f| f.native_helper)
+        {
+            match id.name.as_str() {
+                "get_values" => {
+                    return super::Source::values(super::Source::matching_values(
+                        roots, keys, false, self.paths,
+                    ));
+                }
+                "delete" => return without(roots.clone(), keys),
+                _ => (),
             }
         }
         if let [incoming, seed, ..] = args
@@ -87,6 +110,21 @@ impl<'a> Trace<'a, '_> {
             let mut result = pair(0, found);
             result.extend(pair(1, without(roots.clone(), keys)));
             return result;
+        }
+        // Attribute a direct getter's snapshot to its invocation. The
+        // same getter can read different fields on either side of a write.
+        #[cfg(feature = "independent")]
+        if self.writes.is_some()
+            && let Some(f) = self.functions.get(id)
+            && let super::ExprKind::EnvRead { cell, present, .. } = &f.body.kind
+            && matches!(present.kind, super::ExprKind::EnvValue)
+        {
+            return Sources::from([super::Source::Cell(
+                *cell,
+                None,
+                Vec::new(),
+                Some(std::ptr::from_ref(expr)),
+            )]);
         }
         callee
             .into_iter()

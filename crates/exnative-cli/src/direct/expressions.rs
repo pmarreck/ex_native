@@ -87,7 +87,7 @@ pub(super) fn expression(
             node: Node::Variable { version },
         });
     }
-    let node = match term {
+    let mut node = match term {
         Term::Binary(bytes) => Node::Binary {
             hex: super::bits::hex(bytes),
         },
@@ -341,6 +341,11 @@ pub(super) fn expression(
             }
         }
     };
+    if let Node::Call { name, args, .. } = &mut node
+        && let Some((_, meta, _)) = triple(term)
+    {
+        refs.argument_sites.locate(meta, name, args, &refs.report);
+    }
     if let Node::FunctionRef {
         module_atom: Some(module),
         name,

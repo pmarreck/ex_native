@@ -38,6 +38,10 @@ pub(super) fn summaries<'a>(
                 writes: writer
                     .filter(|p| p.runtime_loader.as_ref() != Some(&id.module))
                     .map(|_| Default::default()),
+                #[cfg(feature = "independent")]
+                lists: BTreeMap::new(),
+                #[cfg(feature = "independent")]
+                item: Default::default(),
                 shapes,
                 map_fields: BTreeMap::new(),
                 literals: BTreeMap::new(),
@@ -55,10 +59,11 @@ pub(super) fn summaries<'a>(
             }
             let receivers = trace.receivers;
             #[cfg(feature = "independent")]
-            let writes = trace.writes;
+            let (writes, lists) = (trace.writes, trace.lists);
             let summary = known.entry(id.clone()).or_default();
             #[cfg(feature = "independent")]
             if let Some(writes) = writes {
+                summary.lists.extend(lists);
                 let previous = summary.writes.len();
                 summary.writes.extend(writes);
                 changed |= previous != summary.writes.len();

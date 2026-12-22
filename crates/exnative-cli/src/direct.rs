@@ -220,6 +220,7 @@ fn translate(
     flow: &mut receivers::Flow,
     helper: bool,
 ) -> Result<Compilation, Failure> {
+    refs.argument_sites = flow.argument_sites();
     let mut functions = Vec::new();
     let (mut modules, warnings) = match result {
         Expansion::Modules {
@@ -433,6 +434,7 @@ fn translate(
 
 #[derive(Default)]
 struct Lowering {
+    argument_sites: receivers::ArgumentSites,
     exports: exports::Exports,
     literal_atoms: BTreeSet<String>,
     declared: std::collections::BTreeMap<String, structs::Declaration>,

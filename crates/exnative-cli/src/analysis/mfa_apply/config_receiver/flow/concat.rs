@@ -22,7 +22,10 @@ impl<'a> Trace<'a, '_> {
                     result.insert(value.clone());
                     continue;
                 };
-                if *side != Side::Last && !seen.contains(key) {
+                // Concatenation preserves every row, including an entry
+                // shadowed by the same key in a different part.
+                result.insert(value.clone().on_side(Side::Each));
+                if matches!(side, Side::First | Side::Both) && !seen.contains(key) {
                     result.insert(value.clone().on_side(Side::First));
                 }
             }
@@ -32,7 +35,7 @@ impl<'a> Trace<'a, '_> {
         for (expr, values) in parts.iter().rev() {
             for value in values {
                 if let Source::Member(Key::Literal(key), _, _, side) = value
-                    && *side != Side::First
+                    && matches!(side, Side::Last | Side::Both)
                     && !seen.contains(key)
                 {
                     result.insert(value.clone().on_side(Side::Last));
