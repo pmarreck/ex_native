@@ -43,7 +43,20 @@ impl Analyzer<'_> {
         let ExprKind::Call(target, _) = &callback.invocation.kind else {
             unreachable!()
         };
-        let mut pending = vec![target.clone()];
+        self.collect_server_exits(vec![target.clone()], reasons);
+    }
+
+    // A failing terminate/2 replaces the original exit. Visit the lowered
+    // helpers after all starts have been analyzed, including later starts.
+    pub(in crate::analysis) fn termination_exits(&self, reasons: &mut CanonicalTypes) {
+        self.collect_server_exits(self.servers.terminators.iter().cloned().collect(), reasons);
+    }
+
+    fn collect_server_exits(
+        &self,
+        mut pending: Vec<super::FunctionId>,
+        reasons: &mut CanonicalTypes,
+    ) {
         let mut measured = BTreeSet::new();
         while let Some(function) = pending.pop() {
             if !measured.insert(function.clone()) {

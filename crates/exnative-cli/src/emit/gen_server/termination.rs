@@ -13,17 +13,24 @@ pub(super) fn emit<'a>(
 ) {
     rust.push_str("move |_actor, _reason, _server_arg1, _message, _banner| Box::pin(async move { ");
     if let Some(callback) = &plan.terminate {
-        rust.push_str("let _server_arg0 = _reason.0.clone(); let (_reason, _banner) = match ");
+        rust.push_str("let _server_arg0 = _reason.0.clone(); let (_reason, _banner, _terminate_failed) = match ");
         Callback::Terminate.protect(callback, indices, rust, line, mappings, representation);
         let failure = actor_exit_reason("error", representation);
-        write!(rust, " {{ Ok(_) => (_reason, _banner), Err(error) => ({failure}, Some(error.server_banner())) }}; ").unwrap();
+        write!(rust, " {{ Ok(_) => (_reason, _banner, false), Err(error) if matches!(error.source_error(), RuntimeError::Thrown(_)) => (_reason, _banner, false), Err(error) => ({failure}, Some(error.server_banner()), true) }}; ").unwrap();
     }
+    // OTP ignores thrown callback returns. A new failure is reported even
+    // if its exit reason would normally suppress a shutdown report.
+    let failed = if plan.terminate.is_some() {
+        "_terminate_failed || "
+    } else {
+        ""
+    };
     let state = plan.state.expect("initialized server has state");
     let state_text = crate::emit::case::value_text("&_server_arg1", state, representation);
     let name = crate::emit::case::value_text("&name", Type::ATOM, representation);
     write!(
         rust,
-        "if !actor_runtime::ExitReason::is_shutdown(&_reason) {{ "
+        "if {failed}!actor_runtime::ExitReason::is_shutdown(&_reason) {{ "
     )
     .unwrap();
     if let Some(policy) = &plan.report_policy {

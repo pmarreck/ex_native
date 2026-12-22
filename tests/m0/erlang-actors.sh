@@ -30,7 +30,10 @@ awk '
     if (index($0, ":translation_effects." name "(") != 1) exit 1
     ++seen[key]
     id = key "_" seen[key]
-    if (seen[key] == 1) print id > "controls"
+    if (seen[key] == 1) {
+      print id > "controls"
+      print "translation_effects__" key > "entries.txt"
+    }
     calls[++count] = id
     print "  def " id "(), do: " $0
   }
@@ -75,4 +78,5 @@ case $4 in
   *) exit 2 ;;
 esac
 test "$(wc -l <controls)" = 5
+cp entries.txt "$out/entries.txt"
 for n in 1 2 4; do test "$(wc -l <"$out/$n")" = 19; done

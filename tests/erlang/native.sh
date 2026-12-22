@@ -10,9 +10,17 @@ source "$1" || exit
 project=$2
 application=$3
 manifest=$4
+actors=$5
 setup erlang-native
 entries=$(grep -cv '^\(#.*\)\?$' "$manifest")
-(( entries >= 150 )) || die "expected at least 150 native oracle entries, found $entries"
+(( entries >= 155 )) || die "expected at least 155 native oracle entries, found $entries"
+# The two manifests must partition every returning call in the pinned
+# survey. Sorting without deduplication catches overlap between targets.
+grep -vE '^(#|$)' "$manifest" >"$work/covered" || exit
+cat "$actors" >>"$work/covered" || exit
+LC_ALL=C sort "$work/covered" >"$work/actual" || exit
+LC_ALL=C sort "$project/entries.txt" >"$work/expected" || exit
+diff -u "$work/expected" "$work/actual" || die 'Erlang survey coverage differs'
 cp -r --no-preserve=mode,ownership "$project" "$work/project" || exit
 run 0 env -i PATH=/unavailable "$application"
 cp "$stdout" "$work/native.out" || exit

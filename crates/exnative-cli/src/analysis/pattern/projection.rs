@@ -205,11 +205,21 @@ impl Analyzer<'_> {
                 (narrowed.steps, fields.clone())
             }
             _ => {
+                // Only the full set of alternatives has the recursive projection.
+                // A root receive still records that result in the mailbox.
+                let recursive = if members.len() == self.shapes.alternatives(&subject.ty).len() {
+                    self.shapes.recursive_tuple_field(subject.ty)
+                } else {
+                    None
+                };
                 let output: Vec<_> = (0..arity)
                     .map(|field| {
-                        let body = self
-                            .shapes
-                            .union(members.iter().map(|(_, types)| types[field]));
+                        let body = match recursive {
+                            Some((index, slot)) if field == index => slot,
+                            _ => self
+                                .shapes
+                                .union(members.iter().map(|(_, types)| types[field])),
+                        };
                         if plan.receive
                             && subject.steps.is_empty()
                             && pinned.is_empty()

@@ -120,6 +120,7 @@ defmodule ServerCrashes do
     EventCrash.run(:next)
     EventCrash.run(:expired)
     LifecycleCrash.run()
+    TerminateExit.run()
     CrashFrames.erlang(:fail, :failed)
     CrashFrames.erlang(:detail, {:failed, 42})
     CrashFrames.erlang(:other, :other)
@@ -138,6 +139,11 @@ defmodule ServerCrashes do
     BuiltinCrash.run(:element)
     BuiltinCrash.run(:length)
     BuiltinCrash.run(:badmap)
+    BuiltinCrash.run(:tuple_size)
+    BuiltinCrash.run(:bit_size)
+    BuiltinCrash.run(:byte_size)
+    BuiltinCrash.run(:part)
+    BuiltinCrash.run(:part_pair)
     ClientDepth.run()
   end
 end
@@ -288,65 +294,16 @@ defmodule EventCrash do
   end
 end
 
-defmodule LifecycleCrash do
-  use GenServer
-  @impl GenServer
-  def init(:raise), do: raise("bad init")
-  def init(_), do: {:ok, :done}
-
-  @impl GenServer
-  def terminate(_reason, :done), do: raise("bad stop")
-
-  def run do
-    case GenServer.start(__MODULE__, :raise) do
-      {:error, {%RuntimeError{message: reason}, [{__MODULE__, :init, 1, _} | tail]}} ->
-        IO.inspect({reason, tail === [
-          {:gen_server, :init_it, 2, [file: ~c"gen_server.erl", line: 2276]},
-          {:gen_server, :init_it, 6, [file: ~c"gen_server.erl", line: 2236]},
-          {:proc_lib, :init_p_do_apply, 3, [file: ~c"proc_lib.erl", line: 333]}
-        ]})
-      _ -> IO.puts("wrong startup")
-    end
-    {:ok, pid} = GenServer.start(__MODULE__, :ok)
-    ref = Process.monitor(pid)
-    try do
-      GenServer.stop(pid)
-    catch
-      :exit, {{%RuntimeError{message: text}, [{__MODULE__, :terminate, 2, _} | tail]}, {GenServer, :stop, [^pid, :normal, :infinity]}} ->
-        IO.inspect({:stop, text, tail === shutdown()})
-      :exit, _ -> IO.puts("wrong exit")
-    end
-    receive do
-      {:DOWN, ^ref, :process, ^pid, {%RuntimeError{message: text}, [{__MODULE__, :terminate, 2, _} | tail]}} ->
-        IO.inspect({:down, text, tail === shutdown()})
-      {:DOWN, ^ref, :process, ^pid, _} -> IO.puts("wrong stop reason")
-    end
-    {:ok, other} = :gen_server.start(__MODULE__, :ok, [])
-    try do
-      :gen_server.stop(other)
-    catch
-      :exit, {%RuntimeError{message: text}, [{__MODULE__, :terminate, 2, _} | tail]} ->
-        IO.inspect({:bare_stop, text, tail === shutdown()})
-      :exit, _ -> IO.puts("wrong bare exit")
-    end
-  end
-
-  defp shutdown do
-    [
-      {:gen_server, :try_terminate, 3, [file: ~c"gen_server.erl", line: 2482]},
-      {:gen_server, :terminate, 9, [file: ~c"gen_server.erl", line: 2733]},
-      {:proc_lib, :init_p_do_apply, 3, [file: ~c"proc_lib.erl", line: 333]}
-    ]
-  end
-end
-
 defmodule CallbackBoundary do
   use GenServer
   @impl GenServer
   def init(n), do: {:ok, n}
 
   @impl GenServer
-  def handle_call(:boom, _, _), do: raise("async failed")
+  def handle_call(:boom, {pid, _}, _) do
+    wait_for_client(pid)
+    raise "async failed"
+  end
   def handle_call(:leave, _, _), do: exit(:leaving)
   def handle_call(:caught, _, state) do
     try do
@@ -357,6 +314,17 @@ defmodule CallbackBoundary do
   end
 
   def handle_call(:deep, _, state), do: {:reply, first(), state}
+  # A request can arrive before the client starts waiting. Only crash
+  # when its next receive has suspended, so the stack is well defined.
+  defp wait_for_client(pid) do
+    true = :erlang.yield()
+    case Process.info(pid, :current_function) do
+      {:current_function, {:gen, op, n}} when op in [:receive_response, :wait_response] and n in [2, 3] -> :ok
+      {:current_function, _} -> wait_for_client(pid)
+      _ -> raise "request client vanished"
+    end
+  end
+
 
   defp first, do: {:first, second()}
   defp second, do: {:second, third()}
@@ -411,6 +379,15 @@ defmodule CallbackBoundary do
         CrashFrames.call(tail)
       _ -> IO.puts("wrong alias failure")
     end
+    {:ok, first} = GenServer.start(__MODULE__, 1)
+    single = :gen_server.send_request(first, :boom)
+    {:error, _} = :gen_server.wait_response(single, :infinity)
+    {:ok, second} = GenServer.start(__MODULE__, 2)
+    ids = :gen_server.send_request(second, :boom, :request, :gen_server.reqids_new())
+    {{:error, _}, :request, _} = :gen_server.wait_response(ids, :infinity, true)
+    {:ok, third} = GenServer.start(__MODULE__, 3)
+    more = :gen_server.send_request(third, :boom, :request, :gen_server.reqids_new())
+    {{:error, _}, :request, _} = :gen_server.receive_response(more, :infinity, true)
 
     {:ok, another} = GenServer.start(__MODULE__, 1)
     watch = Process.monitor(another)
@@ -493,6 +470,11 @@ defmodule BuiltinCrash do
   def handle_call(:element, _, x), do: {:reply, :erlang.element(x, {:a, :b}), x}
   def handle_call(:length, _, x), do: {:reply, :erlang.length(x), x}
   def handle_call(:badmap, _, x), do: {:reply, :erlang.map_size(x), x}
+  def handle_call(:tuple_size, _, x), do: {:reply, :erlang.tuple_size(x), x}
+  def handle_call(:bit_size, _, x), do: {:reply, :erlang.bit_size(x), x}
+  def handle_call(:byte_size, _, x), do: {:reply, :erlang.byte_size(x), x}
+  def handle_call(:part, _, x), do: {:reply, :erlang.binary_part(x, 0, 1), x}
+  def handle_call(:part_pair, _, x), do: {:reply, :erlang.binary_part(x, {-1, 1}), x}
 
   def run(request) do
     {:ok, pid} = GenServer.start(__MODULE__, 0)

@@ -1607,3 +1607,49 @@ argument was a non-map. Emit the existing runtime failure for that case
 as well. A separate source comparison observes evaluation of the argument
 once, the offending term in BadMapError and a successful map size in
 both native and actor builds.
+
+### Asynchronous waits and size errors
+
+The crash fixture checks 447 lines in 36 reports at one, two and four
+workers. It covers wait_response and receive_response for an individual
+request and a collection. The server yields until the requesting
+process is in the expected OTP wait. The client exposes the wait
+after evaluating the arguments and restores its previous frame on
+return or cancellation. Only the native gen_server helpers supply
+those wait frames.
+
+A failing tuple_size, byte_size or bit_size operation reports the
+original argument in both the caller and monitor stacks. The native
+and actor comparisons also check a raw badarg catch, the translated
+exception and the order of effects for statically incompatible inputs.
+
+### Binary slice failures
+
+Both forms of binary_part preserve a nonbinary subject and the original
+position and length arguments. The expanded comparison checks 484 lines
+in 38 reports on one, two and four workers. Each bad call must produce
+the same argument list in the caller and in the monitor. Independent
+native and actor programs also check range errors and side effects.
+The separate expander comparison matched all 996 modules.
+
+### Failed initialization and termination
+
+The pinned comparison checks 524 lines across 43 reports for each of
+one, two and four workers. Failed initialization returns the startup
+reason. A throw in terminate/2 is an ordinary callback return. An exit
+in terminate/2 replaces the original reason and reports the callback
+stack, even for normal, shutdown and a two-element shutdown tuple.
+Returning those reasons normally remains quiet.
+
+The original implementation incorrectly delivered nocatch for a throw.
+It also returned error to a caller while the monitor received the actual
+shutdown tuple. Both observers now receive the same replacement reason,
+including an exit in a private helper. The test also checks a caught
+exit and a separate monitored process outside the server.
+
+The integrated program requests stacktraces in other functions. Building
+the termination entry separately exposed missing source locations in a
+program without those requests. Both builds must produce the same five
+termination reports and 15 observations. The comparison retains the
+callback location, OTP frames, message and state. It covers these local
+GenServer scenarios, leaving general Logger startup to its own check.

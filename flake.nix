@@ -1127,7 +1127,7 @@
       '';
       erlangActorComparison = pkgs.runCommand "exnative-erlang-actor-comparison" {} ''
         diff -ru ${erlangActorOracle} ${independentErlangActors}
-        touch "$out"
+        cp ${independentErlangActors}/entries.txt "$out"
       '';
       independentErlangManifest = independentTest "erlang-manifest" ./tests/m0/erlang-manifest.sh
         "${erlangManifestInputs} rust ${dynamicFloatShort}/lib" "";
@@ -1158,12 +1158,12 @@
         tar -xzf contents.tar.gz --strip-components=1 -C "$out" src/telemetry.erl src/telemetry_app.erl src/telemetry_sup.erl src/telemetry_pt.erl src/telemetry_ets.erl src/telemetry_handler_table.erl src/telemetry_test.erl src/telemetry.hrl
       '';
       independentErlangFunctions = independentTest "erlang-functions" ./tests/m0/independent-erlang-functions.sh
-        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex} ${telemetrySource} ${beam.erlang.src}/lib/kernel/include/logger.hrl" "";
+        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex} ${./tests/project/gen-server/monitored-stop.ex} ${telemetrySource} ${beam.erlang.src}/lib/kernel/include/logger.hrl" "";
       erlangFunctionsOracle = pkgs.runCommand "exnative-erlang-functions-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
       } ''
-        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex} ${telemetrySource}
+        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex} ${./tests/project/gen-server/monitored-stop.ex} ${telemetrySource}
       '';
       erlangSourceComparison = pkgs.runCommand "exnative-erlang-source-comparison" {} ''
         diff -ru ${erlangFunctionsOracle} ${independentErlangFunctions}
@@ -7178,7 +7178,7 @@
         for part in mix.exs lib src entries.txt; do
           diff -ru ${erlangReferenceProject}/"$part" ${erlangNativeProject}/"$part"
         done
-        bash ${./tests/erlang/native.sh} ${cliHelpersFor "erlang-native"}/cli-helpers.sh ${erlangNativeProject} ${erlangNativeApplication} ${./tests/erlang/native-manifest.txt}
+        bash ${./tests/erlang/native.sh} ${cliHelpersFor "erlang-native"}/cli-helpers.sh ${erlangNativeProject} ${erlangNativeApplication} ${./tests/erlang/native-manifest.txt} ${erlangActorComparison}
         touch "$out"
       '';
       pathExport = pkgs.runCommand "exnative-path-export" {

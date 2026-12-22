@@ -459,6 +459,7 @@ tests/project/gen-server/init-timeout.ex
 tests/project/gen-server/interop.ex
 tests/project/gen-server/missing-callbacks.ex
 tests/project/gen-server/monitored.ex
+tests/project/gen-server/monitored-stop.ex
 tests/project/gen-server/reply-layout.ex
 tests/project/application-defaults.ex
 tests/project/child-defaults.ex

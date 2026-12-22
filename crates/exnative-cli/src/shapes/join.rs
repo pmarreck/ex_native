@@ -123,7 +123,7 @@ impl Shapes {
 impl ShapeLayout {
     // Tuple tag evidence is indexed by the original semantic type, which
     // changes when we join facts or discard them at a call boundary.
-    fn map_fields(mut self, field: impl FnMut(Type) -> Type) -> Self {
+    pub(super) fn map_fields(mut self, field: impl FnMut(Type) -> Type) -> Self {
         let merged = self.shape.project(field);
         // Argument widening discards correlated facts. A join may restore
         // them only when both sides supplied complete target information.

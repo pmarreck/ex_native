@@ -1642,6 +1642,12 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 }
                 // A self tail call reuses its frame but starts a new source invocation.
                 process_info::enter_function(&mut rust, &function.origin, representation);
+                if representation.actor_context
+                    && capabilities.contains_key("gen-server")
+                    && let Some(api) = actor_frames::response_wait(function)
+                {
+                    write!(rust, "let _client = actor_runtime::gen_server::waiting(_actor, None, actor_runtime::gen_server::CallApi::{api}, false); ").unwrap();
+                }
                 rust.push_str(if looping { "return Ok(" } else { "    Ok(" });
                 let _moved = moves::ClauseScope::enter(moves::single_use_parameters(
                     representation.shapes,
@@ -4030,6 +4036,7 @@ fn expression<'a>(
             rust.push_str("})?; \"ok\" }");
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::ActorYield => rust.push_str(r#"{ tokio::task::yield_now().await; "true" }"#),
         ExprKind::ActorGroupLeader { kernel: false } => rust.push_str("_actor.group_leader()"),
         ExprKind::ActorGroupLeader { kernel: true } => {
             rust.push_str("_actor.kernel_group_leader()")
@@ -8577,7 +8584,24 @@ fn expression<'a>(
             if representation.bigint {
                 rust.push_str("Integer::Small(");
             }
-            if let (Repr::Shape(id), Some(Shape::Union(members))) =
+            let error = || {
+                bif_error(
+                    expr,
+                    if *in_bytes { "byte_size" } else { "bit_size" },
+                    "BitSizeType",
+                    *actor_arguments,
+                    |_| "_bit_input.clone()".into(),
+                    representation,
+                )
+            };
+            if !representation
+                .shapes
+                .alternatives(&value.ty)
+                .iter()
+                .any(|ty| ty.is_bit_sequence())
+            {
+                write!(rust, "Err::<usize, _>({})?", error()).unwrap();
+            } else if let (Repr::Shape(id), Some(Shape::Union(members))) =
                 representation.shapes.layout(value.ty)
                 && members.iter().any(|ty| !ty.is_bit_sequence())
             {
@@ -8593,15 +8617,7 @@ fn expression<'a>(
                     )
                     .unwrap();
                 }
-                let name = if *in_bytes { "byte_size" } else { "bit_size" };
-                let error = bif_error(
-                    expr,
-                    name,
-                    "BitSizeType",
-                    *actor_arguments,
-                    |_| "_bit_input.clone()".into(),
-                    representation,
-                );
+                let error = error();
                 write!(rust, "_ => return Err({error}), }})").unwrap();
             } else {
                 rust.push_str("_bit_input.bit_view().bits");
@@ -8626,7 +8642,14 @@ fn expression<'a>(
                 rust.push_str("; ");
             }
             let subject = args[0].ty;
-            let input = if let (Repr::Shape(id), Some(Shape::Union(members))) =
+            let input = if !representation
+                .shapes
+                .alternatives(&subject)
+                .iter()
+                .any(|ty| ty.is_binary())
+            {
+                "None".into()
+            } else if let (Repr::Shape(id), Some(Shape::Union(members))) =
                 representation.shapes.layout(subject)
             {
                 let binary = members

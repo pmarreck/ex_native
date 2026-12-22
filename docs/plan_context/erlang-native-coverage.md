@@ -463,3 +463,51 @@ recursive union separately from its current members. Regression tests
 cover nested lists, a new alternative, narrowing, unrelated unions and
 exit-cycle resets. Both build preferences still match all 19 results at
 one, two and four workers.
+
+### URI components and paths
+
+Both release preferences match 3,696 lines for 154 shared entries.
+The manifest covers parsing, recomposition, normalization and relative
+resolution. An isolated request for normalize/1 links both helper
+sources. The handwritten comparison verifies every field of the parsed
+map and uses sorted keys and an unlimited display width for one line
+per entry.
+
+Differential probes against OTP covered 67,200 parses, 11,575
+recompositions, 12,680 normalizations and 6,580 resolutions. A separate
+matrix of 1,352 reference and base maps exposed 528 mismatches. All
+1,352 agreed after distinguishing missing and empty paths, retaining
+binary segments through dot removal and handling Unicode conversion
+failures in lists. The native and actor fixture matched at one, two
+and four workers. These results apply to the tested inputs. OTP quirks
+include accepting a hexadecimal suffix after a bracketed IPv6 address
+and returning invalid port text as a binary even for charlist input.
+
+### All 160 Erlang survey entries
+
+Both build preferences matched 3699 lines in the generated native
+program and 155 results in each handwritten comparison. Five additional
+entries require actors. Their 19 cases match OTP with one, two and four
+workers. Each entry requires EXN-TARGET on the native target. The test
+now compares the combined manifests against every name in the pinned
+survey. Sorting preserves duplicates, so a duplicate cannot hide a
+missing call. Negative controls removed an entry, repeated a native
+one and substituted an actor-only entry. Each change failed the check.
+
+One run differed at line 3101 because OTP enumerated the atom keys
+of a set in a different order. The input and the separate reference
+generator now sort all eight sets:to_list/1 results. Opposite atom
+allocation orders reproduce the old difference and agree on all eight
+corrected lists. Native and actor runs with one, two and four workers
+matched the pinned results. Removing, adding, duplicating, reordering
+or changing a member in the captured output fails byte comparison.
+
+The last shared entry, gb_trees.from_orddict/1, consumes sorted pairs
+in order. The compiler recognizes a recursive field in a tuple result
+when the leaf stays fixed and new children match the previous field
+exactly. It then checks the complete recursive result on the next
+analysis pass. Tests keep equal storage with different atom sets apart,
+preserve tuple tags and reject a changing remainder. The standalone
+comparison also checked a 257-node tree, its root, traversal and lookup.
+This closes the current survey. It does not establish support for
+arbitrary OTP programs.

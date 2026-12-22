@@ -1079,3 +1079,47 @@ nested tuples, lists and maps. The test reads two fields from different
 containers and returns them in reverse order. Map keys are literals.
 Operators with unresolved result types and arbitrary computed bodies
 remain open.
+
+### Registry expressions and guard failures
+
+OTP returns the final operand of andalso or orelse when evaluation
+reaches it. Only the preceding operands must be booleans. A failed
+operation in a guard rejects the row. Within a body it becomes EXIT
+at that position, so surrounding tuples, lists, maps and calls still
+see a value. count_select counts only a true result.
+
+A helper can insert an expression in a match body or forward the
+complete specification. Both paths retain possible bindings when the
+variable name is computed. A dynamic element index can return any
+tuple field or EXIT. Before this change the computed variable case
+compiled and failed while decoding all bindings. The revised 58-line
+fixture agrees with OTP on one, two and four workers. The negative
+control still rejects an unresolved choice between a literal constant
+and a predicate before code generation.
+
+### Registry list and map projections
+
+The actor comparison covers hd, tl and map_get on results constructed
+inline and passed through helpers. The two choices of a computed hd
+or tl expression return different types through the same function.
+A map value containing a variable yields the binding, while a map
+inside const keeps that atom literal. Empty lists and missing keys
+produce EXIT inside the containing tuple. All 63 selection lines
+match the pinned reference at each worker count.
+
+A mixed choice of const and a predicate still has no decoder. The
+negative test requires a diagnostic for that case. Other operations
+outside the runtime match language also remain unsupported.
+
+### Registry literal and evaluated operands
+
+Projection now keeps both forms of the operand until the operator is
+known. Choosing const or is_integer covers the previously rejected
+case. Choosing const or hd on a list containing a match variable
+distinguishes the literal variable from its bound value. Both
+count_select branches are exercised, yielding zero and two matches.
+
+All 65 selection lines and the remaining Registry outputs matched
+pinned OTP with one, two and four workers. A runtime operator read
+from the environment still produces EXN-REGISTRY-UNSUPPORTED. This
+comparison covers the supported match language only.

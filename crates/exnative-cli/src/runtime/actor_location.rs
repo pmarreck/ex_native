@@ -52,6 +52,10 @@ impl<R> ProcessSignals<R> {
     }
 
     fn current_function(&self) -> Location {
+        #[cfg(feature = "actor-client-frames")]
+        if let Some(frame) = *self.client_frames.lock().unwrap() {
+            return frame.location();
+        }
         self.location
             .lock()
             .unwrap()

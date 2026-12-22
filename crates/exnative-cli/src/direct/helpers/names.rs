@@ -60,6 +60,7 @@ pub(in crate::direct) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.Erlang.StringParts" => "string",
         "Elixir.ExNative.Std.Erlang.String" => "string",
         "Elixir.ExNative.Std.Erlang.UriString" => "uri_string",
+        "Elixir.ExNative.Std.Erlang.UriPaths" => "uri_string",
         "Elixir.ExNative.Std.Erlang.IoLib" => "io_lib",
         "Elixir.ExNative.Std.Macro" => "Elixir.Macro",
         "Elixir.ExNative.Std.StringIO" => "Elixir.StringIO",

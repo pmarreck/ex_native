@@ -119,7 +119,7 @@ defmodule NativeOracle.Generator do
           Enum.map_join(calls, "\n", fn {{module, name}, args} ->
             arguments = Enum.map_join(args, ", ", &(&1 |> Macro.escape() |> Macro.to_string()))
             options =
-              if entry in ["proplists__to_map__1", "translation_effects__map_ops__2"],
+              if entry in ["proplists__to_map__1", "translation_effects__map_ops__2", "uri_string__parse__1"],
                 do: ", custom_options: [sort_maps: true]",
                 else: ""
             "    IO.inspect(#{call(module, name, arguments)}#{options})"

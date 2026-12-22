@@ -271,6 +271,20 @@ fn is_tail_child(kind: &ExprKind, child: &TypedExpr) -> bool {
 
 // A parked client has no error to unwind. Keep the live call sites
 // with the same tail and actor boundaries as source error stacks.
+pub(super) fn response_wait(function: &crate::analysis::LoweredFunction) -> Option<&'static str> {
+    let origin = &function.origin;
+    if !function.native_helper || origin.module != "gen_server" {
+        return None;
+    }
+    match (origin.name.as_str(), origin.arity) {
+        ("wait_response", 2) => Some("Wait2"),
+        ("wait_response", 3) => Some("Wait3"),
+        ("receive_response", 2) => Some("Receive2"),
+        ("receive_response", 3) => Some("Receive3"),
+        _ => None,
+    }
+}
+
 pub(super) fn clients(program: &Program) -> Frames<'_> {
     use crate::analysis::RequestKind;
     let mut frames = Frames::new();
@@ -279,7 +293,7 @@ pub(super) fn clients(program: &Program) -> Frames<'_> {
     }
 
     // Propagate backwards once, including tail transfers. Only the
-    // non-tail edges on paths to a synchronous call need live frames.
+    // non-tail edges on paths to a response wait need live frames.
     let synchronous = |expr: &TypedExpr| {
         matches!(&expr.kind, ExprKind::GenServerRequest(request)
             if request.kind == RequestKind::Call && request.multi.is_none())
@@ -288,6 +302,9 @@ pub(super) fn clients(program: &Program) -> Frames<'_> {
     let mut clients = BTreeSet::new();
     let mut work = Vec::new();
     for (id, function) in &program.functions {
+        if response_wait(function).is_some() && clients.insert(id) {
+            work.push(id);
+        }
         function.body.walk(&mut |expr| match &expr.kind {
             ExprKind::Call(next, _) | ExprKind::TailCall { target: next, .. } => {
                 parents.entry(next).or_default().push(id);

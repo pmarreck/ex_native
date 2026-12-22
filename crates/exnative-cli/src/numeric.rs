@@ -807,6 +807,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::ActorSelf
+            | ExprKind::ActorYield
             | ExprKind::ActorGroupLeader { .. }
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)

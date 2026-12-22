@@ -18,6 +18,9 @@ impl crate::RuntimeError {
             if let Some(builtin) = &failure.builtin
                 && let Some(args) = builtin.arguments.frame_arguments()
             {
+                if failure.cause.argument_trailing_newline() {
+                    text.push('\n');
+                }
                 let module = crate::inspect_atom(builtin.module);
                 text.push_str(&format!("\n    {module}.{}{args}", builtin.function));
             }
@@ -55,7 +58,7 @@ pub fn report<M, R: ExitReason, D>(
 
 // Keep call sites on the suspended future. Tokio reinstalls the scope
 // on every poll, including after a worker change, and on cancellation.
-// Only the actual synchronous wait publishes a snapshot to the server.
+// Only the response wait publishes a snapshot to the server.
 use crate::SourceFrame;
 
 #[derive(Clone, Copy)]
@@ -63,6 +66,10 @@ pub enum CallApi {
     Elixir,
     Erlang2,
     Erlang3,
+    Wait2,
+    Wait3,
+    Receive2,
+    Receive3,
 }
 
 // Two OTP frames precede the call site and its non-tail parents.
@@ -109,11 +116,24 @@ pub(super) struct ClientFrame {
 }
 
 type Waiting = std::sync::Mutex<Option<ClientFrame>>;
-pub struct ActiveFrame<'a>(&'a Waiting);
+impl ClientFrame {
+    // A helper's private receive loop is an implementation detail. A
+    // process inspecting this wait sees the OTP entry point instead.
+    pub(super) fn location(self) -> (&'static str, &'static str, usize) {
+        match self.api {
+            CallApi::Elixir | CallApi::Erlang2 | CallApi::Erlang3 => ("gen", "do_call", 4),
+            CallApi::Wait2 => ("gen", "wait_response", 2),
+            CallApi::Wait3 => ("gen", "wait_response", 3),
+            CallApi::Receive2 => ("gen", "receive_response", 2),
+            CallApi::Receive3 => ("gen", "receive_response", 3),
+        }
+    }
+}
+pub struct ActiveFrame<'a>(&'a Waiting, Option<ClientFrame>);
 
 impl Drop for ActiveFrame<'_> {
     fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = self.1;
     }
 }
 
@@ -122,8 +142,8 @@ pub(crate) fn waiting<'a, M, R: ExitReason, D: Default>(
 ) -> ActiveFrame<'a> {
     let slot = &actor.signals.client_frames;
     let sources = path(actor.pid(), source);
-    *slot.lock().unwrap() = Some(ClientFrame { sources, api, infinite });
-    ActiveFrame(slot)
+    let previous = slot.lock().unwrap().replace(ClientFrame { sources, api, infinite });
+    ActiveFrame(slot, previous)
 }
 
 fn client<M, R: ExitReason, D>(actor: &Actor<M, R, D>, from: ActorId) -> String {
@@ -144,13 +164,19 @@ fn client<M, R: ExitReason, D>(actor: &Actor<M, R, D>, from: ActorId) -> String 
     let Some(ClientFrame { sources, api, infinite }) = snapshot else {
         return result;
     };
-    let line = if infinite { 243 } else { 262 };
-    result.push_str(&format!("\n\n    (stdlib 7.3.0.3) gen.erl:{line}: :gen.do_call/4\n"));
-    result.push_str(match api {
-        CallApi::Elixir => "    (elixir 1.20.5) lib/gen_server.ex:1180: GenServer.call/3",
-        CallApi::Erlang2 => "    (stdlib 7.3.0.3) gen_server.erl:1217: :gen_server.call/2",
-        CallApi::Erlang3 => "    (stdlib 7.3.0.3) gen_server.erl:1297: :gen_server.call/3",
-    });
+    let synchronous = if infinite { 243 } else { 262 };
+    // The first frame is the current location during a suspended receive.
+    // OTP attributes these waits to the preceding timeout conversion.
+    let (line, function, wrapper) = match api {
+        CallApi::Elixir => (synchronous, "do_call/4", "    (elixir 1.20.5) lib/gen_server.ex:1180: GenServer.call/3"),
+        CallApi::Erlang2 => (synchronous, "do_call/4", "    (stdlib 7.3.0.3) gen_server.erl:1217: :gen_server.call/2"),
+        CallApi::Erlang3 => (synchronous, "do_call/4", "    (stdlib 7.3.0.3) gen_server.erl:1297: :gen_server.call/3"),
+        CallApi::Wait2 => (344, "wait_response/2", "    (stdlib 7.3.0.3) gen_server.erl:1417: :gen_server.wait_response/2"),
+        CallApi::Wait3 => (369, "wait_response/3", "    (stdlib 7.3.0.3) gen_server.erl:1491: :gen_server.wait_response/3"),
+        CallApi::Receive2 => (386, "receive_response/2", "    (stdlib 7.3.0.3) gen_server.erl:1533: :gen_server.receive_response/2"),
+        CallApi::Receive3 => (417, "receive_response/3", "    (stdlib 7.3.0.3) gen_server.erl:1609: :gen_server.receive_response/3"),
+    };
+    result.push_str(&format!("\n\n    (stdlib 7.3.0.3) gen.erl:{line}: :gen.{function}\n{wrapper}"));
     for src in sources.into_iter().flatten() {
         result.push('\n');
         result.push_str(&crate::format_source_frame(src, None, crate::server_frame_label(src)));

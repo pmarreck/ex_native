@@ -43,6 +43,7 @@ fn shared_builders_contribute_each_source_once_and_cycles_are_rejected() {
             LoweredFunction {
                 body,
                 native_keyword_fetch: false,
+                native_helper: false,
                 span: expr(ExprKind::Atom("test".into())).span,
                 origin: builder(index),
                 native_frame_file: None,

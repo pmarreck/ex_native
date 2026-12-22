@@ -8,12 +8,13 @@ cp "$1" project/src/translation_basics.erl
 cp "$3" project/src/translation_effects.erl
 cp "$4" project/src/otp_counter.erl
 cp "$5" project/lib/server_crashes.ex
-cp "$6"/telemetry.erl "$6"/telemetry_{app,sup,pt,ets,handler_table,test}.erl "$6"/telemetry.hrl project/src/
+cp "$6" project/lib/monitored_stop.ex
+cp "$7"/telemetry.erl "$7"/telemetry_{app,sup,pt,ets,handler_table,test}.erl "$7"/telemetry.hrl project/src/
 if [[ $2 == rust ]]; then
   # Expose only the pinned header as an explicit local source dependency.
   # The reference build resolves the same include via its installed OTP.
   mkdir -p project/kernel/include
-  cp "$7" project/kernel/include/logger.hrl
+  cp "$8" project/kernel/include/logger.hrl
   cat >project/kernel/mix.exs <<'EX'
 defmodule KernelHeaders.MixProject do
   use Mix.Project
@@ -810,29 +811,28 @@ done
 # stacks. Only process identifiers differ in the message lines below.
 report_messages() {
   local file=$1
-  test "$(grep -c '^Last message' "$file")" = 30
-  test "$(grep -c '^State: ' "$file")" = 30
+  test "$(grep -c '^Last message' "$file")" = 43
+  test "$(grep -c '^State: ' "$file")" = 43
   test "$(grep -Fxc 'Last message: {:"$gen_cast", :finish}' "$file")" = 1
   grep -Fxq 'State: :failure' "$file"
   test "$(grep -Fxc 'Last message: {:"$gen_cast", {:close, {:shutdown, :unexpected, 3}}}' "$file")" = 1
   test "$(grep -Fxc 'State: :closing' "$file")" = 5
   test "$(grep -Fxc '** (stop) {:shutdown, :unexpected, 3}' "$file")" = 1
-  test "$(grep -c '^\*\* ' "$file")" = 30
-  test "$(grep -c '^\*\* (RuntimeError) ' "$file")" = 10
+  test "$(grep -c '^\*\* ' "$file")" = 43
+  test "$(grep -c '^\*\* (RuntimeError) ' "$file")" = 13
   test "$(grep -c '^\*\* (MatchError) ' "$file")" = 2
-  test "$(grep -c '^\*\* (stop) ' "$file")" = 11
+  test "$(grep -c '^\*\* (stop) ' "$file")" = 16
   grep -Fxq '** (stop) bad return value: :wrong' "$file"
   grep -Fxq '** (stop) time out' "$file"
   grep -Fxq '** (stop) bad return value: :bogus' "$file"
   grep -Fxq '** (stop) exited in: GenServer.call(:name, :request)' "$file"
   grep -Fxq '    ** (EXIT) time out' "$file"
   grep -Fxq '** (RuntimeError) attempted to call GenServer :test_server but no handle_call/3 clause was provided' "$file"
-  test "$(grep -c '^\*\* (ArgumentError) ' "$file")" = 3
+  test "$(grep -c '^\*\* (ArgumentError) ' "$file")" = 8
   test "$(grep -c '^\*\* (ArithmeticError) ' "$file")" = 2
   test "$(grep -c '^\*\* (FunctionClauseError) ' "$file")" = 1
-  # Compare every server line and the synchronous clients through
+  # Compare every server line and all waiting clients through
   # the user's entry point. Mix appends its own evaluator stack.
-  # A send_request client can be doing unrelated work by report time.
   awk '
     /GenServer .* terminating$/ {
       if (reporting || waiting) exit 1
@@ -840,12 +840,11 @@ report_messages() {
       sub(/^GenServer #PID<[0-9]+\.[0-9]+\.[0-9]+>/, "GenServer <local PID>")
       print
       servers++
-      client = async = 0
+      client = 0
       next
     }
     /^\*\* / {
       reporting = 1
-      async = ($0 == "** (RuntimeError) async failed")
     }
     reporting {
       if (/^    \(folding 0\.1\.0\) [^ ]+:[0-9]+: /) project++
@@ -865,18 +864,19 @@ report_messages() {
       if ($0 != "Client <local PID> is alive") exit 1
       print
       clients++
-      client = !async
+      client = 1
       next
     }
     client && /^    \(elixir 1\.20\.5\) elixir\.erl:382: :elixir\.eval_external_handler\/3$/ { client = 0 }
     client {
       if (/^    \(stdlib 7\.3\.0\.3\) gen\.erl:[0-9]+: :gen\.do_call\/4$/) calls++
+      if (/^    \(stdlib 7\.3\.0\.3\) gen\.erl:[0-9]+: :gen\.(wait|receive)_response\/[23]$/) responses++
       if (/^    \(folding 0\.1\.0\) /) callers++
       print
     }
     END {
-      if (reporting || waiting || servers != 30 || project != 31 || stdlib != 73 ||
-          clients != 17 || calls != 16 || callers != 37) exit 1
+      if (reporting || waiting || servers != 43 || project != 44 || stdlib != 112 ||
+          clients != 25 || calls != 21 || responses != 4 || callers != 55) exit 1
     }
   ' "$file"
 }
@@ -909,6 +909,28 @@ else
     grep -Fx 'State: :ready' "report-$workers"
     report_messages "report-$workers" >"$out/messages-$workers"
   done
+
+  # ServerCrashes also requests caught stacks. Compile the smaller entry
+  # separately so that optimization cannot hide missing callback frames.
+  exn emit-rust project --entry TerminateExit.run/0 --actor --out-dir shutdown
+  jq -e '.original == {} and .original_macro_expansions == {} and
+    .unmeasured_macro_functions == []' shutdown/reachability.json >/dev/null
+  build_independent_program shutdown
+  for workers in 1 2 4; do
+    env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" shutdown/target/debug/exnative-application \
+      >shutdown.out 2>shutdown.report
+    sed -n '/^{:startup_exit, {:error, :shutdown}}$/,/^{:abnormal, :down, :gone}$/p' "$out/failure-$workers" >shutdown.expected
+    test "$(wc -l <shutdown.expected)" = 15
+    diff -u shutdown.expected shutdown.out
+    awk '
+      /^GenServer .* terminating$/ { block = ""; include = 0 }
+      / TerminateExit\.(terminate\/2|fail_stop\/0)$/ { include = 1 }
+      { block = block $0 ORS }
+      /^State: / && include { printf "%s", block; reports++ }
+      END { if (reports != 5) exit 1 }
+    ' "$out/messages-$workers" >shutdown.messages
+    diff -u shutdown.messages shutdown.report
+  done
 fi
 
 for workers in 1 2 4; do
@@ -918,13 +940,18 @@ for workers in 1 2 4; do
     "{:builtin, :badarith, :div, [1, 0]}" \
     "{:builtin, :badarg, :element, [0, {:a, :b}]}" \
     "{:builtin, :badarg, :length, [0]}" \
+    "{:builtin, :badarg, :tuple_size, [0]}" \
+    "{:builtin, :badarg, :bit_size, [0]}" \
+    "{:builtin, :badarg, :byte_size, [0]}" \
+    "{:builtin, :badarg, :binary_part, [0, 0, 1]}" \
+    "{:builtin, :badarg, :binary_part, [0, {-1, 1}]}" \
     "{:builtin, {:badmap, 0}, :map_size, [0]}"; do
     test "$(grep -Fxc "$expected" "$out/failure-$workers")" = 2
   done
   test "$(grep -Fxc "client depth eight" "$out/failure-$workers")" = 1
   # Both call and monitor pattern-match the original RuntimeError struct.
   test "$(grep -Fxc 'attempted to call GenServer :test_server but no handle_call/3 clause was provided' "$out/failure-$workers")" = 2
-  test "$(grep -Fxc "{:call_frames, true}" "$out/failure-$workers")" = 22
+  test "$(grep -Fxc "{:call_frames, true}" "$out/failure-$workers")" = 32
   for line in 5 6 7 8; do
     test "$(grep -Fxc "{:source, ~c\"extra/failed_server.erl\", $line, []}" "$out/failure-$workers")" = 2
   done
@@ -936,6 +963,14 @@ for workers in 1 2 4; do
   grep -Fx '{"timeout failed", :handle_info, true}' "$out/failure-$workers"
   grep -Fx '{"continue failed", :handle_continue, true}' "$out/failure-$workers"
   grep -Fx '{"bad init", true}' "$out/failure-$workers"
+  grep -Fx "{:throw, :stopped}" "$out/failure-$workers"
+  grep -Fx "{:throw, :down, :normal}" "$out/failure-$workers"
+  grep -Fx "{:tuple, :exit, {:shutdown, :requested}}" "$out/failure-$workers"
+  grep -Fx "{:tuple, :down, {:shutdown, :requested}}" "$out/failure-$workers"
+  grep -Fx "{:helper, :exit, {:helper_exit, 73}}" "$out/failure-$workers"
+  grep -Fx "{:helper, :down, {:helper_exit, 73}}" "$out/failure-$workers"
+  grep -Fx "{:plain_exit, {:shutdown, 1}}" "$out/failure-$workers"
+  grep -Fx "{:caught_exit, :caught}" "$out/failure-$workers"
   grep -Fx '{:stop, "bad stop", true}' "$out/failure-$workers"
   grep -Fx '{:down, "bad stop", true}' "$out/failure-$workers"
   grep -Fx '{:bare_stop, "bad stop", true}' "$out/failure-$workers"

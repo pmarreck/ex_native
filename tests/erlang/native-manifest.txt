@@ -16,6 +16,7 @@ calendar__last_day_of_the_month__2
 calendar__rfc3339_to_system_time__1
 calendar__seconds_to_daystime__1
 calendar__valid_date__1
+gb_trees__from_orddict__1
 gb_trees__lookup__2
 gb_trees__to_list__1
 lists__append__1
@@ -147,6 +148,10 @@ translation_effects__sign__1
 translation_effects__strict__1
 uri_string__compose_query__1
 uri_string__dissect_query__1
+uri_string__normalize__1
+uri_string__parse__1
 uri_string__percent_decode__1
 uri_string__quote__1
+uri_string__recompose__1
+uri_string__resolve__2
 uri_string__unquote__1

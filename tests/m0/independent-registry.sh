@@ -124,6 +124,81 @@ defmodule Selections do
     IO.inspect(Registry.count_select(name, count_above(71) ++ count_above(39)))
   end
 
+  defp choose_operator(name, n) do
+    op = if Registry.count(name) == n, do: :andalso, else: :is_integer
+    project(name, {op, 84})
+  end
+
+  defp choose_list_operation(name, n) do
+    operation = if Registry.count(name) == n, do: :hd, else: :tl
+    project(name, {operation, [:"$1", :tail]})
+  end
+
+  defp count_choice(name, n) do
+    op = if Registry.count(name) == n, do: :const, else: :is_integer
+    Registry.count_select(name, [{{:_, :_, :"$1"}, [], [{op, :"$1"}]}])
+  end
+
+  defp expressions(name) do
+    IO.inspect({:counts, count_choice(name, 2), count_choice(name, 3)})
+    IO.inspect({
+      project(name, {if(Registry.count(name) == 2, do: :const, else: :is_integer), 84}),
+      project(name, {if(Registry.count(name) == 3, do: :const, else: :is_integer), 84}),
+      project(name, {if(Registry.count(name) == 2, do: :const, else: :hd), [:"$1"]}),
+      project(name, {if(Registry.count(name) == 3, do: :const, else: :hd), [:"$1"]})
+    })
+    IO.inspect({choose_list_operation(name, 2), choose_list_operation(name, 3)})
+    IO.inspect(Registry.select(name, [{{:first, :_, :"$1"}, [], [
+      {{{:hd, [:"$1"]}, {:tl, [:item, :"$1"]}, {:map_get, :key, %{key: :"$1"}},
+        {:hd, []}, {:tl, []}, {:map_get, :missing, %{key: 84}}}}
+    ]}]))
+    IO.inspect({project(name, {:hd, [:"$1"]}), project(name, {:tl, [:item, :"$1"]})})
+    IO.inspect(project(name, {:map_get, :key, %{key: :"$1"}}))
+    IO.inspect(project(name, {:map_get, :key, {:const, %{key: :"$1"}}}))
+    slot = if Registry.count(name) == 2, do: :"$1", else: :"$2"
+    IO.inspect(Registry.select(name, [{{:first, :_, slot}, [], [:"$$"]}]))
+    IO.inspect(Registry.select(name, [{{:first, :_, slot}, [], [{:orelse, false, slot}]}]))
+    IO.inspect({choose_operator(name, 2), choose_operator(name, 3), project(name, {:orelse, :"$1"})})
+    IO.inspect(Registry.select(name, [{{:first, :_, :_}, [{:andalso, true, 84}], [true]}]))
+    IO.inspect(Registry.select(name, [{{:first, :_, :_}, [{:orelse, true, {:element, 1, 0}}], [true]}]))
+    IO.inspect(Registry.select(name, [{{:first, :_, :_}, [], [
+      {{[{:element, 1, 0}], %{bad: {:element, 1, 0}}}}
+    ]}]))
+    IO.inspect({
+      project(name, {:element, 1, {{:"$1", :ignored}}}),
+      project(name, {:element, 2, {{:"$1", :ignored}}}),
+      project(name, {:element, 3, {{:"$1", :ignored}}})
+    })
+    IO.inspect(apply_spec(name, [{{:first, :_, :"$1"}, [], [{:element, 2, {{:ok, :"$1"}}}]}]))
+    IO.inspect(Registry.select(name, [{{:first, :_, :"$1"}, [], [{:element, :"$1", {{1}}}]}]))
+  end
+
+  defp predicates(name) do
+    op = if Registry.count(name) == 2, do: :is_integer, else: :is_atom
+    IO.inspect({
+      project(name, {op, 84}),
+      project(name, {:andalso, true, :"$1"}),
+      project(name, {:orelse, false, {:const, :"$1"}}),
+      project(name, {:andalso, true, true, 84})
+    })
+    spec = for key <- [:first], do: {{key, :_, :"$1"}, [], [{:orelse, false, :"$1"}]}
+    IO.inspect(Registry.select(name, spec))
+    IO.inspect(Registry.select(name, [{{:first, :_, :"$1"}, [], [
+      {{{:andalso, :"$1"}, {:orelse, false, 84}, {:andalso, 1, true},
+        {:and, true, 84}, {:or, false, 84}, {:orelse, true, {:element, 1, 0}},
+        {:andalso, false, {:element, 1, 0}}}}
+    ]}]))
+    IO.inspect(Registry.select(name, [{{:first, :_, :_}, [], [
+      {{{:element, 1, 0}, {:element, 0, {{1}}}, {:is_atom, {:element, 1, 0}},
+        {:andalso, true, {:element, 2, {{1}}}}, {:is_atom, {:andalso, 84, 1}}}}
+    ]}]))
+    IO.inspect(Registry.select(name, [{{:first, :_, :_}, [{:is_atom, {:element, 1, 0}}], [true]}]))
+    IO.inspect({
+      Registry.count_select(name, [{{:_, :_, :"$1"}, [], [{:andalso, true, :"$1"}]}]),
+      Registry.count_select(name, [{{:_, :_, :"$1"}, [], [{:orelse, false, {:is_integer, :"$1"}}]}])
+    })
+  end
+
   defp project(name, result) do
     Registry.select(name, [{{:first, :_, :"$1"}, [], [result]}])
   end
@@ -148,6 +223,8 @@ defmodule Selections do
     inline(name, :second, 71)
     combined(name)
     forwarded(name)
+    predicates(name)
+    expressions(name)
     invalid(name, [:bad])
     invalid(name, [{{:_, :_}, [], [true]}])
     invalid(name, [{{:_, :_, :_}, [], [true]}, :bad])
@@ -218,6 +295,28 @@ diff -u - "$out/selections-output" <<'EXPECTED'
 {true, true, true, true, true, true, true, true, true}
 ~c"*I"
 2
+{[true], ~c"*", [:"$1"], ~c"T"}
+~c"*"
+[{42, 84, :EXIT, :EXIT, :EXIT, true, false}]
+[{:EXIT, :EXIT, true, :EXIT, true}]
+[]
+{0, 2}
+{:counts, 0, 2}
+{~c"T", [true], [[:"$1"]], ~c"*"}
+{~c"*", [[:tail]]}
+[{42, ~c"*", 42, :EXIT, :EXIT, :EXIT}]
+{~c"*", [~c"*"]}
+~c"*"
+[:"$1"]
+[~c"*"]
+~c"*"
+{~c"T", [true], ~c"*"}
+[]
+[true]
+[{[:EXIT], %{bad: :EXIT}}]
+{~c"*", [:ignored], [:EXIT]}
+~c"*"
+[:EXIT]
 invalid match specification in Registry.select/2: [:bad]
 invalid match specification in Registry.count_select/2: [:bad]
 invalid match specification in Registry.select/2: [{{:_, :_}, [], [true]}]
@@ -401,9 +500,9 @@ diff -u - "$out/linked-messages" <<'EXPECTED'
 EXPECTED
 
 if [[ $mode == rust ]]; then
-  # This tuple is a match expression supplied as a parameter. Its operator
-  # is unknown to the compiler. Reject it before emitting a broken binary.
-  sed -i 's/project(name, 84)/project(name, {if(Registry.count(name) == 2, do: :const, else: :is_integer), 84})/' selections/lib/selections.ex
+  # An unbounded operator can request a decoder that the compiler did
+  # not generate. Keep the pre-emission diagnostic for that case.
+  sed -i 's/project(name, 84)/project(name, {String.to_existing_atom(System.get_env("EXN_MATCH_OPERATOR", "const")), 84})/' selections/lib/selections.ex
   if exn check selections --actor >stdout 2>stderr; then
     echo 'unresolved Registry.select result accepted' >&2
     exit 1

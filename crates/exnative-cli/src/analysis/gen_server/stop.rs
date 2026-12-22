@@ -39,6 +39,7 @@ impl Analyzer<'_> {
             };
             let inputs = vec![input(0, reason), input(1, state)];
             let (target, result) = self.visit(&method, &inputs, span)?;
+            self.servers.terminators.insert(target.clone());
             Some(TypedExpr {
                 id: format!("{init}.terminate"),
                 span: span.clone(),

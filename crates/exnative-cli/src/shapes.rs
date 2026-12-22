@@ -4,6 +4,7 @@ mod inspection;
 mod join;
 mod key;
 mod mailbox;
+mod recursive_tuple;
 pub(crate) use key::TypeKey;
 mod repr;
 pub(crate) use repr::Repr;
@@ -111,6 +112,7 @@ pub struct Shapes {
     storage: repr::Storage,
     shapes: Vec<ShapeLayout>,
     ids: BTreeMap<ShapeLayout<TypeKey>, usize>,
+    recursive_tuple_fields: BTreeMap<TypeKey, (usize, Type)>,
     recursive_maps: BTreeMap<TypeKey, Type>,
     recursive_actor_exit: Option<(Type, Type)>,
     recursive_source_stack: Option<(Type, Type)>,

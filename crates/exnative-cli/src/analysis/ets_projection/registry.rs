@@ -39,13 +39,36 @@ pub(in crate::analysis) fn clauses(shapes: &Shapes, spec: Type) -> Option<Vec<([
 // so different spellings can identify the same binding. An unknown atom
 // in the head can bind any index, but still only to its own field.
 #[derive(Default)]
-struct Bindings {
+pub(super) struct Bindings {
     known: std::collections::BTreeMap<u32, Vec<Type>>,
     unknown: Vec<Type>,
 }
 
 impl Bindings {
-    fn record(&mut self, shapes: &Shapes, pattern: Type, value: Type) -> Option<()> {
+    pub(super) fn bind(&mut self, index: u32, value: Type) {
+        self.known.entry(index).or_default().push(value);
+    }
+
+    pub(super) fn fields(&self, index: u32) -> impl Iterator<Item = Type> + '_ {
+        self.known
+            .get(&index)
+            .into_iter()
+            .flatten()
+            .chain(&self.unknown)
+            .copied()
+    }
+
+    fn all(&self) -> impl Iterator<Item = Type> + '_ {
+        self.known.values().flatten().chain(&self.unknown).copied()
+    }
+
+    pub(super) fn list(&self, shapes: &mut Shapes) -> Type {
+        let mut fields = self.all().peekable();
+        let element = fields.peek().is_some().then(|| shapes.union(fields));
+        shapes.list(element)
+    }
+
+    pub(super) fn record(&mut self, shapes: &Shapes, pattern: Type, value: Type) -> Option<()> {
         for &part in shapes.alternatives(&pattern) {
             if part.is_atom() {
                 if let Some(names) = shapes.exact_atoms(part) {
@@ -53,7 +76,7 @@ impl Bindings {
                         .iter()
                         .filter_map(|name| ets_variable(name.as_bytes()))
                     {
-                        self.known.entry(index).or_default().push(value);
+                        self.bind(index, value);
                     }
                 } else {
                     self.unknown.push(value);
@@ -96,30 +119,27 @@ impl Bindings {
     }
 
     fn atom(&self, shapes: &mut Shapes, ty: Type, row: Type, results: &mut Vec<Type>) {
-        let all = || self.known.values().flatten().chain(&self.unknown).copied();
         if shapes.can_be_atom(ty, "$_") {
             results.push(row);
         }
         if shapes.can_be_atom(ty, "$$") {
-            let element = all().next().map(|_| shapes.union(all()));
-            results.push(shapes.list(element));
+            results.push(self.list(shapes));
         }
         if let Some(names) = shapes.exact_atoms(ty).cloned() {
             for name in &names {
                 if let Some(index) = ets_variable(name.as_bytes()) {
-                    results.extend(self.known.get(&index).into_iter().flatten().copied());
-                    results.extend(&self.unknown);
+                    results.extend(self.fields(index));
                 } else if !matches!(name.as_str(), "$$" | "$_") {
                     results.push(shapes.atom(name));
                 }
             }
         } else {
-            results.extend(all());
+            results.extend(self.all());
             results.push(ty);
         }
     }
 
-    fn result(&self, shapes: &mut Shapes, body: Type, row: Type) -> Option<Type> {
+    pub(super) fn result(&self, shapes: &mut Shapes, body: Type, row: Type) -> Option<Type> {
         let mut results = Vec::new();
         for ty in shapes.alternatives(&body).to_vec() {
             if ty.is_atom() {
@@ -143,6 +163,36 @@ impl Bindings {
                         .collect::<Option<_>>()?;
                     results.push(shapes.tuple(fields));
                 }
+            } else if let Some(element) = shapes.list_element(ty) {
+                let item = match element {
+                    Some(item) => Some(self.result(shapes, item, row)?),
+                    None => None,
+                };
+                results.push(shapes.list(item));
+            } else if let Some(Shape::Map(entries, _)) = shapes.get(ty) {
+                if shapes.recursive_map_body(ty).is_some() {
+                    return None;
+                }
+                let entries = match *entries {
+                    Some((key, value)) => {
+                        let key = self.result(shapes, key, row)?;
+                        if !shapes.is_map_key(key) {
+                            return None;
+                        }
+                        Some((key, self.result(shapes, value, row)?))
+                    }
+                    None => None,
+                };
+                results.push(shapes.map(entries));
+            } else if let Some(Shape::Tuple(fields)) = shapes.get(ty) {
+                let [operator, .., last] = fields.as_slice() else {
+                    return None;
+                };
+                let last = *last;
+                let projection = super::Projection::infer(shapes, body, ty, *operator)?;
+                results.push(
+                    projection.result(shapes, last, |shapes| self.result(shapes, last, row))?,
+                );
             } else {
                 return None;
             }
@@ -206,7 +256,16 @@ impl super::Analyzer<'_> {
     }
 }
 
-pub(in crate::analysis) fn constant_value(shapes: &Shapes, ty: Type) -> Option<Type> {
-    let [operator, value] = tuple(shapes, ty)?;
-    (shapes.singleton_atom(operator) == Some("const")).then_some(value)
+// Keep the tag through a helper that inserts one expression in a body.
+// A choice of operations can share one decoder for all their results.
+// Preserve the literal operand type when const is one possible choice.
+pub(in crate::analysis) fn match_expression(shapes: &Shapes, ty: Type) -> bool {
+    let Some(Shape::Tuple(fields)) = shapes.get(ty) else {
+        return false;
+    };
+    let [operator, .., _] = fields.as_slice() else {
+        return false;
+    };
+    (fields.len() == 2 && shapes.singleton_atom(*operator) == Some("const"))
+        || super::Projection::infer(shapes, ty, ty, *operator).is_some()
 }

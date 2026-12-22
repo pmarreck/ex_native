@@ -226,6 +226,8 @@ impl RuntimeError {
             Self::SystemLimit => "system_limit",
             Self::NonAtomArgument | Self::MathArgument(..) | Self::TupleElementType
             | Self::TupleElementIndex(..) | Self::BifArgument(_) | Self::ComputedBifArgument(_)
+            | Self::BitSizeType | Self::TupleSizeType | Self::InvalidBinaryPart | Self::ArgumentRange(_)
+            | Self::NonbinaryArgument | Self::BinaryPartTypeAndPosition
             | Self::NonemptyList | Self::InvalidListLength | Self::InvalidChardata => "badarg",
             Self::FunctionClause(_) | Self::SourceFunctionClause(..)
             | Self::TypedFunctionClause { .. } => "function_clause",
@@ -288,6 +290,14 @@ impl RuntimeError {
         }
     }
 
+    // Display is also used for standalone stderr, where the caller
+    // supplies the final newline. Exception messages and Logger frames
+    // need the complete builtin diagnostic.
+    fn argument_trailing_newline(&self) -> bool {
+        matches!(self, Self::NonbinaryArgument | Self::BinaryPartTypeAndPosition
+            | Self::InvalidIntegerText | Self::InvalidRadix | Self::BitSizeType)
+    }
+
     fn argument_message(&self) -> Vec<u8> {
         let error = match self {
             Self::RaisedArgument(bytes) | Self::ExplicitArgument(bytes) => return bytes.clone(),
@@ -300,14 +310,7 @@ impl RuntimeError {
             .expect("argument error display has an exception prefix")
             .as_bytes()
             .to_vec();
-        if matches!(
-            error,
-            Self::NonbinaryArgument
-                | Self::BinaryPartTypeAndPosition
-                | Self::InvalidIntegerText
-                | Self::InvalidRadix
-                | Self::BitSizeType
-        ) {
+        if error.argument_trailing_newline() {
             message.push(b'\n');
         }
         message

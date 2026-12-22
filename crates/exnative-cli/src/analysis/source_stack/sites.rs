@@ -14,6 +14,7 @@ pub(super) struct Sites {
     pub(super) builtin_arguments: BTreeMap<Repr, Type>,
     pub(super) source_arguments: BTreeMap<Repr, Type>,
     pub(super) function_arguments: BTreeMap<Repr, Type>,
+    pub(super) has_callback_exit: bool,
     pub(super) has_arithmetic: bool,
     pub(super) has_raised_arithmetic: bool,
     pub(super) has_badarg: bool,
@@ -63,6 +64,7 @@ impl Analyzer<'_> {
         let mut bad_boolean = BTreeMap::new();
         let mut builtin_arguments = BTreeMap::new();
         let mut source_arguments = BTreeMap::new();
+        let mut has_callback_exit = false;
         let mut has_arithmetic = false;
         let mut has_raised_arithmetic = false;
         let mut has_badarg = false;
@@ -133,6 +135,11 @@ impl Analyzer<'_> {
                     ..
                 } => {
                     exceptions.extend([retained(exception.ty)]);
+                }
+                // Callback exit reasons stay raw in the monitor, but the
+                // server report needs the origin even without a catch stack.
+                ExprKind::Transfer(TransferKind::Exit, _, Some(_)) if !uncaught_throw => {
+                    has_callback_exit = true;
                 }
                 ExprKind::Transfer(TransferKind::Throw, value, Some(_))
                     if uncaught_throw && self.shapes.is_sendable(value.ty) =>
@@ -250,6 +257,7 @@ impl Analyzer<'_> {
             builtin_arguments,
             source_arguments,
             function_arguments,
+            has_callback_exit,
             has_arithmetic,
             has_raised_arithmetic,
             has_badarg,

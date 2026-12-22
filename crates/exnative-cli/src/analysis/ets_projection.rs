@@ -1,3 +1,5 @@
+mod operators;
+use operators::Projection;
 pub(super) mod registry;
 #[cfg(test)]
 mod tests;
@@ -69,10 +71,10 @@ impl Analyzer<'_> {
                 continue;
             }
             projects = true;
-            let mut bindings = BTreeMap::new();
+            let mut bindings = registry::Bindings::default();
             match source {
                 ProjectionSource::Ets | ProjectionSource::RegistryGrouped => {
-                    ets_bind_types(&self.shapes, head, subject, &mut bindings)
+                    ets_bind_types(&self.shapes, head, subject, &mut bindings)?
                 }
                 ProjectionSource::RegistryTriples => {
                     registry_bindings(&self.shapes, head, subject, &mut bindings)?
@@ -178,12 +180,12 @@ fn ets_bind_types(
     shapes: &Shapes,
     pattern: &TypedExpr,
     value: Type,
-    bindings: &mut BTreeMap<u32, Vec<Type>>,
-) {
+    bindings: &mut registry::Bindings,
+) -> Option<()> {
     match &pattern.kind {
         ExprKind::Atom(name) => {
             if let Some(index) = ets_variable(name.as_bytes()) {
-                bindings.entry(index).or_default().push(value);
+                bindings.bind(index, value);
             }
         }
         ExprKind::Tuple(patterns) => {
@@ -193,7 +195,7 @@ fn ets_bind_types(
                 };
                 if fields.len() == patterns.len() {
                     for (pattern, &field) in patterns.iter().zip(fields) {
-                        ets_bind_types(shapes, pattern, field, bindings);
+                        ets_bind_types(shapes, pattern, field, bindings)?;
                     }
                 }
             }
@@ -202,7 +204,7 @@ fn ets_bind_types(
             for &candidate in shapes.alternatives(&value) {
                 if let Some(Some(element)) = shapes.list_element(candidate) {
                     for pattern in items {
-                        ets_bind_types(shapes, pattern, element, bindings);
+                        ets_bind_types(shapes, pattern, element, bindings)?;
                     }
                 }
             }
@@ -211,28 +213,25 @@ fn ets_bind_types(
             for &candidate in shapes.alternatives(&value) {
                 if let Some(Shape::Map(Some((_, element)), _)) = shapes.get(candidate) {
                     for (_, pattern) in entries {
-                        ets_bind_types(shapes, pattern, *element, bindings);
+                        ets_bind_types(shapes, pattern, *element, bindings)?;
                     }
                 }
             }
         }
-        _ => {}
+        _ => bindings.record(shapes, pattern.ty, value)?,
     }
+    Some(())
 }
 
 fn ets_result_type(
     shapes: &mut Shapes,
     result: &TypedExpr,
     row: Type,
-    bindings: &BTreeMap<u32, Vec<Type>>,
+    bindings: &registry::Bindings,
 ) -> Option<Type> {
     Some(match &result.kind {
         ExprKind::Atom(name) if name == "$_" => row,
-        ExprKind::Atom(name) if name == "$$" => {
-            let bound: Vec<_> = bindings.values().flatten().copied().collect();
-            let element = (!bound.is_empty()).then(|| shapes.union(bound));
-            shapes.list(element)
-        }
+        ExprKind::Atom(name) if name == "$$" => bindings.list(shapes),
         ExprKind::Map(entries) => {
             if entries.is_empty() {
                 shapes.map(None)
@@ -252,7 +251,11 @@ fn ets_result_type(
             }
         }
         ExprKind::Atom(name) => match ets_variable(name.as_bytes()) {
-            Some(index) => shapes.union(bindings.get(&index)?.iter().copied()),
+            Some(index) => {
+                let mut fields = bindings.fields(index).peekable();
+                fields.peek()?;
+                shapes.union(fields)
+            }
             None => result.ty,
         },
         ExprKind::Tuple(args) => match args.as_slice() {
@@ -269,26 +272,17 @@ fn ets_result_type(
             [operator, value] if matches!(&operator.kind, ExprKind::Atom(name) if name == "const") => {
                 value.ty
             }
-            [operator, index, value] if matches!(&operator.kind, ExprKind::Atom(name) if name == "element") =>
+            [operator, index, value]
+                if matches!(&operator.kind, ExprKind::Atom(name) if name == "element")
+                    && let ExprKind::Integer(position) = index.kind =>
             {
-                let ExprKind::Integer(position) = index.kind else {
-                    return None;
-                };
-                let position = usize::try_from(position).ok()?.checked_sub(1)?;
                 let value = ets_result_type(shapes, value, row, bindings)?;
-                let fields = shapes
-                    .alternatives(&value)
-                    .iter()
-                    .map(|&member| match shapes.get(member) {
-                        Some(Shape::Tuple(fields)) => fields.get(position).copied(),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                shapes.union(fields)
+                operators::literal_element(shapes, value, usize::try_from(position).ok())
             }
-            [operator, ..] if matches!(&operator.kind, ExprKind::Atom(name) if ets_boolean_expression(name)) => {
-                Type::ATOM
-            }
+            [operator, .., last] => Projection::infer(shapes, result.ty, result.ty, operator.ty)?
+                .result(shapes, last.ty, |shapes| {
+                ets_result_type(shapes, last, row, bindings)
+            })?,
             _ => return None,
         },
         ExprKind::List { items, tail: None } => {
@@ -303,32 +297,9 @@ fn ets_result_type(
         | ExprKind::LargeInteger(_)
         | ExprKind::Float(_)
         | ExprKind::Binary(_) => result.ty,
-        // A computed scalar normally represents itself. An atom can also
-        // name a bound field, all bindings ($$), or the stored object ($_).
-        // Let the runtime interpret the atom, and type every possible result.
-        _ if shapes.alternatives(&result.ty).iter().all(|&member| {
-            matches!(
-                member,
-                Type::Atom(_) | Type::Integer | Type::Float | Type::Binary
-            ) || matches!(
-                shapes.get(member),
-                Some(Shape::ActorPid | Shape::ActorReference)
-            )
-        }) =>
-        {
-            if !shapes
-                .alternatives(&result.ty)
-                .iter()
-                .any(|ty| ty.is_atom())
-            {
-                return Some(result.ty);
-            }
-            let fields: Vec<_> = bindings.values().flatten().copied().collect();
-            let element = (!fields.is_empty()).then(|| shapes.union(fields));
-            let all = shapes.list(element);
-            shapes.union([result.ty, row, all].into_iter().chain(element))
-        }
-        _ => return registry::constant_value(shapes, result.ty),
+        // Forwarded expressions and dynamic atoms use the same bindings
+        // as inline expressions. The runtime interprets the actual atom.
+        _ => return bindings.result(shapes, result.ty, row),
     })
 }
 
@@ -352,33 +323,13 @@ fn ets_decodable(shapes: &Shapes, ty: Type) -> bool {
     }
 }
 
-fn ets_boolean_expression(name: &str) -> bool {
-    matches!(
-        name,
-        "and"
-            | "or"
-            | "not"
-            | "xor"
-            | "andalso"
-            | "orelse"
-            | "=:="
-            | "=/="
-            | "=="
-            | "/="
-            | ">"
-            | "<"
-            | ">="
-            | "=<"
-    ) || name.starts_with("is_")
-}
-
 // Registry patterns expose three fields. ETS stores {key, {pid, value}}
 // and the whole-object match variable still denotes that stored row.
 fn registry_bindings(
     shapes: &Shapes,
     head: &TypedExpr,
     row: Type,
-    bindings: &mut BTreeMap<u32, Vec<Type>>,
+    bindings: &mut registry::Bindings,
 ) -> Option<()> {
     let ExprKind::Tuple(pattern) = &head.kind else {
         return None;
@@ -399,9 +350,9 @@ fn registry_bindings(
         let [pid, data] = pair.as_slice() else {
             return None;
         };
-        ets_bind_types(shapes, key, *key_ty, bindings);
-        ets_bind_types(shapes, owner, *pid, bindings);
-        ets_bind_types(shapes, value, *data, bindings);
+        ets_bind_types(shapes, key, *key_ty, bindings)?;
+        ets_bind_types(shapes, owner, *pid, bindings)?;
+        ets_bind_types(shapes, value, *data, bindings)?;
     }
     Some(())
 }

@@ -89,16 +89,11 @@ impl<'s> EtsMatchSpec<'s> {
             if ets_match_term(clause.head, object, &mut bindings)
                 && clause.guards.iter().all(|guard| {
                     guard
-                        .evaluate(object, &bindings)
+                        .evaluate::<false>(object, &bindings)
                         .is_some_and(|term| ets_atom_name(&term) == Some(b"true"))
                 })
             {
-                return Some(
-                    clause
-                        .result
-                        .evaluate(object, &bindings)
-                        .unwrap_or_else(|| ets_result_atom("EXIT")),
-                );
+                return clause.result.evaluate::<true>(object, &bindings);
             }
         }
         None
@@ -178,12 +173,12 @@ impl<'s> EtsMatchExpr<'s> {
         Ok(parsed)
     }
 
-    fn evaluate<'a>(
+    fn evaluate<'a, const BODY: bool>(
         &'a self,
         object: &'a [u8],
         bindings: &EtsBindings<'a>,
     ) -> Option<EtsValueBytes<'a, [u8]>> {
-        let eval = |expr: &'a Self| expr.evaluate(object, bindings);
+        let eval = |expr: &'a Self| expr.evaluate::<BODY>(object, bindings);
         let mut encoding = KeyEncoding::default();
         match self {
             Self::Literal(term) => return Some(EtsValueBytes::Borrowed(term)),
@@ -216,7 +211,11 @@ impl<'s> EtsMatchExpr<'s> {
                 }
                 encoding.map(entries.into_iter().collect());
             }
-            Self::Call(function, args) => return function.evaluate(args, eval),
+            Self::Call(function, args) => {
+                // A failed guard rejects the row. A failed body operation
+                // yields EXIT in place, even inside another expression.
+                return function.evaluate(args, eval).or_else(|| BODY.then(|| ets_result_atom("EXIT")));
+            }
         }
         Some(EtsValueBytes::Owned(encoding.0))
     }
@@ -362,7 +361,11 @@ impl EtsMatchFunction {
                 let and = matches!(self, And | AndAlso);
                 let short_circuit = matches!(self, AndAlso | OrElse);
                 let mut result = and;
-                for arg in args {
+                for (index, arg) in args.iter().enumerate() {
+                    // Only operands that control evaluation must be booleans.
+                    if short_circuit && index + 1 == args.len() {
+                        return eval(arg);
+                    }
                     let value = truth(&eval(arg)?)?;
                     result = if and {
                         result && value

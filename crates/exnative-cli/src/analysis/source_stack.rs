@@ -46,7 +46,7 @@ impl Analyzer<'_> {
                     }
                     // The protected report policy runs after termination.
                     // Its failures never become monitor or startup reasons.
-                    pending.extend(plan.terminate.iter().map(|call| (call, true)));
+                    pending.extend(plan.terminate.iter().map(|call| (call, false)));
                 }
                 ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
                     pending.push((body.as_ref(), true))
@@ -75,6 +75,7 @@ impl Analyzer<'_> {
             .map(|(id, init)| (id, self.failure_sites(vec![(init, false)])))
             .collect();
         let sites::Sites {
+            has_callback_exit,
             raised,
             thrown,
             erlang,
@@ -93,6 +94,7 @@ impl Analyzer<'_> {
             ..
         } = self.failure_sites(pending);
         if raised.is_empty()
+            && !has_callback_exit
             && thrown.is_empty()
             && erlang.is_empty()
             && exceptions.is_empty()

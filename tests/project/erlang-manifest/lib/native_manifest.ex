@@ -24,6 +24,14 @@ defmodule NativeManifest do
     253_402_300_799 = :calendar.rfc3339_to_system_time("9999-12-31T23:59:59Z")
 
     tree = {3, {8, :root, {1, :first, nil, nil}, {21, :last, nil, nil}}}
+    IO.inspect(:gb_trees.from_orddict([{1, :a}, {3, :b}, {5, :c}, {7, :d}]))
+    {0, nil} = :gb_trees.from_orddict([])
+    {1, {:one, 1, nil, nil}} = :gb_trees.from_orddict([{:one, 1}])
+    pairs = [{1, :a}, {2, :b}, {3, :c}, {4, :d}, {5, :e}]
+    built_tree = :gb_trees.from_orddict(pairs)
+    ^pairs = :gb_trees.to_list(built_tree)
+    {:value, :b} = :gb_trees.lookup(2, built_tree)
+    :none = :gb_trees.lookup(0, built_tree)
     IO.inspect(:gb_trees.lookup(21, tree))
     IO.inspect(:gb_trees.to_list(tree))
 
@@ -373,6 +381,54 @@ defmodule NativeManifest do
     IO.inspect(:translation_effects.nested([2, 3]))
     IO.inspect(:uri_string.compose_query([{"a", "1"}, {"b c", "d&e"}, {"f", true}]))
     IO.inspect(:uri_string.dissect_query("a=1&x=%20y&x=2"))
+    IO.inspect(:uri_string.normalize("HTTP://H:80/a/%2e%2E/b/./%7e?q=%2f#%41"))
+    IO.inspect(:uri_string.resolve("../x?y", "HTTP://Ex.AMPLE.org:/a/../b/./c"))
+    "/a%2" = :uri_string.normalize("/a%2")
+    "https://m/b" = :uri_string.normalize(%{scheme: "HTTPS", host: "M", path: "/a/../b"})
+    {:error, :invalid_uri, "123456"} = :uri_string.parse(~c"//host:123456")
+    {:error, :invalid_uri, [233]} = :uri_string.parse("/é")
+    {:error, :invalid_uri, [252]} = :uri_string.parse("//ü.example")
+    "//%3A%3A1%5Dab" = :uri_string.recompose(:uri_string.parse("//[::1]ab"))
+    {:error, :invalid_input, <<255>>} = :uri_string.resolve(%{scheme: "a", path: <<255>>}, "x:")
+    "http://h/a/x" = :uri_string.resolve(%{path: "x"}, %{scheme: "http", host: "h", path: "/a/b"})
+    :missing_base_path =
+      try do
+        :uri_string.resolve("x", %{scheme: "http", host: "h"})
+      catch
+        :error, :function_clause -> :missing_base_path
+      end
+    "https://hAst/" = :uri_string.normalize("HTTPS://H%41ST:443")
+    ~c"http://h/b" = :uri_string.normalize(~c"HTTP://H:80/a/../b")
+    {:error, :invalid_percent_encoding, "%zz"} = :uri_string.normalize("a/%zz")
+    "http://a/b/c/g" = :uri_string.resolve("g", "http://a/b/c/d;p?q")
+    "http://h/a/../b?x#z" = :uri_string.resolve("#z", "http://h/a/../b?x#f")
+    "http://h/a?" = :uri_string.resolve("?", "http://h/a?x")
+    "http://other/x" = :uri_string.resolve("//other/x", "http://u@h:80/a?x")
+    "x:y" = :uri_string.resolve("x:y", "bad url")
+    {:error, :invalid_scheme, []} = :uri_string.resolve("a", "relative")
+    ~c"http://h/x" = :uri_string.resolve("x", ~c"http://h")
+    IO.inspect(:uri_string.parse("https://u:p@[::1]:80/p?a=1#f"), width: :infinity, custom_options: [sort_maps: true])
+    %{scheme: "a+b", path: "x:y"} = :uri_string.parse("a+b:x:y")
+    %{host: ~c"h", port: :undefined, path: ~c"/a", query: [], fragment: []} =
+      :uri_string.parse(~c"//h:/a?#")
+    %{host: "::ffff:192.0.2.1", path: ""} = :uri_string.parse("//[::ffff:192.0.2.1]")
+    %{path: "%zz"} = :uri_string.parse("%zz")
+    {:error, :invalid_uri, ~c":"} = :uri_string.parse("https://ex.org/sp ace")
+    {:error, :invalid_uri, ~c"@"} = :uri_string.parse("//u@h/a b")
+    {:error, :invalid_uri, "123456"} = :uri_string.parse("//host:123456")
+    {:error, :invalid_uri, ~c"/"} = :uri_string.parse("//[::/p")
+    IO.inspect(:uri_string.recompose(%{host: "::1", path: "/a b", port: :undefined, query: "x=%20y", scheme: "http"}))
+    "https://u:p@example.org:80/a%20b?x=%C3%A9#f" =
+      :uri_string.recompose(%{scheme: "https", userinfo: "u:p", host: "example.org", port: 80,
+        path: "a b", query: "x=é", fragment: "f"})
+    "//h%41st/%7Euser?" = :uri_string.recompose(%{path: "/%7Euser", host: "h%41st", query: ""})
+    ~c"ftp://[::ffff:192.0.2.1]/x" =
+      :uri_string.recompose(%{path: ~c"x", host: "::ffff:192.0.2.1", scheme: "ftp"})
+    "//[fe80::1%25en0]" = :uri_string.recompose(%{path: "", host: "fe80::1%25en0"})
+    "//bad%3Ahost" = :uri_string.recompose(%{host: "bad:host", path: ""})
+    {:error, :invalid_scheme, "x y"} = :uri_string.recompose(%{scheme: "x y", path: ""})
+    {:error, :invalid_input, <<255>>} = :uri_string.recompose(%{path: <<255>>})
+    {:error, :invalid_map, %{host: "h"}} = :uri_string.recompose(%{host: "h"})
     "a+%7E*-%2F%2B%26%3D=%F0%9F%98%80" = :uri_string.compose_query([{"a ~*-/+&=", "😀"}])
     ~c"q=%C3%A9&empty" = :uri_string.compose_query([{~c"q", "é"}, {"empty", true}])
     "a=%FF" = :uri_string.compose_query([{"a", <<255>>}])

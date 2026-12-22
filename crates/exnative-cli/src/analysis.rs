@@ -335,6 +335,7 @@ pub enum Adapter {
         argument: bool,
     },
     ActorSelf,
+    ActorYield,
     ActorGroupLeader {
         kernel: bool,
     },
@@ -1043,6 +1044,7 @@ impl Adapter {
             }
             ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
+            ("erlang", "yield", 0) => Some(Self::ActorYield),
             ("erlang", "group_leader", 0) => Some(Self::ActorGroupLeader { kernel: false }),
             ("exnative_bif", "kernel_group_leader", 0) => {
                 Some(Self::ActorGroupLeader { kernel: true })
@@ -2293,6 +2295,7 @@ impl Adapter {
             Self::ForeignSharedCall => "ExNative.FFI.call_shared/3",
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
+            Self::ActorYield => "erlang.yield/0",
             Self::ActorGroupLeader { kernel: false } => "erlang.group_leader/0",
             Self::ActorGroupLeader { kernel: true } => "exnative_bif.kernel_group_leader/0",
             Self::IoInputDevice => "exnative_bif.io_input_device/1",
@@ -2759,6 +2762,7 @@ impl Adapter {
             Self::Ets(_)
             | Self::GlobalName(_)
             | Self::ActorSelf
+            | Self::ActorYield
             | Self::ActorGroupLeader { .. }
             | Self::ActorSetGroupLeader { .. }
             | Self::ActorSpawn { .. }
@@ -3382,6 +3386,7 @@ pub struct Reachability {
 pub struct LoweredFunction {
     /// Determined before instance naming or stack frame attribution.
     pub native_keyword_fetch: bool,
+    pub native_helper: bool,
     pub span: Span,
     pub origin: FunctionId,
     pub native_frame_file: Option<String>,
@@ -3459,6 +3464,7 @@ impl TypedExpr {
         match &self.kind {
             ExprKind::ActorHibernate { .. }
             | ExprKind::ActorWait { .. }
+            | ExprKind::ActorYield
             | ExprKind::ActorReceive { .. }
             | ExprKind::ActorExitSignal { .. }
             | ExprKind::StandardInput {
@@ -4111,6 +4117,7 @@ impl TypedExpr {
             | ExprKind::TryStacktrace { .. }
             | ExprKind::CaseValue { .. }
             | ExprKind::ActorSelf
+            | ExprKind::ActorYield
             | ExprKind::ActorGroupLeader { .. }
             | ExprKind::ActorList { .. }
             | ExprKind::ActorMakeRef
@@ -4800,6 +4807,7 @@ pub enum ExprKind {
         schema: Option<EtfSchema>,
     },
     ActorSelf,
+    ActorYield,
     ActorGroupLeader {
         kernel: bool,
     },
@@ -6353,6 +6361,7 @@ fn lower_functions<'a>(
                 }
                 analyzer.actor_failures = Some(failures);
             }
+            analyzer.termination_exits(&mut exceptions);
             reasons.extend(exceptions.iter());
             if analyzer.servers.startup_failures != startup_failures {
                 startup_failures = analyzer.servers.startup_failures.clone();
@@ -6555,6 +6564,15 @@ fn lower_functions<'a>(
                     }
                     if extends_recursive_tail(body, instance) {
                         layout = widen_improper_return(&mut analyzer.shapes, layout);
+                    }
+                    if let Some(&prior) = analyzer
+                        .return_layouts
+                        .get(source)
+                        .and_then(|table| table.get(args))
+                        && let Some(candidate) =
+                            analyzer.shapes.recursive_tuple_candidate(prior, layout)
+                    {
+                        layout = candidate;
                     }
                     analyzer
                         .return_layouts
@@ -6837,7 +6855,7 @@ impl Analyzer<'_> {
                     return argument.ty;
                 }
                 if function.literal_params.contains(&index)
-                    && ets_projection::registry::constant_value(&self.shapes, argument.ty).is_some()
+                    && ets_projection::registry::match_expression(&self.shapes, argument.ty)
                 {
                     return argument.ty;
                 }
@@ -7224,6 +7242,7 @@ impl Analyzer<'_> {
             instance.clone(),
             LoweredFunction {
                 native_keyword_fetch: function.native_keyword_fetch(),
+                native_helper: function.native_helper,
                 span: function.span.clone(),
                 origin,
                 native_frame_file: function
@@ -11859,7 +11878,10 @@ impl Analyzer<'_> {
                     self.require_sendable(&value)?;
                     self.observed_exits.insert(value.ty);
                 }
-                let origin = if kind == TransferKind::Throw || self.caught_stack_layout.is_some() {
+                let origin = if self.target == Target::Actor
+                    || kind == TransferKind::Throw
+                    || self.caught_stack_layout.is_some()
+                {
                     self.source_origin()
                 } else {
                     None
@@ -12073,6 +12095,7 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
+            Adapter::ActorYield => (self.shapes.atom("true"), ExprKind::ActorYield),
             Adapter::ActorGroupLeader { kernel } => {
                 if kernel {
                     self.record_capability("kernel-group-leader", adapter.name());
@@ -13167,13 +13190,8 @@ impl Analyzer<'_> {
             Adapter::BitSize | Adapter::ByteSize => {
                 let value = args.next().expect("resolved bitstring adapter arity");
                 let alternatives = self.shapes.alternatives(&value.ty);
-                if !alternatives.iter().any(|ty| ty.is_bit_sequence()) {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "expected a binary or bitstring",
-                        &value.span,
-                    ));
-                }
+                // A non-bitstring is a catchable badarg even when every
+                // alternative fails. Keep the argument and builtin frame.
                 let can_fail = alternatives.iter().any(|ty| !ty.is_bit_sequence());
                 if can_fail {
                     self.record_capability("bit-size-type-check", adapter.name());
@@ -13193,14 +13211,8 @@ impl Analyzer<'_> {
             Adapter::BinaryPart | Adapter::BinaryPartPair => {
                 let args: Vec<_> = args.collect();
                 let subject = &args[0];
-                if !self
-                    .shapes
-                    .alternatives(&subject.ty)
-                    .iter()
-                    .any(|ty| ty.is_binary())
-                {
-                    return Err(self.reject("EXN-TYPE", "expected a binary", &subject.span));
-                }
+                // A non-binary first argument still evaluates the bounds.
+                // Preserve it in the BIF frame and raise badarg at runtime.
                 match &args[1..] {
                     [bounds] => {
                         if !matches!(self.shapes.get(bounds.ty), Some(Shape::Tuple(fields))
