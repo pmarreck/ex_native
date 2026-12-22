@@ -195,6 +195,7 @@ pub(super) fn expression(
                         subject,
                         forms,
                         &span,
+                        refs.frame_file.as_deref(),
                         &mut refs.call_warnings,
                     );
                     Node::Case {
@@ -314,7 +315,7 @@ pub(super) fn expression(
                             }
                             let remote = super::remote::call(module, name, args, &id, &span, refs)?;
                             if let Some(warning) =
-                                super::call_types::map_argument(module, &remote, &span)
+                                super::call_types::argument(module, &remote, &span)
                                 && !refs.exports.shadows_library(module)
                                 && !exnative_expander::meta::is_true(meta, "generated")
                             {

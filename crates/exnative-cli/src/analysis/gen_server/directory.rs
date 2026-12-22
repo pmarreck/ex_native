@@ -3,8 +3,9 @@
 //! their module identity through the usual call specialization.
 use super::{Analyzer, Diagnostic, ExprKind, FunctionId, TypedExpr, api::StartOptions};
 
-pub(in crate::analysis) enum Selector {
+pub(in crate::analysis) enum Selector<'a> {
     Module(usize),
+    Supervisor(usize, &'a super::Span),
     Registry,
     Via(usize),
 }
@@ -222,7 +223,7 @@ impl Analyzer<'_> {
     pub(in crate::analysis) fn select_server_module(
         &mut self,
         provider: super::Type,
-        selector: Selector,
+        selector: Selector<'_>,
         args: Vec<TypedExpr>,
         mut lower: impl FnMut(
             &mut Self,
@@ -232,16 +233,33 @@ impl Analyzer<'_> {
     ) -> Result<(super::Type, ExprKind), Diagnostic> {
         use crate::analysis::{CaseClause, Comparison, MatchCheck, MatchFailure, Projection, Type};
         let index = match selector {
-            Selector::Module(i) | Selector::Via(i) => i,
+            Selector::Module(i) | Selector::Supervisor(i, _) | Selector::Via(i) => i,
             Selector::Registry => 0,
         };
         let first = &args[index];
         let failure = match selector {
             Selector::Via(_) => "expected a known set of via directories",
+            Selector::Supervisor(..) => "expected a supervisor callback module",
             Selector::Module(_) => "GenServer needs a literal callback module",
             Selector::Registry => "Registry.dispatch needs a known set of callback modules",
         };
         let names = self.shapes.exact_atoms(provider).cloned();
+        // Supervisor needs a finite module set before lowering init/1.
+        // Reuse the same projection for that check and the deferred proof.
+        #[cfg(feature = "independent")]
+        let projected = match selector {
+            Selector::Via(_) => None,
+            _ => self.callback_projection(first),
+        };
+        #[cfg(feature = "independent")]
+        let unresolved = names.is_none() && projected.is_none();
+        #[cfg(not(feature = "independent"))]
+        let unresolved = names.is_none();
+        if let Selector::Supervisor(_, span) = selector
+            && unresolved
+        {
+            return Err(self.reject("EXN-SUPERVISOR", failure, span));
+        }
         #[cfg(feature = "independent")]
         let written = if matches!(selector, Selector::Via(_)) {
             None
@@ -255,7 +273,7 @@ impl Analyzer<'_> {
             } else {
                 None
             };
-            self.written_callback(first, names.as_ref(), export, failure)?
+            self.written_callback(first, names.as_ref(), export, failure, projected)?
         };
         #[cfg(not(feature = "independent"))]
         let written = None;
@@ -272,7 +290,7 @@ impl Analyzer<'_> {
             names
         };
         #[cfg(feature = "independent")]
-        let names = if matches!(selector, Selector::Module(_) | Selector::Registry)
+        let names = if !matches!(selector, Selector::Via(_))
             && let Some(selected) = self.local_keyword_modules(first)
         {
             let owner = self

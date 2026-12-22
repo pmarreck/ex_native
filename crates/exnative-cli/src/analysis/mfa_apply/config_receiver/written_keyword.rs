@@ -16,6 +16,8 @@ pub(super) fn merge(current: &mut KeywordAssignment, mut incoming: KeywordAssign
     let old_count = current.non_atoms.len();
     current.non_atoms.extend(incoming.non_atoms);
     let mut changed = current.non_atoms.len() != old_count;
+    changed |= incoming.any_non_atom && !current.any_non_atom;
+    current.any_non_atom |= incoming.any_non_atom;
     current.guaranteed.retain(|key, names| {
         let Some(extra) = incoming.guaranteed.remove(key) else {
             changed = true;

@@ -275,6 +275,7 @@ impl Analyzer<'_> {
                 );
                 continue;
             }
+            self.refine_list_atoms(&subjects, &mut plan);
             if !self.refine_guard(&clause.guards, &mut plan) {
                 failure.record_attempt(clause, ClauseChecks::Rejected { pattern: None });
                 continue;

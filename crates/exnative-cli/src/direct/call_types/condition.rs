@@ -68,6 +68,7 @@ pub(in crate::direct) fn check(
     subject: &Term,
     forms: &[Term],
     span: &Span,
+    relative_file: Option<&str>,
     out: &mut Vec<Diagnostic>,
 ) {
     if is_true(meta, "generated") {
@@ -110,10 +111,27 @@ pub(in crate::direct) fn check(
                 )));
             }
         } else {
-            if covered && matches!(triple(pattern), Some((var,_,_)) if atom(var) == Some("_")) {
-                out.push(warning(at, span, format!(
-                    "the following clause cannot match because the previous clauses already matched all possible values:\n\n    _ ->\n\nit attempts to match on the result of:\n\n    {expression}\n\nwhich has the already matched type:\n\n    {result}\n"
-                )));
+            // A bare variable, including an ignored binding, accepts
+            // everything. A guard or a pin has a list of arguments
+            // instead of a variable context and needs a separate proof.
+            if covered
+                && let Some((Term::Atom(name), binding, Term::Atom(_))) = triple(pattern)
+                && !is_true(binding, "generated")
+            {
+                let mut message = format!(
+                    "the following clause cannot match because the previous clauses already matched all possible values:\n\n    {name} ->\n\nit attempts to match on the result of:\n\n    {expression}\n\nwhich has the already matched type:\n\n    {result}\n"
+                );
+                if !name.starts_with('_') {
+                    let site = location(binding, span);
+                    let file = relative_file
+                        .filter(|_| site.file == span.file)
+                        .unwrap_or(&site.file);
+                    message.push_str(&format!(
+                        "\nwhere \"{name}\" was given the type:\n\n    # type: {result}\n    # from: {file}:{}:{}\n    {name}\n",
+                        site.line, site.column
+                    ));
+                }
+                out.push(warning(at, span, message));
             }
             break;
         }
@@ -172,4 +190,57 @@ end"#;
         })
         .collect();
     assert_eq!(lines, [(4, false), (6, true)]);
+}
+
+#[test]
+fn exhausted_bindings_trace_the_pattern_and_exclude_guards() {
+    let source = r#"defmodule Labels do
+  def named do
+    case is_integer(:ok) do
+      false -> :ok
+      other -> other
+      _ -> :fallback
+    end
+  end
+  def ignored do
+    case is_integer(:ok) do
+      false -> :ok
+      _other -> :never
+      _ -> :fallback
+    end
+  end
+  def guarded(input) do
+    case is_integer(:ok) do
+      false when input -> :maybe
+      other -> other
+      _ -> :fallback
+    end
+  end
+  def unknown(input) do
+    case is_integer(input) do
+      false -> :ok
+      other -> other
+      _ -> :fallback
+    end
+  end
+end"#;
+    let p = crate::direct::lower("labels.ex", source, Some(Default::default())).unwrap();
+    let warnings: Vec<_> = p
+        .warnings
+        .iter()
+        .filter(|w| w.code == "EXN-SOURCE")
+        .collect();
+    assert_eq!(warnings.len(), 2);
+    let find = |line| {
+        warnings
+            .iter()
+            .find(|w| w.span.as_ref().unwrap().line == line)
+            .unwrap()
+            .message
+            .as_str()
+    };
+    assert!(find(5).contains("\n    other ->\n"));
+    assert!(find(5).ends_with("    # type: false\n    # from: labels.ex:5:7\n    other\n"));
+    assert!(find(12).contains("\n    _other ->\n"));
+    assert!(!find(12).contains("# from:"));
 }

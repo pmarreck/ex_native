@@ -2,6 +2,7 @@
 //! element layout loses the association between each key and its value.
 //! Reuse call and clause summaries so a helper can supply either one.
 use super::super::sources::{Key, Side};
+use super::defaults::startup_field;
 use super::{ExprKind, Paths, Project, Source, Sources, Trace, TypedExpr};
 use crate::analysis::Program;
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,10 +87,13 @@ impl<'a> Trace<'a, '_> {
             {
                 self.lists.insert((cell, site), fields);
             } else if let Some(TypedExpr {
-                kind: ExprKind::MapPut { map, key, .. },
+                kind: ExprKind::MapPut {
+                    map, key, value, ..
+                },
                 ..
             }) = self.literal(actual)
-                && let ExprKind::Atom(name) = &key.kind
+                && (self.shapes.singleton_atom(key.ty).is_some()
+                    || key.ty.is_atom() && (value.ty.is_integer() || value.ty.is_float()))
             {
                 // A successful fetch of this same setting forwards all
                 // other fields. A default or a read from another setting
@@ -100,7 +104,11 @@ impl<'a> Trace<'a, '_> {
                         if absent.as_deref().is_none_or(|fallback|matches!(fallback.kind,ExprKind::Raise(..)))));
                 self.lists.insert(
                     (cell, site),
-                    super::sequence::List::map_put(name.clone(), inherited),
+                    super::sequence::List::map_put(
+                        self.shapes.exact_atoms(key.ty).cloned(),
+                        inherited,
+                        value.ty.is_integer() || value.ty.is_float(),
+                    ),
                 );
             }
             self.record(
@@ -141,15 +149,17 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
     let mut startup = BTreeMap::new();
     let mut paths = paths.with_application_writes(cells, shapes, &mut startup);
     let written = cells.iter().any(|cell| cell.written_by_application);
-    if !written && program.local_dispatch.uses.is_empty() {
-        return paths;
-    }
+    // Read-only dispatch can project a key through more than one
+    // list tail. Bound the offset by every reachable list literal.
     for function in program.functions.values() {
         function.body.walk(&mut |e| {
             if let ExprKind::List { items, tail: None } = &e.kind {
                 paths.max_list = paths.max_list.max(items.len());
             }
         });
+    }
+    if !written && program.local_dispatch.uses.is_empty() {
+        return paths;
     }
     let summaries = super::summary::summaries(shapes, &program.functions, &paths, Some(project));
     let writes: Writes = summaries
@@ -161,6 +171,7 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
     } else {
         Default::default()
     };
+    let mut guarded_fallbacks = BTreeSet::new();
     let dispatch = &mut program.local_dispatch;
     if written || !dispatch.uses.is_empty() {
         for summary in summaries.values() {
@@ -176,18 +187,36 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
                                 || cells[cell].written_by_application,
                                 |keys| {
                                     keys.iter().any(|key| {
-                                        usage.can_remove(cell, key, lookup.read)
+                                        (lookup.atom_guard
+                                            && usage.numeric_hit(cell, key, lookup.read))
+                                            || usage.can_remove(cell, key, lookup.read)
                                             || startup_field(
                                                 &cells[cell],
                                                 key,
                                                 shapes,
                                                 usage.sees_startup(cell, lookup.read),
+                                                lookup.atom_guard,
                                             ) == Some(false)
                                     })
                                 },
                             )
                         }))
                 {
+                    if let Some(lookup) = &origin.map_default
+                        && lookup.atom_guard
+                        && let Some(keys) = &lookup.keys
+                    {
+                        for key in keys {
+                            if usage.numeric_hit(lookup.cell, key, lookup.read) {
+                                guarded_fallbacks.insert((
+                                    lookup.cell,
+                                    (*owner).clone(),
+                                    (*site).to_owned(),
+                                    vec![key.clone()],
+                                ));
+                            }
+                        }
+                    }
                     dispatch.origins.insert(*origin.clone());
                 }
             }
@@ -232,8 +261,12 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
             let cell = lookup.cell;
             lookup.keys.as_ref().is_some_and(|keys| {
                 keys.iter().all(|key| {
+                    if lookup.atom_guard && usage.numeric_hit(cell, key, lookup.read) {
+                        return false;
+                    }
                     (!usage.can_remove(cell, key, lookup.read)
-                        && startup_field(&cells[cell], key, shapes, false) == Some(true))
+                        && startup_field(&cells[cell], key, shapes, false, lookup.atom_guard)
+                            == Some(true))
                         || usage.always_inserts(cell, key, lookup.read)
                 })
             })
@@ -420,13 +453,27 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
         let startup = Paths::from_cells(cells).hydrate(cells, project.runtime_writes.iter());
         paths.restore_fields(startup, &restored);
     }
-    // A field created only by stores after the last read has no
-    // receiver row. The caller default alone can supply its result.
-    for (cell, names) in usage.inserted {
-        if let [key] = names.as_slice()
-            && !paths.has_field(cell, &names)
+    // A present numeric value cannot reach dispatch through is_atom/1.
+    // Require the fallback to reach this exact use, and the old atom
+    // to be dead. Other callers still need their own receiver proofs.
+    for (cell, owner, site, keys) in guarded_fallbacks {
+        if paths.replaced.contains(&(cell, keys.clone()))
+            && !paths.has_field(cell, &keys)
+            && let Some(proof) = program.application_env[cell]
+                .deferred_server_modules
+                .get_mut(&(owner, site, keys))
         {
-            for ((_, _, name), proof) in &mut program.application_env[cell].deferred_server_modules
+            proof.verified = true;
+        }
+    }
+    // A field introduced after the last read or omitted by every
+    // replacement has no receiver row. Only a default can return.
+    for field @ (cell, names) in &paths.replaced {
+        if let [key] = names.as_slice()
+            && (usage.inserted.contains(field) || usage.always_omits(*cell, key))
+            && !paths.has_field(*cell, names)
+        {
+            for ((_, _, name), proof) in &mut program.application_env[*cell].deferred_server_modules
             {
                 if name.as_slice() == std::slice::from_ref(key) {
                     proof.verified = true;
@@ -487,53 +534,4 @@ pub(super) fn duplicates(
             .filter(duplicate)
             .map(|v| v.on_side(Side::Last)),
     );
-}
-
-// Keep the default's effects. Only its contribution to the receiver
-// can be discarded after checking every write that reaches this read.
-pub(super) fn map_defaults(
-    values: Sources,
-    roots: &Sources,
-    keys: Option<&BTreeSet<String>>,
-) -> Sources {
-    let Some(Source::Cell(cell, None, path, Some(read))) =
-        roots.first().filter(|_| roots.len() == 1)
-    else {
-        return values;
-    };
-    if keys.is_some_and(BTreeSet::is_empty) || !path.is_empty() {
-        return values;
-    }
-    values
-        .into_iter()
-        .map(|mut source| {
-            if let Source::Stored(_, Some(origin)) = &mut source {
-                origin.record_map_default(*cell, keys, *read);
-            }
-            source
-        })
-        .collect()
-}
-
-// An apply/3 receiver can come from a default even when the value
-// inserted at a dynamic key is numeric. Check field presence separately
-// from which values would be safe to specialize as callback modules.
-fn startup_field(
-    entry: &crate::analysis::EnvCell,
-    key: &str,
-    shapes: &crate::shapes::Shapes,
-    reads_startup: bool,
-) -> Option<bool> {
-    if !reads_startup
-        && !entry
-            .keyword_assignments
-            .as_ref()
-            .is_some_and(|w| w.updates_same_map)
-    {
-        return None;
-    }
-    let crate::shapes::Shape::Map(_, Some(fields)) = shapes.get(entry.initial.as_ref()?.ty)? else {
-        return None;
-    };
-    Some(fields.contains_key(key))
 }

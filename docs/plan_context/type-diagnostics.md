@@ -80,3 +80,17 @@ the case catch-all. Its output matched on both targets with one, two
 and four workers. Elixir warned at the first condition in this function.
 ExNative also reported the impossible case pattern later in the same
 function. Both warnings describe definite results.
+
+### Named catch-alls after a definite type test
+
+When a case pattern has already consumed the only possible boolean,
+an unguarded binding cannot match. Report the inferred value and the
+source of the binding. Ignored bindings have no type trace. Stop when
+a guard or an unknown subject leaves coverage uncertain.
+
+Both targets matched pinned Elixir on the two new warning messages,
+including the binding location, and on the positions of all four
+warnings. The following wildcards keep the existing warning about the
+previous catch-all. Both programs ran on both targets with one, two and
+four workers. All twelve outputs matched pinned Elixir. The eleven
+earlier predicate messages and line numbers still agree.

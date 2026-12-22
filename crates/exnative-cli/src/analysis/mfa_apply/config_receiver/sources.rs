@@ -73,6 +73,10 @@ pub(super) enum Source {
     // operation. The registration key never supplies that receiver.
     Via(Box<Source>),
     FieldParameter(usize, usize, Vec<Selection>),
+    // A closure can match a pair captured earlier. Its field and
+    // original read site are available only at the call.
+    #[cfg(feature = "independent")]
+    FetchDefault(usize, bool, Box<Source>),
     Pair(usize, Box<Source>),
     Member(Key, TypeKey, Box<Source>, Side),
     Guarded(BTreeSet<Test>, Box<Source>),
@@ -229,6 +233,11 @@ impl Source {
                     collect(prefix.is_empty().then_some(*index), *layout, values),
                     keys,
                 )
+            }
+            #[cfg(feature = "independent")]
+            Self::FetchDefault(index, guarded, source) => {
+                let payload = field(1, &args[*index]);
+                return Self::fetch_defaults(&payload, Sources::from([*source.clone()]), *guarded);
             }
             Self::FieldParameter(index, position, keys) => (field(*position, &args[*index]), keys),
             Self::Without(root, removed, prepended) => {

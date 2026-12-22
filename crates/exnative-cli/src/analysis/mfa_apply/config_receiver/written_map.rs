@@ -70,6 +70,10 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn map_write(&self, cell: usize, value: &TypedExpr) -> Option<KeywordAssignment> {
+        if let ExprKind::Map(entries) = &value.kind {
+            self.initial_map(cell)?;
+            return self.literal_map_write(entries);
+        }
         let update = self.map_update(value)?;
         if cell != update.cell {
             return None;
@@ -95,6 +99,15 @@ impl Analyzer<'_> {
                 None => std::collections::BTreeMap::from([(None, names)]),
             };
             facts.map_insertions = Some(inserted);
+        } else if update.key.ty().is_atom() && (value.is_integer() || value.is_float()) {
+            // Numeric writes add no module candidates. An ordinary
+            // lookup must still account for every key they can select.
+            facts.map_insertions = Some(Default::default());
+            if let Some(keys) = keys {
+                facts.non_atoms.extend(keys.iter().cloned());
+            } else {
+                facts.any_non_atom = true;
+            }
         }
         for (name, ty) in initial {
             let Some(atoms) = self.shapes.exact_atoms(*ty) else {
@@ -180,6 +193,26 @@ impl<'a> Lookup<'a> {
             _ => None,
         }
     }
+}
+
+// The caller may ignore the fallback only after proving the key is
+// present at startup and in every write. This inspects the lookup only.
+// Its operands still execute in the original order, including the default.
+pub(super) fn lookup_operands(
+    expr: &TypedExpr,
+) -> Option<(
+    &TypedExpr,
+    &TypedExpr,
+    crate::analysis::app_env::CallbackFallback,
+)> {
+    use crate::analysis::app_env::CallbackFallback;
+    let read = Lookup::read(expr)?;
+    let fallback = match read.default {
+        Some(value) => CallbackFallback::Value(value.ty.canonical_key()),
+        None if matches!(expr.kind, ExprKind::MapGetRequired { .. }) => CallbackFallback::Raise,
+        None => CallbackFallback::Nil,
+    };
+    Some((read.map, read.key, fallback))
 }
 
 impl Analyzer<'_> {
@@ -405,10 +438,23 @@ impl Analyzer<'_> {
 }
 
 impl Analyzer<'_> {
-    // New fields have no startup value. Every assignment must be a
-    // known update of this same setting, or it could bring in unrelated
-    // fields. Include unrestricted keys along with matching named ones.
+    // An unrestricted key may insert any requested field. Preserve the
+    // distinction between a known empty history and an opaque write.
     fn inserted_map_values(&self, cell: usize, key: &str) -> Option<KeywordNames> {
+        let (recorded, names) = self.insertion_history(cell, key)?;
+        recorded.then_some(names)
+    }
+
+    pub(super) fn insertion_history(&self, cell: usize, key: &str) -> Option<(bool, KeywordNames)> {
+        self.field_insertions(cell, key, false)
+    }
+
+    pub(super) fn field_insertions(
+        &self,
+        cell: usize,
+        key: &str,
+        atom_guard: bool,
+    ) -> Option<(bool, KeywordNames)> {
         let entry = &self.env.cells[cell];
         let EnvKey::Application(app, setting) = &entry.name else {
             return None;
@@ -419,19 +465,22 @@ impl Analyzer<'_> {
             .as_ref()?
             .get(&(app.clone(), setting.clone()));
         let mut writes = entry.keyword_assignments.iter().chain(previous).peekable();
-        writes.peek()?;
+        let recorded = writes.peek().is_some();
         let mut result = KeywordNames {
             unknown: false,
             atoms: BTreeSet::new(),
         };
         let selected = Some(key.to_owned());
         for write in writes {
+            if !atom_guard && (write.any_non_atom || write.non_atoms.contains(key)) {
+                return None;
+            }
             let fields = write.map_insertions.as_ref()?;
             for value in fields.get(&None).into_iter().chain(fields.get(&selected)) {
                 result.include(value.clone());
             }
         }
-        Some(result)
+        Some((recorded, result))
     }
 }
 
@@ -446,33 +495,24 @@ impl Analyzer<'_> {
         default: Option<&TypedExpr>,
         expr: &TypedExpr,
     ) -> Option<BTreeSet<String>> {
-        let mut branches = match default {
+        let branches = match default {
             Some(fallback) => self.shapes.exact_atoms(fallback.ty)?.clone(),
             None if matches!(expr.kind, ExprKind::MapGetRequired { .. }) => BTreeSet::new(),
             None => return None,
         };
-        if let Some(choices) = self.inserted_map_values(cell, key) {
-            // Storage can include a later unrestricted write before
-            // the assignment pass reaches it. Keep the finite cases
-            // provisionally and verify the complete history below.
-            branches.extend(choices.atoms);
-        } else {
-            // A getter can precede the first store. A subsequent pass
-            // must supply its actual writes before the program is used.
-            let entry = &self.env.cells[cell];
-            let EnvKey::Application(app, setting) = &entry.name else {
-                return None;
-            };
-            if entry.keyword_assignments.is_some()
-                || self
-                    .project
-                    .mutable_settings
-                    .as_ref()?
-                    .contains_key(&(app.clone(), setting.clone()))
-            {
-                return None;
-            }
-        }
+        self.with_insertions(cell, key, branches)
+    }
+
+    pub(super) fn with_insertions(
+        &self,
+        cell: usize,
+        key: &str,
+        mut branches: BTreeSet<String>,
+    ) -> Option<BTreeSet<String>> {
+        // A getter can precede the first store. The next assignment
+        // pass will recheck it. An opaque store cannot be ignored.
+        let (_, choices) = self.insertion_history(cell, key)?;
+        branches.extend(choices.atoms);
         (!branches.is_empty()).then_some(branches)
     }
 
@@ -535,3 +575,4 @@ impl Analyzer<'_> {
 }
 
 mod dispatch;
+mod literal;

@@ -4,6 +4,45 @@ use super::{
 };
 
 impl Analyzer<'_> {
+    // A list pattern uses the common storage layout. For an atom
+    // binding from a literal subject, the selected position also gives
+    // us the exact alternatives. Only root prefixes index that list.
+    pub(super) fn refine_list_atoms(&self, subjects: &[super::TypedExpr], plan: &mut PatternPlan) {
+        use super::ExprKind;
+        if plan.bindings.is_empty()
+            || !subjects
+                .iter()
+                .any(|v| matches!(v.kind, ExprKind::List { .. }))
+        {
+            return;
+        }
+        let roots = plan
+            .checks
+            .iter()
+            .filter_map(|check| {
+                let MatchCheck::ListPrefix { id, value, .. } = check else {
+                    return None;
+                };
+                let ExprKind::CaseValue { subject, steps } = &value.kind else {
+                    return None;
+                };
+                let ExprKind::List { items, tail: None } = &subjects.get(*subject)?.kind else {
+                    return None;
+                };
+                steps.is_empty().then_some((*id, items))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for (binding, _) in plan.bindings.values_mut() {
+            if let [MatchStep::ListItem { prefix, index }] = binding.steps.as_slice()
+                && binding.ty.is_atom()
+                && let Some(item) = roots.get(prefix).and_then(|items| items.get(*index))
+                && self.shapes.exact_atoms(item.ty).is_some()
+            {
+                binding.ty = item.ty;
+            }
+        }
+    }
+
     pub(super) fn list_pattern(
         &mut self,
         items: &[Pattern],

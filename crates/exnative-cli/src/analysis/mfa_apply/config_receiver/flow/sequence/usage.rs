@@ -97,8 +97,9 @@ pub(in super::super) fn usage(
             {
                 binding.uses += 1;
             }
-            if let ExprKind::MapGet { map, key, .. } | ExprKind::MapGetRequired { map, key, .. } =
-                &expr.kind
+            if let ExprKind::MapGet { map, key, .. }
+            | ExprKind::MapGetRequired { map, key, .. }
+            | ExprKind::MapFetch { map, key, .. } = &expr.kind
                 && let ExprKind::Variable(v) = map.kind
                 && let Some(Some(binding)) = bound.get_mut(&v)
                 && let Some(name) = program.shapes.singleton_atom(key.ty)
@@ -224,6 +225,7 @@ pub(in super::super) fn usage(
                             .all(|ty| program.shapes.list_element(*ty).is_some())
                 });
         let mut reads = BTreeMap::<Site, Demand>::new();
+        let mut selected = BTreeSet::new();
         let mut forwarded = Vec::new();
         let receivers = summaries
             .values()
@@ -249,6 +251,11 @@ pub(in super::super) fn usage(
                 }
                 let use_at = reads.entry(*site).or_default();
                 if let Some(key) = keys.first() {
+                    if copied.is_none()
+                        && let Some(name) = key.literal()
+                    {
+                        selected.insert(name);
+                    }
                     use_at.fields.insert(key.clone());
                     use_at.snapshots.insert(site.addr());
                 } else if let Some((target, store, Some(fields))) = copied
@@ -286,6 +293,22 @@ pub(in super::super) fn usage(
             && let Some(proof) = trace_reads(program, cell, reads, forwarded, &escaped)
         {
             if let Some(sites) = proof.reaching.get(&cell) {
+                // The layout pass has already joined every possible
+                // assignment into the startup fields. Undo that join
+                // when all map reads precede every reaching update.
+                if sites.is_empty()
+                    && program.application_env[cell]
+                        .initial
+                        .as_ref()
+                        .is_some_and(|initial| {
+                            matches!(
+                                program.shapes.get(initial.ty),
+                                Some(crate::shapes::Shape::Map(..))
+                            )
+                        })
+                {
+                    result.restored_maps.insert(cell);
+                }
                 // Each whole-map copy adds a demand at the original
                 // fetch. An earlier store supplying any such snapshot
                 // would therefore be in the reaching set as well.
@@ -297,7 +320,7 @@ pub(in super::super) fn usage(
                 {
                     result.restored_maps.insert(cell);
                 }
-                result.capture_insertions(program, cell, sites, writes);
+                result.capture_insertions(program, cell, sites, writes, &selected);
                 // A scalar assignment replaces the entire startup value.
                 // Require a typed store for every reaching site, and no
                 // read of the old setting before the first assignment.
@@ -443,6 +466,7 @@ impl Usage {
         cell: usize,
         sites: &BTreeSet<Site>,
         writes: &Writes,
+        selected: &BTreeSet<String>,
     ) {
         use super::super::super::sources::{Key, Side};
         let entry = &program.application_env[cell];
@@ -460,10 +484,19 @@ impl Usage {
         else {
             return;
         };
+        // An unrestricted key has no literal name at the store. The
+        // receiver can still name the exact field read from a snapshot.
+        let computed = inserted.contains_key(&None);
         let candidates = inserted
             .keys()
             .flatten()
-            .filter(|name| !initial.contains_key(*name))
+            .chain(selected.iter().filter(|_| computed))
+            // A numeric field has no startup module to preserve either.
+            .filter(|name| {
+                initial
+                    .get(*name)
+                    .is_none_or(|ty| ty.is_integer() || ty.is_float())
+            })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
             return;

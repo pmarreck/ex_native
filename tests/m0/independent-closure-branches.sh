@@ -322,6 +322,38 @@ defmodule MyApp do
     IO.inspect(Process.whereis(:tree) == pid)
     Supervisor.stop(pid)
   end
+  def live_server do
+    opts = Application.fetch_env!(:my_app, :map)
+    value = String.to_atom(System.get_env("MOD", "Elixir.MyApp.Second"))
+    Application.put_env(:my_app, :map, Map.put(opts, :callback, value))
+    cb = fn -> Map.fetch!(Application.fetch_env!(:my_app, :map), :callback) end
+    GenServer.start(cb.(), :unknown)
+  end
+  def partial_server do
+    opts = Application.fetch_env!(:my_app, :map)
+    cb = if System.get_env("YES") == "true" do
+      fn -> Map.fetch!(opts, :callback) end
+    else
+      fn -> String.to_atom(System.get_env("MOD", "NoSuchModule")) end
+    end
+    GenServer.start(cb.(), :unknown)
+  end
+  def live_supervisor do
+    opts = Application.fetch_env!(:my_app, :tree)
+    value = String.to_atom(System.get_env("MOD", "Elixir.MyApp.Second"))
+    Application.put_env(:my_app, :tree, Map.put(opts, :root, value))
+    cb = fn -> Map.fetch!(Application.fetch_env!(:my_app, :tree), :root) end
+    Supervisor.start_link(cb.(), :unknown)
+  end
+  def partial_supervisor do
+    opts = Application.fetch_env!(:my_app, :tree)
+    cb = if System.get_env("YES") == "true" do
+      fn -> Map.fetch!(opts, :root) end
+    else
+      fn -> String.to_atom(System.get_env("MOD", "NoSuchModule")) end
+    end
+    Supervisor.start_link(cb.(), :unknown)
+  end
 end
 defmodule MyApp.Tree do
   use Supervisor
@@ -384,3 +416,32 @@ for entry in choose direct unrelated otp tree erltree unknown; do
   tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
   diff -u expected actual
 done
+
+# Repeat both closure invocation forms. A runtime value written into
+# configuration needs the exact path. A separate branch that synthesizes
+# an atom independently of configuration has no such path.
+cp -r otp-closures otp-apply
+sed -i '/def live_server do/,$s/cb\.(), :unknown/apply(cb, []), :unknown/g' otp-apply/lib/main.ex
+test "$(grep -Fc 'apply(cb, []), :unknown' otp-apply/lib/main.ex)" = 4
+for project in otp-closures otp-apply; do
+  for entry in live_server live_supervisor partial_server partial_supervisor; do
+    case "$entry" in
+      live_server)
+        sed 's|config/runtime.exs|An application write|;s/:directory)/:map, key path [:callback])/' expected-unbounded-directory >expected ;;
+      live_supervisor)
+        sed 's|config/runtime.exs|An application write|;s/:directory)/:tree, key path [:root])/' expected-unbounded-directory >expected ;;
+      partial_server)
+        echo 'error[EXN-GENSERVER]: GenServer needs a literal callback module' >expected ;;
+      partial_supervisor)
+        echo 'error[EXN-SUPERVISOR]: expected a supervisor callback module' >expected ;;
+    esac
+    if exn check "$project" --actor --entry "MyApp.$entry/0" --diagnostics json >stdout 2>stderr; then
+      echo "accepted unbounded callback for $project.$entry" >&2
+      exit 1
+    fi
+    tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+    diff -u expected actual
+  done
+done
+
+source "$(dirname "${BASH_SOURCE[0]}")/independent-closure-defaults.sh"

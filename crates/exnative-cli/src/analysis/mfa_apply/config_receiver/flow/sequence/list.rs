@@ -18,8 +18,21 @@ pub(in super::super) struct List {
 
 #[derive(Clone)]
 pub(super) struct MapPut {
-    key: String,
+    keys: Option<BTreeSet<String>>,
     inherited: bool,
+    numeric: bool,
+}
+
+impl MapPut {
+    fn can_write(&self, key: &str) -> bool {
+        self.keys.as_ref().is_none_or(|keys| keys.contains(key))
+    }
+
+    fn always_writes(&self, key: &str) -> bool {
+        self.keys
+            .as_ref()
+            .is_some_and(|keys| keys.len() == 1 && keys.contains(key))
+    }
 }
 
 #[derive(Clone)]
@@ -105,13 +118,21 @@ impl List {
     pub(super) fn forwards(&self, name: &str) -> bool {
         self.map_put
             .as_ref()
-            .is_some_and(|put| put.inherited && put.key != name)
+            .is_some_and(|put| put.inherited && !put.can_write(name))
     }
-    pub(in super::super) fn map_put(key: String, inherited: bool) -> Self {
+    pub(in super::super) fn map_put(
+        keys: Option<BTreeSet<String>>,
+        inherited: bool,
+        numeric: bool,
+    ) -> Self {
         Self {
             single: false,
             saved_map: false,
-            map_put: Some(MapPut { key, inherited }),
+            map_put: Some(MapPut {
+                keys,
+                inherited,
+                numeric,
+            }),
             names: None,
             rows: None,
         }
@@ -141,6 +162,23 @@ impl List {
 }
 
 impl super::Usage {
+    // A numeric insertion takes the fallback of an atom guard, but
+    // still satisfies a plain Map.fetch. Check this specific snapshot.
+    pub(in super::super) fn numeric_hit(&self, cell: usize, key: &str, read: usize) -> bool {
+        self.reaching.get(&cell).is_some_and(|sites| {
+            sites.iter().any(|site| {
+                self.demand
+                    .get(&(cell, *site))
+                    .is_some_and(|d| d.snapshots.contains(&read))
+                    && self
+                        .lists
+                        .get(&(cell, *site))
+                        .and_then(|list| list.map_put.as_ref())
+                        .is_some_and(|put| put.numeric && put.can_write(key))
+            })
+        })
+    }
+
     // A literal replacement or deletion can expose a lookup default
     // even if the startup value and all field updates preserved the key.
     pub(in super::super) fn can_remove(&self, cell: usize, key: &str, read: usize) -> bool {
@@ -155,6 +193,21 @@ impl super::Usage {
                         .and_then(|list| list.names.as_ref())
                         .is_some_and(|names| !names.contains(key))
             })
+        })
+    }
+
+    // When a replacement leaves no receiver row, require positive
+    // evidence of omission at every reaching store. An opaque write
+    // must still fail verification.
+    pub(in super::super) fn always_omits(&self, cell: usize, key: &str) -> bool {
+        self.reaching.get(&cell).is_some_and(|sites| {
+            !sites.is_empty()
+                && sites.iter().all(|site| {
+                    self.lists
+                        .get(&(cell, *site))
+                        .and_then(|list| list.names.as_ref())
+                        .is_some_and(|names| !names.contains(key))
+                })
         })
     }
 
@@ -176,7 +229,9 @@ impl super::Usage {
             {
                 seen = true;
                 if !self.lists.get(&(cell, site)).is_some_and(|list| {
-                    list.map_put.as_ref().is_some_and(|put| put.key == key)
+                    list.map_put
+                        .as_ref()
+                        .is_some_and(|put| put.always_writes(key))
                         || list.names.as_ref().is_some_and(|names| names.contains(key))
                 }) {
                     return false;

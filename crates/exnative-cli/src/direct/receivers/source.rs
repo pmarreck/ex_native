@@ -139,6 +139,7 @@ impl Flow {
 impl Flow {
     pub(in crate::direct) fn argument_sites(&self) -> ArgumentSites {
         ArgumentSites {
+            returns: self.literal_returns.clone(),
             atoms: self.source.literals.clone(),
             branches: self.source.branches.clone(),
             lists: self.source.lists.clone(),
@@ -150,6 +151,7 @@ impl Flow {
 // call and parameter position before carrying a location into analysis.
 #[derive(Default)]
 pub(in crate::direct) struct ArgumentSites {
+    returns: BTreeMap<Position, Vec<Position>>,
     atoms: BTreeMap<Argument, Position>,
     branches: BTreeMap<Argument, Vec<Position>>,
     lists: BTreeMap<Argument, ListSites>,
@@ -165,7 +167,6 @@ impl ArgumentSites {
         body: &crate::wire::Expr,
         refs: &mut References,
     ) {
-        use crate::wire::Node;
         let Some(site) = position(meta).filter(|_| !is_true(meta, "generated")) else {
             return;
         };
@@ -182,6 +183,26 @@ impl ArgumentSites {
         } else {
             return;
         };
+        Self::locate_result(aliases, body, refs);
+    }
+
+    // Named helpers can return an atom whose expanded position is the
+    // do block. Join the definition clause to its original result sites.
+    pub(in crate::direct) fn locate_definition(
+        &self,
+        meta: &Term,
+        body: &crate::wire::Expr,
+        refs: &mut References,
+    ) {
+        if !is_true(meta, "generated")
+            && let Some(aliases) = position(meta).and_then(|p| self.returns.get(&p))
+        {
+            Self::locate_result(aliases, body, refs);
+        }
+    }
+
+    fn locate_result(aliases: &[Position], body: &crate::wire::Expr, refs: &mut References) {
+        use crate::wire::Node;
         let mut pending = vec![body];
         while let Some(result) = pending.pop() {
             match &result.node {

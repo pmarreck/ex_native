@@ -57,6 +57,7 @@ mod iodata;
 pub use iodata::IodataOperation;
 mod characters;
 mod known_atoms;
+mod list_access;
 mod list_convert;
 mod list_keymap;
 pub(crate) mod list_myers;
@@ -11637,38 +11638,7 @@ impl Analyzer<'_> {
             }
             Adapter::ListAccess(operation) => {
                 let value = args.next().expect("resolved list access arity");
-                let mut output = Vec::new();
-                for &member in self.shapes.alternatives(&value.ty) {
-                    match self.shapes.get(member) {
-                        Some(Shape::ImproperList { item, terminal }) => match operation {
-                            ListAccess::Head => output.push(*item),
-                            ListAccess::Tail => output.extend([member, *terminal]),
-                        },
-                        Some(Shape::ImproperCons { head, tail }) => output.push(match operation {
-                            ListAccess::Head => *head,
-                            ListAccess::Tail => *tail,
-                        }),
-                        Some(Shape::RecursiveList(leaf)) => {
-                            if operation == ListAccess::Head {
-                                output.push(*leaf);
-                            }
-                            output.push(member);
-                        }
-                        _ if let Some(element) = self.shapes.list_element(member).flatten() => {
-                            output.push(match operation {
-                                ListAccess::Head => element,
-                                ListAccess::Tail => member,
-                            });
-                        }
-                        _ => {}
-                    }
-                }
-                let ty = if output.is_empty() {
-                    Type::ATOM
-                } else {
-                    self.shapes.union(output)
-                };
-                (ty, ExprKind::ListAccess(operation, Box::new(value)))
+                self.list_access(operation, value)
             }
             Adapter::BooleanNot => (
                 Type::ATOM,

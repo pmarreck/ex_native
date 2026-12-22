@@ -13,7 +13,7 @@ mod lifecycle;
 mod read_keys;
 mod read_parameters;
 #[cfg(feature = "independent")]
-pub(super) use read_parameters::{CallbackInput, CallbackValue, MapUpdate};
+pub(super) use read_parameters::{CallbackFallback, CallbackInput, CallbackValue, MapUpdate};
 pub(super) use read_parameters::{PairSource, PairSources, ReadParameters};
 mod snapshot;
 

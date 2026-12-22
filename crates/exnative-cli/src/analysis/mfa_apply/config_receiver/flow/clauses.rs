@@ -60,7 +60,13 @@ impl<'a> Trace<'a, '_> {
             let prefixes = std::mem::take(&mut self.prefixes);
             let mut shadowed = Vec::new();
             let mut local = vars.clone();
+            let mut variants = BTreeMap::new();
             for check in &clause.checks {
+                if let MatchCheck::Variant { id, value, .. } = check {
+                    let sources = self.visit(value, vars, values);
+                    variants.insert(*id, sources);
+                    continue;
+                }
                 #[cfg(feature = "independent")]
                 if let MatchCheck::ListPrefix { id, len, value, .. }
                 | MatchCheck::ListFields { id, len, value, .. } = check
@@ -83,7 +89,16 @@ impl<'a> Trace<'a, '_> {
                 }
             }
             for (version, value) in &clause.bindings {
-                let origins = self.visit(value, &local, values);
+                // A guard on {:ok, mod} can rebind mod to a variant
+                // slot whose input is the payload, not the whole pair.
+                let origins = if let ExprKind::CaseValue { steps, .. } = &value.kind
+                    && let [super::MatchStep::Variant(slot)] = steps.as_slice()
+                    && let Some(sources) = variants.get(slot)
+                {
+                    sources.clone()
+                } else {
+                    self.visit(value, &local, values)
+                };
                 local.insert(*version, origins);
                 let assigned = match &value.kind {
                     ExprKind::CaseValue { subject, steps } if steps.is_empty() => &inputs[*subject],

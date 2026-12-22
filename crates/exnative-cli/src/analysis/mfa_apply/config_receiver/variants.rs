@@ -65,13 +65,22 @@ pub(super) fn invocation_member(
             MatchCheck::ListPrefix {
                 value, exact: true, ..
             },
-        ]
-        | [
-            MatchCheck::Variant { .. },
+        ] if matches!(&value.kind, ExprKind::CaseValue { subject: 1, steps } if steps.is_empty()) => {
+            Some(member)
+        }
+        [
+            MatchCheck::Variant {
+                value: list, id, ..
+            },
             MatchCheck::ListPrefix {
                 value, exact: true, ..
             },
-        ] if matches!(value.kind, ExprKind::CaseValue { subject: 1, .. }) => Some(member),
+        ] if matches!(&list.kind, ExprKind::CaseValue { subject: 1, steps } if steps.is_empty())
+            && matches!(&value.kind, ExprKind::CaseValue { subject: 1, steps }
+                if matches!(steps.as_slice(), [crate::analysis::MatchStep::Variant(slot)] if slot == id)) =>
+        {
+            Some(member)
+        }
         _ => None,
     }
 }

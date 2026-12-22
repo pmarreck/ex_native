@@ -170,10 +170,13 @@ impl Analyzer<'_> {
         for (version, index, steps) in bindings {
             params.remove(version);
             #[cfg(feature = "independent")]
+            if index == 0
+                && let Some(input) = callback.as_ref().and_then(|v| v.binding(steps))
+            {
+                params.callback_inputs.insert(version, input);
+            }
+            #[cfg(feature = "independent")]
             if index == 0 && steps.is_empty() {
-                if let Some(input) = &callback {
-                    params.callback_inputs.insert(version, input.clone());
-                }
                 if let Some(update) = update {
                     params.map_updates.insert(version, update);
                 }

@@ -4,11 +4,58 @@ pub(super) mod condition;
 use super::{Diagnostic, Span};
 use crate::wire::Node;
 
-pub(super) fn map_argument(owner: &str, call: &Node, span: &Span) -> Option<Diagnostic> {
+// An improper cons still has a head and tail. Warn only when the
+// argument cannot be a cons, even if the caller rescues the error.
+fn invalid_cons(node: &Node) -> bool {
+    match node {
+        Node::List { items, tail } => items.is_empty() && tail.is_none(),
+        Node::Tuple { .. }
+        | Node::Integer { .. }
+        | Node::Float { .. }
+        | Node::Atom { .. }
+        | Node::Binary { .. }
+        | Node::Bitstring { .. }
+        | Node::Map { .. } => true,
+        Node::Call {
+            module: Some(module),
+            name,
+            args,
+        } if module == "erlang" && name == "tl" => {
+            matches!(args.as_slice(), [arg] if matches!(&arg.node,
+                Node::List {items, tail: None} if items.len() == 1))
+        }
+        _ => false,
+    }
+}
+
+fn incompatible(callee: &str, expected: &str, span: &Span) -> Diagnostic {
+    let mut warning = Diagnostic::error(
+        "EXN-SOURCE",
+        format!("incompatible types given to {callee}: expected {expected}"),
+    )
+    .at(span);
+    warning.severity = "warning".into();
+    warning
+}
+
+pub(super) fn argument(owner: &str, call: &Node, span: &Span) -> Option<Diagnostic> {
     let Node::Call { name, args, .. } = call else {
         return None;
     };
     let (map, callee) = match (owner, name.as_str(), args.as_slice()) {
+        ("erlang" | "Elixir.Kernel", op @ ("hd" | "tl"), [arg]) => {
+            return invalid_cons(&arg.node).then(|| {
+                incompatible(
+                    if op == "hd" {
+                        "Kernel.hd/1"
+                    } else {
+                        "Kernel.tl/1"
+                    },
+                    "a non-empty list",
+                    span,
+                )
+            });
+        }
         ("Elixir.Map", "fetch!", [map, _]) => (map, "Map.fetch!/2"),
         ("Elixir.Map", "fetch", [map, _]) => (map, "Map.fetch/2"),
         ("Elixir.Map", "get", [map, _]) => (map, "Map.get/2"),
@@ -37,13 +84,7 @@ pub(super) fn map_argument(owner: &str, call: &Node, span: &Span) -> Option<Diag
     ) {
         return None;
     }
-    let mut warning = Diagnostic::error(
-        "EXN-SOURCE",
-        format!("incompatible types given to {callee}: expected a map"),
-    )
-    .at(span);
-    warning.severity = "warning".into();
-    Some(warning)
+    Some(incompatible(callee, "a map", span))
 }
 
 #[test]
@@ -178,6 +219,51 @@ end"#;
             (11, 21, "Map.delete/2"),
             (12, 17, "Kernel.map_size/1"),
             (13, 27, "Kernel.map_size/1"),
+        ]
+    );
+}
+
+#[test]
+fn list_access_checks_definite_errors_at_the_operation() {
+    let source = r#"defmodule Lists do
+  def a, do: hd([])
+  def b, do: tl([])
+  def c, do: hd(:atom)
+  def d, do: :erlang.tl({:tag, []})
+  def e, do: hd(5)
+  def f, do: tl(%{field: 3})
+  def g, do: hd([:safe])
+  def h, do: tl([:a | :b])
+  def i(v), do: hd(v)
+  def j, do: hd(tl([:only]))
+  def k, do: hd(tl(tl([1,2,3])))
+  def l, do: List.first([])
+end"#;
+    let program = super::lower("heads.ex", source, Some(Default::default())).unwrap();
+    let mut warnings: Vec<_> = program
+        .warnings
+        .iter()
+        .filter(|w| w.code == "EXN-SOURCE")
+        .map(|w| {
+            let span = w.span.as_ref().unwrap();
+            (span.line, span.column, w.message.as_str())
+        })
+        .collect();
+    // Definitions are lowered in reverse order. Compare source sites
+    // across functions in file order, including every diagnostic.
+    warnings.sort_unstable();
+    let hd = "incompatible types given to Kernel.hd/1: expected a non-empty list";
+    let tl = "incompatible types given to Kernel.tl/1: expected a non-empty list";
+    assert_eq!(
+        warnings,
+        [
+            (2, 14, hd),
+            (3, 14, tl),
+            (4, 14, hd),
+            (5, 22, tl),
+            (6, 14, hd),
+            (7, 14, tl),
+            (11, 14, hd)
         ]
     );
 }

@@ -2541,3 +2541,243 @@ write, a registered Erlang server and both supervisor APIs matched
 pinned Elixir at one, two and four workers. The negative cases compare
 the complete diagnostics for six missing modules and one unrestricted
 write. The source roles exclude an equal module atom in a label field.
+
+### Reads at callback invocation
+
+An application setting read inside a closure takes its value at the call.
+A direct call and apply/2 must both report the configuration field if a
+write can supply an arbitrary module. The same rule applies to GenServer
+and Supervisor. If a separate closure computes an arbitrary module
+without a setting, report the unsupported callback at its use.
+
+The eight additional rejection checks compare the complete messages.
+The same eight pinned startup outcomes still match across three worker
+counts. Supervisor startup now shares the projected choices with the
+final proof. For apply/2, a list variant and its prefix must refer to
+the same argument slot.
+
+### Default values in callback closures
+
+Map.get and :maps.get evaluate a supplied default even if they return
+the configured field. Preserve that evaluation. When the field is absent,
+follow the actual returned module through a helper to the original alias.
+For a field inserted later, a captured map can still use the fallback
+while an environment read at invocation sees the new value. A write to
+another key leaves the fallback in place. Check both invocation forms.
+
+Fifteen startup outcomes matched pinned Elixir at one, two and four
+workers. The source report selects only the module that can supply
+the callback. Six rejection checks cover missing modules, an unbounded
+write and a fallback computed from the environment.
+
+### Replacing the whole callback map
+
+A literal replacement can introduce a callback field even when the
+initial map omits it. A numeric sibling does not change the choices
+for that field. A replacement omitting the key uses the caller default.
+Distinguish an empty write history from one with an opaque assignment.
+
+Eighteen pinned startup results matched on three worker counts.
+Eight exact diagnostics include a missing module and an unrestricted
+module supplied in whole-map replacements. In a separate comparison,
+a caller-supplied missing module produced the same undef result through
+a literal, a map default and a closure as it did on OTP. It did not
+come from a configuration write.
+
+### Choosing a callback field at runtime
+
+When a closure reads a configured map, check every atom in the exact
+key type. Recover the argument type at the call site when the function
+shares a widened parameter. Keep a separate proof per field, including
+when the lookup happens before the closure is created.
+
+Both keys select the same GenServer state as pinned Elixir in five
+forms. Keep argument positions through apply/2 so an ignored argument
+cannot select a field. The source roles exclude the repeated data alias.
+The focused fixture checks 28 startup results with one, two and four
+workers and 15 diagnostics, including a missing target in one of the
+fields, an unrestricted update and a key whose type is open.
+
+### Required fields and replacements that remove keys
+
+A required fetch raises on absence. An optional lookup can instead
+return nil or its explicit fallback. Track these separately when a
+closure supplies a GenServer callback. Check each insertion and only
+accept an omitted field without a receiver row when all reaching
+stores prove it absent or the insertion occurs after the last read.
+
+The focused comparison covers 34 pinned startup results on three
+worker counts and 18 exact diagnostics. The new cases exercise a
+required fetch after Map.put or a literal replacement, a replacement
+omitting a previously present key, a non-atom branch, an unrestricted
+write and a missing callback module.
+
+### Keys read from a list position
+
+Keep the exact atom alternatives of the selected element for hd/1
+after literal tails and for root list patterns. The list expression
+still executes. Read-only analysis needs the same bound on list
+positions as write analysis. Previously two tails could select the
+second element's source site when the program used the third.
+
+All 39 startup results matched pinned Elixir on three worker counts.
+The 19 diagnostics include a missing module at the selected key.
+An unreachable missing module in a skipped element stays ordinary data.
+Elixir 1.20.5 also issued three compile warnings that the first tail
+might be empty in the nested calls in skipped/0, picked/0 and active/0.
+All three inputs have three elements. The Rust check retains their
+positions and does not issue those warnings. The independent runtime
+comparison checks stdout, empty stderr and the exact source roles.
+
+### Invalid list access
+
+Warn at the call when hd/1 or tl/1 receives a definitely empty list
+or a value such as a tuple, map or atom. The tail of a singleton
+literal is also known to be empty. A nonempty improper list is valid.
+Keep the original expression so a caller can rescue the exception.
+
+On both targets the independent compiler reports seven definite
+errors at the lines and columns of the corresponding Elixir 1.20.5
+warnings. The messages give the expected type in brief. The eighth
+pinned warning concerns the second tail of a three-element literal,
+which has two elements at that point. The independent check does not
+warn there. The previous compiler reported none of the seven.
+Both targets also ran a rescued hd([]) followed by valid nested
+list access. Their output matched the separate pinned run.
+
+### Selecting the value of a successful fetch
+
+Map.fetch/2 and :maps.find/2 can return a module inside a tagged
+pair. Preserve the source setting through success bindings, element
+access and closures. A two-clause case that returns the value on
+success and a literal on absence also has to distinguish the source
+of that fallback. A guard can change which branch is taken, so only
+an unconditional success pattern qualifies for that rule.
+
+The focus test matched 13 pinned startup results with one, two and
+four workers. It checked the exact receiver locations and nine
+diagnostics covering missing targets, an unrestricted application
+write and accidental use of the tag as a callback.
+
+### Saving the complete fetch result
+
+A closure can capture the pair returned by Map.fetch/2 or :maps.find/2
+before extracting a callback. Keep the map and key attached to the pair.
+Convert them to a field reference only when the value position is used.
+A later application write cannot replace a result already fetched.
+
+The fixture compares 17 pinned startup results on three worker counts
+and 15 exact diagnostics. A separate check retained the missing startup
+module in a captured map across a store that omitted the key. Reading
+after the store selected the fallback. An unrestricted insertion was
+rejected both with and without a startup value.
+
+### Guarding the fetched callback
+
+A guard can narrow a heterogeneous map value to its atom variant.
+Check that the variant comes from the value position of the same
+successful fetch. Require the key to supply an atom on every path
+before omitting the fallback. Integer guards cannot use this proof.
+
+The fixture compares 21 pinned results on three worker counts and
+19 exact diagnostics. It includes a guarded callback, a map captured
+before a write dropped the key and a case over :maps.find/2.
+An integer written before the read selects the fallback even if the
+startup module is missing. A write that constructs an unrestricted
+atom still requires a closed set of modules.
+
+### Capturing a map before a numeric write
+
+An atom guard on a saved map sees the callback from the original read.
+A fresh read of the same key after a numeric store takes the fallback.
+The fallback can discharge a pending callback check only at the matching
+dispatch site and only once the earlier field has been ruled out.
+
+The fixture compares 25 pinned results on three worker counts and
+22 exact diagnostics, including two orders of closure construction
+around a write, an unrelated field update and a floating-point value.
+
+### Atom guards on a numeric configuration field
+
+A numeric startup value fails an atom guard. A snapshot captured
+before an update still takes the fallback. A new read can select the
+written module, and a write to a different key preserves the fallback.
+Keep plain fetches separate because a numeric key is still present.
+
+The fixture compares 31 pinned outcomes on three worker counts and
+25 exact diagnostics. It checks both the Elixir and Erlang forms of
+a guarded fetch, an absent field, a numeric field and an unrestricted
+atom write to that field. The last diagnostic names the written key.
+
+### Updating an unknown key after saving the original map
+
+Look for keys at the receiver when the insertion key is unknown at
+build time. A read of a saved map cannot see a later insertion, even
+when the key was absent or held a number at startup. Keep the original
+checks for which writes can reach the read and what they supply.
+
+Compare fourteen pinned results on three worker counts and three full
+diagnostics. The same unknown key and value must fail on a fresh read.
+The fallback still has its own source location. Repeat the earlier 93
+actor executions and 25 diagnostic comparisons after separating lookup
+defaults from the traversal of writes.
+
+### Source defaults with an unavailable callback initializer
+
+An unavailable module supplied by configuration must fail the build.
+A fallback written at the lookup site follows the GenServer startup
+protocol. When the child invokes a missing initializer it returns the
+OTP undef error. Keep that dispatch branch even when another candidate
+is a compiled startup module. Mark the fallback site only if it can run.
+
+Check four startup failures after a numeric write, a missing key, a
+numeric startup field and a replacement that drops the key. Compare
+18 return values against pinned Elixir on three worker counts and
+three complete configuration diagnostics. The reference runs use the
+OTP startup suite's logger setting to separate child error reports
+from the returned values.
+
+### Numeric updates through computed map keys
+
+A numeric write to a variable key can select the fallback of a
+guarded callback lookup. When the key has a single known value and
+matches the lookup, exclude the old module. For a choice of keys
+or an unrestricted key, keep both reachable sites. A write to a
+different key leaves the startup field intact.
+
+Compare 26 return values with pinned Elixir on three worker counts.
+Check complete source roles and three exact configuration diagnostics.
+
+### Matching the result of an earlier map fetch
+
+A closure can capture the result of Map.fetch/2 or :maps.find/2 and
+match the success tuple after the application changes its setting.
+Keep the read attached to the saved value. A match can refine both
+the pair and its payload. Only the payload supplies the callback.
+A later store cannot change which module the closure captured.
+
+Compare 36 results with pinned Elixir on three worker counts. Check
+complete receiver locations and four configuration errors, including
+a closure that reads the new invalid module before saving the pair.
+
+### Missing modules on both sides of a saved lookup
+
+When every configured candidate is missing, a literal source default
+can keep dispatch available until the final analysis identifies the
+module read from configuration. If the read precedes a write, the
+diagnostic must name the startup module even if the later name sorts
+first. Reverse the order of the read and write to check the new name.
+
+Compare seven full diagnostics and 36 pinned results on three worker counts.
+
+### Source roles for the fallback of a captured fetch
+
+When a closure matches a captured pair, the caller supplies the
+original read. Associate the fallback with the selected key and
+read site at that call. A replacement can remove the key or set it
+to a number. The fallback becomes a receiver only when that change
+can precede the saved read.
+
+Check guarded and plain matching with Map.fetch/2 and a guarded
+:maps.find/2. Compare 42 results with pinned Elixir on three worker
+counts, exact source roles and seven complete configuration errors.

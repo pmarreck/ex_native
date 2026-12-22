@@ -242,6 +242,40 @@ pub(super) fn local_closures(
                 local.insert(std::ptr::from_ref(callee));
             }
         }
+        ExprKind::Case {
+            subjects,
+            clauses,
+            failure: MatchFailure::Unreachable,
+            ..
+        } => {
+            // apply/2 checks the argument list before invoking a known
+            // closure. A BadArity branch never passes the closure on.
+            // Only account for the callee occurrence. A second use of the
+            // same function anywhere in the list still counts as escape.
+            let [callee, _] = subjects.as_slice() else {
+                return;
+            };
+            let Some(target) = target(callee) else { return };
+            let mut invoked = false;
+            for clause in clauses {
+                if matches!(clause.body.kind, ExprKind::BadArity { .. }) {
+                    continue;
+                }
+                if !matches!(&clause.body.kind, ExprKind::Call(id, _) if id == target)
+                    || super::super::super::variants::invocation_member(
+                        &program.shapes,
+                        callee,
+                        clause,
+                    ) != Some(None)
+                {
+                    return;
+                }
+                invoked = true;
+            }
+            if invoked {
+                local.insert(std::ptr::from_ref(callee));
+            }
+        }
         ExprKind::Block(items) => {
             let [callee, call] = items.as_slice() else {
                 return;

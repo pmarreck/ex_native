@@ -27,13 +27,23 @@ pub(in crate::analysis) struct MapUpdate {
     pub(in crate::analysis) value: crate::shapes::TypeKey,
 }
 
+#[cfg(feature = "independent")]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::analysis) enum CallbackFallback {
+    Raise,
+    Nil,
+    AtomGuard(crate::shapes::TypeKey),
+    Value(crate::shapes::TypeKey),
+}
+
 // Local callback inputs must stay attached to a binding. The closure
 // type describes the layout and cannot identify the configured setting.
 #[cfg(feature = "independent")]
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::analysis) enum CallbackValue {
     Map(usize),
-    Field(usize, String),
+    Field(usize, crate::shapes::TypeKey, CallbackFallback),
+    Fetched(usize, crate::shapes::TypeKey),
 }
 #[cfg(feature = "independent")]
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

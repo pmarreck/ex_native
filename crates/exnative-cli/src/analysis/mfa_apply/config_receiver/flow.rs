@@ -7,6 +7,7 @@ mod clauses;
 mod collect;
 #[cfg(feature = "independent")]
 mod concat;
+mod defaults;
 mod inputs;
 #[cfg(feature = "independent")]
 mod iteration;
@@ -89,6 +90,30 @@ impl<'a> Trace<'a, '_> {
         #[cfg(feature = "independent")]
         if self.writes.is_some() && self.write(expr, vars, subjects) {
             return Sources::from([Source::Unknown]);
+        }
+        #[cfg(feature = "independent")]
+        if let Some((map, key, default, guarded)) = super::callback::selection(expr) {
+            let roots = self.visit(map, vars, subjects);
+            let keys = self.visit(key, vars, subjects);
+            let values = self.visit(default, vars, subjects);
+            let mut result = lookup(&roots, &keys, self.paths);
+            result.extend(defaults::map_defaults(
+                values,
+                &roots,
+                self.shapes.exact_atoms(key.ty),
+                guarded,
+            ));
+            return result;
+        }
+        #[cfg(feature = "independent")]
+        if self.writes.is_some()
+            && let Some((pair, default, guarded)) = super::callback::result(expr)
+            && matches!(pair.kind, ExprKind::Variable(_))
+        {
+            let mut payload = field(1, &self.visit(pair, vars, subjects));
+            let values = self.visit(default, vars, subjects);
+            payload.extend(Source::fetch_defaults(&payload, values, guarded));
+            return payload;
         }
         match &expr.kind {
             ExprKind::Atom(atom) => Sources::from([Source::Literal(atom.clone())]),
@@ -353,6 +378,17 @@ impl<'a> Trace<'a, '_> {
                 let roots = self.visit(map, vars, subjects);
                 let keys = self.visit(key, vars, subjects);
                 let fields = self.visit(value, vars, subjects);
+                // Numeric stores replace an earlier atom even though
+                // the new value itself cannot name a module.
+                #[cfg(feature = "independent")]
+                let fields = if self.writes.is_some()
+                    && self.shapes.singleton_atom(key.ty).is_some()
+                    && (value.ty.is_integer() || value.ty.is_float())
+                {
+                    Sources::from([Source::Stored(value.ty.canonical_key(), None)])
+                } else {
+                    fields
+                };
                 if self
                     .shapes
                     .alternatives(&key.ty)
@@ -387,49 +423,8 @@ impl<'a> Trace<'a, '_> {
                 let roots = self.visit(&operands[1], vars, subjects);
                 without(roots, &keys)
             }
-            ExprKind::KeywordGet {
-                list: input,
-                key,
-                default,
-                ..
-            }
-            | ExprKind::MapGet {
-                map: input,
-                key,
-                default,
-                ..
-            } => {
-                let roots = self.visit(input, vars, subjects);
-                let keys = self.visit(key, vars, subjects);
-                let mut values = default
-                    .as_deref()
-                    .map(|e| self.visit(e, vars, subjects))
-                    .unwrap_or_default();
-                #[cfg(feature = "independent")]
-                if self.writes.is_some()
-                    && !values.is_empty()
-                    && matches!(expr.kind, ExprKind::KeywordGet { .. })
-                    && let Some(names) = self.shapes.exact_atoms(key.ty)
-                    && !names.is_empty()
-                {
-                    // The fallback is evaluated even if its value cannot
-                    // be the result. Preserve all effects of visiting it.
-                    let mut present = std::collections::BTreeSet::new();
-                    self.definite(self.literal(input).unwrap_or(input), &mut present);
-                    if names.is_subset(&present) {
-                        values.clear();
-                    }
-                }
-                #[cfg(feature = "independent")]
-                if matches!(expr.kind, ExprKind::MapGet { .. })
-                    && !values.is_empty()
-                    && self.writes.is_some()
-                    && key.ty.is_atom()
-                {
-                    values = writes::map_defaults(values, &roots, self.shapes.exact_atoms(key.ty));
-                }
-                values.extend(lookup(&roots, &keys, self.paths));
-                values
+            ExprKind::KeywordGet { .. } | ExprKind::MapGet { .. } => {
+                self.lookup_default(expr, vars, subjects)
             }
             ExprKind::MapField { value, name, .. } => lookup(
                 &self.visit(value, vars, subjects),

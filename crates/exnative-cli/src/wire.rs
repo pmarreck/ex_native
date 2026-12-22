@@ -16,17 +16,20 @@ pub(crate) struct KeywordNames {
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct KeywordAssignment {
     pub guaranteed: BTreeMap<String, KeywordNames>,
-    // Some only when every assignment puts an atom back into a map
-    // from this setting. A None key can match any atom field.
+    // Every assignment is a known map literal or an atom update of
+    // this setting. A None key can match any atom field.
     pub map_insertions: Option<BTreeMap<Option<String>, KeywordNames>>,
     // Presence also matters when the inserted value is not an atom.
     pub updates_same_map: bool,
     // A computed fetch! can see a key present in only one assignment.
     // None means a list could introduce keys we cannot enumerate.
     pub possible: Option<BTreeMap<String, KeywordNames>>,
-    // A known key with a non-atom first value cannot be used for
+    // A known key with a non-atom value cannot be used for
     // dispatch. Its presence does not affect lookups of other keys.
     pub non_atoms: std::collections::BTreeSet<String>,
+    // A numeric update at an unrestricted atom key can invalidate
+    // any ordinary lookup, even one absent at startup.
+    pub any_non_atom: bool,
 }
 #[cfg(feature = "independent")]
 type MutableSettings = BTreeMap<(String, String), KeywordAssignment>;

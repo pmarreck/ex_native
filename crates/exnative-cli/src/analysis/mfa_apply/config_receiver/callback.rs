@@ -2,17 +2,88 @@
 //! callback definitions. Every return must be a captured atom or a
 //! required projection from a known map. Final receiver analysis checks the
 //! actual reaching values against these provisional branches.
-use super::{Analyzer, ExprKind, TypedExpr};
+use super::{Analyzer, ExprKind, TypedExpr, written_map::lookup_operands};
 use crate::analysis::{
     MatchStep, Target,
-    app_env::{CallbackInput, CallbackValue, WrittenAtom},
+    app_env::{CallbackFallback, CallbackInput, CallbackValue, WrittenAtom},
 };
 use crate::shapes::Shape;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod fetch;
+pub(super) use fetch::{result, selection};
+
 pub(super) type CallbackFields = BTreeMap<(usize, Vec<String>), BTreeSet<String>>;
 
+pub(in crate::analysis) struct CallbackProjection {
+    pub(super) fields: CallbackFields,
+    pub(super) literals: BTreeSet<WrittenAtom>,
+    // A default is code at the lookup site. It may legitimately call
+    // an unavailable initializer and receive the normal :undef result.
+    // The final trace decides whether to mark its source as a receiver.
+    pub(super) defaults: BTreeSet<String>,
+}
+
 impl Analyzer<'_> {
+    // A numeric startup value cannot pass an atom guard. Later
+    // insertions still contribute candidates at the actual read.
+    pub(super) fn numeric_startup(&self, cell: usize, key: &str) -> bool {
+        self.initial_map(cell)
+            .and_then(|map| map.get(key))
+            .is_some_and(|ty| ty.is_integer() || ty.is_float())
+    }
+
+    fn callback_choices(
+        &self,
+        cell: usize,
+        key: &str,
+        default: CallbackFallback,
+        defaults: &mut BTreeSet<String>,
+    ) -> Option<BTreeSet<String>> {
+        if let Some(choices) = self.field_choices(cell, key) {
+            // With several missing candidates, choosing an error by
+            // name can blame a store made after the snapshot. A source
+            // fallback lets the final read analysis diagnose the actual
+            // value, even if no configured module can be lowered.
+            if choices.atoms.len() > 1
+                && let CallbackFallback::AtomGuard(ty) | CallbackFallback::Value(ty) = default
+                && !choices.atoms.iter().any(|atom| {
+                    atom == "erlang"
+                        || super::compiled_module(
+                            self.project,
+                            atom,
+                            self.definitions.values().copied(),
+                        )
+                })
+            {
+                defaults.extend(self.shapes.exact_atoms(ty.ty())?.iter().cloned());
+            }
+            return Some(choices.atoms);
+        }
+        // A replacement can drop a startup field, or introduce a new
+        // one. Only returning paths contribute a dispatch candidate.
+        let mut names = match default {
+            CallbackFallback::Raise => BTreeSet::new(),
+            CallbackFallback::Nil => return None,
+            CallbackFallback::AtomGuard(ty) | CallbackFallback::Value(ty) => {
+                let names = self.shapes.exact_atoms(ty.ty())?;
+                defaults.extend(names.iter().cloned());
+                names.clone()
+            }
+        };
+        let guarded = matches!(default, CallbackFallback::AtomGuard(_));
+        if self.initial_map(cell)?.contains_key(key)
+            && !(guarded && self.numeric_startup(cell, key))
+        {
+            names.extend(self.map_choices(cell, key)?);
+        }
+        let (_, writes) = self.field_insertions(cell, key, guarded)?;
+        names.extend(writes.atoms);
+        // Keep the field path when only an unrestricted insertion
+        // can supply a value. Dispatch will diagnose that write.
+        (writes.unknown || !names.is_empty()).then_some(names)
+    }
+
     fn callback_value(&self, expr: &TypedExpr) -> Option<CallbackValue> {
         if let ExprKind::Variable(version) = expr.kind
             && let Some(CallbackInput::Value(value)) = self
@@ -24,18 +95,25 @@ impl Analyzer<'_> {
         {
             return Some(value.clone());
         }
-        let (map, key) = match &expr.kind {
-            ExprKind::MapGetRequired { map, key, .. } => {
-                (map.as_ref(), Some(self.literal_module(key)?))
-            }
-            _ => (expr, None),
+        if let Some((map, key, _)) = fetch::operands(expr) {
+            let CallbackValue::Map(cell) = self.callback_value(map)? else {
+                return None;
+            };
+            return Some(CallbackValue::Fetched(cell, key.ty.canonical_key()));
+        }
+        if let Some((pair, default)) = fetch::saved(expr) {
+            return self.callback_value(pair)?.payload(default);
+        }
+        let (map, key) = match fetch::projection(expr).or_else(|| lookup_operands(expr)) {
+            Some((map, key, default)) => (map, Some((key.ty.canonical_key(), default))),
+            None => (expr, None),
         };
         let (cell, replaced) = self.keyword_snapshot(map)?;
         if !replaced.is_empty() || !self.map_snapshot_type(map.ty) {
             return None;
         }
         Some(match key {
-            Some(key) => CallbackValue::Field(cell, key),
+            Some((key, default)) => CallbackValue::Field(cell, key, default),
             None => CallbackValue::Map(cell),
         })
     }
@@ -81,7 +159,7 @@ impl Analyzer<'_> {
     pub(in crate::analysis) fn callback_projection(
         &self,
         expr: &TypedExpr,
-    ) -> Option<(CallbackFields, BTreeSet<WrittenAtom>)> {
+    ) -> Option<CallbackProjection> {
         // Both invocation forms bind the callee before checking its tag.
         // A projection is useful only if every returning path resolves.
         if let ExprKind::Case {
@@ -97,18 +175,25 @@ impl Analyzer<'_> {
             let input = self.callback_input(callee);
             let mut fields = CallbackFields::new();
             let mut literals = BTreeSet::new();
+            let mut defaults = BTreeSet::new();
             for clause in clauses {
                 if matches!(clause.body.kind, ExprKind::BadArity { .. }) {
                     continue;
                 }
                 let member = super::variants::invocation_member(&self.shapes, callee, clause)?;
-                let (projected, sites) = self.project_call(input.as_ref(), &clause.body, member)?;
-                for (path, choices) in projected {
+                let projected =
+                    self.project_call(input.as_ref(), &clause.body, member, subjects)?;
+                for (path, choices) in projected.fields {
                     fields.entry(path).or_default().extend(choices);
                 }
-                literals.extend(sites);
+                literals.extend(projected.literals);
+                defaults.extend(projected.defaults);
             }
-            return (!fields.is_empty() || !literals.is_empty()).then_some((fields, literals));
+            return (!fields.is_empty() || !literals.is_empty()).then_some(CallbackProjection {
+                fields,
+                literals,
+                defaults,
+            });
         }
         // invoke_values binds the closure once when the call extracts
         // its environment. A capture-free call evaluates it in a block.
@@ -138,7 +223,7 @@ impl Analyzer<'_> {
         if !matches!(self.shapes.get(callee.ty), Some(Shape::Closure { .. })) {
             return None;
         }
-        self.project_call(self.callback_input(callee).as_ref(), call, None)
+        self.project_call(self.callback_input(callee).as_ref(), call, None, &[])
     }
 
     fn project_call(
@@ -146,7 +231,8 @@ impl Analyzer<'_> {
         input: Option<&CallbackInput>,
         call: &TypedExpr,
         member: Option<usize>,
-    ) -> Option<(CallbackFields, BTreeSet<WrittenAtom>)> {
+        call_subjects: &[TypedExpr],
+    ) -> Option<CallbackProjection> {
         let ExprKind::Call(id, args) = &call.kind else {
             return None;
         };
@@ -163,25 +249,9 @@ impl Analyzer<'_> {
         if !clause.checks.is_empty() || !clause.guards.is_empty() {
             return None;
         }
-        let resolve = |body: &TypedExpr, shadowed: &BTreeSet<u32>| {
-            // A fresh read in the body happens at invocation. Only inspect
-            // a direct read here. A callee variable can share its version
-            // number with an unrelated binding in the caller.
-            if let ExprKind::MapGetRequired { map, key, .. } = &body.kind
-                && matches!(map.kind, ExprKind::EnvRead { .. })
-                && matches!(key.kind, ExprKind::Atom(_))
-            {
-                return self.registry_field(body);
-            }
-            let (value, key) = match &body.kind {
-                ExprKind::MapGetRequired { map, key, .. } => {
-                    let ExprKind::Atom(key) = &key.kind else {
-                        return None;
-                    };
-                    (map.as_ref(), Some(key))
-                }
-                _ => (body, None),
-            };
+        // Function instances can share a widened atom parameter. The
+        // actual argument at this invocation still has its precise type.
+        let argument = |value: &TypedExpr, shadowed: &BTreeSet<u32>| {
             let ExprKind::Variable(mut version) = value.kind else {
                 return None;
             };
@@ -201,7 +271,42 @@ impl Analyzer<'_> {
                 version = input;
             }
             let index = function.params.iter().position(|(v, _)| *v == version)?;
-            let arg = args.get(index)?;
+            args.get(index)
+        };
+        let resolve = |body: &TypedExpr, shadowed: &BTreeSet<u32>| {
+            // A fresh read in the body happens at invocation. Only inspect
+            // a direct read here. A callee variable can share its version
+            // number with an unrelated binding in the caller.
+            let saved = fetch::saved(body);
+            let (value, key) = match fetch::projection(body).or_else(|| lookup_operands(body)) {
+                Some((map, key, default)) => {
+                    let actual = argument(key, shadowed);
+                    // apply/2 joins all argument types in the list layout.
+                    // A literal list still identifies the selected position.
+                    let ty = if let Some(ExprKind::CaseValue { subject: 1, steps }) =
+                        actual.map(|v| &v.kind)
+                        && let [MatchStep::ListItem { index, .. }] = steps.as_slice()
+                        && let ExprKind::List { items, tail: None } = &call_subjects.get(1)?.kind
+                    {
+                        items.get(*index)?.ty
+                    } else {
+                        actual.unwrap_or(key).ty
+                    };
+                    (map, Some((ty.canonical_key(), default)))
+                }
+                None => (saved.map_or(body, |(pair, _)| pair), None),
+            };
+            if let Some((key, default)) = key
+                && matches!(value.kind, ExprKind::EnvRead { .. })
+            {
+                // Unlike an ordinary registry lookup this projection must
+                // pass the final proof, just like a captured map below.
+                let cell = self
+                    .written_cell(value)
+                    .or_else(|| self.startup_cell(value))?;
+                return Some((cell, key, default));
+            }
+            let arg = argument(value, shadowed)?;
             let source = match &arg.kind {
                 ExprKind::CaseValue { subject: 0, steps } => {
                     match (member, steps.as_slice(), input?) {
@@ -218,22 +323,24 @@ impl Analyzer<'_> {
                 }
                 _ => self.callback_value(arg)?,
             };
-            let (cell, key) = match (source, key) {
-                (CallbackValue::Map(cell), Some(key)) => (cell, key.clone()),
-                (CallbackValue::Field(cell, key), None) => (cell, key),
+            let source = if let Some((_, default)) = saved {
+                source.payload(default)?
+            } else {
+                source
+            };
+            let (cell, key, default) = match (source, key) {
+                (CallbackValue::Map(cell), Some((key, default))) => (cell, key, default),
+                (CallbackValue::Field(cell, key, default), None) => (cell, key, default),
                 _ => return None,
             };
-            self.map_choices(cell, &key)?;
-            let choices = self.field_choices(cell, &key)?;
-            // Keep the known candidates provisionally. A projected callback
-            // always records a site-specific proof. The final pass rejects
-            // an unbounded write if it actually reaches this read.
-            Some((cell, key, choices.atoms))
+            self.initial_map(cell)?;
+            Some((cell, key, default))
         };
         // A conditional can return fields from distinct settings. Do
         // not narrow a mixed result when even one branch is unknown.
         let mut fields = CallbackFields::new();
         let mut literals = BTreeSet::new();
+        let mut defaults = BTreeSet::new();
         let mut pending = vec![(&clause.body, BTreeSet::new())];
         while let Some((body, shadowed)) = pending.pop() {
             match &body.kind {
@@ -242,7 +349,10 @@ impl Analyzer<'_> {
                     failure:
                         crate::analysis::MatchFailure::Case | crate::analysis::MatchFailure::SourceCase,
                     ..
-                } if !clauses.is_empty() => {
+                } if !clauses.is_empty()
+                    && fetch::projection(body).is_none()
+                    && fetch::saved(body).is_none() =>
+                {
                     for branch in clauses {
                         let mut local = shadowed.clone();
                         local.extend(branch.bindings.iter().map(|(v, _)| *v));
@@ -260,11 +370,27 @@ impl Analyzer<'_> {
                     });
                 }
                 _ => {
-                    let (cell, key, choices) = resolve(body, &shadowed)?;
-                    fields.entry((cell, vec![key])).or_default().extend(choices);
+                    let (cell, keys, default) = resolve(body, &shadowed)?;
+                    // The key may itself be captured or passed as an argument.
+                    // Each possible field needs its own write and source proof.
+                    let keys = self
+                        .shapes
+                        .exact_atoms(keys.ty())
+                        .filter(|s| !s.is_empty())?;
+                    for key in keys {
+                        let choices = self.callback_choices(cell, key, default, &mut defaults)?;
+                        fields
+                            .entry((cell, vec![key.clone()]))
+                            .or_default()
+                            .extend(choices);
+                    }
                 }
             }
         }
-        Some((fields, literals))
+        Some(CallbackProjection {
+            fields,
+            literals,
+            defaults,
+        })
     }
 }

@@ -53,18 +53,6 @@ impl Analyzer<'_> {
             }
             module.ty = self.shapes.atom(&atom);
         }
-        #[cfg(feature = "independent")]
-        let unresolved = self.shapes.exact_atoms(module.ty).is_none()
-            && self.callback_projection(&module).is_none();
-        #[cfg(not(feature = "independent"))]
-        let unresolved = self.shapes.exact_atoms(module.ty).is_none();
-        if unresolved {
-            return Err(self.reject(
-                "EXN-SUPERVISOR",
-                "expected a supervisor callback module",
-                span,
-            ));
-        }
 
         // Erlang evaluates the registration first. Elixir evaluates
         // its name option last. Bind every operand once before init/1.
@@ -76,7 +64,7 @@ impl Analyzer<'_> {
         }
         self.select_server_module(
             ty,
-            super::super::gen_server::Selector::Module(index),
+            super::super::gen_server::Selector::Supervisor(index, span),
             inputs,
             |analyzer, atom, mut values| {
                 values.remove(index);

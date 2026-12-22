@@ -1635,6 +1635,10 @@
           ./tests/m0/independent-registry-projections.sh
           ./tests/m0/independent-closure-receivers.sh
           ./tests/m0/independent-closure-branches.sh
+          ./tests/m0/independent-closure-defaults.sh
+          ./tests/m0/independent-fetch-callbacks.sh
+          ./tests/m0/independent-fetch-snapshots.sh
+          ./tests/m0/independent-fetch-defaults.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup

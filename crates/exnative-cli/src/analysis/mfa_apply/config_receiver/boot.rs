@@ -191,17 +191,23 @@ impl Analyzer<'_> {
         names: Option<&BTreeSet<String>>,
         export: Option<(String, usize)>,
         failure: &'static str,
+        projected: Option<super::callback::CallbackProjection>,
     ) -> Result<Option<BTreeSet<String>>, Diagnostic> {
         use crate::analysis::{ExprKind, FunctionId};
         let mut written = BTreeSet::new();
         // Registry supplies an export to validate here. GenServer and
         // Supervisor resolve their callbacks during lowering instead.
         // All three need the module choices returned by a local closure.
-        let projected = self.callback_projection(expr);
         let require_proof = projected.is_some();
         let mut branches = BTreeSet::new();
         let mut origins = BTreeSet::new();
-        let fields = if let Some((fields, literals)) = projected {
+        let fields = if let Some(super::callback::CallbackProjection {
+            fields,
+            literals,
+            defaults,
+        }) = projected
+        {
+            branches.extend(defaults);
             // A literal result is independent of the configured fields.
             // Keep its branch even if a write removed an equal module.
             for site in literals {
@@ -264,6 +270,48 @@ impl Analyzer<'_> {
         for ((cell, keys), candidates) in fields {
             if !matches!(self.env.cells[cell].name, EnvKey::Application(..)) {
                 return Ok(None);
+            }
+            if require_proof {
+                // Revisit a captured field if a later call introduces
+                // another possible write to the same setting.
+                self.env.cells[cell].keyword_read = true;
+            }
+            if require_proof
+                && let [key] = keys.as_slice()
+                && (self.initial_map(cell).is_some_and(|m| !m.contains_key(key))
+                    || self.numeric_startup(cell, key))
+            {
+                // The default is a caller value. Trace its actual returned
+                // atom, including through helper calls, without attributing
+                // it to an absent key or an incompatible numeric value.
+                let owner = self
+                    .stack
+                    .last()
+                    .expect("server dispatch inside a function");
+                self.env
+                    .local_dispatch
+                    .uses
+                    .entry((owner.instance.clone(), expr.id.clone()))
+                    .or_default()
+                    .extend(candidates.iter().cloned());
+                if self
+                    .insertion_history(cell, key)
+                    .is_some_and(|(_, writes)| !writes.unknown && writes.atoms.is_empty())
+                {
+                    branches.extend(candidates);
+                    continue;
+                }
+            }
+            if require_proof
+                && candidates.is_empty()
+                && let [key] = keys.as_slice()
+                && self
+                    .insertion_history(cell, key)
+                    .is_some_and(|(_, writes)| writes.unknown)
+                && let EnvKey::Application(app, setting) = &self.env.cells[cell].name
+            {
+                let message = unbounded(app, setting, &keys, "An application write");
+                return Err(self.reject("EXN-CONFIG-MODULE", message, &expr.span));
             }
             let mut invalid_exports = std::collections::BTreeMap::new();
             for atom in candidates {

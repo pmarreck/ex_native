@@ -191,6 +191,8 @@ pub(super) fn implementation(
                 .all(|(i, v)| !params[..i].contains(v))
         {
             let mut body = expression(body, id.into(), span, refs)?;
+            refs.argument_sites
+                .locate_definition(meta, &body, &mut refs.report);
             if let [param] = params.as_slice()
                 && let Node::Receive {
                     clauses,
@@ -213,10 +215,13 @@ pub(super) fn implementation(
             .enumerate()
             .map(|(i, g)| expression(g, format!("{id}.guard.{i}"), &origin, refs))
             .collect::<Result<_, _>>()?;
+        let body = expression(body, format!("{id}.body"), &origin, refs)?;
+        refs.argument_sites
+            .locate_definition(meta, &body, &mut refs.report);
         lowered.push(Clause {
             patterns,
             guards,
-            body: expression(body, format!("{id}.body"), &origin, refs)?,
+            body,
             head,
         });
     }

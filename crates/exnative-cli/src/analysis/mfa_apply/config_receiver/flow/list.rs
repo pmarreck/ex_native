@@ -20,10 +20,10 @@ impl<'a> Trace<'a, '_> {
         #[cfg(feature = "independent")]
         let mut batches = Vec::new();
         #[cfg(feature = "independent")]
-        if self.writes.is_some() && tail.is_none() && items.iter().all(|item| item.ty.is_atom()) {
-            // An ordinary list may supply a module to a writer through
-            // a parameter. Keep the literal locations until the caller
-            // chooses an endpoint, even if the same atom occurs twice.
+        if tail.is_none() && items.iter().all(|item| item.ty.is_atom()) {
+            // apply/2 passes keys through a list even in the read-only
+            // trace. Keep each position so a lookup can exclude unrelated
+            // fields. Writers also need distinct sites for repeated atoms.
             use super::super::sources::Side;
             for (i, item) in items.iter().enumerate() {
                 let side = match (i == 0, i + 1 == items.len()) {

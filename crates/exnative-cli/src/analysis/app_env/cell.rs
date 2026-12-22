@@ -17,6 +17,7 @@ pub enum EnvKey {
 #[cfg(feature = "independent")]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MapDefault {
+    pub atom_guard: bool,
     pub cell: usize,
     // None means an unrestricted atom key. A finite map can always miss it.
     pub keys: Option<BTreeSet<String>>,
@@ -44,8 +45,10 @@ impl WrittenAtom {
         cell: usize,
         keys: Option<&BTreeSet<String>>,
         read: *const TypedExpr,
+        atom_guard: bool,
     ) {
         self.map_default = Some(MapDefault {
+            atom_guard,
             cell,
             keys: keys.cloned(),
             read: read.addr(),
