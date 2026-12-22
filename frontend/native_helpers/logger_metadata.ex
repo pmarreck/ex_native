@@ -3,6 +3,8 @@ defmodule ExNative.Std.Erlang.Logger do
   @compile {:no_warn_undefined, :exnative_bif}
   @compile {:no_warn_undefined, ExNative.Native.LoggerEvents}
   @compile {:no_warn_undefined, ExNative.Native.LoggerReports}
+  @compile {:no_warn_undefined, ExNative.Native.LoggerConfig}
+  alias ExNative.Native.LoggerConfig, as: Config
 
   def get_process_metadata, do: :erlang.get(:"$logger_metadata$")
 
@@ -60,9 +62,9 @@ defmodule ExNative.Std.Erlang.Logger do
     end
   end
 
-  defp validate_handler_entry(:level, value), do: validate_entry(:level, value)
-  defp validate_handler_entry(:filters, value), do: validate_entry(:filters, value)
-  defp validate_handler_entry(:filter_default, value), do: validate_entry(:filter_default, value)
+  defp validate_handler_entry(:level, value), do: Config.validate_entry(:level, value)
+  defp validate_handler_entry(:filters, value), do: Config.validate_entry(:filters, value)
+  defp validate_handler_entry(:filter_default, value), do: Config.validate_entry(:filter_default, value)
   defp validate_handler_entry(:formatter, {module, config}) when is_atom(module) do
     case :erlang.function_exported(module, :check_config, 1) do
       true -> validate_formatter_config(module, config)
@@ -193,7 +195,7 @@ defmodule ExNative.Std.Erlang.Logger do
   # whether to include state and client details from the primary level.
   defp report_policy(level, module) do
     {default, _, _, _} = read_primary()
-    allowed = allow_rank(rank(level), rank(Map.get(module_levels(), module, default)))
+    allowed = allow_rank(Config.rank(level), Config.rank(Map.get(module_levels(), module, default)))
     case {allowed, default} do
       {true, :debug} -> :debug
       {true, _} -> :summary
@@ -217,7 +219,7 @@ defmodule ExNative.Std.Erlang.Logger do
 
   def set_module_level(modules, level) do
     with true <- module_list?(modules),
-         :ok <- validate_entry(:level, level) do
+         :ok <- Config.validate_entry(:level, level) do
       :exnative_bif.logger_primary_transaction(fn ->
         levels = Enum.reduce(modules, module_levels(), fn module, acc -> Map.put(acc, module, level) end)
         :exnative_bif.logger_module_levels_write(levels)
@@ -254,10 +256,10 @@ defmodule ExNative.Std.Erlang.Logger do
   def set_primary_config(config), do: configure(config, :replace)
 
   def set_primary_config(key, value) do
-    case validate_entry(key, value) do
+    case Config.validate_entry(key, value) do
       :ok ->
         :exnative_bif.logger_primary_transaction(fn ->
-          :exnative_bif.logger_primary_write(replace_entry(read_primary(), key, value))
+          :exnative_bif.logger_primary_write(Config.replace_entry(read_primary(), key, value))
         end)
 
       error ->
@@ -270,7 +272,7 @@ defmodule ExNative.Std.Erlang.Logger do
   def add_primary_filter(id, filter) do
     entry = {id, filter}
 
-    case validate_filters([entry]) do
+    case Config.validate_filters([entry]) do
       :ok ->
         :exnative_bif.logger_primary_transaction(fn ->
           {level, metadata, filter_default, filters} = read_primary()
@@ -309,7 +311,7 @@ defmodule ExNative.Std.Erlang.Logger do
   end
 
   def compare_levels(left, right) do
-    case {rank(left), rank(right)} do
+    case {Config.rank(left), Config.rank(right)} do
       {a, b} when :erlang.andalso(is_integer(a), is_integer(b)) -> compare_ranks(a, b)
       _ -> :erlang.error(:badarg)
     end
@@ -322,7 +324,7 @@ defmodule ExNative.Std.Erlang.Logger do
   defp defaults, do: {:notice, %{}, :log, []}
 
   defp configure(config, mode) when is_map(config) do
-    case validate_entries(Map.to_list(config)) do
+    case Config.validate_entries(Map.to_list(config)) do
       :ok ->
         :exnative_bif.logger_primary_transaction(fn ->
           {level, metadata, filter_default, filters} =
@@ -345,151 +347,10 @@ defmodule ExNative.Std.Erlang.Logger do
   end
 
   defp configure(config, _mode), do: {:error, {:invalid_config, config}}
-
-  defp replace_entry({_, metadata, filter_default, filters}, :level, value),
-    do: {value, metadata, filter_default, filters}
-
-  defp replace_entry({level, _, filter_default, filters}, :metadata, value),
-    do: {level, value, filter_default, filters}
-
-  defp replace_entry({level, metadata, filter_default, _}, :filters, value),
-    do: {level, metadata, filter_default, value}
-
-  defp replace_entry({level, metadata, _, filters}, :filter_default, value),
-    do: {level, metadata, value, filters}
-
-  defp validate_entries([]), do: :ok
-
-  defp validate_entries([{key, value} | rest]) do
-    case validate_entry(key, value) do
-      :ok -> validate_entries(rest)
-      error -> error
-    end
-  end
-
-  defp validate_entry(:level, level) do
-    case rank(level) do
-      :invalid -> {:error, {:invalid_level, level}}
-      _ -> :ok
-    end
-  end
-
-  defp validate_entry(:metadata, metadata) when is_map(metadata), do: :ok
-  defp validate_entry(:filter_default, :log), do: :ok
-  defp validate_entry(:filter_default, :stop), do: :ok
-  defp validate_entry(:filter_default, value), do: {:error, {:invalid_filter_default, value}}
-  defp validate_entry(:filters, filters), do: validate_filters(filters)
-  defp validate_entry(key, value), do: {:error, {:invalid_primary_config, {key, value}}}
-
-  defp validate_filters([]), do: :ok
-
-  defp validate_filters([{id, {callback, _arg}} | rest])
-       when :erlang.andalso(is_atom(id), is_function(callback, 2)),
-       do: validate_filters(rest)
-
-  defp validate_filters([entry | _rest]), do: {:error, {:invalid_filter, entry}}
-  defp validate_filters(value), do: {:error, {:invalid_filters, value}}
-
-  defp rank(:all), do: 0
-  defp rank(:debug), do: 1
-  defp rank(:info), do: 2
-  defp rank(:notice), do: 3
-  defp rank(:warning), do: 4
-  defp rank(:error), do: 5
-  defp rank(:critical), do: 6
-  defp rank(:alert), do: 7
-  defp rank(:emergency), do: 8
-  defp rank(:none), do: 9
-  defp rank(_), do: :invalid
-end
-
-defmodule ExNative.Std.Logger do
-  @moduledoc false
-
-  # Asks each handler module that exports filesync/1 to flush, as pinned
-  # Logger.flush/0 does. Failures are ignored.
-  def flush, do: flush_handlers(:logger.get_handler_config())
-
-  defp flush_handlers([]), do: :ok
-
-  defp flush_handlers([%{id: id, module: module} | rest]) when is_atom(module) do
-    case sync_callback(module) do
-      sync when is_function(sync, 1) ->
-        try do
-          sync.(id)
-        catch
-          _, _ -> :ok
-        end
-
-      :none ->
-        :ok
-    end
-
-    flush_handlers(rest)
-  end
-
-  defp sync_callback(module) do
-    case :erlang.function_exported(module, :filesync, 1) do
-      true -> :erlang.make_fun(module, :filesync, 1)
-      false -> :none
-    end
-  end
-
-  def levels, do: [:error, :info, :debug, :emergency, :alert, :critical, :warning, :notice]
-
-  def get_process_level(owner) when owner === self(), do: Process.get(:logger_level)
-
-  def delete_process_level(owner) when owner === self() do
-    _ = Process.delete(:logger_level)
-    :ok
-  end
-
-  def put_module_level(modules, level), do: :logger.set_module_level(modules, level)
-  def get_module_level(modules), do: :logger.get_module_level(modules)
-  def delete_module_level(modules), do: :logger.unset_module_level(modules)
-  def delete_all_module_levels, do: :logger.unset_module_level()
-
-  def metadata do
-    case :logger.get_process_metadata() do
-      :undefined -> []
-      current when is_map(current) -> Map.to_list(current)
-    end
-  end
-
-  def metadata(entries) do
-    case :logger.get_process_metadata() do
-      :undefined ->
-        reset_metadata(entries)
-
-      current when is_map(current) ->
-        merged =
-          Enum.reduce(entries, current, fn
-            {key, nil}, acc -> Map.delete(acc, key)
-            {key, value}, acc -> Map.put(acc, key, value)
-          end)
-
-        :logger.set_process_metadata(merged)
-    end
-  end
-
-  def reset_metadata, do: reset_metadata([])
-
-  def reset_metadata(entries) do
-    metadata =
-      for {key, value} <- entries, value !== nil, into: %{} do
-        {key, value}
-      end
-
-    :logger.set_process_metadata(metadata)
-  end
-
-  def level do
-    %{level: level} = :logger.get_primary_config()
-    level
-  end
 end
 
 defmodule ExNative.Native.LoggerHandlerController do
+  @compile {:no_warn_undefined, ExNative.Native.LoggerFilters}
   @compile {:no_warn_undefined, ExNative.Native.LoggerEvents}
   @compile {:no_warn_undefined,
     [
@@ -511,7 +372,7 @@ defmodule ExNative.Native.LoggerHandlerController do
     {entries, order} = handler_snapshot()
     configurations =
       Enum.map(order, fn id ->
-        {view, _remove, _log} = Map.fetch!(entries, id)
+        {view, _remove, _log, _save} = Map.fetch!(entries, id)
         view.()
       end)
 
@@ -524,7 +385,7 @@ defmodule ExNative.Native.LoggerHandlerController do
 
   def get(id) do
     case Map.fetch(handlers(), id) do
-      {:ok, {view, _remove, _log}} -> {:ok, view.()}
+      {:ok, {view, _remove, _log, _save}} -> {:ok, view.()}
       :error -> {:error, {:not_found, id}}
     end
   end
@@ -555,13 +416,26 @@ defmodule ExNative.Native.LoggerHandlerController do
     end
   end
 
+  def suspend_default do
+    case Map.fetch(handlers(), :default) do
+      :error -> :none
+      {:ok, {_view, _remove, _log, save}} ->
+        restore = save.()
+        # filter_config/1 can remove this handler. Only undo our own removal.
+        case remove(:default) do
+          :ok -> restore
+          {:error, _} -> :none
+        end
+    end
+  end
+
   def remove(id) do
     case in_callback() do
       true -> recursive_request({:remove_handler, id})
       false ->
         case Map.fetch(handlers(), id) do
           :error -> {:error, {:not_found, id}}
-          {:ok, {_view, remove, _log}} ->
+          {:ok, {_view, remove, _log, _save}} ->
             call(fn ->
               _ = remove.()
               {configurations, order} = handler_snapshot()
@@ -632,7 +506,7 @@ defmodule ExNative.Native.LoggerHandlerController do
 
   defp deliver(event, [id | rest]) do
     case Map.fetch(handlers(), id) do
-      {:ok, {_view, _remove, callback}} -> callback.(event)
+      {:ok, {_view, _remove, callback, _save}} -> callback.(event)
       :error -> :ok
     end
 
@@ -663,6 +537,9 @@ defmodule ExNative.Native.LoggerHandlerController do
   def handle_call(mutation, _from, state) when is_function(mutation, 0),
     do: {:reply, mutation.(), state}
 
+  defp restore(id, module, %{} = public), do: :logger.add_handler(id, module, public)
+  defp restore(_id, _module, public), do: {:error, {:invalid_config, public}}
+
   defp install(id, module, config, add, remove, log, filter) do
     case invoke(add, config, {:ok, config}) do
       {:ok, accepted} ->
@@ -671,10 +548,20 @@ defmodule ExNative.Native.LoggerHandlerController do
           callback when is_function(callback, 2) ->
             view = fn -> filter_config(filter, accepted) end
             removal = fn -> invoke(remove, accepted, :ok) end
+            # A standard device needs a new owner after removal. Its original
+            # options are immutable. Other handlers supply their public config
+            # at suspension time through filter_config/1.
+            save = fn ->
+              public = case module do
+                :logger_std_h -> config
+                _ -> view.()
+              end
+              fn -> restore(id, module, public) end
+            end
             log = fn event -> deliver_to_handler(event, accepted, callback) end
             {configurations, order} = handler_snapshot()
             :exnative_bif.logger_handlers_write({
-              Map.put(configurations, id, {view, removal, log}),
+              Map.put(configurations, id, {view, removal, log, save}),
               [id] ++ order
             })
         end
@@ -736,23 +623,4 @@ defmodule ExNative.Native.LoggerHandlerController do
         {:error, {:callback_crashed, failure}}
     end
   end
-end
-
-defmodule ExNative.Native.LoggerFilters do
-  @moduledoc false
-
-  def filter_event(_event, [], :stop), do: :stop
-  def filter_event(event, [], :log), do: {:log, event}
-
-  def filter_event(event, [{_id, {callback, argument}} | rest], default) do
-    case callback.(event, argument) do
-      :stop -> :stop
-      :ignore -> filter_event(event, rest, default)
-      %{level: level, msg: _message, meta: metadata} = filtered
-          when :erlang.andalso(is_atom(level), is_map(metadata)) ->
-        filter_event(filtered, rest, :log)
-    end
-  end
-
-  def filter_event(_event, _filters, _default), do: :erlang.error(:badarg)
 end

@@ -1215,13 +1215,13 @@
         "${independentFixtures} ${dynamicRegexPcre2.out}/lib ${dynamicFloatShort}/lib"
         ''cp receivers.out "$out"'';
       independentApplications = independentTest "applications" ./tests/m0/independent-applications.sh
-        "${independentProjectFixtures} rust ${dynamicFloatShort}/lib" "";
+        "${independentProjectFixtures} rust ${./tests/m0/independent-logger.sh} ${dynamicFloatShort}/lib" "";
       applicationOracle = pkgs.runCommand "exnative-application-oracle" {
         LC_ALL = "C.UTF-8";
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
       } ''
-        bash ${./tests/m0/independent-applications.sh} ${independentProjectFixtures} oracle
+        bash ${./tests/m0/independent-applications.sh} ${independentProjectFixtures} oracle ${./tests/m0/independent-logger.sh}
       '';
       # Run each fixture independently. Only the comparison may see both
       # build products. The closure audit follows each Rust derivation.

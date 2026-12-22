@@ -3,7 +3,8 @@
 set -euo pipefail
 sources=$1
 mode=$2
-float_lib=${3-}
+logger_script=$3
+float_lib=${4-}
 export MIX_ENV=dev HOME=$PWD
 mkdir "$out"
 cp -r --no-preserve=mode,ownership "$sources/project/application-startup" startup
@@ -22,6 +23,20 @@ if [[ $mode == oracle ]]; then
 fi
 
 source "$sources/m0/independent-observe.sh"
+
+compare_native() {
+  local fixture=$1 entry=$2 name=$3
+  if [[ $mode == oracle ]]; then
+    elixir -r "$fixture" -e "$entry()" >"$out/$name"
+  else
+    exn emit-rust "$fixture" --native --entry "$entry/0" --out-dir "$name"
+    jq -e '.original == {} and .original_macro_expansions == {} and
+           .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
+    RUSTFLAGS="-L native=$float_lib" build_independent_program "$name"
+    env -i PATH=/unavailable "$name/target/debug/exnative-application" >"$out/$name"
+  fi
+  grep -Fx completed "$out/$name"
+}
 
 observe startup actor NativeAppStartup.lifecycle boot
 observe startup native NativeAppStartup.metadata metadata
@@ -52,134 +67,7 @@ grep -Fx completed "$out/concurrent"
 grep -Fx completed "$out/resource"
 grep -Fx completed "$out/logger"
 
-# Leave the translator list at its application default. Use the same
-# startup probe and check the built-in callback directly on both targets.
-cp -r --no-preserve=mode,ownership "$sources/project/logger-app-disabled-default" logger-builtin
-grep -Fx '  translators: [],' logger-builtin/config/config.exs
-# parser corpus: captured logger-default
-sed -i '/^  translators: /d' logger-builtin/config/config.exs
-if grep -q translators logger-builtin/config/config.exs; then
-  echo 'expected the bundled translator setting' >&2
-  exit 1
-fi
-cat >logger-builtin/lib/reports.ex <<'EX'
-defmodule BuiltinReports do
-  def main do
-    IO.inspect(Logger.Translator.translate(:debug, :info, :report, {:logger, %{value: 7}}))
-    IO.inspect(Logger.Translator.translate(:debug, :info, :report, {:logger, %{label: :custom, value: 7}}))
-    IO.inspect(Logger.Translator.translate(:debug, :info, :format, {~c"~s", ["message"]}))
-    IO.inspect(Logger.Translator.translate(:debug, :info, :report, {:progress, [application: :my_app, started_at: :node]}))
-    IO.inspect(Logger.Translator.translate(:debug, :notice, :report, {{:application_controller, :progress}, [application: :my_app, started_at: :node]}))
-    IO.inspect(Logger.Translator.translate(:debug, :error, :format, {~c"~s ~s ~s ~s", [1, 2, 3, 4]}))
-    IO.inspect(Logger.Translator.translate(:debug, :info, :report, {:std_info, [application: :my_app, exited: :shutdown, type: :temporary]}))
-    IO.inspect(Logger.Translator.translate(:debug, :notice, :report, {{:application_controller, :exit}, [application: :my_app, exited: :stopped, type: :temporary]}))
-    IO.inspect(Logger.Translator.translate(:debug, :error, :format, {[?* | 3], [1, 2, 3, 4]}))
-    IO.inspect(Logger.Translator.translate(:debug, :error, :report, {{Task.Supervisor, :terminating}, %{name: :test}}))
-    IO.inspect(Logger.Translator.translate(:debug, :debug, :report, {:logger, [formatter_error: :test]}))
-    IO.inspect(Logger.Translator.translate(:debug, :debug, :report, {:logger, [formatter_error: :test, caught: {:exit, :closed, []}]}))
-  end
-end
-EX
-if [[ $mode == oracle ]]; then
-  (cd logger-builtin && mix compile)
-else
-  capture_parser_source logger-default logger-builtin/config/config.exs
-  EXN_ALLOW_MISSING_ELSE=1 exn explain-reachability logger-builtin --actor --entry NativeLoggerBoot.main/0 |
-    jq -e '.functions | has("Logger.Translator.translate/4")'
-fi
-observe logger-builtin actor NativeLoggerBoot.main builtin
-diff -u "$out/logger" "$out/builtin"
-for target in native actor; do
-  observe logger-builtin "$target" BuiltinReports.main "reports-$target"
-  cat <<'OUT' | diff -u - "$out/reports-$target"
-:none
-:skip
-:none
-{:ok, ["Application ", "my_app", " started at " | ":node"]}
-{:ok, ["Application ", "my_app", " started at " | ":node"]}
-:none
-{:ok, ["Application ", "my_app", " exited: " | "shutdown"]}
-{:ok, ["Application ", "my_app", " exited: " | ":stopped"]}
-:none
-:none
-:none
-:none
-OUT
-done
-# Unimplemented crash formatters must reject the report before the
-# catch-all label or ordinary-message fallback can swallow it.
-if [[ $mode == rust ]]; then
-  cat >logger-builtin/lib/unsupported.ex <<'EX'
-defmodule UnsupportedReports do
-  def main do
-    check({:logger, %{label: {:gen_server, :terminate}}})
-    check({{:application_controller, :exit}, [application: :my_app, exited: {:shutdown, :x}, type: :temporary]})
-    check({{:proc_lib, :crash}, []})
-  end
-
-  defp check(report) do
-    try do
-      IO.inspect(Logger.Translator.translate(:debug, :error, :report, report))
-    catch
-      :error, reason -> IO.inspect(reason)
-    end
-  end
-end
-EX
-  (
-    out=$PWD/diagnostics
-    mkdir "$out"
-    for target in native actor; do
-      observe logger-builtin "$target" UnsupportedReports.main "unsupported-$target"
-      printf ':unsupported_logger_translation\n%.0s' 1 2 3 | diff -u - "$out/unsupported-$target"
-    done
-  )
-fi
-
-# Run a second lifecycle with translation enabled. The primary policy
-# contains two filters with different arguments. Only the translator
-# receives the configured callback list.
-cp -r --no-preserve=mode,ownership "$sources/project/logger-app-disabled-default" logger-chain
-cat >logger-chain/config/config.exs <<'EX'
-import Config
-config :logger,
-  default_handler: false,
-  translators: [{BootFilter, :translate}],
-  handle_otp_reports: false,
-  handle_sasl_reports: false,
-  metadata: [boot: :configured],
-  level: :debug
-EX
-cat >logger-chain/lib/filter.ex <<'EX'
-defmodule BootFilter do
-  def translate(:debug, :info, :report, {:logger, %{contract: :elixir}}) do
-    IO.puts("translated")
-    :skip
-  end
-end
-EX
-if [[ $mode == oracle ]]; then
-  (cd logger-chain && mix compile)
-else
-  EXN_ALLOW_MISSING_ELSE=1 exn explain-reachability logger-chain --actor --entry NativeLoggerBoot.main/0 |
-    jq -e '[.source_aliases[] | select(.config_receiver) | [.atom, .config_path]] ==
-      [["Elixir.BootFilter", ["logger", "translators"]]]'
-fi
-observe logger-chain actor NativeLoggerBoot.main translated
-test "$(grep -Fxc translated "$out/translated")" = 2
-test "$(grep -Fxc '{:elixir, false}' "$out/translated")" = 2
-test "$(grep -Fxc '{:stopped, :notice, 17, nil, [], false}' "$out/translated")" = 2
-grep -Fx completed "$out/translated"
-if [[ $mode == rust ]]; then
-  # parser corpus: captured logger-overwrite
-  sed -i '/^  def main do/a\    Application.put_env(:logger, :translators, [{BootFilter, :other}])' logger-chain/lib/boot.ex
-  capture_parser_source logger-overwrite logger-chain/lib/boot.ex
-  if EXN_ALLOW_MISSING_ELSE=1 exn check logger-chain --actor --entry NativeLoggerBoot.main/0 >overwrite.out 2>overwrite.err; then
-    echo 'Logger startup reused an overwritten translator list' >&2
-    exit 1
-  fi
-  grep -F 'error[EXN-TYPE-UNRESOLVED]: apply/3 needs a statically resolved function' overwrite.err
-fi
+source "$logger_script"
 
 source "$sources/m0/independent-routing.sh"
 
@@ -199,20 +87,6 @@ for target in native actor; do
 done
 
 source "$sources/m0/independent-calculated.sh"
-
-compare_native() {
-  local fixture=$1 entry=$2 name=$3
-  if [[ $mode == oracle ]]; then
-    elixir -r "$fixture" -e "$entry()" >"$out/$name"
-  else
-    exn emit-rust "$fixture" --native --entry "$entry/0" --out-dir "$name"
-    jq -e '.original == {} and .original_macro_expansions == {} and
-           .unmeasured_macro_functions == []' "$name/reachability.json" >/dev/null
-    RUSTFLAGS="-L native=$float_lib" build_independent_program "$name"
-    env -i PATH=/unavailable "$name/target/debug/exnative-application" >"$out/$name"
-  fi
-  grep -Fx completed "$out/$name"
-}
 
 # Exercise both families of names generated by interpolation. Each
 # derivation builds this input independently, without reading VM exports.
@@ -304,6 +178,15 @@ defmodule TerminalControl do
     show(33)
     show(:cursor_up)
     show(:unknown)
+    show([1.5])
+    show([{:a}])
+    show([[] | :red])
+    IO.inspect(IO.ANSI.format_fragment([:red, :underline]))
+    show([])
+    show([:red, :bright])
+    show([:green, ["ab", :blue], ?!])
+    show(["a" | "b"])
+    show([[], [:bad_sequence]])
     IO.puts("completed")
   end
 
@@ -320,7 +203,7 @@ defmodule TerminalControl do
 end
 EX
 compare_native control.ex TerminalControl.main control
-test "$(grep -c '^invalid ANSI sequence specification:' "$out/control")" = 4
+test "$(grep -c '^invalid ANSI sequence specification:' "$out/control")" = 6
 
 cat >event.ex <<'EX'
 defmodule EventFormatter do
@@ -335,6 +218,7 @@ defmodule EventFormatter do
     {_, colored} = Logger.Formatter.new(utc_log: true, format: "$message", colors: [enabled: true, info: :green])
     show(event, colored)
     show(%{event | meta: %{time: 1, ansi_color: :red}}, colored)
+    show(%{event | meta: %{time: 1, ansi_color: [:red, [:bright, :underline]]}}, colored)
     {_, live} = Logger.Formatter.new(utc_log: true, format: "$message")
     :ok = Application.put_env(:elixir, :ansi_enabled, false)
     show(event, live)
@@ -352,6 +236,98 @@ defmodule EventFormatter do
 end
 EX
 compare_native event.ex EventFormatter.main event
+
+cat >fragments.ex <<'EX'
+defmodule FragmentConversions do
+  def main do
+    text([:green, ["a", :bright], ?!])
+    text(["a", <<226>>, [<<130>>, <<172>>], :red, "Ω"])
+    text([:blue, [<<195>>, <<169>>], "b"])
+    text([:red, ?a, :reset, 0x1F604])
+    text(["a" | "b"])
+    disabled = IO.ANSI.format_fragment([:red, [[[:bright, ?a]], "b"]], false)
+    IO.inspect({List.to_string(disabled), List.to_charlist(disabled)})
+    show([:green, [?a, <<255>>], "b"])
+    show([:red, "ok", <<226>>])
+    show([?a, -1, ?z])
+    show([?a, 0xD800])
+    show([:bright, 0x110000, "a"])
+    show(["text", {:bad}])
+    show(["foo", 1.5])
+    show([-1, 1.5])
+    show([1.5, -1])
+    show([<<255>>, {:bad}])
+    show([?a, <<0xC2>>, ?a])
+    show(["a", <<0xC2>>, <<0xFF>>])
+    IO.puts("completed")
+  end
+
+  defp show(input) do
+    value = IO.ANSI.format_fragment(input, true)
+    string(value)
+    chars(value)
+  end
+  defp string(value) do
+    IO.inspect(List.to_string(value))
+  rescue
+    e in UnicodeConversionError -> IO.inspect({e.message, e.encoded})
+    e in ArgumentError -> IO.puts(e.message)
+  end
+  defp chars(value) do
+    IO.inspect(List.to_charlist(value))
+  rescue
+    e in UnicodeConversionError -> IO.inspect({e.message, e.encoded})
+    e in ArgumentError -> IO.puts(e.message)
+  end
+  defp text(input) do
+    list = IO.ANSI.format_fragment(input, true)
+    IO.inspect(List.to_string(list))
+    IO.inspect(List.to_charlist(list))
+  end
+end
+EX
+compare_native fragments.ex FragmentConversions.main fragments
+
+cat >fragment_bytes.ex <<'EX'
+defmodule FragmentBytes do
+  def main do
+    show([:red, [65, [255, <<0>>]], :reset])
+    show([:blue, ?a | "b"])
+    show([:green])
+    show([])
+    show([256])
+    show([-1])
+    show([:bright, {:bad}])
+    IO.puts("completed")
+  end
+
+  defp show(input) do
+    value = IO.ANSI.format_fragment(input, true)
+    binary(value)
+    length_of(value)
+    list_binary(value)
+  end
+
+  defp binary(value) do
+    IO.inspect(IO.iodata_to_binary(value))
+  rescue
+    e in ArgumentError -> IO.puts(e.message)
+  end
+
+  defp length_of(value) do
+    IO.inspect(:erlang.iolist_size(value))
+  rescue
+    e in ArgumentError -> IO.puts(e.message)
+  end
+
+  defp list_binary(value) do
+    IO.inspect(:erlang.list_to_binary(value))
+  rescue
+    e in ArgumentError -> IO.puts(e.message)
+  end
+end
+EX
+compare_native fragment_bytes.ex FragmentBytes.main fragment-bytes
 
 # The only reference to the standard handler is its registration. Flush
 # must discover the module and wait for its device before the next write.

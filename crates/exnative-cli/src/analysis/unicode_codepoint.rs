@@ -64,6 +64,7 @@ impl Analyzer<'_> {
         &mut self,
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.require_bounded_remainder(&value)?;
         if !chardata_value(&self.shapes, value.ty) {
             return Err(self.reject(
                 "EXN-TYPE",
@@ -106,6 +107,7 @@ impl Analyzer<'_> {
         &mut self,
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.require_bounded_remainder(&value)?;
         let depth = self.shapes.unicode_improper_depth(value.ty).0;
         let binary = self
             .shapes
@@ -201,6 +203,7 @@ impl Analyzer<'_> {
         &mut self,
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.require_bounded_remainder(&value)?;
         if self
             .shapes
             .alternatives(&value.ty)

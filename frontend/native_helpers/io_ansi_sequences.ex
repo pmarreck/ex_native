@@ -69,18 +69,31 @@ defmodule ExNative.Std.IO.ANSI do
       do: <<27, ?[, Integer.to_string(count)::binary, unquote(direction)>>
   end
 
-  # A single control contributes an improper list with a binary tail,
-  # even for the first element. Text remains an ordinary list element.
-  def format_fragment(name, enabled) when is_atom(name) do
-    bytes = sequence(name)
-    case enabled do
-      true -> [[] | bytes]
-      false -> []
-    end
+  # Validate controls in input order, including when emission is disabled.
+  # Each output leaf wraps the preceding result. Text is a second element,
+  # while a control supplies a binary tail.
+  def format_fragment(input), do: format_fragment(input, enabled?())
+
+  def format_fragment(input, enabled) when is_boolean(enabled) do
+    assemble(collect(input, enabled, []))
   end
 
-  def format_fragment(text, _enabled) when :erlang.orelse(is_binary(text), is_integer(text)),
-    do: [[], text]
+  defp collect([], _enabled, acc), do: acc
+  defp collect([head | tail], enabled, acc) do
+    collect(tail, enabled, collect(head, enabled, acc))
+  end
+  defp collect(name, enabled, acc) when is_atom(name) do
+    bytes = sequence(name)
+    case enabled do
+      true -> [{:seq, bytes} | acc]
+      false -> acc
+    end
+  end
+  defp collect(text, _enabled, acc), do: [{:text, text} | acc]
+
+  defp assemble([]), do: []
+  defp assemble([{:seq, bytes} | rest]), do: [assemble(rest) | bytes]
+  defp assemble([{:text, text} | rest]), do: [assemble(rest), text]
 
   for {name, parameter} <- attributes ++ fonts ++ colors do
     bytes = <<27, ?[, Integer.to_string(parameter)::binary, ?m>>

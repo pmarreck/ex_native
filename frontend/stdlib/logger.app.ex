@@ -1,17 +1,19 @@
 defmodule ExNative.Std.Logger.App do
   @moduledoc false
+  @compile {:no_warn_undefined, ExNative.Native.LoggerHandlerController}
 
   def start(:normal, []) do
-    handler = Application.get_env(:logger, :default_handler)
+    handler = Application.get_env(:logger, :default_handler, [])
     translators = Application.fetch_env!(:logger, :translators)
-    case {handler, :logger.get_handler_config(:default)} do
-      {false, {:error, {:not_found, :default}}} when is_list(translators) ->
-        start_without_default_handler(translators)
+    case handler do
+      [] when is_list(translators) -> start_logger(translators, [])
+      false when is_list(translators) -> start_logger(translators, false)
+      nil when is_list(translators) -> start_logger(translators, false)
       _ -> {:error, :unsupported_logger_configuration}
     end
   end
 
-  defp start_without_default_handler(translators) do
+  defp start_logger(translators, enabled) do
     previous = :logger.get_primary_config()
     :ok = :logger.set_primary_config(:level, Application.get_env(:logger, :level, :debug))
 
@@ -29,12 +31,14 @@ defmodule ExNative.Std.Logger.App do
     :ok = :logger.add_primary_filter(:logger_process_level, {&Logger.Utils.process_level/2, []})
     :ok = :logger.add_primary_filter(:logger_translator, {&Logger.Utils.translator/2, policy})
 
+    saved = take_handler()
     case Supervisor.start_link([], strategy: :one_for_one, name: Logger.Supervisor) do
       {:ok, pid} ->
-        {:ok, pid, previous}
+        :ok = install_handler(enabled)
+        {:ok, pid, {previous, saved}}
 
       error ->
-        :ok = stop(previous)
+        :ok = stop({previous, saved})
         error
     end
   end
@@ -46,5 +50,37 @@ defmodule ExNative.Std.Logger.App do
   end
 
   def stop, do: Application.stop(:logger)
-  def stop(previous), do: :logger.set_primary_config(previous)
+
+  def stop({previous, saved}) do
+    :ok = :logger.set_primary_config(previous)
+    restore_handler(saved)
+  end
+
+  defp take_handler, do: ExNative.Native.LoggerHandlerController.suspend_default()
+
+  # Reinstall through add_handler/3. An occupied slot returns an error
+  # that Logger ignores. Reading it first would run the new handler's
+  # filter_config/1 callback during shutdown.
+  defp restore_handler(:none), do: :ok
+  defp restore_handler(reinstall) when is_function(reinstall, 0) do
+    _ = reinstall.()
+    :ok
+  end
+
+  defp install_handler(false), do: :ok
+  defp install_handler([]) do
+    options = Application.get_env(:logger, :default_formatter, [])
+    config = %{
+      module: :logger_std_h,
+      filters: [remote_gl: {&:logger_filters.remote_gl/2, :stop}],
+      filter_default: :log,
+      formatter: Logger.Formatter.new(options)
+    }
+    case :logger.add_handler(:default, :logger_std_h, config) do
+      :ok -> :ok
+      {:error, reason} ->
+        IO.puts(:stderr, <<"Could not attach default Logger handler: ", inspect(reason)::binary>>)
+        :ok
+    end
+  end
 end

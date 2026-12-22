@@ -37,7 +37,7 @@ defmodule ExNative.Std.Erlang.LoggerStdH do
 
   def log(event, %{config: %{owner: owner}, formatter: {module, options}}) do
     text = :erlang.apply(module, :format, [event, options])
-    result = :unicode.characters_to_binary(text)
+    result = ExNative.Native.ListUnicode.formatter_bytes(text)
     case result do
       bytes when is_binary(bytes) -> Device.write(owner, bytes)
       _ -> Device.write(owner, "FORMATTER ERROR: bad return value\n")

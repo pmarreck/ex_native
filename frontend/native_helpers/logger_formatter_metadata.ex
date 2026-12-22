@@ -52,5 +52,6 @@ defmodule ExNative.Native.LoggerFormatterMetadata do
   defp text(:function, value) when is_list(value), do: value
   defp text(_, value) when is_list(value), do: nil
 
-  defp text(_, value), do: :exnative_bif.string_chars_if_defined(value)
+  # Keep list-valued colors out of String.Chars during static analysis.
+  defp text(_, value) when :erlang.not(is_list(value)), do: :exnative_bif.string_chars_if_defined(value)
 end

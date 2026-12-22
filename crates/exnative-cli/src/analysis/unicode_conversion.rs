@@ -85,12 +85,23 @@ pub struct UnicodeRemainderLevel {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn require_bounded_remainder(&self, value: &TypedExpr) -> Result<(), Diagnostic> {
+        if self.shapes.contains_cons_result(value.ty) {
+            return Err(self.reject(
+                "EXN-UNICODE-UNSUPPORTED",
+                "an unbounded recursive Unicode remainder needs a recursive output layout",
+                &value.span,
+            ));
+        }
+        Ok(())
+    }
     pub(super) fn unicode_conversion(
         &mut self,
         operation: UnicodeConversion,
         mut args: impl Iterator<Item = TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let value = args.next().expect("Unicode conversion input");
+        self.require_bounded_remainder(&value)?;
         let input_encoding = match args.next() {
             Some(input) => self.unicode_encoding(input)?,
             None => UnicodeEncoding::Utf8,

@@ -575,6 +575,7 @@ frontend/exchange.exs
 frontend/kernel_conditionals.exs
 frontend/main.exs
 frontend/map_paths.exs
+frontend/native_helper_catalog.exs
 frontend/native_helper_selection.exs
 frontend/native_helpers/access.ex
 frontend/native_helpers/binary_device.ex
@@ -625,6 +626,8 @@ frontend/native_helpers/io_warning.ex
 frontend/native_helpers/kernel_paths.ex
 frontend/native_helpers/kernel_struct.ex
 frontend/native_helpers/kernel_utils.ex
+frontend/native_helpers/logger_api.ex
+frontend/native_helpers/logger_config.ex
 frontend/native_helpers/logger_events.ex
 frontend/native_helpers/logger_filters.ex
 frontend/native_helpers/logger_format_pattern.ex

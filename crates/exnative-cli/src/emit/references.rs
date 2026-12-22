@@ -11,7 +11,7 @@ pub(super) fn variants(
     ty: Type,
     binding: &str,
     shapes: &Shapes,
-    branch: impl Fn(&str, Type) -> String,
+    mut branch: impl FnMut(&str, Type) -> String,
 ) -> String {
     if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(ty) {
         let mut code = format!("match {value} {{ ");

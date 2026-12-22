@@ -4,6 +4,7 @@ mod inspection;
 mod join;
 mod key;
 mod mailbox;
+mod recursive_cons;
 mod recursive_tuple;
 pub(crate) use key::TypeKey;
 mod repr;
@@ -113,6 +114,7 @@ pub struct Shapes {
     shapes: Vec<ShapeLayout>,
     ids: BTreeMap<ShapeLayout<TypeKey>, usize>,
     recursive_tuple_fields: BTreeMap<TypeKey, (usize, Type)>,
+    recursive_cons_unions: BTreeMap<(TypeKey, TypeKey), Type>,
     recursive_maps: BTreeMap<TypeKey, Type>,
     recursive_actor_exit: Option<(Type, Type)>,
     recursive_source_stack: Option<(Type, Type)>,
@@ -889,6 +891,11 @@ impl Shapes {
     }
 
     pub fn is_chardata(&self, ty: Type) -> bool {
+        // This fast path emits a finite conversion for each nesting level.
+        // Recursive layouts need the general Unicode conversion path.
+        if self.is_cons_slot(ty) {
+            return false;
+        }
         match self.get(ty) {
             Some(Shape::Union(types)) => types.iter().all(|ty| self.is_chardata(*ty)),
             Some(Shape::List(element)) => element.is_none_or(|element| self.is_chardata(element)),

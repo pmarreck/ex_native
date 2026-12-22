@@ -53,6 +53,8 @@ sources! {
     FormatPattern => "logger_format_pattern",
     FormatterMetadata => "logger_formatter_metadata",
     Logger => "logger_metadata",
+    LoggerApi => "logger_api",
+    LoggerConfig => "logger_config",
     LoggerEvents => "logger_events",
     LoggerUtils => "logger_utils",
     LoggerTranslator => "logger_translator",

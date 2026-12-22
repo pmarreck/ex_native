@@ -1019,10 +1019,31 @@ and keyword reports and format messages on native and actor targets. Only
 :none advances the chain. With the default handler disabled, startup now
 installs configured translators and restores the primary filters on stop. The
 bundled Logger.Translator handles ordinary reports and application starts and
-exits. Finish crash and supervisor reports, formatter failures and complex
-exit reasons. Finish formatter arguments, nested ANSI fragments, handler
-restoration and error diagnostics, then verify default-handler startup end to
-end.
+exits. Crash reports, formatter arguments and failure diagnostics still need
+comparisons through the installed default handler.
+
+### Default handler lifecycle on December 19, 2026
+
+Logger starts with the standard device, remote group leader filter and
+configured formatter when the handler option is absent or empty. A false or
+nil value disables installation. Nonempty handler options remain unsupported.
+
+The actor comparison starts Logger with a vacant slot, replaces an earlier
+handler, then vacates the slot before stop. The old handler must receive
+its filtered configuration and deliver a subsequent event. Another fixture
+removes itself inside filter_config/1. Only a successful removal by startup
+should schedule restoration. Stop tries to add the saved handler directly,
+so an occupied slot stays untouched and its filter never runs.
+
+Both fixtures matched pinned Elixir on one, two and four workers without
+original library functions or macro expansions. Removing the first check
+made startup fail. Reading the slot before restoration invoked the new
+filter a second time and left the slot empty. Each control failed on all
+three worker counts. The disabled handler fixture still passed.
+
+Nested ANSI output requires preserving the list structure. Each control
+uses a binary tail, and each text item wraps the preceding result. Invalid
+controls also raise when output is disabled.
 
 ### Mixed binary and list input to unicode_util.cp/1
 
@@ -1123,3 +1144,56 @@ All 65 selection lines and the remaining Registry outputs matched
 pinned OTP with one, two and four workers. A runtime operator read
 from the environment still produces EXN-REGISTRY-UNSUPPORTED. This
 comparison covers the supported match language only.
+
+### Application exit translation
+
+Both Logger report labels keep the binary tail of the translated
+message. Application start failures distinguish a returned error, an
+exit, and a bad return value. Nested failures carry the extra indentation
+of each failed child and call. An already started application is worded
+differently from an already started process inside a supervisor failure.
+
+The independent application check compares 28 reports on both targets.
+Five rejection checks keep crash reports, supervisor specifications and
+possible stacktraces from being mistaken for ordinary exit data. The
+focused translation runs matched at one, two and four workers. General
+exception banners and supervisor report translation are still open.
+
+### Nested terminal controls and typed lists
+
+The compiler recognizes a recurring list result only after reconstructing
+the previous layout. Text wraps the result in a proper list. A control
+wraps it in a cons with a binary tail. Element and result types retain
+separate identities and tuple tags. The emitter reuses a typed function
+for each recursive byte traversal, distinguishing elements from tails.
+
+Native and actor programs matched pinned Elixir 1.20.5 and OTP 28.5.0.8
+at one, two and four workers. Each run compared 34 control observations,
+60 lines of Logger output, 151 lines of character conversions and 49
+lines of byte conversions. The probes check raw list structure, disabled
+and invalid sequences, UTF-8 split across binaries, malformed terms,
+byte counts and error ordering. All reachability reports were empty for
+original functions, original expansions and unmeasured macro functions.
+
+Before these changes the compiler overflowed its stack in character and
+byte conversion. Losing tuple tags also caused repeated expansion during
+Unicode depth analysis. Unit tests now cover those tags and independent
+recursive results. A raw Unicode API that must return an unbounded
+recursive remainder still reports EXN-UNICODE-UNSUPPORTED. List conversion
+can preserve the first bad leaf and the original input without exposing
+that remainder. Very deep inputs still need stack usage measurements.
+
+### Structured GenServer stops
+
+The translator reads the OTP report fields and keeps the reason, last
+message and process label in both log modes. Debug reports include state
+and client information. Registered atom names contribute metadata.
+The comparison checks the exact list structure, metadata and rendered
+bytes for eight events. It also changes the character list inspection
+option between calls. Each native and actor run matched 44 lines from
+pinned Elixir on one, two and four workers.
+
+This covers ordinary stops, dead clients and live clients with an empty
+stack. Remote clients, nonempty stack traces and other formatter options
+still need work. An incomplete report must still raise the unsupported
+translation error before the unknown label fallback.

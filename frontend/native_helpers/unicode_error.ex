@@ -50,6 +50,50 @@ defmodule ExNative.Native.ListUnicode do
   @moduledoc false
   @external_resource Path.join(__DIR__, "list_to_string_argument.txt")
   @string_message File.read!(@external_resource)
+  # The log device only needs a complete binary or a failure. It does
+  # not expose the Unicode remainder, so the same flat leaves suffice.
+  def formatter_bytes(text) when is_list(text),
+    do: :unicode.characters_to_binary(leaves(text, []))
+
+  def formatter_bytes(text) when is_binary(text),
+    do: :unicode.characters_to_binary(<<text::binary>>)
+
+  def formatter_bytes(_), do: :invalid
+
+  # List conversion only exposes the first failing leaf. Preserve binary
+  # boundaries for UTF-8 fragments and keep the original for ArgumentError.
+  def recursive_string(list) do
+    converted =
+      try do
+        :unicode.characters_to_binary(leaves(list, []))
+      rescue
+        ArgumentError -> invalid_list(list, string_message())
+      end
+
+    ExNative.Native.UnicodeError.finish(converted)
+  end
+
+  def recursive_charlist(list) do
+    converted =
+      try do
+        :unicode.characters_to_list(leaves(list, []))
+      rescue
+        ArgumentError -> invalid_list(list, charlist_message())
+      end
+
+    ExNative.Native.UnicodeError.finish(converted)
+  end
+
+  defp leaves([], rest), do: rest
+  defp leaves([head | tail], rest), do: leaves(head, suffix(tail, rest))
+  # Reconstruct scalar leaves to keep recursive input types out of the flat result.
+  defp leaves(leaf, rest) when is_binary(leaf), do: [<<leaf::binary>> | rest]
+  defp leaves(leaf, rest) when is_integer(leaf), do: [leaf + 0 | rest]
+  defp leaves(_, rest), do: [:invalid | rest]
+
+  defp suffix(tail, rest) when is_list(tail), do: leaves(tail, rest)
+  defp suffix(tail, rest) when is_binary(tail), do: [<<tail::binary>> | rest]
+  defp suffix(_, rest), do: [:invalid | rest]
 
   def to_string(list) do
     converted =

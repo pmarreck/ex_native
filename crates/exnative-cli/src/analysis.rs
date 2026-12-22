@@ -6569,8 +6569,10 @@ fn lower_functions<'a>(
                         .return_layouts
                         .get(source)
                         .and_then(|table| table.get(args))
-                        && let Some(candidate) =
-                            analyzer.shapes.recursive_tuple_candidate(prior, layout)
+                        && let Some(candidate) = analyzer
+                            .shapes
+                            .recursive_tuple_candidate(prior, layout)
+                            .or_else(|| analyzer.shapes.recursive_cons_candidate(prior, layout))
                     {
                         layout = candidate;
                     }
@@ -7210,9 +7212,10 @@ impl Analyzer<'_> {
             .get(id)
             .and_then(|layouts| layouts.get(&key))
             && body.ty.canonical_key() != ty.canonical_key()
-            && extends_recursive_tail(&body, &instance)
-            && widen_improper_return(&mut self.shapes, body.ty).canonical_key()
-                == ty.canonical_key()
+            && (self.shapes.fold_cons(ty, body.ty).canonical_key() == ty.canonical_key()
+                || (extends_recursive_tail(&body, &instance)
+                    && widen_improper_return(&mut self.shapes, body.ty).canonical_key()
+                        == ty.canonical_key()))
         {
             body = TypedExpr {
                 id: format!("{}.improper-list", body.id),
@@ -11238,6 +11241,15 @@ impl Analyzer<'_> {
             Adapter::ListToString | Adapter::ListToCharlist => {
                 let to_charlist = matches!(adapter, Adapter::ListToCharlist);
                 let argument = args.next().expect("resolved List conversion arity");
+                if self.shapes.contains_cons_result(argument.ty) {
+                    let name = if to_charlist {
+                        "recursive_charlist"
+                    } else {
+                        "recursive_string"
+                    };
+                    let helper = FunctionId::new("ExNative.Native.ListUnicode", name, 1);
+                    return self.lower_call(helper, None, vec![argument], span);
+                }
                 let argument_types = self.shapes.alternatives(&argument.ty);
                 if argument_types
                     .iter()
@@ -13956,6 +13968,18 @@ impl Analyzer<'_> {
         })
     }
 
+    fn cons_element(&self, items: &[TypedExpr], element: Type) -> Type {
+        if let Some(frame) = self.stack.last()
+            && let Some(item) = items.iter().find(
+                |item| matches!(&item.kind, ExprKind::Call(target, _) if target == &frame.instance),
+            )
+        {
+            self.shapes.fold_cons(item.ty, element)
+        } else {
+            element
+        }
+    }
+
     fn list_literal(
         &mut self,
         items: Vec<TypedExpr>,
@@ -13994,6 +14018,7 @@ impl Analyzer<'_> {
                             let output = self
                                 .shapes
                                 .union(items.iter().map(|item| item.ty).chain(element));
+                            let output = self.cons_element(&items, output);
                             self.shapes.cons_list(
                                 Some(output),
                                 items.iter().map(|item| item.ty),
@@ -14050,6 +14075,7 @@ impl Analyzer<'_> {
                     [(ty, None)] => Some(*ty),
                     _ => Some(self.shapes.union_with_tags(elements)),
                 };
+                let element = element.map(|ty| self.cons_element(&items, ty));
                 let layout = if let Some(tail) = &tail {
                     self.shapes
                         .cons_list(element, items.iter().map(|item| item.ty), tail.ty)

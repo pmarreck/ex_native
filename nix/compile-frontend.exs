@@ -11,6 +11,7 @@ shared_files = [
   "bindings.exs",
   "closures.exs",
   "enumerable_delegates.exs",
+  "native_helper_catalog.exs",
   "native_helper_selection.exs",
   "map_paths.exs",
   "stdlib.exs",

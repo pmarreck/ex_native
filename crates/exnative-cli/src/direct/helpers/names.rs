@@ -82,10 +82,11 @@ pub(in crate::direct) fn provider(module: &str) -> Option<Helper> {
         | "Elixir.ExNative.Native.RegistryOwner" => Registry,
         "Elixir.ExNative.Native.RegistryStartup" => RegistryStartup,
         "Elixir.ExNative.Native.RegistryLockServer" => RegistryLock,
-        "logger"
-        | "Elixir.Logger"
-        | "Elixir.ExNative.Native.LoggerHandlerController"
-        | "Elixir.ExNative.Native.LoggerFilters" => Logger,
+        "logger" | "Elixir.ExNative.Native.LoggerHandlerController" => Logger,
+        "Elixir.Logger" => LoggerApi,
+        "Elixir.ExNative.Native.LoggerFilters" | "Elixir.ExNative.Native.LoggerConfig" => {
+            LoggerConfig
+        }
         "Elixir.ExNative.Native.LoggerEvents" => LoggerEvents,
         "Elixir.ExNative.Native.LoggerReports" => LoggerReports,
         "Elixir.ExNative.Native.LoggerStandardDevice" => LoggerDevice,
