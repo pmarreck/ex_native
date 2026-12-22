@@ -1,5 +1,5 @@
-/// How the packets of a call are framed. OTP counts in 32 bits.
-#[derive(Clone, Copy, PartialEq)]
+/// How packets are framed. OTP counts in 32 bits.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Framing {
     Raw,
     /// The length comes first, in this number of bytes.
@@ -21,13 +21,19 @@ pub enum Found {
     Invalid,
 }
 
-pub struct Options {
-    framing: Framing,
+/// How to find packets in data, for a call or for a socket.
+#[derive(Clone, Copy, Debug)]
+pub struct PacketRules {
+    pub framing: Framing,
     /// How long a packet may be, or zero for any length.
-    packet_size: u32,
+    pub packet_size: u32,
     /// Where a line that is longer is cut, or zero.
-    line_length: u32,
-    delimiter: u8,
+    pub line_length: u32,
+    pub delimiter: u8,
+}
+
+pub struct Options {
+    rules: PacketRules,
     list: List,
 }
 
@@ -43,10 +49,7 @@ enum List {
 impl Options {
     pub fn new(framing: Framing) -> Self {
         Self {
-            framing,
-            packet_size: 0,
-            line_length: 0,
-            delimiter: b'\n',
+            rules: PacketRules::new(framing),
             list: List::Good,
         }
     }
@@ -60,11 +63,11 @@ impl Options {
     /// Takes a pair in the list. OTP takes the last value of an option.
     pub fn set(&mut self, name: Option<&str>, value: Option<u32>) {
         match (name, value) {
-            (Some("packet_size"), Some(size)) => self.packet_size = size,
-            (Some("line_length"), Some(length)) => self.line_length = length,
-            (Some("line_delimiter"), Some(byte)) if self.framing == Framing::Line => {
+            (Some("packet_size"), Some(size)) => self.rules.packet_size = size,
+            (Some("line_length"), Some(length)) => self.rules.line_length = length,
+            (Some("line_delimiter"), Some(byte)) if self.rules.framing == Framing::Line => {
                 match u8::try_from(byte) {
-                    Ok(byte) => self.delimiter = byte,
+                    Ok(byte) => self.rules.delimiter = byte,
                     Err(_) => self.fail(List::InvalidOption),
                 }
             }
@@ -91,8 +94,8 @@ impl Options {
     /// data. The error is what OTP says of the arguments.
     pub fn find(&self, data: Option<&[u8]>) -> Result<Found, Vec<u8>> {
         match data {
-            Some(data) if self.list == List::Good && self.framing != Framing::Unknown => {
-                Ok(self.measure(data))
+            Some(data) if self.list == List::Good && self.rules.framing != Framing::Unknown => {
+                Ok(self.rules.measure(data))
             }
             _ => Err(self.describe(data.is_some())),
         }
@@ -101,7 +104,7 @@ impl Options {
     /// As OTP does, blames the options for a packet type that it refuses.
     fn describe(&self, has_data: bool) -> Vec<u8> {
         let mut text = String::new();
-        if self.framing == Framing::Unknown {
+        if self.rules.framing == Framing::Unknown {
             text.push_str("  * 1st argument: invalid packet type\n");
         }
         if !has_data {
@@ -117,13 +120,42 @@ impl Options {
         });
         text.into_bytes()
     }
+}
 
-    fn measure(&self, data: &[u8]) -> Found {
+impl Framing {
+    /// How many bytes of a packet tell its length.
+    pub fn header_length(self) -> usize {
+        match self {
+            Self::Length(width) => width.into(),
+            _ => 0,
+        }
+    }
+}
+
+impl PacketRules {
+    /// The rules of OTP for a packet type, without limits.
+    pub fn new(framing: Framing) -> Self {
+        Self {
+            framing,
+            packet_size: 0,
+            line_length: 0,
+            delimiter: b'\n',
+        }
+    }
+
+    /// Finds the packet at the start of the data.
+    pub fn measure(&self, data: &[u8]) -> Found {
+        self.measure_after(data, 0)
+    }
+
+    /// The same for data that starts with this many bytes in which an earlier
+    /// call for a line has found no end.
+    pub fn measure_after(&self, data: &[u8], searched: usize) -> Found {
         match self.framing {
             Framing::Raw if !data.is_empty() => Found::Packet(data.len()),
             Framing::Raw | Framing::Unknown => Found::More(None),
             Framing::Length(width) => self.measure_length(data, width),
-            Framing::Line => self.measure_line(data),
+            Framing::Line => self.measure_line(data, searched),
             Framing::HttpStart => self.measure_http(data, false),
             Framing::HttpHeader => self.measure_http(data, true),
         }
@@ -153,9 +185,11 @@ impl Options {
         }
     }
 
-    fn measure_line(&self, data: &[u8]) -> Found {
-        let end = data.iter().position(|&byte| byte == self.delimiter);
-        let length = end.map_or(data.len(), |end| end + 1);
+    fn measure_line(&self, data: &[u8], searched: usize) -> Found {
+        let end = data[searched..]
+            .iter()
+            .position(|&byte| byte == self.delimiter);
+        let length = end.map_or(data.len(), |end| searched + end + 1);
         let cut = self.line_length as usize;
         if exceeds(length, self.packet_size) {
             Found::Invalid

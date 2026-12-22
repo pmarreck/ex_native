@@ -2670,13 +2670,28 @@ networking	instructions	17235354	17486846	env EXN_WORKER_THREADS=4 exnative-appl
 networking	instructions	3347135573	3346546063	elixir -r networking/active-udp.ex -e NativeActiveUdp.main()
 networking	instructions	180432720	181196607	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	199979132	201552247	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	4220128107	4220831925	elixir -r networking/tcp-packet.ex -e NativeTcpPacket.main()
+networking	instructions	140798648	142746446	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	142306858	144128896	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	3196293502	3196614614	elixir -r networking/tcp-lines.ex -e NativeTcpLines.main()
+networking	instructions	15404846	15606374	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	16033869	16240049	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	4083885390	4083836879	elixir -r networking/inet-stats.ex -e NativeInetStats.main()
+networking	instructions	162238658	164792707	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	163367988	166040345	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2927326466	2927602889	elixir -r networking/http-server.ex -e NativeHttpServer.main()
 networking	instructions	19557994	20703681	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	20986388	22377705	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	15902575	16103120	env PACKET_TYPE=http exnative-application-0.0.0
+networking	instructions	15824152	16068104	env PACKET_TYPE=asn1 exnative-application-0.0.0
 networking	instructions	2575378172	2576612584	elixir -r networking/inet-text.ex -e NativeInetText.main()
 networking	instructions	37304005	39990011	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	37962362	40639777	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	31560601	34736460	exnative-application-0.0.0
+networking	instructions	2318593613	2317952005	elixir -r networking/inet-errors.ex -e NativeInetErrors.main()
+networking	instructions	10489382	11884871	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	10460636	11933125	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	3140580	4440057	exnative-application-0.0.0
 networking	instructions	2608202118	2609108096	elixir -r networking/decode-packet.ex -e NativeDecodePacket.main()
 networking	instructions	10934162	11356132	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	10926939	11243574	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
@@ -2690,6 +2705,8 @@ networking	instructions	3304383560	3304606517	exn emit-rust networking/inet-dns.
 networking	instructions	3183132309	3183135362	exn emit-rust networking/passive-tcp.ex --actor --entry NativePassiveTcp.main/0 --out-dir passive
 networking	instructions	3311898675	3311810262	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.parse_only/0 --out-dir parse
 networking	instructions	3310047002	3310020686	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.format_only/0 --out-dir format
+networking	instructions	3514258972	3514356834	exn emit-rust networking/inet-errors.ex --native --entry NativeInetErrors.error_only/0 --out-dir inet-error
+networking	instructions	3466033674	3466250008	exn emit-rust networking/inet-errors.ex --native --entry NativeInetErrors.name_only/0 --out-dir inet-name
 networking	instructions	3194937025	3194937355	exn emit-rust networking/decode-packet.ex --native --entry NativeDecodePacket.line_only/0 --out-dir NativeDecodePacket.line_only
 networking	instructions	3195184040	3195080976	exn emit-rust networking/decode-packet.ex --native --entry NativeDecodePacket.length_only/0 --out-dir NativeDecodePacket.length_only
 networking	instructions	3257553166	3257549869	exn emit-rust networking/decode-http.ex --native --entry NativeDecodeHttp.header_only/0 --out-dir NativeDecodeHttp.header_only
@@ -2717,10 +2734,21 @@ networking	instructions	2995524026	2995529348	exn check networking/socket-buffer
 networking	instructions	2995558304	2995560767	exn check networking/socket-buffers.ex --actor --entry NativeSocketBuffers.size_name/0 --diagnostics json
 networking	instructions	2995541910	2995542667	exn check networking/socket-buffers.ex --actor --entry NativeSocketBuffers.linger_packets/0 --diagnostics json
 networking	instructions	2995530161	2995529548	exn check networking/socket-buffers.ex --actor --entry NativeSocketBuffers.exit_packets/0 --diagnostics json
+networking	instructions	3181923359	3181924550	exn check networking/tcp-packet.ex --actor --entry NativeTcpPacket.other_packet/0 --diagnostics json
+networking	instructions	3181927430	3181925870	exn check networking/tcp-packet.ex --actor --entry NativeTcpPacket.negative_size/0 --diagnostics json
+networking	instructions	3181951688	3181949881	exn check networking/tcp-packet.ex --actor --entry NativeTcpPacket.http_client/0 --diagnostics json
+networking	instructions	3181942695	3181944845	exn check networking/tcp-packet.ex --actor --entry NativeTcpPacket.http_listener/0 --diagnostics json
+networking	instructions	3181945415	3181986221	exn check networking/tcp-packet.ex --actor --entry NativeTcpPacket.asn1_packet/0 --diagnostics json
+networking	instructions	3154991365	3154994050	exn check networking/tcp-lines.ex --actor --entry NativeTcpLines.delimited_listener/0 --diagnostics json
+networking	instructions	3155023140	3155020938	exn check networking/tcp-lines.ex --actor --entry NativeTcpLines.named_delimiter/0 --diagnostics json
+networking	instructions	3154984144	3154986176	exn check networking/tcp-lines.ex --actor --entry NativeTcpLines.packet_datagrams/0 --diagnostics json
+networking	instructions	3155356734	3155352441	exn check networking/tcp-lines.ex --actor --entry NativeTcpLines.set_http/0 --diagnostics json
 networking	instructions	3060652997	3060653072	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.set_priority/0 --diagnostics json
 networking	instructions	3060653166	3060653104	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.get_priority/0 --diagnostics json
 networking	instructions	3059653012	3059655235	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 networking	instructions	3059548291	3059549661	exn check networking/socket-options.ex --native --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
+networking	instructions	3155774298	3155771344	exn check networking/inet-stats.ex --actor --entry NativeInetStats.not_a_socket/0 --diagnostics json
+networking	instructions	3155675158	3155677221	exn check networking/inet-stats.ex --native --entry NativeInetStats.names_only/0 --diagnostics json
 networking	instructions	3083335932	3083334130	exn check networking/decode-packet.ex --native --entry NativeDecodePacket.other_type/0 --diagnostics json
 networking	instructions	3083381297	3083384602	exn check networking/decode-packet.ex --native --entry NativeDecodePacket.any_type/0 --diagnostics json
 networking	instructions	3138213829	3138371263	exn check networking/socket-owner.ex --actor --entry NativeSocketOwner.not_a_pid/0 --diagnostics json

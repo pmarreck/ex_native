@@ -8613,6 +8613,21 @@
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;
         };
+        tcp-packet = applicationTargetWith "actor" networkFixtures "tcp-packet" "NativeTcpPacket.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        tcp-lines = applicationTargetWith "actor" networkFixtures "tcp-lines" "NativeTcpLines.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        inet-stats = applicationTargetWith "actor" networkFixtures "inet-stats" "NativeInetStats.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        inet-errors = applicationTargetWith "actor" networkFixtures "inet-errors" "NativeInetErrors.main/0" { actorVendor = networkVendor; };
+        inet-errors-native = applicationTargetWith "native" networkFixtures "inet-errors" "NativeInetErrors.main/0" { };
         inet-text = applicationTargetWith "actor" networkFixtures "inet-text" "NativeInetText.main/0" {
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;

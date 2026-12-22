@@ -1,6 +1,8 @@
 //! The literal options that a call makes a socket with.
 use super::tcp::IpFamily;
-use super::{Active, Analyzer, ExprKind, SocketOption, TypedExpr, Unary, socket_active};
+use super::{
+    Active, Analyzer, ExprKind, PacketType, SocketOption, TypedExpr, Unary, socket_active,
+};
 use crate::diagnostic::Diagnostic;
 
 /// What OTP does without a :backlog option.
@@ -14,6 +16,8 @@ const TCP: &[SocketOption] = &[
     SocketOption::KeepAlive,
     SocketOption::Linger,
     SocketOption::NoDelay,
+    SocketOption::Packet,
+    SocketOption::PacketSize,
     SocketOption::ReceiveBuffer,
     SocketOption::ReuseAddress,
     SocketOption::SendBuffer,
@@ -29,10 +33,11 @@ pub enum OptionLiteral {
     Flag(bool),
     /// Milliseconds, with -1 for :infinity.
     Time(i32),
-    /// A number of bytes.
+    /// A number of bytes, or another number.
     Size(i32),
     /// Whether to linger, and for how many seconds.
     Linger(bool, i32),
+    Packet(PacketType),
 }
 
 pub type GivenOption = (SocketOption, OptionLiteral);
@@ -88,14 +93,14 @@ impl OptionLiteral {
             | SocketOption::ShowReset => flag(value).map(Self::Flag),
             SocketOption::SendTimeout => match value {
                 ExprKind::Atom(value) if value == "infinity" => Some(Self::Time(-1)),
-                _ => match low_bits(value)? {
-                    (_, true) => None,
-                    (time, false) => Some(Self::Time(time)),
-                },
+                _ => positive(value).map(Self::Time),
             },
-            SocketOption::SendBuffer | SocketOption::ReceiveBuffer | SocketOption::Buffer => {
-                low_bits(value).map(|(size, _)| Self::Size(size))
-            }
+            SocketOption::Packet => PacketType::of_socket(value).map(Self::Packet),
+            SocketOption::PacketSize => positive(value).map(Self::Size),
+            SocketOption::SendBuffer
+            | SocketOption::ReceiveBuffer
+            | SocketOption::Buffer
+            | SocketOption::LineDelimiter => low_bits(value).map(|(size, _)| Self::Size(size)),
             SocketOption::Linger => match value {
                 ExprKind::Tuple(fields) => match fields.as_slice() {
                     [lingers, seconds] => Some(Self::Linger(
@@ -115,6 +120,14 @@ fn flag(value: &ExprKind) -> Option<bool> {
         ExprKind::Atom(value) if value == "true" => Some(true),
         ExprKind::Atom(value) if value == "false" => Some(false),
         _ => None,
+    }
+}
+
+/// The low 32 bits of a literal integer that is not negative.
+fn positive(value: &ExprKind) -> Option<i32> {
+    match low_bits(value)? {
+        (_, true) => None,
+        (bits, false) => Some(bits),
     }
 }
 
@@ -169,7 +182,7 @@ impl Analyzer<'_> {
             self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
                 format!(
-                    "TCP currently requires binary raw options. Listen accepts an {family} :ip option and a literal integer :backlog. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity."
+                    "TCP currently requires the :binary option. Listen accepts an {family} :ip option and a literal integer :backlog, and connect a literal integer :line_delimiter. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :packet_size, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, a literal :packet of :raw, :line, 0, 1, 2 or 4, and a literal :send_timeout in milliseconds or :infinity."
                 ),
                 &expression.span,
             )
@@ -192,8 +205,6 @@ impl Analyzer<'_> {
                     };
                     match (key.as_str(), &value.kind) {
                         ("mode", ExprKind::Atom(value)) if value == "binary" => binary = true,
-                        ("packet", ExprKind::Atom(value)) if value == "raw" => {}
-                        ("packet", ExprKind::Integer(0)) => {}
                         ("backlog", value) if listen => {
                             given_backlog = backlog(value).ok_or_else(invalid)?;
                         }
@@ -201,7 +212,19 @@ impl Analyzer<'_> {
                             let family = self.require_ip(&value, named)?;
                             ip = Some((value, family));
                         }
-                        (key, value) => options.set(key, value, TCP).ok_or_else(invalid)?,
+                        // OTP exits for a listener with this one.
+                        ("line_delimiter", value) if !listen => {
+                            let allowed = &[SocketOption::LineDelimiter];
+                            options
+                                .set("line_delimiter", value, allowed)
+                                .ok_or_else(invalid)?;
+                        }
+                        (key, kind) => {
+                            if key == "packet" {
+                                self.check_packet_type(&value)?;
+                            }
+                            options.set(key, kind, TCP).ok_or_else(invalid)?;
+                        }
                     }
                 }
                 _ => return Err(invalid()),

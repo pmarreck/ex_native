@@ -1,6 +1,6 @@
-use super::{Active, FunctionId, GivenOption, Mapping, OptionLiteral, Representation};
-use super::{Shape, SocketOption, SocketOptionsCall, Type};
-use super::{expression, inet, integer_option, references};
+use super::{Active, FunctionId, GivenOption, Mapping, OptionLiteral, PacketType, Representation};
+use super::{Shape, SocketOption, SocketOptionsCall, Type, UNSUPPORTED_PACKET_TYPES};
+use super::{decode_packet, expression, inet, integer_option, references};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -38,6 +38,7 @@ pub(super) fn emit<'a>(
                 arms,
                 "socket_runtime::OptionValue::Active(socket_runtime::Active::Count(_number)) => {number}, \
                  socket_runtime::OptionValue::Size(_number) => {number}, \
+                 socket_runtime::OptionValue::Unsigned(_number) => {number}, \
                  socket_runtime::OptionValue::Time(_number) if _number != -1 => {number}, "
             )
             .unwrap();
@@ -140,6 +141,7 @@ pub(super) fn given(options: &[GivenOption]) -> String {
             OptionLiteral::Time(time) => format!("Time({time})"),
             OptionLiteral::Size(size) => format!("Size({size})"),
             OptionLiteral::Linger(lingers, seconds) => format!("Linger({lingers}, {seconds})"),
+            OptionLiteral::Packet(packet) => format!("Packet({})", decode_packet::framing(packet)),
         };
         format!("({}, socket_runtime::OptionValue::{value})", name(option))
     });
@@ -159,6 +161,7 @@ fn value(
 ) -> String {
     let some = |value: &str| format!("Some(socket_runtime::OptionValue::{value})");
     let none = "None::<socket_runtime::OptionValue>";
+    let packet = |packet| some(&format!("Packet({})", decode_packet::framing(packet)));
     references::variants(value, ty, "_option", representation.shapes, |value, ty| {
         match option {
             // The compiler takes no other value than the one it has.
@@ -176,16 +179,49 @@ fn value(
                  \"once\" => Some(socket_runtime::Active::Once), \
                  _ => None }}).map(socket_runtime::OptionValue::Active)"
             ),
-            SocketOption::SendTimeout if ty.is_integer() => {
+            SocketOption::SendTimeout | SocketOption::PacketSize if ty.is_integer() => {
                 let is_negative = is_negative(value, representation);
-                let time = low_bits(value, representation);
-                format!("(!{is_negative}).then(|| socket_runtime::OptionValue::Time({time}))")
+                let bits = low_bits(value, representation);
+                let kind = if option == SocketOption::PacketSize {
+                    "Size"
+                } else {
+                    "Time"
+                };
+                format!("(!{is_negative}).then(|| socket_runtime::OptionValue::{kind}({bits}))")
+            }
+            SocketOption::Packet if ty.is_integer() => {
+                let number = integer_option(&format!("(*({value}))"), "u8", representation);
+                format!(
+                    "(match {number} {{ Some(0) => {}, Some(_width @ (1 | 2 | 4)) => {}, _ => {none} }})",
+                    packet(PacketType::Raw),
+                    some("Packet(decode_packet_runtime::Framing::Length(_width))")
+                )
+            }
+            SocketOption::Packet if ty.is_atom() => {
+                let mut arms = String::new();
+                for (names, message) in UNSUPPORTED_PACKET_TYPES {
+                    let names = names.iter().map(|name| format!("{name:?}"));
+                    write!(
+                        arms,
+                        "{} => return Err(RuntimeError::UnsupportedActorOption({message:?})), ",
+                        names.collect::<Vec<_>>().join(" | ")
+                    )
+                    .unwrap();
+                }
+                format!(
+                    "(match *({value}) {{ \"raw\" => {}, \"line\" => {}, {arms}_ => {none} }})",
+                    packet(PacketType::Raw),
+                    packet(PacketType::Line)
+                )
             }
             SocketOption::SendTimeout if ty.is_atom() => format!(
                 "if *({value}) == \"infinity\" {{ {} }} else {{ {none} }}",
                 some("Time(-1)")
             ),
-            SocketOption::SendBuffer | SocketOption::ReceiveBuffer | SocketOption::Buffer
+            SocketOption::SendBuffer
+            | SocketOption::ReceiveBuffer
+            | SocketOption::Buffer
+            | SocketOption::LineDelimiter
                 if ty.is_integer() =>
             {
                 some(&format!("Size({})", low_bits(value, representation)))

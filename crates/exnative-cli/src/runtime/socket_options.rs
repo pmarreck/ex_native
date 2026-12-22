@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use socket2::SockRef;
 
+use super::decode_packet_runtime::{Framing, PacketRules};
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum OptionName {
     Active,
@@ -18,6 +20,9 @@ pub enum OptionName {
     Linger,
     ExitOnClose,
     ShowReset,
+    Packet,
+    PacketSize,
+    LineDelimiter,
 }
 
 /// Whether a socket sends what it receives to its owner, and how much of it.
@@ -39,8 +44,11 @@ pub enum OptionValue {
     Flag(bool),
     /// Milliseconds, with -1 for :infinity.
     Time(i32),
-    /// A number of bytes.
+    /// A number of bytes, or another number.
     Size(i32),
+    /// A size without a sign, as only a program that reads options gets it.
+    Unsigned(u32),
+    Packet(Framing),
     /// Whether to linger, and for how many seconds.
     Linger(bool, i32),
 }
@@ -56,7 +64,11 @@ impl OptionValue {
             Self::Active(Active::Passive) => "false",
             Self::Active(Active::Always) => "true",
             Self::Active(Active::Once) => "once",
-            Self::Active(Active::Count(_)) | Self::Size(_) | Self::Linger(..) => {
+            Self::Active(Active::Count(_))
+            | Self::Size(_)
+            | Self::Unsigned(_)
+            | Self::Packet(_)
+            | Self::Linger(..) => {
                 unreachable!("validated option value")
             }
         }
@@ -79,6 +91,9 @@ impl OptionName {
             Self::Linger => "linger",
             Self::ExitOnClose => "exit_on_close",
             Self::ShowReset => "show_econnreset",
+            Self::Packet => "packet",
+            Self::PacketSize => "packet_size",
+            Self::LineDelimiter => "line_delimiter",
         }
     }
 }
@@ -135,6 +150,8 @@ pub struct SocketOptions {
     pub exit_on_close: bool,
     /// Whether to tell a reset of the connection from its end.
     pub show_reset: bool,
+    /// How the socket finds packets in what it receives.
+    pub rules: PacketRules,
     /// In milliseconds, with -1 for :infinity.
     send_timeout: i32,
     send_timeout_close: bool,
@@ -162,6 +179,7 @@ impl SocketOptions {
             was_activated: false,
             exit_on_close: true,
             show_reset: false,
+            rules: PacketRules::new(Framing::Raw),
             send_timeout: -1,
             send_timeout_close: false,
             buffer: DEFAULT_BUFFER,
@@ -176,10 +194,15 @@ impl SocketOptions {
     }
 
     /// What a listener gives to a socket that it accepts. OTP takes the size
-    /// of the buffer along, but not that the program chose it.
+    /// of the buffer along, but not that the program chose it. It also takes the
+    /// packet type along, but not the end of a line.
     pub fn inherited(self) -> Self {
         Self {
             has_own_buffer: false,
+            rules: PacketRules {
+                delimiter: b'\n',
+                ..self.rules
+            },
             ..self
         }
     }
@@ -211,6 +234,14 @@ impl SocketOptions {
             OptionName::Mode => Some(OptionValue::Atom("binary")),
             OptionName::ExitOnClose => Some(OptionValue::Flag(self.exit_on_close)),
             OptionName::Buffer => Some(OptionValue::Size(self.buffer)),
+            OptionName::Packet => Some(match self.rules.framing {
+                Framing::Length(width) => OptionValue::Unsigned(width.into()),
+                Framing::Line => OptionValue::Atom("line"),
+                _ => OptionValue::Unsigned(0),
+            }),
+            OptionName::PacketSize => Some(OptionValue::Unsigned(self.rules.packet_size)),
+            // OTP refuses to tell it.
+            OptionName::LineDelimiter => None,
             OptionName::SendTimeout | OptionName::SendTimeoutClose | OptionName::ShowReset
                 if self.has_packets =>
             {
@@ -241,7 +272,8 @@ impl SocketOptions {
     ) -> bool {
         match value {
             OptionValue::Active(active) => return self.set_active(active),
-            OptionValue::Atom(_) => {}
+            OptionValue::Atom(_) | OptionValue::Unsigned(_) => {}
+            OptionValue::Packet(framing) => self.rules.framing = framing,
             OptionValue::Time(timeout) => self.send_timeout = timeout,
             OptionValue::Flag(flag) => self.set_flag(name, flag, system),
             OptionValue::Size(size) => self.set_size(name, size, system),
@@ -308,6 +340,8 @@ impl SocketOptions {
                 self.buffer = size.max(1);
                 self.has_own_buffer = true;
             }
+            OptionName::PacketSize => self.rules.packet_size = size.cast_unsigned(),
+            OptionName::LineDelimiter => self.rules.delimiter = size as u8,
             OptionName::SendBuffer => {
                 system.map(|system| system.set_send_buffer_size(bits));
             }

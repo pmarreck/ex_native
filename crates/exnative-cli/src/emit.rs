@@ -22,6 +22,7 @@ mod filelib_name;
 mod flat_codepoint;
 mod frame_file;
 mod gen_server;
+mod host_name;
 mod inet;
 mod inet_text;
 mod inspect;
@@ -79,7 +80,8 @@ use crate::analysis::{
     Active, ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, DecodePacketCall,
     FailureLayout, GivenOption, HttpLineTypes, HttpTypes, InetCall, InetOperation, InetTextCall,
     InetTextOperation, IpFamily, MathLibrary, OptionLiteral, PacketType, RawErrorKind,
-    SocketMessages, SocketOption, SocketOptionsCall, SystemEnvOp, UdpCall, UdpOperation, UriTypes,
+    SocketMessages, SocketOption, SocketOptionsCall, SystemEnvOp, UNSUPPORTED_PACKET_TYPES,
+    UdpCall, UdpOperation, UriTypes,
 };
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, ChardataMode, Clock, CollectionArm,
@@ -1696,7 +1698,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         rust.push_str(include_str!("runtime/inet_parse.rs"));
         rust.push_str("\n}\n");
     }
-    if capabilities.contains_key("packet-decoding") {
+    if capabilities.contains_key("packet-decoding") || program.uses_network() {
         rust.push_str("\nmod decode_packet_runtime {\n");
         rust.push_str(include_str!("runtime/decode_packet.rs"));
         rust.push_str("\n}\n");
@@ -1711,6 +1713,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         rust.push_str(include_str!("runtime/inet_format.rs"));
         rust.push_str("\n}\n");
     }
+    if capabilities.contains_key("host-name") {
+        rust.push_str("\nmod host_name_runtime {\n");
+        rust.push_str(include_str!("runtime/host_name.rs"));
+        rust.push_str("\n}\n");
+    }
     let entry = indices[&program.entry];
     if let Some(failures) = representation.actor_failures {
         source_stack::emit(&mut rust, failures, representation);
@@ -1720,6 +1727,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str("\nmod socket_runtime {\n");
             rust.push_str(include_str!("runtime/socket_owner.rs"));
             rust.push_str(include_str!("runtime/socket_options.rs"));
+            rust.push_str(include_str!("runtime/socket_traffic.rs"));
+            if capabilities.contains_key("socket-statistics") {
+                rust.push_str(include_str!("runtime/socket_statistics.rs"));
+            }
             if representation.active_sockets {
                 rust.push_str(include_str!("runtime/socket_active.rs"));
             }
@@ -4123,6 +4134,7 @@ fn expression<'a>(
         ExprKind::InetText(call) => {
             inet_text::emit(expr.ty, call, indices, rust, line, mappings, representation)
         }
+        ExprKind::HostName => host_name::emit(rust, representation),
         ExprKind::DecodePacket(call) => {
             decode_packet::emit(expr, call, indices, rust, line, mappings, representation)
         }

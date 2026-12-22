@@ -1,7 +1,5 @@
 use std::future::Future;
-use std::mem;
 use std::pin::pin;
-use std::sync::{Mutex, MutexGuard};
 use std::task::{Context, Waker};
 
 use tokio::task::AbortHandle;
@@ -82,17 +80,16 @@ pub trait ActiveSocket: OwnedSocket + 'static {
 
     fn delivery(&self) -> &Mutex<Delivery<Self, Self::Event>>;
 
-    /// Begins to deliver for a socket that has become active. `is_new` is
-    /// false if it was active in the same way before.
+    /// Delivers for an active socket whose options were `before`.
     fn start(
         &self,
         delivery: &mut Delivery<Self, Self::Event>,
         options: SocketOptions,
-        is_new: bool,
+        before: SocketOptions,
     );
 
     /// Does what the options ask for since they were `before`.
-    fn settle(&self, delivery: &mut Delivery<Self, Self::Event>, before: Active) {
+    fn settle(&self, delivery: &mut Delivery<Self, Self::Event>, before: SocketOptions) {
         let options = self.with_options(|options, _| {
             let found = *options;
             options.spent = 0;
@@ -103,8 +100,7 @@ pub trait ActiveSocket: OwnedSocket + 'static {
             delivery.send(self, Self::PASSIVE);
         }
         if options.is_active() {
-            let is_new = mem::discriminant(&before) != mem::discriminant(&options.active);
-            self.start(delivery, options, is_new);
+            self.start(delivery, options, before);
         } else {
             delivery.stop();
         }
@@ -117,7 +113,7 @@ pub trait ActiveSocket: OwnedSocket + 'static {
     ) -> T {
         let mut delivery = lock(self.delivery());
         let (before, result) =
-            self.with_options(|options, system| (options.active, operation(options, system)));
+            self.with_options(|options, system| (*options, operation(options, system)));
         self.settle(&mut delivery, before);
         result
     }
@@ -127,24 +123,32 @@ pub trait ActiveSocket: OwnedSocket + 'static {
     fn own(&self, owner: Owner<Self, Self::Event>) {
         let mut delivery = lock(self.delivery());
         delivery.owner = Some(owner);
-        self.settle(&mut delivery, Active::Passive);
+        let before = self.with_options(|options, _| SocketOptions {
+            active: Active::Passive,
+            ..*options
+        });
+        self.settle(&mut delivery, before);
     }
 
     /// Makes the socket passive, and returns what it was.
     fn pause(&self) -> Active {
         let mut delivery = lock(self.delivery());
         delivery.stop();
-        self.with_options(|options, _| mem::replace(&mut options.active, Active::Passive))
+        self.with_options(|options, _| std::mem::replace(&mut options.active, Active::Passive))
     }
 
     /// Gives a paused socket to another owner and makes it what it was.
     fn resume(&self, active: Active, owner: Owner<Self, Self::Event>) {
         let mut delivery = lock(self.delivery());
         delivery.owner = Some(owner);
-        if active != Active::Passive {
-            self.with_options(|options, _| options.set_active(active));
-        }
-        self.settle(&mut delivery, Active::Passive);
+        let before = self.with_options(|options, _| {
+            let before = *options;
+            if active != Active::Passive {
+                options.set_active(active);
+            }
+            before
+        });
+        self.settle(&mut delivery, before);
     }
 }
 

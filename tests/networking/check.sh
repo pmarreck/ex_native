@@ -40,6 +40,9 @@ compare socket-endings NativeSocketEndings.main
 compare active-tcp NativeActiveTcp.main
 compare active-owner NativeActiveOwner.main
 compare active-udp NativeActiveUdp.main
+compare tcp-packet NativeTcpPacket.main
+compare tcp-lines NativeTcpLines.main
+compare inet-stats NativeInetStats.main
 # The calls that do no I/O need no actors.
 compare_native() {
     local fixture=$1 executable
@@ -51,7 +54,16 @@ compare_native() {
 }
 
 compare http-server NativeHttpServer.main
+# The packet types that only the program knows and that it does not have.
+tcp_lines=$(jq -er '."tcp-lines".executable' "$paths") || exit
+no_http='native sockets do not decode HTTP; receive raw bytes with packet: :raw and take them apart with :erlang.decode_packet/3'
+packet_types='the :packet option of a native socket may be :raw, :line, 0, 1, 2 or 4'
+run 1 env PACKET_TYPE=http "$tcp_lines"
+expect_bytes "$stderr" "error[EXN-ACTOR-UNSUPPORTED]: $no_http"$'\n'
+run 1 env PACKET_TYPE=asn1 "$tcp_lines"
+expect_bytes "$stderr" "error[EXN-ACTOR-UNSUPPORTED]: $packet_types"$'\n'
 compare_native inet-text NativeInetText.main
+compare_native inet-errors NativeInetErrors.main
 compare_native decode-packet NativeDecodePacket.main
 compare_native decode-http NativeDecodeHttp.main
 
@@ -85,7 +97,7 @@ run 0 exn emit-rust "$sources/shared-listener.ex" --actor \
 jq -e '.dependencies == ["tokio"] and (.capabilities | has("tcp") | not)' \
     pruned/reachability.json >/dev/null || die 'unreached TCP changed actor dependencies'
 if grep -Eq '^name = "(socket2|mio)"' pruned/Cargo.lock ||
-    grep -Eq 'mod (tcp|udp|inet|socket)_runtime \{' pruned/src/main.rs; then
+    grep -Eq 'mod (tcp|udp|inet|socket|decode_packet)_runtime \{' pruned/src/main.rs; then
     die 'unreached network code or dependencies reached the actor package'
 fi
 
@@ -97,6 +109,9 @@ jq -e '.dependencies == ["tokio"] and (.capabilities | has("tcp") or has("udp") 
 run 0 exn emit-rust "$sources/passive-tcp.ex" --actor --entry NativePassiveTcp.main/0 --out-dir passive
 jq -e '.capabilities | has("tcp") and (has("active-sockets") | not)' passive/reachability.json >/dev/null ||
     die 'passive TCP has the capability of active sockets'
+if grep -Eq 'enum Statistic|"recv_oct"' passive/src/main.rs; then
+    die 'unreached socket statistics reached a passive package'
+fi
 if grep -Eq 'SocketMessages|TcpEvent|"tcp_closed"' passive/src/main.rs ||
     grep -Eq '^default = .*"active-sockets"' passive/Cargo.toml; then
     die 'unreached code of active sockets reached a passive package'
@@ -109,6 +124,17 @@ done
 if grep -Eq 'mod inet_(format_)?runtime \{' parse/src/main.rs ||
     grep -Eq 'mod inet_(parse_)?runtime \{' format/src/main.rs; then
     die 'unreached address code reached a native package'
+fi
+
+# The text of an error and the name of the system need nothing of the network.
+for call in error name; do
+    run 0 exn emit-rust "$sources/inet-errors.ex" --native --entry "NativeInetErrors.${call}_only/0" --out-dir "inet-$call"
+    jq -e '.dependencies == []' "inet-$call/reachability.json" >/dev/null || die "the inet $call call added dependencies"
+done
+if grep -q 'mod host_name_runtime {' inet-error/src/main.rs ||
+    grep -q 'unknown POSIX error' inet-name/src/main.rs ||
+    grep -Eq 'mod (tcp|udp|inet|socket)_runtime \{' inet-{error,name}/src/main.rs; then
+    die 'unreached code reached a native package'
 fi
 
 # The packet type decides which code and which types a call needs.
@@ -126,13 +152,13 @@ run 1 exn check "$sources/passive-tcp.ex" --native --entry NativePassiveTcp.main
 last_diagnostic EXN-TARGET 'gen_tcp.listen/2 requires the actor target; build with --actor'
 run 1 exn check "$sources/passive-udp.ex" --native --entry NativePassiveUdp.main/0 --diagnostics json
 last_diagnostic EXN-TARGET 'gen_udp.open/2 requires the actor target; build with --actor'
-tcp_options='TCP currently requires binary raw options. Listen accepts an IPv4 :ip option and a literal integer :backlog. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity.'
+tcp_options='TCP currently requires the :binary option. Listen accepts an IPv4 :ip option and a literal integer :backlog, and connect a literal integer :line_delimiter. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :packet_size, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, a literal :packet of :raw, :line, 0, 1, 2 or 4, and a literal :send_timeout in milliseconds or :infinity.'
 udp_options='UDP currently requires a literal :binary option with an optional IPv4 :ip, an optional literal :active of true, false, :once or an integer from -32768 to 32767, an optional literal boolean :reuseaddr and optional literal integers :buffer, :recbuf and :sndbuf'
 run 1 exn check "$sources/reuseaddr-tcp.ex" --actor --entry NativeTcpReuseaddr.not_boolean/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED "$tcp_options"
 run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.not_boolean/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED \
-    'TCP currently requires binary raw options. Listen accepts an IPv6 :ip option and a literal integer :backlog. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity.'
+    'TCP currently requires the :binary option. Listen accepts an IPv6 :ip option and a literal integer :backlog, and connect a literal integer :line_delimiter. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :packet_size, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, a literal :packet of :raw, :line, 0, 1, 2 or 4, and a literal :send_timeout in milliseconds or :infinity.'
 run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.host_name/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected an IPv6 address as an eight-integer tuple'
 run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.host_name_without_family/0 --diagnostics json
@@ -170,16 +196,39 @@ for entry in linger_packets exit_packets; do
     run 1 exn check "$sources/socket-buffers.ex" --actor --entry "NativeSocketBuffers.$entry/0" --diagnostics json
     last_diagnostic EXN-ACTOR-UNSUPPORTED "$udp_options"
 done
+for entry in other_packet negative_size; do
+    run 1 exn check "$sources/tcp-packet.ex" --actor --entry "NativeTcpPacket.$entry/0" --diagnostics json
+    last_diagnostic EXN-ACTOR-UNSUPPORTED "$tcp_options"
+done
+for entry in http_client http_listener; do
+    run 1 exn check "$sources/tcp-packet.ex" --actor --entry "NativeTcpPacket.$entry/0" --diagnostics json
+    last_diagnostic EXN-ACTOR-UNSUPPORTED "$no_http"
+done
+run 1 exn check "$sources/tcp-packet.ex" --actor --entry NativeTcpPacket.asn1_packet/0 --diagnostics json
+last_diagnostic EXN-ACTOR-UNSUPPORTED "$packet_types"
+# OTP exits for a listener with a :line_delimiter.
+for entry in delimited_listener named_delimiter; do
+    run 1 exn check "$sources/tcp-lines.ex" --actor --entry "NativeTcpLines.$entry/0" --diagnostics json
+    last_diagnostic EXN-ACTOR-UNSUPPORTED "$tcp_options"
+done
+run 1 exn check "$sources/tcp-lines.ex" --actor --entry NativeTcpLines.packet_datagrams/0 --diagnostics json
+last_diagnostic EXN-ACTOR-UNSUPPORTED "$udp_options"
+run 1 exn check "$sources/tcp-lines.ex" --actor --entry NativeTcpLines.set_http/0 --diagnostics json
+last_diagnostic EXN-ACTOR-UNSUPPORTED "$no_http"
 run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions.set_priority/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED \
-    'inet.setopts/2 requires a literal list of options, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf'
+    'inet.setopts/2 requires a literal list of options, which may be :active, :buffer, :exit_on_close, :keepalive, :line_delimiter, :linger, :mode, :nodelay, :packet, :packet_size, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf'
 run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions.get_priority/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED \
-    'inet.getopts/2 requires a literal list of option names, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf'
+    'inet.getopts/2 requires a literal list of option names, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :packet, :packet_size, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf'
 run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected a local TCP or UDP socket'
 run 1 exn check "$sources/socket-options.ex" --native --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 last_diagnostic EXN-TARGET 'inet.getopts/2 requires the actor target; build with --actor'
+run 1 exn check "$sources/inet-stats.ex" --actor --entry NativeInetStats.not_a_socket/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected a local TCP or UDP socket'
+run 1 exn check "$sources/inet-stats.ex" --native --entry NativeInetStats.names_only/0 --diagnostics json
+last_diagnostic EXN-TARGET 'inet.getstat/2 requires the actor target; build with --actor'
 for entry in other_type any_type; do
     run 1 exn check "$sources/decode-packet.ex" --native --entry "NativeDecodePacket.$entry/0" --diagnostics json
     last_diagnostic EXN-UNSUPPORTED \
@@ -187,4 +236,4 @@ for entry in other_type any_type; do
 done
 run 1 exn check "$sources/socket-owner.ex" --actor --entry NativeSocketOwner.not_a_pid/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected a local PID'
-printf 'Passive and active TCP and UDP, socket owners and options, host names, addresses as text over IPv4 and IPv6, packets and an HTTP server matched pinned Elixir with one and four actor workers\n'
+printf 'Passive and active TCP and UDP, socket owners, options and statistics, host names, inet errors, addresses as text over IPv4 and IPv6, packets, sockets that frame them and an HTTP server matched pinned Elixir with one and four actor workers\n'

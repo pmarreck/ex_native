@@ -19,7 +19,7 @@ impl ActiveSocket for UdpSocket {
         &self.0.delivery
     }
 
-    fn start(&self, delivery: &mut UdpDelivery, _: SocketOptions, _: bool) {
+    fn start(&self, delivery: &mut UdpDelivery, _: SocketOptions, _: SocketOptions) {
         if delivery.is_waiting() {
             return;
         }

@@ -656,6 +656,7 @@ impl Proof<'_> {
             | ExprKind::Inet(_)
             | ExprKind::InetText(_)
             | ExprKind::SocketOptions(_)
+            | ExprKind::HostName
             | ExprKind::DecodePacket(_)
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }

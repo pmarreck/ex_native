@@ -87,6 +87,7 @@ pub use system_info::{
 };
 mod file_handle;
 mod given_options;
+mod host_name;
 mod inet;
 mod inet_text;
 mod socket_active;
@@ -160,7 +161,9 @@ pub use pattern::{
     MatchFailure, MatchStep, StructFieldAccess,
 };
 pub use socket_active::{Active, SocketMessages};
-pub use socket_options::{SocketOption, SocketOptionsAdapter, SocketOptionsCall};
+pub use socket_options::{
+    SocketOption, SocketOptionsAdapter, SocketOptionsCall, UNSUPPORTED_PACKET_TYPES,
+};
 pub use supervisor::{
     ChildId, ChildRestart, ChildShutdown, SupervisorChild, SupervisorPlan, SupervisorStrategy,
 };
@@ -339,6 +342,8 @@ pub enum Adapter {
     Inet(InetAdapter),
     InetText(InetTextAdapter),
     SocketOptions(SocketOptionsAdapter),
+    InetFormatError,
+    HostName,
     DecodePacket,
     Enumerable(enumerable::Callback),
     EnumerableFunctionReduce,
@@ -1068,6 +1073,8 @@ impl Adapter {
             {
                 Some(Self::SocketOptions(adapter))
             }
+            ("inet", "format_error", 1) => Some(Self::InetFormatError),
+            ("inet", "gethostname", 0) => Some(Self::HostName),
             (module @ ("gen_tcp" | "inet"), name, arity) => {
                 TcpAdapter::resolve(module, name, arity).map(Self::Tcp)
             }
@@ -2344,6 +2351,8 @@ impl Adapter {
             Self::Inet(adapter) => adapter.name,
             Self::InetText(adapter) => adapter.name,
             Self::SocketOptions(adapter) => adapter.name,
+            Self::InetFormatError => "inet.format_error/1",
+            Self::HostName => "inet.gethostname/0",
             Self::DecodePacket => "erlang.decode_packet/3",
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorIdentityText(ActorIdentityKind::Pid) => "erlang.pid_to_list/1",
@@ -2833,6 +2842,8 @@ impl Adapter {
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
             Self::InetText(adapter) => adapter.capability(),
+            Self::InetFormatError => "inet-error-formatting",
+            Self::HostName => "host-name",
             Self::DecodePacket => "packet-decoding",
             Self::Join { .. } | Self::IodataToBinary | Self::ListToBinary => "binary-assembly",
             Self::IodataLength => "iodata",
@@ -4145,7 +4156,7 @@ impl TypedExpr {
                 list, key, default, ..
             } => (from_ref(list), from_ref(key), default.as_deref()),
             ExprKind::SystemInfo(call) => (&[], &[], call.item.as_deref()),
-            ExprKind::WorkingDirectory(_) => (&[], &[], None),
+            ExprKind::WorkingDirectory(_) | ExprKind::HostName => (&[], &[], None),
             ExprKind::HomeDirectory { .. } => (&[], &[], None),
             ExprKind::OsEnvironmentList(_) => (&[], &[], None),
             ExprKind::LocalNodes(item) => (from_ref(item), &[], None),
@@ -4882,6 +4893,8 @@ pub enum ExprKind {
     Inet(InetCall),
     InetText(InetTextCall),
     SocketOptions(SocketOptionsCall),
+    /// The name of the system, without its domain.
+    HostName,
     DecodePacket(Box<DecodePacketCall>),
     ActorMakeRef,
     ActorIdentityText(ActorIdentityKind, Box<TypedExpr>),
@@ -9912,6 +9925,11 @@ impl Analyzer<'_> {
             Adapter::InetText(adapter) => {
                 return Ok(self.lower_inet_text(adapter, args.collect()));
             }
+            Adapter::InetFormatError => {
+                let helper = FunctionId::new("ExNative.Native.InetError", "format_error", 1);
+                return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::HostName => return Ok(self.host_name()),
             Adapter::DecodePacket => return self.lower_decode_packet(args.collect()),
             Adapter::SocketOptions(adapter) => {
                 return self.lower_socket_options(adapter, args.collect(), span);

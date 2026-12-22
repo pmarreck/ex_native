@@ -95,23 +95,39 @@ impl TcpSocket {
 
     /// Reads from a connection once if the socket is active, or if it is
     /// passive, as the caller expects. Returns None if it is not.
-    fn read_once(&self, connection: &Connection, is_active: bool) -> io::Result<Option<Found>> {
+    fn read_once(
+        &self,
+        connection: &Connection,
+        is_active: bool,
+        refusal: Refusal,
+    ) -> io::Result<Option<Found>> {
         let mut reader = lock(&connection.reader);
         let options = *lock(&self.0.options);
         if options.is_active() != is_active {
             return Ok(None);
         }
-        if is_active {
-            reader.want(0, options.buffer());
+        let room = reader.room;
+        reader.want(0, options.buffer());
+        let found = reader.next(&connection.stream, &options.rules, refusal);
+        // OTP makes the buffer of an active socket only once something arrives,
+        // as large as the program wants it by then.
+        if refusal == Refusal::WithMore
+            && matches!(&found, Err(error) if error.kind() == ErrorKind::WouldBlock)
+        {
+            reader.room = room;
         }
-        reader.next(&connection.stream).map(Some)
+        found.map(Some)
     }
 
     /// Drops what the program has not read when a read finds the end of the
     /// connection or an error, and returns that as the program sees it. The end
     /// stays, while the system reports an error only once.
-    fn finish_reads(&self, connection: &Connection, error: Option<io::Error>) -> TcpError {
-        let error = error.map_or(TcpError::Closed, |error| self.shown(error));
+    fn finish_reads(&self, connection: &Connection, end: ReadEnd) -> TcpError {
+        let error = match end {
+            ReadEnd::Closed => TcpError::Closed,
+            ReadEnd::TooLong => TcpError::MessageSize,
+            ReadEnd::Failed(error) => self.shown(error),
+        };
         *lock(&connection.reader) = ReadState {
             eof: error == TcpError::Closed,
             ..ReadState::default()
@@ -124,8 +140,8 @@ impl TcpSocket {
 
     /// Ends a read of a passive socket, and with it the connection unless the
     /// program set :exit_on_close to false.
-    fn end_reads(&self, connection: &Connection, error: Option<io::Error>) -> TcpError {
-        let error = self.finish_reads(connection, error);
+    fn end_reads(&self, connection: &Connection, end: ReadEnd) -> TcpError {
+        let error = self.finish_reads(connection, end);
         if !lock(&self.0.options).exit_on_close {
             return error;
         }

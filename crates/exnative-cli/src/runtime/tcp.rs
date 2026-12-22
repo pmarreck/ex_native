@@ -16,6 +16,8 @@ use tokio::net::{TcpListener, TcpSocket as TokioSocket, TcpStream};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::coop::consume_budget;
 
+use super::decode_packet_runtime::Framing;
+
 const MAX_RECV_LEN: usize = 64 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -40,6 +42,7 @@ struct Socket {
     options: Mutex<SocketOptions>,
     port: u16,
     state: Mutex<State>,
+    traffic: Mutex<Traffic>,
     detached: Notify,
     #[cfg(feature = "active-sockets")]
     delivery: Mutex<TcpDelivery>,
@@ -135,7 +138,9 @@ impl TcpSocket {
         // only one. A program that repeats such reads must let others run too.
         consume_budget().await;
         let connection = self.connection(Operation::Read)?;
-        if lock(&self.0.options).is_active() {
+        let options = *lock(&self.0.options);
+        // The packet type decides how long a packet is, unless there is none.
+        if options.is_active() || length > 0 && options.rules.framing != Framing::Raw {
             return Err(TcpError::Invalid);
         }
         if length > MAX_RECV_LEN {
@@ -147,10 +152,10 @@ impl TcpSocket {
             .map_err(|_| TcpError::Already)?;
         let mut ready = {
             let mut reader = lock(&connection.reader);
-            reader.want(length, lock(&self.0.options).buffer());
-            reader.take_ready()
+            reader.want(length, options.buffer());
+            reader.take_ready(&options.rules)
         };
-        let read = || self.read_once(&connection, false);
+        let read = || self.read_once(&connection, false, Refusal::AtOnce);
         let result = self
             .while_open(
                 Operation::Read,
@@ -161,10 +166,15 @@ impl TcpSocket {
                             None if immediate(timeout) => read(),
                             None => connection.stream.async_io(Interest::READABLE, read).await,
                         };
-                        let error = match found {
-                            Ok(Some(Found::Bytes(bytes))) => return Ok(bytes),
-                            Ok(Some(Found::More)) => continue,
-                            Ok(Some(Found::End)) => None,
+                        let end = match found {
+                            Ok(Some(Found::Packet(packet))) => return Ok(self.receive(packet)),
+                            // OTP does not look for more than it got then.
+                            Ok(Some(Found::Short)) if immediate(timeout) => {
+                                return Err(TcpError::Timeout);
+                            }
+                            Ok(Some(Found::More | Found::Short)) => continue,
+                            Ok(Some(Found::TooLong)) => ReadEnd::TooLong,
+                            Ok(Some(Found::End)) => ReadEnd::Closed,
                             // Another process has made the socket active. As in
                             // OTP, the owner gets the bytes, and this read waits.
                             Ok(None) if immediate(timeout) => return Err(TcpError::Invalid),
@@ -173,9 +183,9 @@ impl TcpSocket {
                             Err(error) if error.kind() == ErrorKind::WouldBlock => {
                                 return Err(TcpError::Timeout);
                             }
-                            Err(error) => Some(error),
+                            Err(error) => ReadEnd::Failed(error),
                         };
-                        return Err(self.end_reads(&connection, error));
+                        return Err(self.end_reads(&connection, end));
                     }
                 }),
             )
@@ -192,7 +202,19 @@ impl TcpSocket {
     /// asked it to and gave the send any time at all.
     pub async fn send(&self, bytes: &[u8]) -> Result<(), TcpError> {
         let connection = self.connection(Operation::Write)?;
-        let (timeout, disconnects) = lock(&self.0.options).send_timeout();
+        let options = *lock(&self.0.options);
+        let packet;
+        let bytes = match options.rules.framing.header_length() {
+            0 => bytes,
+            width => {
+                // OTP has no error for bytes that are too many for the length
+                // before them. It sends the low bytes of their number.
+                let length = (bytes.len() as u64).to_be_bytes();
+                packet = [&length[length.len() - width..], bytes].concat();
+                &packet
+            }
+        };
+        let (timeout, disconnects) = options.send_timeout();
         let Some(timeout) = timeout else {
             return self.write(&connection, bytes).await;
         };
@@ -213,7 +235,20 @@ impl TcpSocket {
 
     async fn write(&self, connection: &Connection, mut bytes: &[u8]) -> Result<(), TcpError> {
         self.while_open(Operation::Write, async {
-            let _writer = connection.writer.lock().await;
+            // A program that repeats sends must let others run too.
+            consume_budget().await;
+            let mut unsent = Unsent::new(&self.0.traffic);
+            let (_writer, is_counted) = match connection.writer.try_lock() {
+                Ok(turn) => (turn, false),
+                Err(_) => {
+                    let is_counted = unsent.queue(bytes.len());
+                    (connection.writer.lock().await, is_counted)
+                }
+            };
+            // Even a send that fails counts, and so does an empty one.
+            if !is_counted {
+                lock(&self.0.traffic).send(bytes.len());
+            }
             // The socket is nonblocking. The first attempt goes around the
             // reactor, which may not have seen yet that a new one is writable.
             let mut is_first = true;
@@ -226,12 +261,18 @@ impl TcpSocket {
                 };
                 match sent {
                     Ok(0) => return Err(self.end_writes(connection, TcpError::Closed, true)),
-                    Ok(sent) => bytes = &bytes[sent..],
+                    Ok(sent) => {
+                        bytes = &bytes[sent..];
+                        unsent.set(bytes.len());
+                    }
                     Err(error)
                         if matches!(
                             error.kind(),
                             ErrorKind::Interrupted | ErrorKind::WouldBlock
-                        ) => {}
+                        ) =>
+                    {
+                        unsent.set(bytes.len());
+                    }
                     // As in OTP, any error ends the connection, and only a
                     // reset may be told from its end.
                     Err(error) => {
@@ -246,6 +287,12 @@ impl TcpSocket {
             Ok(())
         })
         .await
+    }
+
+    /// Counts a packet that the program gets.
+    fn receive(&self, packet: Packet) -> Vec<u8> {
+        lock(&self.0.traffic).receive(packet.length);
+        packet.data
     }
 
     /// The error for a payload that is not iodata. OTP looks the port up
@@ -311,6 +358,7 @@ impl TcpSocket {
             options: Mutex::new(options),
             port: address.port(),
             state: Mutex::new(state),
+            traffic: Mutex::default(),
             detached: Notify::new(),
             #[cfg(feature = "active-sockets")]
             delivery: Mutex::default(),

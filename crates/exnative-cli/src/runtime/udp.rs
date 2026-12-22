@@ -20,7 +20,7 @@ use tokio::net::UdpSocket as TokioUdpSocket;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::coop::consume_budget;
 
-use super::socket_runtime::{OptionName, OptionValue, OwnedSocket, SocketOptions};
+use super::socket_runtime::{OptionName, OptionValue, OwnedSocket, SocketOptions, Traffic};
 
 // Larger buffers are not on the stack.
 const SMALL_BUFFER_SIZE: usize = 9 * 1024;
@@ -145,6 +145,7 @@ struct Socket {
     port: u16,
     fd: Mutex<Option<UdpIo>>,
     options: Mutex<SocketOptions>,
+    traffic: Mutex<Traffic>,
     closed: Notify,
     // The reactor holds one poll waker per direction. Reject overlapping reads
     // as inet does, and serialize writes so all writers can make progress.
@@ -256,6 +257,7 @@ impl UdpSocket {
             port,
             fd: Mutex::new(Some(fd)),
             options: Mutex::new(options),
+            traffic: Mutex::default(),
             closed: Notify::new(),
             reader: AsyncMutex::new(()),
             writer: AsyncMutex::new(()),
@@ -323,6 +325,8 @@ impl UdpSocket {
         let _writer = self.0.writer.lock().await;
         self.check_destination(ip)?;
         let data = data.ok_or(UdpError::Invalid)?;
+        // Even a send that fails counts.
+        lock(&self.0.traffic).send(data.len());
         let limit = if self.0.ipv6 {
             MAX_IPV6_PAYLOAD_SIZE
         } else {
@@ -376,6 +380,7 @@ impl UdpSocket {
             &mut large[..]
         };
         let (count, source) = socket.recv_from(buffer)?;
+        lock(&self.0.traffic).receive(count);
         let mut data = Vec::new();
         data.try_reserve_exact(count)
             .map_err(|_| io::Error::from(ErrorKind::OutOfMemory))?;
@@ -447,6 +452,10 @@ impl OwnedSocket for UdpSocket {
 
     fn close(&self) {
         UdpSocket::close(self);
+    }
+
+    fn traffic(&self) -> &Mutex<Traffic> {
+        &self.0.traffic
     }
 
     fn with_options<T>(

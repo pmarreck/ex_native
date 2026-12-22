@@ -8,6 +8,7 @@ pub trait OwnedSocket: Clone {
     /// connection's end disconnected still has an owner.
     fn is_closed(&self) -> bool;
     fn close(&self);
+    fn traffic(&self) -> &Mutex<Traffic>;
     /// Runs an operation on the options that OTP keeps, and on the system's
     /// socket unless it is gone.
     fn with_options<T>(

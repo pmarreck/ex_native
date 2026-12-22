@@ -22,6 +22,8 @@ pub enum TcpError {
     Interrupted,
     Invalid,
     Io,
+    /// A packet that is longer than the program takes.
+    MessageSize,
     NetworkDown,
     NetworkUnreachable,
     NoMemory,
@@ -48,6 +50,7 @@ impl TcpError {
             Self::Interrupted => "eintr",
             Self::Invalid => "einval",
             Self::Io => "eio",
+            Self::MessageSize => "emsgsize",
             Self::NetworkDown => "enetdown",
             Self::NetworkUnreachable => "enetunreach",
             Self::NoMemory => "enomem",

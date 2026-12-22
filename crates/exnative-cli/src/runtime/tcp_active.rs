@@ -1,6 +1,6 @@
 use std::task::{Context, ready};
 
-use super::socket_runtime::{ActiveSocket, Delivery, has_turn};
+use super::socket_runtime::{Active, ActiveSocket, Delivery, has_turn};
 
 /// What an active socket tells its owner.
 pub enum TcpEvent {
@@ -21,39 +21,86 @@ impl ActiveSocket for TcpSocket {
     }
 
     /// As in OTP, bytes that are there already arrive before the call that
-    /// makes the socket active returns. The end of a connection that a read or
-    /// a send has found does too.
-    fn start(&self, delivery: &mut TcpDelivery, options: SocketOptions, is_new: bool) {
+    /// makes the socket active or changes its packet type returns. The end of a
+    /// connection that a read or a send has found does too.
+    fn start(&self, delivery: &mut TcpDelivery, options: SocketOptions, before: SocketOptions) {
         if options.was_activated
             && let Some(error) = self.take_end()
         {
             return self.end_active(delivery, error, None);
         }
-        if !is_new || delivery.is_waiting() {
+        let was_active = before.is_active();
+        let has_new_type = options.rules.framing != before.rules.framing;
+        // OTP refuses a packet at once only where it reads for the call.
+        let mut refusal = if was_active || has_new_type || options.active == Active::Always {
+            Refusal::WithMore
+        } else {
+            Refusal::AtOnce
+        };
+        if (!was_active || has_new_type)
+            && let Ok(connection) = self.connection(Operation::Port)
+        {
+            match connection.take_buffered(&options.rules, was_active) {
+                Some(Found::Packet(packet)) => {
+                    if !self.deliver(delivery, &connection, packet, refusal) {
+                        return;
+                    }
+                    refusal = Refusal::WithMore;
+                }
+                Some(Found::TooLong) if refusal == Refusal::AtOnce => {
+                    let error = self.finish_reads(&connection, ReadEnd::TooLong);
+                    return self.end_active(delivery, error, None);
+                }
+                _ => {}
+            }
+        }
+        if delivery.is_waiting()
+            || mem::discriminant(&before.active) == mem::discriminant(&options.active)
+        {
             return;
         }
-        let has_tried = has_turn();
-        if !has_tried || self.poll_deliver(delivery, None) != Poll::Ready(false) {
-            delivery.wait(|number| self.clone().deliver_all(number, has_tried));
+        let first = (!has_turn()).then_some(refusal);
+        if first.is_some() || self.poll_deliver(delivery, None, refusal) != Poll::Ready(false) {
+            delivery.wait(|number| self.clone().deliver_all(number, first));
         }
+    }
+}
+
+impl Connection {
+    /// Takes what a read has left behind. OTP forgets how long a packet is if the
+    /// packet type changes while the socket is active.
+    fn take_buffered(&self, rules: &PacketRules, forgets_length: bool) -> Option<Found> {
+        let mut reader = lock(&self.reader);
+        if forgets_length {
+            reader.wanted = 0;
+        }
+        reader.take_ready(rules)
     }
 }
 
 impl TcpSocket {
     /// Sends the owner all that arrives until the socket closes or is passive.
-    async fn deliver_all(self, number: u64, mut has_tried: bool) {
+    /// Tries once without waiting if that is still to do.
+    async fn deliver_all(self, number: u64, mut first: Option<Refusal>) {
         poll_fn(|context| {
             loop {
                 let mut delivery = lock(&self.0.delivery);
                 if !delivery.is_current(number) {
                     return Poll::Ready(());
                 }
-                let context = mem::replace(&mut has_tried, true).then_some(&mut *context);
-                let tried = context.is_some();
-                match self.poll_deliver(&mut delivery, context) {
+                let found = match first.take() {
+                    Some(refusal) => match self.poll_deliver(&mut delivery, None, refusal) {
+                        Poll::Pending => continue,
+                        found => found,
+                    },
+                    None => {
+                        self.poll_deliver(&mut delivery, Some(&mut *context), Refusal::WithMore)
+                    }
+                };
+                match found {
                     Poll::Ready(false) => return Poll::Ready(()),
-                    Poll::Pending if tried => return Poll::Pending,
-                    Poll::Ready(true) | Poll::Pending => {}
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(true) => {}
                 }
             }
         })
@@ -67,33 +114,31 @@ impl TcpSocket {
         &self,
         delivery: &mut TcpDelivery,
         context: Option<&mut Context<'_>>,
+        refusal: Refusal,
     ) -> Poll<bool> {
         let Ok(connection) = self.connection(Operation::Port) else {
             delivery.stop();
             return Poll::Ready(false);
         };
         let waits = context.is_some();
-        let found = match context {
-            Some(context) => ready!(connection.stream.poll_read_ready(context)).and_then(|()| {
-                let read = || self.read_once(&connection, true);
-                connection.stream.try_io(Interest::READABLE, read)
-            }),
-            None => self.read_once(&connection, true),
+        let read = || self.read_once(&connection, true, refusal);
+        let mut found = match context {
+            Some(context) => ready!(connection.stream.poll_read_ready(context))
+                .and_then(|()| connection.stream.try_io(Interest::READABLE, read)),
+            None => read(),
         };
-        let error = match found {
-            Ok(Some(Found::Bytes(bytes))) => {
-                let (goes_on, is_spent) = lock(&self.0.options).count_message();
-                if !goes_on {
-                    delivery.stop();
-                }
-                delivery.send(self, TcpEvent::Data(bytes));
-                if is_spent {
-                    delivery.send(self, TcpEvent::Passive);
-                }
-                return Poll::Ready(goes_on);
+        // A read for the call that makes the socket active takes all that there
+        // is of the first packet.
+        while refusal == Refusal::AtOnce && matches!(found, Ok(Some(Found::More))) {
+            found = read();
+        }
+        let end = match found {
+            Ok(Some(Found::Packet(packet))) => {
+                return Poll::Ready(self.deliver(delivery, &connection, packet, refusal));
             }
-            Ok(Some(Found::More)) => return Poll::Ready(true),
-            Ok(Some(Found::End)) => None,
+            Ok(Some(Found::More | Found::Short)) => return Poll::Ready(true),
+            Ok(Some(Found::TooLong)) => ReadEnd::TooLong,
+            Ok(Some(Found::End)) => ReadEnd::Closed,
             Ok(None) => {
                 delivery.stop();
                 return Poll::Ready(false);
@@ -107,11 +152,48 @@ impl TcpSocket {
                     Poll::Pending
                 };
             }
-            Err(error) => Some(error),
+            Err(error) => ReadEnd::Failed(error),
         };
-        let error = self.finish_reads(&connection, error);
+        let error = self.finish_reads(&connection, end);
         self.end_active(delivery, error, None);
         Poll::Ready(false)
+    }
+
+    /// Sends the owner a packet and all that have arrived with it, for as long as
+    /// the socket is active. Returns whether more may follow.
+    fn deliver(
+        &self,
+        delivery: &mut TcpDelivery,
+        connection: &Connection,
+        mut packet: Packet,
+        refusal: Refusal,
+    ) -> bool {
+        loop {
+            let (goes_on, is_spent, rules) = {
+                let mut options = lock(&self.0.options);
+                let (goes_on, is_spent) = options.count_message();
+                (goes_on, is_spent, options.rules)
+            };
+            if !goes_on {
+                delivery.stop();
+            }
+            delivery.send(self, TcpEvent::Data(self.receive(packet)));
+            if is_spent {
+                delivery.send(self, TcpEvent::Passive);
+            }
+            if !goes_on {
+                return false;
+            }
+            packet = match lock(&connection.reader).take_ready(&rules) {
+                Some(Found::Packet(packet)) => packet,
+                // OTP then waits for nothing until the program changes :active.
+                Some(Found::TooLong) if refusal == Refusal::AtOnce => {
+                    delivery.stop();
+                    return false;
+                }
+                _ => return true,
+            };
+        }
     }
 
     /// Tells the owner, once, that the connection ended, and before that why if

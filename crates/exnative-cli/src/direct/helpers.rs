@@ -76,6 +76,7 @@ sources! {
     Zoned => "calendar_zoned_construction",
     File => "file",
     FileError => "file_error",
+    InetError => "inet_error",
     Chardata => "io_chardata",
     FileWrite => "file_write",
     ErlangBinary => "erlang_binary",
@@ -380,6 +381,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.helpers.insert(FileError);
             File
         }
+        Adapter::InetFormatError => InetError,
         Adapter::WriteFile(_) => FileWrite,
         Adapter::BinaryFunction(_) => ErlangBinary,
         Adapter::StringUnicodeFunction(_) => StringUnicode,

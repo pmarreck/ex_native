@@ -1,4 +1,4 @@
-use super::socket_runtime::{OptionName, OptionValue, OwnedSocket, SocketOptions};
+use super::socket_runtime::{OptionName, OptionValue, OwnedSocket, SocketOptions, Traffic, Unsent};
 
 /// The options of a call that makes a socket, each of them once.
 type GivenOptions<'a> = &'a [(OptionName, OptionValue)];
@@ -59,6 +59,10 @@ impl OwnedSocket for TcpSocket {
 
     fn close(&self) {
         TcpSocket::close(self);
+    }
+
+    fn traffic(&self) -> &Mutex<Traffic> {
+        &self.0.traffic
     }
 
     fn with_options<T>(

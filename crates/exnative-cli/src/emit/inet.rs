@@ -1,3 +1,4 @@
+use super::TypedExpr;
 use super::{FunctionId, InetCall, InetOperation, IpFamily, Mapping, Representation, Shape, Type};
 use super::{expression, integer_option, process_timer, references};
 use std::collections::BTreeMap;
@@ -23,26 +24,37 @@ pub(super) fn emit<'a>(
         rust.push_str(&check_timeout("_inet_arg2", timeout.ty, representation));
     }
     let shapes = representation.shapes;
+    let address = |value: &str| {
+        let ty = call.address.expect("the call finds an address");
+        ip_tuple(value, ty, representation)
+    };
     let (operation, found) = match call.operation {
+        Statistics => {
+            let value = integer("_value", representation);
+            (
+                statistics(&call.args, rust, representation),
+                format!(
+                    "List::from_values(_found.into_iter().map(|(_name, _value)| \
+                     ExnShared::new((_name, {value}))))"
+                ),
+            )
+        }
         SocketName | PeerName => {
             let method = if call.operation == SocketName {
                 "sockname"
             } else {
                 "peername"
             };
-            let address = ip_tuple("_found.ip()", call.address, representation);
+            let address = address("_found.ip()");
             let port = integer("_found.port()", representation);
             (
                 socket_name(call.args[0].ty, method, representation),
                 format!("ExnShared::new(({address}, {port}))"),
             )
         }
-        Address => (
-            lookup(call, representation),
-            ip_tuple("_found[0]", call.address, representation),
-        ),
+        Address => (lookup(call, representation), address("_found[0]")),
         Addresses => {
-            let address = ip_tuple("_address", call.address, representation);
+            let address = address("_address");
             (
                 lookup(call, representation),
                 format!("List::from_values(_found.into_iter().map(|_address| {address}))"),
@@ -70,6 +82,36 @@ fn socket_name(ty: Type, method: &str, representation: Representation<'_>) -> St
             _ => "udp_runtime::UdpError",
         };
         format!("({socket}).{method}().map_err({error}::atom)")
+    })
+}
+
+/// The statistics of a socket: all of them, or those that a term names.
+fn statistics(args: &[TypedExpr], rust: &mut String, representation: Representation<'_>) -> String {
+    let shapes = representation.shapes;
+    let names = if let Some(names) = args.get(1) {
+        let named = |name: &str, ty| {
+            references::variants(name, ty, "_name", shapes, |name, ty: Type| {
+                if ty.is_atom() {
+                    format!("socket_runtime::Statistic::named({name})")
+                } else {
+                    "None".into()
+                }
+            })
+        };
+        let names = items("&_inet_arg1", names.ty, &named, "None", representation);
+        write!(
+            rust,
+            "let _names = match socket_runtime::statistic_names({names}) {{ \
+             Ok(_names) => _names, \
+             Err(_function) => return Err(RuntimeError::SourceFunctionClause(_function, None)) }}; "
+        )
+        .unwrap();
+        "_names.as_deref()"
+    } else {
+        "Some(&socket_runtime::Statistic::ALL)"
+    };
+    references::variants("&_inet_arg0", args[0].ty, "_socket", shapes, |socket, _| {
+        format!("socket_runtime::statistics({socket}, {names})")
     })
 }
 
@@ -164,32 +206,49 @@ pub(super) fn address(value: &str, ty: Type, representation: Representation<'_>)
 }
 
 /// The characters of a referenced charlist, and whether the list is proper. A
-/// zero stands for an item that is no byte. OTP looks at the list itself, not
-/// at lists within it. A term that is no list has no characters and is not
-/// proper.
+/// zero stands for an item that is no byte.
 pub(super) fn charlist(value: &str, ty: Type, representation: Representation<'_>) -> String {
-    let append = append_characters(value, ty, representation);
-    format!(
-        "{{ let mut _characters = Vec::<u8>::new(); let _proper = {append}; (_characters, _proper) }}"
-    )
+    let byte = |item: &str, ty| {
+        let byte = number_option(item, ty, "u8", representation);
+        format!("({byte}).unwrap_or(0)")
+    };
+    items(value, ty, &byte, "0", representation)
 }
 
-fn append_characters(value: &str, ty: Type, representation: Representation<'_>) -> String {
+/// The items of a referenced list as `item` reads each of them, and whether the
+/// list is proper. OTP looks at the list itself, not at lists within it, for
+/// which `nested` stands. A term that is no list has no items and is not proper.
+fn items(
+    value: &str,
+    ty: Type,
+    item: &dyn Fn(&str, Type) -> String,
+    nested: &str,
+    representation: Representation<'_>,
+) -> String {
+    let append = append_items(value, ty, item, nested, representation);
+    format!("{{ let mut _items = Vec::new(); let _proper = {append}; (_items, _proper) }}")
+}
+
+fn append_items(
+    value: &str,
+    ty: Type,
+    item: &dyn Fn(&str, Type) -> String,
+    nested: &str,
+    representation: Representation<'_>,
+) -> String {
     let shapes = representation.shapes;
-    let append = |item: &str, ty| {
-        let byte = number_option(item, ty, "u8", representation);
-        format!("_characters.push(({byte}).unwrap_or(0));")
-    };
+    let append = |value: &str, ty| format!("_items.push({});", item(value, ty));
+    let append_rest = |value: &str, ty| append_items(value, ty, item, nested, representation);
     references::variants(value, ty, "_part", shapes, |part, ty| {
         match shapes.get(ty) {
             Some(Shape::ImproperCons { head, tail }) => {
                 let head = append(&format!("&({part}).0"), *head);
-                let tail = append_characters(&format!("&({part}).1"), *tail, representation);
+                let tail = append_rest(&format!("&({part}).1"), *tail);
                 format!("{{ {head} {tail} }}")
             }
             Some(Shape::ImproperList { item, terminal }) => {
                 let items = append("_item", *item);
-                let tail = append_characters(&format!("&({part}).1"), *terminal, representation);
+                let tail = append_rest(&format!("&({part}).1"), *terminal);
                 format!("{{ for _item in ({part}).0.iter() {{ {items} }} {tail} }}")
             }
             Some(Shape::RecursiveList(leaf)) => {
@@ -197,7 +256,7 @@ fn append_characters(value: &str, ty: Type, representation: Representation<'_>) 
                 format!(
                     "{{ for _item in ({part}).iter() {{ match _item {{ \
                  RecursiveItem::Leaf(_leaf) => {{ {leaf} }}, \
-                 RecursiveItem::Branch(_) => _characters.push(0) }} }} true }}"
+                 RecursiveItem::Branch(_) => _items.push({nested}) }} }} true }}"
                 )
             }
             _ => match shapes.list_element(ty) {

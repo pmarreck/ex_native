@@ -4,6 +4,18 @@ use super::{expression, inet, list_element, located_bif_error, references};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+/// The packet type as the runtime names it.
+pub(super) fn framing(packet: PacketType) -> String {
+    let name = match packet {
+        PacketType::Raw => "Raw".into(),
+        PacketType::Length(width) => format!("Length({width})"),
+        PacketType::Line => "Line".into(),
+        PacketType::Http { part, .. } => format!("Http{part:?}"),
+        PacketType::Unknown => "Unknown".into(),
+    };
+    format!("decode_packet_runtime::Framing::{name}")
+}
+
 pub(super) fn emit<'a>(
     call_expression: &'a TypedExpr,
     call: &'a DecodePacketCall,
@@ -20,13 +32,7 @@ pub(super) fn emit<'a>(
         expression(argument, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
-    let framing = match call.packet {
-        PacketType::Raw => "Raw".into(),
-        PacketType::Length(width) => format!("Length({width})"),
-        PacketType::Line => "Line".into(),
-        PacketType::Http { part, .. } => format!("Http{part:?}"),
-        PacketType::Unknown => "Unknown".into(),
-    };
+    let framing = framing(call.packet);
     let options = options("&_packet_arg2", call.args[2].ty, representation);
     let data = data("&_packet_arg1", call.args[1].ty, representation);
     let error = located_bif_error(
@@ -76,7 +82,7 @@ pub(super) fn emit<'a>(
     };
     write!(
         rust,
-        "let mut _options = decode_packet_runtime::Options::new(decode_packet_runtime::Framing::{framing}); \
+        "let mut _options = decode_packet_runtime::Options::new({framing}); \
          {options} let _data: Option<Binary> = {data}; \
          match (_options.find(_data.as_ref().map(Binary::as_bytes)), &_data) {{ \
          (Ok(_found), Some(_data)) => match _found {{ \

@@ -1,5 +1,5 @@
 //! The options of open sockets.
-use super::{Analyzer, ExprKind, SocketMessages, Type, TypedExpr};
+use super::{Analyzer, ExprKind, PacketType, SocketMessages, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 
 /// An option that a program can set and read.
@@ -18,6 +18,9 @@ pub enum SocketOption {
     Linger,
     ExitOnClose,
     ShowReset,
+    Packet,
+    PacketSize,
+    LineDelimiter,
 }
 
 impl SocketOption {
@@ -36,6 +39,9 @@ impl SocketOption {
             "linger" => Self::Linger,
             "exit_on_close" => Self::ExitOnClose,
             "show_econnreset" => Self::ShowReset,
+            "packet" => Self::Packet,
+            "packet_size" => Self::PacketSize,
+            "line_delimiter" => Self::LineDelimiter,
             _ => return None,
         })
     }
@@ -60,7 +66,6 @@ const UNSUPPORTED: &[&str] = &[
     "keepcnt",
     "keepidle",
     "keepintvl",
-    "line_delimiter",
     "low_msgq_watermark",
     "low_watermark",
     "multicast_if",
@@ -69,8 +74,6 @@ const UNSUPPORTED: &[&str] = &[
     "netns",
     "non_block_send",
     "nopush",
-    "packet",
-    "packet_size",
     "pktoptions",
     "priority",
     "raw",
@@ -86,6 +89,34 @@ const UNSUPPORTED: &[&str] = &[
     "ttl",
     "user_timeout",
 ];
+
+/// The packet types that OTP has and native sockets do not, with what to say of
+/// each.
+pub const UNSUPPORTED_PACKET_TYPES: &[(&[&str], &str)] = &[
+    (
+        &["http", "http_bin", "httph", "httph_bin"],
+        "native sockets do not decode HTTP; receive raw bytes with packet: :raw and take them apart with :erlang.decode_packet/3",
+    ),
+    (
+        &["asn1", "cdr", "fcgi", "ssl", "ssl_tls", "sunrm", "tpkt"],
+        "the :packet option of a native socket may be :raw, :line, 0, 1, 2 or 4",
+    ),
+];
+
+impl PacketType {
+    /// The literal packet type of a socket.
+    pub(super) fn of_socket(value: &ExprKind) -> Option<Self> {
+        match value {
+            ExprKind::Atom(name) if name == "raw" => Some(Self::Raw),
+            ExprKind::Atom(name) if name == "line" => Some(Self::Line),
+            ExprKind::Integer(0) => Some(Self::Raw),
+            ExprKind::Integer(1) => Some(Self::Length(1)),
+            ExprKind::Integer(2) => Some(Self::Length(2)),
+            ExprKind::Integer(4) => Some(Self::Length(4)),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SocketOptionsAdapter {
@@ -119,8 +150,8 @@ pub struct FoundOptions {
 pub struct SocketOptionsCall {
     /// The socket, and after it the value of each option to set.
     pub args: Vec<TypedExpr>,
-    /// The options to set or read, or None if one has a name that OTP does not
-    /// know.
+    /// The options to set or read, or None if OTP does not know the name of one
+    /// or refuses to read it.
     pub options: Option<Vec<SocketOption>>,
     /// What a socket that the call makes active sends its owner.
     pub messages: Vec<SocketMessages>,
@@ -143,15 +174,15 @@ impl Analyzer<'_> {
             .unwrap_or_else(|_| unreachable!("{} takes two arguments", adapter.name));
         self.socket_families(adapter.name, &socket)?;
         let invalid = |span: &Span| {
-            let list = if adapter.sets {
-                "literal list of options"
+            let (list, delimiter) = if adapter.sets {
+                ("literal list of options", " :line_delimiter,")
             } else {
-                "literal list of option names"
+                ("literal list of option names", "")
             };
             self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
                 format!(
-                    "{} requires a {list}, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf",
+                    "{} requires a {list}, which may be :active, :buffer, :exit_on_close, :keepalive,{delimiter} :linger, :mode, :nodelay, :packet, :packet_size, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf",
                     adapter.name
                 ),
                 span,
@@ -189,10 +220,14 @@ impl Analyzer<'_> {
                     }
                     (Some(SocketOption::Mode), ExprKind::Atom(value)) if value == "binary" => {}
                     (Some(SocketOption::Mode), _) => return Err(invalid(&span)),
+                    (Some(SocketOption::Packet), _) => self.check_packet_type(&value)?,
                     _ => {}
                 }
                 args.push(value);
             }
+            // OTP sets it, but has no answer for a program that asks for it.
+            let option =
+                option.filter(|&option| adapter.sets || option != SocketOption::LineDelimiter);
             names = names.zip(option).map(|(mut names, option)| {
                 names.push(option);
                 names
@@ -222,15 +257,43 @@ impl Analyzer<'_> {
         Ok((result, ExprKind::SocketOptions(call)))
     }
 
+    /// Refuses a literal value of :packet that OTP takes and native code does
+    /// not. The program itself refuses one that only it knows.
+    pub(super) fn check_packet_type(&self, value: &TypedExpr) -> Result<(), Diagnostic> {
+        let ExprKind::Atom(name) = &value.kind else {
+            return Ok(());
+        };
+        let refused = UNSUPPORTED_PACKET_TYPES
+            .iter()
+            .find(|(names, _)| names.contains(&name.as_str()));
+        refused.map_or(Ok(()), |(_, message)| {
+            Err(self.reject("EXN-ACTOR-UNSUPPORTED", *message, &value.span))
+        })
+    }
+
     /// The type of a keyword list with these options, as if the program had
     /// written it.
     fn found_options(&mut self, names: Option<&[SocketOption]>) -> FoundOptions {
-        use SocketOption::{Active, Buffer, Linger, ReceiveBuffer, SendBuffer, SendTimeout};
+        use SocketOption::{Active, Buffer, Linger, Packet, PacketSize, ReceiveBuffer};
+        use SocketOption::{SendBuffer, SendTimeout};
         let names = names.unwrap_or_default();
         let has = |kinds: &[SocketOption]| names.iter().any(|name| kinds.contains(name));
-        let only_numbers = |name| matches!(name, Buffer | Linger | ReceiveBuffer | SendBuffer);
+        let only_numbers = |name| {
+            matches!(
+                name,
+                Buffer | Linger | PacketSize | ReceiveBuffer | SendBuffer
+            )
+        };
         let linger = has(&[Linger]);
-        let integer = has(&[Active, Buffer, ReceiveBuffer, SendBuffer, SendTimeout]);
+        let integer = has(&[
+            Active,
+            Buffer,
+            Packet,
+            PacketSize,
+            ReceiveBuffer,
+            SendBuffer,
+            SendTimeout,
+        ]);
         let atom = names.is_empty() || !names.iter().copied().all(only_numbers);
         let atom = atom.then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]));
         let integer = integer.then(|| self.shapes.tuple(vec![Type::ATOM, Type::Integer]));

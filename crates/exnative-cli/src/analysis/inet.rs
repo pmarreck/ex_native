@@ -1,4 +1,5 @@
-//! The :inet calls that report a socket's addresses and look up a host's.
+//! The :inet calls that report a socket's addresses and statistics, and those
+//! that look up a host's addresses.
 use super::tcp::IpFamily;
 use super::{Analyzer, ExprKind, Shape, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
@@ -11,6 +12,8 @@ pub enum InetOperation {
     Address,
     /// All of them.
     Addresses,
+    /// How much a socket has sent and received.
+    Statistics,
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -25,6 +28,8 @@ impl InetAdapter {
         let (operation, name) = match (name, arity) {
             ("sockname", 1) => (SocketName, "inet.sockname/1"),
             ("peername", 1) => (PeerName, "inet.peername/1"),
+            ("getstat", 1) => (Statistics, "inet.getstat/1"),
+            ("getstat", 2) => (Statistics, "inet.getstat/2"),
             ("getaddr", 2) => (Address, "inet.getaddr/2"),
             ("getaddr", 3) => (Address, "inet.getaddr/3"),
             ("getaddrs", 2) => (Addresses, "inet.getaddrs/2"),
@@ -38,8 +43,9 @@ impl InetAdapter {
 pub struct InetCall {
     pub operation: InetOperation,
     pub args: Vec<TypedExpr>,
-    /// The tuple that stands for an address, or a union of both sizes.
-    pub address: Type,
+    /// The tuple that stands for an address, or a union of both sizes. A call
+    /// for statistics finds none.
+    pub address: Option<Type>,
     pub success: Type,
     pub error: Type,
     /// Set when the host may be a name, which the system may have to look up.
@@ -61,6 +67,11 @@ impl Analyzer<'_> {
         let mut suspends = false;
         let families = match operation {
             SocketName | PeerName => self.socket_families(adapter.name, &args[0])?,
+            Statistics => {
+                self.socket_families(adapter.name, &args[0])?;
+                self.record_capability("socket-statistics", adapter.name);
+                Vec::new()
+            }
             Address | Addresses => {
                 self.record_capability("host-lookup", adapter.name);
                 if let Some(timeout) = args.get(2) {
@@ -71,11 +82,17 @@ impl Analyzer<'_> {
                 self.host_families(args[0].ty, args[1].ty)
             }
         };
-        let address = self.ip_tuple(&families);
-        let found = match operation {
-            SocketName | PeerName => self.shapes.tuple(vec![address, Type::Integer]),
-            Address => address,
-            Addresses => self.shapes.list(Some(address)),
+        let address = (operation != Statistics).then(|| self.ip_tuple(&families));
+        let found = match (operation, address) {
+            (SocketName | PeerName, Some(address)) => {
+                self.shapes.tuple(vec![address, Type::Integer])
+            }
+            (Address, Some(address)) => address,
+            (Addresses, Some(address)) => self.shapes.list(Some(address)),
+            (_, _) => {
+                let statistic = self.shapes.tuple(vec![Type::ATOM, Type::Integer]);
+                self.shapes.list(Some(statistic))
+            }
         };
         let success = self.shapes.tuple(vec![Type::ATOM, found]);
         let error = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
